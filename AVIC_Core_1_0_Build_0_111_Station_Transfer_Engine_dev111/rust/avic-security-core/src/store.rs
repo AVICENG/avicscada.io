@@ -9,8 +9,8 @@
 use crate::{
     hash_bootstrap_challenge_token, hash_session_token,
     rbac::{
-        authorize, AuthenticatedPrincipal, AuthorizationDecision, AuthorizationScope,
-        PermissionId, RoleDefinition, RoleGrant, RoleId,
+        authorize, AuthenticatedPrincipal, AuthorizationDecision, AuthorizationScope, PermissionId,
+        RoleDefinition, RoleGrant, RoleId,
     },
     PasswordVerifierString, SecretToken, SecurityError, SessionRecord, SessionValidity, TokenHash,
 };
@@ -188,9 +188,7 @@ fn validate_audit_chain(records: &[SecurityAuditRecord]) -> Result<(), SecurityS
 }
 
 fn valid_audit_text(value: &str, max: usize) -> bool {
-    !value.trim().is_empty()
-        && value.len() <= max
-        && !value.chars().any(char::is_control)
+    !value.trim().is_empty() && value.len() <= max && !value.chars().any(char::is_control)
 }
 
 impl SecurityAuditRecord {
@@ -200,7 +198,9 @@ impl SecurityAuditRecord {
             AuthorizationScope::Project(id) | AuthorizationScope::Station(id) => {
                 !id.is_empty()
                     && id.len() <= 128
-                    && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
             }
         }
     }
@@ -388,9 +388,7 @@ impl UserSessionStore {
         now_unix: u64,
         expires_at_unix: u64,
     ) -> Result<u64, SecurityStoreError> {
-        if expires_at_unix <= now_unix
-            || expires_at_unix.saturating_sub(now_unix) > 900
-        {
+        if expires_at_unix <= now_unix || expires_at_unix.saturating_sub(now_unix) > 900 {
             return Err(SecurityStoreError::InvalidBootstrapPolicy);
         }
         let digest = hash_bootstrap_challenge_token(challenge.expose())?;
@@ -404,7 +402,8 @@ impl UserSessionStore {
             if database.bootstrap_challenge.is_some() {
                 return Err(SecurityStoreError::BootstrapAlreadyArmed);
             }
-            let revision = database.bootstrap_revision
+            let revision = database
+                .bootstrap_revision
                 .checked_add(1)
                 .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
             database.bootstrap_challenge = Some(BootstrapChallengeRecord {
@@ -433,9 +432,7 @@ impl UserSessionStore {
         now_unix: u64,
         expires_at_unix: u64,
     ) -> Result<u64, SecurityStoreError> {
-        if expires_at_unix <= now_unix
-            || expires_at_unix.saturating_sub(now_unix) > 900
-        {
+        if expires_at_unix <= now_unix || expires_at_unix.saturating_sub(now_unix) > 900 {
             return Err(SecurityStoreError::InvalidBootstrapPolicy);
         }
         let digest = hash_bootstrap_challenge_token(challenge.expose())?;
@@ -449,15 +446,19 @@ impl UserSessionStore {
             if database.bootstrap_revision != expected_bootstrap_revision {
                 return Err(SecurityStoreError::RevisionConflict);
             }
-            let current = database.bootstrap_challenge.as_ref()
+            let current = database
+                .bootstrap_challenge
+                .as_ref()
                 .ok_or(SecurityStoreError::BootstrapNotArmed)?;
             if !current.closed && now_unix < current.expires_at_unix {
                 return Err(SecurityStoreError::BootstrapAlreadyArmed);
             }
-            let challenge_revision = current.revision
+            let challenge_revision = current
+                .revision
                 .checked_add(1)
                 .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
-            let revision = database.bootstrap_revision
+            let revision = database
+                .bootstrap_revision
                 .checked_add(1)
                 .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
             database.bootstrap_challenge = Some(BootstrapChallengeRecord {
@@ -489,9 +490,12 @@ impl UserSessionStore {
         validate_user(&user)?;
         let result = self.with_database(true, |database| {
             if database.bootstrap_consumed {
-                let challenge = database.bootstrap_challenge.as_mut()
+                let challenge = database
+                    .bootstrap_challenge
+                    .as_mut()
                     .ok_or(SecurityStoreError::BootstrapClosed)?;
-                challenge.revision = challenge.revision
+                challenge.revision = challenge
+                    .revision
                     .checked_add(1)
                     .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
                 append_bootstrap_attempt(database, now_unix, BootstrapAttemptOutcome::Closed)?;
@@ -500,13 +504,18 @@ impl UserSessionStore {
             if !database.users.is_empty() || database.rbac_revision != 0 {
                 return Err(SecurityStoreError::BootstrapClosed);
             }
-            let challenge = database.bootstrap_challenge.as_ref()
+            let challenge = database
+                .bootstrap_challenge
+                .as_ref()
                 .ok_or(SecurityStoreError::BootstrapNotArmed)?;
             if challenge.closed {
                 let exhausted = challenge.failed_attempts >= challenge.max_attempts;
-                let challenge = database.bootstrap_challenge.as_mut()
+                let challenge = database
+                    .bootstrap_challenge
+                    .as_mut()
                     .ok_or(SecurityStoreError::BootstrapNotArmed)?;
-                challenge.revision = challenge.revision
+                challenge.revision = challenge
+                    .revision
                     .checked_add(1)
                     .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
                 let outcome = if exhausted {
@@ -523,28 +532,42 @@ impl UserSessionStore {
                 return Ok(Err(error));
             }
             if now_unix < challenge.created_at_unix || now_unix >= challenge.expires_at_unix {
-                let challenge = database.bootstrap_challenge.as_mut()
+                let challenge = database
+                    .bootstrap_challenge
+                    .as_mut()
                     .ok_or(SecurityStoreError::BootstrapNotArmed)?;
                 challenge.closed = true;
-                challenge.revision = challenge.revision
+                challenge.revision = challenge
+                    .revision
                     .checked_add(1)
                     .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
                 append_bootstrap_attempt(database, now_unix, BootstrapAttemptOutcome::Expired)?;
                 return Ok(Err(SecurityStoreError::BootstrapExpired));
             }
             if challenge.failed_attempts >= challenge.max_attempts {
-                let challenge = database.bootstrap_challenge.as_mut()
+                let challenge = database
+                    .bootstrap_challenge
+                    .as_mut()
                     .ok_or(SecurityStoreError::BootstrapNotArmed)?;
                 challenge.closed = true;
-                append_bootstrap_attempt(database, now_unix, BootstrapAttemptOutcome::AttemptsExhausted)?;
+                append_bootstrap_attempt(
+                    database,
+                    now_unix,
+                    BootstrapAttemptOutcome::AttemptsExhausted,
+                )?;
                 return Ok(Err(SecurityStoreError::BootstrapAttemptsExceeded));
             }
-            let challenge_matches = challenge.token_digest.matches_bootstrap_challenge(challenge_token);
+            let challenge_matches = challenge
+                .token_digest
+                .matches_bootstrap_challenge(challenge_token);
             if !challenge_matches {
-                let challenge = database.bootstrap_challenge.as_mut()
+                let challenge = database
+                    .bootstrap_challenge
+                    .as_mut()
                     .ok_or(SecurityStoreError::BootstrapNotArmed)?;
                 challenge.failed_attempts = challenge.failed_attempts.saturating_add(1);
-                challenge.revision = challenge.revision
+                challenge.revision = challenge
+                    .revision
                     .checked_add(1)
                     .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
                 let exhausted = challenge.failed_attempts >= challenge.max_attempts;
@@ -566,12 +589,15 @@ impl UserSessionStore {
             }
 
             if database.users.contains_key(&user.user_id)
-                || database.users.values().any(|existing| existing.username == user.username)
+                || database
+                    .users
+                    .values()
+                    .any(|existing| existing.username == user.username)
             {
                 return Err(SecurityStoreError::InvalidRbacState);
             }
-            let admin_role_id = RoleId::new("system-admin")
-                .map_err(|_| SecurityStoreError::InvalidRbacState)?;
+            let admin_role_id =
+                RoleId::new("system-admin").map_err(|_| SecurityStoreError::InvalidRbacState)?;
             let admin_role = RoleDefinition::new(
                 admin_role_id.clone(),
                 "System Administrator",
@@ -580,8 +606,11 @@ impl UserSessionStore {
                     PermissionId::system_admin(),
                     PermissionId::new("security", "rbac", "write", 1)
                         .map_err(|_| SecurityStoreError::InvalidRbacState)?,
-                ].into_iter().collect(),
-            ).map_err(|_| SecurityStoreError::InvalidRbacState)?;
+                ]
+                .into_iter()
+                .collect(),
+            )
+            .map_err(|_| SecurityStoreError::InvalidRbacState)?;
             let admin_grant = RoleGrant {
                 grant_id: "bootstrap-admin".into(),
                 user_id: user.user_id.clone(),
@@ -591,19 +620,28 @@ impl UserSessionStore {
                 granted_by: user.user_id.clone(),
                 granted_at_unix: now_unix,
             };
-            admin_grant.validate().map_err(|_| SecurityStoreError::InvalidRbacState)?;
+            admin_grant
+                .validate()
+                .map_err(|_| SecurityStoreError::InvalidRbacState)?;
 
-            let challenge = database.bootstrap_challenge.as_mut()
+            let challenge = database
+                .bootstrap_challenge
+                .as_mut()
                 .ok_or(SecurityStoreError::BootstrapNotArmed)?;
             challenge.closed = true;
             challenge.consumed_at_unix = Some(now_unix);
-            challenge.revision = challenge.revision
+            challenge.revision = challenge
+                .revision
                 .checked_add(1)
                 .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
 
             database.users.insert(user.user_id.clone(), user.clone());
-            database.roles.insert(admin_role.role_id.as_str().into(), admin_role);
-            database.grants.insert(admin_grant.grant_id.clone(), admin_grant);
+            database
+                .roles
+                .insert(admin_role.role_id.as_str().into(), admin_role);
+            database
+                .grants
+                .insert(admin_grant.grant_id.clone(), admin_grant);
             database.rbac_revision = 1;
             let mut audit = SecurityAuditRecord {
                 sequence: 1,
@@ -659,7 +697,10 @@ impl UserSessionStore {
         })
     }
 
-    pub(crate) fn user_by_username(&self, username: &str) -> Result<UserRecord, SecurityStoreError> {
+    pub(crate) fn user_by_username(
+        &self,
+        username: &str,
+    ) -> Result<UserRecord, SecurityStoreError> {
         let username = normalize_username(username)?;
         self.with_database(false, |database| {
             database
@@ -889,7 +930,11 @@ impl UserSessionStore {
         })
     }
 
-    pub(crate) fn revoke_session(&self, token: &str, now_unix: u64) -> Result<(), SecurityStoreError> {
+    pub(crate) fn revoke_session(
+        &self,
+        token: &str,
+        now_unix: u64,
+    ) -> Result<(), SecurityStoreError> {
         let hash = hash_session_token(token).map_err(|_| SecurityStoreError::InvalidToken)?;
         let key = hash.to_hex();
         self.with_database(true, |database| {
@@ -930,7 +975,10 @@ impl UserSessionStore {
         })
     }
 
-    pub(crate) fn purge_inactive_sessions(&self, now_unix: u64) -> Result<usize, SecurityStoreError> {
+    pub(crate) fn purge_inactive_sessions(
+        &self,
+        now_unix: u64,
+    ) -> Result<usize, SecurityStoreError> {
         self.with_database(true, |database| {
             let before = database.sessions.len();
             database.sessions.retain(|_, session| {
@@ -1010,7 +1058,8 @@ impl UserSessionStore {
                             permission_resource(permission),
                             permission_action(permission),
                             permission.version(),
-                        ).is_err()
+                        )
+                        .is_err()
                     })
                 {
                     return Err(SecurityStoreError::InvalidRbacState);
@@ -1026,8 +1075,11 @@ impl UserSessionStore {
 
             let mut next_grants = BTreeMap::new();
             for grant in proposed_grants {
-                grant.validate().map_err(|_| SecurityStoreError::InvalidRbacState)?;
-                let is_new_or_changed = database.grants
+                grant
+                    .validate()
+                    .map_err(|_| SecurityStoreError::InvalidRbacState)?;
+                let is_new_or_changed = database
+                    .grants
                     .get(&grant.grant_id)
                     .map_or(true, |current| current != &grant);
                 if !database.users.contains_key(&grant.user_id)
@@ -1037,11 +1089,13 @@ impl UserSessionStore {
                 {
                     return Err(SecurityStoreError::InvalidRbacState);
                 }
-                let role = next_roles.get(grant.role_id.as_str())
+                let role = next_roles
+                    .get(grant.role_id.as_str())
                     .ok_or(SecurityStoreError::InvalidRbacState)?;
-                let declares_admin = role.permissions.iter().any(|permission| {
-                    permission.as_stable_key() == "system.admin.all@v1"
-                });
+                let declares_admin = role
+                    .permissions
+                    .iter()
+                    .any(|permission| permission.as_stable_key() == "system.admin.all@v1");
                 if declares_admin && grant.scope != AuthorizationScope::Installation {
                     return Err(SecurityStoreError::InvalidRbacState);
                 }
@@ -1077,8 +1131,7 @@ impl UserSessionStore {
             for (id, proposed) in &next_roles {
                 match database.roles.get(id) {
                     Some(current) if current == proposed => {}
-                    Some(current)
-                        if proposed.revision == current.revision.saturating_add(1) => {}
+                    Some(current) if proposed.revision == current.revision.saturating_add(1) => {}
                     None if proposed.revision == 1 => {}
                     _ => return Err(SecurityStoreError::RevisionConflict),
                 }
@@ -1086,8 +1139,7 @@ impl UserSessionStore {
             for (id, proposed) in &next_grants {
                 match database.grants.get(id) {
                     Some(current) if current == proposed => {}
-                    Some(current)
-                        if proposed.revision == current.revision.saturating_add(1) => {}
+                    Some(current) if proposed.revision == current.revision.saturating_add(1) => {}
                     None if proposed.revision == 1 => {}
                     _ => return Err(SecurityStoreError::RevisionConflict),
                 }
@@ -1097,10 +1149,13 @@ impl UserSessionStore {
                 return Err(SecurityStoreError::LastAdminRequired);
             }
 
-            let next_revision = database.rbac_revision
+            let next_revision = database
+                .rbac_revision
                 .checked_add(1)
                 .ok_or(SecurityStoreError::InvalidRbacState)?;
-            let previous_hash = database.audit.last()
+            let previous_hash = database
+                .audit
+                .last()
                 .map(|record| record.record_hash.clone())
                 .unwrap_or_default();
             if database.audit.len() >= MAX_AUDIT_RECORDS {
@@ -1138,7 +1193,8 @@ fn append_bootstrap_attempt(
     let sequence = (database.bootstrap_attempts.len() as u64)
         .checked_add(1)
         .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
-    database.bootstrap_revision = database.bootstrap_revision
+    database.bootstrap_revision = database
+        .bootstrap_revision
         .checked_add(1)
         .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
     database.bootstrap_attempts.push(BootstrapAttemptRecord {
@@ -1161,9 +1217,9 @@ fn has_enabled_installation_admin(
             return false;
         }
         roles.get(grant.role_id.as_str()).is_some_and(|role| {
-            role.permissions.iter().any(|permission| {
-                permission.as_stable_key() == "system.admin.all@v1"
-            })
+            role.permissions
+                .iter()
+                .any(|permission| permission.as_stable_key() == "system.admin.all@v1")
         })
     })
 }
@@ -1173,8 +1229,12 @@ fn permission_namespace(permission: &PermissionId) -> &str {
     // validated typed components to this module.
     permission.namespace()
 }
-fn permission_resource(permission: &PermissionId) -> &str { permission.resource() }
-fn permission_action(permission: &PermissionId) -> &str { permission.action() }
+fn permission_resource(permission: &PermissionId) -> &str {
+    permission.resource()
+}
+fn permission_action(permission: &PermissionId) -> &str {
+    permission.action()
+}
 
 fn validate_user_id(value: &str) -> Result<(), SecurityStoreError> {
     if value.is_empty()
@@ -1248,9 +1308,11 @@ fn validate_database(database: &SecurityDatabase) -> Result<(), SecurityStoreErr
     }
     validate_audit_chain(&database.audit)?;
     if database.bootstrap_attempts.len() > 1_000
-        || database.bootstrap_attempts.iter().enumerate().any(|(index, attempt)| {
-            attempt.sequence != (index as u64).saturating_add(1)
-        })
+        || database
+            .bootstrap_attempts
+            .iter()
+            .enumerate()
+            .any(|(index, attempt)| attempt.sequence != (index as u64).saturating_add(1))
     {
         return Err(SecurityStoreError::CorruptStore);
     }
@@ -1284,7 +1346,11 @@ fn validate_database(database: &SecurityDatabase) -> Result<(), SecurityStoreErr
     {
         return Err(SecurityStoreError::CorruptStore);
     }
-    if database.audit.iter().any(|record| !database.users.contains_key(&record.actor_user_id)) {
+    if database
+        .audit
+        .iter()
+        .any(|record| !database.users.contains_key(&record.actor_user_id))
+    {
         return Err(SecurityStoreError::CorruptStore);
     }
     for (key, role) in &database.roles {
@@ -1299,14 +1365,17 @@ fn validate_database(database: &SecurityDatabase) -> Result<(), SecurityStoreErr
                     permission_resource(permission),
                     permission_action(permission),
                     permission.version(),
-                ).is_err()
+                )
+                .is_err()
             })
         {
             return Err(SecurityStoreError::CorruptStore);
         }
     }
     for (key, grant) in &database.grants {
-        grant.validate().map_err(|_| SecurityStoreError::CorruptStore)?;
+        grant
+            .validate()
+            .map_err(|_| SecurityStoreError::CorruptStore)?;
         if key != &grant.grant_id
             || !database.users.contains_key(&grant.user_id)
             || !database.users.contains_key(&grant.granted_by)
@@ -1314,11 +1383,16 @@ fn validate_database(database: &SecurityDatabase) -> Result<(), SecurityStoreErr
         {
             return Err(SecurityStoreError::CorruptStore);
         }
-        let role = database.roles.get(grant.role_id.as_str())
+        let role = database
+            .roles
+            .get(grant.role_id.as_str())
             .ok_or(SecurityStoreError::CorruptStore)?;
-        if role.permissions.iter().any(|permission| {
-            permission.as_stable_key() == "system.admin.all@v1"
-        }) && grant.scope != AuthorizationScope::Installation {
+        if role
+            .permissions
+            .iter()
+            .any(|permission| permission.as_stable_key() == "system.admin.all@v1")
+            && grant.scope != AuthorizationScope::Installation
+        {
             return Err(SecurityStoreError::CorruptStore);
         }
     }
@@ -1518,7 +1592,8 @@ mod tests {
             [rbac_write_permission(), PermissionId::system_admin()]
                 .into_iter()
                 .collect(),
-        ).unwrap()
+        )
+        .unwrap()
     }
 
     fn seeded_admin_grant() -> RoleGrant {
@@ -1534,27 +1609,29 @@ mod tests {
     }
 
     fn seed_admin_authority(store: &UserSessionStore) {
-        store.with_database(true, |database| {
-            let role = seeded_admin_role();
-            let grant = seeded_admin_grant();
-            database.roles.insert(role.role_id.as_str().into(), role);
-            database.grants.insert(grant.grant_id.clone(), grant);
-            database.rbac_revision = 1;
-            let mut audit = SecurityAuditRecord {
-                sequence: 1,
-                rbac_revision: 1,
-                actor_user_id: "user-01".into(),
-                action: "bootstrap.complete".into(),
-                target: "installation".into(),
-                scope: AuthorizationScope::Installation,
-                timestamp_unix: 100,
-                previous_hash: String::new(),
-                record_hash: String::new(),
-            };
-            audit.record_hash = audit_record_hash(&audit)?;
-            database.audit.push(audit);
-            Ok(())
-        }).unwrap();
+        store
+            .with_database(true, |database| {
+                let role = seeded_admin_role();
+                let grant = seeded_admin_grant();
+                database.roles.insert(role.role_id.as_str().into(), role);
+                database.grants.insert(grant.grant_id.clone(), grant);
+                database.rbac_revision = 1;
+                let mut audit = SecurityAuditRecord {
+                    sequence: 1,
+                    rbac_revision: 1,
+                    actor_user_id: "user-01".into(),
+                    action: "bootstrap.complete".into(),
+                    target: "installation".into(),
+                    scope: AuthorizationScope::Installation,
+                    timestamp_unix: 100,
+                    previous_hash: String::new(),
+                    record_hash: String::new(),
+                };
+                audit.record_hash = audit_record_hash(&audit)?;
+                database.audit.push(audit);
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]
@@ -1562,23 +1639,31 @@ mod tests {
         let root = tempdir().unwrap();
         let store = UserSessionStore::open(root.path()).unwrap();
         store.create_user(user()).unwrap();
-        store.create_user(UserRecord::new(
-            "user-02",
-            "operator@avic",
-            hash_password("another correct horse battery staple").unwrap(),
-            100,
-        ).unwrap()).unwrap();
+        store
+            .create_user(
+                UserRecord::new(
+                    "user-02",
+                    "operator@avic",
+                    hash_password("another correct horse battery staple").unwrap(),
+                    100,
+                )
+                .unwrap(),
+            )
+            .unwrap();
         seed_admin_authority(&store);
 
-        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
+        let principal =
+            AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
         let admin_role = seeded_admin_role();
         let viewer_role = RoleDefinition::new(
             RoleId::new("station-viewer").unwrap(),
             "Station viewer",
             1,
             [PermissionId::new("engineering", "tree", "read", 1).unwrap()]
-                .into_iter().collect(),
-        ).unwrap();
+                .into_iter()
+                .collect(),
+        )
+        .unwrap();
         let admin_grant = seeded_admin_grant();
         let viewer_grant = RoleGrant {
             grant_id: "grant-viewer".into(),
@@ -1610,7 +1695,10 @@ mod tests {
         assert_eq!(snapshot.grants.len(), 2);
         assert_eq!(snapshot.audit.len(), 2);
         assert_eq!(snapshot.audit[1].sequence, 2);
-        assert_eq!(snapshot.audit[1].previous_hash, snapshot.audit[0].record_hash);
+        assert_eq!(
+            snapshot.audit[1].previous_hash,
+            snapshot.audit[0].record_hash
+        );
 
         drop(store);
         let reopened = UserSessionStore::open(root.path()).unwrap();
@@ -1650,7 +1738,8 @@ mod tests {
         let root = tempdir().unwrap();
         let store = UserSessionStore::open(root.path()).unwrap();
         store.create_user(user()).unwrap();
-        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
+        let principal =
+            AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
 
         assert_eq!(
             store.replace_rbac_state_authorized(
@@ -1677,22 +1766,32 @@ mod tests {
         let root = tempdir().unwrap();
         let store = UserSessionStore::open(root.path()).unwrap();
         store.create_user(user()).unwrap();
-        store.create_user(UserRecord::new(
-            "user-02",
-            "operator@avic",
-            hash_password("another correct horse battery staple").unwrap(),
-            100,
-        ).unwrap()).unwrap();
+        store
+            .create_user(
+                UserRecord::new(
+                    "user-02",
+                    "operator@avic",
+                    hash_password("another correct horse battery staple").unwrap(),
+                    100,
+                )
+                .unwrap(),
+            )
+            .unwrap();
         seed_admin_authority(&store);
-        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
+        let principal =
+            AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
         let mut viewer_roles = vec![seeded_admin_role()];
-        viewer_roles.push(RoleDefinition::new(
-            RoleId::new("station-viewer").unwrap(),
-            "Station viewer",
-            1,
-            [PermissionId::new("engineering", "tree", "read", 1).unwrap()]
-                .into_iter().collect(),
-        ).unwrap());
+        viewer_roles.push(
+            RoleDefinition::new(
+                RoleId::new("station-viewer").unwrap(),
+                "Station viewer",
+                1,
+                [PermissionId::new("engineering", "tree", "read", 1).unwrap()]
+                    .into_iter()
+                    .collect(),
+            )
+            .unwrap(),
+        );
         let grants = vec![
             seeded_admin_grant(),
             RoleGrant {
@@ -1731,12 +1830,17 @@ mod tests {
         let root = tempdir().unwrap();
         let store = UserSessionStore::open(root.path()).unwrap();
         store.create_user(user()).unwrap();
-        store.create_user(UserRecord::new(
-            "user-02",
-            "operator@avic",
-            hash_password("another correct horse battery staple").unwrap(),
-            100,
-        ).unwrap()).unwrap();
+        store
+            .create_user(
+                UserRecord::new(
+                    "user-02",
+                    "operator@avic",
+                    hash_password("another correct horse battery staple").unwrap(),
+                    100,
+                )
+                .unwrap(),
+            )
+            .unwrap();
         seed_admin_authority(&store);
 
         let project_role = RoleDefinition::new(
@@ -1744,8 +1848,10 @@ mod tests {
             "Project reader",
             1,
             [PermissionId::new("engineering", "tree", "read", 1).unwrap()]
-                .into_iter().collect(),
-        ).unwrap();
+                .into_iter()
+                .collect(),
+        )
+        .unwrap();
         let existing_project_grant = RoleGrant {
             grant_id: "grant-project-b".into(),
             user_id: "user-02".into(),
@@ -1755,13 +1861,21 @@ mod tests {
             granted_by: "user-01".into(),
             granted_at_unix: 150,
         };
-        store.with_database(true, |database| {
-            database.roles.insert(project_role.role_id.as_str().into(), project_role.clone());
-            database.grants.insert(existing_project_grant.grant_id.clone(), existing_project_grant.clone());
-            Ok(())
-        }).unwrap();
+        store
+            .with_database(true, |database| {
+                database
+                    .roles
+                    .insert(project_role.role_id.as_str().into(), project_role.clone());
+                database.grants.insert(
+                    existing_project_grant.grant_id.clone(),
+                    existing_project_grant.clone(),
+                );
+                Ok(())
+            })
+            .unwrap();
 
-        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
+        let principal =
+            AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
         let admin_role = seeded_admin_role();
         let new_project_grant = RoleGrant {
             grant_id: "grant-project-b-2".into(),
@@ -1777,7 +1891,11 @@ mod tests {
                 &principal,
                 AuthorizationScope::project("project-a").unwrap(),
                 vec![admin_role, project_role],
-                vec![seeded_admin_grant(), existing_project_grant, new_project_grant],
+                vec![
+                    seeded_admin_grant(),
+                    existing_project_grant,
+                    new_project_grant
+                ],
                 1,
                 200,
                 "role.assign",
@@ -1797,7 +1915,8 @@ mod tests {
         let store = UserSessionStore::open(root.path()).unwrap();
         store.create_user(user()).unwrap();
         seed_admin_authority(&store);
-        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
+        let principal =
+            AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
 
         assert_eq!(
             store.replace_rbac_state_authorized(
@@ -1843,7 +1962,8 @@ mod tests {
         let store = UserSessionStore::open(root.path()).unwrap();
         store.create_user(user()).unwrap();
         seed_admin_authority(&store);
-        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
+        let principal =
+            AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
 
         assert_eq!(
             store.replace_rbac_state_authorized(
@@ -1875,7 +1995,10 @@ mod tests {
         fs::write(path, tampered).unwrap();
 
         let reopened = UserSessionStore::open(root.path()).unwrap();
-        assert_eq!(reopened.rbac_snapshot(), Err(SecurityStoreError::AuditCorrupt));
+        assert_eq!(
+            reopened.rbac_snapshot(),
+            Err(SecurityStoreError::AuditCorrupt)
+        );
     }
 
     fn first_admin_user() -> UserRecord {
@@ -1884,7 +2007,8 @@ mod tests {
             "admin@avic",
             hash_password("first admin secure password phrase").unwrap(),
             100,
-        ).unwrap()
+        )
+        .unwrap()
     }
 
     #[test]
@@ -1893,13 +2017,13 @@ mod tests {
         let store = UserSessionStore::open(root.path()).unwrap();
         let challenge = issue_bootstrap_challenge_token().unwrap();
         let challenge_secret = challenge.expose().to_owned();
-        store.provision_bootstrap_challenge(&challenge, 100, 400).unwrap();
+        store
+            .provision_bootstrap_challenge(&challenge, 100, 400)
+            .unwrap();
 
-        store.bootstrap_first_admin(
-            &challenge_secret,
-            first_admin_user(),
-            200,
-        ).unwrap();
+        store
+            .bootstrap_first_admin(&challenge_secret, first_admin_user(), 200)
+            .unwrap();
 
         let loaded = store.user_by_id("admin-01").unwrap();
         assert!(loaded.enabled);
@@ -1909,7 +2033,9 @@ mod tests {
         assert_eq!(snapshot.grants.len(), 1);
         assert_eq!(snapshot.grants[0].scope, AuthorizationScope::Installation);
         assert_eq!(snapshot.grants[0].user_id, "admin-01");
-        assert!(snapshot.roles[0].permissions.contains(&PermissionId::system_admin()));
+        assert!(snapshot.roles[0]
+            .permissions
+            .contains(&PermissionId::system_admin()));
         assert_eq!(snapshot.audit.len(), 1);
         assert_eq!(snapshot.audit[0].action, "bootstrap.first_admin");
 
@@ -1923,7 +2049,9 @@ mod tests {
             store.bootstrap_first_admin(&challenge_secret, first_admin_user(), 201),
             Err(SecurityStoreError::BootstrapClosed)
         );
-        let attempts = store.with_database(false, |database| Ok(database.bootstrap_attempts.clone())).unwrap();
+        let attempts = store
+            .with_database(false, |database| Ok(database.bootstrap_attempts.clone()))
+            .unwrap();
         assert_eq!(attempts.len(), 2);
         assert_eq!(attempts[1].outcome, BootstrapAttemptOutcome::Closed);
     }
@@ -1933,7 +2061,9 @@ mod tests {
         let root = tempdir().unwrap();
         let store = UserSessionStore::open(root.path()).unwrap();
         let challenge = issue_bootstrap_challenge_token().unwrap();
-        store.provision_bootstrap_challenge(&challenge, 100, 400).unwrap();
+        store
+            .provision_bootstrap_challenge(&challenge, 100, 400)
+            .unwrap();
 
         for attempt in 0..4 {
             assert_eq!(
@@ -1948,20 +2078,27 @@ mod tests {
         drop(store);
 
         let reopened = UserSessionStore::open(root.path()).unwrap();
-        let attempts = reopened.with_database(false, |database| Ok(database.bootstrap_attempts.clone())).unwrap();
+        let attempts = reopened
+            .with_database(false, |database| Ok(database.bootstrap_attempts.clone()))
+            .unwrap();
         assert_eq!(attempts.len(), 5);
-        assert_eq!(attempts[4].outcome, BootstrapAttemptOutcome::AttemptsExhausted);
+        assert_eq!(
+            attempts[4].outcome,
+            BootstrapAttemptOutcome::AttemptsExhausted
+        );
         assert!(reopened.user_by_username("admin@avic").is_err());
-        let state_revision = reopened.with_database(false, |database| Ok(database.bootstrap_revision)).unwrap();
+        let state_revision = reopened
+            .with_database(false, |database| Ok(database.bootstrap_revision))
+            .unwrap();
 
         let replacement = issue_bootstrap_challenge_token().unwrap();
-        reopened.reissue_bootstrap_challenge(&replacement, state_revision, 200, 500).unwrap();
+        reopened
+            .reissue_bootstrap_challenge(&replacement, state_revision, 200, 500)
+            .unwrap();
         let replacement_secret = replacement.expose().to_owned();
-        reopened.bootstrap_first_admin(
-            &replacement_secret,
-            first_admin_user(),
-            210,
-        ).unwrap();
+        reopened
+            .bootstrap_first_admin(&replacement_secret, first_admin_user(), 210)
+            .unwrap();
         assert_eq!(reopened.rbac_snapshot().unwrap().revision, 1);
     }
 
@@ -1971,21 +2108,25 @@ mod tests {
         let store = UserSessionStore::open(root.path()).unwrap();
         let challenge = issue_bootstrap_challenge_token().unwrap();
         let secret = challenge.expose().to_owned();
-        store.provision_bootstrap_challenge(&challenge, 100, 200).unwrap();
+        store
+            .provision_bootstrap_challenge(&challenge, 100, 200)
+            .unwrap();
 
         assert_eq!(
             store.bootstrap_first_admin(&secret, first_admin_user(), 200),
             Err(SecurityStoreError::BootstrapExpired)
         );
-        let state_revision = store.with_database(false, |database| Ok(database.bootstrap_revision)).unwrap();
+        let state_revision = store
+            .with_database(false, |database| Ok(database.bootstrap_revision))
+            .unwrap();
         let replacement = issue_bootstrap_challenge_token().unwrap();
-        store.reissue_bootstrap_challenge(&replacement, state_revision, 201, 600).unwrap();
+        store
+            .reissue_bootstrap_challenge(&replacement, state_revision, 201, 600)
+            .unwrap();
         let replacement_secret = replacement.expose().to_owned();
-        store.bootstrap_first_admin(
-            &replacement_secret,
-            first_admin_user(),
-            202,
-        ).unwrap();
+        store
+            .bootstrap_first_admin(&replacement_secret, first_admin_user(), 202)
+            .unwrap();
         assert_eq!(store.rbac_snapshot().unwrap().revision, 1);
     }
 
@@ -1995,7 +2136,9 @@ mod tests {
         let store = UserSessionStore::open(root.path()).unwrap();
         let challenge = issue_bootstrap_challenge_token().unwrap();
         let secret = challenge.expose().to_owned();
-        store.provision_bootstrap_challenge(&challenge, 100, 400).unwrap();
+        store
+            .provision_bootstrap_challenge(&challenge, 100, 400)
+            .unwrap();
 
         let first_store = store.clone();
         let first_secret = secret.clone();
@@ -2005,19 +2148,30 @@ mod tests {
         let second_store = store.clone();
         let second_secret = secret.clone();
         let second = thread::spawn(move || {
-            second_store.bootstrap_first_admin(&second_secret, UserRecord::new(
-                "admin-02",
-                "second-admin@avic",
-                hash_password("second admin secure password phrase").unwrap(),
-                100,
-            ).unwrap(), 200)
+            second_store.bootstrap_first_admin(
+                &second_secret,
+                UserRecord::new(
+                    "admin-02",
+                    "second-admin@avic",
+                    hash_password("second admin secure password phrase").unwrap(),
+                    100,
+                )
+                .unwrap(),
+                200,
+            )
         });
         let results = [first.join().unwrap(), second.join().unwrap()];
         assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
         assert_eq!(store.rbac_snapshot().unwrap().revision, 1);
-        let database = store.with_database(false, |database| {
-            Ok((database.users.len(), database.grants.len(), database.bootstrap_consumed))
-        }).unwrap();
+        let database = store
+            .with_database(false, |database| {
+                Ok((
+                    database.users.len(),
+                    database.grants.len(),
+                    database.bootstrap_consumed,
+                ))
+            })
+            .unwrap();
         assert_eq!(database, (1, 1, true));
     }
 
@@ -2026,7 +2180,9 @@ mod tests {
         let root = tempdir().unwrap();
         let store = UserSessionStore::open(root.path()).unwrap();
         let challenge = issue_bootstrap_challenge_token().unwrap();
-        store.provision_bootstrap_challenge(&challenge, 100, 400).unwrap();
+        store
+            .provision_bootstrap_challenge(&challenge, 100, 400)
+            .unwrap();
 
         assert_eq!(
             store.create_user(first_admin_user()),
