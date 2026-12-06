@@ -27,12 +27,14 @@ def test_physical_network_and_protocol_channel_are_persisted_in_hierarchy(tmp_pa
             'protocol': 'bacnet/ip', 'name': 'BACnet/IP'
         })
         assert channel.status_code == 201, channel.text
-        tree = client.get('/api/engineering/tree').json()
-        n = tree['projects'][0]['stations'][0]['networks'][0]
-        assert n['id'] == network.json()['id']
-        assert n['interface_name'] == 'Ethernet Test'
-        assert n['channels'][0]['id'] == channel.json()['id']
-        assert n['channels'][0]['configured'] is True
+        network_record = app.state.core.repository.get_record(network.json()['id'])
+        channel_record = app.state.core.repository.get_record(channel.json()['id'])
+        assert network_record['entity_type'] == 'PhysicalNetwork'
+        assert network_record['payload']['interface_name'] == 'Ethernet Test'
+        assert channel_record['entity_type'] == 'ProtocolChannel'
+        assert channel_record['payload']['network_id'] == network.json()['id']
+        # Physical topology is no longer synthesized by the retired Python tree.
+        assert client.get('/api/engineering/tree').status_code == 404
 
 
 def test_network_and_channel_deletion_respects_dependencies(tmp_path, monkeypatch):
