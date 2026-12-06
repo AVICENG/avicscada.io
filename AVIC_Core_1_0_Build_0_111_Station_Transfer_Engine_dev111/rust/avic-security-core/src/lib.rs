@@ -182,7 +182,7 @@ pub fn hash_csrf_token(token: &str) -> Result<TokenHash, SecurityError> {
 }
 
 fn token_hash(domain: &[u8], token: &str) -> Result<TokenHash, SecurityError> {
-    let decoded = URL_SAFE_NO_PAD
+    let mut decoded = URL_SAFE_NO_PAD
         .decode(token)
         .map_err(|_| SecurityError::InvalidToken)?;
     if decoded.len() != TOKEN_BYTES {
