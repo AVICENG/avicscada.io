@@ -487,16 +487,39 @@ impl UserSessionStore {
     ) -> Result<(), SecurityStoreError> {
         validate_user(&user)?;
         let result = self.with_database(true, |database| {
-            if database.bootstrap_consumed
-                || !database.users.is_empty()
-                || database.rbac_revision != 0
-            {
+            if database.bootstrap_consumed {
+                let challenge = database.bootstrap_challenge.as_mut()
+                    .ok_or(SecurityStoreError::BootstrapClosed)?;
+                challenge.revision = challenge.revision
+                    .checked_add(1)
+                    .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
+                append_bootstrap_attempt(database, now_unix, BootstrapAttemptOutcome::Closed)?;
+                return Ok(Err(SecurityStoreError::BootstrapClosed));
+            }
+            if !database.users.is_empty() || database.rbac_revision != 0 {
                 return Err(SecurityStoreError::BootstrapClosed);
             }
             let challenge = database.bootstrap_challenge.as_ref()
                 .ok_or(SecurityStoreError::BootstrapNotArmed)?;
             if challenge.closed {
-                return Err(SecurityStoreError::BootstrapClosed);
+                let exhausted = challenge.failed_attempts >= challenge.max_attempts;
+                let challenge = database.bootstrap_challenge.as_mut()
+                    .ok_or(SecurityStoreError::BootstrapNotArmed)?;
+                challenge.revision = challenge.revision
+                    .checked_add(1)
+                    .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
+                let outcome = if exhausted {
+                    BootstrapAttemptOutcome::AttemptsExhausted
+                } else {
+                    BootstrapAttemptOutcome::Closed
+                };
+                append_bootstrap_attempt(database, now_unix, outcome)?;
+                let error = if exhausted {
+                    SecurityStoreError::BootstrapAttemptsExceeded
+                } else {
+                    SecurityStoreError::BootstrapClosed
+                };
+                return Ok(Err(error));
             }
             if now_unix < challenge.created_at_unix || now_unix >= challenge.expires_at_unix {
                 let challenge = database.bootstrap_challenge.as_mut()
