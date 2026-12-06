@@ -136,6 +136,8 @@ pub struct VerifiedDeviceIdentity {
     pub manufacturer: Option<String>,
     pub model: Option<String>,
     pub evidence_ids: Vec<String>,
+    /// Immutable evidence captured when the identity was verified.
+    pub evidence: Vec<IdentityEvidence>,
     /// Confidence in basis points: 0..=10_000.
     pub confidence_basis_points: u16,
 }
@@ -294,6 +296,7 @@ pub enum StationModelError {
     UnknownPointDevice(String),
     InvalidDiscoveryObservation(String),
     UnknownDiscoveryDriver(String),
+    DiscoveryProtocolMismatch(String),
     RevisionConflict { expected: u64, actual: u64 },
     InvalidNextRevision { expected: u64, actual: u64 },
     IdentityChanged,
@@ -397,16 +400,29 @@ pub fn validate_station_document(
                         });
                     }
                     if let Some(identity) = &device.verified_identity {
+                        let evidence_ids: BTreeSet<&str> = identity.evidence.iter()
+                            .map(|evidence| evidence.id.as_str()).collect();
+                        let listed_ids: BTreeSet<&str> = identity.evidence_ids.iter()
+                            .map(String::as_str).collect();
+                        let manufacturer_supported = identity.manufacturer.as_ref().map_or(true, |value|
+                            identity.evidence.iter().any(|e| e.field == IdentityField::Manufacturer && &e.value == value));
+                        let model_supported = identity.model.as_ref().map_or(true, |value|
+                            identity.evidence.iter().any(|e| e.field == IdentityField::Model && &e.value == value));
                         if identity.evidence_ids.is_empty()
+                            || identity.evidence.is_empty()
                             || identity.confidence_basis_points > 10_000
                             || identity.manufacturer.as_deref().is_some_and(|v| !valid_name(v))
                             || identity.model.as_deref().is_some_and(|v| !valid_name(v))
                             || (identity.manufacturer.is_none() && identity.model.is_none())
+                            || evidence_ids.len() != identity.evidence.len()
+                            || listed_ids != evidence_ids
+                            || !manufacturer_supported
+                            || !model_supported
                         {
                             return Err(StationModelError::InvalidVerifiedIdentity(device.id.clone()));
                         }
-                        for evidence_id in &identity.evidence_ids {
-                            if !valid_id(evidence_id) {
+                        for evidence in &identity.evidence {
+                            if !valid_id(&evidence.id) || !valid_name(&evidence.value) || !valid_name(&evidence.source) {
                                 return Err(StationModelError::InvalidVerifiedIdentity(device.id.clone()));
                             }
                         }
@@ -467,10 +483,16 @@ pub fn validate_station_document(
         if !ids.insert(format!("discovery/{}", observation.id)) {
             return Err(StationModelError::DuplicateId(observation.id.clone()));
         }
-        let driver_exists = document.stations.iter().any(|station| station.networks.iter()
-            .any(|network| network.drivers.iter().any(|driver| driver.id == observation.source_driver_id)));
-        if !driver_exists {
-            return Err(StationModelError::UnknownDiscoveryDriver(observation.source_driver_id.clone()));
+        let source_driver = document.stations.iter().flat_map(|station| station.networks.iter())
+            .flat_map(|network| network.drivers.iter())
+            .find(|driver| driver.id == observation.source_driver_id)
+            .ok_or_else(|| StationModelError::UnknownDiscoveryDriver(observation.source_driver_id.clone()))?;
+        let source_manifest = manifests.get(&(source_driver.manifest_id.as_str(), source_driver.manifest_version))
+            .ok_or_else(|| StationModelError::UnknownManifest {
+                driver_id: source_driver.id.clone(), manifest_id: source_driver.manifest_id.clone(),
+            })?;
+        if source_manifest.protocol != observation.protocol {
+            return Err(StationModelError::DiscoveryProtocolMismatch(observation.id.clone()));
         }
         let mut evidence_ids = BTreeSet::new();
         for evidence in &observation.identity_evidence {
