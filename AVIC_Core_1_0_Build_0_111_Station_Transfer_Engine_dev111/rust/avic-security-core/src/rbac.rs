@@ -230,7 +230,10 @@ pub fn authorize(
     roles: &[RoleDefinition],
     grants: &[RoleGrant],
 ) -> AuthorizationDecision {
-    if !scope.is_valid() || validate_object_id(principal.user_id()).is_err() {
+    if !permission.is_valid()
+        || !scope.is_valid()
+        || validate_object_id(principal.user_id()).is_err()
+    {
         return AuthorizationDecision::Deny(DenyReason::InvalidRequest);
     }
 
@@ -261,8 +264,12 @@ pub fn authorize(
         let Some(role) = role_map.get(&grant.role_id) else {
             return AuthorizationDecision::Deny(DenyReason::UnknownRole);
         };
+        let declares_system_admin = role.permissions.contains(&PermissionId::system_admin());
+        if declares_system_admin && grant.scope != AuthorizationScope::Installation {
+            return AuthorizationDecision::Deny(DenyReason::InvalidRequest);
+        }
         let admin_wildcard = grant.scope == AuthorizationScope::Installation
-            && role.permissions.contains(&PermissionId::system_admin());
+            && declares_system_admin;
         if grant.scope == *scope || admin_wildcard {
             matching_grant = true;
             if role.permissions.contains(permission) || admin_wildcard {
@@ -390,11 +397,31 @@ mod tests {
     }
 
     #[test]
-    fn system_admin_on_project_scope_is_not_a_wildcard() {
+    fn system_admin_on_project_scope_is_rejected_even_for_same_scope_request() {
         let p = principal("user-01");
-        let roles = [role("admin", &[PermissionId::system_admin()])];
+        let admin = PermissionId::system_admin();
+        let roles = [role("admin", &[admin.clone()])];
         let grants = [grant("user-01", "admin", AuthorizationScope::project("project-a").unwrap())];
-        assert_eq!(authorize(&p, &perm(), &AuthorizationScope::station("station-a").unwrap(), &roles, &grants), AuthorizationDecision::Deny(DenyReason::NoMatchingGrant));
+        assert_eq!(
+            authorize(&p, &admin, &AuthorizationScope::project("project-a").unwrap(), &roles, &grants),
+            AuthorizationDecision::Deny(DenyReason::InvalidRequest)
+        );
+        assert_eq!(
+            authorize(&p, &perm(), &AuthorizationScope::station("station-a").unwrap(), &roles, &grants),
+            AuthorizationDecision::Deny(DenyReason::InvalidRequest)
+        );
+    }
+
+    #[test]
+    fn malformed_requested_permission_is_denied() {
+        let p = principal("user-01");
+        let malformed: PermissionId = serde_json::from_str(
+            r#"{"namespace":"Engineering","resource":"tree","action":"read","version":1}"#
+        ).unwrap();
+        assert_eq!(
+            authorize(&p, &malformed, &AuthorizationScope::project("project-a").unwrap(), &[], &[]),
+            AuthorizationDecision::Deny(DenyReason::InvalidRequest)
+        );
     }
 
     #[test]
