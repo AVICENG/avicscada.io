@@ -317,6 +317,19 @@ mod tests {
     }
 
     #[test]
+    fn malformed_and_wrong_length_tokens_are_rejected() {
+        assert_eq!(
+            token_hash(SESSION_TOKEN_DOMAIN, "short"),
+            Err(SecurityError::InvalidToken)
+        );
+        let wrong_length = URL_SAFE_NO_PAD.encode([0x42u8; TOKEN_BYTES - 1]);
+        assert_eq!(
+            token_hash(SESSION_TOKEN_DOMAIN, &wrong_length),
+            Err(SecurityError::InvalidToken)
+        );
+    }
+
+    #[test]
     fn csrf_verification_is_bound_to_token_purpose() {
         let issued = issue_session_tokens().unwrap();
         let csrf_hash = issued.csrf.csrf_storage_hash().unwrap();
