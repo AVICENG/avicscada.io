@@ -32,18 +32,29 @@
 
 Целевой путь инженерии и исполнения:
 
-`Python AVIC Core → Project Store / Compiler → Station Artifacts → Deployment Manager → Rust Supervisor + Rust Station Runtime`
+`HTML5/JavaScript Workbench → Rust Engineering API / Rust Engineering Core → Project Store / Compiler / Artifact Builder → Rust Deployment Manager → Rust Supervisor + Rust Station Runtime`
 
-### 2.1 Python AVIC Core — Engineering / Configuration Plane
+Workbench — клиент versioned Rust APIs. Он отвечает за пользовательское представление, редактирование и взаимодействие, но не хранит вторую каноническую модель. Rust Engineering Core — единственный владелец инженерной конфигурации и сборки. Rust Supervisor и Rust Station Runtime остаются раздельными владельцами process lifecycle и station execution/data plane соответственно.
 
-Владеет:
-- инженерными проектами, объектной моделью и конфигурацией Project / Station / Network / Driver Instance / Point;
-- редакторами, FBD-моделями и компиляцией проекта в версионированные Station Artifacts;
-- Driver Manager, реестром/подписями пакетов, лицензией, RBAC, пользовательскими полномочиями и аудитом;
-- Deployment Manager: подготовкой, проверкой совместимости, staging и запросом активации;
-- инженерными операциями и наблюдаемостью через публичные Runtime API.
+### 2.1 Rust Engineering Core — Engineering / Configuration Plane
 
-Core не является владельцем OS process handles C Workers, не запускает и не завершает Worker напрямую через Popen/CreateProcess и не является production WAL writer. После завершения миграции управление процессами выполняется через Rust Supervisor API.
+Rust Engineering Core владеет:
+- canonical Project / Application / Station / Network / Driver Instance / Device / Point model, stable IDs, typed relations, revisions и validation;
+- Station configuration и engineering resources, включая FBD graph/pages, Graphics pages, bindings, schedules и инженерные сервисы;
+- FBD type system, block/port contracts, graph validation, compiler/IR и immutable Station Artifact build;
+- Engineering Tree API, typed read/query APIs, typed mutation commands, revision/CAS checks и canonical search/navigation;
+- Driver catalog/manifests и configured Driver Instance model; обнаружение устройств/точек остаётся evidence-based inbox до явного принятия инженером;
+- license enforcement, user identity integration, server-side RBAC/scopes, audit и security policy через отдельные Rust services;
+- Rust Deployment Manager: compatibility validation, staging, activation request, Artifact ID/Generation coordination and deployment history.
+
+HTML5/JavaScript Workbench:
+- отображает дерево и views из Rust Engineering APIs;
+- предоставляет редакторы FBD/Graphics и Inspector/Palette как клиентские представления canonical model;
+- отправляет изменения только как versioned typed commands с object IDs, expected revisions и идемпотентным request identity;
+- не считается границей безопасности: capabilities в UI — подсказки, а авторизация и аудит выполняются на стороне Rust;
+- не создаёт synthetic Devices/Points и не хранит собственную authoritative copy инженерной модели.
+
+Python не является целевым компонентом Engineering Plane, Runtime, API host или Workbench backend. Существующие Python services, FastAPI routes, editors, DriverManager и persistence consumers могут временно оставаться только как migration/compatibility paths до инвентаризации, переноса и проверки каждого consumer. Они должны быть явно помечены LEGACY / NON-EXECUTING там, где это применимо, не могут создавать второй source of truth или production fallback и удаляются после прохождения consumer audit, API parity, security и Windows/Linux regression gates.
 
 ### 2.2 Rust Supervisor — Process Control Plane
 
@@ -63,7 +74,7 @@ Supervisor **не**:
 - исполняет полевые протоколы или HVAC/FBD control logic;
 - обходит Command Engine, OWN, Lease, arbitration или safety interlocks.
 
-Supervisor остаётся единственным владельцем lifecycle каждого Worker. Никакой Python Core service, adapter или watchdog не может параллельно запускать/останавливать тот же процесс.
+Supervisor остаётся единственным владельцем lifecycle каждого Worker. Никакой Rust Engineering API service, HTML5 client, transitional Python service, adapter или watchdog не может параллельно запускать/останавливать тот же процесс.
 
 ### 2.3 Rust Station Runtime — Execution / Data Plane
 
@@ -90,7 +101,7 @@ KNX реализуется как отдельный C Worker под едины�
 
 ## 3. Обязательная языковая политика драйверов — C Workers only
 
-**Все протокольные драйверы AVIC реализуются как отдельные C Worker-процессы. Исключений по языку исполнения нет, включая KNX.** Rust Supervisor является единственным владельцем их OS lifecycle; Rust Station Runtime — владельцем Point/Signal, FBD и Command Engine. Python Core/Engineering остаётся control/configuration/compilation/deployment plane и не исполняет протоколы.
+**Все протокольные драйверы AVIC реализуются как отдельные C Worker-процессы. Исключений по языку исполнения нет, включая KNX.** Rust Supervisor является единственным владельцем их OS lifecycle; Rust Station Runtime — владельцем Point/Signal, FBD и Command Engine. Rust Engineering Core владеет control/configuration/compilation/deployment plane и не исполняет протоколы.
 
 - BACnet/IP и будущий BACnet MS/TP — C Worker.
 - Modbus TCP и Modbus RTU — C Worker.
@@ -194,7 +205,7 @@ Worker Data Plane v1.0:
 - Station Runtime — единственный владелец текущих Point/Signal values, quality, timestamps, Generation и sequence.
 - FBD хранится как часть Station Project в инженерной модели Core, компилируется в versioned Station Artifact и исполняется Station Runtime.
 - Один и тот же скомпилированный FBD model должен иметь целевой runtime path как для PC SCADA, так и для будущих Linux/JACE-подобных контроллеров.
-- Python Core может author/compile/inspect FBD, но не является production execution engine для deployed controller logic.
+- Rust Engineering Core владеет authoring, validation и compilation FBD; HTML5/JavaScript Workbench является его клиентом. Production execution deployed controller logic принадлежит только Rust Station Runtime.
 - FBD Scheduler не находится в Rust Supervisor и не запускается как независимый конкурирующий scheduler в Python после migration.
 - Каждый FBD block имеет stable Block ID, block type и versioned state schema; Station Artifact фиксирует используемые block versions и dependencies. Добавление/удаление/обновление блока не должно молча ломать существующий проект или менять состояние блоков без явной migration policy.
 - При activate Runtime проверяет совместимость block/state schemas и выполняет только объявленную детерминированную migration; если обязательная migration невозможна, activate отклоняется и активная Generation остаётся неизменной. Таймеры, интеграторы, PID, latch и edge-trigger state нельзя молча сбрасывать.
@@ -239,7 +250,7 @@ Worker Data Plane v1.0:
 - Ingress WAL принадлежит только Rust Station Runtime.
 - Rust Supervisor не открывает, не блокирует, не читает и не пишет telemetry WAL.
 - C Workers не имеют filesystem доступа к WAL и не назначают commit index.
-- Python Core не является production persistence fallback.
+- Rust Engineering Core и его Durable Project Store являются единственным engineering configuration persistence owner; они не являются telemetry WAL и не служат fallback для Station Runtime.
 - WAL содержит проверенные telemetry batches и доверенные Station/Artifact/Worker/Generation metadata; command journal физического управления отделён.
 - Восстановление принимает только непрерывный verified prefix; incomplete final tail может быть обрезан по строгим правилам; complete corruption приводит к fail-closed и сохранению исходного файла.
 - Один batch — атомарная транзакция всех Point samples и соответствующего Point Sequence cursor.
@@ -314,7 +325,7 @@ Architecture Gate должен блокировать PR без обязател
 - UDS/Named Pipe Worker Data Plane endpoint managers не должны запускаться внутри Supervisor как telemetry proxy. До production enablement требуется отдельный Station Runtime-owned execution boundary; Supervisor передаёт только проверенные control-plane binding snapshots (Worker ID, PID/process identity, Generation, lifecycle/readiness), не telemetry payload.
 - Текущий Worker Data Plane admission остаётся foundation: C SDK/transport integration, отдельная Station Runtime ownership и полный Driver Admission Gate должны быть подтверждены для каждого Worker. Никакой драйвер не считается production-ready только по наличию parser, codec или unit tests.
 - DEV349B предоставляет WAL record codec/scanner; DEV349C на текущем этапе предоставляет file-header design/codec. File writer, OS lock, durable flush, recovery/truncation и durable ACK не заявляются до фактической реализации и Linux/Windows acceptance.
-- Текущий `knx_adapter.py` создаётся in-process внутри Python DriverManager и напрямую получает `core.point_runtime`; это LEGACY / NON-EXECUTING и не соответствует production target. Production target — отдельный KNXnet/IP C Worker под единым Rust Supervisor C Worker lifecycle и прямым binary bounded Data Plane ingress в Station Runtime. Python DriverManager остаётся только catalog/configuration/inventory facade; xknx/Python Adapter Host не допускаются в production.
+- Текущий `knx_adapter.py` создаётся in-process внутри Python DriverManager и напрямую получает `core.point_runtime`; это LEGACY / NON-EXECUTING и не соответствует production target. Production target — отдельный KNXnet/IP C Worker под единым Rust Supervisor C Worker lifecycle и прямым binary bounded Data Plane ingress в Station Runtime. Rust Engineering Core owns the Driver Catalog / configuration / inventory API; any remaining Python DriverManager is transitional LEGACY / NON-EXECUTING only and is removed after consumer migration. xknx/Python Adapter Host are not allowed in production.
 - До доказательства указанной границы никакой telemetry hot path, Point Runtime или WAL не включается в production через Supervisor Host process. Временный foundation-код не создаёт права на изменение целевой архитектуры.
 
 Следующее архитектурное изменение, которое переносит Station Runtime из foundation в исполняемую подсистему, обязано определить process boundary, authenticated control binding contract с Supervisor, прямое Worker ↔ Station Runtime transport, Windows/Linux service lifecycle и failover/restart semantics до подключения production Workers.
@@ -505,7 +516,7 @@ Control Plane transport использует отдельный bounded byte-str
 
 - **Linux UDS — implemented slice:** `station_control_uds.rs` uses a separate Station Control socket path, `SO_PEERCRED` UID/GID allowlist, protected parent directory (0710), socket mode 0660, inode-safe cleanup, fixed worker pool (1..=32), bounded connection queue and absolute per-connection I/O deadline. It routes only AVCS frames through `StationRuntimeControlClient`.
 - **Windows Named Pipe — implemented slice:** `station_control_named_pipe.rs` uses a separate `avic-station-control-` pipe prefix, explicit DACL for Runtime SID + allowed client SIDs, `FILE_FLAG_FIRST_PIPE_INSTANCE`, `PIPE_REJECT_REMOTE_CLIENTS`, post-write client token impersonation/SID verification, overlapped deadline-bound I/O and fixed 1..=16 workers. It routes only AVCS frames through `StationRuntimeControlClient`.
-- These adapters are separate from Host Control UDS/Named Pipe endpoints (Python Core → Supervisor). Those endpoints retain their existing JSON Host Control protocol and are not reused for Station Runtime Control.
+- These adapters are separate from Host Control UDS/Named Pipe endpoints (Rust Engineering Core / Deployment Manager → Supervisor). Those endpoints retain their existing JSON Host Control protocol and are not reused for Station Runtime Control.
 - `StationRuntimeNode` is added as the lifecycle wrapper for this in-process slice: it starts the Station Runtime owner plus one platform endpoint, stops accepting new requests, joins endpoint workers, then shuts down the Runtime owner. It is not the AVIC Runtime Host bootstrap and does not load or verify Artifacts, SecretStore credentials or durable Epoch state.
 
 **Still not integrated in production bootstrap:** Runtime Host does not yet create `StationRuntimeNode` from a verified/activated Artifact, load its trusted binding/capability manifest and SecretStore scoped key, run the pre-session AVCH handshake, register the resulting session key into StationRuntime, and own start/stop/recovery of the matching Station Control endpoint. The present Linux/Windows transport tests exercise the endpoint and Runtime owner in one test process; separate-process launch/restart/credential-handoff acceptance remains mandatory. Do not mark the Supervisor ↔ Station Runtime channel production-ready until bootstrap, OS-protected secret handoff, persistent Epoch/replay state and cross-process fault tests are complete.
@@ -528,9 +539,9 @@ Replay guard bounded и in-memory. Он предотвращает повтор 
 
 ## 19. Cold Start, автономный запуск и Last-Known-Good Artifact
 
-Будущий контроллер обязан запускать локальную Station без доступности Python AVIC Core/центрального Deployment Manager.
+Будущий контроллер обязан запускать локальную Station без доступности центрального Rust Engineering Core / Deployment Manager.
 
-- OS service manager запускает Rust Supervisor при загрузке ОС. Supervisor не ждёт Python Core или сеть Engineering Plane для старта локальной станции.
+- OS service manager запускает Rust Supervisor при загрузке ОС. Supervisor не ждёт центральный Rust Engineering API или сеть Engineering Plane для старта локальной станции.
 - Локальный protected deployment store содержит подписанный activation manifest, active Artifact ID/digest/Generation, совместимый Runtime/Worker manifest и отдельный Last-Known-Good (LKG) Artifact reference.
 - Supervisor проверяет manifest signature, digest, Station identity, anti-rollback revision, runtime compatibility и наличие всех обязательных файлов до старта Station Runtime.
 - Station Runtime восстанавливает своё состояние/WAL и подтверждает readiness; Worker launch выполняется только после восстановления Runtime и успешного Control-to-Data binding handshake.
@@ -679,7 +690,7 @@ PR не может пройти Architecture Gate, если обязательн
 Ни один из этих пунктов не объявляется реализованным данным ADR change. Production enablement остаётся запрещённым до соответствующих implementation and acceptance gates.
 
 SNMP также реализуется как отдельный C Worker.
-Python остаётся Engineering Plane и не запускает протокольные драйверы.
+Rust Engineering Core является Engineering Plane; Python остаётся только временным migration/compatibility legacy до удаления всех production consumers и не запускает протокольные драйверы.
 SNMPv1/v2c read-only polling — первый функциональный этап; SNMPv3 USM authPriv обязателен как целевой security этап. SET запрещён до Command Engine integration. Trap/Inform требуют отдельной durable event receipt policy.
 
 ### 24.1 Implementation truth — Supervisor / Runtime seam
