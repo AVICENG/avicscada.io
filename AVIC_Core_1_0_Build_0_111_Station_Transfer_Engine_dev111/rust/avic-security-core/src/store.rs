@@ -398,6 +398,17 @@ impl UserSessionStore {
             {
                 return Err(SecurityStoreError::DuplicateUsername);
             }
+            let mut proposed_users = database.users.clone();
+            proposed_users.insert(proposed.user_id.clone(), proposed.clone());
+            if database.rbac_revision > 0
+                && !has_enabled_installation_admin(
+                    &proposed_users,
+                    &database.roles,
+                    &database.grants,
+                )
+            {
+                return Err(SecurityStoreError::LastAdminRequired);
+            }
             database
                 .users
                 .insert(proposed.user_id.clone(), proposed.clone());
@@ -713,6 +724,7 @@ impl UserSessionStore {
             for grant in proposed_grants {
                 grant.validate().map_err(|_| SecurityStoreError::InvalidRbacState)?;
                 if !database.users.contains_key(&grant.user_id)
+                    || grant.granted_by != principal.user_id()
                     || !database.users.contains_key(&grant.granted_by)
                     || !next_roles.contains_key(grant.role_id.as_str())
                 {
@@ -1124,7 +1136,9 @@ mod tests {
             RoleId::new("security-admin").unwrap(),
             "Security administrator",
             1,
-            [rbac_write_permission()].into_iter().collect(),
+            [rbac_write_permission(), PermissionId::system_admin()]
+                .into_iter()
+                .collect(),
         ).unwrap()
     }
 
