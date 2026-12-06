@@ -1197,7 +1197,7 @@ mod tests {
             decode_project_document(unknown, &registry),
             Err(ProjectModelError::Serialization(_))
         ));
-        let unsupported = br#"{"schema_version":2,"project":{"id":"site-a","name":"Site A","revision":1,"applications":[]}}"#;
+        let unsupported = br#"{"schema_version":3,"project":{"id":"site-a","name":"Site A","revision":1,"applications":[]}}"#;
         assert_eq!(
             decode_project_document(unsupported, &registry),
             Err(ProjectModelError::UnsupportedDocumentSchema(3))
