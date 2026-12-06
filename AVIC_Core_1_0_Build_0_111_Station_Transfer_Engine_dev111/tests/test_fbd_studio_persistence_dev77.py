@@ -41,7 +41,7 @@ def test_logic_route_uses_studio_111_and_separate_project_fbd_apis(tmp_path):
     response = client.get("/logic")
     assert response.status_code == 200
     assert "FBD Workbench 1.1.1" in response.text
-    assert "Инженерное дерево AVIC" in response.text
+    assert "Проекты · Станции · FBD" in response.text
     assert "/api/projects/tree" in response.text
     assert "/api/engineering/tree" not in response.text
     assert "startDrag(e,id)" in response.text
