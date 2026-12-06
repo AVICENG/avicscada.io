@@ -2215,7 +2215,8 @@ mod tests {
 
     #[test]
     fn point_snapshot_page_reads_more_than_one_batch_without_station_limit() {
-        let runtime = StationRuntime::new("station-page-test", 11).unwrap();
+        let mut runtime = StationRuntime::new("station-page-test", 11).unwrap();
+        runtime.start().unwrap();
         let service =
             StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
         let client = service.client();
@@ -2228,7 +2229,7 @@ mod tests {
             .unwrap();
         assert_eq!(page.station_id, "station-page-test");
         assert_eq!(page.generation, 11);
-        assert_eq!(page.runtime_state, StationRuntimeState::Prepared);
+        assert_eq!(page.runtime_state, StationRuntimeState::Running);
         assert_eq!(page.points.len(), MAX_POINT_SNAPSHOT_BATCH + 1);
         assert_eq!(
             page.points
