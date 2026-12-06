@@ -241,8 +241,8 @@ fn map_read_error(error: EngineeringTreeReadError) -> ApiError {
         ) => ApiError::Conflict,
         EngineeringTreeReadError::Projection(
             TreeError::UnknownNode(_)
-                | TreeError::WrongProject(_)
-                | TreeError::UnknownApplication(_),
+            | TreeError::WrongProject(_)
+            | TreeError::UnknownApplication(_),
         ) => ApiError::NotFound,
         EngineeringTreeReadError::Projection(
             TreeError::StaleApplicationRevision { .. } | TreeError::DuplicateStationResource(_),
@@ -416,11 +416,8 @@ mod tests {
 
     #[tokio::test]
     async fn authenticated_identity_without_tree_scope_is_forbidden() {
-        let principal = EngineeringPrincipal::new(
-            "viewer",
-            ["profile.read".to_owned()],
-            ["site-a".to_owned()],
-        );
+        let principal =
+            EngineeringPrincipal::new("viewer", ["profile.read".to_owned()], ["site-a".to_owned()]);
         let (app, _root) = fixture_router();
         let response = app
             .layer(Extension(principal))
