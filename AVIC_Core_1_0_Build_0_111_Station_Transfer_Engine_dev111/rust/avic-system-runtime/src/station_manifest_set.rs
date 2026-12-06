@@ -244,38 +244,37 @@ impl VerifiedStationManifestSet {
     pub fn seal_deployment_identity(
         &mut self,
     ) -> Result<&StationDeploymentIdentity, StationManifestSetError> {
-        if let Some(identity) = self.deployment_identity.as_ref() {
-            return Ok(identity);
+        if self.deployment_identity.is_none() {
+            if self.manifests.is_empty() {
+                return Err(StationManifestSetError::ManifestDigestMissing);
+            }
+            if self
+                .manifests
+                .values()
+                .any(|record| record.manifest_sha256.is_none())
+            {
+                return Err(StationManifestSetError::ManifestDigestMissing);
+            }
+            let identity = StationDeploymentIdentity::from_verified_manifest_set(
+                &self.scope.installation_id,
+                &self.scope.project_id,
+                &self.scope.station_id,
+                self.scope.artifact_generation,
+                self.manifests.values().map(|record| (
+                    record.driver_instance_id.as_str(),
+                    record.manifest_id.as_str(),
+                    record.manifest_sha256.as_deref().expect("checked above"),
+                    record.point_ids.as_slice(),
+                )),
+                self.manifests.len(),
+                self.points.len(),
+            );
+            self.deployment_identity = Some(identity);
         }
-        if self.manifests.is_empty() {
-            return Err(StationManifestSetError::ManifestDigestMissing);
-        }
-        if self
-            .manifests
-            .values()
-            .any(|record| record.manifest_sha256.is_none())
-        {
-            return Err(StationManifestSetError::ManifestDigestMissing);
-        }
-        let identity = StationDeploymentIdentity::from_verified_manifest_set(
-            &self.scope.installation_id,
-            &self.scope.project_id,
-            &self.scope.station_id,
-            self.scope.artifact_generation,
-            self.manifests.values().map(|record| (
-                record.driver_instance_id.as_str(),
-                record.manifest_id.as_str(),
-                record.manifest_sha256.as_deref().expect("checked above"),
-                record.point_ids.as_slice(),
-            )),
-            self.manifests.len(),
-            self.points.len(),
-        );
-        self.deployment_identity = Some(identity);
         Ok(self
             .deployment_identity
             .as_ref()
-            .expect("identity was just set"))
+            .expect("identity was initialized above"))
     }
 
     pub fn deployment_identity(&self) -> Option<&StationDeploymentIdentity> {
