@@ -7,8 +7,7 @@
 //! filesystem. Network-filesystem semantics are not claimed.
 
 use crate::{
-    hash_session_token, PasswordVerifierString, SessionRecord, SessionValidity,
-    SecurityError,
+    hash_session_token, PasswordVerifierString, SecurityError, SessionRecord, SessionValidity,
 };
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -129,7 +128,9 @@ impl StoreLock {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let file = options.open(lock_path).map_err(|_| SecurityStoreError::Io)?;
+        let file = options
+            .open(lock_path)
+            .map_err(|_| SecurityStoreError::Io)?;
         set_private_file(&file)?;
         file.lock_exclusive().map_err(|_| SecurityStoreError::Io)?;
         Ok(Self(file))
@@ -178,8 +179,7 @@ impl UserSessionStore {
             let mut file = File::open(&path).map_err(|_| SecurityStoreError::Io)?;
             set_private_file(&file)?;
             let mut bytes = Vec::with_capacity(metadata.len() as usize);
-            file
-                .read_to_end(&mut bytes)
+            file.read_to_end(&mut bytes)
                 .map_err(|_| SecurityStoreError::Io)?;
             let decoded: SecurityDatabase =
                 serde_json::from_slice(&bytes).map_err(|_| SecurityStoreError::CorruptStore)?;
@@ -210,7 +210,11 @@ impl UserSessionStore {
             if database.users.contains_key(&user.user_id) {
                 return Err(SecurityStoreError::DuplicateUserId);
             }
-            if database.users.values().any(|existing| existing.username == user.username) {
+            if database
+                .users
+                .values()
+                .any(|existing| existing.username == user.username)
+            {
                 return Err(SecurityStoreError::DuplicateUsername);
             }
             if database.users.len() >= MAX_USERS {
@@ -334,7 +338,10 @@ impl UserSessionStore {
         now_unix: u64,
     ) -> Result<UserRecord, SecurityStoreError> {
         self.with_database(true, |database| {
-            let user = database.users.get_mut(user_id).ok_or(SecurityStoreError::UserNotFound)?;
+            let user = database
+                .users
+                .get_mut(user_id)
+                .ok_or(SecurityStoreError::UserNotFound)?;
             if user.auth_epoch != expected_auth_epoch
                 || &user.password_verifier != expected_verifier
             {
