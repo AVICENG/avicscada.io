@@ -168,7 +168,9 @@ avic_snmp_cares_status avic_snmp_cares_resolver_step(
     ares_fd_events_t events[AVIC_SNMP_CARES_MAX_SOCKETS];
     size_t i;
     size_t event_count = 0;
+#ifndef _WIN32
     int max_fd = -1;
+#endif
     int rc;
     uint32_t wait_ms = max_wait_ms > 1000u ? 1000u : max_wait_ms;
     if (!r || !r->initialized) return AVIC_SNMP_CARES_INVALID_ARGUMENT;

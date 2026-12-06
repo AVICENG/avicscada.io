@@ -124,7 +124,7 @@ avic_snmp_udp_status avic_snmp_udp_open_resolved(avic_snmp_udp *t, const struct 
     if (WSAStartup(MAKEWORD(2,2),&data)!=0) return AVIC_SNMP_UDP_SOCKET_FAILED;
 #endif
 #ifdef _WIN32
-    selected=WSASocket(target.ss_family,SOCK_DGRAM,IPPROTO_UDP,NULL,0,WSA_FLAG_NO_HANDLE_INHERIT);
+    selected=WSASocketW(target.ss_family,SOCK_DGRAM,IPPROTO_UDP,NULL,0,WSA_FLAG_NO_HANDLE_INHERIT);
 #else
     selected=socket(target.ss_family,SOCK_DGRAM,IPPROTO_UDP);
 #endif
@@ -182,7 +182,7 @@ avic_snmp_udp_status avic_snmp_udp_open(avic_snmp_udp *t, const char *host,
     }
     for (it = list; it; it = it->ai_next) {
 #ifdef _WIN32
-        avic_socket s = WSASocket(it->ai_family, it->ai_socktype,
+        avic_socket s = WSASocketW(it->ai_family, it->ai_socktype,
                                   it->ai_protocol, NULL, 0,
                                   WSA_FLAG_NO_HANDLE_INHERIT);
 #else
