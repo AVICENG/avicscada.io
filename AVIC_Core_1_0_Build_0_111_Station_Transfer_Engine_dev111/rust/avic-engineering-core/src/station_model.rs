@@ -455,12 +455,12 @@ pub fn validate_station_document(
                         let listed_ids: BTreeSet<&str> =
                             identity.evidence_ids.iter().map(String::as_str).collect();
                         let manufacturer_supported =
-                            identity.manufacturer.as_ref().map_or(true, |value| {
+                            identity.manufacturer.as_ref().is_none_or(|value| {
                                 identity.evidence.iter().any(|e| {
                                     e.field == IdentityField::Manufacturer && &e.value == value
                                 })
                             });
-                        let model_supported = identity.model.as_ref().map_or(true, |value| {
+                        let model_supported = identity.model.as_ref().is_none_or(|value| {
                             identity
                                 .evidence
                                 .iter()
