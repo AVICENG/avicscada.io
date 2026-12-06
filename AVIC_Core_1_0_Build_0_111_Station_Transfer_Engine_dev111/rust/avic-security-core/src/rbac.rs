@@ -57,6 +57,13 @@ impl PermissionId {
         format!("{}.{}.{}@v{}", self.namespace, self.resource, self.action, self.version)
     }
 
+    fn is_valid(&self) -> bool {
+        self.version > 0
+            && valid_segment(&self.namespace)
+            && valid_segment(&self.resource)
+            && valid_segment(&self.action)
+    }
+
     pub fn version(&self) -> u16 {
         self.version
     }
@@ -77,6 +84,10 @@ impl RoleId {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    fn is_valid(&self) -> bool {
+        valid_segment(&self.0)
     }
 }
 
@@ -153,7 +164,7 @@ impl RoleGrant {
         validate_object_id(&self.grant_id)?;
         validate_object_id(&self.user_id)?;
         validate_object_id(&self.granted_by)?;
-        if self.revision == 0 || !self.scope.is_valid() {
+        if !self.role_id.is_valid() || self.revision == 0 || !self.scope.is_valid() {
             return Err(RbacError::InvalidRoleGrant);
         }
         Ok(())
@@ -225,9 +236,11 @@ pub fn authorize(
 
     let mut role_map = BTreeMap::new();
     for role in roles {
-        if role.revision == 0
+        if !role.role_id.is_valid()
+            || role.revision == 0
             || role.display_name.trim().is_empty()
             || role.display_name.len() > MAX_ROLE_NAME
+            || role.permissions.iter().any(|permission| !permission.is_valid())
         {
             return AuthorizationDecision::Deny(DenyReason::InvalidRequest);
         }
@@ -237,8 +250,9 @@ pub fn authorize(
     }
 
     let mut matching_grant = false;
+    let mut grant_ids = BTreeSet::new();
     for grant in grants {
-        if grant.validate().is_err() {
+        if grant.validate().is_err() || !grant_ids.insert(grant.grant_id.as_str()) {
             return AuthorizationDecision::Deny(DenyReason::InvalidRequest);
         }
         if grant.user_id != principal.user_id() {
