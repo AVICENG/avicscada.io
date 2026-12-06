@@ -117,11 +117,11 @@ impl SecretToken {
     }
 
     pub fn session_lookup_hash(&self) -> Result<TokenHash, SecurityError> {
-        token_hash(SESSION_TOKEN_DOMAIN, &self.0)
+        hash_session_token(&self.0)
     }
 
     pub fn csrf_storage_hash(&self) -> Result<TokenHash, SecurityError> {
-        token_hash(CSRF_TOKEN_DOMAIN, &self.0)
+        hash_csrf_token(&self.0)
     }
 }
 
@@ -147,12 +147,25 @@ impl TokenHash {
         &self.0
     }
 
-    pub fn matches_token(&self, token: &str, domain: &[u8]) -> bool {
-        let Ok(candidate) = token_hash(domain, token) else {
-            return false;
-        };
-        constant_time_eq(&self.0, &candidate.0)
+    pub fn matches_session_token(&self, token: &str) -> bool {
+        hash_session_token(token)
+            .map(|candidate| constant_time_eq(&self.0, &candidate.0))
+            .unwrap_or(false)
     }
+
+    pub fn matches_csrf_token(&self, token: &str) -> bool {
+        hash_csrf_token(token)
+            .map(|candidate| constant_time_eq(&self.0, &candidate.0))
+            .unwrap_or(false)
+    }
+}
+
+pub fn hash_session_token(token: &str) -> Result<TokenHash, SecurityError> {
+    token_hash(SESSION_TOKEN_DOMAIN, token)
+}
+
+pub fn hash_csrf_token(token: &str) -> Result<TokenHash, SecurityError> {
+    token_hash(CSRF_TOKEN_DOMAIN, token)
 }
 
 fn token_hash(domain: &[u8], token: &str) -> Result<TokenHash, SecurityError> {
@@ -209,7 +222,7 @@ pub fn issue_session_tokens() -> Result<IssuedSessionTokens, SecurityError> {
 /// additionally enforce same-origin policy and require CSRF on state-changing
 /// requests; this primitive does not replace those HTTP controls.
 pub fn verify_csrf_token(stored_hash: &TokenHash, candidate: &str) -> bool {
-    stored_hash.matches_token(candidate, CSRF_TOKEN_DOMAIN)
+    stored_hash.matches_csrf_token(candidate)
 }
 
 fn constant_time_eq(left: &[u8; 32], right: &[u8; 32]) -> bool {
@@ -319,12 +332,12 @@ mod tests {
     #[test]
     fn malformed_and_wrong_length_tokens_are_rejected() {
         assert_eq!(
-            token_hash(SESSION_TOKEN_DOMAIN, "short"),
+            hash_session_token("short"),
             Err(SecurityError::InvalidToken)
         );
         let wrong_length = URL_SAFE_NO_PAD.encode([0x42u8; TOKEN_BYTES - 1]);
         assert_eq!(
-            token_hash(SESSION_TOKEN_DOMAIN, &wrong_length),
+            hash_session_token(&wrong_length),
             Err(SecurityError::InvalidToken)
         );
     }
