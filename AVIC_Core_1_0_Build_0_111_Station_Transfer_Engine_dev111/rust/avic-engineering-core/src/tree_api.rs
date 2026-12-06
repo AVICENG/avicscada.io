@@ -113,15 +113,25 @@ impl Projection {
         };
         let root = project_id(project);
         this.add(node(
-            root.clone(), None, TreeNodeKind::Project, project.name.clone(),
-            !project.applications.is_empty(), project.revision, project.revision,
+            root.clone(),
+            None,
+            TreeNodeKind::Project,
+            project.name.clone(),
+            !project.applications.is_empty(),
+            project.revision,
+            project.revision,
             ConfigState::Configured,
         ));
         let apps_folder = child_id(&root, "applications");
         this.add(node(
-            apps_folder.clone(), Some(root.clone()), TreeNodeKind::ApplicationsFolder,
-            "Applications".into(), !project.applications.is_empty(), project.revision,
-            project.revision, ConfigState::Structural,
+            apps_folder.clone(),
+            Some(root.clone()),
+            TreeNodeKind::ApplicationsFolder,
+            "Applications".into(),
+            !project.applications.is_empty(),
+            project.revision,
+            project.revision,
+            ConfigState::Structural,
         ));
         for app in &project.applications {
             this.add_application(project, app, &apps_folder);
@@ -132,64 +142,123 @@ impl Projection {
     fn add_application(&mut self, project: &SystemProject, app: &Application, parent: &str) {
         let id = application_id(app);
         self.add(node(
-            id.clone(), Some(parent.into()), TreeNodeKind::Application, app.name.clone(),
-            true, app.revision, project.revision, ConfigState::Configured,
+            id.clone(),
+            Some(parent.into()),
+            TreeNodeKind::Application,
+            app.name.clone(),
+            true,
+            app.revision,
+            project.revision,
+            ConfigState::Configured,
         ));
         let fbd = child_id(&id, "fbd");
         self.add(node(
-            fbd.clone(), Some(id.clone()), TreeNodeKind::FbdFolder, "FBD".into(),
-            true, app.revision, project.revision, ConfigState::Structural,
+            fbd.clone(),
+            Some(id.clone()),
+            TreeNodeKind::FbdFolder,
+            "FBD".into(),
+            true,
+            app.revision,
+            project.revision,
+            ConfigState::Structural,
         ));
         let pages = child_id(&fbd, "pages");
         self.add(node(
-            pages.clone(), Some(fbd.clone()), TreeNodeKind::PagesFolder, "Pages".into(),
-            !app.pages.is_empty(), app.revision, project.revision, ConfigState::Structural,
+            pages.clone(),
+            Some(fbd.clone()),
+            TreeNodeKind::PagesFolder,
+            "Pages".into(),
+            !app.pages.is_empty(),
+            app.revision,
+            project.revision,
+            ConfigState::Structural,
         ));
         for page in &app.pages {
             self.add_page(project, app, page, &pages);
         }
         let blocks = child_id(&fbd, "blocks");
         self.add(node(
-            blocks.clone(), Some(fbd.clone()), TreeNodeKind::BlocksFolder, "Blocks".into(),
-            !app.graph.blocks.is_empty(), app.revision, project.revision, ConfigState::Structural,
+            blocks.clone(),
+            Some(fbd.clone()),
+            TreeNodeKind::BlocksFolder,
+            "Blocks".into(),
+            !app.graph.blocks.is_empty(),
+            app.revision,
+            project.revision,
+            ConfigState::Structural,
         ));
         for block in &app.graph.blocks {
             let block_id = format!("{}/block/{}", id, block.id);
             self.add(node(
-                block_id, Some(blocks.clone()), TreeNodeKind::Block,
-                format!("{} ({})", block.id, block.type_id), false, app.revision,
-                project.revision, ConfigState::Configured,
+                block_id,
+                Some(blocks.clone()),
+                TreeNodeKind::Block,
+                format!("{} ({})", block.id, block.type_id),
+                false,
+                app.revision,
+                project.revision,
+                ConfigState::Configured,
             ));
         }
         let connections = child_id(&fbd, "connections");
         self.add(node(
-            connections.clone(), Some(fbd), TreeNodeKind::ConnectionsFolder,
-            "Connections".into(), !app.graph.connections.is_empty(), app.revision,
-            project.revision, ConfigState::Structural,
+            connections.clone(),
+            Some(fbd),
+            TreeNodeKind::ConnectionsFolder,
+            "Connections".into(),
+            !app.graph.connections.is_empty(),
+            app.revision,
+            project.revision,
+            ConfigState::Structural,
         ));
         for connection in &app.graph.connections {
             let connection_id = format!("{}/connection/{}", id, connection.id);
             self.add(node(
-                connection_id, Some(connections.clone()), TreeNodeKind::Connection,
-                format!("{}: {}.{} → {}.{}", connection.id,
-                    connection.source_block_id, connection.source_port_id,
-                    connection.target_block_id, connection.target_port_id),
-                false, app.revision, project.revision, ConfigState::Configured,
+                connection_id,
+                Some(connections.clone()),
+                TreeNodeKind::Connection,
+                format!(
+                    "{}: {}.{} → {}.{}",
+                    connection.id,
+                    connection.source_block_id,
+                    connection.source_port_id,
+                    connection.target_block_id,
+                    connection.target_port_id
+                ),
+                false,
+                app.revision,
+                project.revision,
+                ConfigState::Configured,
             ));
         }
     }
 
-    fn add_page(&mut self, project: &SystemProject, app: &Application, page: &FbdPage, parent: &str) {
+    fn add_page(
+        &mut self,
+        project: &SystemProject,
+        app: &Application,
+        page: &FbdPage,
+        parent: &str,
+    ) {
         let id = format!("{}/page/{}", application_id(app), page.id);
         self.add(node(
-            id, Some(parent.into()), TreeNodeKind::Page, page.label.clone(), false,
-            app.revision, project.revision, ConfigState::Configured,
+            id,
+            Some(parent.into()),
+            TreeNodeKind::Page,
+            page.label.clone(),
+            false,
+            app.revision,
+            project.revision,
+            ConfigState::Configured,
         ));
     }
 
     fn add(&mut self, node: TreeNode) {
         if let Some(parent) = &node.parent_id {
-            self.children.entry(parent.clone()).or_default().push(node.node_id.clone());
+            self.children
+                .entry(parent.clone())
+                .or_default()
+                .push(node.node_id.clone());
         }
         self.nodes.insert(node.node_id.clone(), node);
     }
@@ -199,29 +268,57 @@ impl Projection {
             ids.sort_by(|a, b| {
                 let an = &self.nodes[a].display_name;
                 let bn = &self.nodes[b].display_name;
-                an.to_lowercase().cmp(&bn.to_lowercase()).then_with(|| a.cmp(b))
+                an.to_lowercase()
+                    .cmp(&bn.to_lowercase())
+                    .then_with(|| a.cmp(b))
             });
         }
     }
 }
 
 fn node(
-    node_id: String, parent_id: Option<String>, kind: TreeNodeKind, display_name: String,
-    has_children: bool, object_revision: u64, project_revision: u64, config_state: ConfigState,
+    node_id: String,
+    parent_id: Option<String>,
+    kind: TreeNodeKind,
+    display_name: String,
+    has_children: bool,
+    object_revision: u64,
+    project_revision: u64,
+    config_state: ConfigState,
 ) -> TreeNode {
-    let can_open = matches!(kind, TreeNodeKind::Application | TreeNodeKind::Page | TreeNodeKind::Block);
+    let can_open = matches!(
+        kind,
+        TreeNodeKind::Application | TreeNodeKind::Page | TreeNodeKind::Block
+    );
     let mut capabilities = vec![TreeCapability::Select, TreeCapability::Inspect];
-    if has_children { capabilities.push(TreeCapability::Expand); }
-    if can_open { capabilities.push(TreeCapability::Open); }
+    if has_children {
+        capabilities.push(TreeCapability::Expand);
+    }
+    if can_open {
+        capabilities.push(TreeCapability::Open);
+    }
     TreeNode {
-        node_id, parent_id, kind, display_name, has_children, object_revision,
-        project_revision, config_state, capabilities,
+        node_id,
+        parent_id,
+        kind,
+        display_name,
+        has_children,
+        object_revision,
+        project_revision,
+        config_state,
+        capabilities,
     }
 }
 
-fn project_id(project: &SystemProject) -> String { format!("project/{}", project.id) }
-fn application_id(app: &Application) -> String { format!("application/{}", app.id) }
-fn child_id(parent: &str, child: &str) -> String { format!("{parent}/{child}") }
+fn project_id(project: &SystemProject) -> String {
+    format!("project/{}", project.id)
+}
+fn application_id(app: &Application) -> String {
+    format!("application/{}", app.id)
+}
+fn child_id(parent: &str, child: &str) -> String {
+    format!("{parent}/{child}")
+}
 
 fn projection(project: &SystemProject) -> Projection {
     let mut p = Projection::new(project);
@@ -239,23 +336,50 @@ pub fn children(project: &SystemProject, query: &TreeQuery) -> Result<TreePage, 
     if !p.nodes.contains_key(&query.parent_id) {
         return Err(TreeError::UnknownNode(query.parent_id.clone()));
     }
-    let ids = p.children.get(&query.parent_id).cloned().unwrap_or_default();
+    let ids = p
+        .children
+        .get(&query.parent_id)
+        .cloned()
+        .unwrap_or_default();
     let total = ids.len();
-    let nodes = ids.iter().skip(query.offset).take(query.limit)
-        .filter_map(|id| p.nodes.get(id).cloned()).collect();
-    Ok(TreePage { parent_id: query.parent_id.clone(), offset: query.offset,
-        limit: query.limit, total, nodes })
+    let nodes = ids
+        .iter()
+        .skip(query.offset)
+        .take(query.limit)
+        .filter_map(|id| p.nodes.get(id).cloned())
+        .collect();
+    Ok(TreePage {
+        parent_id: query.parent_id.clone(),
+        offset: query.offset,
+        limit: query.limit,
+        total,
+        nodes,
+    })
 }
 
 /// Search only the canonical objects represented by this projection.
-pub fn search(project: &SystemProject, text: &str, limit: usize) -> Result<Vec<TreeNode>, TreeError> {
-    if limit == 0 || limit > MAX_PAGE_SIZE { return Err(TreeError::InvalidPageSize); }
+pub fn search(
+    project: &SystemProject,
+    text: &str,
+    limit: usize,
+) -> Result<Vec<TreeNode>, TreeError> {
+    if limit == 0 || limit > MAX_PAGE_SIZE {
+        return Err(TreeError::InvalidPageSize);
+    }
     let needle = text.trim().to_lowercase();
-    if needle.is_empty() { return Ok(vec![]); }
+    if needle.is_empty() {
+        return Ok(vec![]);
+    }
     let p = projection(project);
-    Ok(p.nodes.values().filter(|n| n.display_name.to_lowercase().contains(&needle)
-        || n.node_id.to_lowercase().contains(&needle))
-        .take(limit).cloned().collect())
+    Ok(p.nodes
+        .values()
+        .filter(|n| {
+            n.display_name.to_lowercase().contains(&needle)
+                || n.node_id.to_lowercase().contains(&needle)
+        })
+        .take(limit)
+        .cloned()
+        .collect())
 }
 
 /// Return root-to-node path, including the requested node.
@@ -264,7 +388,10 @@ pub fn breadcrumbs(project: &SystemProject, node_id: &str) -> Result<Vec<TreeNod
     let mut path = Vec::new();
     let mut current = node_id;
     loop {
-        let item = p.nodes.get(current).ok_or_else(|| TreeError::UnknownNode(current.into()))?;
+        let item = p
+            .nodes
+            .get(current)
+            .ok_or_else(|| TreeError::UnknownNode(current.into()))?;
         path.push(item.clone());
         match item.parent_id.as_deref() {
             Some(parent) => current = parent,
@@ -278,16 +405,26 @@ pub fn breadcrumbs(project: &SystemProject, node_id: &str) -> Result<Vec<TreeNod
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{project_model::{ApplicationKind, ExecutionTarget}, FbdGraph};
+    use crate::{
+        project_model::{ApplicationKind, ExecutionTarget},
+        FbdGraph,
+    };
 
     fn fixture() -> SystemProject {
         SystemProject {
-            id: "site-a".into(), name: "Site A".into(), revision: 7,
+            id: "site-a".into(),
+            name: "Site A".into(),
+            revision: 7,
             applications: vec![Application {
-                id: "scada-a".into(), name: "Main SCADA".into(),
+                id: "scada-a".into(),
+                name: "Main SCADA".into(),
                 kind: ApplicationKind::Scada,
-                target: ExecutionTarget::ScadaHost { host_id: "host-a".into() },
-                revision: 3, graph: FbdGraph::default(), pages: vec![],
+                target: ExecutionTarget::ScadaHost {
+                    host_id: "host-a".into(),
+                },
+                revision: 3,
+                graph: FbdGraph::default(),
+                pages: vec![],
             }],
         }
     }
@@ -295,15 +432,29 @@ mod tests {
     #[test]
     fn exposes_only_entities_present_in_canonical_project_model() {
         let project = fixture();
-        let root = children(&project, &TreeQuery {
-            parent_id: "project/site-a".into(), offset: 0, limit: 50,
-        }).unwrap();
+        let root = children(
+            &project,
+            &TreeQuery {
+                parent_id: "project/site-a".into(),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
         assert_eq!(root.nodes[0].display_name, "Applications");
-        let apps = children(&project, &TreeQuery {
-            parent_id: "project/site-a/applications".into(), offset: 0, limit: 50,
-        }).unwrap();
+        let apps = children(
+            &project,
+            &TreeQuery {
+                parent_id: "project/site-a/applications".into(),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
         assert_eq!(apps.nodes[0].node_id, "application/scada-a");
-        assert!(!search(&project, "BACnet", 50).unwrap().iter()
+        assert!(!search(&project, "BACnet", 50)
+            .unwrap()
+            .iter()
             .any(|node| node.kind == TreeNodeKind::Application));
     }
 
@@ -317,14 +468,26 @@ mod tests {
             project.applications.push(app);
         }
         project.applications.remove(0);
-        let page = children(&project, &TreeQuery {
-            parent_id: "project/site-a/applications".into(), offset: 4, limit: 3,
-        }).unwrap();
+        let page = children(
+            &project,
+            &TreeQuery {
+                parent_id: "project/site-a/applications".into(),
+                offset: 4,
+                limit: 3,
+            },
+        )
+        .unwrap();
         assert_eq!(page.total, 12);
         assert_eq!(page.nodes.len(), 3);
-        assert!(children(&project, &TreeQuery {
-            parent_id: "project/site-a/applications".into(), offset: 0, limit: MAX_PAGE_SIZE + 1,
-        }).is_err());
+        assert!(children(
+            &project,
+            &TreeQuery {
+                parent_id: "project/site-a/applications".into(),
+                offset: 0,
+                limit: MAX_PAGE_SIZE + 1,
+            }
+        )
+        .is_err());
     }
 
     #[test]
@@ -341,6 +504,9 @@ mod tests {
         project.name = "Renamed site".into();
         project.applications[0].name = "Renamed application".into();
         assert_eq!(before, project_id(&project));
-        assert_eq!(application_id(&project.applications[0]), "application/scada-a");
+        assert_eq!(
+            application_id(&project.applications[0]),
+            "application/scada-a"
+        );
     }
 }
