@@ -341,9 +341,6 @@ pub fn validate_station_document(
         {
             return Err(StationModelError::InvalidManifest(manifest.id.clone()));
         }
-        if !ids.insert(format!("manifest/{}", manifest.id)) {
-            return Err(StationModelError::DuplicateId(manifest.id.clone()));
-        }
         if !manifests.insert((manifest.id.as_str(), manifest.version), manifest) {
             return Err(StationModelError::DuplicateManifestVersion {
                 id: manifest.id.clone(), version: manifest.version,
@@ -351,15 +348,10 @@ pub fn validate_station_document(
         }
     }
 
-    let mut station_ids = BTreeSet::new();
     for station in &document.stations {
         validate_identity(&mut ids, &station.id, &station.name, station.revision)?;
-        if !station_ids.insert(station.id.as_str()) {
-            return Err(StationModelError::DuplicateId(station.id.clone()));
-        }
 
         let mut network_ids = BTreeSet::new();
-        let mut driver_index: BTreeMap<&str, (&Network, &DriverInstance)> = BTreeMap::new();
         let mut device_index: BTreeMap<&str, (&Network, &DriverInstance, &Device)> = BTreeMap::new();
 
         for network in &station.networks {
@@ -392,8 +384,6 @@ pub fn validate_station_document(
                     });
                 }
                 validate_transport(&driver.transport, &driver.id)?;
-                driver_index.insert(driver.id.as_str(), (network, driver));
-
                 let mut addresses = BTreeSet::new();
                 for device in &driver.devices {
                     validate_identity(&mut ids, &device.id, &device.name, device.revision)?;
@@ -446,16 +436,18 @@ pub fn validate_station_document(
                     }
                     let (network, driver, _) = device_index.get(device_id.as_str())
                         .copied().ok_or_else(|| StationModelError::UnknownPointDevice(device_id.clone()))?;
-                    if driver.id != driver_id {
+                    if driver.id.as_str() != driver_id.as_str() {
                         return Err(StationModelError::UnknownPointDriver(driver_id.clone()));
                     }
-                    if network.id != network_id {
+                    if network.id.as_str() != network_id.as_str() {
                         return Err(StationModelError::UnknownPointNetwork(network_id.clone()));
                     }
                 }
                 PointOwner::Virtual => {}
                 PointOwner::FbdDerived { application_id, block_id, port_id } => {
-                    if !valid_id(application_id) || !valid_id(block_id) || !valid_id(port_id) {
+                    if application_id != &document.application_id
+                        || !valid_id(application_id) || !valid_id(block_id) || !valid_id(port_id)
+                    {
                         return Err(StationModelError::InvalidPointOwner(point.id.clone()));
                     }
                 }
@@ -689,7 +681,7 @@ mod tests {
 
     #[test]
     fn stable_ids_do_not_depend_on_names_or_order() {
-        let mut first = fixture();
+        let first = fixture();
         let mut second = fixture();
         second.stations[0].name = "Renamed".into();
         second.stations[0].networks.reverse();
