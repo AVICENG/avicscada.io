@@ -654,12 +654,13 @@ mod tests {
             Err(StationPointContextError::PointSourceMismatch("ahu.sat".into()))
         );
         let points = vec!["ahu.sat".to_owned()];
+        let changed_digest = "b".repeat(64);
         let changed_deployment = StationDeploymentIdentity::from_verified_manifest_set(
             "install-a",
             "project-a",
             "station-a",
             7,
-            [("bacnet-1", "manifest-a", &"b".repeat(64), points.as_slice())],
+            [("bacnet-1", "manifest-a", changed_digest.as_str(), points.as_slice())],
             1,
             1,
         );
@@ -673,7 +674,11 @@ mod tests {
         assert_eq!(
             set.validate_point_context(
                 &["ahu.sat".into()],
-                snapshot("ahu.sat", Some(point_value("worker:bacnet-1", 6)), Some(identity)),
+                snapshot(
+                    "ahu.sat",
+                    Some(point_value("worker:bacnet-1", 6)),
+                    Some(identity)
+                ),
             ),
             Err(StationPointContextError::PointGenerationMismatch("ahu.sat".into()))
         );
