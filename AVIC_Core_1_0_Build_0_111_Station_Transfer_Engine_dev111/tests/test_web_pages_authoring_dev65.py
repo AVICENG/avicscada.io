@@ -252,7 +252,7 @@ def test_repository_image_upload_is_station_scoped_and_served_after_publish(tmp_
     app.state.core.close()
 
 
-def test_created_pages_are_projected_into_the_shared_engineering_tree(tmp_path):
+def test_created_pages_are_owned_by_the_web_pages_api_not_shared_tree(tmp_path):
     client = TestClient(create_ui_app(data_dir=str(tmp_path / "shared-tree")))
     _, station = _workspace(client)
     site = client.post("/api/web-pages", json={"station_id": station["id"], "name": "Plant Web", "kind": "site"}).json()
@@ -262,12 +262,14 @@ def test_created_pages_are_projected_into_the_shared_engineering_tree(tmp_path):
     page = client.post("/api/web-pages", json={
         "station_id": station["id"], "name": "AHU", "kind": "page", "parent_id": folder["id"], "slug": "ahu",
     }).json()
-    tree = client.get("/api/engineering/tree").json()
-    station_node = next(st for project in tree["projects"] for st in project["stations"] if st["id"] == station["id"])
-    web_app = next(x for x in station_node["repository"]["children"] if x["type"] == "WebApplication")
-    assert web_app["children"][0]["id"] == site["id"]
-    assert web_app["children"][0]["children"][0]["id"] == folder["id"]
-    assert web_app["children"][0]["children"][0]["children"][0]["id"] == page["id"]
+    tree = client.get(f"/api/stations/{station['id']}/web-pages").json()
+    site_node = tree["nodes"][0]
+    assert site_node["id"] == site["id"]
+    assert site_node["children"][0]["id"] == folder["id"]
+    assert site_node["children"][0]["children"][0]["id"] == page["id"]
+    station_nav = client.get("/api/projects/tree").json()["stations"][0]
+    assert "repository" not in station_nav
+    assert client.get("/api/engineering/tree").status_code == 404
 
 
 def test_published_page_embeds_frozen_graphics_runtime_with_live_point_values(tmp_path):
