@@ -5,9 +5,11 @@
 //! Runtime IPC sessions. This first slice provides password hashing, opaque
 //! token issuance, token hashing and session-lifetime validation only.
 //!
-//! Durable user/session repositories, login throttling/lockout, MFA, SecretStore,
-//! audit integration and HTTP middleware are separate implementation slices.
-//! Do not expose an API router until those services are composed fail-closed.
+//! Durable user/session repositories, login throttling/lockout, scoped RBAC
+//! persistence and atomic hash-chained RBAC audit are implemented as separate
+//! Rust services. MFA, SecretStore encryption, bootstrap challenge consumption,
+//! trusted HTTP middleware and API hosting remain separate slices. Do not expose
+//! an API router until those services are composed fail-closed.
 
 use argon2::{
     password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
