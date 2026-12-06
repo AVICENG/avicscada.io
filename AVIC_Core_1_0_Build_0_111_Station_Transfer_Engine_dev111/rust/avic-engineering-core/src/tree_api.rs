@@ -255,6 +255,8 @@ impl Projection {
     }
 }
 
+// This private constructor maps the explicit TreeNode fields one-to-one.
+#[allow(clippy::too_many_arguments)]
 fn node(
     node_id: String,
     parent_id: Option<String>,
