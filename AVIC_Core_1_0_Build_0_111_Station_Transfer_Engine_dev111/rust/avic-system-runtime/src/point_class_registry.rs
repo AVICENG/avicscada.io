@@ -192,7 +192,6 @@ impl PointClassRegistry {
     }
 }
 
-
 /// Station-wide provenance shared by all Worker Manifests that belong to one
 /// installed Station generation. Artifact IDs remain per immutable Worker
 /// Manifest; they are deliberately not collapsed into one synthetic ID.
@@ -237,7 +236,10 @@ pub struct VerifiedStationPointCatalog {
 
 impl VerifiedStationPointCatalog {
     pub fn from_verified_worker_registries(
-        workers: Vec<(crate::host_control::VerifiedStationArtifactIdentity, PointClassRegistry)>,
+        workers: Vec<(
+            crate::host_control::VerifiedStationArtifactIdentity,
+            PointClassRegistry,
+        )>,
     ) -> Result<Self, StationPointCatalogError> {
         if workers.is_empty() {
             return Err(StationPointCatalogError::EmptyWorkerCatalog);
@@ -549,7 +551,11 @@ mod tests {
         ));
     }
 
-    fn verified_identity(driver: &str, artifact: &str, generation: u64) -> crate::host_control::VerifiedStationArtifactIdentity {
+    fn verified_identity(
+        driver: &str,
+        artifact: &str,
+        generation: u64,
+    ) -> crate::host_control::VerifiedStationArtifactIdentity {
         crate::host_control::VerifiedStationArtifactIdentity {
             installation_id: "install-a".into(),
             project_id: "project-a".into(),
@@ -570,15 +576,23 @@ mod tests {
                 class_id: "avic:periodic-analog".into(),
                 class_version: "1.0.0".into(),
             }],
-        }).unwrap()
+        })
+        .unwrap()
     }
 
     #[test]
     fn station_catalog_merges_workers_and_preserves_manifest_provenance() {
         let catalog = VerifiedStationPointCatalog::from_verified_worker_registries(vec![
-            (verified_identity("bacnet-1", "manifest-bacnet", 7), registry_for(7, "ahu.supply.temp", "worker:bacnet-1")),
-            (verified_identity("modbus-1", "manifest-modbus", 7), registry_for(7, "itp.pump.speed", "worker:modbus-1")),
-        ]).unwrap();
+            (
+                verified_identity("bacnet-1", "manifest-bacnet", 7),
+                registry_for(7, "ahu.supply.temp", "worker:bacnet-1"),
+            ),
+            (
+                verified_identity("modbus-1", "manifest-modbus", 7),
+                registry_for(7, "itp.pump.speed", "worker:modbus-1"),
+            ),
+        ])
+        .unwrap();
 
         assert_eq!(catalog.point_count(), 2);
         assert_eq!(catalog.identity().station_id, "station-a");
@@ -587,7 +601,10 @@ mod tests {
         assert_eq!(page[0].point_id, "ahu.supply.temp");
         assert_eq!(page[0].driver_instance_id, "bacnet-1");
         assert_eq!(page[0].artifact_id, "manifest-bacnet");
-        assert_eq!(catalog.point_bindings_page(1, 10).unwrap()[0].point_id, "itp.pump.speed");
+        assert_eq!(
+            catalog.point_bindings_page(1, 10).unwrap()[0].point_id,
+            "itp.pump.speed"
+        );
     }
 
     #[test]
@@ -596,17 +613,28 @@ mod tests {
         wrong_station.station_id = "station-other".into();
         assert_eq!(
             VerifiedStationPointCatalog::from_verified_worker_registries(vec![
-                (verified_identity("bacnet-1", "manifest-bacnet", 7), registry_for(7, "p1", "worker:bacnet-1")),
+                (
+                    verified_identity("bacnet-1", "manifest-bacnet", 7),
+                    registry_for(7, "p1", "worker:bacnet-1")
+                ),
                 (wrong_station, registry_for(7, "p2", "worker:modbus-1")),
-            ]).unwrap_err(),
+            ])
+            .unwrap_err(),
             StationPointCatalogError::WorkerIdentityMismatch
         );
 
         assert_eq!(
             VerifiedStationPointCatalog::from_verified_worker_registries(vec![
-                (verified_identity("bacnet-1", "manifest-bacnet", 7), registry_for(7, "p1", "worker:bacnet-1")),
-                (verified_identity("modbus-1", "manifest-modbus", 8), registry_for(8, "p2", "worker:modbus-1")),
-            ]).unwrap_err(),
+                (
+                    verified_identity("bacnet-1", "manifest-bacnet", 7),
+                    registry_for(7, "p1", "worker:bacnet-1")
+                ),
+                (
+                    verified_identity("modbus-1", "manifest-modbus", 8),
+                    registry_for(8, "p2", "worker:modbus-1")
+                ),
+            ])
+            .unwrap_err(),
             StationPointCatalogError::WorkerGenerationMismatch
         );
     }
@@ -615,28 +643,52 @@ mod tests {
     fn station_catalog_rejects_duplicate_points_and_worker_identity() {
         assert_eq!(
             VerifiedStationPointCatalog::from_verified_worker_registries(vec![
-                (verified_identity("bacnet-1", "manifest-bacnet", 7), registry_for(7, "same.point", "worker:bacnet-1")),
-                (verified_identity("modbus-1", "manifest-modbus", 7), registry_for(7, "same.point", "worker:modbus-1")),
-            ]).unwrap_err(),
+                (
+                    verified_identity("bacnet-1", "manifest-bacnet", 7),
+                    registry_for(7, "same.point", "worker:bacnet-1")
+                ),
+                (
+                    verified_identity("modbus-1", "manifest-modbus", 7),
+                    registry_for(7, "same.point", "worker:modbus-1")
+                ),
+            ])
+            .unwrap_err(),
             StationPointCatalogError::DuplicatePoint("same.point".into())
         );
         assert_eq!(
             VerifiedStationPointCatalog::from_verified_worker_registries(vec![
-                (verified_identity("bacnet-1", "manifest-a", 7), registry_for(7, "p1", "worker:bacnet-1")),
-                (verified_identity("bacnet-1", "manifest-b", 7), registry_for(7, "p2", "worker:bacnet-1")),
-            ]).unwrap_err(),
+                (
+                    verified_identity("bacnet-1", "manifest-a", 7),
+                    registry_for(7, "p1", "worker:bacnet-1")
+                ),
+                (
+                    verified_identity("bacnet-1", "manifest-b", 7),
+                    registry_for(7, "p2", "worker:bacnet-1")
+                ),
+            ])
+            .unwrap_err(),
             StationPointCatalogError::DuplicateDriverInstance
         );
     }
 
     #[test]
     fn station_catalog_pages_are_bounded_and_deterministic() {
-        let catalog = VerifiedStationPointCatalog::from_verified_worker_registries(vec![
-            (verified_identity("bacnet-1", "manifest-bacnet", 7), registry_for(7, "p1", "worker:bacnet-1")),
-        ]).unwrap();
-        assert_eq!(catalog.point_bindings_page(0, 0).unwrap_err(), StationPointCatalogError::InvalidPage);
-        assert_eq!(catalog.point_bindings_page(0, 4_097).unwrap_err(), StationPointCatalogError::InvalidPage);
-        assert_eq!(catalog.point_bindings_page(2, 1).unwrap_err(), StationPointCatalogError::InvalidPage);
+        let catalog = VerifiedStationPointCatalog::from_verified_worker_registries(vec![(
+            verified_identity("bacnet-1", "manifest-bacnet", 7),
+            registry_for(7, "p1", "worker:bacnet-1"),
+        )])
+        .unwrap();
+        assert_eq!(
+            catalog.point_bindings_page(0, 0).unwrap_err(),
+            StationPointCatalogError::InvalidPage
+        );
+        assert_eq!(
+            catalog.point_bindings_page(0, 4_097).unwrap_err(),
+            StationPointCatalogError::InvalidPage
+        );
+        assert_eq!(
+            catalog.point_bindings_page(2, 1).unwrap_err(),
+            StationPointCatalogError::InvalidPage
+        );
     }
-
 }
