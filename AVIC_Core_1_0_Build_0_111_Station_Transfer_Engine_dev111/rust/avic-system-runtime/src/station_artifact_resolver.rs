@@ -1446,7 +1446,7 @@ pub fn parse_and_validate_station_manifest_v1(
 
     Ok(ResolvedPointManifest {
         identity: None,
-        verified_manifest_sha256: Some(expected_sha256_hex.to_owned()),
+        verified_manifest_sha256: None,
         artifact_generation,
         protocol,
         source_id: source_id.to_owned(),
@@ -1902,12 +1902,15 @@ pub fn authenticate_and_parse_station_manifest_v1(
         .map_err(|_| ArtifactResolveError::SignatureVerificationFailed)?;
 
     // JSON parsing is reachable only after digest and signature verification.
-    parse_and_validate_station_manifest_v1(
+    let mut resolved = parse_and_validate_station_manifest_v1(
         raw_manifest_bytes,
         expected_scope,
         expected_profile_id,
         expected_artifact_generation,
-    )
+    )?;
+    // Only the authenticated byte-level boundary may attach a verified digest.
+    resolved.verified_manifest_sha256 = Some(expected_sha256_hex.to_owned());
+    Ok(resolved)
 }
 
 #[cfg(all(test, unix))]
