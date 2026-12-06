@@ -228,6 +228,17 @@ struct BootstrapChallengeRecord {
     consumed_at_unix: Option<u64>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BootstrapStatus {
+    pub revision: u64,
+    pub armed: bool,
+    pub closed: bool,
+    pub consumed: bool,
+    pub failed_attempts: u8,
+    pub max_attempts: u8,
+    pub expires_at_unix: Option<u64>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BootstrapAttemptOutcome {
@@ -377,6 +388,22 @@ impl UserSessionStore {
             atomic_replace(&path, &bytes)?;
         }
         Ok(result)
+    }
+
+    /// Read non-secret bootstrap state for the local setup CLI.
+    pub(crate) fn bootstrap_status(&self) -> Result<BootstrapStatus, SecurityStoreError> {
+        self.with_database(false, |database| {
+            let challenge = database.bootstrap_challenge.as_ref();
+            Ok(BootstrapStatus {
+                revision: database.bootstrap_revision,
+                armed: challenge.is_some(),
+                closed: challenge.is_some_and(|record| record.closed),
+                consumed: database.bootstrap_consumed,
+                failed_attempts: challenge.map_or(0, |record| record.failed_attempts),
+                max_attempts: challenge.map_or(0, |record| record.max_attempts),
+                expires_at_unix: challenge.map(|record| record.expires_at_unix),
+            })
+        })
     }
 
     /// Provision the first-admin challenge from the trusted local installer.
