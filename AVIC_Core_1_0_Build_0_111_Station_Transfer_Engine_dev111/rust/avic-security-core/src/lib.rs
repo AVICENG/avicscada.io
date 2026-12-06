@@ -92,7 +92,9 @@ pub fn verify_password(
     password: &str,
     verifier: &PasswordVerifierString,
 ) -> Result<bool, SecurityError> {
-    validate_password(password)?;
+    if password.len() > MAX_PASSWORD_BYTES {
+        return Err(SecurityError::InvalidPasswordLength);
+    }
     let parsed =
         PasswordHash::new(verifier.as_phc()).map_err(|_| SecurityError::InvalidPasswordVerifier)?;
     Ok(Argon2::default()
@@ -293,6 +295,12 @@ mod tests {
         assert!(verify_password("correct horse battery staple", &first).unwrap());
         assert!(!verify_password("incorrect horse battery staple", &first).unwrap());
         assert!(!format!("{first:?}").contains(first.as_phc()));
+    }
+
+    #[test]
+    fn verification_checks_legacy_short_candidate_without_creation_policy_short_circuit() {
+        let verifier = hash_password("correct horse battery staple").unwrap();
+        assert_eq!(verify_password("short", &verifier), Ok(false));
     }
 
     #[test]
