@@ -82,6 +82,8 @@ def test_home_navigator_is_not_a_physical_topology_tree():
     assert 'fetchProjectStationNavigation()' in navigator
     assert 'row.dataset.entityType=type' in navigator
     assert 'fbdRow.dataset.fbdRoot=station.id' in navigator
+    assert 'data-tree-toggle' in html
+    assert "const toggle=e.target.closest('[data-tree-toggle]')" in html
     assert 'item.networks' not in navigator
     assert 'PhysicalNetwork' not in navigator
     assert 'ProtocolChannel' not in navigator
