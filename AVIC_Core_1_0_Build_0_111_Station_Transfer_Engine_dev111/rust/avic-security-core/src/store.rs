@@ -729,7 +729,7 @@ impl UserSessionStore {
                 grant.validate().map_err(|_| SecurityStoreError::InvalidRbacState)?;
                 let is_new_or_changed = database.grants
                     .get(&grant.grant_id)
-                    .is_none_or(|current| current != &grant);
+                    .map_or(true, |current| current != &grant);
                 if !database.users.contains_key(&grant.user_id)
                     || (is_new_or_changed && grant.granted_by != principal.user_id())
                     || !database.users.contains_key(&grant.granted_by)
