@@ -1078,10 +1078,10 @@ impl UserSessionStore {
                 grant
                     .validate()
                     .map_err(|_| SecurityStoreError::InvalidRbacState)?;
-                let is_new_or_changed = database
-                    .grants
-                    .get(&grant.grant_id)
-                    .map_or(true, |current| current != &grant);
+                let is_new_or_changed = match database.grants.get(&grant.grant_id) {
+                    Some(current) => current != &grant,
+                    None => true,
+                };
                 if !database.users.contains_key(&grant.user_id)
                     || (is_new_or_changed && grant.granted_by != principal.user_id())
                     || !database.users.contains_key(&grant.granted_by)
@@ -1300,8 +1300,8 @@ fn validate_database(database: &SecurityDatabase) -> Result<(), SecurityStoreErr
     {
         return Err(SecurityStoreError::CapacityExceeded);
     }
-    if database.rbac_revision == 0
-        && (!database.roles.is_empty() || !database.grants.is_empty() || !database.audit.is_empty())
+    if (database.rbac_revision == 0
+        && (!database.roles.is_empty() || !database.grants.is_empty() || !database.audit.is_empty()))
         || database.rbac_revision as usize != database.audit.len()
     {
         return Err(SecurityStoreError::CorruptStore);
