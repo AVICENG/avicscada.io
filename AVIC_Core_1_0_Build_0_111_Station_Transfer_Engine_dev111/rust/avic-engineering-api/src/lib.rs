@@ -436,6 +436,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn tree_read_scope_does_not_grant_access_to_another_project() {
+        let principal = EngineeringPrincipal::new(
+            "engineer-b",
+            [TREE_READ_SCOPE.to_owned()],
+            ["different-project".to_owned()],
+        );
+        let (app, _root) = fixture_router();
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/tree/children?parent_id=project%2Fsite-a")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
     async fn invalid_pagination_is_rejected_at_http_boundary() {
         let (app, _root) = fixture_router();
         let response = authorized(app)
