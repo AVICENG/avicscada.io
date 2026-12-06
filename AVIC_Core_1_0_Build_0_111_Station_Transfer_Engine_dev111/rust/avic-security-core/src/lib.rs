@@ -250,6 +250,7 @@ fn constant_time_eq(left: &[u8; 32], right: &[u8; 32]) -> bool {
 pub struct SessionRecord {
     pub session_id: String,
     pub user_id: String,
+    pub user_auth_epoch: u64,
     pub session_token_hash: TokenHash,
     pub csrf_token_hash: TokenHash,
     pub created_at_unix: u64,
@@ -379,6 +380,7 @@ mod tests {
         SessionRecord {
             session_id: "session-01".to_owned(),
             user_id: "user-01".to_owned(),
+            user_auth_epoch: 1,
             session_token_hash: issued.session.session_lookup_hash().unwrap(),
             csrf_token_hash: issued.csrf.csrf_storage_hash().unwrap(),
             created_at_unix: 100,
