@@ -1341,7 +1341,9 @@ fn validate_database(database: &SecurityDatabase) -> Result<(), SecurityStoreErr
         return Err(SecurityStoreError::CapacityExceeded);
     }
     if (database.rbac_revision == 0
-        && (!database.roles.is_empty() || !database.grants.is_empty() || !database.audit.is_empty()))
+        && (!database.roles.is_empty()
+            || !database.grants.is_empty()
+            || !database.audit.is_empty()))
         || database.rbac_revision as usize != database.audit.len()
     {
         return Err(SecurityStoreError::CorruptStore);
