@@ -11,7 +11,7 @@ use crate::station_model::{
 };
 use crate::tree_api::{
     ConfigState, TreeCapability, TreeError, TreeNode, TreeNodeKind, TreePage, TreeQuery,
-    DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE,
+    MAX_PAGE_SIZE,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -170,7 +170,7 @@ impl TreeIndex {
             project.revision, ConfigState::Structural,
         ));
         for network in &station.networks {
-            self.add_network(project, app, station, network, &networks_id, &station_id);
+            self.add_network(project, app, station, network, &networks_id);
         }
 
         let points_id = format!("{station_id}/points");
@@ -222,7 +222,6 @@ impl TreeIndex {
         station: &Station,
         network: &Network,
         parent: &str,
-        station_id: &str,
     ) {
         let network_id = format!("{parent}/network/{}", network.id);
         self.add(make_node(
@@ -230,7 +229,7 @@ impl TreeIndex {
             !network.drivers.is_empty(), network.revision, project.revision, ConfigState::Configured,
         ));
         for driver in &network.drivers {
-            self.add_driver(project, app, station, network, driver, &network_id, station_id);
+            self.add_driver(project, app, station, network, driver, &network_id);
         }
     }
 
@@ -242,7 +241,6 @@ impl TreeIndex {
         network: &Network,
         driver: &DriverInstance,
         parent: &str,
-        station_id: &str,
     ) {
         let driver_id = format!("{parent}/driver/{}", driver.id);
         let has_points = station.points.iter().any(|point| matches!(
@@ -489,7 +487,7 @@ mod tests {
             PointAccess, PointDirection, PointValueType, ProtocolId, QualitySemantics, ScalarType,
             TransportBinding, TransportKind, UnitDimension, Point, PointOwner, IdentityEvidence,
         },
-        tree_api::TreeQuery,
+        tree_api::{TreeQuery, DEFAULT_PAGE_SIZE},
         FbdGraph,
     };
 
