@@ -13,7 +13,7 @@ use crate::{
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -260,6 +260,10 @@ impl UserSessionStore {
                 || current.username != proposed.username
                 || current.created_at_unix != proposed.created_at_unix
                 || proposed.auth_epoch < current.auth_epoch
+                || proposed.updated_at_unix < current.updated_at_unix
+                || ((current.password_verifier != proposed.password_verifier
+                    || current.enabled != proposed.enabled)
+                    && proposed.auth_epoch <= current.auth_epoch)
             {
                 return Err(SecurityStoreError::RevisionConflict);
             }
@@ -283,7 +287,9 @@ impl UserSessionStore {
             if !user.enabled || session.user_auth_epoch != user.auth_epoch || session.revoked_at_unix.is_some() {
                 return Err(SecurityStoreError::InvalidSession);
             }
-            if database.sessions.contains_key(&key) {
+            if database.sessions.contains_key(&key)
+                || database.sessions.values().any(|existing| existing.session_id == session.session_id)
+            {
                 return Err(SecurityStoreError::InvalidSession);
             }
             if database.sessions.len() >= MAX_SESSIONS {
@@ -463,8 +469,12 @@ fn validate_database(database: &SecurityDatabase) -> Result<(), SecurityStoreErr
             return Err(SecurityStoreError::CorruptStore);
         }
     }
+    let mut session_ids = BTreeSet::new();
     for (key, session) in &database.sessions {
         validate_session(session)?;
+        if !session_ids.insert(session.session_id.as_str()) {
+            return Err(SecurityStoreError::CorruptStore);
+        }
         if key != &session.session_token_hash.to_hex()
             || !database.users.contains_key(&session.user_id)
         {
@@ -691,6 +701,31 @@ mod tests {
         assert_eq!(reopened.session_by_token(&token, 101).unwrap(), record);
         let bytes = fs::read(reopened.database_path()).unwrap();
         assert!(!String::from_utf8_lossy(&bytes).contains(&token));
+    }
+
+    #[test]
+    fn changing_password_or_account_state_requires_auth_epoch_advance() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        store.create_user(user()).unwrap();
+        let (record, token) = session("user-01");
+        store.create_session(record).unwrap();
+
+        let mut changed = store.user_by_id("user-01").unwrap();
+        changed.revision = 2;
+        changed.password_verifier = hash_password("a different secure password").unwrap();
+        changed.updated_at_unix = 101;
+        assert_eq!(
+            store.replace_user(changed.clone(), 1),
+            Err(SecurityStoreError::RevisionConflict)
+        );
+
+        changed.auth_epoch = 2;
+        store.replace_user(changed, 1).unwrap();
+        assert_eq!(
+            store.session_by_token(&token, 102),
+            Err(SecurityStoreError::SessionNotFound)
+        );
     }
 
     #[test]
