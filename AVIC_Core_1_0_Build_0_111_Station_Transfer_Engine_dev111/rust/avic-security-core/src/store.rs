@@ -1347,6 +1347,71 @@ mod tests {
     }
 
     #[test]
+    fn project_scoped_writer_cannot_add_grant_to_another_project() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        store.create_user(user()).unwrap();
+        store.create_user(UserRecord::new(
+            "user-02",
+            "operator@avic",
+            hash_password("another correct horse battery staple").unwrap(),
+            100,
+        ).unwrap()).unwrap();
+        seed_admin_authority(&store);
+
+        let project_role = RoleDefinition::new(
+            RoleId::new("project-reader").unwrap(),
+            "Project reader",
+            1,
+            [PermissionId::new("engineering", "tree", "read", 1).unwrap()]
+                .into_iter().collect(),
+        ).unwrap();
+        let existing_project_grant = RoleGrant {
+            grant_id: "grant-project-b".into(),
+            user_id: "user-02".into(),
+            role_id: RoleId::new("project-reader").unwrap(),
+            scope: AuthorizationScope::project("project-b").unwrap(),
+            revision: 1,
+            granted_by: "user-01".into(),
+            granted_at_unix: 150,
+        };
+        store.with_database(true, |database| {
+            database.roles.insert(project_role.role_id.as_str().into(), project_role.clone());
+            database.grants.insert(existing_project_grant.grant_id.clone(), existing_project_grant.clone());
+            Ok(())
+        }).unwrap();
+
+        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into()).unwrap();
+        let admin_role = seeded_admin_role();
+        let new_project_grant = RoleGrant {
+            grant_id: "grant-project-b-2".into(),
+            user_id: "user-02".into(),
+            role_id: RoleId::new("project-reader").unwrap(),
+            scope: AuthorizationScope::project("project-b").unwrap(),
+            revision: 1,
+            granted_by: "user-01".into(),
+            granted_at_unix: 200,
+        };
+        assert_eq!(
+            store.replace_rbac_state_authorized(
+                &principal,
+                AuthorizationScope::project("project-a").unwrap(),
+                vec![admin_role, project_role],
+                vec![seeded_admin_grant(), existing_project_grant, new_project_grant],
+                1,
+                200,
+                "role.assign",
+                "project-b",
+            ),
+            Err(SecurityStoreError::Unauthorized)
+        );
+        let snapshot = store.rbac_snapshot().unwrap();
+        assert_eq!(snapshot.revision, 1);
+        assert_eq!(snapshot.grants.len(), 2);
+        assert_eq!(snapshot.audit.len(), 1);
+    }
+
+    #[test]
     fn rbac_mutation_cannot_remove_the_last_enabled_installation_admin() {
         let root = tempdir().unwrap();
         let store = UserSessionStore::open(root.path()).unwrap();
