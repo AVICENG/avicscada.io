@@ -378,6 +378,229 @@ impl UserSessionStore {
         Ok(result)
     }
 
+    /// Provision the first-admin challenge from the trusted local installer.
+    /// The challenge token is never persisted; only its domain-separated digest is.
+    /// The caller must display the secret once through a protected local channel.
+    pub(crate) fn provision_bootstrap_challenge(
+        &self,
+        challenge: &SecretToken,
+        now_unix: u64,
+        expires_at_unix: u64,
+    ) -> Result<u64, SecurityStoreError> {
+        if expires_at_unix <= now_unix
+            || expires_at_unix.saturating_sub(now_unix) > 900
+        {
+            return Err(SecurityStoreError::InvalidBootstrapPolicy);
+        }
+        let digest = hash_bootstrap_challenge_token(challenge.expose())?;
+        self.with_database(true, |database| {
+            if !database.users.is_empty()
+                || database.rbac_revision != 0
+                || database.bootstrap_consumed
+            {
+                return Err(SecurityStoreError::BootstrapClosed);
+            }
+            if database.bootstrap_challenge.is_some() {
+                return Err(SecurityStoreError::BootstrapAlreadyArmed);
+            }
+            let revision = database.bootstrap_revision
+                .checked_add(1)
+                .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
+            database.bootstrap_challenge = Some(BootstrapChallengeRecord {
+                schema_version: 1,
+                token_digest: digest,
+                created_at_unix: now_unix,
+                expires_at_unix,
+                max_attempts: 5,
+                failed_attempts: 0,
+                revision: 1,
+                closed: false,
+                consumed_at_unix: None,
+            });
+            database.bootstrap_revision = revision;
+            Ok(revision)
+        })
+    }
+
+    /// Re-issue is deliberately crate-private and must only be called by the
+    /// local setup CLI after OS-level privileged confirmation. It is never an
+    /// HTTP or Workbench operation. An active challenge cannot be replaced.
+    pub(crate) fn reissue_bootstrap_challenge(
+        &self,
+        challenge: &SecretToken,
+        expected_bootstrap_revision: u64,
+        now_unix: u64,
+        expires_at_unix: u64,
+    ) -> Result<u64, SecurityStoreError> {
+        if expires_at_unix <= now_unix
+            || expires_at_unix.saturating_sub(now_unix) > 900
+        {
+            return Err(SecurityStoreError::InvalidBootstrapPolicy);
+        }
+        let digest = hash_bootstrap_challenge_token(challenge.expose())?;
+        self.with_database(true, |database| {
+            if !database.users.is_empty()
+                || database.rbac_revision != 0
+                || database.bootstrap_consumed
+            {
+                return Err(SecurityStoreError::BootstrapClosed);
+            }
+            if database.bootstrap_revision != expected_bootstrap_revision {
+                return Err(SecurityStoreError::RevisionConflict);
+            }
+            let current = database.bootstrap_challenge.as_ref()
+                .ok_or(SecurityStoreError::BootstrapNotArmed)?;
+            if !current.closed && now_unix < current.expires_at_unix {
+                return Err(SecurityStoreError::BootstrapAlreadyArmed);
+            }
+            let challenge_revision = current.revision
+                .checked_add(1)
+                .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
+            let revision = database.bootstrap_revision
+                .checked_add(1)
+                .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
+            database.bootstrap_challenge = Some(BootstrapChallengeRecord {
+                schema_version: 1,
+                token_digest: digest,
+                created_at_unix: now_unix,
+                expires_at_unix,
+                max_attempts: 5,
+                failed_attempts: 0,
+                revision: challenge_revision,
+                closed: false,
+                consumed_at_unix: None,
+            });
+            database.bootstrap_revision = revision;
+            Ok(revision)
+        })
+    }
+
+    /// Atomically consumes the challenge, creates the first user, installs the
+    /// canonical installation-scoped system.admin grant, and appends the
+    /// bootstrap audit record. Wrong/expired attempts are persisted before the
+    /// error is returned so attempt limits survive process restarts.
+    pub fn bootstrap_first_admin(
+        &self,
+        challenge_token: &str,
+        user: UserRecord,
+        now_unix: u64,
+    ) -> Result<(), SecurityStoreError> {
+        validate_user(&user)?;
+        let result = self.with_database(true, |database| {
+            if database.bootstrap_consumed
+                || !database.users.is_empty()
+                || database.rbac_revision != 0
+            {
+                return Err(SecurityStoreError::BootstrapClosed);
+            }
+            let challenge = database.bootstrap_challenge.as_ref()
+                .ok_or(SecurityStoreError::BootstrapNotArmed)?;
+            if challenge.closed {
+                return Err(SecurityStoreError::BootstrapClosed);
+            }
+            if now_unix < challenge.created_at_unix || now_unix >= challenge.expires_at_unix {
+                let challenge = database.bootstrap_challenge.as_mut()
+                    .ok_or(SecurityStoreError::BootstrapNotArmed)?;
+                challenge.closed = true;
+                challenge.revision = challenge.revision
+                    .checked_add(1)
+                    .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
+                append_bootstrap_attempt(database, now_unix, BootstrapAttemptOutcome::Expired)?;
+                return Ok(Err(SecurityStoreError::BootstrapExpired));
+            }
+            if challenge.failed_attempts >= challenge.max_attempts {
+                let challenge = database.bootstrap_challenge.as_mut()
+                    .ok_or(SecurityStoreError::BootstrapNotArmed)?;
+                challenge.closed = true;
+                append_bootstrap_attempt(database, now_unix, BootstrapAttemptOutcome::AttemptsExhausted)?;
+                return Ok(Err(SecurityStoreError::BootstrapAttemptsExceeded));
+            }
+            let challenge_matches = challenge.token_digest.matches_bootstrap_challenge(challenge_token);
+            if !challenge_matches {
+                let challenge = database.bootstrap_challenge.as_mut()
+                    .ok_or(SecurityStoreError::BootstrapNotArmed)?;
+                challenge.failed_attempts = challenge.failed_attempts.saturating_add(1);
+                challenge.revision = challenge.revision
+                    .checked_add(1)
+                    .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
+                let exhausted = challenge.failed_attempts >= challenge.max_attempts;
+                if exhausted {
+                    challenge.closed = true;
+                }
+                let outcome = if exhausted {
+                    BootstrapAttemptOutcome::AttemptsExhausted
+                } else {
+                    BootstrapAttemptOutcome::InvalidChallenge
+                };
+                append_bootstrap_attempt(database, now_unix, outcome)?;
+                let error = if exhausted {
+                    SecurityStoreError::BootstrapAttemptsExceeded
+                } else {
+                    SecurityStoreError::InvalidBootstrapChallenge
+                };
+                return Ok(Err(error));
+            }
+
+            if database.users.contains_key(&user.user_id)
+                || database.users.values().any(|existing| existing.username == user.username)
+            {
+                return Err(SecurityStoreError::InvalidRbacState);
+            }
+            let admin_role_id = RoleId::new("system-admin")
+                .map_err(|_| SecurityStoreError::InvalidRbacState)?;
+            let admin_role = RoleDefinition::new(
+                admin_role_id.clone(),
+                "System Administrator",
+                1,
+                [
+                    PermissionId::system_admin(),
+                    PermissionId::new("security", "rbac", "write", 1)
+                        .map_err(|_| SecurityStoreError::InvalidRbacState)?,
+                ].into_iter().collect(),
+            ).map_err(|_| SecurityStoreError::InvalidRbacState)?;
+            let admin_grant = RoleGrant {
+                grant_id: "bootstrap-admin".into(),
+                user_id: user.user_id.clone(),
+                role_id: admin_role_id.clone(),
+                scope: AuthorizationScope::Installation,
+                revision: 1,
+                granted_by: user.user_id.clone(),
+                granted_at_unix: now_unix,
+            };
+            admin_grant.validate().map_err(|_| SecurityStoreError::InvalidRbacState)?;
+
+            let challenge = database.bootstrap_challenge.as_mut()
+                .ok_or(SecurityStoreError::BootstrapNotArmed)?;
+            challenge.closed = true;
+            challenge.consumed_at_unix = Some(now_unix);
+            challenge.revision = challenge.revision
+                .checked_add(1)
+                .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
+
+            database.users.insert(user.user_id.clone(), user.clone());
+            database.roles.insert(admin_role.role_id.as_str().into(), admin_role);
+            database.grants.insert(admin_grant.grant_id.clone(), admin_grant);
+            database.rbac_revision = 1;
+            let mut audit = SecurityAuditRecord {
+                sequence: 1,
+                rbac_revision: 1,
+                actor_user_id: user.user_id.clone(),
+                action: "bootstrap.first_admin".into(),
+                target: "installation".into(),
+                scope: AuthorizationScope::Installation,
+                timestamp_unix: now_unix,
+                previous_hash: String::new(),
+                record_hash: String::new(),
+            };
+            audit.record_hash = audit_record_hash(&audit)?;
+            database.audit.push(audit);
+            database.bootstrap_consumed = true;
+            append_bootstrap_attempt(database, now_unix, BootstrapAttemptOutcome::Success)?;
+            Ok(Ok(()))
+        })?;
+        result
+    }
+
     pub fn create_user(&self, user: UserRecord) -> Result<(), SecurityStoreError> {
         validate_user(&user)?;
         self.with_database(true, |database| {
@@ -875,6 +1098,28 @@ impl UserSessionStore {
             Ok(next_revision)
         })
     }
+}
+
+fn append_bootstrap_attempt(
+    database: &mut SecurityDatabase,
+    attempted_at_unix: u64,
+    outcome: BootstrapAttemptOutcome,
+) -> Result<(), SecurityStoreError> {
+    if database.bootstrap_attempts.len() >= 1_000 {
+        return Err(SecurityStoreError::CapacityExceeded);
+    }
+    let sequence = (database.bootstrap_attempts.len() as u64)
+        .checked_add(1)
+        .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
+    database.bootstrap_revision = database.bootstrap_revision
+        .checked_add(1)
+        .ok_or(SecurityStoreError::InvalidBootstrapPolicy)?;
+    database.bootstrap_attempts.push(BootstrapAttemptRecord {
+        sequence,
+        attempted_at_unix,
+        outcome,
+    });
+    Ok(())
 }
 
 fn has_enabled_installation_admin(
