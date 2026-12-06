@@ -5,14 +5,12 @@
 //! It is transport-neutral: HTTP callers must enforce user authentication,
 //! RBAC and request policy before invoking this read-only service.
 
-use crate::durable_project_store::{
-    DurableProjectStore, DurableProjectStoreError,
-};
-use crate::BlockTypeRegistry;
+use crate::durable_project_store::{DurableProjectStore, DurableProjectStoreError};
 use crate::tree_api::{
     breadcrumbs_with_station_resources, children_with_station_resources,
     search_with_station_resources, TreeError, TreeNode, TreePage, TreeQuery,
 };
+use crate::BlockTypeRegistry;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineeringTreeReadError {
@@ -41,12 +39,8 @@ impl EngineeringTreeReadService {
             .store
             .load_project_station_snapshot(project_id, &self.registry)
             .map_err(EngineeringTreeReadError::Store)?;
-        children_with_station_resources(
-            &snapshot.project,
-            &snapshot.station_documents,
-            query,
-        )
-        .map_err(EngineeringTreeReadError::Projection)
+        children_with_station_resources(&snapshot.project, &snapshot.station_documents, query)
+            .map_err(EngineeringTreeReadError::Projection)
     }
 
     /// Search canonical Project and Station configuration from one snapshot.
@@ -60,13 +54,8 @@ impl EngineeringTreeReadService {
             .store
             .load_project_station_snapshot(project_id, &self.registry)
             .map_err(EngineeringTreeReadError::Store)?;
-        search_with_station_resources(
-            &snapshot.project,
-            &snapshot.station_documents,
-            text,
-            limit,
-        )
-        .map_err(EngineeringTreeReadError::Projection)
+        search_with_station_resources(&snapshot.project, &snapshot.station_documents, text, limit)
+            .map_err(EngineeringTreeReadError::Projection)
     }
 
     /// Return root-first breadcrumbs from one persisted snapshot.
@@ -79,12 +68,8 @@ impl EngineeringTreeReadService {
             .store
             .load_project_station_snapshot(project_id, &self.registry)
             .map_err(EngineeringTreeReadError::Store)?;
-        breadcrumbs_with_station_resources(
-            &snapshot.project,
-            &snapshot.station_documents,
-            node_id,
-        )
-        .map_err(EngineeringTreeReadError::Projection)
+        breadcrumbs_with_station_resources(&snapshot.project, &snapshot.station_documents, node_id)
+            .map_err(EngineeringTreeReadError::Projection)
     }
 }
 
@@ -94,11 +79,10 @@ mod tests {
     use crate::{
         durable_project_store::DurableProjectStore,
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
-        station_model::{
-            Station, StationDomainDocument, STATION_MODEL_SCHEMA_VERSION,
-        },
+        standard_logic_block_registry,
+        station_model::{Station, StationDomainDocument, STATION_MODEL_SCHEMA_VERSION},
         tree_api::{TreeNodeKind, DEFAULT_PAGE_SIZE},
-        standard_logic_block_registry, FbdGraph,
+        FbdGraph,
     };
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -171,7 +155,10 @@ mod tests {
                 },
             )
             .unwrap();
-        assert!(page.nodes.iter().any(|node| node.kind == TreeNodeKind::Station));
+        assert!(page
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::Station));
 
         let matches = service.search("site-a", "Main Station", 20).unwrap();
         assert_eq!(matches.len(), 1);
@@ -205,7 +192,10 @@ mod tests {
                 },
             )
             .unwrap();
-        assert!(!page.nodes.iter().any(|node| node.kind == TreeNodeKind::Station));
+        assert!(!page
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::Station));
         drop(service);
         std::fs::remove_dir_all(root).unwrap();
     }
