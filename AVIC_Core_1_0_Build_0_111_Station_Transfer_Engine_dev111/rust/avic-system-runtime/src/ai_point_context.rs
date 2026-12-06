@@ -206,6 +206,7 @@ mod tests {
             station_id: station_id.into(),
             generation,
             runtime_state,
+            deployment_identity: None,
             points: vec![PointSnapshotEntry {
                 point_id: "ahu.supply.temp".into(),
                 value,
