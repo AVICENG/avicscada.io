@@ -443,6 +443,9 @@ impl UserSessionStore {
             {
                 return Err(SecurityStoreError::BootstrapClosed);
             }
+            if database.bootstrap_attempts.len() >= 1_000 {
+                return Err(SecurityStoreError::CapacityExceeded);
+            }
             if database.bootstrap_revision != expected_bootstrap_revision {
                 return Err(SecurityStoreError::RevisionConflict);
             }
@@ -450,6 +453,9 @@ impl UserSessionStore {
                 .bootstrap_challenge
                 .as_ref()
                 .ok_or(SecurityStoreError::BootstrapNotArmed)?;
+            if now_unix < current.created_at_unix {
+                return Err(SecurityStoreError::InvalidBootstrapPolicy);
+            }
             if !current.closed && now_unix < current.expires_at_unix {
                 return Err(SecurityStoreError::BootstrapAlreadyArmed);
             }
@@ -488,6 +494,13 @@ impl UserSessionStore {
         now_unix: u64,
     ) -> Result<(), SecurityStoreError> {
         validate_user(&user)?;
+        if !user.enabled
+            || user.failed_login_count != 0
+            || user.locked_until_unix.is_some()
+            || user.created_at_unix > now_unix
+        {
+            return Err(SecurityStoreError::InvalidUserRecord);
+        }
         let result = self.with_database(true, |database| {
             if database.bootstrap_consumed {
                 let challenge = database
