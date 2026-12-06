@@ -666,6 +666,23 @@ fn read_envelope(path: &Path) -> Result<RevisionEnvelope, DurableProjectStoreErr
         .map_err(|error| DurableProjectStoreError::CorruptStore(error.to_string()))
 }
 
+fn read_station_envelope(path: &Path) -> Result<StationRevisionEnvelope, DurableProjectStoreError> {
+    let metadata = fs::metadata(path).map_err(io_error)?;
+    let max_envelope_bytes = (MAX_STATION_DOCUMENT_BYTES as u64) + 1_048_576;
+    if metadata.len() > max_envelope_bytes {
+        return Err(DurableProjectStoreError::CorruptStore(
+            "Station revision envelope exceeds size limit".into(),
+        ));
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    File::open(path)
+        .map_err(io_error)?
+        .read_to_end(&mut bytes)
+        .map_err(io_error)?;
+    serde_json::from_slice(&bytes)
+        .map_err(|error| DurableProjectStoreError::CorruptStore(error.to_string()))
+}
+
 fn io_error(error: std::io::Error) -> DurableProjectStoreError {
     DurableProjectStoreError::Io(error.to_string())
 }
@@ -778,6 +795,9 @@ mod tests {
     use super::*;
     use crate::{
         project_model::{Application, ApplicationKind, ExecutionTarget},
+        station_model::{
+            Station, StationDomainDocument, StationWritePrecondition, STATION_MODEL_SCHEMA_VERSION,
+        },
         standard_logic_block_registry, FbdGraph,
     };
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -809,6 +829,97 @@ mod tests {
             std::process::id()
         ));
         (registry, project, root)
+    }
+
+    fn station_fixture(project_id: &str, application_id: &str) -> StationDomainDocument {
+        StationDomainDocument {
+            schema_version: STATION_MODEL_SCHEMA_VERSION,
+            project_id: project_id.into(),
+            application_id: application_id.into(),
+            application_revision: 1,
+            revision: 1,
+            driver_catalog: vec![],
+            stations: vec![Station {
+                id: "station-a".into(),
+                name: "Main Station".into(),
+                revision: 1,
+                networks: vec![],
+                points: vec![],
+            }],
+            discovery_inbox: vec![],
+        }
+    }
+
+    #[test]
+    fn station_resource_persists_with_history_and_reopen() {
+        let (registry, project, root) = fixture();
+        let store = DurableProjectStore::open(&root).unwrap();
+        store.create(project, "engineer-a", &registry).unwrap();
+        let station = station_fixture("site-a", "scada-app");
+        store.create_station_domain(station.clone(), "engineer-a", &registry).unwrap();
+        assert_eq!(
+            store.load_station_domain("site-a", "scada-app", &registry).unwrap(),
+            station
+        );
+
+        let mut next = station.clone();
+        next.revision = 2;
+        next.stations[0].revision = 2;
+        next.stations[0].name = "Renamed Station".into();
+        store.save_station_domain(
+            next,
+            &StationWritePrecondition {
+                project_id: "site-a".into(),
+                application_id: "scada-app".into(),
+                station_id: "station-a".into(),
+                expected_application_revision: 1,
+                expected_document_revision: 1,
+                expected_station_revision: 1,
+            },
+            "engineer-a",
+            &registry,
+        ).unwrap();
+        assert_eq!(store.station_history("site-a", "scada-app", &registry).unwrap().len(), 2);
+        drop(store);
+
+        let reopened = DurableProjectStore::open(&root).unwrap();
+        assert_eq!(
+            reopened.load_station_domain("site-a", "scada-app", &registry).unwrap()
+                .stations[0].name,
+            "Renamed Station"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn station_resource_rejects_stale_application_revision() {
+        let (registry, project, root) = fixture();
+        let store = DurableProjectStore::open(&root).unwrap();
+        store.create(project.clone(), "engineer-a", &registry).unwrap();
+        store.create_station_domain(
+            station_fixture("site-a", "scada-app"), "engineer-a", &registry
+        ).unwrap();
+
+        let mut changed_project = project;
+        changed_project.revision = 2;
+        changed_project.applications[0].revision = 2;
+        changed_project.applications[0].name = "SCADA updated".into();
+        store.save(
+            changed_project,
+            &ProjectWritePrecondition {
+                project_id: "site-a".into(),
+                expected_project_revision: 1,
+                application: None,
+            },
+            "engineer-a",
+            &registry,
+        ).unwrap();
+
+        assert!(matches!(
+            store.load_station_domain("site-a", "scada-app", &registry),
+            Err(DurableProjectStoreError::StationConflict(StationModelError::RevisionConflict { .. }))
+        ));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
