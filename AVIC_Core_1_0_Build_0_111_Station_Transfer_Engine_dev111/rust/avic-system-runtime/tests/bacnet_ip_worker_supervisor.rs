@@ -1,7 +1,9 @@
-//! BACnet/IP must run through the production Rust Host Control path.
-//! The test creates a protected, digest-pinned native Worker registry and
-//! drives Register -> Start(READY) -> Stop(STOP v1 + EOF + OS reap).
-//! No Python process, adapter or protocol runtime participates.
+//! BACnet/IP Host Control admission guard.
+//! This test creates a protected, digest-pinned native Worker registry,
+//! registers a DriverInstance, and verifies that the legacy direct Start path
+//! is rejected before any Worker is spawned when staged provisioning is absent.
+//! It does not prove positive staged Start, Data Plane transport, or Runtime
+//! point publication. No Python process or protocol adapter participates.
 
 use avic_system_runtime::host_control::{
     HostControlRequest, HOST_CONTROL_CONTRACT, HOST_CONTROL_MUTATION_VERSION,
