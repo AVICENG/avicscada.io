@@ -284,6 +284,7 @@ impl UserSessionStore {
     pub fn record_failed_login(
         &self,
         user_id: &str,
+        expected_auth_epoch: u64,
         now_unix: u64,
         max_attempts: u32,
         lockout_seconds: u64,
@@ -293,6 +294,9 @@ impl UserSessionStore {
         }
         self.with_database(true, |database| {
             let user = database.users.get_mut(user_id).ok_or(SecurityStoreError::UserNotFound)?;
+            if user.auth_epoch != expected_auth_epoch {
+                return Err(SecurityStoreError::RevisionConflict);
+            }
             if now_unix < user.updated_at_unix {
                 return Err(SecurityStoreError::InvalidUserRecord);
             }
@@ -317,10 +321,15 @@ impl UserSessionStore {
     pub fn clear_failed_login_state(
         &self,
         user_id: &str,
+        expected_auth_epoch: u64,
+        expected_verifier: &PasswordVerifierString,
         now_unix: u64,
     ) -> Result<UserRecord, SecurityStoreError> {
         self.with_database(true, |database| {
             let user = database.users.get_mut(user_id).ok_or(SecurityStoreError::UserNotFound)?;
+            if user.auth_epoch != expected_auth_epoch || &user.password_verifier != expected_verifier {
+                return Err(SecurityStoreError::RevisionConflict);
+            }
             if now_unix < user.updated_at_unix {
                 return Err(SecurityStoreError::InvalidUserRecord);
             }
