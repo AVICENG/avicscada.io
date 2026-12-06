@@ -27,12 +27,14 @@ def test_physical_network_and_protocol_channel_are_persisted_in_hierarchy(tmp_pa
             'protocol': 'bacnet/ip', 'name': 'BACnet/IP'
         })
         assert channel.status_code == 201, channel.text
-        tree = client.get('/api/engineering/tree').json()
-        n = tree['projects'][0]['stations'][0]['networks'][0]
-        assert n['id'] == network.json()['id']
-        assert n['interface_name'] == 'Ethernet Test'
-        assert n['channels'][0]['id'] == channel.json()['id']
-        assert n['channels'][0]['configured'] is True
+        network_record = app.state.core.repository.get_record(network.json()['id'])
+        channel_record = app.state.core.repository.get_record(channel.json()['id'])
+        assert network_record['entity_type'] == 'PhysicalNetwork'
+        assert network_record['payload']['interface_name'] == 'Ethernet Test'
+        assert channel_record['entity_type'] == 'ProtocolChannel'
+        assert channel_record['payload']['network_id'] == network.json()['id']
+        # Physical topology is no longer synthesized by the retired Python tree.
+        assert client.get('/api/engineering/tree').status_code == 404
 
 
 def test_network_and_channel_deletion_respects_dependencies(tmp_path, monkeypatch):
@@ -71,16 +73,18 @@ def test_protocol_channel_rejects_unsupported_protocol(tmp_path, monkeypatch):
         assert response.status_code == 400
 
 
-def test_workbench_tree_has_compact_right_expanding_navigation_and_context_actions():
+def test_home_navigator_is_not_a_physical_topology_tree():
     from pathlib import Path
     html = (Path(ui_module.__file__).parent / 'static' / 'index.html').read_text(encoding='utf-8')
-    assert 'data-context-action' in html
-    assert 'new-network' in html and 'new-channel' in html
-    assert 'BACnet Discovery' in html
-    assert 'text-overflow:ellipsis' in html
-    assert 'height:27px' in html
-    assert 'row-reverse' in html
-    assert 'networkModal' in html
-    assert 'Главное меню AVIC' in html
-    assert 'empty-workspace' in html
-    assert 'Создать физическую сеть' in html
+    start = html.index('async function loadProjectTree(){')
+    end = html.index('function renderInspectorTab()', start)
+    navigator = html[start:end]
+    assert 'fetchProjectStationNavigation()' in navigator
+    assert 'row.dataset.entityType=type' in navigator
+    assert 'fbdRow.dataset.fbdRoot=station.id' in navigator
+    assert 'data-tree-toggle' in html
+    assert "const toggle=e.target.closest('[data-tree-toggle]')" in html
+    assert 'item.networks' not in navigator
+    assert 'PhysicalNetwork' not in navigator
+    assert 'ProtocolChannel' not in navigator
+    assert 'Device' not in navigator

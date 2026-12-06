@@ -14,7 +14,6 @@ from avic_core.domain.models import Point, PointQuality, PhysicalNetwork, Protoc
 from avic_core.network.bacnet_ip import BacnetObjectIdentifier
 from avic_core.ui.project_station import ProjectStationService
 from avic_core.ui.device_import import DeviceImportService
-from avic_core.ui.engineering_tree import EngineeringTreeService
 from avic_core.graphics import GraphicsService
 from avic_core.graphics.svg_library import SVG_SYMBOLS, list_symbols, read_symbol_svg
 from avic_core.graphics.custom_svg_library import SvgImportError
@@ -360,7 +359,6 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
     app.state.core = CoreApplication(root)
     app.state.project_station = ProjectStationService(app.state.core)
     app.state.device_import = DeviceImportService(app.state.core)
-    app.state.engineering_tree = EngineeringTreeService(app.state.core)
     app.state.graphics = GraphicsService(app.state.core)
     app.state.driver_manager = DriverManagerService(app.state.core)
     app.state.fbd = FBDService(app.state.core)
@@ -440,52 +438,25 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
           const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
           const row=(id,name,kind,extra='',drag='')=>`<div class="tree-row" data-kind="${kind}" data-id="${esc(id)}" ${drag} title="${esc(name)}"><span class="point-live-value">${extra}</span><span class="row-name">${esc(name)}</span></div>`;
           function render(data){
-            const projects=data.projects||[];
-            const projectHtml=projects.map(pr=>{
-              const stationHtml=(pr.stations||[]).map(st=>{
-                const networkHtml=(st.networks||[]).map(net=>{
-                  const channelHtml=(net.channels||[]).map(ch=>{
-                    const deviceHtml=(ch.devices||[]).map(dev=>{
-                      const points=(dev.points||[]).map(pt=>row(pt.id,pt.name,'physical-point',`${pt.value===null||pt.value===undefined?'—':pt.value}${pt.unit?' '+pt.unit:''} · ${pt.quality||'UNCERTAIN'}`,`draggable="true" data-point-id="${esc(pt.id)}"`)).join('');
-                      return `<details><summary>▥ ${esc(dev.name)} <small>${(dev.points||[]).length}</small></summary>${points}</details>`;
-                    }).join('');
-                    return `<details><summary>◈ ${esc(ch.name)}</summary>${deviceHtml}</details>`;
-                  }).join('');
-                  return `<details><summary>⌘ ${esc(net.name)}</summary>${channelHtml}</details>`;
-                }).join('');
-                const fbdHtml=(st.fbd_projects||[]).map(doc=>{
-                  const pages=(doc.pages||[]).map(pg=>`<div class="tree-row" data-kind="fbd-page" data-station="${esc(st.id)}" data-document="${esc(doc.id)}" data-page="${esc(pg.id)}"><span>▤</span><span class="row-name">${esc(pg.code)} · ${esc(pg.name)}</span></div>`).join('');
-                  const points=(doc.points||[]).map(pt=>row(pt.id,pt.tag||pt.name,'fbd-point',`${pt.value===null||pt.value===undefined?'—':pt.value}${pt.unit?' '+pt.unit:''} · ${pt.quality||'UNCERTAIN'}`,`draggable="true" data-fbd-point-id="${esc(pt.id)}" data-document="${esc(doc.id)}" data-station="${esc(st.id)}"`)).join('');
-                  return `<details><summary>⌁ ${esc(doc.name)}</summary><div class="tree-row" data-kind="fbd-open" data-station="${esc(st.id)}" data-document="${esc(doc.id)}"><span>▱</span><span class="row-name">Открыть FBD-проект</span></div>${pages}${points}</details>`;
-                }).join('');
-                const repository=st.repository||{id:'avic.repository',name:'Репозиторий',children:[]};
-                const repoIcon={'WebApplication':'▤','GraphicsRepository':'▱','GraphicsPages':'▧','GraphicsComponents':'◫','GraphicsSymbols':'◇','GraphicsAssets':'▧','GraphicsTemplates':'▦','Documentation':'▥'};
-                const repoNode=(node,depth=0)=>{const children=node.children||[];const nodeIcon=node.type==='WebPageNode'?(node.kind==='site'?'▣':node.kind==='folder'?'▰':'▤'):(repoIcon[node.type]||'▫');const suffix=node.type==='WebPageNode'&&node.kind==='page'?(node.published?' · опубликована':' · черновик'):'';const row=`<div class="tree-row repository-child" data-kind="repository-item" data-station="${esc(st.id)}" data-repository-item="${esc(node.id)}" data-section="${esc(node.type)}" title="${esc(node.name)}"><span>${nodeIcon}</span><span class="row-name">${esc(node.name)}</span><small>${suffix}</small></div>`;return children.length?`<details ${depth===0?'open':''}><summary data-kind="repository-item" data-station="${esc(st.id)}" data-repository-item="${esc(node.id)}" data-section="${esc(node.type)}">${nodeIcon} ${esc(node.name)}${suffix}</summary>${children.map(child=>repoNode(child,depth+1)).join('')}</details>`:row;};
-                const repositoryHtml=`<details class="repository-branch"><summary data-kind="repository" data-station="${esc(st.id)}" data-repository="${esc(repository.id)}" title="Ресурсы станции"><span>▧ ${esc(repository.name||'Репозиторий')}</span></summary>${(repository.children||[]).map(node=>repoNode(node)).join('')}</details>`;
-                return `<details open><summary data-kind="station" data-id="${esc(st.id)}" data-project="${esc(pr.id)}" data-name="${esc(st.name)}">▦ ${esc(st.name)} <small>${st.point_count||0}</small></summary>${networkHtml}${fbdHtml}${repositoryHtml}</details>`;
-              }).join('');
-              return `<details open><summary data-kind="project" data-id="${esc(pr.id)}" data-name="${esc(pr.name)}">▣ ${esc(pr.name)}</summary>${stationHtml}</details>`;
+            const stationsByProject=new Map();
+            for(const station of data.stations||[]){const rows=stationsByProject.get(station.project_id)||[];rows.push(station);stationsByProject.set(station.project_id,rows);}
+            const projectHtml=(data.projects||[]).map(project=>{
+              const stations=(stationsByProject.get(project.id)||[]).map(station=>row(station.id,station.name,'station','','')).join('');
+              return `<details open><summary data-kind="project" data-id="${esc(project.id)}" data-name="${esc(project.name)}">▣ ${esc(project.name)}</summary><div class="project-stations">${stations||'<div class="tree-empty">Нет станций</div>'}</div></details>`;
             }).join('');
             content.innerHTML=`<details open class="tree-root"><summary data-kind="root">⌂ AVIC</summary>${projectHtml||'<div class="tree-empty">Нет проектов. Создайте проект и станцию.</div>'}</details>`;
-            content.querySelectorAll('[data-kind="physical-point"]').forEach(el=>{el.addEventListener('dragstart',e=>{e.dataTransfer.setData('point',el.dataset.pointId);e.dataTransfer.effectAllowed='copy'});});
-            content.querySelectorAll('[data-kind="fbd-point"]').forEach(el=>{el.addEventListener('dragstart',e=>{e.dataTransfer.setData('fbd-point',el.dataset.fbdPointId);e.dataTransfer.effectAllowed='copy'});});
-            content.querySelectorAll('[data-kind="fbd-open"],[data-kind="fbd-page"]').forEach(el=>el.addEventListener('click',()=>{const q=new URLSearchParams({station:el.dataset.station,document:el.dataset.document});if(el.dataset.page)q.set('page',el.dataset.page);location.href='/logic?'+q.toString();}));
-            content.querySelectorAll('[data-kind="repository-item"]').forEach(el=>el.addEventListener('click',()=>{const q=new URLSearchParams({station:el.dataset.station,section:el.dataset.section});if(el.dataset.section==='WebPageNode')q.set('node',el.dataset.repositoryItem);location.href='/repository?'+q.toString();}));
-            content.querySelectorAll('[data-kind="repository"]').forEach(el=>el.addEventListener('click',()=>{const q=new URLSearchParams({station:el.dataset.station,section:'WebApplication'});location.href='/repository?'+q.toString();}));
+            content.querySelectorAll('[data-kind="station"]').forEach(el=>el.addEventListener('dblclick',()=>{location.href='/logic?station='+encodeURIComponent(el.dataset.id)}));
           }
           async function api(url,method='GET',body){const r=await fetch(url,{method,headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined});const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.detail?.message||data.detail||('HTTP '+r.status));return data;}
           async function createProject(){const name=prompt('Название проекта AVIC:');if(!name?.trim())return;await api('/api/projects','POST',{name:name.trim(),description:''});cached=null;await load();}
           async function createStation(projectId){const name=prompt('Название станции:');if(!name?.trim())return;await api('/api/stations','POST',{project_id:projectId,name:name.trim(),description:''});cached=null;await load();}
           async function renameObject(kind,id){const name=prompt('Новое название:');if(!name?.trim())return;const list=await api('/api/projects/tree');const obj=[...(list.projects||[]),...(list.stations||[])].find(x=>x.id===id);if(!obj)throw Error('Объект больше не существует');await api('/api/'+(kind==='project'?'projects':'stations')+'/'+encodeURIComponent(id),'PATCH',{expected_version:obj.version,name:name.trim()});cached=null;await load();}
           function contextMenu(x,y,items){let menu=document.getElementById('avicTreeContext');if(!menu){menu=document.createElement('div');menu.id='avicTreeContext';menu.className='avic-tree-context';document.body.appendChild(menu);}menu.innerHTML=items.map((it,i)=>`<button data-i="${i}">${esc(it.label)}</button>`).join('');menu.style.display='block';menu.style.left='0px';menu.style.top='0px';const r=menu.getBoundingClientRect();menu.style.left=Math.max(4,Math.min(x,innerWidth-r.width-4))+'px';menu.style.top=Math.max(4,Math.min(y,innerHeight-r.height-4))+'px';menu.querySelectorAll('button').forEach(b=>b.onclick=async()=>{menu.style.display='none';try{await items[Number(b.dataset.i)].run();}catch(e){alert('Операция не выполнена: '+e.message);}});}
-          content.addEventListener('contextmenu',e=>{const n=e.target.closest('summary[data-kind]');if(!n)return;e.preventDefault();const kind=n.dataset.kind,id=n.dataset.id;const items=kind==='root'?[{label:'Создать проект',run:createProject}]:kind==='project'?[{label:'Создать станцию',run:()=>createStation(id)},{label:'Изменить название проекта',run:()=>renameObject('project',id)}]:kind==='station'?[{label:'Изменить название станции',run:()=>renameObject('station',id)}]:[];if(items.length)contextMenu(e.clientX,e.clientY,items);});
+          content.addEventListener('contextmenu',e=>{const n=e.target.closest('[data-kind]');if(!n)return;e.preventDefault();const kind=n.dataset.kind,id=n.dataset.id;const items=kind==='root'?[{label:'Создать проект',run:createProject}]:kind==='project'?[{label:'Создать станцию',run:()=>createStation(id)},{label:'Изменить название проекта',run:()=>renameObject('project',id)}]:kind==='station'?[{label:'Изменить название станции',run:()=>renameObject('station',id)}]:[];if(items.length)contextMenu(e.clientX,e.clientY,items);});
           document.addEventListener('click',e=>{if(!e.target.closest('#avicTreeContext')){const m=document.getElementById('avicTreeContext');if(m)m.style.display='none';}});
-          function liveLabel(point){const v=point.value===null||point.value===undefined?'—':point.value;return `${v}${point.unit?' '+point.unit:''} · ${point.quality||'UNCERTAIN'}`}
-          async function refreshPointValues(){if(panel.hidden)return;try{const r=await fetch('/api/engineering/tree');if(!r.ok)return;const data=await r.json(),values=new Map();for(const project of data.projects||[])for(const station of project.stations||[]){for(const network of station.networks||[])for(const channel of network.channels||[])for(const device of channel.devices||[])for(const point of device.points||[])values.set(point.id,liveLabel(point));for(const doc of station.fbd_projects||[])for(const point of doc.points||[])values.set(point.id,liveLabel(point));}content.querySelectorAll('[data-kind="physical-point"],[data-kind="fbd-point"]').forEach(el=>{const id=el.dataset.pointId||el.dataset.fbdPointId;const target=el.querySelector('.point-live-value');if(target&&values.has(id))target.textContent=values.get(id);});}catch(_){/* keep last known values visible on transient polling errors */}}
-          async function load(){content.innerHTML='<div class="tree-empty">Загрузка дерева…</div>';try{const r=await fetch('/api/engineering/tree');if(!r.ok)throw Error('HTTP '+r.status);cached=await r.json();render(cached);}catch(e){content.innerHTML='<div class="tree-empty">Не удалось загрузить дерево: '+esc(e.message)+'</div>';}}
+          async function load(){content.innerHTML='<div class="tree-empty">Загрузка проектов…</div>';try{const r=await fetch('/api/projects/tree');if(!r.ok)throw Error('HTTP '+r.status);cached=await r.json();render(cached);}catch(e){content.innerHTML='<div class="tree-empty">Не удалось загрузить проекты: '+esc(e.message)+'</div>';}}
           document.querySelector('[data-rail-page=\"home\"]')?.addEventListener('contextmenu',e=>{e.preventDefault();contextMenu(e.clientX,e.clientY,[{label:'Создать проект',run:createProject}]);});
           toggle.addEventListener('click',()=>{panel.hidden=!panel.hidden;toggle.setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden&&!cached)load();else if(!panel.hidden)refreshPointValues();});
-          window.setInterval(refreshPointValues,2000);
           $('#avicSharedTreeRefresh')?.addEventListener('click',load);$('#avicSharedTreeClose')?.addEventListener('click',()=>{panel.hidden=true;toggle.setAttribute('aria-expanded','false');});
           $('#avicSharedTreeSearch')?.addEventListener('input',e=>{const q=e.target.value.trim().toLowerCase();content.querySelectorAll('.tree-row,summary').forEach(el=>{const match=el.textContent.toLowerCase().includes(q);el.style.display=!q||match?'':'none';if(q){let d=el.closest('details');while(d){d.open=true;d=d.parentElement.closest('details');}}});});
         })();
@@ -1373,11 +1344,6 @@ def create_ui_app(*, title: str = "AVIC Engineering Workbench", data_dir: str | 
     @app.get("/api/projects/tree")
     def project_tree(include_archived: bool = False) -> dict:
         return app.state.project_station.tree(include_archived=include_archived)
-
-    @app.get("/api/engineering/tree")
-    def engineering_tree(include_archived: bool = False) -> dict:
-        """Unified navigator: Project → Station → Physical Network → Protocol → Device → Point."""
-        return app.state.engineering_tree.build(include_archived=include_archived)
 
     @app.get("/api/licensing/point-usage")
     def licensing_point_usage() -> dict:

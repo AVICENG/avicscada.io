@@ -105,7 +105,7 @@ html,body{height:100%;background:var(--canvas);color:var(--ink);font:13px/1.45 "
 <div class="topline" id="crumb">Project: Otradnoe_korp_A　›　Device: Outstation 47　›　Strategy Page: 2</div>
 <div class="layout">
 <div class="leftcol core-left">
- <section class="panel core-tree-panel"><div class="panelhead"><span>Инженерное дерево AVIC</span><span><button id="createFbdPoint" title="Expose FBD output as point">＋ FBD Point</button><button id="refreshCoreTree" title="Refresh tree">⟳</button><button id="expandCoreTree" title="Expand all">＋</button><button id="collapseCoreTree" title="Collapse all">−</button></span></div>
+ <section class="panel core-tree-panel"><div class="panelhead"><span>Проекты · Станции · FBD</span><span><button id="createFbdPoint" title="Expose FBD output as point">＋ FBD Point</button><button id="refreshCoreTree" title="Refresh tree">⟳</button><button id="expandCoreTree" title="Expand all">＋</button><button id="collapseCoreTree" title="Collapse all">−</button></span></div>
  <div class="smallbar"><input id="treeSearch" placeholder="Search project, station, device, point…"><button id="treeFind">⌕</button></div><div class="panelbody tree core-tree" id="systemTree"><div class="empty">Loading engineering tree…</div></div></section>
 </div>
 <div class="center"><div class="tabstrip" id="tabs"></div><div class="canvaswrap" id="canvaswrap"><div class="canvas" id="canvas"><div class="paper-title"><div class="paper-project-meta"><b id="paperProject">AVIC FBD PROJECT</b><span id="paperDescription"></span></div><span id="paperPage">Strategy Page</span><span id="paperRev">Rev. 0</span></div><svg class="wires" id="wires"></svg><div id="blocks"></div><div class="paper-footer"><span>Drawing: AVIC-FBD</span><span id="paperFooterProject">Проект</span><span id="paperFooterPage">Page 01</span><span>Format A3</span></div></div></div><div class="canvasstatus"><span id="pageinfo">Strategy Page 2 · 0 modules · 0 links</span><span id="zoomlabel">100%</span><span id="toolhint">Выбор · перетаскивайте модули</span></div><section class="panel tracker" id="tracker"><div class="panelhead"><span>Tracker View</span><span><button id="copyTracker">Копировать</button></span></div><div class="panelbody" style="padding:0"><table><thead><tr><th>Module</th><th>Type</th><th>Number</th><th>State</th><th>Value</th><th>Quality</th></tr></thead><tbody id="trackerRows"></tbody></table></div></section></div>
@@ -319,6 +319,24 @@ function coreRow(id,type,name,icon,depth=0,extra='›',attrs=''){
  const active=type==='Station'&&id===activeStationId?' active':'';
  return `<div class="treeitem core-tree-item${active}" data-core-id="${escTree(id)}" data-core-type="${type}" style="--depth:${depth}" title="${escTree(name)}" ${attrs}><span class="twisty">${extra}</span><span class="ico">${icon}</span><span class="core-tree-name">${escTree(name)}</span></div>`;
 }
+async function fetchProjectStationNavigation(){
+ const r=await fetch('/api/projects/tree');if(!r.ok)throw Error(`HTTP ${r.status}`);const source=await r.json();
+ const projects=[];
+ for(const project of source.projects||[]){
+  const stations=[];
+  for(const station of (source.stations||[]).filter(x=>x.project_id===project.id)){
+   const listResponse=await fetch(`/api/stations/${encodeURIComponent(station.id)}/fbd-studio`);if(!listResponse.ok)throw Error(`FBD list HTTP ${listResponse.status}`);const list=await listResponse.json();
+   const documents=[];
+   for(const item of list.documents||[]){
+    const response=await fetch(`/api/fbd-studio/${encodeURIComponent(item.id)}`);if(!response.ok)throw Error(`FBD document HTTP ${response.status}`);const full=await response.json();const data=full.data||{};
+    documents.push({...item,revision:full.revision??item.revision,pages:(data.pages||[]).map((page,index)=>({...page,code:page.code||`P${index+1}`,module_count:Array.isArray(page.modules)?page.modules.length:0})),points:(data.fbdPoints||[]).map(point=>({id:point.id,tag:point.tag||'',name:point.name||point.tag||'Без имени',path:point.path||'',native_identity:point.native_identity||'',data_type:point.dataType||point.data_type||'analog',direction:point.direction||'output',source:point.source||{}}))});
+   }
+   stations.push({...station,networks:[],fbd_projects:documents,device_count:0,point_count:0});
+  }
+  projects.push({...project,stations});
+ }
+ return {projects};
+}
 function renderTree(){
  const el=$('#systemTree'); if(!el)return;
  if(!coreTreeData){el.innerHTML='<div class="empty">Инженерное дерево не загружено</div>';return;}
@@ -335,26 +353,6 @@ function renderTree(){
    if(!stationMatches)continue;
    out+=coreRow(station.id,'Station',station.name,'▣',1,activeStationId===station.id?'●':'▾');
    out+=`<div class="core-tree-child station-branch" data-station-branch="${escTree(station.id)}">`;
-   out+=coreRow('networks:'+station.id,'Group','Сети и устройства','⌘',2,'▾');
-   out+='<div class="core-tree-child">';
-   for(const network of station.networks||[]){
-    out+=coreRow(network.id,'PhysicalNetwork',network.name,'◉',3,'▾');out+='<div class="core-tree-child">';
-    for(const channel of network.channels||[]){
-     out+=coreRow(channel.id,'ProtocolChannel',channel.name,'⇄',4,'▾');out+='<div class="core-tree-child">';
-     for(const device of channel.devices||[]){
-      out+=coreRow(device.id,'Device',device.name,'▤',5,'▾');out+='<div class="core-tree-child">';
-      for(const point of device.points||[]){
-       if(q&&!`${point.name} ${point.id} ${point.native_identity||''}`.toLowerCase().includes(q))continue;
-       const icon=String(point.quality).toUpperCase()==='GOOD'?'◉':'◌';
-       out+=`<div class="treeitem core-tree-item core-point-row" draggable="true" data-core-point="${escTree(point.id)}" data-core-id="${escTree(point.id)}" data-core-type="Point" style="--depth:6" title="${escTree((point.protocol||'unknown')+' · '+(point.native_identity||point.name))}"><span class="twisty">·</span><span class="ico">${icon}</span><span class="core-tree-name">${escTree(point.name)}</span><span class="point-value">${escTree(point.value??'—')} ${escTree(point.unit||'')}</span></div>`;
-      }
-      out+='</div>';
-     }
-     out+='</div>';
-    }
-    out+='</div>';
-   }
-   out+='</div>';
    out+=coreRow('fbd:'+station.id,'FBDRoot',`FBD-проекты (${(station.fbd_projects||[]).length})`,'▦',2,'▾');
    out+=`<div class="core-tree-child fbd-tree-branch" data-fbd-station="${escTree(station.id)}">`;
    const docs=station.fbd_projects||[];
@@ -430,12 +428,10 @@ function renderTree(){
  });
  bindFbdPointTreeEvents(el);
 }
-async function refreshEngineeringTreeSnapshot(){
- try{const r=await fetch('/api/engineering/tree');if(!r.ok)return;coreTreeData=await r.json();renderTree()}catch(_e){}
-}
+async function refreshEngineeringTreeSnapshot(){try{coreTreeData=await fetchProjectStationNavigation();renderTree()}catch(_e){}}
 async function loadEngineeringTree(){
- try{const r=await fetch('/api/engineering/tree');if(!r.ok)throw Error(`HTTP ${r.status}`);coreTreeData=await r.json();const first=(coreTreeData.projects||[]).flatMap(p=>p.stations||[])[0];if(!activeStationId&&first)activeStationId=first.id;renderTree();if(activeStationId){await loadAvicPoints();await loadStudioDocument(activeStationId,new URLSearchParams(location.search).get('document'));}}
- catch(e){const el=$('#systemTree');if(el)el.innerHTML=`<div class="empty">Не удалось загрузить дерево AVIC: ${esc(e.message)}</div>`;}
+ try{coreTreeData=await fetchProjectStationNavigation();const first=(coreTreeData.projects||[]).flatMap(p=>p.stations||[])[0];if(!activeStationId&&first)activeStationId=first.id;renderTree();if(activeStationId){await loadAvicPoints();await loadStudioDocument(activeStationId,new URLSearchParams(location.search).get('document'));}}
+ catch(e){const el=$('#systemTree');if(el)el.innerHTML=`<div class="empty">Не удалось загрузить проекты и FBD-документы: ${esc(e.message)}</div>`;}
 }
 function renderPageTree(){
  let el=$('#pageTree');if(!el)return;

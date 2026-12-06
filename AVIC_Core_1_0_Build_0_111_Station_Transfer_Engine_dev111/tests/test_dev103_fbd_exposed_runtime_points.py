@@ -33,7 +33,7 @@ def _graph():
     return data, point_id
 
 
-def test_compiled_fbd_exposed_output_becomes_live_virtual_point_and_tree_value(tmp_path):
+def test_compiled_fbd_exposed_output_becomes_live_virtual_point_and_point_catalog(tmp_path):
     app = create_ui_app(data_dir=str(tmp_path))
     with TestClient(app) as client:
         project = client.post('/api/projects', json={'name': 'DEV103'}).json()
@@ -48,16 +48,15 @@ def test_compiled_fbd_exposed_output_becomes_live_virtual_point_and_tree_value(t
         assert result['registered_fbd_points'] == 1
         core_id = result['core_document']['id']
 
-        # FBD point is visible through the same Point Runtime API and tree catalog.
+        # FBD point identity is owned by the FBD document; live values are owned by Point Runtime.
         before = client.get(f'/api/points/{point_id}/runtime')
         assert before.status_code == 200, before.text
         assert before.json()['quality'] == 'UNCERTAIN'
-        tree = client.get('/api/engineering/tree').json()
-        station_node = tree['projects'][0]['stations'][0]
-        fbd_point = station_node['fbd_projects'][0]['points'][0]
-        assert fbd_point['id'] == point_id
-        assert fbd_point['value'] is None
-        assert fbd_point['quality'] == 'UNCERTAIN'
+        listed = client.get(f"/api/stations/{station['id']}/fbd-studio").json()
+        full = client.get(f"/api/fbd-studio/{source['id']}").json()
+        assert listed['documents'][0]['id'] == source['id']
+        assert full['data']['fbdPoints'][0]['id'] == point_id
+        assert client.get('/api/engineering/tree').status_code == 404
 
         started = client.post(f'/api/fbd-runtime/{core_id}/start', json={'interval_ms': 100, 'background': False})
         assert started.status_code == 200, started.text
@@ -80,9 +79,7 @@ def test_compiled_fbd_exposed_output_becomes_live_virtual_point_and_tree_value(t
         row = next(p for p in catalog['points'] if p['id'] == point_id)
         assert row['value'] is False and row['quality'] == 'GOOD'
 
-        tree = client.get('/api/engineering/tree').json()
-        fbd_point = tree['projects'][0]['stations'][0]['fbd_projects'][0]['points'][0]
-        assert fbd_point['value'] is False and fbd_point['quality'] == 'GOOD'
+        assert client.get(f'/api/points/{point_id}/runtime').json()['value'] is False
 
         # Graphics can bind the virtual output point by its stable Core ID.
         graphic = client.post(f'/api/stations/{station["id"]}/graphics', json={"name": "AHU mimic"}).json()
@@ -104,7 +101,7 @@ def test_compiled_fbd_exposed_output_becomes_live_virtual_point_and_tree_value(t
         assert client.get(f'/api/points/{point_id}/runtime').json()['quality'] == 'STALE'
 
 
-def test_graphics_editor_accepts_tree_point_drag_and_tree_polls_values():
+def test_graphics_editor_point_binding_is_independent_of_legacy_tree():
     from pathlib import Path
     from avic_core.ui import app as ui_module
     graphics = (Path(ui_module.__file__).parent / 'static' / 'graphics.html').read_text(encoding='utf-8')
@@ -112,11 +109,12 @@ def test_graphics_editor_accepts_tree_point_drag_and_tree_polls_values():
     assert "getData('point')||e.dataTransfer.getData('fbd-point')" in graphics
     assert "targetProperty=fan?'animation':'value'" in graphics
     source = Path(ui_module.__file__).read_text(encoding='utf-8')
-    assert 'refreshPointValues' in source
-    assert 'window.setInterval(refreshPointValues,2000)' in source
+    assert 'api/projects/tree' in source
+    assert '/api/engineering/tree' not in source
+    assert 'refreshPointValues' not in source
 
 
-def test_physical_point_live_value_is_visible_in_engineering_tree(tmp_path):
+def test_physical_point_live_value_is_available_from_point_catalog_and_runtime_api(tmp_path):
     from avic_core.domain.models import Device, Point
     app = create_ui_app(data_dir=str(tmp_path))
     with TestClient(app) as client:
@@ -128,10 +126,11 @@ def test_physical_point_live_value_is_visible_in_engineering_tree(tmp_path):
         point = Point(name='Supply air temperature', device_id=device.id, data_type='float', unit='°C')
         app.state.core.repository.save(point)
         app.state.core.point_runtime.publish(point.id, 21.75, quality='GOOD')
-        tree = client.get('/api/engineering/tree').json()
-        node = tree['projects'][0]['stations'][0]['networks'][0]['channels'][0]['devices'][0]['points'][0]
+        catalog = client.get(f"/api/engineering/points?station_id={station['id']}").json()
+        node = next(item for item in catalog['points'] if item['id'] == point.id)
         assert node['id'] == point.id
         assert node['value'] == 21.75
         assert node['unit'] == '°C'
         assert node['quality'] == 'GOOD'
+        assert client.get('/api/engineering/tree').status_code == 404
         assert node['timestamp']
