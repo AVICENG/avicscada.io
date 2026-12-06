@@ -10,6 +10,11 @@
 //! configuration-only Tree DTOs, applies bounded query sizes/concurrency and
 //! performs synchronous filesystem reads on Tokio's blocking pool.
 
+use avic_engineering_core::{
+    durable_project_store::DurableProjectStoreError,
+    engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
+    tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
+};
 use axum::{
     body::Body,
     extract::{Path, Query, Request, State},
@@ -19,17 +24,8 @@ use axum::{
     routing::get,
     Extension, Json, Router,
 };
-use avic_engineering_core::{
-    durable_project_store::DurableProjectStoreError,
-    engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
-    tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
-};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeSet,
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use tokio::{sync::Semaphore, task, time};
 
 const MAX_QUERY_TEXT_BYTES: usize = 256;
@@ -88,15 +84,45 @@ struct ErrorBody {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code, message) = match self {
-            Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized", "Authentication required"),
-            Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden", "Insufficient permission"),
+            Self::Unauthorized => (
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                "Authentication required",
+            ),
+            Self::Forbidden => (
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "Insufficient permission",
+            ),
             Self::BadRequest(message) => (StatusCode::BAD_REQUEST, "bad_request", message),
-            Self::NotFound => (StatusCode::NOT_FOUND, "not_found", "Requested engineering object was not found"),
-            Self::Conflict => (StatusCode::CONFLICT, "revision_conflict", "Engineering configuration is inconsistent or stale"),
-            Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable", "Engineering read capacity is unavailable"),
-            Self::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Engineering API could not complete the request"),
+            Self::NotFound => (
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "Requested engineering object was not found",
+            ),
+            Self::Conflict => (
+                StatusCode::CONFLICT,
+                "revision_conflict",
+                "Engineering configuration is inconsistent or stale",
+            ),
+            Self::Unavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "temporarily_unavailable",
+                "Engineering read capacity is unavailable",
+            ),
+            Self::Internal => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "Engineering API could not complete the request",
+            ),
         };
-        (status, Json(ErrorEnvelope { error: ErrorBody { code, message } })).into_response()
+        (
+            status,
+            Json(ErrorEnvelope {
+                error: ErrorBody { code, message },
+            }),
+        )
+            .into_response()
     }
 }
 
@@ -135,7 +161,10 @@ pub fn router(tree: EngineeringTreeReadService) -> Router {
     Router::new()
         .route("/api/v1/projects/:project_id/tree/children", get(children))
         .route("/api/v1/projects/:project_id/tree/search", get(search))
-        .route("/api/v1/projects/:project_id/tree/breadcrumbs", get(breadcrumbs))
+        .route(
+            "/api/v1/projects/:project_id/tree/breadcrumbs",
+            get(breadcrumbs),
+        )
         .with_state(state)
         .layer(middleware::from_fn(require_tree_read_scope))
 }
@@ -154,9 +183,18 @@ async fn require_tree_read_scope(request: Request<Body>, next: Next) -> Response
 fn secured(mut response: Response) -> Response {
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert(HeaderName::from_static("x-content-type-options"), HeaderValue::from_static("nosniff"));
-    headers.insert(HeaderName::from_static("referrer-policy"), HeaderValue::from_static("no-referrer"));
-    headers.insert(HeaderName::from_static("x-frame-options"), HeaderValue::from_static("DENY"));
+    headers.insert(
+        HeaderName::from_static("x-content-type-options"),
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        HeaderName::from_static("referrer-policy"),
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        HeaderName::from_static("x-frame-options"),
+        HeaderValue::from_static("DENY"),
+    );
     response
 }
 
@@ -184,16 +222,19 @@ where
 
 fn map_read_error(error: EngineeringTreeReadError) -> ApiError {
     match error {
-        EngineeringTreeReadError::Store(DurableProjectStoreError::NotFound(_)) => ApiError::NotFound,
+        EngineeringTreeReadError::Store(DurableProjectStoreError::NotFound(_)) => {
+            ApiError::NotFound
+        }
         EngineeringTreeReadError::Store(
             DurableProjectStoreError::Conflict(_) | DurableProjectStoreError::StationConflict(_),
         ) => ApiError::Conflict,
-        EngineeringTreeReadError::Projection(TreeError::UnknownNode(_)
-            | TreeError::WrongProject(_)
-            | TreeError::UnknownApplication(_)) => ApiError::NotFound,
         EngineeringTreeReadError::Projection(
-            TreeError::StaleApplicationRevision { .. }
-            | TreeError::DuplicateStationResource(_),
+            TreeError::UnknownNode(_)
+                | TreeError::WrongProject(_)
+                | TreeError::UnknownApplication(_),
+        ) => ApiError::NotFound,
+        EngineeringTreeReadError::Projection(
+            TreeError::StaleApplicationRevision { .. } | TreeError::DuplicateStationResource(_),
         ) => ApiError::Conflict,
         EngineeringTreeReadError::Projection(TreeError::InvalidPageSize) => {
             ApiError::BadRequest("Pagination limit is outside the allowed range")
@@ -204,7 +245,9 @@ fn map_read_error(error: EngineeringTreeReadError) -> ApiError {
 
 fn validate_id(value: &str) -> Result<(), ApiError> {
     if value.trim().is_empty() || value.len() > MAX_NODE_ID_BYTES {
-        return Err(ApiError::BadRequest("Object identifier is missing or too long"));
+        return Err(ApiError::BadRequest(
+            "Object identifier is missing or too long",
+        ));
     }
     Ok(())
 }
@@ -230,9 +273,11 @@ async fn children(
         offset: query.offset.unwrap_or(0),
         limit,
     };
-    run_read(state.clone(), move || state.tree.children(&project_id, &tree_query))
-        .await
-        .map(Json)
+    run_read(state.clone(), move || {
+        state.tree.children(&project_id, &tree_query)
+    })
+    .await
+    .map(Json)
 }
 
 async fn search(
@@ -242,13 +287,17 @@ async fn search(
 ) -> Result<Json<Vec<TreeNode>>, ApiError> {
     validate_id(&project_id)?;
     if query.q.trim().is_empty() || query.q.len() > MAX_QUERY_TEXT_BYTES {
-        return Err(ApiError::BadRequest("Search text must contain 1 to 256 bytes"));
+        return Err(ApiError::BadRequest(
+            "Search text must contain 1 to 256 bytes",
+        ));
     }
     let limit = query.limit.unwrap_or(DEFAULT_PAGE_SIZE);
     validate_limit(limit)?;
-    run_read(state.clone(), move || state.tree.search(&project_id, &query.q, limit))
-        .await
-        .map(Json)
+    run_read(state.clone(), move || {
+        state.tree.search(&project_id, &query.q, limit)
+    })
+    .await
+    .map(Json)
 }
 
 async fn breadcrumbs(
@@ -258,9 +307,11 @@ async fn breadcrumbs(
 ) -> Result<Json<Vec<TreeNode>>, ApiError> {
     validate_id(&project_id)?;
     validate_id(&query.node_id)?;
-    run_read(state.clone(), move || state.tree.breadcrumbs(&project_id, &query.node_id))
-        .await
-        .map(Json)
+    run_read(state.clone(), move || {
+        state.tree.breadcrumbs(&project_id, &query.node_id)
+    })
+    .await
+    .map(Json)
 }
 
 #[cfg(test)]
@@ -268,8 +319,7 @@ mod tests {
     use super::*;
     use avic_engineering_core::{
         durable_project_store::DurableProjectStore,
-        engineering_tree_service::EngineeringTreeReadService,
-        project_model::SystemProject,
+        engineering_tree_service::EngineeringTreeReadService, project_model::SystemProject,
         standard_logic_block_registry,
     };
     use axum::{body::to_bytes, http::Request as HttpRequest};
@@ -292,10 +342,7 @@ mod tests {
     }
 
     fn authorized(router: Router) -> Router {
-        let principal = EngineeringPrincipal::new(
-            "test-engineer",
-            [TREE_READ_SCOPE.to_owned()],
-        );
+        let principal = EngineeringPrincipal::new("test-engineer", [TREE_READ_SCOPE.to_owned()]);
         router.layer(Extension(principal))
     }
 
