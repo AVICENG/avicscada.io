@@ -11,8 +11,8 @@ use crate::station_control_service::{
     StationDataPlaneError, StationPointSnapshotBatch, StationRuntimeControlClient,
     MAX_POINT_SNAPSHOT_PAGE,
 };
-use crate::station_runtime::{PointValue, StationRuntimeState};
 use crate::station_deployment_identity::StationDeploymentIdentity;
+use crate::station_runtime::{PointValue, StationRuntimeState};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -175,9 +175,7 @@ impl VerifiedStationManifestSet {
         if self.manifests.len() >= MAX_STATION_WORKER_MANIFESTS {
             return Err(StationManifestSetError::StationWorkerLimitExceeded);
         }
-        if self.points.len().saturating_add(resolved.point_ids.len())
-            > MAX_STATION_POINT_BINDINGS
-        {
+        if self.points.len().saturating_add(resolved.point_ids.len()) > MAX_STATION_POINT_BINDINGS {
             return Err(StationManifestSetError::StationPointLimitExceeded);
         }
         if self
@@ -260,12 +258,14 @@ impl VerifiedStationManifestSet {
                 &self.scope.project_id,
                 &self.scope.station_id,
                 self.scope.artifact_generation,
-                self.manifests.values().map(|record| (
-                    record.driver_instance_id.as_str(),
-                    record.manifest_id.as_str(),
-                    record.manifest_sha256.as_deref().expect("checked above"),
-                    record.point_ids.as_slice(),
-                )),
+                self.manifests.values().map(|record| {
+                    (
+                        record.driver_instance_id.as_str(),
+                        record.manifest_id.as_str(),
+                        record.manifest_sha256.as_deref().expect("checked above"),
+                        record.point_ids.as_slice(),
+                    )
+                }),
                 self.manifests.len(),
                 self.points.len(),
             );
@@ -301,7 +301,6 @@ impl VerifiedStationManifestSet {
     pub fn point_source(&self, point_id: &str) -> Option<&StationPointSource> {
         self.points.get(point_id)
     }
-
 
     /// Read a bounded selection through the sole Station Runtime owner.
     /// Selection is constrained to this verified manifest catalog; every
@@ -434,8 +433,12 @@ mod tests {
     #[test]
     fn aggregates_multiple_workers_into_one_station_catalog() {
         let mut set = VerifiedStationManifestSet::new(scope()).unwrap();
-        set.register_verified_manifest(&manifest("bacnet-1", "manifest-a", &["ahu.sat", "ahu.rat"]))
-            .unwrap();
+        set.register_verified_manifest(&manifest(
+            "bacnet-1",
+            "manifest-a",
+            &["ahu.sat", "ahu.rat"],
+        ))
+        .unwrap();
         set.register_verified_manifest(&manifest("modbus-1", "manifest-b", &["pump.speed"]))
             .unwrap();
 
@@ -446,7 +449,9 @@ mod tests {
             "modbus-1"
         );
         assert_eq!(
-            set.point_sources().map(|point| point.point_id.as_str()).collect::<Vec<_>>(),
+            set.point_sources()
+                .map(|point| point.point_id.as_str())
+                .collect::<Vec<_>>(),
             vec!["ahu.rat", "ahu.sat", "pump.speed"]
         );
     }
@@ -495,7 +500,9 @@ mod tests {
         let mut missing_digest = VerifiedStationManifestSet::new(scope()).unwrap();
         let mut unresolved = manifest("bacnet-1", "manifest-a", &["ahu.sat"]);
         unresolved.verified_manifest_sha256 = None;
-        missing_digest.register_verified_manifest(&unresolved).unwrap();
+        missing_digest
+            .register_verified_manifest(&unresolved)
+            .unwrap();
         assert_eq!(
             missing_digest.seal_deployment_identity(),
             Err(StationManifestSetError::ManifestDigestMissing)
@@ -580,8 +587,7 @@ mod tests {
             .unwrap();
         let identity = set.seal_deployment_identity().unwrap().clone();
         let mut runtime =
-            crate::station_runtime::StationRuntime::new_with_deployment_identity(identity)
-                .unwrap();
+            crate::station_runtime::StationRuntime::new_with_deployment_identity(identity).unwrap();
         runtime.start().unwrap();
         let service = crate::station_control_service::StationRuntimeControlService::start(
             runtime,
@@ -590,11 +596,7 @@ mod tests {
         .unwrap();
         let client = service.client();
         let context = set
-            .read_point_context(
-                &client,
-                &["ahu.sat".to_owned()],
-                Duration::from_secs(2),
-            )
+            .read_point_context(&client, &["ahu.sat".to_owned()], Duration::from_secs(2))
             .unwrap();
         assert_eq!(context.station_id, "station-a");
         assert_eq!(context.generation, 7);
@@ -628,7 +630,10 @@ mod tests {
             )
             .unwrap();
         let value = present.points[0].value.as_ref().unwrap();
-        assert_eq!(value.quality, crate::station_runtime::PointQuality::Uncertain);
+        assert_eq!(
+            value.quality,
+            crate::station_runtime::PointQuality::Uncertain
+        );
         assert_eq!(value.sequence, 4);
         assert_eq!(value.source_timestamp_ns, None);
     }
@@ -649,9 +654,15 @@ mod tests {
         assert_eq!(
             set.validate_point_context(
                 &["ahu.sat".into()],
-                snapshot("ahu.sat", Some(point_value("worker:other", 7)), Some(identity.clone())),
+                snapshot(
+                    "ahu.sat",
+                    Some(point_value("worker:other", 7)),
+                    Some(identity.clone())
+                ),
             ),
-            Err(StationPointContextError::PointSourceMismatch("ahu.sat".into()))
+            Err(StationPointContextError::PointSourceMismatch(
+                "ahu.sat".into()
+            ))
         );
         let points = vec!["ahu.sat".to_owned()];
         let changed_digest = "b".repeat(64);
@@ -660,7 +671,12 @@ mod tests {
             "project-a",
             "station-a",
             7,
-            [("bacnet-1", "manifest-a", changed_digest.as_str(), points.as_slice())],
+            [(
+                "bacnet-1",
+                "manifest-a",
+                changed_digest.as_str(),
+                points.as_slice(),
+            )],
             1,
             1,
         );
@@ -680,7 +696,9 @@ mod tests {
                     Some(identity)
                 ),
             ),
-            Err(StationPointContextError::PointGenerationMismatch("ahu.sat".into()))
+            Err(StationPointContextError::PointGenerationMismatch(
+                "ahu.sat".into()
+            ))
         );
     }
 }
