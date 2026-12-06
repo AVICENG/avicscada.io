@@ -210,7 +210,7 @@ impl TreeIndex {
                 ConfigState::Structural,
             ));
             for observation in &document.discovery_inbox {
-                self.add_observation(project, station, observation, &inbox_id);
+                self.add_observation(project, station, observation, &inbox_id, document.revision);
             }
         }
     }
@@ -303,12 +303,13 @@ impl TreeIndex {
         station: &Station,
         observation: &DiscoveryObservation,
         parent: &str,
+        document_revision: u64,
     ) {
         let id = format!("{parent}/observation/{}", observation.id);
         let label = format!("{} · {}", observation.protocol.0, observation.protocol_address);
         self.add(make_node(
             id, Some(parent.into()), TreeNodeKind::DiscoveryObservation, label, false,
-            station.revision, project.revision, ConfigState::Structural,
+            document_revision, project.revision, ConfigState::Structural,
         ));
     }
 }
