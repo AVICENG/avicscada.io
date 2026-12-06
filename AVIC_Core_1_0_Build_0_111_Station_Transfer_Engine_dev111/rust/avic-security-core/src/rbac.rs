@@ -198,7 +198,7 @@ impl AuthenticatedPrincipal {
     ) -> Result<Self, RbacError> {
         validate_object_id(&user_id)?;
         if user_auth_epoch == 0 {
-            return Err(RbacError::InvalidObjectId);
+            return Err(RbacError::InvalidPrincipal);
         }
         Ok(Self {
             user_id,
@@ -357,6 +357,14 @@ mod tests {
             granted_by: "installer-01".into(),
             granted_at_unix: 100,
         }
+    }
+
+    #[test]
+    fn authenticated_principal_requires_nonzero_auth_epoch() {
+        assert_eq!(
+            AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 0),
+            Err(RbacError::InvalidPrincipal)
+        );
     }
 
     #[test]
