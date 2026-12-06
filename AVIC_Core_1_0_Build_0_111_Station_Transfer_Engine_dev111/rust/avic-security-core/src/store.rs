@@ -7,12 +7,12 @@
 //! filesystem. Network-filesystem semantics are not claimed.
 
 use crate::{
-    hash_session_token,
+    hash_bootstrap_challenge_token, hash_session_token,
     rbac::{
         authorize, AuthenticatedPrincipal, AuthorizationDecision, AuthorizationScope,
         PermissionId, RoleDefinition, RoleGrant, RoleId,
     },
-    PasswordVerifierString, SecurityError, SessionRecord, SessionValidity,
+    PasswordVerifierString, SecretToken, SecurityError, SessionRecord, SessionValidity, TokenHash,
 };
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -99,6 +99,13 @@ pub enum SecurityStoreError {
     InvalidRbacState,
     AuditCorrupt,
     LastAdminRequired,
+    BootstrapNotArmed,
+    BootstrapAlreadyArmed,
+    BootstrapClosed,
+    BootstrapExpired,
+    InvalidBootstrapChallenge,
+    BootstrapAttemptsExceeded,
+    InvalidBootstrapPolicy,
     Security(SecurityError),
 }
 
@@ -207,6 +214,37 @@ pub struct RbacSnapshot {
     pub audit: Vec<SecurityAuditRecord>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BootstrapChallengeRecord {
+    schema_version: u16,
+    token_digest: TokenHash,
+    created_at_unix: u64,
+    expires_at_unix: u64,
+    max_attempts: u8,
+    failed_attempts: u8,
+    revision: u64,
+    closed: bool,
+    consumed_at_unix: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BootstrapAttemptOutcome {
+    InvalidChallenge,
+    Expired,
+    AttemptsExhausted,
+    Success,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BootstrapAttemptRecord {
+    pub sequence: u64,
+    pub attempted_at_unix: u64,
+    pub outcome: BootstrapAttemptOutcome,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SecurityDatabase {
@@ -222,6 +260,14 @@ struct SecurityDatabase {
     grants: BTreeMap<String, RoleGrant>,
     #[serde(default)]
     audit: Vec<SecurityAuditRecord>,
+    #[serde(default)]
+    bootstrap_challenge: Option<BootstrapChallengeRecord>,
+    #[serde(default)]
+    bootstrap_consumed: bool,
+    #[serde(default)]
+    bootstrap_revision: u64,
+    #[serde(default)]
+    bootstrap_attempts: Vec<BootstrapAttemptRecord>,
 }
 
 impl Default for SecurityDatabase {
@@ -234,6 +280,10 @@ impl Default for SecurityDatabase {
             roles: BTreeMap::new(),
             grants: BTreeMap::new(),
             audit: Vec::new(),
+            bootstrap_challenge: None,
+            bootstrap_consumed: false,
+            bootstrap_revision: 0,
+            bootstrap_attempts: Vec::new(),
         }
     }
 }
