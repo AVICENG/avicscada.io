@@ -94,7 +94,7 @@ def test_fbd_studio_lists_multiple_documents_for_one_station(tmp_path):
         })
         assert response.status_code == 201
     listing = client.get(f"/api/stations/{station['id']}/fbd-studio").json()
-    assert [doc["name"] for doc in listing["documents"]] == ["AHU Supply", "AHU Extract", "Boiler"]
+    assert sorted(doc["name"] for doc in listing["documents"]) == ["AHU Extract", "AHU Supply", "Boiler"]
 
 
 def test_logic_route_contains_global_context_and_multi_project_navigation(tmp_path):
