@@ -34,7 +34,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient,
-    PeekNamedPipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
     CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcessToken, OpenThreadToken, SetEvent,
@@ -434,35 +434,24 @@ fn serve_one_request(
     };
     write_host_control_frame(&mut io, &response)?;
     io.flush()?;
-    wait_until_client_consumes_response(pipe, deadline)
+    wait_for_client_close(pipe, shutdown_event, deadline)
 }
 
-fn wait_until_client_consumes_response(pipe: HANDLE, deadline: Instant) -> io::Result<()> {
-    loop {
-        let mut bytes_available = 0u32;
-        if unsafe {
-            PeekNamedPipe(
-                pipe,
-                ptr::null_mut(),
-                0,
-                ptr::null_mut(),
-                &mut bytes_available,
-                ptr::null_mut(),
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        if bytes_available == 0 {
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "client did not consume the Host Control response before the deadline",
-            ));
-        }
-        thread::sleep(Duration::from_millis(1));
+/// The server-side PeekNamedPipe count is for bytes arriving from the client,
+/// not the response bytes waiting for the client. Wait for the one-request
+/// client to close instead; this keeps the response available until it is read.
+fn wait_for_client_close(
+    pipe: HANDLE,
+    shutdown_event: HANDLE,
+    deadline: Instant,
+) -> io::Result<()> {
+    let mut trailing = [0u8; 1];
+    match read_pipe(pipe, shutdown_event, &mut trailing, deadline)? {
+        0 => Ok(()),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "client sent trailing bytes after the Host Control response",
+        )),
     }
 }
 
@@ -739,29 +728,49 @@ mod tests {
 
     fn open_pipe(name: &str) -> io::Result<File> {
         let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
-        let available =
-            unsafe { windows_sys::Win32::System::Pipes::WaitNamedPipeW(wide.as_ptr(), 10_000) };
-        if available == 0 {
-            return Err(io::Error::last_os_error());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let available =
+                unsafe { windows_sys::Win32::System::Pipes::WaitNamedPipeW(wide.as_ptr(), 100) };
+            if available != 0 {
+                let handle = unsafe {
+                    windows_sys::Win32::Storage::FileSystem::CreateFileW(
+                        wide.as_ptr(),
+                        0x8000_0000 | 0x4000_0000,
+                        0,
+                        ptr::null(),
+                        3,
+                        // Request an impersonation-capable client token explicitly; the
+                        // server authenticates this SID before parsing or dispatching.
+                        0x0010_0000 | 0x0002_0000,
+                        ptr::null_mut(),
+                    )
+                };
+                if handle != INVALID_HANDLE_VALUE {
+                    // SAFETY: CreateFileW returned a new owned synchronous pipe handle.
+                    return Ok(unsafe { File::from_raw_handle(handle as RawHandle) });
+                }
+                let error = io::Error::last_os_error();
+                // The listener thread may have created an instance just before
+                // it begins accepting. Retry only documented transient pipe
+                // states; ACL/authentication failures remain immediate errors.
+                if !matches!(error.raw_os_error(), Some(2 | 121 | 231 | 232 | 233)) {
+                    return Err(error);
+                }
+            } else {
+                let error = io::Error::last_os_error();
+                if !matches!(error.raw_os_error(), Some(2 | 121 | 231 | 232 | 233)) {
+                    return Err(error);
+                }
+            }
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "named pipe listener did not become connectable before deadline",
+                ));
+            }
+            thread::sleep(Duration::from_millis(10));
         }
-        let handle = unsafe {
-            windows_sys::Win32::Storage::FileSystem::CreateFileW(
-                wide.as_ptr(),
-                0x8000_0000 | 0x4000_0000,
-                0,
-                ptr::null(),
-                3,
-                // Request an impersonation-capable client token explicitly; the
-                // server authenticates this SID before parsing or dispatching.
-                0x0000_0080 | 0x0010_0000 | 0x0002_0000,
-                ptr::null_mut(),
-            )
-        };
-        if handle == INVALID_HANDLE_VALUE {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: CreateFileW returned a new owned synchronous pipe handle.
-        Ok(unsafe { File::from_raw_handle(handle as RawHandle) })
     }
 
     #[test]

@@ -171,6 +171,17 @@ impl HostControlRuntime {
     where
         F: FnOnce() -> io::Result<WorkerSupervisor> + Send + 'static,
     {
+        // Registry autostart has no signed Station Artifact, Runtime admission,
+        // authenticated READY barrier or endpoint lease. Fail closed instead
+        // of taking the legacy direct Supervisor::start path.
+        if let Some((worker_id, _)) = registry.autostart().next() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "Worker {worker_id} requests legacy autostart; use staged DriverInstance deployment"
+                ),
+            ));
+        }
         let (sender, receiver) = mpsc::sync_channel(HOST_CONTROL_QUEUE_CAPACITY);
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let join = thread::Builder::new()
@@ -363,6 +374,7 @@ impl HostControlRuntime {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // Runtime owner loop receives independently owned resources explicitly.
 fn run_dispatcher(
     supervisor: WorkerSupervisor,
     receiver: Receiver<Command>,
@@ -389,6 +401,7 @@ fn run_dispatcher(
 // The injected watchdog source keeps the production loop identical while
 // allowing deterministic failure-injection tests for the complete dispatcher
 // shutdown path without timing-dependent child-process failures.
+#[allow(clippy::too_many_arguments)] // Injected watchdog keeps deterministic fault tests on the production loop.
 fn run_dispatcher_with_watchdog<F>(
     mut supervisor: WorkerSupervisor,
     receiver: Receiver<Command>,
@@ -402,13 +415,11 @@ fn run_dispatcher_with_watchdog<F>(
 ) where
     F: FnMut(&mut WorkerSupervisor) -> Vec<crate::WatchdogEvent>,
 {
-    let mut pending_starts: BTreeMap<
-        String,
-        (
-            StagedStartDriverInstance,
-            SyncSender<Result<Vec<u8>, HostControlError>>,
-        ),
-    > = BTreeMap::new();
+    type PendingStart = (
+        StagedStartDriverInstance,
+        SyncSender<Result<Vec<u8>, HostControlError>>,
+    );
+    let mut pending_starts: BTreeMap<String, PendingStart> = BTreeMap::new();
 
     'dispatcher: loop {
         let mut watchdog_events = watchdog_tick(&mut supervisor);
@@ -527,55 +538,58 @@ fn run_dispatcher_with_watchdog<F>(
                                     )
                                     .map(|record| record.prepared.spec.id.clone());
                                 if let Some(worker_id) = worker_id {
-                                    if pending_starts.contains_key(&worker_id) {
-                                        let bytes = host_control_error_response_bytes(
-                                            &request_id,
-                                            version,
-                                            "driver_instance_start_already_pending",
-                                        );
-                                        let _ = response.send(Ok(bytes));
-                                    } else {
-                                        match (
-                                            provisioning_deps.as_ref(),
-                                            generation_ledger.as_mut(),
-                                        ) {
-                                            (Some(deps), Some(ledger)) => {
-                                                match StagedStartDriverInstance::begin(
-                                                    &mut supervisor,
-                                                    instance_table,
-                                                    installation_id,
-                                                    project_id,
-                                                    station_id,
-                                                    driver_instance_id,
-                                                    request_id.clone(),
-                                                    version,
-                                                    deps,
-                                                    ledger,
-                                                ) {
-                                                    Ok(transaction) => {
-                                                        pending_starts.insert(
-                                                            worker_id,
-                                                            (transaction, response),
-                                                        );
-                                                    }
-                                                    Err(code) => {
-                                                        let bytes =
-                                                            host_control_error_response_bytes(
-                                                                &request_id,
-                                                                version,
-                                                                code,
-                                                            );
-                                                        let _ = response.send(Ok(bytes));
+                                    match pending_starts.entry(worker_id) {
+                                        std::collections::btree_map::Entry::Occupied(_) => {
+                                            let bytes = host_control_error_response_bytes(
+                                                &request_id,
+                                                version,
+                                                "driver_instance_start_already_pending",
+                                            );
+                                            let _ = response.send(Ok(bytes));
+                                        }
+                                        std::collections::btree_map::Entry::Vacant(
+                                            pending_entry,
+                                        ) => {
+                                            match (
+                                                provisioning_deps.as_ref(),
+                                                generation_ledger.as_mut(),
+                                            ) {
+                                                (Some(deps), Some(ledger)) => {
+                                                    match StagedStartDriverInstance::begin(
+                                                        &mut supervisor,
+                                                        instance_table,
+                                                        installation_id,
+                                                        project_id,
+                                                        station_id,
+                                                        driver_instance_id,
+                                                        request_id.clone(),
+                                                        version,
+                                                        deps,
+                                                        ledger,
+                                                    ) {
+                                                        Ok(transaction) => {
+                                                            pending_entry
+                                                                .insert((transaction, response));
+                                                        }
+                                                        Err(code) => {
+                                                            let bytes =
+                                                                host_control_error_response_bytes(
+                                                                    &request_id,
+                                                                    version,
+                                                                    code,
+                                                                );
+                                                            let _ = response.send(Ok(bytes));
+                                                        }
                                                     }
                                                 }
-                                            }
-                                            _ => {
-                                                let bytes = host_control_error_response_bytes(
-                                                    &request_id,
-                                                    version,
-                                                    "driver_instance_provisioning_dependencies_unavailable",
-                                                );
-                                                let _ = response.send(Ok(bytes));
+                                                _ => {
+                                                    let bytes = host_control_error_response_bytes(
+                                                        &request_id,
+                                                        version,
+                                                        "driver_instance_provisioning_dependencies_unavailable",
+                                                    );
+                                                    let _ = response.send(Ok(bytes));
+                                                }
                                             }
                                         }
                                     }

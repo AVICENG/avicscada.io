@@ -271,6 +271,9 @@ pub fn transition_allowed(from: WorkerLifecycleState, to: WorkerLifecycleState) 
             | (Recovering, FailedLockout)
             | (Recovering, Exited)
             | (Recovering, Quarantined)
+            // A protocol violation during STOP (for example a duplicate ACK)
+            // is still a security fault and must be quarantinable.
+            | (Stopping, Quarantined)
             | (Stopping, Stopped)
             | (Stopping, Exited)
             | (Exited, Stopping)
@@ -343,6 +346,7 @@ mod tests {
         assert!(transition_allowed(Unresponsive, Quarantined));
         assert!(transition_allowed(Recovering, Quarantined));
         assert!(transition_allowed(Backoff, Quarantined));
+        assert!(transition_allowed(Stopping, Quarantined));
         assert!(transition_allowed(Quarantined, Disabled));
         assert!(!transition_allowed(Quarantined, Ready));
     }

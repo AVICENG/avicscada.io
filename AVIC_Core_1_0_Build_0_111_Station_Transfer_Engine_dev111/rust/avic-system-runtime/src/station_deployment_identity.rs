@@ -1,0 +1,112 @@
+use sha2::{Digest, Sha256};
+
+/// Immutable fingerprint of one exact, verified Station Worker-Manifest set.
+/// This digest binds deployment contents; it does not replace signature checks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StationDeploymentIdentity {
+    installation_id: String,
+    project_id: String,
+    station_id: String,
+    generation: u64,
+    manifest_set_sha256: [u8; 32],
+    manifest_count: usize,
+    point_count: usize,
+}
+
+impl StationDeploymentIdentity {
+    pub(crate) fn from_verified_manifest_set<'a, I>(
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+        generation: u64,
+        manifests: I,
+        manifest_count: usize,
+        point_count: usize,
+    ) -> Self
+    where
+        I: IntoIterator<Item = (&'a str, &'a str, &'a str, &'a [String])>,
+    {
+        let mut hasher = Sha256::new();
+        hasher.update(b"AVIC-STATION-DEPLOYMENT-IDENTITY-V1");
+        hash_field(&mut hasher, installation_id.as_bytes());
+        hash_field(&mut hasher, project_id.as_bytes());
+        hash_field(&mut hasher, station_id.as_bytes());
+        hasher.update(generation.to_be_bytes());
+        hasher.update((manifest_count as u64).to_be_bytes());
+        hasher.update((point_count as u64).to_be_bytes());
+        for (driver_id, manifest_id, manifest_sha256, point_ids) in manifests {
+            hash_field(&mut hasher, driver_id.as_bytes());
+            hash_field(&mut hasher, manifest_id.as_bytes());
+            hash_field(&mut hasher, manifest_sha256.as_bytes());
+            hasher.update((point_ids.len() as u64).to_be_bytes());
+            for point_id in point_ids {
+                hash_field(&mut hasher, point_id.as_bytes());
+            }
+        }
+        Self {
+            installation_id: installation_id.to_owned(),
+            project_id: project_id.to_owned(),
+            station_id: station_id.to_owned(),
+            generation,
+            manifest_set_sha256: hasher.finalize().into(),
+            manifest_count,
+            point_count,
+        }
+    }
+
+    pub fn installation_id(&self) -> &str {
+        &self.installation_id
+    }
+    pub fn project_id(&self) -> &str {
+        &self.project_id
+    }
+    pub fn station_id(&self) -> &str {
+        &self.station_id
+    }
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+    pub fn manifest_set_sha256(&self) -> &[u8; 32] {
+        &self.manifest_set_sha256
+    }
+    pub fn manifest_count(&self) -> usize {
+        self.manifest_count
+    }
+    pub fn point_count(&self) -> usize {
+        self.point_count
+    }
+}
+
+fn hash_field(hasher: &mut Sha256, bytes: &[u8]) {
+    hasher.update((bytes.len() as u64).to_be_bytes());
+    hasher.update(bytes);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identity_binds_exact_manifest_hashes_and_scope() {
+        let points = vec!["ahu.sat".to_owned(), "ahu.rat".to_owned()];
+        let make = |hash: &str, station: &str| {
+            StationDeploymentIdentity::from_verified_manifest_set(
+                "install-a",
+                "project-a",
+                station,
+                7,
+                [("bacnet-1", "manifest-a", hash, points.as_slice())],
+                1,
+                2,
+            )
+        };
+        assert_ne!(
+            make(&"a".repeat(64), "station-a"),
+            make(&"b".repeat(64), "station-a")
+        );
+        assert_ne!(
+            make(&"a".repeat(64), "station-a"),
+            make(&"a".repeat(64), "station-b")
+        );
+    }
+}

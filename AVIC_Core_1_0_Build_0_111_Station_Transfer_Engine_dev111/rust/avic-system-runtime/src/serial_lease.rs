@@ -3,11 +3,13 @@
 //! A lease is an OS handle, not a lock-file or a string in a registry. The
 //! caller must retain the returned object for the complete Worker lifecycle,
 //! including STOPPING and QUARANTINED, and drop it only after confirmed reap.
-//! This module is deliberately not wired into spawn until lifecycle ownership
-//! and crash recovery are implemented by HostControlRuntime.
+//! The lease is acquired by Rust Supervisor before staged Worker startup and
+//! handed to the child through an explicit FD/HANDLE allowlist. Host Control
+//! keeps the lease fenced through restart, stop, reap, and quarantine.
 
 use std::fs::{File, OpenOptions};
 use std::io;
+#[cfg(unix)]
 use std::path::Path;
 
 #[derive(Debug)]
@@ -53,6 +55,20 @@ impl SerialLease {
 }
 
 #[cfg(unix)]
+impl Drop for SerialLease {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+
+        // TIOCEXCL is not reliably cleared by closing the final descriptor on
+        // all supported tty drivers. Release the kernel exclusivity explicitly
+        // when the Supervisor lease owner drops the retained handle.
+        unsafe {
+            libc::ioctl(self._handle.as_raw_fd(), libc::TIOCNXCL);
+        }
+    }
+}
+
+#[cfg(unix)]
 fn open_exclusive(endpoint: &str) -> io::Result<(String, File)> {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
@@ -60,6 +76,7 @@ fn open_exclusive(endpoint: &str) -> io::Result<(String, File)> {
     if endpoint.is_empty()
         || endpoint.len() > 4096
         || endpoint.bytes().any(|b| b.is_ascii_control())
+        || !Path::new(endpoint).is_absolute()
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -199,6 +216,15 @@ mod tests {
         assert!(
             reopened.is_ok(),
             "dropping the final Supervisor lease handle must release TTY exclusivity"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_relative_serial_endpoint_paths() {
+        assert_eq!(
+            open_exclusive("dev/ttyS0").unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
         );
     }
 

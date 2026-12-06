@@ -81,7 +81,7 @@ pub struct PreparedWorkerInstance {
 
 impl PreparedWorkerInstance {
     /// Atomically attach the Host-issued endpoint descriptor and the exact
-    /// compiled BACnet object/property -> AVIC point manifest. The returned
+    /// compiled Modbus/BACnet protocol address -> AVIC point manifest. The returned
     /// point IDs are the values Runtime must use for its ingress allowlist;
     /// callers must not independently rebuild or broaden that allowlist.
     pub fn inject_data_plane_provisioning(
@@ -99,9 +99,9 @@ impl PreparedWorkerInstance {
             .get("protocol")
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| invalid("prepared Worker protocol is missing"))?;
-        let is_modbus_tcp = protocol == "modbus-tcp";
+        let is_modbus = protocol == "modbus-tcp" || protocol == "modbus-rtu";
         let is_bacnet_ip = protocol == "bacnet-ip";
-        if !is_modbus_tcp && !is_bacnet_ip {
+        if !is_modbus && !is_bacnet_ip {
             return Err(invalid(
                 "Data Plane point manifest is unsupported for this protocol",
             ));
@@ -112,11 +112,12 @@ impl PreparedWorkerInstance {
             .ok_or_else(|| invalid("Data Plane point_bindings must contain 1..=4096 entries"))?;
         let mut point_ids = BTreeSet::new();
         let mut tuples = BTreeSet::new();
+        let mut rtu_unit_ids = BTreeSet::new();
         for binding in bindings {
             let object = binding
                 .as_object()
                 .ok_or_else(|| invalid("Data Plane point binding must be an object"))?;
-            let allowed: &[&str] = if is_modbus_tcp {
+            let allowed: &[&str] = if is_modbus {
                 &["unit_id", "function", "address", "point_id"]
             } else {
                 &[
@@ -139,12 +140,15 @@ impl PreparedWorkerInstance {
                         && !value.chars().any(char::is_control)
                 })
                 .ok_or_else(|| invalid("Data Plane point binding point_id is invalid"))?;
-            let tuple = if is_modbus_tcp {
+            let tuple = if is_modbus {
                 let unit_id = object
                     .get("unit_id")
                     .and_then(serde_json::Value::as_u64)
-                    .filter(|value| *value <= 247)
+                    .filter(|value| *value <= 247 && (protocol != "modbus-rtu" || *value >= 1))
                     .ok_or_else(|| invalid("Modbus point binding unit_id is invalid"))?;
+                if protocol == "modbus-rtu" {
+                    rtu_unit_ids.insert(unit_id);
+                }
                 let function = object
                     .get("function")
                     .and_then(serde_json::Value::as_u64)
@@ -196,6 +200,47 @@ impl PreparedWorkerInstance {
         }
         if config.contains_key("point_bindings") {
             return Err(permission("Data Plane point manifest is already attached"));
+        }
+        if protocol == "modbus-rtu" {
+            let signed_units = rtu_unit_ids.into_iter().collect::<Vec<_>>();
+            let first_unit = *signed_units
+                .first()
+                .ok_or_else(|| invalid("Modbus RTU manifest has no signed Unit IDs"))?;
+            let config = self
+                .spec
+                .initial_config
+                .as_mut()
+                .and_then(serde_json::Value::as_object_mut)
+                .ok_or_else(|| invalid("prepared Worker config must be an object"))?;
+            if config.get("unit_id").is_some_and(|value| {
+                !value
+                    .as_u64()
+                    .is_some_and(|unit_id| signed_units.contains(&unit_id))
+            }) {
+                return Err(permission(
+                    "Modbus RTU unit_id is outside signed point bindings",
+                ));
+            }
+            if let Some(existing) = config.get("unit_ids") {
+                let mut configured = existing
+                    .as_array()
+                    .ok_or_else(|| invalid("Modbus RTU unit_ids must be an array"))?
+                    .iter()
+                    .map(|value| {
+                        value
+                            .as_u64()
+                            .ok_or_else(|| invalid("Modbus RTU unit_ids contains a non-integer"))
+                    })
+                    .collect::<io::Result<Vec<_>>>()?;
+                configured.sort_unstable();
+                if configured != signed_units {
+                    return Err(permission(
+                        "Modbus RTU unit_ids differ from signed point bindings",
+                    ));
+                }
+            }
+            config.insert("unit_id".to_owned(), serde_json::json!(first_unit));
+            config.insert("unit_ids".to_owned(), serde_json::json!(signed_units));
         }
         self.inject_data_plane_descriptor(descriptor)?;
         self.spec
@@ -1409,6 +1454,9 @@ mod registry_load_tests {
             "io_timeout_ms": 2000,
             "worker_id": provisioned.spec.expected_scope.worker_id.clone(),
             "generation": 12,
+            "runtime_generation": 99,
+            "epoch": 99,
+            "session_id": "session-99"
         });
         let point_manifest = serde_json::json!([{
             "unit_id": 1,
@@ -1425,6 +1473,66 @@ mod registry_load_tests {
             point_manifest
         );
 
+        // RTU uses the same Modbus point-address tuple, but its exclusive
+        // physical serial endpoint is acquired separately by Supervisor.
+        let mut rtu_prepared = registry.prepare_instance(&descriptor).unwrap();
+        rtu_prepared.spec.initial_config.as_mut().unwrap()["protocol"] =
+            serde_json::json!("modbus-rtu");
+        let rtu_descriptor = serde_json::json!({
+            "endpoint": "/run/avic/station/worker-rtu.sock",
+            "expected_server_pid": std::process::id(),
+            "expected_server_uid": unsafe { libc::geteuid() },
+            "expected_server_gid": unsafe { libc::getegid() },
+            "connect_timeout_ms": 1000,
+            "io_timeout_ms": 2000,
+            "worker_id": rtu_prepared.spec.expected_scope.worker_id.clone(),
+            "generation": 12,
+            "runtime_generation": 99,
+            "epoch": 99,
+            "session_id": "session-rtu-99"
+        });
+        let rtu_point_manifest = serde_json::json!([
+            {"unit_id": 1, "function": 3, "address": 100, "point_id": "ahu.supply_temp"},
+            {"unit_id": 7, "function": 3, "address": 200, "point_id": "ahu.return_temp"}
+        ]);
+        let rtu_allowlist = rtu_prepared
+            .inject_data_plane_provisioning(rtu_descriptor.clone(), rtu_point_manifest.clone())
+            .unwrap();
+        assert_eq!(rtu_allowlist, vec!["ahu.return_temp", "ahu.supply_temp"]);
+        assert_eq!(
+            rtu_prepared.spec.initial_config.as_ref().unwrap()["point_bindings"],
+            rtu_point_manifest
+        );
+        assert_eq!(
+            rtu_prepared.spec.initial_config.as_ref().unwrap()["unit_id"],
+            1
+        );
+        assert_eq!(
+            rtu_prepared.spec.initial_config.as_ref().unwrap()["unit_ids"],
+            serde_json::json!([1, 7])
+        );
+
+        let mut alternate_default = registry.prepare_instance(&descriptor).unwrap();
+        alternate_default.spec.initial_config.as_mut().unwrap()["protocol"] =
+            serde_json::json!("modbus-rtu");
+        alternate_default.spec.initial_config.as_mut().unwrap()["unit_id"] = serde_json::json!(7);
+        alternate_default
+            .inject_data_plane_provisioning(rtu_descriptor.clone(), rtu_point_manifest.clone())
+            .unwrap();
+        assert_eq!(
+            alternate_default.spec.initial_config.as_ref().unwrap()["unit_id"],
+            1,
+            "signed Unit ID allowlist chooses its canonical first member"
+        );
+
+        let mut mismatched_unit = registry.prepare_instance(&descriptor).unwrap();
+        mismatched_unit.spec.initial_config.as_mut().unwrap()["protocol"] =
+            serde_json::json!("modbus-rtu");
+        mismatched_unit.spec.initial_config.as_mut().unwrap()["unit_id"] = serde_json::json!(8);
+        assert!(mismatched_unit
+            .inject_data_plane_provisioning(rtu_descriptor, rtu_point_manifest)
+            .is_err());
+
         let mut duplicate_tuple = registry.prepare_instance(&descriptor).unwrap();
         let duplicate_manifest = serde_json::json!([
             {"unit_id":1,"function":3,"address":100,"point_id":"ahu.supply_temp"},
@@ -1439,6 +1547,9 @@ mod registry_load_tests {
             "io_timeout_ms": 2000,
             "worker_id": duplicate_tuple.spec.expected_scope.worker_id.clone(),
             "generation": 12,
+            "runtime_generation": 99,
+            "epoch": 99,
+            "session_id": "session-99"
         });
         assert!(duplicate_tuple
             .inject_data_plane_provisioning(duplicate_descriptor, duplicate_manifest)
@@ -1513,9 +1624,11 @@ mod registry_load_tests {
             "generation":9,
             "config_schema_version":1,
             "config":{
-                "endpoint":"10.10.10.2:502",
-                "baud_rate":19200,
-                "parity":"even"
+                "protocol":"modbus-tcp",
+                "host":"10.10.10.2",
+                "port":502,
+                "unit_id":1,
+                "timeout":2.0
             }
         });
         let request_bytes = serde_json::to_vec(&serde_json::json!({

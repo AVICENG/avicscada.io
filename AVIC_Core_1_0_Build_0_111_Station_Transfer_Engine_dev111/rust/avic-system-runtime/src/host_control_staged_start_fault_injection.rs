@@ -10,17 +10,12 @@ use crate::host_generation_ledger::{HostGenerationLedger, LedgerInstanceKey, Led
 use crate::host_instance_table::{HostInstanceState, HostInstanceTable};
 use crate::ipc::WorkerScope;
 use crate::session_auth::VerifiedSession;
-use crate::station_control_service::{
-    HostStationRuntimeControlAdapter, StationMonotonicClock, StationRuntimeControlService,
-};
-use crate::station_runtime::StationRuntime;
 use crate::worker_ingress::TrustedWorkerIngressBinding;
 use crate::worker_registry::PreparedWorkerInstance;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 #[test]
 fn dev567_ready_timeout_reaps_real_silent_worker_and_preserves_prepared_memory_state() {
@@ -45,10 +40,6 @@ fn dev567_ready_timeout_reaps_real_silent_worker_and_preserves_prepared_memory_s
         ["test.lifecycle".to_owned()].into_iter().collect();
     actual_prepared.spec.args = vec!["--silent-before-ready".into()];
 
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
     let ledger_path = crate::host_generation_ledger::test_ledger_path("staged-ready-timeout-fault");
     let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-fi").into();
     let mut table = HostInstanceTable::new();
@@ -356,10 +347,6 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
         ["test.lifecycle".to_owned()].into_iter().collect();
     actual_prepared.spec.args.clear();
 
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
     let ledger_path = crate::host_generation_ledger::test_ledger_path("dev568-ambiguous-prepare");
     let descriptor_digest: [u8; 32] = Sha256::digest(b"descriptor-dev568").into();
     let mut table = HostInstanceTable::new();

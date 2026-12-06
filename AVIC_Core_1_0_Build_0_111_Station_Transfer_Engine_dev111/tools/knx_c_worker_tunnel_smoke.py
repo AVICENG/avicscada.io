@@ -50,6 +50,7 @@ def main() -> int:
     drop_next_keepalive = threading.Event()
     connect_count = 0
     ack_sequences: list[int] = []
+    duplicate_ack_received = threading.Event()
     disconnected = threading.Event()
     server_errors: list[str] = []
 
@@ -82,6 +83,8 @@ def main() -> int:
                 elif service == 0x0421:
                     if len(body) == 4 and body[0] == 4 and body[1] == 7 and body[3] == 0:
                         ack_sequences.append(body[2])
+                        if body[2] == 0 and ack_sequences.count(0) >= 2:
+                            duplicate_ack_received.set()
                 elif service == 0x0207:
                     if drop_next_keepalive.is_set():
                         drop_next_keepalive.clear()
@@ -148,7 +151,9 @@ def main() -> int:
         duplicate = exchange(process, 5, "poll", {"timeout_ms": 1500}, scope)
         if duplicate.get("kind") != "duplicate_frame":
             raise RuntimeError(f"duplicate tunneling sequence was not fenced: {duplicate!r}")
-        if ack_sequences.count(0) < 2:
+        # The Worker writes the ACK before replying to the parent IPC request;
+        # the UDP router thread may observe that datagram just after this thread.
+        if not duplicate_ack_received.wait(1.0):
             raise RuntimeError("duplicate KNX tunneling frame was not ACKed")
 
         # Preserve a telegram that arrives while connection-state keepalive is in flight.

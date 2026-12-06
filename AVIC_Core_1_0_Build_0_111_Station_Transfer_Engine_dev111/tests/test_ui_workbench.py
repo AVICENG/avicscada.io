@@ -46,7 +46,7 @@ def test_workbench_keeps_field_execution_and_discovery_disabled(tmp_path):
     health = client.get("/api/ui/health").json()
     assert data["execution_enabled"] is False
     assert data["network_discovery_enabled"] is False
-    assert data["capabilities"]["bacnet_ip_discovery"] == "explicit-read-only-manual-trigger"
+    assert data["capabilities"]["bacnet_ip_discovery"] == "disabled-python-rust-c-worker-required"
     assert data["capabilities"]["modbus_tcp_read"] == "explicit-read-only"
     assert data["field_commands_enabled"] is False
     assert data["capabilities"]["project_station_persistence"] is True

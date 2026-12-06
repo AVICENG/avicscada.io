@@ -59,6 +59,12 @@ impl StationRuntimeNode {
             + Send
             + 'static,
     {
+        if runtime.deployment_identity().is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Station Runtime requires a sealed deployment identity before endpoint activation",
+            ));
+        }
         let service = StationRuntimeControlService::start(runtime, clock)?;
         let client = service.client();
         let replay_guard = Arc::new(Mutex::new(SessionReplayGuard::new(4096).map_err(|_| {
@@ -130,7 +136,30 @@ mod linux_tests {
         StationControlCredential, StationControlCredentialProvider,
     };
     use crate::station_control_uds::{StationControlUdsConfig, StationUdsPeerPolicy};
+    use crate::station_deployment_identity::StationDeploymentIdentity;
     use std::sync::Arc;
+    fn test_runtime() -> StationRuntime {
+        let points = vec!["test.point".to_owned()];
+        let digest = "a".repeat(64);
+        let identity = StationDeploymentIdentity::from_verified_manifest_set(
+            "install-test",
+            "project-test",
+            "station-node-test",
+            1,
+            [(
+                "driver-test",
+                "manifest-test",
+                digest.as_str(),
+                points.as_slice(),
+            )],
+            1,
+            1,
+        );
+        let mut runtime = StationRuntime::new_with_deployment_identity(identity).unwrap();
+        runtime.start().unwrap();
+        runtime
+    }
+
     struct RejectAllCredentials;
     impl StationControlCredentialProvider for RejectAllCredentials {
         fn resolve(
@@ -146,6 +175,20 @@ mod linux_tests {
     }
     use std::os::unix::fs::PermissionsExt;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn node_rejects_runtime_without_sealed_deployment_identity() {
+        let runtime = StationRuntime::new("station-node-test", 1).unwrap();
+        let result = StationRuntimeNode::start_endpoint(
+            runtime,
+            StationMonotonicClock::new(),
+            |_client, _shutdown, _replay_guard| Ok(()),
+        );
+        assert!(matches!(
+            result,
+            Err(error) if error.kind() == io::ErrorKind::InvalidInput
+        ));
+    }
 
     #[test]
     fn node_starts_and_stops_separate_uds_endpoint_and_runtime_owner() {
@@ -173,8 +216,7 @@ mod linux_tests {
             connection_workers: 1,
             request_timeout: std::time::Duration::from_secs(2),
         };
-        let mut runtime = StationRuntime::new("station-node-test", 1).unwrap();
-        runtime.start().unwrap();
+        let runtime = test_runtime();
         let node =
             StationRuntimeNode::start_uds(runtime, StationMonotonicClock::new(), config).unwrap();
         node.shutdown().unwrap();
@@ -193,6 +235,29 @@ mod windows_tests {
     use crate::station_control_named_pipe::{
         StationControlNamedPipeConfig, StationNamedPipePeerPolicy,
     };
+    use crate::station_deployment_identity::StationDeploymentIdentity;
+
+    fn test_runtime() -> StationRuntime {
+        let points = vec!["test.point".to_owned()];
+        let digest = "a".repeat(64);
+        let identity = StationDeploymentIdentity::from_verified_manifest_set(
+            "install-test",
+            "project-test",
+            "station-node-test",
+            1,
+            [(
+                "driver-test",
+                "manifest-test",
+                digest.as_str(),
+                points.as_slice(),
+            )],
+            1,
+            1,
+        );
+        let mut runtime = StationRuntime::new_with_deployment_identity(identity).unwrap();
+        runtime.start().unwrap();
+        runtime
+    }
 
     struct RejectAllCredentials;
     impl StationControlCredentialProvider for RejectAllCredentials {
@@ -225,8 +290,7 @@ mod windows_tests {
             connection_workers: 1,
             request_timeout: std::time::Duration::from_secs(2),
         };
-        let mut runtime = StationRuntime::new("station-node-test", 1).unwrap();
-        runtime.start().unwrap();
+        let runtime = test_runtime();
         let node =
             StationRuntimeNode::start_named_pipe(runtime, StationMonotonicClock::new(), config)
                 .unwrap();

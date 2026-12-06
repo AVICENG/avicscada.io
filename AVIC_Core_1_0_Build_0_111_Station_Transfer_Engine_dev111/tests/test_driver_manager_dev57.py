@@ -47,7 +47,7 @@ def test_create_driver_instance_persists_stopped_inventory(tmp_path):
     assert created['field_io_enabled'] is False
     rows=svc.list_instances(station['id'])
     assert rows[0]['id']==created['id'] and rows[0]['config']=={'interface_id':'eth0'}
-    assert svc.get_instance(created['id'])['start_supported'] is True
+    assert svc.get_instance(created['id'])['start_supported'] is False
 
 
 def test_unknown_driver_cannot_be_instantiated(tmp_path):
@@ -129,13 +129,13 @@ def test_driver_manager_rejects_nested_secrets(tmp_path):
     core.close()
 
 
-def test_driver_manager_registers_mqtt_runtime_factory(tmp_path):
+def test_mqtt_inventory_remains_planned_until_supervisor_acceptance(tmp_path):
     core, station = make_station(tmp_path)
-    created = core.driver_manager.create_instance(station["id"], "mqtt", "MQTT")
-    assert created["driver_id"] == "mqtt"
     catalog_item = next(x for x in core.driver_manager.catalog() if x["driver_id"] == "mqtt")
-    assert catalog_item["runtime_start_supported"] is True
+    assert catalog_item["runtime_start_supported"] is False
     assert catalog_item["write_supported"] is False
+    with pytest.raises(ValueError, match="Драйвер пока не реализован"):
+        core.driver_manager.create_instance(station["id"], "mqtt", "MQTT")
     core.close()
 
 
@@ -487,7 +487,7 @@ def test_bacnet_runtime_is_rust_host_control_only_and_python_start_fails_closed(
     catalog = {item["driver_id"]: item for item in core.driver_manager.catalog()}
     assert catalog["bacnet-ip"]["runtime_start_supported"] is False
     assert catalog["bacnet-ip"]["c_engine_available"] is False
-    with pytest.raises(RuntimeError, match="runtime adapter factory is not registered"):
+    with pytest.raises(RuntimeError, match="runtime adapter factory"):
         core.driver_manager.start_instance(created["id"])
     core.close()
 

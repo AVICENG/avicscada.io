@@ -99,6 +99,24 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Build staged-start test Worker
+        run: cargo build --manifest-path rust/avic-system-runtime/Cargo.toml --bin avic-host-test-worker
+      - name: Export staged-start test Worker path (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          target_dir="$(cargo metadata --manifest-path rust/avic-system-runtime/Cargo.toml --format-version 1 --no-deps | python -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+          worker="$target_dir/debug/avic-host-test-worker"
+          test -x "$worker"
+          echo "AVIC_HOST_TEST_WORKER_PATH=$worker" >> "$GITHUB_ENV"
+      - name: Export staged-start test Worker path (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $metadata = cargo metadata --manifest-path rust/avic-system-runtime/Cargo.toml --format-version 1 --no-deps | ConvertFrom-Json
+          $worker = Join-Path $metadata.target_directory "debug/avic-host-test-worker.exe"
+          if (-not (Test-Path $worker -PathType Leaf)) { throw "Staged-start test Worker not found: $worker" }
+          "AVIC_HOST_TEST_WORKER_PATH=$worker" >> $env:GITHUB_ENV
       - name: Build Windows C Named Pipe end-to-end helper
         if: runner.os == 'Windows'
         shell: pwsh

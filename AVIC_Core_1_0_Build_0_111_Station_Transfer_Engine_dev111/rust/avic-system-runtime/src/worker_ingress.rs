@@ -1539,7 +1539,7 @@ mod tests {
             quarantined.reason,
             PointPublishError::SessionNotAdmitted
         ));
-        assert_eq!(hub.stats().quarantined_items, 0);
+        assert_eq!(hub.stats().quarantined_items, 1);
     }
 
     #[test]
@@ -1550,7 +1550,7 @@ mod tests {
         let mut runtime = StationRuntime::new("site-a", 1).unwrap();
         assert_eq!(
             hub.publish_next(&mut runtime, 100),
-            WorkerPublishOutcome::Rejected {
+            WorkerPublishOutcome::Quarantined {
                 worker_id: "bacnet".into(),
                 error: PointPublishError::SessionNotAdmitted,
             }

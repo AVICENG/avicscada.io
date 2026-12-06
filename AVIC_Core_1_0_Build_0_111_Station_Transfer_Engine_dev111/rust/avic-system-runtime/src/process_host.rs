@@ -445,18 +445,26 @@ fn spawn_unix(
                 "Supervisor serial descriptor must not alias standard streams",
             ));
         }
-        command.env("AVIC_WORKER_SERIAL_FD", WORKER_SERIAL_FD.to_string());
+        // Never dup2(fd, fd): that would clear CLOEXEC on the Supervisor's
+        // retained lease in the parent process. Use the alternate child slot
+        // only in the rare case the lease itself already occupies 198.
+        let target_fd = if source_fd == WORKER_SERIAL_FD {
+            WORKER_SERIAL_FD + 1
+        } else {
+            WORKER_SERIAL_FD
+        };
+        command.env("AVIC_WORKER_SERIAL_FD", target_fd.to_string());
         // SAFETY: the child-side hook uses only async-signal-safe dup2/fcntl
         // operations. The source remains CLOEXEC in the parent; only the
         // dedicated target descriptor is made inheritable in the child.
         unsafe {
             command.pre_exec(move || {
-                if libc::dup2(source_fd, WORKER_SERIAL_FD) == -1 {
+                if libc::dup2(source_fd, target_fd) == -1 {
                     return Err(io::Error::last_os_error());
                 }
-                let flags = libc::fcntl(WORKER_SERIAL_FD, libc::F_GETFD);
+                let flags = libc::fcntl(target_fd, libc::F_GETFD);
                 if flags == -1
-                    || libc::fcntl(WORKER_SERIAL_FD, libc::F_SETFD, flags & !libc::FD_CLOEXEC) == -1
+                    || libc::fcntl(target_fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) == -1
                 {
                     return Err(io::Error::last_os_error());
                 }
@@ -897,6 +905,66 @@ pub(crate) fn verify_process_start_token(identity: &ProcessIdentity) -> io::Resu
         return Ok(false);
     }
     Ok(linux_process_start_token(identity.pid)? == identity.start_token)
+}
+
+#[cfg(windows)]
+/// Read the actual Worker process token SID only after pinning the PID to the
+/// measured creation-time identity. The retained process HANDLE prevents PID
+/// reuse from redirecting the token query to another process.
+pub(crate) fn process_user_sid(identity: &ProcessIdentity) -> io::Result<String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
+    use windows_sys::Win32::Security::TOKEN_QUERY;
+    use windows_sys::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    if identity.pid == 0 || identity.start_token == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid Worker process identity",
+        ));
+    }
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, identity.pid) };
+    if process.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    struct OwnedProcess(HANDLE);
+    impl Drop for OwnedProcess {
+        fn drop(&mut self) {
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+    let process = OwnedProcess(process);
+    let mut creation: FILETIME = unsafe { std::mem::zeroed() };
+    let mut exit: FILETIME = unsafe { std::mem::zeroed() };
+    let mut kernel: FILETIME = unsafe { std::mem::zeroed() };
+    let mut user: FILETIME = unsafe { std::mem::zeroed() };
+    if unsafe { GetProcessTimes(process.0, &mut creation, &mut exit, &mut kernel, &mut user) } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let start_token = ((creation.dwHighDateTime as u64) << 32) | creation.dwLowDateTime as u64;
+    if start_token != identity.start_token {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Worker PID was reused",
+        ));
+    }
+
+    let mut token: HANDLE = std::ptr::null_mut();
+    if unsafe { OpenProcessToken(process.0, TOKEN_QUERY, &mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let sid = crate::worker_named_pipe::token_user_sid_string(token);
+    unsafe { CloseHandle(token) };
+    let sid = sid?;
+    if !verify_process_identity(identity)? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Worker process identity changed while reading its token SID",
+        ));
+    }
+    Ok(sid)
 }
 
 #[cfg(windows)]

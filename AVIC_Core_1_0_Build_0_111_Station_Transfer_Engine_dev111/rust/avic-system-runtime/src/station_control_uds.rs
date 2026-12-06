@@ -48,7 +48,7 @@ impl StationUdsPeerPolicy {
         peer.pid > 0
             && peer.uid == self.uid
             && peer.gid == self.gid
-            && self.expected_pid.map_or(true, |pid| pid == peer.pid)
+            && self.expected_pid.is_none_or(|pid| pid == peer.pid)
     }
 }
 
@@ -262,7 +262,7 @@ impl StationControlUdsServer {
 
         // AT_EMPTY_PATH applies both operations to the pinned inode, not to a
         // path that an attacker could replace between verification and chmod.
-        let empty_path = b"\0".as_ptr().cast::<libc::c_char>();
+        let empty_path = c"".as_ptr() as *const libc::c_char;
         if unsafe {
             libc::fchownat(
                 socket_inode.as_raw_fd(),
@@ -701,7 +701,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(verified.context(), &ctx);
-        drop(io);
         drop(stream);
         shutdown.store(true, Ordering::Release);
         join.join().unwrap();

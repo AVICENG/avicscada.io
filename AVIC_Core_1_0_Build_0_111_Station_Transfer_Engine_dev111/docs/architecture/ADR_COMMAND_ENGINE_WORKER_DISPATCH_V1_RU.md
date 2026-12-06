@@ -1,0 +1,192 @@
+# ADR: AVIC Command Engine → C Worker Dispatch v1
+
+Статус: **ARCHITECTURE APPROVED / IMPLEMENTATION REQUIRED / PHYSICAL WRITE DISABLED UNTIL ACCEPTANCE**  
+Дата: 06.12.2026  
+Область: Rust Station Runtime, Rust Command Engine, authenticated C Worker sessions, BACnet/IP и Modbus TCP/RTU как первые field-write adapters.
+
+## 1. Решение
+
+Физическая команда проходит только через Rust Station Runtime Command Gateway / Command Engine. Ни Workbench, ни FBD block, ни AI, ни API, ни C Worker не имеют обходного пути к полевому write.
+
+Единая последовательность допуска:
+
+`LEASE → ARB → VALID → DISPATCH → DEVICE_ACK → READBACK`
+
+Первые три этапа обязательны до отправки команды. `DEVICE_ACK` и `READBACK` — разные доказательства и никогда не объединяются.
+
+- **LEASE**: действующий Access Lease, пользователь/сервисная идентичность, scope Station/Equipment/Point, срок, отзыв, RBAC и step-up policy для критичных действий.
+- **ARB**: владение командой, priority arbitration, fencing epoch/generation, исключение конкурирующих владельцев и ручных/автоматических источников согласно политике.
+- **VALID**: тип/диапазон/единица/направление/режим точки, качество и свежесть необходимых входов, активные interlocks, permissives, equipment state, безопасный timeout и допустимость команды для текущего Artifact.
+- **DISPATCH**: отправка через закреплённую Worker session, Driver Instance, Source ID и generation. Команда не передаётся через Supervisor как hot-path broker.
+- **DEVICE_ACK**: Worker сообщает результат протокольной транзакции (например, подтверждение записи BACnet/Modbus либо протокольный отказ). Это не подтверждает физическое движение/состояние оборудования.
+- **READBACK**: независимое новое наблюдение от полевого устройства через telemetry ingress и Point Runtime. Сверяется с целью, quality, freshness и допустимым временем достижения.
+
+До реализации всех этапов и прохождения Acceptance Gate все существующие команды остаются `SIMULATION_ONLY`; физический write запрещён.
+
+## 2. Владение и границы
+
+### 2.1 Rust Station Runtime / Command Engine
+
+Единственный владелец:
+- canonical Command ID и state machine;
+- Access Lease, command ownership, priority arbitration и fencing;
+- validation, quality/freshness, interlock/permissive evaluation;
+- timeout, cancellation, retry policy, deduplication и audit trail;
+- correlation Worker response с исходной командой;
+- readback matching и окончательное состояние команды.
+
+Command Engine работает независимо от FBD scan и telemetry ingress: ожидание Worker/устройства не блокирует цикл FBD. Командные очереди bounded, имеют отдельные ресурсы, deadline и приоритеты.
+
+### 2.2 Rust Supervisor
+
+Единственный владелец OS process lifecycle C Workers, startup/readiness, watchdog, restart, quarantine и session process identity. Supervisor не принимает решения о допуске физической команды, не арбитрирует priority и не проксирует command payload.
+
+### 2.3 C Worker
+
+C Worker выполняет только разрешённую протокольную транзакцию в пределах выданной сессии и manifest capabilities:
+- проверяет формат и scope сообщения;
+- проверяет generation/session/epoch и дедлайн;
+- проверяет, что operation/point binding разрешены подписанным Station Artifact manifest;
+- выполняет конкретную протокольную запись;
+- возвращает DEVICE_ACK / DEVICE_NACK с protocol result и диагностикой.
+
+Worker не выдаёт Access Lease, не определяет приоритет, не меняет владельца команды, не снимает interlock, не трактует качество и не объявляет физическое состояние подтверждённым.
+
+### 2.4 Разделение каналов
+
+Command dispatch — отдельный authenticated, bounded, non-lossy control lane между Station Runtime и соответствующим C Worker. Он не использует telemetry ingress queue и не смешивает command ACK с telemetry ACK/NACK.
+
+- Telemetry: C Worker → Station Runtime.
+- Command: Station Runtime → C Worker → protocol device.
+- Device response: C Worker → Station Runtime по command correlation.
+- Physical readback: устройство → C Worker telemetry → Station Runtime Point Runtime.
+
+Supervisor остаётся control plane и не переносит эти hot-path payload.
+
+## 3. Command envelope
+
+Команда должна иметь типизированный envelope с обязательными полями:
+
+| Поле | Назначение |
+|---|---|
+| protocol_major/minor | Независимая версия Command Channel |
+| command_id | Глобально уникальный неизменяемый ID команды |
+| correlation_id | Связь dispatch и DEVICE_ACK/NACK |
+| station_id / artifact_id | Точная Station и активный подписанный Artifact |
+| generation / fencing_epoch | Защита от старого владельца/Worker |
+| worker_id / driver_instance_id | Единственный адресат из trusted Registry |
+| source_id / point_id | Закреплённая точка и источник |
+| operation | Типизированная операция, не произвольный протокольный payload |
+| typed_value | Значение с типом и единицей, где применимо |
+| priority | Приоритет из ограниченного enum; клиент не может сам назначить произвольный уровень |
+| lease_id / principal_id | Основание полномочия, проверяемое Runtime, не доверяемое Worker |
+| issued_at / expires_at | Время выдачи и абсолютный deadline |
+| idempotency_key | Защита от повторной доставки одной команды |
+| manifest_binding | Идентификатор разрешённого binding/capability из подписанного Artifact |
+
+Секреты, пароли устройства и произвольные shell/OS-команды в envelope запрещены. Протокольный адрес и допустимый тип операции разрешаются из подписанного manifest и проверенной конфигурации Driver Instance, а не принимаются от UI/AI.
+
+## 4. State machine и семантика подтверждений
+
+Минимальные состояния:
+
+`REQUESTED → LEASED → ARBITRATED → VALIDATED → DISPATCHED → DEVICE_ACKED`
+
+Завершающие состояния:
+- `READBACK_CONFIRMED` — отдельное новое полевое наблюдение совпало с целью в заданном окне и имеет допустимые quality/freshness;
+- `DEVICE_REJECTED` — устройство/протокол отклонили запись;
+- `READBACK_MISMATCH` — валидное readback не совпало с целью;
+- `EXPIRED` — deadline истёк до dispatch;
+- `CANCELLED` — отмена подтверждена до dispatch либо Worker подтвердил безопасное прекращение операции;
+- `OUTCOME_UNKNOWN` — команда могла быть исполнена, но подтверждение потеряно/истёк timeout; запрещён автоматический слепой повтор;
+- `DENIED_LEASE`, `DENIED_ARBITRATION`, `DENIED_VALIDATION` — отказ до dispatch.
+
+Правила:
+1. HTTP/API acceptance или запись в локальную очередь не означает DEVICE_ACK.
+2. DEVICE_ACK означает только результат протокольной write-транзакции, не физический readback.
+3. DEVICE_NACK содержит ограниченный машинный код и безопасную диагностику, без секретов.
+4. Readback должен быть новым sample с sequence больше последнего принятого до dispatch, правильными Source ID/Generation, quality и freshness.
+5. Повторный sample, старое значение, cache hit или локальное echo не подтверждают команду.
+6. При потере связи после dispatch Runtime выбирает `OUTCOME_UNKNOWN`, если протокол не позволяет доказать, что запись не дошла. Идемпотентность и retry определяются отдельно для каждой операции/протокола.
+7. Отзыв Lease блокирует новые dispatch. Уже отправленная команда не считается отменённой автоматически; дальнейшее поведение зависит от протокольной возможности cancel и safety policy.
+8. Никакой state transition не может перескочить через LEASE/ARB/VALID.
+
+## 5. Lease, arbitration и safety validation
+
+- Lease ограничен principal, Station, equipment/point scope, разрешёнными операциями, временем и политикой риска. Отзыв и истечение действуют fail-closed.
+- Arbitration ведёт единственный Command Engine для активной Generation/Epoch. Приоритеты и вытеснение определяются централизованной политикой, а не значением из запроса.
+- Новая Generation/Epoch ограждает старые сессии. Старый Worker не может исполнить команду после fencing, даже если его процесс ещё жив.
+- Проверяются качество и возраст каждого safety-relevant входа; `GOOD` не означает автоматически безопасное значение.
+- Interlock/permissive evaluation выполняется в Rust Runtime по актуальным canonical points и утверждённой логике. Отсутствующее, stale, uncertain, bad или comm-lost значение приводит к отказу, если явно утверждённая safety policy не говорит иначе.
+- Смена режима, ручной override, локальная панель и конкурирующий контроллер входят в arbitration/ownership model; нельзя считать, что все источники команд находятся в одном UI.
+- Для критичных операций требуется step-up authorization/MFA, подтверждение причины, audit и при необходимости двухэтапное подтверждение по отдельной политике.
+
+## 6. Таймауты, повтор и отказоустойчивость
+
+- Deadline распространяется от Command Engine до Worker; каждый этап имеет ограниченный timeout.
+- Очередь команд ограничена по count и bytes; backpressure не блокирует FBD, telemetry, alarms или watchdog.
+- Command ID/idempotency key сохраняются при reconnect и рестарте Runtime в соответствии с durable command journal policy.
+- Worker restart, session loss, generation mismatch, expired lease, quarantine или потеря Artifact binding блокируют dispatch.
+- Неизвестный результат после отправки не повторяется автоматически, пока протокол/операция не доказали безопасную идемпотентность.
+- Command Engine HA использует fencing epoch и single-writer ownership для конкретного command scope. Hot reserve не может независимо dispatch-ить команды до получения нового активного epoch.
+- Audit фиксирует requester, lease, scope, target, requested value, arbitration outcome, interlock evidence references, Artifact/Generation, dispatch result, DEVICE_ACK/NACK и отдельный readback result.
+
+## 7. Протокольные адаптеры: BACnet и Modbus
+
+Первые adapters реализуют типизированные операции, разрешённые manifest:
+- BACnet/IP: write property/priority-array operation с явно заданными object/property/index, datatype, priority и protocol result. BACnet priority arbitration и relinquish semantics должны быть явно представлены; нельзя превращать protocol priority в обход AVIC arbitration.
+- Modbus TCP/RTU: разрешённые write coil/register operations с unit ID, function code, address, datatype/word order и range constraints из manifest. Произвольный address/function code от UI/AI запрещён.
+
+Для обоих:
+- отдельный response deadline;
+- protocol exception/negative response маппится в DEVICE_NACK;
+- timeout после потенциальной отправки — OUTCOME_UNKNOWN, если нельзя доказать отсутствие записи;
+- readback — отдельное чтение/telemetry observation; write response не подменяет readback;
+- конфигурация адреса/типа/priority входит в подписанный Artifact и проверяется на этапе stage/activate.
+
+## 8. Security и transport
+
+Command Channel использует отдельный versioned framing namespace (не переиспользует Worker Data Plane v1 telemetry ACK/NACK). Транспорт — аутентифицированный локальный IPC с OS peer identity/ACL и привязкой к trusted Worker Registry, активной session, Station, Worker ID, Artifact и Generation.
+
+Обязательные свойства:
+- mutual peer binding по process identity/session token, а не доверие к worker_id из frame;
+- bounded frame size, byte budget, command-rate budget, read/write deadlines;
+- строгая проверка версии, kind, полей, enum, диапазонов и неизвестных полей;
+- replay/dedup защита по command_id/idempotency_key и fencing epoch;
+- response correlation и запрет ответа от другой Worker session;
+- никакого fallback на Python, Host Control или прямой PointStore;
+- ключи/секреты не находятся в логах, дампах, сообщениях об ошибке или AI context.
+
+## 9. Acceptance Gate — физический write остаётся отключённым до прохождения
+
+Обязательные тесты для каждого C Worker и каждого поддерживаемого профиля:
+
+1. Lease отсутствует/истёк/отозван/чужой scope → DENIED_LEASE, ни одного байта field-write.
+2. Потеря arbitration/ownership и конкурирующие приоритеты → правильный победитель, один владелец.
+3. Interlock false, missing, stale, uncertain, bad, comm-lost → DENIED_VALIDATION.
+4. Неверные datatype/range/unit/operation/address/binding → reject до dispatch.
+5. Старая Generation/Epoch, старый session, quarantined Worker → reject и fencing.
+6. Duplicate/replay command ID → одна протокольная операция максимум.
+7. Worker crash до dispatch, во время записи и после ответа → корректное разделение NOT_SENT / DEVICE_ACKED / OUTCOME_UNKNOWN.
+8. DEVICE_ACK без readback → команда остаётся не подтверждённой физически.
+9. Readback старый, duplicate, stale, bad quality или неверный source → не READBACK_CONFIRMED.
+10. Новый независимый GOOD readback совпадает с целью → READBACK_CONFIRMED.
+11. Timeout, cancel, retry и reconnect — bounded, без слепого повторения потенциально выполненной команды.
+12. Перегрузка command lane не задерживает FBD scans, telemetry ingress, alarm processing и watchdog.
+13. Windows и Linux acceptance, включая реальный C Worker transport и peer identity.
+14. Hardware-in-the-loop для BACnet/IP и Modbus TCP/RTU с проверкой физического readback.
+15. Audit trail и restart recovery сохраняют различие всех стадий и не создают ложного подтверждения.
+
+До прохождения всех применимых тестов соответствующий Worker capability `physical_write` должен оставаться недоступным для production activation. Simulation-only остаётся единственным разрешённым режимом.
+
+## 10. Последовательность реализации
+
+1. Rust Command Engine core: typed request, state machine, Lease/ARB/VALID, durable journal, audit, deterministic tests.
+2. Worker Command Channel framing/codec: отдельный magic/version, Rust + C golden vectors, bounded parser.
+3. Authenticated Windows Named Pipe и Linux UDS session integration с process identity и generation fencing.
+4. BACnet/IP typed write adapter и response mapping; затем Modbus TCP/RTU.
+5. Независимый readback matching через Point Runtime; timeout/unknown outcomes.
+6. Hardware acceptance и production capability gate.
+7. Только после этого подключение Workbench/FBD/API/AI как разных источников одного и того же typed command API.
+
+**Не является реализованной функциональностью:** данный ADR фиксирует целевой контракт и критерии приёмки. Наличие документа, SIMULATION_ONLY Command Manager или telemetry ACK не означает готовность физического управления.

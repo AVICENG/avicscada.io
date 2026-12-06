@@ -62,12 +62,15 @@ SHA-256 запроса и Ed25519 — независимые обязатель�
 - `manifest_version = 1`;
 - `installation_id`, `project_id`, `station_id`, `driver_instance_id`;
 - `profile_id`;
-- `protocol`: только `modbus-tcp` или `bacnet-ip`;
+- `protocol`: `modbus-tcp`, `modbus-rtu` или `bacnet-ip`;
 - `artifact_generation`: unsigned integer > 0;
 - `source_id`: непустая bounded string;
-- `point_bindings`: 1..=4096 типизированных binding objects.
+- `point_bindings`: 1..=4096 типизированных binding objects;
+- для `modbus-rtu` обязателен `serial_config`; для остальных протоколов это поле запрещено.
 
-Modbus TCP binding: ровно `unit_id` (0..=247), `function` (1..=4), `address` (0..=65535), `point_id`. Ключ уникальности адреса: `(unit_id, function, address)`. Если binding описывает диапазон регистров, запрещать пересечение диапазонов одного unit/function, а не только совпадение начального адреса.
+Modbus TCP binding: ровно `unit_id` (0..=247), `function` (1..=4), `address` (0..=65535), `point_id`. Modbus RTU использует тот же tuple, но `unit_id` строго 1..=247; broadcast Unit ID 0 запрещён. Ключ уникальности адреса: `(unit_id, function, address)`. Если binding описывает диапазон регистров, запрещать пересечение диапазонов одного unit/function, а не только совпадение начального адреса.
+
+Подписанный `serial_config` для Modbus RTU содержит строго: `endpoint`, `baud_rate`, `parity`, `data_bits`, `stop_bits`, `rts_mode`, `timeout`. Endpoint — bounded non-empty string без control characters; baud rate — 1200/2400/4800/9600/19200/38400/57600/115200; parity — N/E/O; data bits — 5..8; stop bits — 1 или 2; RTS — none/up/down; timeout — 0.1..10 секунд. Неизвестные поля запрещены. Rust Host Control копирует эти значения в Worker configure только после проверки подписи; конфликт с неподписанным `worker_config` приводит к отказу. Адрес endpoint для SerialLease берётся исключительно из этого подписанного объекта. Допустимый Unit ID allowlist формируется из подписанных `point_bindings`, а не из caller config.
 
 BACnet/IP binding: `object_type`, `object_instance`, `property_id`, optional `array_index`, `point_id`. `device_instance` задаётся один раз на уровне Worker instance config (root configure field), как уже требует BACnet C Worker; его значение входит в scope/profile validation и не дублируется в каждой binding-записи. Ключ уникальности внутри одного Worker instance: `(object_type, object_instance, property_id, array_index)`. Нормализация отсутствующего `array_index` — `UINT32_MAX`, ровно как в C publisher и Rust Host validator. Если в будущем один Worker instance будет обслуживать несколько BACnet devices, это потребует отдельной версии схемы с явным device_instance в binding и одновременного изменения C publisher, Rust validator и Station Manifest.
 
