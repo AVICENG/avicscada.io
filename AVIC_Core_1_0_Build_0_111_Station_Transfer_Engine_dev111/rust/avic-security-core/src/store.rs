@@ -493,23 +493,23 @@ fn validate_database(database: &SecurityDatabase) -> Result<(), SecurityStoreErr
     Ok(())
 }
 
-fn set_private_directory(path: &Path) -> Result<(), SecurityStoreError> {
+fn set_private_directory(_path: &Path) -> Result<(), SecurityStoreError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+        fs::set_permissions(_path, fs::Permissions::from_mode(0o700))
             .map_err(|_| SecurityStoreError::Io)?;
     }
     Ok(())
 }
 
-fn set_private_file(file: &File) -> Result<(), SecurityStoreError> {
+fn set_private_file(_file: &File) -> Result<(), SecurityStoreError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mut permissions = file.metadata().map_err(|_| SecurityStoreError::Io)?.permissions();
+        let mut permissions = _file.metadata().map_err(|_| SecurityStoreError::Io)?.permissions();
         permissions.set_mode(0o600);
-        file.set_permissions(permissions).map_err(|_| SecurityStoreError::Io)?;
+        _file.set_permissions(permissions).map_err(|_| SecurityStoreError::Io)?;
     }
     Ok(())
 }
