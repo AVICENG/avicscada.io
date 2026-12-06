@@ -279,6 +279,61 @@ impl UserSessionStore {
         })
     }
 
+    /// Atomically records a failed credential check and applies account lockout.
+    /// The caller must perform a password hash verification before invoking this.
+    pub fn record_failed_login(
+        &self,
+        user_id: &str,
+        now_unix: u64,
+        max_attempts: u32,
+        lockout_seconds: u64,
+    ) -> Result<UserRecord, SecurityStoreError> {
+        if max_attempts == 0 || lockout_seconds == 0 {
+            return Err(SecurityStoreError::InvalidUserRecord);
+        }
+        self.with_database(true, |database| {
+            let user = database.users.get_mut(user_id).ok_or(SecurityStoreError::UserNotFound)?;
+            if now_unix < user.updated_at_unix {
+                return Err(SecurityStoreError::InvalidUserRecord);
+            }
+            if user.locked_until_unix.is_some_and(|until| until > now_unix) {
+                return Ok(user.clone());
+            }
+            if user.locked_until_unix.is_some() {
+                user.failed_login_count = 0;
+                user.locked_until_unix = None;
+            }
+            user.failed_login_count = user.failed_login_count.saturating_add(1);
+            if user.failed_login_count >= max_attempts {
+                user.locked_until_unix = Some(now_unix.saturating_add(lockout_seconds));
+            }
+            user.revision = user.revision.checked_add(1).ok_or(SecurityStoreError::InvalidUserRecord)?;
+            user.updated_at_unix = now_unix;
+            Ok(user.clone())
+        })
+    }
+
+    /// Clears account lockout state after a successful credential verification.
+    pub fn clear_failed_login_state(
+        &self,
+        user_id: &str,
+        now_unix: u64,
+    ) -> Result<UserRecord, SecurityStoreError> {
+        self.with_database(true, |database| {
+            let user = database.users.get_mut(user_id).ok_or(SecurityStoreError::UserNotFound)?;
+            if now_unix < user.updated_at_unix {
+                return Err(SecurityStoreError::InvalidUserRecord);
+            }
+            if user.failed_login_count != 0 || user.locked_until_unix.is_some() {
+                user.failed_login_count = 0;
+                user.locked_until_unix = None;
+                user.revision = user.revision.checked_add(1).ok_or(SecurityStoreError::InvalidUserRecord)?;
+                user.updated_at_unix = now_unix;
+            }
+            Ok(user.clone())
+        })
+    }
+
     pub fn create_session(&self, session: SessionRecord) -> Result<(), SecurityStoreError> {
         validate_session(&session)?;
         let key = session.session_token_hash.to_hex();
