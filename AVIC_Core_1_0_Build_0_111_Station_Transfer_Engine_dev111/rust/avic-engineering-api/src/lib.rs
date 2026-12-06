@@ -13,7 +13,7 @@
 use axum::{
     body::Body,
     extract::{Path, Query, Request, State},
-    http::{header, HeaderValue, StatusCode},
+    http::{header, HeaderName, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
@@ -154,9 +154,9 @@ async fn require_tree_read_scope(request: Request<Body>, next: Next) -> Response
 fn secured(mut response: Response) -> Response {
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
-    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(HeaderName::from_static("x-content-type-options"), HeaderValue::from_static("nosniff"));
+    headers.insert(HeaderName::from_static("referrer-policy"), HeaderValue::from_static("no-referrer"));
+    headers.insert(HeaderName::from_static("x-frame-options"), HeaderValue::from_static("DENY"));
     response
 }
 
@@ -273,10 +273,10 @@ mod tests {
         standard_logic_block_registry,
     };
     use axum::{body::to_bytes, http::Request as HttpRequest};
-    use tempfile::tempdir;
+    use tempfile::{tempdir, TempDir};
     use tower::ServiceExt;
 
-    fn fixture_router() -> Router {
+    fn fixture_router() -> (Router, TempDir) {
         let root = tempdir().unwrap();
         let registry = standard_logic_block_registry().unwrap();
         let project = SystemProject {
@@ -288,8 +288,7 @@ mod tests {
         let store = DurableProjectStore::open(root.path()).unwrap();
         store.create(project, "test-engineer", &registry).unwrap();
         let service = EngineeringTreeReadService::new(store, registry);
-        std::mem::forget(root);
-        router(service)
+        (router(service), root)
     }
 
     fn authorized(router: Router) -> Router {
@@ -302,7 +301,8 @@ mod tests {
 
     #[tokio::test]
     async fn unauthenticated_request_is_rejected_before_tree_access() {
-        let response = fixture_router()
+        let (app, _root) = fixture_router();
+        let response = app
             .oneshot(
                 HttpRequest::builder()
                     .uri("/api/v1/projects/site-a/tree/children?parent_id=project%2Fsite-a")
@@ -317,7 +317,8 @@ mod tests {
 
     #[tokio::test]
     async fn authenticated_engineer_can_read_real_persisted_tree_children() {
-        let response = authorized(fixture_router())
+        let (app, _root) = fixture_router();
+        let response = authorized(app)
             .oneshot(
                 HttpRequest::builder()
                     .uri("/api/v1/projects/site-a/tree/children?parent_id=project%2Fsite-a")
@@ -337,7 +338,8 @@ mod tests {
     #[tokio::test]
     async fn authenticated_identity_without_tree_scope_is_forbidden() {
         let principal = EngineeringPrincipal::new("viewer", ["profile.read".to_owned()]);
-        let response = fixture_router()
+        let (app, _root) = fixture_router();
+        let response = app
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -352,7 +354,8 @@ mod tests {
 
     #[tokio::test]
     async fn invalid_pagination_is_rejected_at_http_boundary() {
-        let response = authorized(fixture_router())
+        let (app, _root) = fixture_router();
+        let response = authorized(app)
             .oneshot(
                 HttpRequest::builder()
                     .uri("/api/v1/projects/site-a/tree/children?parent_id=project%2Fsite-a&limit=501")
