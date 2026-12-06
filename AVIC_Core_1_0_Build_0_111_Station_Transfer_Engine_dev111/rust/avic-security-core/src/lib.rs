@@ -343,6 +343,15 @@ mod tests {
     }
 
     #[test]
+    fn session_lookup_hash_matches_only_the_issued_session_token() {
+        let issued = issue_session_tokens().unwrap();
+        let stored_hash = issued.session.session_lookup_hash().unwrap();
+        assert!(stored_hash.matches_session_token(issued.session.expose()));
+        assert!(!stored_hash.matches_session_token(issued.csrf.expose()));
+        assert!(!stored_hash.matches_session_token("invalid"));
+    }
+
+    #[test]
     fn csrf_verification_is_bound_to_token_purpose() {
         let issued = issue_session_tokens().unwrap();
         let csrf_hash = issued.csrf.csrf_storage_hash().unwrap();
