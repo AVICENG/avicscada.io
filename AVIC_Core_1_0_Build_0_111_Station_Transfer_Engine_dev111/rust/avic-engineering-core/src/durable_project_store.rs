@@ -996,7 +996,6 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-
     #[test]
     fn project_station_snapshot_reads_existing_resources_under_one_store_contract() {
         let (registry, project, root) = fixture();
@@ -1032,7 +1031,9 @@ mod tests {
     fn project_station_snapshot_rejects_stale_application_binding() {
         let (registry, project, root) = fixture();
         let store = DurableProjectStore::open(&root).unwrap();
-        store.create(project.clone(), "engineer-a", &registry).unwrap();
+        store
+            .create(project.clone(), "engineer-a", &registry)
+            .unwrap();
         store
             .create_station_domain(
                 station_fixture("site-a", "scada-app"),
