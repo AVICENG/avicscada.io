@@ -2253,7 +2253,7 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
         // This identity is minted only after the exact manifest bytes passed
         // digest, trusted-key and Ed25519 verification, and its embedded scope
         // matched the immutable WorkerScope supplied by Host Control.
-        resolved.identity = Some(VerifiedStationArtifactIdentity {
+        resolved.identity = Some(crate::host_control::VerifiedStationArtifactIdentity {
             installation_id: scope.installation_id.clone(),
             project_id: scope.project_id.clone(),
             station_id: scope.station_id.clone(),
