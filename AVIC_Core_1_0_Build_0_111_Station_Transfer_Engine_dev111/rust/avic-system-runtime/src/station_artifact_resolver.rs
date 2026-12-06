@@ -5,7 +5,7 @@
 //! are implemented; this module must not be treated as cross-platform-ready yet.
 
 use crate::driver_admission::DriverProtocol;
-use crate::host_control::{ResolvedPointManifest, VerifiedStationArtifactIdentity};
+use crate::host_control::ResolvedPointManifest;
 use crate::ipc::WorkerScope;
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
