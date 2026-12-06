@@ -106,6 +106,33 @@ jobs:
       - name: Run Engineering Core Clippy
         run: cargo clippy --manifest-path rust/avic-engineering-core/Cargo.toml --all-targets -- -D warnings
 
+  rust-engineering-api:
+    name: Rust Engineering API / Linux + Windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Check Engineering API formatting
+        run: cargo fmt --manifest-path rust/avic-engineering-api/Cargo.toml -- --check
+      - name: Run Engineering API tests
+        run: cargo test --manifest-path rust/avic-engineering-api/Cargo.toml --all-targets
+      - name: Run Engineering API Clippy
+        run: cargo clippy --manifest-path rust/avic-engineering-api/Cargo.toml --all-targets -- -D warnings
+
   rust-system-runtime:
     name: Rust System Runtime / Linux + Windows
     runs-on: ${{ matrix.os }}
