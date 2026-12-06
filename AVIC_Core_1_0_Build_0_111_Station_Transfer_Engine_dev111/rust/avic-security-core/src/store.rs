@@ -1337,6 +1337,7 @@ fn validate_database(database: &SecurityDatabase) -> Result<(), SecurityStoreErr
             || challenge.revision == 0
             || challenge.revision != database.bootstrap_revision
             || challenge.consumed_at_unix.is_some() != database.bootstrap_consumed
+            || (database.bootstrap_consumed && !challenge.closed)
             || challenge.consumed_at_unix.is_some_and(|consumed| {
                 consumed < challenge.created_at_unix || consumed >= challenge.expires_at_unix
             })
@@ -1345,6 +1346,16 @@ fn validate_database(database: &SecurityDatabase) -> Result<(), SecurityStoreErr
             return Err(SecurityStoreError::CorruptStore);
         }
     } else if database.bootstrap_consumed || database.bootstrap_revision != 0 {
+        return Err(SecurityStoreError::CorruptStore);
+    }
+    let bootstrap_success_count = database
+        .bootstrap_attempts
+        .iter()
+        .filter(|attempt| attempt.outcome == BootstrapAttemptOutcome::Success)
+        .count();
+    if (database.bootstrap_consumed && bootstrap_success_count != 1)
+        || (!database.bootstrap_consumed && bootstrap_success_count != 0)
+    {
         return Err(SecurityStoreError::CorruptStore);
     }
     if database.bootstrap_consumed
