@@ -1266,6 +1266,32 @@ mod tests {
     }
 
     #[test]
+    fn stale_authenticated_principal_epoch_cannot_mutate_rbac() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        store.create_user(user()).unwrap();
+        seed_admin_authority(&store);
+        let stale = AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 2).unwrap();
+
+        assert_eq!(
+            store.replace_rbac_state_authorized(
+                &stale,
+                AuthorizationScope::Installation,
+                vec![seeded_admin_role()],
+                vec![seeded_admin_grant()],
+                1,
+                200,
+                "role.update",
+                "security-admin",
+            ),
+            Err(SecurityStoreError::Unauthorized)
+        );
+        let snapshot = store.rbac_snapshot().unwrap();
+        assert_eq!(snapshot.revision, 1);
+        assert_eq!(snapshot.audit.len(), 1);
+    }
+
+    #[test]
     fn unauthorized_rbac_mutation_writes_neither_state_nor_audit() {
         let root = tempdir().unwrap();
         let store = UserSessionStore::open(root.path()).unwrap();
