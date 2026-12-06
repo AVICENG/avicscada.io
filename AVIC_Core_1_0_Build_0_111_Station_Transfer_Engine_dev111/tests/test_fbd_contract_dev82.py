@@ -32,6 +32,9 @@ def test_fbd_points_keep_protocol_neutral_identity_and_provenance_in_document(tm
     assert point["source"]["portId"] == "port-pv"
     assert point["license"]["status"] == "pending_core_registration"
     assert client.get("/api/engineering/tree").status_code == 404
+    html = client.get("/logic").text
+    assert "point-provenance" in html
+    assert "source.portIndex" in html
 
 
 def test_fbd_studio_rejects_duplicate_page_names_and_duplicate_source_points(tmp_path):
