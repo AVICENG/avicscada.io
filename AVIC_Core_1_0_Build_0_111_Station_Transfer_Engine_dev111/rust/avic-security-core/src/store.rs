@@ -9,8 +9,8 @@
 use crate::{
     hash_session_token,
     rbac::{
-        authorize, AuthenticatedPrincipal, AuthorizationDecision, AuthorizationScope,
-        PermissionId, RoleDefinition, RoleGrant, RoleId,
+        authorize, AuthenticatedPrincipal, AuthorizationDecision, AuthorizationScope, PermissionId,
+        RoleDefinition, RoleGrant, RoleId,
     },
     PasswordVerifierString, SecurityError, SessionRecord, SessionValidity,
 };
@@ -181,9 +181,7 @@ fn validate_audit_chain(records: &[SecurityAuditRecord]) -> Result<(), SecurityS
 }
 
 fn valid_audit_text(value: &str, max: usize) -> bool {
-    !value.trim().is_empty()
-        && value.len() <= max
-        && !value.chars().any(char::is_control)
+    !value.trim().is_empty() && value.len() <= max && !value.chars().any(char::is_control)
 }
 
 impl SecurityAuditRecord {
@@ -193,7 +191,9 @@ impl SecurityAuditRecord {
             AuthorizationScope::Project(id) | AuthorizationScope::Station(id) => {
                 !id.is_empty()
                     && id.len() <= 128
-                    && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
             }
         }
     }
@@ -710,7 +710,8 @@ impl UserSessionStore {
                             permission_resource(permission),
                             permission_action(permission),
                             permission.version(),
-                        ).is_err()
+                        )
+                        .is_err()
                     })
                 {
                     return Err(SecurityStoreError::InvalidRbacState);
@@ -726,8 +727,11 @@ impl UserSessionStore {
 
             let mut next_grants = BTreeMap::new();
             for grant in proposed_grants {
-                grant.validate().map_err(|_| SecurityStoreError::InvalidRbacState)?;
-                let is_new_or_changed = database.grants
+                grant
+                    .validate()
+                    .map_err(|_| SecurityStoreError::InvalidRbacState)?;
+                let is_new_or_changed = database
+                    .grants
                     .get(&grant.grant_id)
                     .map_or(true, |current| current != &grant);
                 if !database.users.contains_key(&grant.user_id)
@@ -737,11 +741,13 @@ impl UserSessionStore {
                 {
                     return Err(SecurityStoreError::InvalidRbacState);
                 }
-                let role = next_roles.get(grant.role_id.as_str())
+                let role = next_roles
+                    .get(grant.role_id.as_str())
                     .ok_or(SecurityStoreError::InvalidRbacState)?;
-                let declares_admin = role.permissions.iter().any(|permission| {
-                    permission.as_stable_key() == "system.admin.all@v1"
-                });
+                let declares_admin = role
+                    .permissions
+                    .iter()
+                    .any(|permission| permission.as_stable_key() == "system.admin.all@v1");
                 if declares_admin && grant.scope != AuthorizationScope::Installation {
                     return Err(SecurityStoreError::InvalidRbacState);
                 }
@@ -777,8 +783,7 @@ impl UserSessionStore {
             for (id, proposed) in &next_roles {
                 match database.roles.get(id) {
                     Some(current) if current == proposed => {}
-                    Some(current)
-                        if proposed.revision == current.revision.saturating_add(1) => {}
+                    Some(current) if proposed.revision == current.revision.saturating_add(1) => {}
                     None if proposed.revision == 1 => {}
                     _ => return Err(SecurityStoreError::RevisionConflict),
                 }
@@ -786,8 +791,7 @@ impl UserSessionStore {
             for (id, proposed) in &next_grants {
                 match database.grants.get(id) {
                     Some(current) if current == proposed => {}
-                    Some(current)
-                        if proposed.revision == current.revision.saturating_add(1) => {}
+                    Some(current) if proposed.revision == current.revision.saturating_add(1) => {}
                     None if proposed.revision == 1 => {}
                     _ => return Err(SecurityStoreError::RevisionConflict),
                 }
@@ -797,10 +801,13 @@ impl UserSessionStore {
                 return Err(SecurityStoreError::LastAdminRequired);
             }
 
-            let next_revision = database.rbac_revision
+            let next_revision = database
+                .rbac_revision
                 .checked_add(1)
                 .ok_or(SecurityStoreError::InvalidRbacState)?;
-            let previous_hash = database.audit.last()
+            let previous_hash = database
+                .audit
+                .last()
                 .map(|record| record.record_hash.clone())
                 .unwrap_or_default();
             if database.audit.len() >= MAX_AUDIT_RECORDS {
@@ -839,9 +846,9 @@ fn has_enabled_installation_admin(
             return false;
         }
         roles.get(grant.role_id.as_str()).is_some_and(|role| {
-            role.permissions.iter().any(|permission| {
-                permission.as_stable_key() == "system.admin.all@v1"
-            })
+            role.permissions
+                .iter()
+                .any(|permission| permission.as_stable_key() == "system.admin.all@v1")
         })
     })
 }
@@ -851,8 +858,12 @@ fn permission_namespace(permission: &PermissionId) -> &str {
     // validated typed components to this module.
     permission.namespace()
 }
-fn permission_resource(permission: &PermissionId) -> &str { permission.resource() }
-fn permission_action(permission: &PermissionId) -> &str { permission.action() }
+fn permission_resource(permission: &PermissionId) -> &str {
+    permission.resource()
+}
+fn permission_action(permission: &PermissionId) -> &str {
+    permission.action()
+}
 
 fn validate_user_id(value: &str) -> Result<(), SecurityStoreError> {
     if value.is_empty()
@@ -930,7 +941,11 @@ fn validate_database(database: &SecurityDatabase) -> Result<(), SecurityStoreErr
     {
         return Err(SecurityStoreError::CorruptStore);
     }
-    if database.audit.iter().any(|record| !database.users.contains_key(&record.actor_user_id)) {
+    if database
+        .audit
+        .iter()
+        .any(|record| !database.users.contains_key(&record.actor_user_id))
+    {
         return Err(SecurityStoreError::CorruptStore);
     }
     for (key, role) in &database.roles {
@@ -945,14 +960,17 @@ fn validate_database(database: &SecurityDatabase) -> Result<(), SecurityStoreErr
                     permission_resource(permission),
                     permission_action(permission),
                     permission.version(),
-                ).is_err()
+                )
+                .is_err()
             })
         {
             return Err(SecurityStoreError::CorruptStore);
         }
     }
     for (key, grant) in &database.grants {
-        grant.validate().map_err(|_| SecurityStoreError::CorruptStore)?;
+        grant
+            .validate()
+            .map_err(|_| SecurityStoreError::CorruptStore)?;
         if key != &grant.grant_id
             || !database.users.contains_key(&grant.user_id)
             || !database.users.contains_key(&grant.granted_by)
@@ -960,11 +978,16 @@ fn validate_database(database: &SecurityDatabase) -> Result<(), SecurityStoreErr
         {
             return Err(SecurityStoreError::CorruptStore);
         }
-        let role = database.roles.get(grant.role_id.as_str())
+        let role = database
+            .roles
+            .get(grant.role_id.as_str())
             .ok_or(SecurityStoreError::CorruptStore)?;
-        if role.permissions.iter().any(|permission| {
-            permission.as_stable_key() == "system.admin.all@v1"
-        }) && grant.scope != AuthorizationScope::Installation {
+        if role
+            .permissions
+            .iter()
+            .any(|permission| permission.as_stable_key() == "system.admin.all@v1")
+            && grant.scope != AuthorizationScope::Installation
+        {
             return Err(SecurityStoreError::CorruptStore);
         }
     }
@@ -1164,7 +1187,8 @@ mod tests {
             [rbac_write_permission(), PermissionId::system_admin()]
                 .into_iter()
                 .collect(),
-        ).unwrap()
+        )
+        .unwrap()
     }
 
     fn seeded_admin_grant() -> RoleGrant {
@@ -1180,27 +1204,29 @@ mod tests {
     }
 
     fn seed_admin_authority(store: &UserSessionStore) {
-        store.with_database(true, |database| {
-            let role = seeded_admin_role();
-            let grant = seeded_admin_grant();
-            database.roles.insert(role.role_id.as_str().into(), role);
-            database.grants.insert(grant.grant_id.clone(), grant);
-            database.rbac_revision = 1;
-            let mut audit = SecurityAuditRecord {
-                sequence: 1,
-                rbac_revision: 1,
-                actor_user_id: "user-01".into(),
-                action: "bootstrap.complete".into(),
-                target: "installation".into(),
-                scope: AuthorizationScope::Installation,
-                timestamp_unix: 100,
-                previous_hash: String::new(),
-                record_hash: String::new(),
-            };
-            audit.record_hash = audit_record_hash(&audit)?;
-            database.audit.push(audit);
-            Ok(())
-        }).unwrap();
+        store
+            .with_database(true, |database| {
+                let role = seeded_admin_role();
+                let grant = seeded_admin_grant();
+                database.roles.insert(role.role_id.as_str().into(), role);
+                database.grants.insert(grant.grant_id.clone(), grant);
+                database.rbac_revision = 1;
+                let mut audit = SecurityAuditRecord {
+                    sequence: 1,
+                    rbac_revision: 1,
+                    actor_user_id: "user-01".into(),
+                    action: "bootstrap.complete".into(),
+                    target: "installation".into(),
+                    scope: AuthorizationScope::Installation,
+                    timestamp_unix: 100,
+                    previous_hash: String::new(),
+                    record_hash: String::new(),
+                };
+                audit.record_hash = audit_record_hash(&audit)?;
+                database.audit.push(audit);
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]
@@ -1208,23 +1234,31 @@ mod tests {
         let root = tempdir().unwrap();
         let store = UserSessionStore::open(root.path()).unwrap();
         store.create_user(user()).unwrap();
-        store.create_user(UserRecord::new(
-            "user-02",
-            "operator@avic",
-            hash_password("another correct horse battery staple").unwrap(),
-            100,
-        ).unwrap()).unwrap();
+        store
+            .create_user(
+                UserRecord::new(
+                    "user-02",
+                    "operator@avic",
+                    hash_password("another correct horse battery staple").unwrap(),
+                    100,
+                )
+                .unwrap(),
+            )
+            .unwrap();
         seed_admin_authority(&store);
 
-        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
+        let principal =
+            AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
         let admin_role = seeded_admin_role();
         let viewer_role = RoleDefinition::new(
             RoleId::new("station-viewer").unwrap(),
             "Station viewer",
             1,
             [PermissionId::new("engineering", "tree", "read", 1).unwrap()]
-                .into_iter().collect(),
-        ).unwrap();
+                .into_iter()
+                .collect(),
+        )
+        .unwrap();
         let admin_grant = seeded_admin_grant();
         let viewer_grant = RoleGrant {
             grant_id: "grant-viewer".into(),
@@ -1256,7 +1290,10 @@ mod tests {
         assert_eq!(snapshot.grants.len(), 2);
         assert_eq!(snapshot.audit.len(), 2);
         assert_eq!(snapshot.audit[1].sequence, 2);
-        assert_eq!(snapshot.audit[1].previous_hash, snapshot.audit[0].record_hash);
+        assert_eq!(
+            snapshot.audit[1].previous_hash,
+            snapshot.audit[0].record_hash
+        );
 
         drop(store);
         let reopened = UserSessionStore::open(root.path()).unwrap();
@@ -1296,7 +1333,8 @@ mod tests {
         let root = tempdir().unwrap();
         let store = UserSessionStore::open(root.path()).unwrap();
         store.create_user(user()).unwrap();
-        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
+        let principal =
+            AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
 
         assert_eq!(
             store.replace_rbac_state_authorized(
@@ -1323,22 +1361,32 @@ mod tests {
         let root = tempdir().unwrap();
         let store = UserSessionStore::open(root.path()).unwrap();
         store.create_user(user()).unwrap();
-        store.create_user(UserRecord::new(
-            "user-02",
-            "operator@avic",
-            hash_password("another correct horse battery staple").unwrap(),
-            100,
-        ).unwrap()).unwrap();
+        store
+            .create_user(
+                UserRecord::new(
+                    "user-02",
+                    "operator@avic",
+                    hash_password("another correct horse battery staple").unwrap(),
+                    100,
+                )
+                .unwrap(),
+            )
+            .unwrap();
         seed_admin_authority(&store);
-        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
+        let principal =
+            AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
         let mut viewer_roles = vec![seeded_admin_role()];
-        viewer_roles.push(RoleDefinition::new(
-            RoleId::new("station-viewer").unwrap(),
-            "Station viewer",
-            1,
-            [PermissionId::new("engineering", "tree", "read", 1).unwrap()]
-                .into_iter().collect(),
-        ).unwrap());
+        viewer_roles.push(
+            RoleDefinition::new(
+                RoleId::new("station-viewer").unwrap(),
+                "Station viewer",
+                1,
+                [PermissionId::new("engineering", "tree", "read", 1).unwrap()]
+                    .into_iter()
+                    .collect(),
+            )
+            .unwrap(),
+        );
         let grants = vec![
             seeded_admin_grant(),
             RoleGrant {
@@ -1377,12 +1425,17 @@ mod tests {
         let root = tempdir().unwrap();
         let store = UserSessionStore::open(root.path()).unwrap();
         store.create_user(user()).unwrap();
-        store.create_user(UserRecord::new(
-            "user-02",
-            "operator@avic",
-            hash_password("another correct horse battery staple").unwrap(),
-            100,
-        ).unwrap()).unwrap();
+        store
+            .create_user(
+                UserRecord::new(
+                    "user-02",
+                    "operator@avic",
+                    hash_password("another correct horse battery staple").unwrap(),
+                    100,
+                )
+                .unwrap(),
+            )
+            .unwrap();
         seed_admin_authority(&store);
 
         let project_role = RoleDefinition::new(
@@ -1390,8 +1443,10 @@ mod tests {
             "Project reader",
             1,
             [PermissionId::new("engineering", "tree", "read", 1).unwrap()]
-                .into_iter().collect(),
-        ).unwrap();
+                .into_iter()
+                .collect(),
+        )
+        .unwrap();
         let existing_project_grant = RoleGrant {
             grant_id: "grant-project-b".into(),
             user_id: "user-02".into(),
@@ -1401,13 +1456,21 @@ mod tests {
             granted_by: "user-01".into(),
             granted_at_unix: 150,
         };
-        store.with_database(true, |database| {
-            database.roles.insert(project_role.role_id.as_str().into(), project_role.clone());
-            database.grants.insert(existing_project_grant.grant_id.clone(), existing_project_grant.clone());
-            Ok(())
-        }).unwrap();
+        store
+            .with_database(true, |database| {
+                database
+                    .roles
+                    .insert(project_role.role_id.as_str().into(), project_role.clone());
+                database.grants.insert(
+                    existing_project_grant.grant_id.clone(),
+                    existing_project_grant.clone(),
+                );
+                Ok(())
+            })
+            .unwrap();
 
-        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
+        let principal =
+            AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
         let admin_role = seeded_admin_role();
         let new_project_grant = RoleGrant {
             grant_id: "grant-project-b-2".into(),
@@ -1423,7 +1486,11 @@ mod tests {
                 &principal,
                 AuthorizationScope::project("project-a").unwrap(),
                 vec![admin_role, project_role],
-                vec![seeded_admin_grant(), existing_project_grant, new_project_grant],
+                vec![
+                    seeded_admin_grant(),
+                    existing_project_grant,
+                    new_project_grant
+                ],
                 1,
                 200,
                 "role.assign",
@@ -1443,7 +1510,8 @@ mod tests {
         let store = UserSessionStore::open(root.path()).unwrap();
         store.create_user(user()).unwrap();
         seed_admin_authority(&store);
-        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
+        let principal =
+            AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
 
         assert_eq!(
             store.replace_rbac_state_authorized(
@@ -1489,7 +1557,8 @@ mod tests {
         let store = UserSessionStore::open(root.path()).unwrap();
         store.create_user(user()).unwrap();
         seed_admin_authority(&store);
-        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
+        let principal =
+            AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
 
         assert_eq!(
             store.replace_rbac_state_authorized(
@@ -1521,7 +1590,10 @@ mod tests {
         fs::write(path, tampered).unwrap();
 
         let reopened = UserSessionStore::open(root.path()).unwrap();
-        assert_eq!(reopened.rbac_snapshot(), Err(SecurityStoreError::AuditCorrupt));
+        assert_eq!(
+            reopened.rbac_snapshot(),
+            Err(SecurityStoreError::AuditCorrupt)
+        );
     }
 
     #[test]
