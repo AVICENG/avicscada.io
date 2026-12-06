@@ -7,6 +7,11 @@ use crate::project_model::{Application, FbdPage, SystemProject};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub use crate::station_tree_api::{
+    breadcrumbs_with_station_resources, children_with_station_resources,
+    search_with_station_resources,
+};
+
 pub const DEFAULT_PAGE_SIZE: usize = 100;
 pub const MAX_PAGE_SIZE: usize = 500;
 
@@ -23,6 +28,17 @@ pub enum TreeNodeKind {
     Block,
     ConnectionsFolder,
     Connection,
+    Station,
+    NetworksFolder,
+    Network,
+    DriverInstance,
+    Device,
+    PointsFolder,
+    VirtualPointsFolder,
+    DerivedPointsFolder,
+    Point,
+    DiscoveryInboxFolder,
+    DiscoveryObservation,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +85,11 @@ pub struct TreePage {
 pub enum TreeError {
     InvalidPageSize,
     UnknownNode(String),
+    InvalidStationDocument(crate::station_model::StationModelError),
+    WrongProject(String),
+    UnknownApplication(String),
+    DuplicateStationResource(String),
+    StaleApplicationRevision { expected: u64, actual: u64 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
