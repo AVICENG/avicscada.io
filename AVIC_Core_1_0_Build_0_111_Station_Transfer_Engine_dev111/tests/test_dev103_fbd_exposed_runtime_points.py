@@ -33,7 +33,7 @@ def _graph():
     return data, point_id
 
 
-def test_compiled_fbd_exposed_output_becomes_live_virtual_point_and_tree_value(tmp_path):
+def test_compiled_fbd_exposed_output_becomes_live_virtual_point_and_point_catalog(tmp_path):
     app = create_ui_app(data_dir=str(tmp_path))
     with TestClient(app) as client:
         project = client.post('/api/projects', json={'name': 'DEV103'}).json()
@@ -48,7 +48,7 @@ def test_compiled_fbd_exposed_output_becomes_live_virtual_point_and_tree_value(t
         assert result['registered_fbd_points'] == 1
         core_id = result['core_document']['id']
 
-        # FBD point is visible through the same Point Runtime API and tree catalog.
+        # FBD point identity is owned by the FBD document; live values are owned by Point Runtime.
         before = client.get(f'/api/points/{point_id}/runtime')
         assert before.status_code == 200, before.text
         assert before.json()['quality'] == 'UNCERTAIN'
