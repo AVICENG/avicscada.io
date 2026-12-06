@@ -45,7 +45,7 @@ impl PasswordVerifierString {
     /// Import a PHC verifier from a trusted persistence layer.
     /// Verification still fails closed for malformed or unsupported strings.
     pub fn from_phc(value: String) -> Result<Self, SecurityError> {
-        if value.is_empty() || value.len() > 1024 {
+        if !value.starts_with("$argon2id$") || value.len() > 1024 {
             return Err(SecurityError::InvalidPasswordVerifier);
         }
         PasswordHash::new(&value).map_err(|_| SecurityError::InvalidPasswordVerifier)?;
@@ -160,12 +160,15 @@ fn token_hash(domain: &[u8], token: &str) -> Result<TokenHash, SecurityError> {
         .decode(token)
         .map_err(|_| SecurityError::InvalidToken)?;
     if decoded.len() != TOKEN_BYTES {
+        let mut decoded = decoded;
+        decoded.zeroize();
         return Err(SecurityError::InvalidToken);
     }
     let mut hasher = Sha256::new();
     hasher.update(domain);
     hasher.update((decoded.len() as u32).to_be_bytes());
-    hasher.update(decoded);
+    hasher.update(&decoded);
+    decoded.zeroize();
     Ok(TokenHash(hasher.finalize().into()))
 }
 
