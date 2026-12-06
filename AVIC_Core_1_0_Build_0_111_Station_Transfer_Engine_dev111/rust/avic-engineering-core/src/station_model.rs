@@ -863,7 +863,7 @@ mod tests {
 
     #[test]
     fn stable_ids_do_not_depend_on_names_or_order() {
-        let first = fixture();
+        let mut first = fixture();
         let mut second = fixture();
         second.stations[0].name = "Renamed".into();
         second.stations[0].networks.reverse();
