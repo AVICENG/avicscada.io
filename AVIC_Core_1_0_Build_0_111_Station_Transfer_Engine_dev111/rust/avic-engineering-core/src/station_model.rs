@@ -275,6 +275,7 @@ pub enum IdentityField {
 pub enum StationModelError {
     UnsupportedSchema(u16),
     DocumentTooLarge,
+    Serialization(String),
     InvalidProjectId,
     InvalidApplicationId,
     InvalidDocumentRevision,
@@ -517,7 +518,7 @@ pub fn encode_station_document(
 ) -> Result<Vec<u8>, StationModelError> {
     validate_station_document(document)?;
     let bytes = serde_json::to_vec(document)
-        .map_err(|_| StationModelError::InvalidDocumentRevision)?;
+        .map_err(|error| StationModelError::Serialization(error.to_string()))?;
     if bytes.len() > MAX_STATION_DOCUMENT_BYTES {
         return Err(StationModelError::DocumentTooLarge);
     }
@@ -532,7 +533,7 @@ pub fn decode_station_document(
         return Err(StationModelError::DocumentTooLarge);
     }
     let document: StationDomainDocument = serde_json::from_slice(bytes)
-        .map_err(|_| StationModelError::InvalidDocumentRevision)?;
+        .map_err(|error| StationModelError::Serialization(error.to_string()))?;
     validate_station_document(&document)?;
     Ok(document)
 }
@@ -574,6 +575,7 @@ fn validate_transport(transport: &TransportBinding, driver_id: &str) -> Result<(
 pub struct StationWritePrecondition {
     pub project_id: String,
     pub application_id: String,
+    pub station_id: String,
     pub expected_application_revision: u64,
     pub expected_document_revision: u64,
     pub expected_station_revision: u64,
@@ -614,6 +616,14 @@ pub fn validate_station_write(
         return Err(StationModelError::InvalidNextRevision {
             expected, actual: proposed.revision,
         });
+    }
+    if current.stations.len() != proposed.stations.len()
+        || current.stations.iter().any(|old| old.id != station_id
+            && proposed.stations.iter().find(|new| new.id == old.id) != Some(old))
+        || proposed.stations.iter().any(|new| new.id != station_id
+            && !current.stations.iter().any(|old| old.id == new.id))
+    {
+        return Err(StationModelError::IdentityChanged);
     }
     let old_station = current.stations.iter().find(|s| s.id == station_id)
         .ok_or_else(|| StationModelError::InvalidId(station_id.to_owned()))?;
@@ -893,6 +903,7 @@ mod tests {
         let precondition = StationWritePrecondition {
             project_id: "project-a".into(),
             application_id: "application-a".into(),
+            station_id: "station-a".into(),
             expected_application_revision: 1,
             expected_document_revision: 0,
             expected_station_revision: 1,
