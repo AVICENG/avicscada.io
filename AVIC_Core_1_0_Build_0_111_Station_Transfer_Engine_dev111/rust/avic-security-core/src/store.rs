@@ -10,7 +10,7 @@ use crate::{
     hash_session_token,
     rbac::{
         authorize, AuthenticatedPrincipal, AuthorizationDecision, AuthorizationScope,
-        PermissionId, RoleDefinition, RoleGrant,
+        PermissionId, RoleDefinition, RoleGrant, RoleId,
     },
     PasswordVerifierString, SecurityError, SessionRecord, SessionValidity,
 };
@@ -685,7 +685,8 @@ impl UserSessionStore {
 
             let mut next_roles = BTreeMap::new();
             for role in proposed_roles {
-                if role.revision == 0
+                if RoleId::new(role.role_id.as_str()).is_err()
+                    || role.revision == 0
                     || role.display_name.trim().is_empty()
                     || role.display_name.len() > 128
                     || role.permissions.iter().any(|permission| {
@@ -843,8 +844,12 @@ fn validate_database(database: &SecurityDatabase) -> Result<(), SecurityStoreErr
         return Err(SecurityStoreError::CorruptStore);
     }
     validate_audit_chain(&database.audit)?;
+    if database.audit.iter().any(|record| !database.users.contains_key(&record.actor_user_id)) {
+        return Err(SecurityStoreError::CorruptStore);
+    }
     for (key, role) in &database.roles {
         if key != role.role_id.as_str()
+            || RoleId::new(role.role_id.as_str()).is_err()
             || role.revision == 0
             || role.display_name.trim().is_empty()
             || role.display_name.len() > 128
