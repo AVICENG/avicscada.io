@@ -120,14 +120,17 @@ struct StoreLock(File);
 impl StoreLock {
     fn acquire(root: &Path) -> Result<Self, SecurityStoreError> {
         fs::create_dir_all(root).map_err(|_| SecurityStoreError::Io)?;
+        set_private_directory(root)?;
         let lock_path = root.join(".avic-security-store.lock");
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(lock_path)
-            .map_err(|_| SecurityStoreError::Io)?;
+        let mut options = OpenOptions::new();
+        options.create(true).truncate(false).read(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(lock_path).map_err(|_| SecurityStoreError::Io)?;
+        set_private_file(&file)?;
         file.lock_exclusive().map_err(|_| SecurityStoreError::Io)?;
         Ok(Self(file))
     }
@@ -148,6 +151,7 @@ impl UserSessionStore {
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, SecurityStoreError> {
         let root = root.into();
         fs::create_dir_all(&root).map_err(|_| SecurityStoreError::Io)?;
+        set_private_directory(&root)?;
         let metadata = fs::metadata(&root).map_err(|_| SecurityStoreError::Io)?;
         if !metadata.is_dir() {
             return Err(SecurityStoreError::Io);
@@ -171,8 +175,10 @@ impl UserSessionStore {
             if metadata.len() > MAX_STORE_BYTES {
                 return Err(SecurityStoreError::StoreTooLarge);
             }
+            let file = File::open(&path).map_err(|_| SecurityStoreError::Io)?;
+            set_private_file(&file)?;
             let mut bytes = Vec::with_capacity(metadata.len() as usize);
-            File::open(&path)
+            file
                 .map_err(|_| SecurityStoreError::Io)?
                 .read_to_end(&mut bytes)
                 .map_err(|_| SecurityStoreError::Io)?;
@@ -350,6 +356,9 @@ impl UserSessionStore {
                 .sessions
                 .get_mut(&key)
                 .ok_or(SecurityStoreError::SessionNotFound)?;
+            if now_unix < session.created_at_unix {
+                return Err(SecurityStoreError::InvalidSession);
+            }
             if session.revoked_at_unix.is_none() {
                 session.revoked_at_unix = Some(now_unix);
             }
@@ -369,6 +378,9 @@ impl UserSessionStore {
             let mut revoked = 0;
             for session in database.sessions.values_mut() {
                 if session.user_id == user_id && session.revoked_at_unix.is_none() {
+                    if now_unix < session.created_at_unix {
+                        return Err(SecurityStoreError::InvalidSession);
+                    }
                     session.revoked_at_unix = Some(now_unix);
                     revoked += 1;
                 }
@@ -463,6 +475,27 @@ fn validate_database(database: &SecurityDatabase) -> Result<(), SecurityStoreErr
     Ok(())
 }
 
+fn set_private_directory(path: &Path) -> Result<(), SecurityStoreError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+            .map_err(|_| SecurityStoreError::Io)?;
+    }
+    Ok(())
+}
+
+fn set_private_file(file: &File) -> Result<(), SecurityStoreError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = file.metadata().map_err(|_| SecurityStoreError::Io)?.permissions();
+        permissions.set_mode(0o600);
+        file.set_permissions(permissions).map_err(|_| SecurityStoreError::Io)?;
+    }
+    Ok(())
+}
+
 fn atomic_replace(target: &Path, bytes: &[u8]) -> Result<(), SecurityStoreError> {
     let parent = target.parent().ok_or(SecurityStoreError::Io)?;
     let file_name = target
@@ -478,10 +511,14 @@ fn atomic_replace(target: &Path, bytes: &[u8]) -> Result<(), SecurityStoreError>
             std::process::id(),
             sequence
         ));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&candidate)
         {
             Ok(file) => {
                 temp_path = Some(candidate);
