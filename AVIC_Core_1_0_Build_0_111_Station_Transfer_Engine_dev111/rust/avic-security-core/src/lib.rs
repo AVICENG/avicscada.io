@@ -24,6 +24,7 @@ use zeroize::Zeroize;
 
 const SESSION_TOKEN_DOMAIN: &[u8] = b"AVIC/WORKBENCH/SESSION-TOKEN/V1";
 const CSRF_TOKEN_DOMAIN: &[u8] = b"AVIC/WORKBENCH/CSRF-TOKEN/V1";
+const BOOTSTRAP_TOKEN_DOMAIN: &[u8] = b"AVIC/WORKBENCH/FIRST-ADMIN-BOOTSTRAP/V1";
 const TOKEN_BYTES: usize = 32;
 const MAX_PASSWORD_BYTES: usize = 4096;
 pub const MIN_PASSWORD_CHARACTERS: usize = 12;
@@ -191,6 +192,12 @@ impl TokenHash {
             .map(|candidate| constant_time_eq(&self.0, &candidate.0))
             .unwrap_or(false)
     }
+
+    pub(crate) fn matches_bootstrap_challenge(&self, token: &str) -> bool {
+        hash_bootstrap_challenge_token(token)
+            .map(|candidate| constant_time_eq(&self.0, &candidate.0))
+            .unwrap_or(false)
+    }
 }
 
 pub fn hash_session_token(token: &str) -> Result<TokenHash, SecurityError> {
@@ -199,6 +206,17 @@ pub fn hash_session_token(token: &str) -> Result<TokenHash, SecurityError> {
 
 pub fn hash_csrf_token(token: &str) -> Result<TokenHash, SecurityError> {
     token_hash(CSRF_TOKEN_DOMAIN, token)
+}
+
+/// Domain-separated digest used only for the one-time first-admin bootstrap.
+pub(crate) fn hash_bootstrap_challenge_token(token: &str) -> Result<TokenHash, SecurityError> {
+    token_hash(BOOTSTRAP_TOKEN_DOMAIN, token)
+}
+
+/// Generate a 256-bit one-time challenge for the trusted local installer.
+/// The caller must display the secret once over a protected local channel.
+pub(crate) fn issue_bootstrap_challenge_token() -> Result<SecretToken, SecurityError> {
+    issue_token()
 }
 
 fn token_hash(domain: &[u8], token: &str) -> Result<TokenHash, SecurityError> {
