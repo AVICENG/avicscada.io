@@ -1155,11 +1155,12 @@ mod tests {
             )
             .unwrap();
         table
-            .attach_data_plane_provisioning(
+            .attach_data_plane_provisioning_for_manifest(
                 "install-a",
                 "project-a",
                 "station-a",
                 "instance-a",
+                &"c".repeat(64),
                 test_data_plane_descriptor(worker_id, 7, 1, session_id),
                 point_bindings,
             )
