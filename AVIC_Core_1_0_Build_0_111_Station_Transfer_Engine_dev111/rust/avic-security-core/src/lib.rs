@@ -93,8 +93,8 @@ pub fn verify_password(
     verifier: &PasswordVerifierString,
 ) -> Result<bool, SecurityError> {
     validate_password(password)?;
-    let parsed = PasswordHash::new(verifier.as_phc())
-        .map_err(|_| SecurityError::InvalidPasswordVerifier)?;
+    let parsed =
+        PasswordHash::new(verifier.as_phc()).map_err(|_| SecurityError::InvalidPasswordVerifier)?;
     Ok(Argon2::default()
         .verify_password(password.as_bytes(), &parsed)
         .is_ok())
@@ -376,6 +376,9 @@ mod tests {
         let mut revoked = record();
         revoked.revoked_at_unix = Some(300);
         assert_eq!(revoked.validity_at(301), Ok(SessionValidity::Revoked));
-        assert_eq!(record().validity_at(199), Ok(SessionValidity::ClockRegression));
+        assert_eq!(
+            record().validity_at(199),
+            Ok(SessionValidity::ClockRegression)
+        );
     }
 }
