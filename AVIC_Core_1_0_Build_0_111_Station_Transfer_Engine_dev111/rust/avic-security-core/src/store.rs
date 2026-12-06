@@ -254,6 +254,7 @@ impl UserSessionStore {
                 || proposed.revision != expected_revision.saturating_add(1)
                 || current.username != proposed.username
                 || current.created_at_unix != proposed.created_at_unix
+                || proposed.auth_epoch < current.auth_epoch
             {
                 return Err(SecurityStoreError::RevisionConflict);
             }
@@ -273,8 +274,9 @@ impl UserSessionStore {
         validate_session(&session)?;
         let key = session.session_token_hash.to_hex();
         self.with_database(true, |database| {
-            if !database.users.contains_key(&session.user_id) {
-                return Err(SecurityStoreError::UserNotFound);
+            let user = database.users.get(&session.user_id).ok_or(SecurityStoreError::UserNotFound)?;
+            if !user.enabled || session.user_auth_epoch != user.auth_epoch || session.revoked_at_unix.is_some() {
+                return Err(SecurityStoreError::InvalidSession);
             }
             if database.sessions.contains_key(&key) {
                 return Err(SecurityStoreError::InvalidSession);
@@ -300,6 +302,10 @@ impl UserSessionStore {
                 .get(&key)
                 .cloned()
                 .ok_or(SecurityStoreError::SessionNotFound)?;
+            let user = database.users.get(&session.user_id).ok_or(SecurityStoreError::SessionNotFound)?;
+            if !user.enabled || session.user_auth_epoch != user.auth_epoch {
+                return Err(SecurityStoreError::SessionNotFound);
+            }
             match session.validity_at(now_unix)? {
                 SessionValidity::Active => Ok(session),
                 _ => Err(SecurityStoreError::SessionNotFound),
@@ -321,7 +327,10 @@ impl UserSessionStore {
                 .sessions
                 .get_mut(&key)
                 .ok_or(SecurityStoreError::SessionNotFound)?;
-            if session.validity_at(now_unix)? != SessionValidity::Active {
+            let user = database.users.get(&session.user_id).ok_or(SecurityStoreError::SessionNotFound)?;
+            if !user.enabled || session.user_auth_epoch != user.auth_epoch
+                || session.validity_at(now_unix)? != SessionValidity::Active
+            {
                 return Err(SecurityStoreError::SessionNotFound);
             }
             session.last_seen_at_unix = now_unix;
@@ -408,7 +417,7 @@ fn normalize_username(value: &str) -> Result<String, SecurityStoreError> {
 fn validate_user(user: &UserRecord) -> Result<(), SecurityStoreError> {
     validate_user_id(&user.user_id)?;
     if normalize_username(&user.username)? != user.username
-        || !user.password_verifier.as_phc().starts_with("$argon2id$")
+        || PasswordVerifierString::from_phc(user.password_verifier.as_phc().to_owned()).is_err()
         || user.revision == 0
         || user.auth_epoch == 0
         || user.updated_at_unix < user.created_at_unix
@@ -425,7 +434,8 @@ fn validate_session(session: &SessionRecord) -> Result<(), SecurityStoreError> {
         || session.idle_timeout_seconds == 0
         || session.absolute_expires_at_unix <= session.created_at_unix
         || session.last_seen_at_unix < session.created_at_unix
-        || session.revoked_at_unix.is_some()
+        || session.user_auth_epoch == 0
+        || session.revoked_at_unix.is_some_and(|revoked| revoked < session.created_at_unix)
     {
         return Err(SecurityStoreError::InvalidSession);
     }
@@ -572,6 +582,7 @@ mod tests {
         let record = SessionRecord {
             session_id: "session-01".into(),
             user_id: user_id.into(),
+            user_auth_epoch: 1,
             session_token_hash: tokens.session.session_lookup_hash().unwrap(),
             csrf_token_hash: tokens.csrf.csrf_storage_hash().unwrap(),
             created_at_unix: 100,
