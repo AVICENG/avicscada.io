@@ -232,3 +232,41 @@ Runtime updates не меняют project revision. Потеря runtime не д
 
 **ACCEPTED**
 - Только после успешных exact-HEAD CI, full workflow acceptance и подтверждения, что HTML5 Workbench использует исключительно Rust Engineering API. Этот документ сам по себе не означает реализацию или промышленную готовность.
+
+
+## 13. Расширенный аудит DEV111: consumers и границы владения
+
+Проверка исходников DEV111 показала, что legacy endpoint не является единым каноническим деревом. Это агрегатор нескольких независимых моделей, которые разные рабочие области интерпретируют по-разному.
+
+### Что делает старый EngineeringTreeService
+- Читает repository records и строит Project → Station → PhysicalNetwork → ProtocolChannel → Device → Point.
+- Отдельно читает PointRuntime snapshot и вкладывает value/unit/timestamp/quality непосредственно в ответ дерева.
+- При сбое Runtime использует пустой runtime snapshot; для физических точек затем возможен fallback к сохранённым payload value/timestamp/quality.
+- Физические Point берутся из repository entities, а FBD Points отдельно извлекаются из FBDStudioDocument.payload.data.fbdPoints.
+- FBD pages/modules повторно разбираются для построения provenance labels.
+- ProtocolChannel синтезируется из protocol string, если нет configured channel record; ID формируется из station/network/protocol.
+- Для неизвестной network reference создаётся synthetic unassigned PhysicalNetwork.
+- WebPageNode подмешиваются под synthetic Repository → Web Application.
+- Graphics/Components/Symbols/Assets/Templates возвращаются как hard-coded пустые папки, а не как проекция канонических Graphics entities.
+- Repository node явно указывает owns_core_objects=false: это presentation aggregation, а не владелец сущностей.
+
+### Найденные потребители
+- ui/static/index.html: Home/project tree разбирает projects → stations → networks → channels → devices → points.
+- ui/static/logic.html: FBD Studio читает тот же endpoint для выбора станции и refresh, но Points catalog и FBD Studio documents загружает отдельными API.
+- ui/static/repository.html: Web Pages editor использует endpoint только для поиска Station, затем получает WebPageNode из отдельного /api/stations/{station}/web-pages API; Points, Graphics и Assets также загружаются отдельными API.
+- ui/app.py: создаёт EngineeringTreeService и публикует /api/engineering/tree; параллельно существует project-station tree route/service.
+- build/lib содержит копии Python UI modules; их нужно рассматривать как generated packaging output, а не как второй самостоятельный источник реализации.
+
+### Предварительная классификация
+- KEEP_AS_REQUIREMENT: навигация к Project/Station; отображение реально настроенных Network/Device/Point; FBD document/page navigation; Web Pages navigation; point provenance; доступность навигации при отказе Runtime.
+- REDESIGN_IN_RUST: все node identities/hierarchy; FBD page/point references; Graphics pages/symbols/assets; context actions; pagination/search; runtime overlay.
+- DROP: synthetic ProtocolChannel IDs как canonical entities; synthetic unassigned Network как будто она настроена; hard-coded empty Graphics folders; смешанный config/runtime payload; generated build/lib copy как независимый источник.
+- LEGACY_DATA_MIGRATION_ONLY: старые repository records и FBD provenance fields, если они нужны для сопоставления существующих проектов с canonical Station Point / FBD / Graphics models.
+
+### Важная граница удаления
+Не удалять EngineeringTreeService или /api/engineering/tree до замены каждого consumer на Rust Engineering API либо отдельный typed API соответствующей подсистемы (например Web Pages API). Старый endpoint не сохраняется как compatibility contract. Source modules и generated build/lib packaging copies должны быть очищены отдельным проверенным изменением.
+
+Этот аудит относится к DEV111 snapshot и не является доказательством отсутствия других call sites во всём репозитории. Перед удалением обязателен repo-wide search и regression test run.
+
+### Зависимость от canonical model #156
+Задача #156 прямо фиксирует, что inspected Rust model пока не определяет canonical Station, Network, Driver Instance, Device и Point entities. Поэтому нельзя завершать физическую топологию дерева в #157 до реализации и тестирования этих доменных сущностей. Текущая read-only projection может оставаться узким представлением реально существующих Project/Application/FBD entities, но не должна изображать окончательную AVIC hierarchy.
