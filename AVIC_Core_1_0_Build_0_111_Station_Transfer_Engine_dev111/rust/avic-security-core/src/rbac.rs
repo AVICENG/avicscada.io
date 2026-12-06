@@ -186,18 +186,32 @@ impl RoleGrant {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuthenticatedPrincipal {
     user_id: String,
+    user_auth_epoch: u64,
 }
 
 impl AuthenticatedPrincipal {
     /// Restricted to the crate's trusted authentication composition.
     /// Never construct a principal from HTTP request fields or UI state.
-    pub(crate) fn from_authenticated_user(user_id: String) -> Result<Self, RbacError> {
+    pub(crate) fn from_authenticated_user(
+        user_id: String,
+        user_auth_epoch: u64,
+    ) -> Result<Self, RbacError> {
         validate_object_id(&user_id)?;
-        Ok(Self { user_id })
+        if user_auth_epoch == 0 {
+            return Err(RbacError::InvalidObjectId);
+        }
+        Ok(Self {
+            user_id,
+            user_auth_epoch,
+        })
     }
 
     pub fn user_id(&self) -> &str {
         &self.user_id
+    }
+
+    pub fn user_auth_epoch(&self) -> u64 {
+        self.user_auth_epoch
     }
 }
 
@@ -322,7 +336,7 @@ mod tests {
         PermissionId::new("engineering", "tree", "read", 1).unwrap()
     }
     fn principal(id: &str) -> AuthenticatedPrincipal {
-        AuthenticatedPrincipal::from_authenticated_user(id.into()).unwrap()
+        AuthenticatedPrincipal::from_authenticated_user(id.into(), 1).unwrap()
     }
     fn role(id: &str, permissions: &[PermissionId]) -> RoleDefinition {
         RoleDefinition::new(
