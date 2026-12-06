@@ -73,16 +73,17 @@ def test_protocol_channel_rejects_unsupported_protocol(tmp_path, monkeypatch):
         assert response.status_code == 400
 
 
-def test_workbench_tree_has_compact_right_expanding_navigation_and_context_actions():
+def test_home_navigator_is_not_a_physical_topology_tree():
     from pathlib import Path
     html = (Path(ui_module.__file__).parent / 'static' / 'index.html').read_text(encoding='utf-8')
-    assert 'data-context-action' in html
-    assert 'new-network' in html and 'new-channel' in html
-    assert 'BACnet Discovery' in html
-    assert 'text-overflow:ellipsis' in html
-    assert 'height:27px' in html
-    assert 'row-reverse' in html
-    assert 'networkModal' in html
-    assert 'Главное меню AVIC' in html
-    assert 'empty-workspace' in html
-    assert 'Создать физическую сеть' in html
+    start = html.index('async function loadProjectTree(){')
+    end = html.index('function renderInspectorTab()', start)
+    navigator = html[start:end]
+    assert 'fetchProjectStationNavigation()' in navigator
+    assert 'data-entity-type' in navigator
+    assert 'data-fbd-root' in navigator
+    assert 'item.networks' not in navigator
+    assert 'PhysicalNetwork' not in navigator
+    assert 'ProtocolChannel' not in navigator
+    assert 'Device' not in navigator
+    assert 'Point' not in navigator
