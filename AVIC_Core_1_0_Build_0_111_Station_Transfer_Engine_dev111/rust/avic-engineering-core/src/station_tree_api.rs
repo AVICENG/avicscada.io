@@ -255,7 +255,7 @@ impl TreeIndex {
             ConfigState::Configured,
         ));
         for device in &driver.devices {
-            self.add_device(project, app, station, network, driver, device, &driver_id, station_id);
+            self.add_device(project, app, station, network, driver, device, &driver_id);
         }
     }
 
@@ -268,7 +268,6 @@ impl TreeIndex {
         driver: &DriverInstance,
         device: &Device,
         parent: &str,
-        station_id: &str,
     ) {
         let device_id = format!("{parent}/device/{}", device.id);
         let points: Vec<&Point> = station.points.iter().filter(|point| matches!(
@@ -283,7 +282,6 @@ impl TreeIndex {
         for point in points {
             self.add_point(project, app, station, point, &device_id);
         }
-        let _ = station_id;
     }
 
     fn add_point(
@@ -661,6 +659,17 @@ mod tests {
         }).unwrap();
         assert_eq!(derived_points.nodes[0].node_id,
             "point/scada-a/station-a/derived-setpoint");
+    }
+
+    #[test]
+    fn fbd_is_nested_under_the_single_station_for_the_application() {
+        let project = project_fixture();
+        let station = station_fixture();
+        let station_id = "application/scada-a/station/station-a";
+        let children = children(&project, &[station], &TreeQuery {
+            parent_id: station_id.into(), offset: 0, limit: 20,
+        }).unwrap();
+        assert!(children.nodes.iter().any(|node| node.kind == TreeNodeKind::FbdFolder));
     }
 
     #[test]
