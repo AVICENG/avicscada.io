@@ -28,6 +28,7 @@ pub const MIN_PASSWORD_CHARACTERS: usize = 12;
 pub const MAX_PASSWORD_CHARACTERS: usize = 1024;
 
 pub mod login;
+pub mod rbac;
 pub mod store;
 
 /// Argon2id PHC string. The value contains the salt and algorithm parameters,
