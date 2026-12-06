@@ -892,6 +892,67 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_station_writers_allow_only_one_commit_per_revision() {
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+
+        let (registry, project, root) = fixture();
+        let first = DurableProjectStore::open(&root).unwrap();
+        let second = DurableProjectStore::open(&root).unwrap();
+        first.create(project, "engineer-a", &registry).unwrap();
+        let initial = station_fixture("site-a", "scada-app");
+        first.create_station_domain(initial.clone(), "engineer-a", &registry).unwrap();
+
+        let mut candidate_a = initial.clone();
+        candidate_a.revision = 2;
+        candidate_a.stations[0].revision = 2;
+        candidate_a.stations[0].name = "Writer A".into();
+        let mut candidate_b = candidate_a.clone();
+        candidate_b.stations[0].name = "Writer B".into();
+
+        let barrier = Arc::new(Barrier::new(2));
+        let spawn = |store: DurableProjectStore,
+                     candidate: StationDomainDocument,
+                     actor: &'static str,
+                     barrier: Arc<Barrier>| {
+            let registry = registry.clone();
+            thread::spawn(move || {
+                barrier.wait();
+                store.save_station_domain(
+                    candidate,
+                    &StationWritePrecondition {
+                        project_id: "site-a".into(),
+                        application_id: "scada-app".into(),
+                        station_id: "station-a".into(),
+                        expected_application_revision: 1,
+                        expected_document_revision: 1,
+                        expected_station_revision: 1,
+                    },
+                    actor,
+                    &registry,
+                )
+            })
+        };
+        let a = spawn(first, candidate_a, "engineer-a", barrier.clone());
+        let b = spawn(second, candidate_b, "engineer-b", barrier);
+        let outcomes = [a.join().unwrap(), b.join().unwrap()];
+        assert_eq!(outcomes.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(
+            outcomes.iter().filter(|result| matches!(
+                result.as_ref(),
+                Err(DurableProjectStoreError::StationConflict(_))
+            )).count(),
+            1
+        );
+        let reopened = DurableProjectStore::open(&root).unwrap();
+        assert_eq!(
+            reopened.station_history("site-a", "scada-app", &registry).unwrap().len(),
+            2
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn station_resource_rejects_stale_application_revision() {
         let (registry, project, root) = fixture();
         let store = DurableProjectStore::open(&root).unwrap();
