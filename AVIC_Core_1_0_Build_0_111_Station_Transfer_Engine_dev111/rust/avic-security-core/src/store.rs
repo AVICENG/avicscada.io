@@ -479,7 +479,7 @@ impl UserSessionStore {
     /// canonical installation-scoped system.admin grant, and appends the
     /// bootstrap audit record. Wrong/expired attempts are persisted before the
     /// error is returned so attempt limits survive process restarts.
-    pub fn bootstrap_first_admin(
+    pub(crate) fn bootstrap_first_admin(
         &self,
         challenge_token: &str,
         user: UserRecord,
@@ -601,9 +601,12 @@ impl UserSessionStore {
         result
     }
 
-    pub fn create_user(&self, user: UserRecord) -> Result<(), SecurityStoreError> {
+    pub(crate) fn create_user(&self, user: UserRecord) -> Result<(), SecurityStoreError> {
         validate_user(&user)?;
         self.with_database(true, |database| {
+            if database.bootstrap_challenge.is_some() && !database.bootstrap_consumed {
+                return Err(SecurityStoreError::BootstrapClosed);
+            }
             if database.users.contains_key(&user.user_id) {
                 return Err(SecurityStoreError::DuplicateUserId);
             }
@@ -622,7 +625,7 @@ impl UserSessionStore {
         })
     }
 
-    pub fn user_by_id(&self, user_id: &str) -> Result<UserRecord, SecurityStoreError> {
+    pub(crate) fn user_by_id(&self, user_id: &str) -> Result<UserRecord, SecurityStoreError> {
         self.with_database(false, |database| {
             database
                 .users
@@ -632,7 +635,7 @@ impl UserSessionStore {
         })
     }
 
-    pub fn user_by_username(&self, username: &str) -> Result<UserRecord, SecurityStoreError> {
+    pub(crate) fn user_by_username(&self, username: &str) -> Result<UserRecord, SecurityStoreError> {
         let username = normalize_username(username)?;
         self.with_database(false, |database| {
             database
@@ -645,7 +648,7 @@ impl UserSessionStore {
     }
 
     /// Optimistic update. Immutable identity/creation fields cannot be changed.
-    pub fn replace_user(
+    pub(crate) fn replace_user(
         &self,
         proposed: UserRecord,
         expected_revision: u64,
@@ -695,7 +698,7 @@ impl UserSessionStore {
 
     /// Atomically records a failed credential check and applies account lockout.
     /// The caller must perform a password hash verification before invoking this.
-    pub fn record_failed_login(
+    pub(crate) fn record_failed_login(
         &self,
         user_id: &str,
         expected_auth_epoch: u64,
@@ -738,7 +741,7 @@ impl UserSessionStore {
     }
 
     /// Clears account lockout state after a successful credential verification.
-    pub fn clear_failed_login_state(
+    pub(crate) fn clear_failed_login_state(
         &self,
         user_id: &str,
         expected_auth_epoch: u64,
@@ -771,7 +774,7 @@ impl UserSessionStore {
         })
     }
 
-    pub fn create_session(&self, session: SessionRecord) -> Result<(), SecurityStoreError> {
+    pub(crate) fn create_session(&self, session: SessionRecord) -> Result<(), SecurityStoreError> {
         validate_session(&session)?;
         let key = session.session_token_hash.to_hex();
         self.with_database(true, |database| {
@@ -801,7 +804,7 @@ impl UserSessionStore {
         })
     }
 
-    pub fn session_by_token(
+    pub(crate) fn session_by_token(
         &self,
         token: &str,
         now_unix: u64,
@@ -830,7 +833,7 @@ impl UserSessionStore {
 
     /// Touches an active session under the same cross-process lock used for
     /// revocation, so a revoked session cannot be resurrected by a stale reader.
-    pub fn touch_session(
+    pub(crate) fn touch_session(
         &self,
         token: &str,
         now_unix: u64,
@@ -862,7 +865,7 @@ impl UserSessionStore {
         })
     }
 
-    pub fn revoke_session(&self, token: &str, now_unix: u64) -> Result<(), SecurityStoreError> {
+    pub(crate) fn revoke_session(&self, token: &str, now_unix: u64) -> Result<(), SecurityStoreError> {
         let hash = hash_session_token(token).map_err(|_| SecurityStoreError::InvalidToken)?;
         let key = hash.to_hex();
         self.with_database(true, |database| {
@@ -880,7 +883,7 @@ impl UserSessionStore {
         })
     }
 
-    pub fn revoke_all_user_sessions(
+    pub(crate) fn revoke_all_user_sessions(
         &self,
         user_id: &str,
         now_unix: u64,
@@ -903,7 +906,7 @@ impl UserSessionStore {
         })
     }
 
-    pub fn purge_inactive_sessions(&self, now_unix: u64) -> Result<usize, SecurityStoreError> {
+    pub(crate) fn purge_inactive_sessions(&self, now_unix: u64) -> Result<usize, SecurityStoreError> {
         self.with_database(true, |database| {
             let before = database.sessions.len();
             database.sessions.retain(|_, session| {
@@ -914,7 +917,7 @@ impl UserSessionStore {
     }
 
     /// Read the current RBAC state and its audit trail as one consistent snapshot.
-    pub fn rbac_snapshot(&self) -> Result<RbacSnapshot, SecurityStoreError> {
+    pub(crate) fn rbac_snapshot(&self) -> Result<RbacSnapshot, SecurityStoreError> {
         self.with_database(false, |database| {
             Ok(RbacSnapshot {
                 revision: database.rbac_revision,
@@ -931,7 +934,7 @@ impl UserSessionStore {
     /// audit record is appended in the same durable transaction; if validation,
     /// audit construction, serialization or persistence fails, neither change
     /// becomes visible.
-    pub fn replace_rbac_state_authorized(
+    pub(crate) fn replace_rbac_state_authorized(
         &self,
         principal: &AuthenticatedPrincipal,
         scope: AuthorizationScope,
