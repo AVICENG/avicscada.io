@@ -105,8 +105,7 @@ impl LoginService {
             Err(_) => return Err(LoginError::Unavailable),
         };
 
-        let password_matches = verify_password(password, &user.password_verifier)
-            .unwrap_or(false);
+        let password_matches = verify_password(password, &user.password_verifier).unwrap_or(false);
 
         if !password_matches {
             self.store
@@ -143,8 +142,7 @@ impl LoginService {
         let tokens = issue_session_tokens().map_err(map_crypto_error)?;
         let session_token_hash =
             hash_session_token(tokens.session.expose()).map_err(map_crypto_error)?;
-        let csrf_token_hash =
-            hash_csrf_token(tokens.csrf.expose()).map_err(map_crypto_error)?;
+        let csrf_token_hash = hash_csrf_token(tokens.csrf.expose()).map_err(map_crypto_error)?;
         let session_id = session_token_hash.to_hex();
 
         let record = SessionRecord {
@@ -204,12 +202,15 @@ mod tests {
         let directory = tempdir().unwrap();
         let store = UserSessionStore::open(directory.path()).unwrap();
         store
-            .create_user(UserRecord::new(
-                "engineer-01",
-                "Engineer",
-                hash_password("correct horse battery staple").unwrap(),
-                100,
-            ).unwrap())
+            .create_user(
+                UserRecord::new(
+                    "engineer-01",
+                    "Engineer",
+                    hash_password("correct horse battery staple").unwrap(),
+                    100,
+                )
+                .unwrap(),
+            )
             .unwrap();
         let dummy = hash_password("dummy verifier password material").unwrap();
         let service = LoginService::new(store.clone(), dummy, policy()).unwrap();
@@ -219,10 +220,15 @@ mod tests {
     #[test]
     fn successful_login_creates_only_hashed_persistent_session() {
         let (_directory, store, service) = setup();
-        let login = service.login("ENGINEER", "correct horse battery staple", 200).unwrap();
+        let login = service
+            .login("ENGINEER", "correct horse battery staple", 200)
+            .unwrap();
         assert_eq!(login.user_id, "engineer-01");
         assert_eq!(
-            store.session_by_token(login.session_token.expose(), 201).unwrap().validity_at(201),
+            store
+                .session_by_token(login.session_token.expose(), 201)
+                .unwrap()
+                .validity_at(201),
             Ok(SessionValidity::Active)
         );
     }
@@ -231,11 +237,15 @@ mod tests {
     fn unknown_user_and_wrong_password_share_public_error() {
         let (_directory, _store, service) = setup();
         assert_eq!(
-            service.login("missing-user", "some candidate password", 200).unwrap_err(),
+            service
+                .login("missing-user", "some candidate password", 200)
+                .unwrap_err(),
             LoginError::InvalidCredentials
         );
         assert_eq!(
-            service.login("engineer", "incorrect horse battery staple", 200).unwrap_err(),
+            service
+                .login("engineer", "incorrect horse battery staple", 200)
+                .unwrap_err(),
             LoginError::InvalidCredentials
         );
     }
@@ -243,20 +253,35 @@ mod tests {
     #[test]
     fn repeated_failures_lock_account_even_if_correct_password_is_later_supplied() {
         let (_directory, store, service) = setup();
-        assert!(matches!(service.login("engineer", "wrong password one", 200), Err(LoginError::InvalidCredentials)));
-        assert!(matches!(service.login("engineer", "wrong password two", 201), Err(LoginError::InvalidCredentials)));
+        assert!(matches!(
+            service.login("engineer", "wrong password one", 200),
+            Err(LoginError::InvalidCredentials)
+        ));
+        assert!(matches!(
+            service.login("engineer", "wrong password two", 201),
+            Err(LoginError::InvalidCredentials)
+        ));
         let user = store.user_by_username("engineer").unwrap();
         assert_eq!(user.failed_login_count, 2);
         assert_eq!(user.locked_until_unix, Some(261));
-        assert!(matches!(service.login("engineer", "correct horse battery staple", 202), Err(LoginError::InvalidCredentials)));
+        assert!(matches!(
+            service.login("engineer", "correct horse battery staple", 202),
+            Err(LoginError::InvalidCredentials)
+        ));
     }
 
     #[test]
     fn expired_lockout_allows_correct_login_and_clears_failure_state() {
         let (_directory, store, service) = setup();
-        service.login("engineer", "wrong password one", 200).unwrap_err();
-        service.login("engineer", "wrong password two", 201).unwrap_err();
-        let login = service.login("engineer", "correct horse battery staple", 262).unwrap();
+        service
+            .login("engineer", "wrong password one", 200)
+            .unwrap_err();
+        service
+            .login("engineer", "wrong password two", 201)
+            .unwrap_err();
+        let login = service
+            .login("engineer", "correct horse battery staple", 262)
+            .unwrap();
         assert_eq!(login.user_id, "engineer-01");
         let user = store.user_by_username("engineer").unwrap();
         assert_eq!(user.failed_login_count, 0);
@@ -279,7 +304,10 @@ mod tests {
     fn invalid_policy_is_rejected() {
         let (_directory, store, _service) = setup();
         let dummy = hash_password("another dummy verifier password").unwrap();
-        let invalid = LoginPolicy { idle_timeout_seconds: 4000, ..policy() };
+        let invalid = LoginPolicy {
+            idle_timeout_seconds: 4000,
+            ..policy()
+        };
         assert_eq!(
             LoginService::new(store, dummy, invalid).err(),
             Some(LoginError::InvalidConfiguration)
