@@ -348,7 +348,7 @@ pub fn validate_station_document(
         {
             return Err(StationModelError::InvalidManifest(manifest.id.clone()));
         }
-        if !manifests.insert((manifest.id.as_str(), manifest.version), manifest) {
+        if manifests.insert((manifest.id.as_str(), manifest.version), manifest).is_some() {
             return Err(StationModelError::DuplicateManifestVersion {
                 id: manifest.id.clone(), version: manifest.version,
             });
