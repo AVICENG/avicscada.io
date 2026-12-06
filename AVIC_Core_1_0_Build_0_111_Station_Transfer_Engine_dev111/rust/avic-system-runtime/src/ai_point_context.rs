@@ -132,8 +132,8 @@ pub fn build_station_point_context_from_snapshot(
 mod tests {
     use super::*;
     use crate::point_class_registry::{
-        ManifestPointClassBinding, PointClassRegistry,
-        StationManifestPointClassCatalog, VerifiedStationPointCatalog,
+        ManifestPointClassBinding, PointClassRegistry, StationManifestPointClassCatalog,
+        VerifiedStationPointCatalog,
     };
     use crate::point_freshness::{PointClassDescriptor, PointSamplingPolicy, SequenceSemantics};
     use crate::station_control_service::PointSnapshotEntry;
@@ -230,10 +230,7 @@ mod tests {
         assert_eq!(result.station.generation, 7);
         assert_eq!(result.runtime_generation, 41);
         assert_eq!(result.points[0].binding.artifact_id, "manifest-bacnet");
-        assert_eq!(
-            result.points[0].value.as_ref().unwrap().value,
-            json!(22.5)
-        );
+        assert_eq!(result.points[0].value.as_ref().unwrap().value, json!(22.5));
     }
 
     #[test]
