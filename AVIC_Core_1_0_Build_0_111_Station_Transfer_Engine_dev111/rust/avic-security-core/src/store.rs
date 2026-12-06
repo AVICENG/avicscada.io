@@ -727,8 +727,11 @@ impl UserSessionStore {
             let mut next_grants = BTreeMap::new();
             for grant in proposed_grants {
                 grant.validate().map_err(|_| SecurityStoreError::InvalidRbacState)?;
+                let is_new_or_changed = database.grants
+                    .get(&grant.grant_id)
+                    .is_none_or(|current| current != &grant);
                 if !database.users.contains_key(&grant.user_id)
-                    || grant.granted_by != principal.user_id()
+                    || (is_new_or_changed && grant.granted_by != principal.user_id())
                     || !database.users.contains_key(&grant.granted_by)
                     || !next_roles.contains_key(grant.role_id.as_str())
                 {
