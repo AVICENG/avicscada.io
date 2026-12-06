@@ -682,7 +682,7 @@ impl UserSessionStore {
                 .users
                 .get(principal.user_id())
                 .ok_or(SecurityStoreError::Unauthorized)?;
-            if !actor.enabled {
+            if !actor.enabled || actor.auth_epoch != principal.user_auth_epoch() {
                 return Err(SecurityStoreError::Unauthorized);
             }
             let current_roles: Vec<_> = database.roles.values().cloned().collect();
@@ -1216,7 +1216,7 @@ mod tests {
         ).unwrap()).unwrap();
         seed_admin_authority(&store);
 
-        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into()).unwrap();
+        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
         let admin_role = seeded_admin_role();
         let viewer_role = RoleDefinition::new(
             RoleId::new("station-viewer").unwrap(),
@@ -1270,7 +1270,7 @@ mod tests {
         let root = tempdir().unwrap();
         let store = UserSessionStore::open(root.path()).unwrap();
         store.create_user(user()).unwrap();
-        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into()).unwrap();
+        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
 
         assert_eq!(
             store.replace_rbac_state_authorized(
@@ -1304,7 +1304,7 @@ mod tests {
             100,
         ).unwrap()).unwrap();
         seed_admin_authority(&store);
-        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into()).unwrap();
+        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
         let mut viewer_roles = vec![seeded_admin_role()];
         viewer_roles.push(RoleDefinition::new(
             RoleId::new("station-viewer").unwrap(),
@@ -1381,7 +1381,7 @@ mod tests {
             Ok(())
         }).unwrap();
 
-        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into()).unwrap();
+        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
         let admin_role = seeded_admin_role();
         let new_project_grant = RoleGrant {
             grant_id: "grant-project-b-2".into(),
@@ -1417,7 +1417,7 @@ mod tests {
         let store = UserSessionStore::open(root.path()).unwrap();
         store.create_user(user()).unwrap();
         seed_admin_authority(&store);
-        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into()).unwrap();
+        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
 
         assert_eq!(
             store.replace_rbac_state_authorized(
@@ -1463,7 +1463,7 @@ mod tests {
         let store = UserSessionStore::open(root.path()).unwrap();
         store.create_user(user()).unwrap();
         seed_admin_authority(&store);
-        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into()).unwrap();
+        let principal = AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
 
         assert_eq!(
             store.replace_rbac_state_authorized(
