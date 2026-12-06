@@ -995,7 +995,6 @@ mod tests {
         );
         fs::remove_dir_all(root).unwrap();
     }
-
     #[test]
     fn project_station_snapshot_reads_existing_resources_under_one_store_contract() {
         let (registry, project, root) = fixture();
