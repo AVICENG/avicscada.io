@@ -466,8 +466,91 @@ mod tests {
         assert_eq!(envelope.kind, "read");
         assert_eq!(envelope.generation, 9);
         assert_eq!(envelope.sequence, 2);
-        assert_eq!(envelope.payload["schema"], "avic.acquisition.dispatch");
-        assert_eq!(envelope.payload["worker_epoch"], 4);
+        assert_eq!(envelope.payload["protocol"], "modbus-tcp");
+        assert_eq!(envelope.payload["function"], 3);
+        assert_eq!(envelope.payload["address"], 100);
+        assert_eq!(envelope.payload["count"], 2);
+        assert_eq!(envelope.payload["timeout_ms"], 2000);
+    }
+
+    #[test]
+    fn emits_exact_modbus_rtu_read_fields_required_by_worker() {
+        let job = job(
+            AcquisitionTransport::ModbusRtu,
+            AcquisitionOperation::ModbusRead { unit_id: 7, function: 4, address: 12, count: 3 },
+        );
+        let dispatch = AcquisitionDispatch::try_from(&job).unwrap();
+        let payload = dispatch.worker_read_payload(&WorkerReadProfile::ModbusRtu {
+            serial_port: "COM10".into(),
+            baud_rate: 19200,
+            parity: 'E',
+            data_bits: 8,
+            stop_bits: 1,
+            rts_mode: "none".into(),
+            timeout_ms: 1500,
+        }).unwrap();
+        assert_eq!(payload["protocol"], "modbus-rtu");
+        assert_eq!(payload["serial_port"], "COM10");
+        assert_eq!(payload["baud_rate"], 19200);
+        assert_eq!(payload["parity"], "E");
+        assert_eq!(payload["unit_id"], 7);
+        assert_eq!(payload["function"], 4);
+        assert_eq!(payload["timeout_ms"], 1500);
+        assert!(payload.get("operation").is_none());
+    }
+
+    #[test]
+    fn emits_exact_bacnet_ip_read_property_fields_required_by_worker() {
+        let job = job(
+            AcquisitionTransport::BacnetIp,
+            AcquisitionOperation::BacnetReadProperty {
+                device_instance: 1001, object_type: 0, object_instance: 2,
+                property_id: 85, array_index: None,
+            },
+        );
+        let dispatch = AcquisitionDispatch::try_from(&job).unwrap();
+        let payload = dispatch.worker_read_payload(&WorkerReadProfile::BacnetIp {
+            host: "10.10.10.2".into(),
+            timeout_ms: 2000,
+        }).unwrap();
+        assert_eq!(payload["host"], "10.10.10.2");
+        assert_eq!(payload["device_instance"], 1001);
+        assert_eq!(payload["object_type"], 0);
+        assert_eq!(payload["object_instance"], 2);
+        assert_eq!(payload["property_id"], 85);
+        assert_eq!(payload["timeout_ms"], 2000);
+        assert!(payload.get("transport").is_none());
+        assert!(payload.get("operation").is_none());
+    }
+
+    #[test]
+    fn rejects_worker_profile_transport_mismatch_and_unavailable_mstp() {
+        let modbus = job(
+            AcquisitionTransport::ModbusTcp,
+            AcquisitionOperation::ModbusRead { unit_id: 1, function: 3, address: 0, count: 1 },
+        );
+        let dispatch = AcquisitionDispatch::try_from(&modbus).unwrap();
+        assert_eq!(
+            dispatch.worker_read_payload(&WorkerReadProfile::ModbusRtu {
+                serial_port: "COM4".into(), baud_rate: 9600, parity: 'N',
+                data_bits: 8, stop_bits: 1, rts_mode: "none".into(), timeout_ms: 2000,
+            }),
+            Err(AcquisitionDispatchError::UnsupportedWorkerTransport)
+        );
+        let mstp = job(
+            AcquisitionTransport::BacnetMstp,
+            AcquisitionOperation::BacnetReadProperty {
+                device_instance: 1001, object_type: 0, object_instance: 2,
+                property_id: 85, array_index: None,
+            },
+        );
+        let dispatch = AcquisitionDispatch::try_from(&mstp).unwrap();
+        assert_eq!(
+            dispatch.worker_read_payload(&WorkerReadProfile::BacnetIp {
+                host: "10.10.10.2".into(), timeout_ms: 2000,
+            }),
+            Err(AcquisitionDispatchError::UnsupportedWorkerTransport)
+        );
     }
 
     #[test]
