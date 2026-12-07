@@ -1382,7 +1382,7 @@ impl StagedStartDriverInstance {
             let binding = self.active_binding.clone()
                 .ok_or("driver_instance_active_binding_missing")?;
             let needs_bacnet_device = plan.tasks.iter().any(|task| {
-                matches!(task.operation, crate::acquisition_plan::AcquisitionPlanOperation::BacnetReadProperty { .. })
+                matches!(&task.operation, crate::acquisition_plan::AcquisitionPlanOperation::BacnetReadProperty { .. })
             });
             let bacnet_device_instance = if needs_bacnet_device {
                 self.prepared.spec.initial_config.as_ref()
