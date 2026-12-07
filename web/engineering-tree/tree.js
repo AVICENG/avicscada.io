@@ -44,6 +44,8 @@ function showAuthGate(message="") {
 function hideAuthGate(userId) {
   $("auth-gate").hidden=true;
   $("logout-button").hidden=false;
+  $("logout-button").disabled=!state.csrfToken;
+  $("logout-button").title=state.csrfToken?"Завершить текущую сессию":"Для защищённого выхода требуется повторная аутентификация после перезагрузки вкладки";
   $("user-indicator").title="Сессия: "+userId;
   state.userId=userId;
   state.authenticated=true;
