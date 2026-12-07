@@ -74,7 +74,9 @@ impl EngineeringTreeReadService {
     /// overlay can identify the configuration snapshot it was derived from.
     /// This is the authorization boundary for runtime overlays: callers must
     /// derive the requested Point set from persisted Station configuration,
-    /// never accept arbitrary client-supplied Point IDs.
+    /// never accept arbitrary client-supplied Point IDs. Because Runtime reads
+    /// occur on a separate owner queue, callers should re-read and compare
+    /// these revisions after the live snapshot to reject configuration races.
     pub fn station_point_catalog(
         &self,
         project_id: &str,
