@@ -18,7 +18,7 @@
 3. Проверить:
    - не нарушается ли разделение Control Plane / Data Plane;
    - не появляется ли второй владелец процесса, восстановления, состояния или физических команд;
-   - сохраняются ли границы Python Core, Rust Supervisor, Rust Station Runtime и C Workers;
+   - сохраняются ли границы HTML5 Workbench, Rust Engineering Core, Rust Supervisor, Rust Station Runtime и C Workers;
    - не смешиваются ли Host Control IPC, Worker Data/Control IPC и Station Protocol;
    - соблюдаются ли quality/timestamp/generation/sequence и правила совместимости;
    - учтены ли безопасность, права, fencing, backpressure, bounded queues и resource isolation;
