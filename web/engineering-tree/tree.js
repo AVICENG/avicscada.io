@@ -206,7 +206,13 @@ async function loadDriverInterface(node,host,note) {
     const table=document.createElement("table"); table.className="driver-detail-table";
     const body=document.createElement("tbody");
     const addRow=(key,value)=>{const row=document.createElement("tr");const th=document.createElement("th");th.textContent=key;const td=document.createElement("td");td.textContent=value===undefined||value===null||value===""?"—":String(value);row.append(th,td);body.append(row);};
+    addRow("Network",detail.network_name);
+    addRow("Network ID",detail.network_id);
+    addRow("Network revision",detail.network_revision);
+    addRow("Application revision",detail.application_revision);
+    addRow("Station revision",detail.station_revision);
     addRow("Protocol",detail.manifest?.protocol);
+    addRow("Driver ID",detail.driver.id);
     addRow("Manifest",detail.driver.manifest_id);
     addRow("Manifest version",detail.driver.manifest_version);
     addRow("Driver revision",detail.driver.revision);
