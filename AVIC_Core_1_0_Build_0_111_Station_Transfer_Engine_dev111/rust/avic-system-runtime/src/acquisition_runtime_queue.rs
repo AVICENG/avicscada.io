@@ -90,6 +90,17 @@ impl AcquisitionRuntimeIngress {
 }
 
 impl AcquisitionRuntimeOwnerQueue {
+    /// Pop one event without waiting. The owner uses this when it must stop
+    /// processing on an error without discarding the remainder of the queue.
+    pub fn try_pop(
+        &self,
+    ) -> Result<Option<AcquisitionRuntimeEvent>, AcquisitionRuntimeQueueError> {
+        match self.receiver.try_recv() {
+            Ok(event) => Ok(Some(event)),
+            Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => Ok(None),
+        }
+    }
+
     /// Drain at most max_events; this method never waits for transport I/O
     /// and never drains an unbounded backlog in one Station Runtime cycle.
     pub fn drain(
