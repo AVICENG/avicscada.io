@@ -20,7 +20,7 @@
   </div>
   <main class="workbench">
     <aside class="nav-dock">
-      <div class="dock-tabs"><button class="dock-tab active" type="button" data-dock="nav">Nav</button><button class="dock-tab" type="button" data-dock="palette">Palette</button></div>
+      <div class="dock-tabs"><button id="toggle-nav-dock" class="dock-collapse" type="button" aria-label="Свернуть панель навигации" aria-expanded="true" title="Свернуть панель">‹</button><button class="dock-tab active" type="button" data-dock="nav">Nav</button><button class="dock-tab" type="button" data-dock="palette">Palette</button></div>
       <section id="nav-dock-content" class="dock-content">
         <div class="dock-heading"><strong>My Network</strong><span>⌄</span></div>
         <form id="project-form" class="project-form"><label for="project-id">Project ID</label><div class="project-input-row"><input id="project-id" name="project" autocomplete="off" spellcheck="false" placeholder="site-a" required><button type="submit">Open</button></div></form>
@@ -29,9 +29,7 @@
       <section id="palette-dock-content" class="dock-content palette-content" hidden>
         <div class="dock-heading"><strong>Palette</strong><span>Components</span></div>
         <p class="palette-note">Палитра компонентов появится после подключения каталога Rust Component Registry. Здесь не показываются фиктивные блоки.</p>
-        <div class="palette-group"><strong>Station</strong><span>Services · Drivers · Networks</span></div>
-        <div class="palette-group"><strong>Control</strong><span>FBD · Logic · Schedules</span></div>
-        <div class="palette-group"><strong>Points</strong><span>Numeric · Boolean · Enum · String</span></div>
+        <p class="palette-note">Компоненты будут доступны для добавления после появления Rust Component Registry и команд изменения Project. До этого Palette работает как информационная панель, без фиктивных draggable-элементов.</p>
       </section>
     </aside>
     <section class="center-dock" aria-label="Рабочая область">
@@ -45,7 +43,7 @@
     </aside>
   </main>
   <section class="bottom-dock" aria-label="Нижняя панель">
-    <div class="bottom-tabs"><span class="bottom-tab active">Console</span><span class="bottom-tab">Validation</span><span class="bottom-tab">Events</span><span class="bottom-tab">Jobs</span></div>
+    <div class="bottom-tabs"><button class="bottom-tab active" type="button" data-bottom="console">Console</button><button class="bottom-tab" type="button" data-bottom="validation">Validation</button><button class="bottom-tab" type="button" data-bottom="events">Events</button><button class="bottom-tab" type="button" data-bottom="jobs">Jobs</button></div>
     <div id="console-content" class="console-content">AVIC Engineering Workbench · Rust Engineering API · ожидание подключения</div>
   </section>
   <footer class="statusbar"><span id="status-message">Введите Project ID</span><span>Rust owns model & runtime · HTML5 client · read-only</span></footer>
