@@ -35,9 +35,7 @@ pub struct AuthenticatedAcquisitionBinding {
 }
 
 fn valid_token(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && value.bytes().all(|byte| byte.is_ascii_graphic())
+    !value.is_empty() && value.len() <= 128 && value.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 impl AuthenticatedAcquisitionBinding {
@@ -120,17 +118,15 @@ mod tests {
 
     fn binding() -> AuthenticatedAcquisitionBinding {
         let request = request();
-        AuthenticatedAcquisitionBinding::after_peer_authentication(
-            AcquisitionSessionIdentity {
-                station_id: request.station_id,
-                artifact_id: request.artifact_id,
-                generation: request.generation,
-                worker_id: request.worker_id,
-                driver_instance_id: request.driver_instance_id,
-                worker_epoch: request.worker_epoch,
-                worker_session_id: request.worker_session_id,
-            },
-        )
+        AuthenticatedAcquisitionBinding::after_peer_authentication(AcquisitionSessionIdentity {
+            station_id: request.station_id,
+            artifact_id: request.artifact_id,
+            generation: request.generation,
+            worker_id: request.worker_id,
+            driver_instance_id: request.driver_instance_id,
+            worker_epoch: request.worker_epoch,
+            worker_session_id: request.worker_session_id,
+        })
         .unwrap()
     }
 
