@@ -215,6 +215,16 @@ pub struct RbacSnapshot {
     pub audit: Vec<SecurityAuditRecord>,
 }
 
+/// A single-lock snapshot used to authorize an active Workbench session.
+/// Session activity, user enabled/auth_epoch and RBAC revision are observed
+/// together while the durable store lock is held.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionAuthorizationSnapshot {
+    pub session: SessionRecord,
+    pub user: UserRecord,
+    pub rbac: RbacSnapshot,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SecurityDatabase {
@@ -594,6 +604,49 @@ impl UserSessionStore {
             }
             session.last_seen_at_unix = now_unix;
             Ok(session.clone())
+        })
+    }
+
+    /// Touch an active session and capture its user plus RBAC state under
+    /// one cross-process lock. This prevents a password disable/auth_epoch
+    /// change or RBAC replacement from racing the authorization snapshot.
+    pub fn session_authorization_snapshot(
+        &self,
+        token: &str,
+        now_unix: u64,
+    ) -> Result<SessionAuthorizationSnapshot, SecurityStoreError> {
+        let hash = hash_session_token(token).map_err(|_| SecurityStoreError::InvalidToken)?;
+        let key = hash.to_hex();
+        self.with_database(true, |database| {
+            let (user_id, session_epoch) = database
+                .sessions
+                .get(&key)
+                .map(|session| (session.user_id.clone(), session.user_auth_epoch))
+                .ok_or(SecurityStoreError::SessionNotFound)?;
+            let user = database
+                .users
+                .get(&user_id)
+                .cloned()
+                .ok_or(SecurityStoreError::SessionNotFound)?;
+            if !user.enabled || session_epoch != user.auth_epoch {
+                return Err(SecurityStoreError::SessionNotFound);
+            }
+            let session = database
+                .sessions
+                .get_mut(&key)
+                .ok_or(SecurityStoreError::SessionNotFound)?;
+            if session.validity_at(now_unix)? != SessionValidity::Active {
+                return Err(SecurityStoreError::SessionNotFound);
+            }
+            session.last_seen_at_unix = now_unix;
+            let session = session.clone();
+            let rbac = RbacSnapshot {
+                revision: database.rbac_revision,
+                roles: database.roles.values().cloned().collect(),
+                grants: database.grants.values().cloned().collect(),
+                audit: database.audit.clone(),
+            };
+            Ok(SessionAuthorizationSnapshot { session, user, rbac })
         })
     }
 
