@@ -1441,11 +1441,18 @@ fn run_acquisition_cycle(
 ) {
     let now = Instant::now();
     let now_monotonic_ms = clock.now_ms();
-    let now_unix_ns = SystemTime::now()
+    let Some(now_unix_ns) = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
         .and_then(|duration| u64::try_from(duration.as_nanos()).ok())
-        .unwrap_or(0);
+    else {
+        record_acquisition_error(
+            errors,
+            dropped_errors,
+            AcquisitionRuntimeOwnerError::ClockUnavailable,
+        );
+        return;
+    };
 
     if let Err(error) = owner.process_pending(runtime, now_monotonic_ms, now_unix_ns, 256) {
         record_acquisition_error(errors, dropped_errors, error);
