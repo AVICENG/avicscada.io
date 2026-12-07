@@ -5,6 +5,7 @@
 //! correlation fences; it does not perform I/O or publish telemetry.
 //! Protocol-specific wire encoding remains the responsibility of C Workers.
 
+use crate::ipc::{IpcEnvelope, WorkerScope};
 use crate::acquisition_scheduler::{
     AcquisitionJob, AcquisitionOperation, AcquisitionTransport, MAX_POINTS_PER_TASK,
 };
@@ -25,6 +26,11 @@ pub enum AcquisitionDispatchError {
     InvalidPointBindings,
     InvalidOperation,
     PayloadTooLarge,
+    InvalidEnvelopeScope,
+    InvalidEnvelopeIdentity,
+    InvalidIpcSequence,
+    InvalidTimestamp,
+    EnvelopeSerialization,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,6 +147,61 @@ impl TryFrom<&AcquisitionJob> for AcquisitionDispatch {
 }
 
 impl AcquisitionDispatch {
+    /// Encode the typed read as the existing strict avic.driver.ipc v1
+    /// request frame. Scope is taken from the verified Supervisor launch
+    /// descriptor; message UUID and UTC timestamp are supplied by the host.
+    /// Sequence 1 is reserved for the Supervisor's initialize handshake.
+    pub fn encode_ipc_read_request(
+        &self,
+        scope: &WorkerScope,
+        message_id: &str,
+        ipc_sequence: u64,
+        sent_at_utc: &str,
+    ) -> Result<Vec<u8>, AcquisitionDispatchError> {
+        scope
+            .validate()
+            .map_err(|_| AcquisitionDispatchError::InvalidEnvelopeScope)?;
+        if scope.station_id != self.station_id
+            || scope.driver_instance_id != self.driver_instance_id
+            || scope.worker_id != self.worker_id
+        {
+            return Err(AcquisitionDispatchError::InvalidEnvelopeScope);
+        }
+        if !valid_uuid(message_id) {
+            return Err(AcquisitionDispatchError::InvalidEnvelopeIdentity);
+        }
+        if ipc_sequence < 2 {
+            return Err(AcquisitionDispatchError::InvalidIpcSequence);
+        }
+        let envelope = json!({
+            "contract": "avic.driver.ipc",
+            "version": 1,
+            "message_id": message_id,
+            "kind": "read",
+            "installation_id": scope.installation_id,
+            "project_id": scope.project_id,
+            "station_id": scope.station_id,
+            "driver_instance_id": scope.driver_instance_id,
+            "worker_id": scope.worker_id,
+            "generation": self.generation,
+            "sequence": ipc_sequence,
+            "sent_at": sent_at_utc,
+            "correlation_id": null,
+            "payload": self.to_payload()
+        });
+        let bytes = serde_json::to_vec(&envelope)
+            .map_err(|_| AcquisitionDispatchError::EnvelopeSerialization)?;
+        if bytes.len() > MAX_ACQUISITION_DISPATCH_BYTES {
+            return Err(AcquisitionDispatchError::PayloadTooLarge);
+        }
+        let parsed = IpcEnvelope::parse(&bytes)
+            .map_err(|_| AcquisitionDispatchError::InvalidTimestamp)?;
+        parsed
+            .validate_outbound_request(scope, self.generation, ipc_sequence - 1)
+            .map_err(|_| AcquisitionDispatchError::InvalidEnvelopeIdentity)?;
+        Ok(bytes)
+    }
+
     /// Stable, protocol-neutral payload to embed in an avic.driver.ipc v1
     /// envelope with kind="read". The envelope's installation/project scope,
     /// message UUID and UTC timestamp must come from the trusted host adapter.
@@ -272,6 +333,69 @@ mod tests {
         item.generation = 9;
         item.transport = AcquisitionTransport::BacnetIp;
         assert_eq!(AcquisitionDispatch::try_from(&item), Err(AcquisitionDispatchError::InvalidOperation));
+    }
+
+    #[test]
+    fn encodes_strict_ipc_read_request_from_trusted_worker_scope() {
+        let job = job(
+            AcquisitionTransport::ModbusTcp,
+            AcquisitionOperation::ModbusRead { unit_id: 1, function: 3, address: 100, count: 2 },
+        );
+        let dispatch = AcquisitionDispatch::try_from(&job).unwrap();
+        let scope = WorkerScope {
+            installation_id: "install-1".into(),
+            project_id: "project-1".into(),
+            station_id: "station-1".into(),
+            driver_instance_id: "driver-1".into(),
+            worker_id: job.worker_id.clone(),
+        };
+        let bytes = dispatch.encode_ipc_read_request(
+            &scope,
+            "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6",
+            2,
+            "2026-12-07T12:00:00.000Z",
+        ).unwrap();
+        let envelope = IpcEnvelope::parse(&bytes).unwrap();
+        assert_eq!(envelope.kind, "read");
+        assert_eq!(envelope.generation, 9);
+        assert_eq!(envelope.sequence, 2);
+        assert_eq!(envelope.payload["schema"], "avic.acquisition.dispatch");
+        assert_eq!(envelope.payload["worker_epoch"], 4);
+    }
+
+    #[test]
+    fn rejects_scope_mismatch_and_reserved_initialize_sequence() {
+        let job = job(
+            AcquisitionTransport::ModbusTcp,
+            AcquisitionOperation::ModbusRead { unit_id: 1, function: 3, address: 100, count: 2 },
+        );
+        let dispatch = AcquisitionDispatch::try_from(&job).unwrap();
+        let mut scope = WorkerScope {
+            installation_id: "install-1".into(),
+            project_id: "project-1".into(),
+            station_id: "wrong-station".into(),
+            driver_instance_id: "driver-1".into(),
+            worker_id: job.worker_id.clone(),
+        };
+        assert_eq!(
+            dispatch.encode_ipc_read_request(
+                &scope,
+                "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6",
+                2,
+                "2026-12-07T12:00:00Z",
+            ),
+            Err(AcquisitionDispatchError::InvalidEnvelopeScope)
+        );
+        scope.station_id = "station-1".into();
+        assert_eq!(
+            dispatch.encode_ipc_read_request(
+                &scope,
+                "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6",
+                1,
+                "2026-12-07T12:00:00Z",
+            ),
+            Err(AcquisitionDispatchError::InvalidIpcSequence)
+        );
     }
 
     #[test]
