@@ -44,3 +44,6 @@ jobs:
           grep -q 'nav-collapsed' web/engineering-tree/tree.css
           grep -q 'BACnet MS/TP' web/engineering-tree/README_RU.md
           grep -q 'Modbus RTU' web/engineering-tree/README_RU.md
+          grep -q '/networks/:network_id/drivers/:driver_id' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/src/lib.rs
+          grep -q 'engineering.driver.read' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/src/lib.rs
+          grep -q 'loadDriverInterface' web/engineering-tree/tree.js
