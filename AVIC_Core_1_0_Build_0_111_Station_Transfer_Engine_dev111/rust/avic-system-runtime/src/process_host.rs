@@ -833,6 +833,36 @@ fn windows_spawn(
     ))
 }
 
+/// Capture the current Host process identity using its kernel creation token
+/// and measured executable image. Used when a peer must pin the Runtime Host,
+/// not the Worker, as the authenticated server process.
+pub(crate) fn current_process_identity() -> io::Result<ProcessIdentity> {
+    let pid = std::process::id();
+    #[cfg(target_os = "linux")]
+    let start_token = linux_process_start_token(pid)?;
+    #[cfg(windows)]
+    let start_token = {
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+        let mut creation: FILETIME = unsafe { std::mem::zeroed() };
+        let mut exit: FILETIME = unsafe { std::mem::zeroed() };
+        let mut kernel: FILETIME = unsafe { std::mem::zeroed() };
+        let mut user: FILETIME = unsafe { std::mem::zeroed() };
+        if unsafe { GetProcessTimes(GetCurrentProcess(), &mut creation, &mut exit, &mut kernel, &mut user) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        ((creation.dwHighDateTime as u64) << 32) | creation.dwLowDateTime as u64
+    };
+    #[cfg(all(unix, not(target_os = "linux")))]
+    let start_token = {
+        return Err(io::Error::new(io::ErrorKind::Unsupported, "Host process identity is unsupported on this Unix target"));
+    };
+    let executable_sha256 = sha256_file(&std::env::current_exe()?)?;
+    let identity = ProcessIdentity { pid, start_token, executable_sha256 };
+    identity.validate().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid current Host process identity"))?;
+    Ok(identity)
+}
+
 /// Verify a supplied identity against the current kernel process record and
 /// the executable image currently mapped by that process. A PID match alone is
 /// deliberately insufficient because the PID may have been reused.
@@ -995,6 +1025,29 @@ pub(crate) fn verify_process_start_token(identity: &ProcessIdentity) -> io::Resu
 #[cfg(all(unix, not(target_os = "linux")))]
 pub(crate) fn verify_process_start_token(_: &ProcessIdentity) -> io::Result<bool> {
     Ok(false)
+}
+
+/// Read the effective UID/GID of the exact Worker PID and recheck its
+/// measured process-start token to prevent PID reuse during credential capture.
+#[cfg(target_os = "linux")]
+pub(crate) fn process_user_ids(identity: &ProcessIdentity) -> io::Result<(u32, u32)> {
+    if !verify_process_start_token(identity)? {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Worker process identity changed"));
+    }
+    let status = std::fs::read_to_string(format!("/proc/{}/status", identity.pid))?;
+    let parse_effective = |key: &str| -> io::Result<u32> {
+        let line = status.lines().find(|line| line.starts_with(key))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing process credential"))?;
+        let value = line.split_whitespace().nth(2)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "malformed process credential"))?;
+        value.parse::<u32>().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid process credential"))
+    };
+    let uid = parse_effective("Uid:")?;
+    let gid = parse_effective("Gid:")?;
+    if !verify_process_start_token(identity)? {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Worker process identity changed during credential capture"));
+    }
+    Ok((uid, gid))
 }
 
 #[cfg(target_os = "linux")]

@@ -373,6 +373,46 @@ impl PreparedWorkerInstance {
         config.insert("data_plane".to_owned(), descriptor);
         Ok(())
     }
+
+    /// Attach the AVAQ acquisition descriptor independently from the AVWK
+    /// telemetry data_plane descriptor. The descriptor is accepted only when
+    /// its Worker/Artifact/Runtime generation/Session tuple matches the
+    /// Supervisor-issued identity.
+    pub fn inject_acquisition_descriptor(
+        &mut self,
+        descriptor: serde_json::Value,
+        identity: crate::acquisition_endpoint_manager::AcquisitionEndpointIdentity,
+    ) -> io::Result<()> {
+        crate::acquisition_endpoint_manager::validate_acquisition_descriptor(
+            &descriptor,
+            &identity,
+        )
+        .map_err(invalid)?;
+
+        let config = self
+            .spec
+            .initial_config
+            .as_mut()
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or_else(|| invalid("prepared Worker config must be an object"))?;
+        let protocol = config
+            .get("protocol")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| invalid("prepared Worker protocol is missing"))?;
+        if !matches!(protocol, "bacnet-ip" | "modbus-tcp" | "modbus-rtu") {
+            return Err(invalid("AVAQ acquisition is unsupported for this protocol"));
+        }
+        if identity.worker_id != self.spec.expected_scope.worker_id
+            || identity.artifact_generation != self.artifact_generation
+        {
+            return Err(permission("AVAQ descriptor does not match prepared Worker instance"));
+        }
+        if config.contains_key("acquisition") {
+            return Err(permission("AVAQ acquisition descriptor is already attached"));
+        }
+        config.insert("acquisition".to_owned(), descriptor);
+        Ok(())
+    }
 }
 
 impl WorkerRegistry {
@@ -1395,6 +1435,51 @@ mod registry_load_tests {
             prepared.spec.initial_config.as_ref().unwrap()["data_plane"]["worker_id"],
             prepared.spec.expected_scope.worker_id
         );
+
+        let acquisition_identity = crate::acquisition_endpoint_manager::AcquisitionEndpointIdentity {
+            station_id: "station-1".to_owned(),
+            artifact_id: "artifact-1".to_owned(),
+            worker_id: prepared.spec.expected_scope.worker_id.clone(),
+            driver_instance_id: prepared.driver_instance_id.clone(),
+            artifact_generation: 44,
+            runtime_generation: 100,
+            epoch: 100,
+            session_id: "avaq-session-100".to_owned(),
+        };
+        let acquisition_descriptor = serde_json::json!({
+            "endpoint": "/run/avic/avaq/worker.sock",
+            "expected_server_pid": std::process::id(),
+            "expected_server_start_token": 123456,
+            "expected_server_uid": unsafe { libc::geteuid() },
+            "expected_server_gid": unsafe { libc::getegid() },
+            "connect_timeout_ms": 1000,
+            "io_timeout_ms": 2000,
+            "station_id": "station-1",
+            "artifact_id": "artifact-1",
+            "worker_id": prepared.spec.expected_scope.worker_id.clone(),
+            "driver_instance_id": prepared.driver_instance_id.clone(),
+            "generation": 44,
+            "runtime_generation": 100,
+            "epoch": 100,
+            "session_id": "avaq-session-100"
+        });
+        prepared
+            .inject_acquisition_descriptor(acquisition_descriptor.clone(), acquisition_identity.clone())
+            .unwrap();
+        let configured = prepared.spec.initial_config.as_ref().unwrap();
+        assert_eq!(configured["data_plane"]["generation"], 12);
+        assert_eq!(configured["acquisition"]["generation"], 44);
+        assert_eq!(configured["acquisition"]["epoch"], 100);
+
+        let mut stale_acquisition = registry.prepare_instance(&descriptor).unwrap();
+        let mut wrong_acquisition_descriptor = acquisition_descriptor;
+        wrong_acquisition_descriptor["epoch"] = serde_json::json!(99);
+        assert!(stale_acquisition
+            .inject_acquisition_descriptor(wrong_acquisition_descriptor, acquisition_identity)
+            .is_err());
+        assert!(!stale_acquisition
+            .spec.initial_config.as_ref().unwrap()
+            .as_object().unwrap().contains_key("acquisition"));
 
         let mut stale_runtime = registry.prepare_instance(&descriptor).unwrap();
         let mut stale_descriptor = data_plane_descriptor.clone();

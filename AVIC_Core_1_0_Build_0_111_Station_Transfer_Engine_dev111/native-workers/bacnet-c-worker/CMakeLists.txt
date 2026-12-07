@@ -7,6 +7,11 @@ include(CTest)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../worker-data-plane-v1
   ${CMAKE_CURRENT_BINARY_DIR}/worker-data-plane-v1)
 
+# AVAQ is the dedicated Station <-> Worker acquisition lane; AVWK remains
+# telemetry-only and must not be reused for acquisition commands/results.
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../avaq-sdk-v1
+  ${CMAKE_CURRENT_BINARY_DIR}/avaq-sdk-v1)
+
 include(FetchContent)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -50,12 +55,13 @@ else()
   set(JANSSON_TARGET PkgConfig::JANSSON)
 endif()
 
-add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/telemetry_batch.c src/telemetry_publisher.c)
+add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/telemetry_batch.c src/telemetry_publisher.c src/avic_bacnet_avaq_contract_v1.c src/bacnet_read_transaction_v1.c)
 target_link_libraries(avic-bacnet-c-worker PRIVATE
   bacnet-stack
   ${JANSSON_TARGET}
   avic_worker_data_v1
-  avic_worker_retry)
+  avic_worker_retry
+  avic_avaq_v1)
 if(WIN32)
   target_link_libraries(avic-bacnet-c-worker PRIVATE avic_worker_named_pipe_client)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -92,6 +98,46 @@ endif()
 
 
 if(BUILD_TESTING)
+  add_executable(avic-bacnet-avaq-contract-tests
+    tests/test_avaq_contract.c
+    src/avic_bacnet_avaq_contract_v1.c)
+  target_link_libraries(avic-bacnet-avaq-contract-tests PRIVATE ${JANSSON_TARGET})
+  target_include_directories(avic-bacnet-avaq-contract-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  if(MSVC)
+    target_compile_options(avic-bacnet-avaq-contract-tests PRIVATE /W4 /WX)
+    target_compile_definitions(avic-bacnet-avaq-contract-tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+  else()
+    target_compile_options(avic-bacnet-avaq-contract-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME bacnet-avaq-contract COMMAND avic-bacnet-avaq-contract-tests)
+
+  add_executable(avic-bacnet-acquisition-queue-tests
+    tests/test_acquisition_queue.c
+    src/bacnet_acquisition_queue_v1.c)
+  target_include_directories(avic-bacnet-acquisition-queue-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(avic-bacnet-acquisition-queue-tests PRIVATE ${JANSSON_TARGET})
+  if(MSVC)
+    target_compile_options(avic-bacnet-acquisition-queue-tests PRIVATE /W4 /WX)
+    target_compile_definitions(avic-bacnet-acquisition-queue-tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+  else()
+    target_compile_options(avic-bacnet-acquisition-queue-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME bacnet-acquisition-queue COMMAND avic-bacnet-acquisition-queue-tests)
+
+  add_executable(avic-bacnet-read-transaction-tests
+    tests/test_read_transaction.c
+    src/bacnet_read_transaction_v1.c)
+  target_include_directories(avic-bacnet-read-transaction-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  if(MSVC)
+    target_compile_options(avic-bacnet-read-transaction-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-read-transaction-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME bacnet-read-transaction COMMAND avic-bacnet-read-transaction-tests)
+
   add_executable(avic-bacnet-value-codec-tests
     tests/test_value_codec.c
     src/value_codec.c)

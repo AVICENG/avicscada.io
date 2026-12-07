@@ -1,0 +1,34 @@
+name: AVIC AVAQ SDK v1 CI
+
+on:
+  pull_request:
+    paths:
+      - "AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/avaq-sdk-v1/**"
+      - ".github/workflows/avic-avaq-sdk-v1.yml"
+  push:
+    branches:
+      - "feat/rust-station-acquisition-scheduler-v1"
+    paths:
+      - "AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/avaq-sdk-v1/**"
+      - ".github/workflows/avic-avaq-sdk-v1.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    name: AVAQ C SDK (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/avaq-sdk-v1 -B build-avaq -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build-avaq --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build-avaq -C Release --output-on-failure

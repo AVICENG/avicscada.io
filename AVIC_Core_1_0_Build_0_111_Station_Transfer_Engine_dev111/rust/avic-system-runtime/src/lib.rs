@@ -5,6 +5,20 @@
 //! Protocol codecs remain separate, versioned C Worker components; physical
 //! commands are admitted only through the dedicated Command Gateway/Engine.
 
+pub mod acquisition_binding;
+pub mod acquisition_channel;
+pub mod acquisition_contract;
+pub mod acquisition_endpoint_manager;
+pub mod acquisition_frame;
+pub mod acquisition_runtime_owner;
+pub mod acquisition_runtime_queue;
+pub mod acquisition_scheduler;
+#[cfg(target_os = "linux")]
+pub mod acquisition_uds;
+#[cfg(target_os = "linux")]
+pub mod acquisition_uds_dispatch;
+#[cfg(windows)]
+pub mod acquisition_named_pipe;
 pub mod ai_point_context;
 pub mod control_protocol;
 pub mod control_sync;
@@ -107,7 +121,7 @@ const INBOUND_DISPATCH_BATCH: usize = 64;
 pub const MAX_IPC_FRAME_BYTES: usize = 1024 * 1024;
 
 /// Read one length-prefixed IPC body. The four-byte prefix is unsigned
-/// big-endian; the body is UTF-8 JSON validated by the Python Core contract.
+/// big-endian; the body is UTF-8 JSON validated by the versioned Rust IPC contract.
 pub fn read_ipc_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
     let mut header = [0u8; 4];
     let mut received = 0usize;
@@ -1700,6 +1714,69 @@ impl WorkerSupervisor {
         {
             return Err(SupervisorError::HandshakeRejected(
                 "startup resume requires a provisioned READY Worker".to_owned(),
+            ));
+        }
+        worker.startup_paused_after_ready = false;
+        self.advance_worker_startup(id)
+    }
+
+    /// Send CONFIGURE but retain the startup barrier after its ACK. The
+    /// Worker may establish authenticated auxiliary sessions (for example
+    /// AVAQ) during Configure; START remains forbidden until the Host grants
+    /// the explicit post-Configure permit.
+    pub fn configure_startup_and_pause_before_start(
+        &mut self,
+        id: &str,
+    ) -> Result<(), SupervisorError> {
+        {
+            let worker = self
+                .workers
+                .get_mut(id)
+                .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+            if !worker.startup_paused_after_ready
+                || worker.startup_phase != StartupPhase::NeedConfigure
+                || worker.lifecycle_state != WorkerLifecycleState::Ready
+                || worker.spec.initial_config.is_none()
+            {
+                return Err(SupervisorError::HandshakeRejected(
+                    "configure requires a provisioned READY Worker behind the startup barrier".to_owned(),
+                ));
+            }
+            // Permit exactly the CONFIGURE dispatch. Re-arm the barrier
+            // synchronously before returning to the Host dispatcher.
+            worker.startup_paused_after_ready = false;
+        }
+        let result = self.advance_worker_startup(id);
+        let worker = self
+            .workers
+            .get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        worker.startup_paused_after_ready = true;
+        result?;
+        if worker.startup_phase != StartupPhase::AwaitConfigure {
+            return Err(SupervisorError::HandshakeRejected(
+                "configure dispatch did not enter AwaitConfigure".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Release the post-Configure barrier only after Host has independently
+    /// confirmed every required authenticated auxiliary session.
+    pub fn resume_startup_after_configure(
+        &mut self,
+        id: &str,
+    ) -> Result<(), SupervisorError> {
+        let worker = self
+            .workers
+            .get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        if !worker.startup_paused_after_ready
+            || worker.startup_phase != StartupPhase::NeedStart
+            || worker.lifecycle_state != WorkerLifecycleState::Ready
+        {
+            return Err(SupervisorError::HandshakeRejected(
+                "START permit requires paused Worker with acknowledged CONFIGURE".to_owned(),
             ));
         }
         worker.startup_paused_after_ready = false;
@@ -4157,6 +4234,58 @@ mod tests {
             .stop()
             .unwrap();
     }
+    #[test]
+    fn configure_ack_keeps_start_paused_until_explicit_permit() {
+        let mut supervisor = WorkerSupervisor::new();
+        let mut spec = fixture_spec("configure-start-gate", true);
+        spec.initial_config = Some(serde_json::json!({"protocol":"bacnet-ip","acquisition":{"endpoint":"runtime-owned"}}));
+        supervisor.start_deferred(spec.clone()).unwrap();
+        let init_correlation = supervisor.workers["configure-start-gate"]
+            .startup_correlation_id.clone().unwrap();
+        let ready = ready_test_frame(
+            &spec, 1, 1, &init_correlation,
+            serde_json::json!({
+                "driver_id": spec.expected_identity.driver_id,
+                "package_version": spec.expected_identity.package_version,
+                "ipc_contract_version": spec.expected_identity.ipc_contract_version,
+                "capabilities": spec.expected_identity.capabilities,
+            }),
+        );
+        supervisor.workers.get_mut("configure-start-gate").unwrap()
+            .accept_inbound_frame(&ready).unwrap();
+        supervisor.watchdog_tick();
+        assert_eq!(supervisor.workers["configure-start-gate"].startup_phase, StartupPhase::NeedConfigure);
+        assert!(supervisor.resume_startup_after_configure("configure-start-gate").is_err());
+
+        supervisor.configure_startup_and_pause_before_start("configure-start-gate").unwrap();
+        assert_eq!(supervisor.workers["configure-start-gate"].startup_phase, StartupPhase::AwaitConfigure);
+        assert!(supervisor.workers["configure-start-gate"].startup_paused_after_ready);
+        assert!(supervisor.resume_startup_after_configure("configure-start-gate").is_err());
+
+        let configure_correlation = supervisor.workers["configure-start-gate"]
+            .startup_correlation_id.clone().unwrap();
+        supervisor.workers.get_mut("configure-start-gate").unwrap()
+            .accept_inbound_frame(&make_response(2, "configured", configure_correlation, serde_json::json!({})))
+            .unwrap();
+        assert_eq!(supervisor.workers["configure-start-gate"].startup_phase, StartupPhase::NeedStart);
+
+        // Both watchdog and ordinary startup advancement must respect the
+        // barrier while Host waits for authenticated AVAQ session readiness.
+        supervisor.watchdog_tick();
+        assert_eq!(supervisor.workers["configure-start-gate"].startup_phase, StartupPhase::NeedStart);
+        assert!(supervisor.workers["configure-start-gate"].startup_paused_after_ready);
+
+        supervisor.resume_startup_after_configure("configure-start-gate").unwrap();
+        assert_eq!(supervisor.workers["configure-start-gate"].startup_phase, StartupPhase::AwaitStart);
+        let start_correlation = supervisor.workers["configure-start-gate"]
+            .startup_correlation_id.clone().unwrap();
+        supervisor.workers.get_mut("configure-start-gate").unwrap()
+            .accept_inbound_frame(&make_response(3, "status", start_correlation, serde_json::json!({"state":"RUNNING"})))
+            .unwrap();
+        assert_eq!(supervisor.status("configure-start-gate").unwrap().state, WorkerState::Running);
+        supervisor.workers.get_mut("configure-start-gate").unwrap().stop().unwrap();
+    }
+
     #[test]
     fn deferred_start_holds_authenticated_ready_until_runtime_provisioning() {
         let mut supervisor = WorkerSupervisor::new();

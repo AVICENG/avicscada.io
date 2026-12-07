@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub mod ai_assistant;
 pub mod durable_project_store;
+pub mod engineering_tree;
 pub mod interface_contracts;
 pub mod project_model;
 pub mod project_store;
