@@ -28,8 +28,8 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
-    GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED,
-    HANDLE, HLOCAL, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    DuplicateHandle, GetCurrentProcess, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED,
+    HANDLE, HLOCAL, INVALID_HANDLE_VALUE, DUPLICATE_SAME_ACCESS, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -182,8 +182,24 @@ impl AcquisitionNamedPipeEndpoint {
         .map_err(|error| AcquisitionNamedPipeError::Channel(
             AcquisitionChannelError::Binding(error),
         ))?;
+        let mut duplicate = ptr::null_mut();
+        let current = unsafe { GetCurrentProcess() };
+        if unsafe {
+            DuplicateHandle(
+                current,
+                self.pipe.as_raw_handle() as HANDLE,
+                current,
+                &mut duplicate,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        } == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
         Ok(AcquisitionNamedPipeConnection {
-            pipe: self.pipe.as_raw_handle() as HANDLE,
+            // SAFETY: DuplicateHandle returned an owned duplicate of the pipe.
+            pipe: unsafe { OwnedHandle::from_raw_handle(duplicate as RawHandle) },
             channel: AcquisitionChannelSession::new(binding.clone()),
             binding,
             io_timeout: self.config.io_timeout,
@@ -191,14 +207,8 @@ impl AcquisitionNamedPipeEndpoint {
     }
 }
 
-impl Drop for AcquisitionNamedPipeEndpoint {
-    fn drop(&mut self) {
-        unsafe { DisconnectNamedPipe(self.pipe.as_raw_handle() as HANDLE) };
-    }
-}
-
 pub struct AcquisitionNamedPipeConnection {
-    pipe: HANDLE,
+    pipe: OwnedHandle,
     channel: AcquisitionChannelSession,
     binding: AuthenticatedAcquisitionBinding,
     io_timeout: Duration,
@@ -238,7 +248,7 @@ impl AcquisitionNamedPipeConnection {
         let frame = self.channel.begin_request(request)
             .map_err(AcquisitionNamedPipeError::Channel)?;
         let deadline = Instant::now() + self.io_timeout;
-        let mut stream = PipeDeadlineIo { pipe: self.pipe, deadline };
+        let mut stream = PipeDeadlineIo { pipe: self.pipe.as_raw_handle() as HANDLE, deadline };
         stream.write_all(&frame)?;
         Ok(())
     }
@@ -266,7 +276,7 @@ impl AcquisitionNamedPipeConnection {
         &mut self,
     ) -> Result<Option<AcquisitionChannelEvent>, AcquisitionNamedPipeError> {
         let deadline = Instant::now() + self.io_timeout;
-        let mut stream = PipeDeadlineIo { pipe: self.pipe, deadline };
+        let mut stream = PipeDeadlineIo { pipe: self.pipe.as_raw_handle() as HANDLE, deadline };
         let mut header = [0u8; ACQUISITION_FRAME_HEADER_SIZE];
         stream.read_exact(&mut header)?;
         let payload_len =
