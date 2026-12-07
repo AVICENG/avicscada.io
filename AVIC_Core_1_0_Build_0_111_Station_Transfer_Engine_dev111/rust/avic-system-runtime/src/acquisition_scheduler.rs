@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 pub const MAX_ACQUISITION_TASKS: usize = 65_536;
 pub const MAX_POINTS_PER_TASK: usize = 4_096;
 pub const MAX_JOBS_PER_POLL: usize = 1_024;
+pub const MAX_DOMAIN_CONCURRENCY: usize = 256;
 pub const MIN_ACQUISITION_INTERVAL: Duration = Duration::from_millis(50);
 pub const MAX_ACQUISITION_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 pub const MIN_ACQUISITION_TIMEOUT: Duration = Duration::from_millis(10);
@@ -46,8 +47,20 @@ pub enum AcquisitionOperation {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AcquisitionPollingClass {
+    Fast,
+    Normal,
+    Slow,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AcquisitionTask {
+    /// Physical/logical port scheduling domain. Tasks sharing a domain obey
+    /// one bounded concurrency budget even when they belong to different Workers.
+    pub scheduling_domain_id: String,
+    /// Engineering tuning class; interval remains the resolved effective period.
+    pub polling_class: AcquisitionPollingClass,
     pub task_id: String,
     pub worker_id: String,
     pub driver_instance_id: String,
@@ -77,6 +90,9 @@ pub enum AcquisitionSchedulerError {
     InvalidTaskId,
     InvalidWorkerId,
     InvalidDriverInstanceId,
+    InvalidSchedulingDomain,
+    InvalidDomainConcurrency,
+    DomainConcurrencyBelowInFlight,
     InvalidPointBindings,
     DuplicatePointBinding,
     InvalidInterval,
@@ -101,6 +117,8 @@ pub struct AcquisitionJob {
     pub task_id: String,
     pub worker_id: String,
     pub driver_instance_id: String,
+    pub scheduling_domain_id: String,
+    pub polling_class: AcquisitionPollingClass,
     pub worker_session_id: String,
     pub transport: AcquisitionTransport,
     pub point_ids: Vec<String>,
@@ -124,6 +142,10 @@ pub struct AcquisitionSchedulerStats {
     pub expired: u64,
     pub skipped_periods: u64,
     pub busy_worker_skips: u64,
+    pub busy_domain_skips: u64,
+    pub fast_dispatched: u64,
+    pub normal_dispatched: u64,
+    pub slow_dispatched: u64,
     pub blocked_worker_skips: u64,
 }
 
@@ -147,6 +169,8 @@ pub struct AcquisitionScheduler {
     generation: u64,
     tasks: BTreeMap<String, ScheduledTask>,
     worker_in_flight: BTreeMap<String, String>,
+    domain_in_flight: BTreeMap<String, usize>,
+    domain_limits: BTreeMap<String, usize>,
     blocked_workers: BTreeSet<String>,
     round_robin_cursor: usize,
     stats: AcquisitionSchedulerStats,
@@ -168,6 +192,9 @@ impl AcquisitionTask {
         }
         if !valid_identifier(&self.driver_instance_id) {
             return Err(AcquisitionSchedulerError::InvalidDriverInstanceId);
+        }
+        if !valid_identifier(&self.scheduling_domain_id) {
+            return Err(AcquisitionSchedulerError::InvalidSchedulingDomain);
         }
         if self.worker_epoch == 0 {
             return Err(AcquisitionSchedulerError::InvalidWorkerEpoch);
@@ -256,10 +283,32 @@ impl AcquisitionScheduler {
             generation,
             tasks: BTreeMap::new(),
             worker_in_flight: BTreeMap::new(),
+            domain_in_flight: BTreeMap::new(),
+            domain_limits: BTreeMap::new(),
             blocked_workers: BTreeSet::new(),
             round_robin_cursor: 0,
             stats: AcquisitionSchedulerStats::default(),
         })
+    }
+
+    /// Configure a bounded concurrency budget for one physical/logical port.
+    /// Unconfigured domains default to one in-flight operation.
+    pub fn set_domain_concurrency(
+        &mut self,
+        domain_id: &str,
+        max_in_flight: usize,
+    ) -> Result<(), AcquisitionSchedulerError> {
+        if !valid_identifier(domain_id) {
+            return Err(AcquisitionSchedulerError::InvalidSchedulingDomain);
+        }
+        if max_in_flight == 0 || max_in_flight > MAX_DOMAIN_CONCURRENCY {
+            return Err(AcquisitionSchedulerError::InvalidDomainConcurrency);
+        }
+        if self.domain_in_flight.get(domain_id).copied().unwrap_or(0) > max_in_flight {
+            return Err(AcquisitionSchedulerError::DomainConcurrencyBelowInFlight);
+        }
+        self.domain_limits.insert(domain_id.to_owned(), max_in_flight);
+        Ok(())
     }
 
     pub fn register(&mut self, task: AcquisitionTask) -> Result<(), AcquisitionSchedulerError> {
@@ -385,6 +434,13 @@ impl AcquisitionScheduler {
                 self.stats.busy_worker_skips = self.stats.busy_worker_skips.saturating_add(1);
                 continue;
             }
+            let domain_id = task.descriptor.scheduling_domain_id.clone();
+            let domain_in_flight = self.domain_in_flight.get(&domain_id).copied().unwrap_or(0);
+            let domain_limit = self.domain_limits.get(&domain_id).copied().unwrap_or(1);
+            if domain_in_flight >= domain_limit {
+                self.stats.busy_domain_skips = self.stats.busy_domain_skips.saturating_add(1);
+                continue;
+            }
 
             let sequence = task.next_sequence;
             task.next_sequence = task
@@ -397,6 +453,18 @@ impl AcquisitionScheduler {
             task.in_flight = Some(InFlight { sequence, deadline });
             self.worker_in_flight
                 .insert(task.descriptor.worker_id.clone(), task_id.clone());
+            self.domain_in_flight.insert(domain_id.clone(), domain_in_flight + 1);
+            match task.descriptor.polling_class {
+                AcquisitionPollingClass::Fast => {
+                    self.stats.fast_dispatched = self.stats.fast_dispatched.saturating_add(1);
+                }
+                AcquisitionPollingClass::Normal => {
+                    self.stats.normal_dispatched = self.stats.normal_dispatched.saturating_add(1);
+                }
+                AcquisitionPollingClass::Slow => {
+                    self.stats.slow_dispatched = self.stats.slow_dispatched.saturating_add(1);
+                }
+            }
             jobs.push(AcquisitionJob {
                 station_id: self.station_id.clone(),
                 generation: self.generation,
@@ -404,6 +472,8 @@ impl AcquisitionScheduler {
                 task_id: task_id.clone(),
                 worker_id: task.descriptor.worker_id.clone(),
                 driver_instance_id: task.descriptor.driver_instance_id.clone(),
+                scheduling_domain_id: domain_id,
+                polling_class: task.descriptor.polling_class,
                 worker_session_id: task.descriptor.worker_session_id.clone(),
                 transport: task.descriptor.transport,
                 point_ids: task.descriptor.point_ids.clone(),
@@ -443,6 +513,13 @@ impl AcquisitionScheduler {
                     {
                         self.worker_in_flight.remove(&worker_id);
                     }
+                    let domain_id = task.descriptor.scheduling_domain_id.clone();
+                    if let Some(count) = self.domain_in_flight.get_mut(&domain_id) {
+                        *count = count.saturating_sub(1);
+                        if *count == 0 {
+                            self.domain_in_flight.remove(&domain_id);
+                        }
+                    }
                     // A timeout does not prove that the old process stopped executing.
                     // Block this Worker until a strictly newer authenticated session is installed.
                     self.blocked_workers.insert(worker_id.clone());
@@ -476,9 +553,16 @@ impl AcquisitionScheduler {
             return Err(AcquisitionSchedulerError::StaleCompletion);
         }
         let worker_id = task.descriptor.worker_id.clone();
+        let domain_id = task.descriptor.scheduling_domain_id.clone();
         task.in_flight = None;
         if self.worker_in_flight.get(&worker_id).map(String::as_str) == Some(task_id) {
             self.worker_in_flight.remove(&worker_id);
+        }
+        if let Some(count) = self.domain_in_flight.get_mut(&domain_id) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.domain_in_flight.remove(&domain_id);
+            }
         }
         Ok(())
     }
@@ -564,6 +648,8 @@ mod tests {
             task_id: task_id.into(),
             worker_id: worker_id.into(),
             driver_instance_id: format!("driver-{worker_id}"),
+            scheduling_domain_id: format!("port-{worker_id}"),
+            polling_class: AcquisitionPollingClass::Normal,
             worker_epoch: 11,
             worker_session_id: format!("session-{worker_id}"),
             transport: AcquisitionTransport::ModbusTcp,
