@@ -190,12 +190,13 @@ fn decode_typed_payload<T: serde::de::DeserializeOwned>(
 pub fn encode_dispatch_receipt_frame(
     receipt: &crate::acquisition_contract::AcquisitionDispatchReceipt,
     request: &crate::acquisition_contract::AcquisitionReadRequest,
+    frame_sequence: u64,
 ) -> Result<Vec<u8>, AcquisitionFrameError> {
     receipt.validate_for(request)
         .map_err(|error| AcquisitionFrameError::Io(format!("invalid dispatch receipt: {error:?}")))?;
     encode_acquisition_frame(
         AcquisitionFrameKind::DispatchAccepted,
-        receipt.dispatch_sequence,
+        frame_sequence,
         receipt.correlation_id,
         &encode_typed_payload(receipt)?,
     )
@@ -212,7 +213,7 @@ pub fn decode_dispatch_receipt_frame(
             actual: header.kind,
         });
     }
-    if header.sequence != request.dispatch_sequence || header.correlation_id != request.correlation_id {
+    if header.correlation_id != request.correlation_id {
         return Err(AcquisitionFrameError::InvalidCorrelation);
     }
     let receipt: crate::acquisition_contract::AcquisitionDispatchReceipt =
@@ -225,12 +226,13 @@ pub fn decode_dispatch_receipt_frame(
 pub fn encode_protocol_response_frame(
     response: &crate::acquisition_contract::AcquisitionProtocolResponse,
     request: &crate::acquisition_contract::AcquisitionReadRequest,
+    frame_sequence: u64,
 ) -> Result<Vec<u8>, AcquisitionFrameError> {
     response.validate_for(request)
         .map_err(|error| AcquisitionFrameError::Io(format!("invalid protocol response: {error:?}")))?;
     encode_acquisition_frame(
         AcquisitionFrameKind::ProtocolResponse,
-        response.dispatch_sequence,
+        frame_sequence,
         response.correlation_id,
         &encode_typed_payload(response)?,
     )
@@ -260,12 +262,13 @@ pub fn decode_protocol_response_frame(
 pub fn encode_dispatch_nack_frame(
     nack: &crate::acquisition_contract::AcquisitionDispatchNack,
     request: &crate::acquisition_contract::AcquisitionReadRequest,
+    frame_sequence: u64,
 ) -> Result<Vec<u8>, AcquisitionFrameError> {
     nack.validate_for(request)
         .map_err(|error| AcquisitionFrameError::Io(format!("invalid dispatch NACK: {error:?}")))?;
     encode_acquisition_frame(
         AcquisitionFrameKind::Nack,
-        nack.dispatch_sequence,
+        frame_sequence,
         nack.correlation_id,
         &encode_typed_payload(nack)?,
     )
@@ -295,12 +298,13 @@ pub fn decode_dispatch_nack_frame(
 /// Encode a typed read request into the dedicated acquisition frame.
 pub fn encode_read_request_frame(
     request: &crate::acquisition_contract::AcquisitionReadRequest,
+    frame_sequence: u64,
 ) -> Result<Vec<u8>, AcquisitionFrameError> {
     let payload = crate::acquisition_contract::encode_read_request(request)
         .map_err(|error| AcquisitionFrameError::Io(format!("invalid read request: {error:?}")))?;
     encode_acquisition_frame(
         AcquisitionFrameKind::ReadRequest,
-        request.dispatch_sequence,
+        frame_sequence,
         request.correlation_id,
         &payload,
     )
@@ -318,8 +322,7 @@ pub fn decode_read_request_frame(
         &frame[ACQUISITION_FRAME_HEADER_SIZE..],
     )
     .map_err(|error| AcquisitionFrameError::Io(format!("invalid read request: {error:?}")))?;
-    if request.dispatch_sequence != header.sequence
-        || request.correlation_id != header.correlation_id
+    if header.correlation_id != request.correlation_id
     {
         return Err(AcquisitionFrameError::InvalidCorrelation);
     }
@@ -330,12 +333,13 @@ pub fn decode_read_request_frame(
 pub fn encode_read_result_frame(
     result: &crate::acquisition_contract::AcquisitionReadResult,
     request: &crate::acquisition_contract::AcquisitionReadRequest,
+    frame_sequence: u64,
 ) -> Result<Vec<u8>, AcquisitionFrameError> {
     let payload = crate::acquisition_contract::encode_read_result(result, request)
         .map_err(|error| AcquisitionFrameError::Io(format!("invalid read result: {error:?}")))?;
     encode_acquisition_frame(
         AcquisitionFrameKind::ReadResult,
-        result.dispatch_sequence,
+        frame_sequence,
         result.correlation_id,
         &payload,
     )
@@ -350,8 +354,7 @@ pub fn decode_read_result_frame(
     if header.kind != AcquisitionFrameKind::ReadResult {
         return Err(AcquisitionFrameError::UnexpectedKind { expected: AcquisitionFrameKind::ReadResult, actual: header.kind });
     }
-    if header.sequence != request.dispatch_sequence
-        || header.correlation_id != request.correlation_id
+    if header.correlation_id != request.correlation_id
     {
         return Err(AcquisitionFrameError::InvalidCorrelation);
     }
@@ -451,12 +454,12 @@ mod tests {
     #[test]
     fn typed_request_frame_round_trips_and_checks_header_tokens() {
         let request = crate::acquisition_contract::tests::request();
-        let encoded = encode_read_request_frame(&request).unwrap();
+        let encoded = encode_read_request_frame(&request, 1).unwrap();
         let decoded = decode_read_request_frame(&encoded).unwrap();
         assert_eq!(decoded, request);
 
         let mut stale = encoded;
-        put_u64(&mut stale, 20, request.dispatch_sequence + 1);
+        put_u64(&mut stale, 20, 2);
         assert_eq!(
             decode_read_request_frame(&stale),
             Err(AcquisitionFrameError::InvalidCorrelation)
@@ -467,7 +470,7 @@ mod tests {
     fn typed_result_frame_checks_request_fencing_and_round_trips() {
         let request = crate::acquisition_contract::tests::request();
         let result = crate::acquisition_contract::tests::success_result(&request);
-        let encoded = encode_read_result_frame(&result, &request).unwrap();
+        let encoded = encode_read_result_frame(&result, &request, 2).unwrap();
         let decoded = decode_read_result_frame(&encoded, &request).unwrap();
         assert_eq!(decoded, result);
 
@@ -484,21 +487,21 @@ mod tests {
         let request = crate::acquisition_contract::tests::request();
 
         let receipt = crate::acquisition_contract::tests::dispatch_receipt(&request);
-        let receipt_frame = encode_dispatch_receipt_frame(&receipt, &request).unwrap();
+        let receipt_frame = encode_dispatch_receipt_frame(&receipt, &request, 1).unwrap();
         assert_eq!(
             decode_dispatch_receipt_frame(&receipt_frame, &request).unwrap(),
             receipt
         );
 
         let protocol = crate::acquisition_contract::tests::protocol_response(&request);
-        let protocol_frame = encode_protocol_response_frame(&protocol, &request).unwrap();
+        let protocol_frame = encode_protocol_response_frame(&protocol, &request, 2).unwrap();
         assert_eq!(
             decode_protocol_response_frame(&protocol_frame, &request).unwrap(),
             protocol
         );
 
         let nack = crate::acquisition_contract::tests::dispatch_nack(&request);
-        let nack_frame = encode_dispatch_nack_frame(&nack, &request).unwrap();
+        let nack_frame = encode_dispatch_nack_frame(&nack, &request, 3).unwrap();
         assert_eq!(decode_dispatch_nack_frame(&nack_frame, &request).unwrap(), nack);
 
         let mut stale = receipt_frame;
