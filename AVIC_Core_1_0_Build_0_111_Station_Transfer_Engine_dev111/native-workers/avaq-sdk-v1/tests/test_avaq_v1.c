@@ -22,7 +22,7 @@ static int mem_write(void *ctx, const uint8_t *src, size_t n) {
 }
 int main(void) {
     static const uint8_t payload[] = "{\"task_id\":\"task-1\"}";
-    uint8_t frame[AVIC_AVAQ_MAX_FRAME];
+    uint8_t frame[256];
     size_t written = 0;
     avic_avaq_frame_view view;
     assert(avic_avaq_encode(frame, sizeof(frame), AVIC_AVAQ_READ_REQUEST,
@@ -36,7 +36,7 @@ int main(void) {
 
     memory_io io = {{0},0};
     assert(avic_avaq_write_frame(mem_write, &io, frame, written) == AVIC_AVAQ_OK);
-    uint8_t read_buffer[AVIC_AVAQ_MAX_FRAME];
+    uint8_t read_buffer[256];
     assert(avic_avaq_read_frame(mem_read, &io, read_buffer, sizeof(read_buffer), &view) == AVIC_AVAQ_OK);
     assert(view.sequence == 7 && view.correlation_id == 19);
 
