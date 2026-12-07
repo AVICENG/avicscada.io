@@ -2306,7 +2306,6 @@ mod tests {
         use crate::control_protocol::{
             ControlEnvelope, ControlMessageType, CONTROL_PROTOCOL_VERSION,
         };
-        use crate::control_sync::ProcessIdentity;
         use crate::driver_admission::{
             test_complete_evidence, DriverAdmissionGate, DriverProtocol,
         };
@@ -2373,12 +2372,6 @@ mod tests {
             .expect("valid Linux process start time");
         let executable_digest: [u8; 32] =
             Sha256::digest(fs::read(format!("/proc/{client_pid}/exe")).unwrap()).into();
-        let process_identity = ProcessIdentity {
-            pid: client_pid,
-            start_token,
-            executable_sha256: format!("{:x}", executable_digest),
-        };
-
         let context = SessionContext {
             station_id: "site-a".into(),
             worker_id: "modbus-a".into(),
@@ -2548,7 +2541,6 @@ mod tests {
         drop(endpoint);
         fs::remove_dir_all(dir).unwrap();
         let _ = fs::remove_file(executable);
-        let _ = process_identity;
     }
 
 }
