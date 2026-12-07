@@ -135,6 +135,9 @@ impl AcquisitionRuntimeOwner {
             || identity.artifact_id.trim().is_empty()
             || identity.generation != self.generation
             || identity.worker_id != control_binding.worker_id()
+            || identity.driver_instance_id != control_binding.driver_instance_id()
+            || identity.artifact_id != control_binding.artifact_id()
+            || identity.worker_session_id != control_binding.session_id()
             || identity.generation != control_binding.generation()
             || identity.worker_epoch != control_binding.epoch()
             || runtime.station_id() != self.station_id
