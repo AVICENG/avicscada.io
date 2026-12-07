@@ -85,7 +85,6 @@ struct WorkerAcquisitionSession {
 /// Construct and call it on the same single-writer owner thread as StationRuntime.
 pub struct AcquisitionRuntimeOwner {
     station_id: String,
-    artifact_id: String,
     generation: u64,
     scheduler: AcquisitionScheduler,
     queue: AcquisitionRuntimeOwnerQueue,
@@ -98,26 +97,20 @@ pub struct AcquisitionRuntimeOwner {
 impl AcquisitionRuntimeOwner {
     pub fn new(
         station_id: impl Into<String>,
-        artifact_id: impl Into<String>,
         generation: u64,
         queue: AcquisitionRuntimeOwnerQueue,
     ) -> Result<Self, AcquisitionRuntimeOwnerError> {
         let station_id = station_id.into();
-        let artifact_id = artifact_id.into();
         if station_id.trim().is_empty()
-            || artifact_id.trim().is_empty()
             || generation == 0
             || station_id.len() > 128
-            || artifact_id.len() > 128
             || !station_id.bytes().all(|byte| byte.is_ascii_graphic())
-            || !artifact_id.bytes().all(|byte| byte.is_ascii_graphic())
         {
             return Err(AcquisitionRuntimeOwnerError::InvalidIdentity);
         }
         let scheduler = AcquisitionScheduler::new(station_id.clone(), generation)?;
         Ok(Self {
             station_id,
-            artifact_id,
             generation,
             scheduler,
             queue,
@@ -139,7 +132,7 @@ impl AcquisitionRuntimeOwner {
     ) -> Result<(), AcquisitionRuntimeOwnerError> {
         let identity = acquisition_binding.identity().clone();
         if identity.station_id != self.station_id
-            || identity.artifact_id != self.artifact_id
+            || identity.artifact_id.trim().is_empty()
             || identity.generation != self.generation
             || identity.worker_id != control_binding.worker_id()
             || identity.generation != control_binding.generation()
@@ -261,7 +254,7 @@ impl AcquisitionRuntimeOwner {
                 .ok_or(AcquisitionRuntimeOwnerError::UnknownTask)?;
             let request = request_from_job(
                 &job,
-                self.artifact_id.clone(),
+                session.identity.artifact_id.clone(),
                 correlation_id,
                 issued_at_ns,
                 deadline_ns,
@@ -556,14 +549,14 @@ impl AcquisitionRuntimeOwner {
         if station_id != self.station_id
             || worker_id != identity.worker_id
             || driver_instance_id != identity.driver_instance_id
-            || artifact_id != self.artifact_id
+            || artifact_id != identity.artifact_id
             || generation != self.generation
             || *epoch != identity.worker_epoch
             || session_id != identity.worker_session_id
             || request.station_id != station_id
             || request.worker_id != worker_id
             || request.driver_instance_id != driver_instance_id
-            || request.artifact_id != artifact_id
+            || request.artifact_id != identity.artifact_id
             || request.generation != generation
             || request.worker_epoch != *epoch
             || request.worker_session_id != session_id
@@ -762,7 +755,7 @@ mod tests {
     #[test]
     fn owner_event_fence_requires_exact_inflight_task_sequence_and_correlation() {
         let (_ingress, queue) = crate::acquisition_runtime_queue::AcquisitionRuntimeIngress::bounded(1).unwrap();
-        let mut owner = AcquisitionRuntimeOwner::new("station-a", "artifact-a", 7, queue).unwrap();
+        let mut owner = AcquisitionRuntimeOwner::new("station-a", 7, queue).unwrap();
         let identity = AcquisitionSessionIdentity {
             station_id: "station-a".into(),
             artifact_id: "artifact-a".into(),
