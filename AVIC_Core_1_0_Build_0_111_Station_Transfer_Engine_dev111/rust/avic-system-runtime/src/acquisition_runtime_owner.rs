@@ -306,6 +306,27 @@ impl AcquisitionRuntimeOwner {
         Ok(frames)
     }
 
+    /// Cancel a dispatch that could not enter the bounded platform
+    /// transport queue. The scheduler slot is released so the task can retry
+    /// on its next due interval; this is not a Worker protocol response.
+    pub fn cancel_dispatch(
+        &mut self,
+        worker_id: &str,
+        task_id: &str,
+        dispatch_sequence: u64,
+    ) -> Result<(), AcquisitionRuntimeOwnerError> {
+        let request = self
+            .in_flight
+            .get(worker_id)
+            .ok_or(AcquisitionRuntimeOwnerError::SessionIdentityMismatch)?;
+        if request.task_id != task_id || request.dispatch_sequence != dispatch_sequence {
+            return Err(AcquisitionRuntimeOwnerError::SessionIdentityMismatch);
+        }
+        self.scheduler.complete(task_id, dispatch_sequence)?;
+        self.in_flight.remove(worker_id);
+        Ok(())
+    }
+
     /// Drain and apply at most max_events. ReadResult is the only event that
     /// updates Point values; receipts and protocol-layer responses are metadata.
     pub fn process_pending(
