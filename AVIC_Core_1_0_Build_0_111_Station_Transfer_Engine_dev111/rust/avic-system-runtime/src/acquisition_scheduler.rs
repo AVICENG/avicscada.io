@@ -178,9 +178,7 @@ impl AcquisitionTask {
                 return Err(AcquisitionSchedulerError::DuplicatePointBinding);
             }
         }
-        if self.interval < MIN_ACQUISITION_INTERVAL
-            || self.interval > MAX_ACQUISITION_INTERVAL
-        {
+        if self.interval < MIN_ACQUISITION_INTERVAL || self.interval > MAX_ACQUISITION_INTERVAL {
             return Err(AcquisitionSchedulerError::InvalidInterval);
         }
         if self.timeout < MIN_ACQUISITION_TIMEOUT
@@ -264,7 +262,11 @@ impl AcquisitionScheduler {
         }
         let new_points: BTreeSet<&str> = task.point_ids.iter().map(String::as_str).collect();
         if self.tasks.values().any(|existing| {
-            existing.descriptor.point_ids.iter().any(|point| new_points.contains(point.as_str()))
+            existing
+                .descriptor
+                .point_ids
+                .iter()
+                .any(|point| new_points.contains(point.as_str()))
         }) {
             return Err(AcquisitionSchedulerError::DuplicatePointBinding);
         }
@@ -338,8 +340,8 @@ impl AcquisitionScheduler {
             let periods = skipped
                 .checked_add(1)
                 .ok_or(AcquisitionSchedulerError::InvalidInterval)?;
-            let periods_u32 = u32::try_from(periods)
-                .map_err(|_| AcquisitionSchedulerError::InvalidInterval)?;
+            let periods_u32 =
+                u32::try_from(periods).map_err(|_| AcquisitionSchedulerError::InvalidInterval)?;
             let advance = task
                 .descriptor
                 .interval
@@ -352,7 +354,9 @@ impl AcquisitionScheduler {
             self.stats.skipped_periods = self.stats.skipped_periods.saturating_add(skipped);
 
             if task.in_flight.is_some()
-                || self.worker_in_flight.contains_key(&task.descriptor.worker_id)
+                || self
+                    .worker_in_flight
+                    .contains_key(&task.descriptor.worker_id)
             {
                 self.stats.busy_worker_skips = self.stats.busy_worker_skips.saturating_add(1);
                 continue;
@@ -462,7 +466,6 @@ impl AcquisitionScheduler {
     pub fn generation(&self) -> u64 {
         self.generation
     }
-
 }
 
 #[cfg(test)]
@@ -500,9 +503,17 @@ mod tests {
         let now = Instant::now();
         let mut scheduler = AcquisitionScheduler::new("station-1", 7).unwrap();
         scheduler
-            .register(modbus_task("task-1", "worker-1", now, Duration::from_secs(1)))
+            .register(modbus_task(
+                "task-1",
+                "worker-1",
+                now,
+                Duration::from_secs(1),
+            ))
             .unwrap();
-        assert!(scheduler.poll(now - Duration::from_millis(1), 8).unwrap().is_empty());
+        assert!(scheduler
+            .poll(now - Duration::from_millis(1), 8)
+            .unwrap()
+            .is_empty());
         let jobs = scheduler.poll(now, 8).unwrap();
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].generation, 7);
@@ -515,12 +526,28 @@ mod tests {
     fn enforces_one_in_flight_job_per_worker_and_resumes_after_completion() {
         let now = Instant::now();
         let mut scheduler = AcquisitionScheduler::new("station-1", 1).unwrap();
-        scheduler.register(modbus_task("a", "shared-worker", now, Duration::from_millis(100))).unwrap();
-        scheduler.register(modbus_task("b", "shared-worker", now, Duration::from_millis(100))).unwrap();
+        scheduler
+            .register(modbus_task(
+                "a",
+                "shared-worker",
+                now,
+                Duration::from_millis(100),
+            ))
+            .unwrap();
+        scheduler
+            .register(modbus_task(
+                "b",
+                "shared-worker",
+                now,
+                Duration::from_millis(100),
+            ))
+            .unwrap();
         let first = scheduler.poll(now, 8).unwrap();
         assert_eq!(first.len(), 1);
         assert_eq!(scheduler.stats().busy_worker_skips, 1);
-        scheduler.complete(&first[0].task_id, first[0].dispatch_sequence).unwrap();
+        scheduler
+            .complete(&first[0].task_id, first[0].dispatch_sequence)
+            .unwrap();
         let next = scheduler.poll(now + Duration::from_millis(100), 8).unwrap();
         assert_eq!(next.len(), 1);
         assert_ne!(first[0].task_id, next[0].task_id);
@@ -530,7 +557,14 @@ mod tests {
     fn coalesces_missed_periods_instead_of_catch_up_burst() {
         let now = Instant::now();
         let mut scheduler = AcquisitionScheduler::new("station-1", 1).unwrap();
-        scheduler.register(modbus_task("a", "worker-a", now, Duration::from_millis(100))).unwrap();
+        scheduler
+            .register(modbus_task(
+                "a",
+                "worker-a",
+                now,
+                Duration::from_millis(100),
+            ))
+            .unwrap();
         let jobs = scheduler.poll(now + Duration::from_millis(550), 8).unwrap();
         assert_eq!(jobs.len(), 1);
         assert_eq!(scheduler.stats().skipped_periods, 5);
