@@ -13,6 +13,7 @@ pub mod acquisition_frame;
 #[cfg(target_os = "linux")]
 pub mod acquisition_uds;
 pub mod acquisition_runtime_queue;
+pub mod acquisition_runtime_owner;
 pub mod ai_point_context;
 pub mod control_protocol;
 pub mod control_sync;
