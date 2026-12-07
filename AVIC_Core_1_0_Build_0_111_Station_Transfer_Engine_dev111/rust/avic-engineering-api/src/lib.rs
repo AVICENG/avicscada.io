@@ -238,7 +238,9 @@ impl RegisteredStationRuntimeNode {
             .map(StationRuntimeNode::shutdown)
             .unwrap_or(Ok(()));
         match (unregister, shutdown) {
-            (Err(_), _) => Err(io::Error::other("Runtime registry could not fence Station shutdown")),
+            (Err(_), _) => Err(io::Error::other(
+                "Runtime registry could not fence Station shutdown",
+            )),
             (_, Err(error)) => Err(error),
             _ => Ok(()),
         }
@@ -250,7 +252,7 @@ impl Drop for RegisteredStationRuntimeNode {
         // Even if the registry lock is poisoned, dropping the Node closes its
         // owner client; stale cloned handles then fail closed.
         let _ = self.registry.unregister(&self.key);
-        self.node.take();
+        drop(self.node.take());
     }
 }
 
