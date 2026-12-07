@@ -11,7 +11,7 @@
     <nav class="menubar" aria-label="Главное меню">
       <span class="menu-label">File</span><span class="menu-label">Edit</span><span class="menu-label">Search</span><span class="menu-label">Bookmarks</span><span class="menu-label">Tools</span><span class="menu-label">Window</span><span class="menu-label">Help</span>
     </nav>
-    <div class="header-right"><span id="connection-state" class="connection-state" role="status">Не подключено</span><span class="user-indicator" title="Текущая сессия">●</span></div>
+    <div class="header-right"><span id="connection-state" class="connection-state" role="status">Не подключено</span><span id="user-indicator" class="user-indicator" title="Сессия не подтверждена">●</span><button id="logout-button" class="header-auth-button" type="button" hidden>Выйти</button></div>
   </header>
   <div class="toolbar">
     <div class="toolbar-actions"><button id="reload-tree" type="button" title="Обновить дерево" aria-label="Обновить дерево">↻</button><button type="button" title="Назад" disabled>←</button><button type="button" title="Вперёд" disabled>→</button></div>
@@ -48,6 +48,19 @@
   </section>
   <footer class="statusbar"><span id="status-message">Введите Project ID</span><span>Rust owns model & runtime · HTML5 client · read-only</span></footer>
   <div id="tree-context-menu" class="tree-context-menu" role="menu" aria-label="Действия объекта" hidden></div>
+  <section id="auth-gate" class="auth-gate" aria-labelledby="auth-title" hidden>
+    <form id="login-form" class="login-panel">
+      <div class="login-brand"><span class="brand-mark">A</span><strong>AVIC Engineering Workbench</strong></div>
+      <h1 id="auth-title">Вход в инженерную систему</h1>
+      <p>Аутентификация выполняется Rust HTTP Host. Пароль и токен сессии не сохраняются в браузерном хранилище.</p>
+      <label for="login-username">Пользователь</label>
+      <input id="login-username" name="username" autocomplete="username" maxlength="256" required>
+      <label for="login-password">Пароль</label>
+      <input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="1024" required>
+      <p id="login-error" class="login-error" role="alert" hidden></p>
+      <button id="login-submit" type="submit">Войти</button>
+    </form>
+  </section>
   <script type="module" src="./tree.js"></script>
 </body>
 </html>
