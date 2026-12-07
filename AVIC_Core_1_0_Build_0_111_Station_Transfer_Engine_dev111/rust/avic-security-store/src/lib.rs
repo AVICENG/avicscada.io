@@ -163,13 +163,39 @@ impl SecurityStore {
                 expires_at INTEGER NOT NULL,
                 last_seen INTEGER NOT NULL,
                 revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0,1)),
-                mfa_verified INTEGER NOT NULL DEFAULT 0 CHECK(mfa_verified IN (0,1))
+                mfa_verified INTEGER NOT NULL DEFAULT 0 CHECK(mfa_verified IN (0,1)),
+                break_glass INTEGER NOT NULL DEFAULT 0,
+                break_glass_reason TEXT,
+                break_glass_expires_at INTEGER
             );
             CREATE TABLE IF NOT EXISTS security_meta (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS security_recovery (
+                recovery_hash TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES security_users(user_id) ON DELETE CASCADE,
+                created_at INTEGER NOT NULL,
+                used_at INTEGER
             );"
         )?;
+        // Upgrade databases created by the previous Python SecurityManager without
+        // dropping users, password hashes, role grants or active session records.
+        let mut columns = std::collections::BTreeSet::new();
+        {
+            let mut statement = db.prepare("PRAGMA table_info(security_sessions)")?;
+            let rows = statement.query_map([], |row| row.get::<_, String>(1))?;
+            for column in rows { columns.insert(column?); }
+        }
+        for (name, declaration) in [
+            ("break_glass", "INTEGER NOT NULL DEFAULT 0"),
+            ("break_glass_reason", "TEXT"),
+            ("break_glass_expires_at", "INTEGER"),
+        ] {
+            if !columns.contains(name) {
+                db.execute_batch(&format!("ALTER TABLE security_sessions ADD COLUMN {name} {declaration};"))?;
+            }
+        }
         Ok(())
     }
 
