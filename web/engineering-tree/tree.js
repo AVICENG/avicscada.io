@@ -177,7 +177,8 @@ function renderNodeDetails(node) {
   }
   if(node.kind==="driver_instance") {
     const title=document.createElement("h3"); title.className="section-title"; title.textContent="Driver Interface"; host.append(title);
-    const note=document.createElement("p"); note.className="notice"; note.textContent="Узел драйвера получен из канонической Station-модели Rust. Устройства раскрываются дочерними объектами этого узла. Детали manifest, transport binding, worker identity, generation и runtime health должны поступать из отдельного Driver Management API; дерево не подменяет их догадками."; host.append(note);
+    const note=document.createElement("p"); note.className="notice"; note.textContent="Загрузка канонической конфигурации драйвера из Rust Engineering API…"; host.append(note);
+    loadDriverInterface(node,host,note);
   }
   if(node.kind==="network") {
     const title=document.createElement("h3"); title.className="section-title"; title.textContent="Network Interface"; host.append(title);
@@ -191,6 +192,48 @@ function renderNodeDetails(node) {
     if(entry?.value) note.textContent=`Runtime: ${entry.value.value ?? "нет значения"} · Quality: ${entry.value.quality} · Generation: ${entry.value.generation} · Sequence: ${entry.value.sequence}`;
     else note.textContent="Live snapshot отсутствует или ещё не запрошен. Выберите родительскую Station и обновите Runtime.";
     host.append(note);
+  }
+}
+async function loadDriverInterface(node,host,note) {
+  const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/);
+  if(!match) { note.textContent="Не удалось разобрать канонический Driver identity."; return; }
+  const appId=match[1], stationId=match[2], networkId=match[3], driverId=match[4];
+  const url="/api/v1/projects/"+encodeURIComponent(state.projectId)+"/applications/"+encodeURIComponent(appId)+"/stations/"+encodeURIComponent(stationId)+"/networks/"+encodeURIComponent(networkId)+"/drivers/"+encodeURIComponent(driverId);
+  try {
+    const detail=await getJson(url);
+    if(state.selected?.node_id!==node.node_id || !host.isConnected) return;
+    note.remove();
+    const table=document.createElement("table"); table.className="driver-detail-table";
+    const body=document.createElement("tbody");
+    const addRow=(key,value)=>{const row=document.createElement("tr");const th=document.createElement("th");th.textContent=key;const td=document.createElement("td");td.textContent=value===undefined||value===null||value===""?"—":String(value);row.append(th,td);body.append(row);};
+    addRow("Protocol",detail.manifest?.protocol);
+    addRow("Manifest",detail.driver.manifest_id);
+    addRow("Manifest version",detail.driver.manifest_version);
+    addRow("Driver revision",detail.driver.revision);
+    addRow("Network type",detail.network_kind);
+    const transport=detail.driver.transport||{};
+    addRow("Transport",transport.kind);
+    if(transport.kind==="ip") addRow("Endpoint",transport.host+":"+transport.port);
+    else if(transport.kind==="serial") {addRow("Serial port",transport.port_name);addRow("Baud rate",transport.baud_rate);}
+    addRow("Supported transports",(detail.manifest?.supported_transports||[]).join(", "));
+    table.append(body);host.append(table);
+    const devicesTitle=document.createElement("h3");devicesTitle.className="section-title";devicesTitle.textContent="Devices · "+(detail.driver.devices?.length||0);host.append(devicesTitle);
+    const devices=document.createElement("table");devices.className="runtime-table";
+    const head=document.createElement("thead");const tr=document.createElement("tr");
+    for(const label of ["Device","Protocol address","Verified identity"]) {const th=document.createElement("th");th.textContent=label;tr.append(th);}
+    head.append(tr);devices.append(head);
+    const rows=document.createElement("tbody");
+    for(const device of detail.driver.devices||[]) {
+      const row=document.createElement("tr");const name=document.createElement("td");name.textContent=device.name;
+      const address=document.createElement("td");address.textContent=device.protocol_address;
+      const identity=document.createElement("td");const verified=device.verified_identity;
+      identity.textContent=verified?[verified.manufacturer,verified.model,verified.confidence_basis_points===undefined?null:(verified.confidence_basis_points/100).toFixed(1)+"% confidence"].filter(Boolean).join(" · "):"Identity not verified";
+      row.append(name,address,identity);rows.append(row);
+    }
+    devices.append(rows);host.append(devices);
+    const runtimeNote=document.createElement("p");runtimeNote.className="notice";runtimeNote.textContent="Это сохранённая конфигурация Driver/Manifest/Transport/Devices. Состояние C Worker, PID/process identity, lease, watchdog и Runtime Generation здесь не заявляются: они требуют отдельного доверенного Supervisor Runtime API.";host.append(runtimeNote);
+  } catch(error) {
+    if(state.selected?.node_id===node.node_id && host.isConnected) note.textContent=error.status===403?"Нет разрешения engineering.driver.read для просмотра Driver Interface.":"Driver Interface API недоступен: "+error.message;
   }
 }
 function stationKey(nodeId) {
