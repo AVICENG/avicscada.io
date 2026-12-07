@@ -87,7 +87,7 @@ impl AcquisitionUdsDispatchTask {
 
     /// Whether the dedicated transport thread has already exited.
     pub fn is_finished(&self) -> bool {
-        self.join.as_ref().is_none_or(JoinHandle::is_finished)
+        self.join.as_ref().map_or(true, |join| join.is_finished())
     }
 
     /// Request shutdown and join the transport task.
