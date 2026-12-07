@@ -58,6 +58,41 @@ impl EngineeringTreeReadService {
             .map_err(EngineeringTreeReadError::Projection)
     }
 
+    /// Resolve the canonical configured Point IDs for one Station.
+    ///
+    /// This is the authorization boundary for runtime overlays: callers must
+    /// derive the requested Point set from persisted Station configuration,
+    /// never accept arbitrary client-supplied Point IDs.
+    pub fn station_point_ids(
+        &self,
+        project_id: &str,
+        application_id: &str,
+        station_id: &str,
+    ) -> Result<Option<Vec<String>>, EngineeringTreeReadError> {
+        let snapshot = self
+            .store
+            .load_project_station_snapshot(project_id, &self.registry)
+            .map_err(EngineeringTreeReadError::Store)?;
+        let document = snapshot.station_documents.iter().find(|document| {
+            document.project_id == project_id && document.application_id == application_id
+        });
+        let Some(document) = document else {
+            return Ok(None);
+        };
+        let Some(station) = document.stations.iter().find(|station| station.id == station_id)
+        else {
+            return Ok(None);
+        };
+        let mut point_ids: Vec<String> = station
+            .points
+            .iter()
+            .map(|point| point.id.clone())
+            .collect();
+        point_ids.sort();
+        point_ids.dedup();
+        Ok(Some(point_ids))
+    }
+
     /// Return root-first breadcrumbs from one persisted snapshot.
     pub fn breadcrumbs(
         &self,
