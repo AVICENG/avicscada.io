@@ -1,10 +1,9 @@
 //! AVIC Rust HTTP Host — first migration slice.
 //!
-//! This crate deliberately serves only the browser assets and a read-only
-//! liveness endpoint. It does not proxy to Python, expose engineering writes,
-//! or claim that authentication/RBAC/CSRF/API domain migration is complete.
-//! The listener is restricted to loopback until the authenticated session
-//! boundary and TLS deployment policy are implemented.
+//! This crate serves the HTML/CSS/JavaScript Workbench assets and a small,
+//! explicit Rust API boundary. It does not proxy to Python or claim that the
+//! engineering domain API migration is complete. The listener is restricted
+//! to loopback until authenticated access and TLS deployment are implemented.
 
 use axum::{
     http::{header, HeaderName, HeaderValue, StatusCode},
@@ -17,6 +16,7 @@ use avic_security_store::SecurityStore;
 use std::sync::Arc;
 use axum::middleware;
 mod security;
+mod workbench_manifest;
 pub use security::{require_permission, AuthorizationError, AuthorizationScope, DenyAllSessions, SessionError, SessionPrincipal, SessionVerifier};
 use std::{
     net::{IpAddr, SocketAddr},
@@ -128,6 +128,7 @@ pub fn build_router_with_session_verifier(
 ) -> Router {
     let static_service = ServeDir::new(static_dir).append_index_html_on_directories(true);
     let protected_api = Router::new()
+        .merge(workbench_manifest::router())
         .route("/*path", any(api_not_implemented))
         .route_layer(middleware::from_fn_with_state(verifier, security::require_session));
     Router::new()
@@ -245,6 +246,36 @@ mod tests {
                 .body(Body::empty()).unwrap()
         ).await.unwrap();
         assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    }
+
+    #[tokio::test]
+    async fn workbench_manifest_requires_a_valid_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let response = verified_test_router(dir.path()).oneshot(
+            Request::builder()
+                .uri("/api/v1/workbench/manifest")
+                .body(Body::empty())
+                .unwrap(),
+        ).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn workbench_manifest_is_served_by_rust_after_session_validation() {
+        let dir = tempfile::tempdir().unwrap();
+        let response = verified_test_router(dir.path()).oneshot(
+            Request::builder()
+                .uri("/api/v1/workbench/manifest")
+                .header(header::COOKIE, "avic_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+                .body(Body::empty())
+                .unwrap(),
+        ).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["workbench_client"], "html5");
+        assert_eq!(value["python_fallback"], false);
+        assert_eq!(value["api_base"], "/api/v1");
     }
 
     #[test]
