@@ -13,6 +13,23 @@ use serde_json::{json, Value};
 
 pub const MAX_ACQUISITION_DISPATCH_BYTES: usize = 64 * 1024;
 
+/// Immutable protocol endpoint/settings copied from the verified Worker
+/// configuration in the active Station Artifact. It contains no credentials.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkerReadProfile {
+    BacnetIp { host: String, timeout_ms: u32 },
+    ModbusTcp { host: String, port: u16, timeout_ms: u32 },
+    ModbusRtu {
+        serial_port: String,
+        baud_rate: u32,
+        parity: char,
+        data_bits: u8,
+        stop_bits: u8,
+        rts_mode: String,
+        timeout_ms: u32,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AcquisitionDispatchError {
     InvalidStation,
@@ -31,6 +48,8 @@ pub enum AcquisitionDispatchError {
     InvalidIpcSequence,
     InvalidTimestamp,
     EnvelopeSerialization,
+    WorkerProfileMismatch,
+    UnsupportedWorkerTransport,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -154,6 +173,7 @@ impl AcquisitionDispatch {
     pub fn encode_ipc_read_request(
         &self,
         scope: &WorkerScope,
+        profile: &WorkerReadProfile,
         message_id: &str,
         ipc_sequence: u64,
         sent_at_utc: &str,
@@ -187,7 +207,7 @@ impl AcquisitionDispatch {
             "sequence": ipc_sequence,
             "sent_at": sent_at_utc,
             "correlation_id": null,
-            "payload": self.to_payload()
+            "payload": self.worker_read_payload(profile)?
         });
         let bytes = serde_json::to_vec(&envelope)
             .map_err(|_| AcquisitionDispatchError::EnvelopeSerialization)?;
@@ -200,6 +220,90 @@ impl AcquisitionDispatch {
             .validate_outbound_request(scope, self.generation, ipc_sequence - 1)
             .map_err(|_| AcquisitionDispatchError::InvalidEnvelopeIdentity)?;
         Ok(bytes)
+    }
+
+    /// Translate the neutral operation into the exact read payload accepted
+    /// by the implemented C Worker executable. Profile data must come from
+    /// the active verified Artifact/Worker configuration.
+    pub fn worker_read_payload(
+        &self,
+        profile: &WorkerReadProfile,
+    ) -> Result<Value, AcquisitionDispatchError> {
+        match (&self.transport, &self.operation, profile) {
+            (
+                AcquisitionTransport::BacnetIp,
+                AcquisitionOperation::BacnetReadProperty {
+                    device_instance, object_type, object_instance, property_id, array_index
+                },
+                WorkerReadProfile::BacnetIp { host, timeout_ms },
+            ) => {
+                if !valid_id(host) || *timeout_ms < 100 || *timeout_ms > 30_000 {
+                    return Err(AcquisitionDispatchError::WorkerProfileMismatch);
+                }
+                Ok(json!({
+                    "host": host,
+                    "device_instance": device_instance,
+                    "object_type": object_type,
+                    "object_instance": object_instance,
+                    "property_id": property_id,
+                    "array_index": array_index.unwrap_or(u32::MAX),
+                    "timeout_ms": timeout_ms
+                }))
+            }
+            (
+                AcquisitionTransport::ModbusTcp,
+                AcquisitionOperation::ModbusRead { unit_id, function, address, count },
+                WorkerReadProfile::ModbusTcp { host, port, timeout_ms },
+            ) => {
+                if !valid_id(host) || *port == 0 || *timeout_ms < 100 || *timeout_ms > 10_000 {
+                    return Err(AcquisitionDispatchError::WorkerProfileMismatch);
+                }
+                Ok(json!({
+                    "protocol": "modbus-tcp",
+                    "host": host,
+                    "port": port,
+                    "unit_id": unit_id,
+                    "function": function,
+                    "address": address,
+                    "count": count,
+                    "timeout_ms": timeout_ms
+                }))
+            }
+            (
+                AcquisitionTransport::ModbusRtu,
+                AcquisitionOperation::ModbusRead { unit_id, function, address, count },
+                WorkerReadProfile::ModbusRtu {
+                    serial_port, baud_rate, parity, data_bits, stop_bits, rts_mode, timeout_ms
+                },
+            ) => {
+                if !valid_id(serial_port)
+                    || !matches!(*baud_rate, 1200 | 2400 | 4800 | 9600 | 19200 | 38400 | 57600 | 115200)
+                    || !matches!(*parity, 'N' | 'E' | 'O')
+                    || !(5..=8).contains(data_bits)
+                    || !matches!(*stop_bits, 1 | 2)
+                    || !matches!(rts_mode.as_str(), "none" | "up" | "down")
+                    || *timeout_ms < 100 || *timeout_ms > 10_000
+                {
+                    return Err(AcquisitionDispatchError::WorkerProfileMismatch);
+                }
+                Ok(json!({
+                    "protocol": "modbus-rtu",
+                    "serial_port": serial_port,
+                    "baud_rate": baud_rate,
+                    "parity": parity.to_string(),
+                    "data_bits": data_bits,
+                    "stop_bits": stop_bits,
+                    "rts_mode": rts_mode,
+                    "unit_id": unit_id,
+                    "function": function,
+                    "address": address,
+                    "count": count,
+                    "timeout_ms": timeout_ms
+                }))
+            }
+            // MS/TP has codec primitives only; its executable remains fail-closed.
+            _ => Err(AcquisitionDispatchError::UnsupportedWorkerTransport),
+        }
     }
 
     /// Stable, protocol-neutral payload to embed in an avic.driver.ipc v1
@@ -351,6 +455,9 @@ mod tests {
         };
         let bytes = dispatch.encode_ipc_read_request(
             &scope,
+            &WorkerReadProfile::ModbusTcp {
+                host: "10.10.10.2".into(), port: 502, timeout_ms: 2000,
+            },
             "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6",
             2,
             "2026-12-07T12:00:00.000Z",
@@ -380,6 +487,9 @@ mod tests {
         assert_eq!(
             dispatch.encode_ipc_read_request(
                 &scope,
+                &WorkerReadProfile::ModbusTcp {
+                    host: "10.10.10.2".into(), port: 502, timeout_ms: 2000,
+                },
                 "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6",
                 2,
                 "2026-12-07T12:00:00Z",
