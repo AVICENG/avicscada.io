@@ -7,10 +7,16 @@
 //! filesystem. Network-filesystem semantics are not claimed.
 
 use crate::{
-    hash_session_token, PasswordVerifierString, SecurityError, SessionRecord, SessionValidity,
+    hash_session_token,
+    rbac::{
+        authorize, AuthenticatedPrincipal, AuthorizationDecision, AuthorizationScope, PermissionId,
+        RoleDefinition, RoleGrant, RoleId,
+    },
+    PasswordVerifierString, SecurityError, SessionRecord, SessionValidity,
 };
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
@@ -23,6 +29,9 @@ const STORE_SCHEMA_VERSION: u16 = 1;
 const MAX_STORE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_USERS: usize = 100_000;
 const MAX_SESSIONS: usize = 1_000_000;
+const MAX_AUDIT_RECORDS: usize = 1_000_000;
+const MAX_RBAC_ROLES: usize = 100_000;
+const MAX_RBAC_GRANTS: usize = 1_000_000;
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +95,10 @@ pub enum SecurityStoreError {
     InvalidSession,
     SessionNotFound,
     InvalidToken,
+    Unauthorized,
+    InvalidRbacState,
+    AuditCorrupt,
+    LastAdminRequired,
     Security(SecurityError),
 }
 
@@ -95,6 +108,113 @@ impl From<SecurityError> for SecurityStoreError {
     }
 }
 
+/// Append-only, hash-chained audit record for a committed RBAC mutation.
+/// The chain detects accidental or unauthorized edits to individual records;
+/// it is not a substitute for OS-protected storage or an external signed anchor.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecurityAuditRecord {
+    pub sequence: u64,
+    pub rbac_revision: u64,
+    pub actor_user_id: String,
+    pub action: String,
+    pub target: String,
+    pub scope: AuthorizationScope,
+    pub timestamp_unix: u64,
+    pub previous_hash: String,
+    pub record_hash: String,
+}
+
+/// Audit metadata committed atomically with an RBAC state replacement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RbacAuditContext {
+    pub timestamp_unix: u64,
+    pub action: String,
+    pub target: String,
+}
+
+#[derive(Serialize)]
+struct AuditHashPayload<'a> {
+    sequence: u64,
+    rbac_revision: u64,
+    actor_user_id: &'a str,
+    action: &'a str,
+    target: &'a str,
+    scope: &'a AuthorizationScope,
+    timestamp_unix: u64,
+    previous_hash: &'a str,
+}
+
+fn audit_record_hash(record: &SecurityAuditRecord) -> Result<String, SecurityStoreError> {
+    let payload = AuditHashPayload {
+        sequence: record.sequence,
+        rbac_revision: record.rbac_revision,
+        actor_user_id: &record.actor_user_id,
+        action: &record.action,
+        target: &record.target,
+        scope: &record.scope,
+        timestamp_unix: record.timestamp_unix,
+        previous_hash: &record.previous_hash,
+    };
+    let bytes = serde_json::to_vec(&payload).map_err(|_| SecurityStoreError::AuditCorrupt)?;
+    let digest = Sha256::digest(bytes);
+    let mut encoded = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write as _;
+        write!(&mut encoded, "{byte:02x}").map_err(|_| SecurityStoreError::AuditCorrupt)?;
+    }
+    Ok(encoded)
+}
+
+fn validate_audit_chain(records: &[SecurityAuditRecord]) -> Result<(), SecurityStoreError> {
+    if records.len() > MAX_AUDIT_RECORDS {
+        return Err(SecurityStoreError::CapacityExceeded);
+    }
+    let mut previous = String::new();
+    for (index, record) in records.iter().enumerate() {
+        if record.sequence != (index as u64).saturating_add(1)
+            || record.rbac_revision != record.sequence
+            || validate_user_id(&record.actor_user_id).is_err()
+            || !valid_audit_text(&record.action, 128)
+            || !valid_audit_text(&record.target, 256)
+            || !record.scope_is_valid()
+            || record.previous_hash != previous
+            || record.record_hash != audit_record_hash(record)?
+        {
+            return Err(SecurityStoreError::AuditCorrupt);
+        }
+        previous.clone_from(&record.record_hash);
+    }
+    Ok(())
+}
+
+fn valid_audit_text(value: &str, max: usize) -> bool {
+    !value.trim().is_empty() && value.len() <= max && !value.chars().any(char::is_control)
+}
+
+impl SecurityAuditRecord {
+    fn scope_is_valid(&self) -> bool {
+        match &self.scope {
+            AuthorizationScope::Installation => true,
+            AuthorizationScope::Project(id) | AuthorizationScope::Station(id) => {
+                !id.is_empty()
+                    && id.len() <= 128
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RbacSnapshot {
+    pub revision: u64,
+    pub roles: Vec<RoleDefinition>,
+    pub grants: Vec<RoleGrant>,
+    pub audit: Vec<SecurityAuditRecord>,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SecurityDatabase {
@@ -102,6 +222,14 @@ struct SecurityDatabase {
     users: BTreeMap<String, UserRecord>,
     /// Keyed by lowercase hex SHA-256 digest of the opaque session token.
     sessions: BTreeMap<String, SessionRecord>,
+    #[serde(default)]
+    rbac_revision: u64,
+    #[serde(default)]
+    roles: BTreeMap<String, RoleDefinition>,
+    #[serde(default)]
+    grants: BTreeMap<String, RoleGrant>,
+    #[serde(default)]
+    audit: Vec<SecurityAuditRecord>,
 }
 
 impl Default for SecurityDatabase {
@@ -110,6 +238,10 @@ impl Default for SecurityDatabase {
             schema_version: STORE_SCHEMA_VERSION,
             users: BTreeMap::new(),
             sessions: BTreeMap::new(),
+            rbac_revision: 0,
+            roles: BTreeMap::new(),
+            grants: BTreeMap::new(),
+            audit: Vec::new(),
         }
     }
 }
@@ -277,6 +409,17 @@ impl UserSessionStore {
                 .any(|user| user.user_id != proposed.user_id && user.username == proposed.username)
             {
                 return Err(SecurityStoreError::DuplicateUsername);
+            }
+            let mut proposed_users = database.users.clone();
+            proposed_users.insert(proposed.user_id.clone(), proposed.clone());
+            if database.rbac_revision > 0
+                && !has_enabled_installation_admin(
+                    &proposed_users,
+                    &database.roles,
+                    &database.grants,
+                )
+            {
+                return Err(SecurityStoreError::LastAdminRequired);
             }
             database
                 .users
@@ -504,6 +647,230 @@ impl UserSessionStore {
             Ok(before - database.sessions.len())
         })
     }
+
+    /// Read the current RBAC state and its audit trail as one consistent snapshot.
+    pub fn rbac_snapshot(&self) -> Result<RbacSnapshot, SecurityStoreError> {
+        self.with_database(false, |database| {
+            Ok(RbacSnapshot {
+                revision: database.rbac_revision,
+                roles: database.roles.values().cloned().collect(),
+                grants: database.grants.values().cloned().collect(),
+                audit: database.audit.clone(),
+            })
+        })
+    }
+
+    /// Replace the complete RBAC definition under one cross-process lock and one
+    /// atomic file replacement. The caller must already hold the exact
+    /// security.rbac.write permission at the requested scope. The matching
+    /// audit record is appended in the same durable transaction; if validation,
+    /// audit construction, serialization or persistence fails, neither change
+    /// becomes visible.
+    pub fn replace_rbac_state_authorized(
+        &self,
+        principal: &AuthenticatedPrincipal,
+        scope: AuthorizationScope,
+        proposed_roles: Vec<RoleDefinition>,
+        proposed_grants: Vec<RoleGrant>,
+        expected_revision: u64,
+        audit_context: RbacAuditContext,
+    ) -> Result<u64, SecurityStoreError> {
+        if !valid_audit_text(&audit_context.action, 128)
+            || !valid_audit_text(&audit_context.target, 256)
+        {
+            return Err(SecurityStoreError::InvalidRbacState);
+        }
+        let permission = PermissionId::new("security", "rbac", "write", 1)
+            .map_err(|_| SecurityStoreError::InvalidRbacState)?;
+        self.with_database(true, |database| {
+            if database.rbac_revision != expected_revision {
+                return Err(SecurityStoreError::RevisionConflict);
+            }
+            let actor = database
+                .users
+                .get(principal.user_id())
+                .ok_or(SecurityStoreError::Unauthorized)?;
+            if !actor.enabled || actor.auth_epoch != principal.user_auth_epoch() {
+                return Err(SecurityStoreError::Unauthorized);
+            }
+            let current_roles: Vec<_> = database.roles.values().cloned().collect();
+            let current_grants: Vec<_> = database.grants.values().cloned().collect();
+            if authorize(
+                principal,
+                &permission,
+                &scope,
+                &current_roles,
+                &current_grants,
+            ) != AuthorizationDecision::Allow
+            {
+                return Err(SecurityStoreError::Unauthorized);
+            }
+
+            let mut next_roles = BTreeMap::new();
+            for role in proposed_roles {
+                if RoleId::new(role.role_id.as_str()).is_err()
+                    || role.revision == 0
+                    || role.display_name.trim().is_empty()
+                    || role.display_name.len() > 128
+                    || role.permissions.iter().any(|permission| {
+                        PermissionId::new(
+                            permission_namespace(permission),
+                            permission_resource(permission),
+                            permission_action(permission),
+                            permission.version(),
+                        )
+                        .is_err()
+                    })
+                {
+                    return Err(SecurityStoreError::InvalidRbacState);
+                }
+                let key = role.role_id.as_str().to_owned();
+                if next_roles.insert(key, role).is_some() {
+                    return Err(SecurityStoreError::InvalidRbacState);
+                }
+            }
+            if next_roles.len() > MAX_RBAC_ROLES {
+                return Err(SecurityStoreError::CapacityExceeded);
+            }
+
+            let mut next_grants = BTreeMap::new();
+            for grant in proposed_grants {
+                grant
+                    .validate()
+                    .map_err(|_| SecurityStoreError::InvalidRbacState)?;
+                let is_new_or_changed = database
+                    .grants
+                    .get(&grant.grant_id)
+                    .is_none_or(|current| current != &grant);
+                if !database.users.contains_key(&grant.user_id)
+                    || (is_new_or_changed && grant.granted_by != principal.user_id())
+                    || !database.users.contains_key(&grant.granted_by)
+                    || !next_roles.contains_key(grant.role_id.as_str())
+                {
+                    return Err(SecurityStoreError::InvalidRbacState);
+                }
+                let role = next_roles
+                    .get(grant.role_id.as_str())
+                    .ok_or(SecurityStoreError::InvalidRbacState)?;
+                let declares_admin = role
+                    .permissions
+                    .iter()
+                    .any(|permission| permission.as_stable_key() == "system.admin.all@v1");
+                if declares_admin && grant.scope != AuthorizationScope::Installation {
+                    return Err(SecurityStoreError::InvalidRbacState);
+                }
+                let key = grant.grant_id.clone();
+                if next_grants.insert(key, grant).is_some() {
+                    return Err(SecurityStoreError::InvalidRbacState);
+                }
+            }
+            if next_grants.len() > MAX_RBAC_GRANTS {
+                return Err(SecurityStoreError::CapacityExceeded);
+            }
+
+            // A project/station grant cannot be used as a confused deputy to
+            // rewrite global role definitions or grants in another scope.
+            if scope != AuthorizationScope::Installation {
+                if next_roles != database.roles {
+                    return Err(SecurityStoreError::Unauthorized);
+                }
+                for (id, current) in &database.grants {
+                    if next_grants.get(id) != Some(current) && current.scope != scope {
+                        return Err(SecurityStoreError::Unauthorized);
+                    }
+                }
+                for (id, proposed) in &next_grants {
+                    if database.grants.get(id) != Some(proposed) && proposed.scope != scope {
+                        return Err(SecurityStoreError::Unauthorized);
+                    }
+                }
+            }
+
+            // Per-object revisions remain monotonic in addition to the
+            // aggregate RBAC CAS revision.
+            for (id, proposed) in &next_roles {
+                match database.roles.get(id) {
+                    Some(current) if current == proposed => {}
+                    Some(current) if proposed.revision == current.revision.saturating_add(1) => {}
+                    None if proposed.revision == 1 => {}
+                    _ => return Err(SecurityStoreError::RevisionConflict),
+                }
+            }
+            for (id, proposed) in &next_grants {
+                match database.grants.get(id) {
+                    Some(current) if current == proposed => {}
+                    Some(current) if proposed.revision == current.revision.saturating_add(1) => {}
+                    None if proposed.revision == 1 => {}
+                    _ => return Err(SecurityStoreError::RevisionConflict),
+                }
+            }
+
+            if !has_enabled_installation_admin(&database.users, &next_roles, &next_grants) {
+                return Err(SecurityStoreError::LastAdminRequired);
+            }
+
+            let next_revision = database
+                .rbac_revision
+                .checked_add(1)
+                .ok_or(SecurityStoreError::InvalidRbacState)?;
+            let previous_hash = database
+                .audit
+                .last()
+                .map(|record| record.record_hash.clone())
+                .unwrap_or_default();
+            if database.audit.len() >= MAX_AUDIT_RECORDS {
+                return Err(SecurityStoreError::CapacityExceeded);
+            }
+            let mut audit = SecurityAuditRecord {
+                sequence: (database.audit.len() as u64).saturating_add(1),
+                rbac_revision: next_revision,
+                actor_user_id: principal.user_id().to_owned(),
+                action: audit_context.action,
+                target: audit_context.target,
+                scope,
+                timestamp_unix: audit_context.timestamp_unix,
+                previous_hash,
+                record_hash: String::new(),
+            };
+            audit.record_hash = audit_record_hash(&audit)?;
+            database.roles = next_roles;
+            database.grants = next_grants;
+            database.rbac_revision = next_revision;
+            database.audit.push(audit);
+            Ok(next_revision)
+        })
+    }
+}
+
+fn has_enabled_installation_admin(
+    users: &BTreeMap<String, UserRecord>,
+    roles: &BTreeMap<String, RoleDefinition>,
+    grants: &BTreeMap<String, RoleGrant>,
+) -> bool {
+    grants.values().any(|grant| {
+        if grant.scope != AuthorizationScope::Installation
+            || !users.get(&grant.user_id).is_some_and(|user| user.enabled)
+        {
+            return false;
+        }
+        roles.get(grant.role_id.as_str()).is_some_and(|role| {
+            role.permissions
+                .iter()
+                .any(|permission| permission.as_stable_key() == "system.admin.all@v1")
+        })
+    })
+}
+
+fn permission_namespace(permission: &PermissionId) -> &str {
+    // Stable-key parsing is intentionally avoided; accessors below expose the
+    // validated typed components to this module.
+    permission.namespace()
+}
+fn permission_resource(permission: &PermissionId) -> &str {
+    permission.resource()
+}
+fn permission_action(permission: &PermissionId) -> &str {
+    permission.action()
 }
 
 fn validate_user_id(value: &str) -> Result<(), SecurityStoreError> {
@@ -563,8 +930,74 @@ fn validate_session(session: &SessionRecord) -> Result<(), SecurityStoreError> {
 }
 
 fn validate_database(database: &SecurityDatabase) -> Result<(), SecurityStoreError> {
-    if database.users.len() > MAX_USERS || database.sessions.len() > MAX_SESSIONS {
+    if database.users.len() > MAX_USERS
+        || database.sessions.len() > MAX_SESSIONS
+        || database.roles.len() > MAX_RBAC_ROLES
+        || database.grants.len() > MAX_RBAC_GRANTS
+    {
         return Err(SecurityStoreError::CapacityExceeded);
+    }
+    if database.rbac_revision == 0
+        && (!database.roles.is_empty() || !database.grants.is_empty() || !database.audit.is_empty())
+        || database.rbac_revision as usize != database.audit.len()
+    {
+        return Err(SecurityStoreError::CorruptStore);
+    }
+    validate_audit_chain(&database.audit)?;
+    if database.rbac_revision > 0
+        && !has_enabled_installation_admin(&database.users, &database.roles, &database.grants)
+    {
+        return Err(SecurityStoreError::CorruptStore);
+    }
+    if database
+        .audit
+        .iter()
+        .any(|record| !database.users.contains_key(&record.actor_user_id))
+    {
+        return Err(SecurityStoreError::CorruptStore);
+    }
+    for (key, role) in &database.roles {
+        if key != role.role_id.as_str()
+            || RoleId::new(role.role_id.as_str()).is_err()
+            || role.revision == 0
+            || role.display_name.trim().is_empty()
+            || role.display_name.len() > 128
+            || role.permissions.iter().any(|permission| {
+                PermissionId::new(
+                    permission_namespace(permission),
+                    permission_resource(permission),
+                    permission_action(permission),
+                    permission.version(),
+                )
+                .is_err()
+            })
+        {
+            return Err(SecurityStoreError::CorruptStore);
+        }
+    }
+    for (key, grant) in &database.grants {
+        grant
+            .validate()
+            .map_err(|_| SecurityStoreError::CorruptStore)?;
+        if key != &grant.grant_id
+            || !database.users.contains_key(&grant.user_id)
+            || !database.users.contains_key(&grant.granted_by)
+            || !database.roles.contains_key(grant.role_id.as_str())
+        {
+            return Err(SecurityStoreError::CorruptStore);
+        }
+        let role = database
+            .roles
+            .get(grant.role_id.as_str())
+            .ok_or(SecurityStoreError::CorruptStore)?;
+        if role
+            .permissions
+            .iter()
+            .any(|permission| permission.as_stable_key() == "system.admin.all@v1")
+            && grant.scope != AuthorizationScope::Installation
+        {
+            return Err(SecurityStoreError::CorruptStore);
+        }
     }
     for (key, user) in &database.users {
         validate_user(user)?;
@@ -748,6 +1181,441 @@ mod tests {
             revoked_at_unix: None,
         };
         (record, tokens.session.expose().to_owned())
+    }
+
+    fn rbac_write_permission() -> PermissionId {
+        PermissionId::new("security", "rbac", "write", 1).unwrap()
+    }
+
+    fn seeded_admin_role() -> RoleDefinition {
+        RoleDefinition::new(
+            RoleId::new("security-admin").unwrap(),
+            "Security administrator",
+            1,
+            [rbac_write_permission(), PermissionId::system_admin()]
+                .into_iter()
+                .collect(),
+        )
+        .unwrap()
+    }
+
+    fn seeded_admin_grant() -> RoleGrant {
+        RoleGrant {
+            grant_id: "grant-admin".into(),
+            user_id: "user-01".into(),
+            role_id: RoleId::new("security-admin").unwrap(),
+            scope: AuthorizationScope::Installation,
+            revision: 1,
+            granted_by: "user-01".into(),
+            granted_at_unix: 100,
+        }
+    }
+
+    fn seed_admin_authority(store: &UserSessionStore) {
+        store
+            .with_database(true, |database| {
+                let role = seeded_admin_role();
+                let grant = seeded_admin_grant();
+                database.roles.insert(role.role_id.as_str().into(), role);
+                database.grants.insert(grant.grant_id.clone(), grant);
+                database.rbac_revision = 1;
+                let mut audit = SecurityAuditRecord {
+                    sequence: 1,
+                    rbac_revision: 1,
+                    actor_user_id: "user-01".into(),
+                    action: "bootstrap.complete".into(),
+                    target: "installation".into(),
+                    scope: AuthorizationScope::Installation,
+                    timestamp_unix: 100,
+                    previous_hash: String::new(),
+                    record_hash: String::new(),
+                };
+                audit.record_hash = audit_record_hash(&audit)?;
+                database.audit.push(audit);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn rbac_roles_grants_and_audit_commit_as_one_durable_revision() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        store.create_user(user()).unwrap();
+        store
+            .create_user(
+                UserRecord::new(
+                    "user-02",
+                    "operator@avic",
+                    hash_password("another correct horse battery staple").unwrap(),
+                    100,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        seed_admin_authority(&store);
+
+        let principal =
+            AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
+        let admin_role = seeded_admin_role();
+        let viewer_role = RoleDefinition::new(
+            RoleId::new("station-viewer").unwrap(),
+            "Station viewer",
+            1,
+            [PermissionId::new("engineering", "tree", "read", 1).unwrap()]
+                .into_iter()
+                .collect(),
+        )
+        .unwrap();
+        let admin_grant = seeded_admin_grant();
+        let viewer_grant = RoleGrant {
+            grant_id: "grant-viewer".into(),
+            user_id: "user-02".into(),
+            role_id: RoleId::new("station-viewer").unwrap(),
+            scope: AuthorizationScope::station("station-01").unwrap(),
+            revision: 1,
+            granted_by: "user-01".into(),
+            granted_at_unix: 200,
+        };
+
+        assert_eq!(
+            store.replace_rbac_state_authorized(
+                &principal,
+                AuthorizationScope::Installation,
+                vec![admin_role, viewer_role],
+                vec![admin_grant, viewer_grant],
+                1,
+                RbacAuditContext {
+                    timestamp_unix: 200,
+                    action: "role.assign".into(),
+                    target: "user-02".into()
+                },
+            ),
+            Ok(2)
+        );
+
+        let snapshot = store.rbac_snapshot().unwrap();
+        assert_eq!(snapshot.revision, 2);
+        assert_eq!(snapshot.roles.len(), 2);
+        assert_eq!(snapshot.grants.len(), 2);
+        assert_eq!(snapshot.audit.len(), 2);
+        assert_eq!(snapshot.audit[1].sequence, 2);
+        assert_eq!(
+            snapshot.audit[1].previous_hash,
+            snapshot.audit[0].record_hash
+        );
+
+        drop(store);
+        let reopened = UserSessionStore::open(root.path()).unwrap();
+        let durable = reopened.rbac_snapshot().unwrap();
+        assert_eq!(durable.revision, 2);
+        assert_eq!(durable.audit[1].action, "role.assign");
+    }
+
+    #[test]
+    fn stale_authenticated_principal_epoch_cannot_mutate_rbac() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        store.create_user(user()).unwrap();
+        seed_admin_authority(&store);
+        let stale = AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 2).unwrap();
+
+        assert_eq!(
+            store.replace_rbac_state_authorized(
+                &stale,
+                AuthorizationScope::Installation,
+                vec![seeded_admin_role()],
+                vec![seeded_admin_grant()],
+                1,
+                RbacAuditContext {
+                    timestamp_unix: 200,
+                    action: "role.update".into(),
+                    target: "security-admin".into()
+                },
+            ),
+            Err(SecurityStoreError::Unauthorized)
+        );
+        let snapshot = store.rbac_snapshot().unwrap();
+        assert_eq!(snapshot.revision, 1);
+        assert_eq!(snapshot.audit.len(), 1);
+    }
+
+    #[test]
+    fn unauthorized_rbac_mutation_writes_neither_state_nor_audit() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        store.create_user(user()).unwrap();
+        let principal =
+            AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
+
+        assert_eq!(
+            store.replace_rbac_state_authorized(
+                &principal,
+                AuthorizationScope::Installation,
+                Vec::new(),
+                Vec::new(),
+                0,
+                RbacAuditContext {
+                    timestamp_unix: 200,
+                    action: "role.assign".into(),
+                    target: "user-02".into()
+                },
+            ),
+            Err(SecurityStoreError::Unauthorized)
+        );
+        let snapshot = store.rbac_snapshot().unwrap();
+        assert_eq!(snapshot.revision, 0);
+        assert!(snapshot.roles.is_empty());
+        assert!(snapshot.grants.is_empty());
+        assert!(snapshot.audit.is_empty());
+    }
+
+    #[test]
+    fn project_scoped_rbac_writer_cannot_change_another_scope_or_global_roles() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        store.create_user(user()).unwrap();
+        store
+            .create_user(
+                UserRecord::new(
+                    "user-02",
+                    "operator@avic",
+                    hash_password("another correct horse battery staple").unwrap(),
+                    100,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        seed_admin_authority(&store);
+        let principal =
+            AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
+        let mut viewer_roles = vec![seeded_admin_role()];
+        viewer_roles.push(
+            RoleDefinition::new(
+                RoleId::new("station-viewer").unwrap(),
+                "Station viewer",
+                1,
+                [PermissionId::new("engineering", "tree", "read", 1).unwrap()]
+                    .into_iter()
+                    .collect(),
+            )
+            .unwrap(),
+        );
+        let grants = vec![
+            seeded_admin_grant(),
+            RoleGrant {
+                grant_id: "grant-other-project".into(),
+                user_id: "user-02".into(),
+                role_id: RoleId::new("station-viewer").unwrap(),
+                scope: AuthorizationScope::project("project-b").unwrap(),
+                revision: 1,
+                granted_by: "user-01".into(),
+                granted_at_unix: 200,
+            },
+        ];
+
+        assert_eq!(
+            store.replace_rbac_state_authorized(
+                &principal,
+                AuthorizationScope::project("project-a").unwrap(),
+                viewer_roles,
+                grants,
+                1,
+                RbacAuditContext {
+                    timestamp_unix: 200,
+                    action: "role.assign".into(),
+                    target: "project-b".into()
+                },
+            ),
+            Err(SecurityStoreError::Unauthorized)
+        );
+        let snapshot = store.rbac_snapshot().unwrap();
+        assert_eq!(snapshot.revision, 1);
+        assert_eq!(snapshot.roles.len(), 1);
+        assert_eq!(snapshot.grants.len(), 1);
+        assert_eq!(snapshot.audit.len(), 1);
+    }
+
+    #[test]
+    fn project_scoped_writer_cannot_add_grant_to_another_project() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        store.create_user(user()).unwrap();
+        store
+            .create_user(
+                UserRecord::new(
+                    "user-02",
+                    "operator@avic",
+                    hash_password("another correct horse battery staple").unwrap(),
+                    100,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        seed_admin_authority(&store);
+
+        let project_role = RoleDefinition::new(
+            RoleId::new("project-reader").unwrap(),
+            "Project reader",
+            1,
+            [PermissionId::new("engineering", "tree", "read", 1).unwrap()]
+                .into_iter()
+                .collect(),
+        )
+        .unwrap();
+        let existing_project_grant = RoleGrant {
+            grant_id: "grant-project-b".into(),
+            user_id: "user-02".into(),
+            role_id: RoleId::new("project-reader").unwrap(),
+            scope: AuthorizationScope::project("project-b").unwrap(),
+            revision: 1,
+            granted_by: "user-01".into(),
+            granted_at_unix: 150,
+        };
+        store
+            .with_database(true, |database| {
+                database
+                    .roles
+                    .insert(project_role.role_id.as_str().into(), project_role.clone());
+                database.grants.insert(
+                    existing_project_grant.grant_id.clone(),
+                    existing_project_grant.clone(),
+                );
+                Ok(())
+            })
+            .unwrap();
+
+        let principal =
+            AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
+        let admin_role = seeded_admin_role();
+        let new_project_grant = RoleGrant {
+            grant_id: "grant-project-b-2".into(),
+            user_id: "user-02".into(),
+            role_id: RoleId::new("project-reader").unwrap(),
+            scope: AuthorizationScope::project("project-b").unwrap(),
+            revision: 1,
+            granted_by: "user-01".into(),
+            granted_at_unix: 200,
+        };
+        assert_eq!(
+            store.replace_rbac_state_authorized(
+                &principal,
+                AuthorizationScope::project("project-a").unwrap(),
+                vec![admin_role, project_role],
+                vec![
+                    seeded_admin_grant(),
+                    existing_project_grant,
+                    new_project_grant
+                ],
+                1,
+                RbacAuditContext {
+                    timestamp_unix: 200,
+                    action: "role.assign".into(),
+                    target: "project-b".into()
+                },
+            ),
+            Err(SecurityStoreError::Unauthorized)
+        );
+        let snapshot = store.rbac_snapshot().unwrap();
+        assert_eq!(snapshot.revision, 1);
+        assert_eq!(snapshot.grants.len(), 2);
+        assert_eq!(snapshot.audit.len(), 1);
+    }
+
+    #[test]
+    fn rbac_mutation_cannot_remove_the_last_enabled_installation_admin() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        store.create_user(user()).unwrap();
+        seed_admin_authority(&store);
+        let principal =
+            AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
+
+        assert_eq!(
+            store.replace_rbac_state_authorized(
+                &principal,
+                AuthorizationScope::Installation,
+                Vec::new(),
+                Vec::new(),
+                1,
+                RbacAuditContext {
+                    timestamp_unix: 200,
+                    action: "role.revoke".into(),
+                    target: "last-admin".into()
+                },
+            ),
+            Err(SecurityStoreError::LastAdminRequired)
+        );
+        let snapshot = store.rbac_snapshot().unwrap();
+        assert_eq!(snapshot.revision, 1);
+        assert_eq!(snapshot.grants.len(), 1);
+        assert_eq!(snapshot.audit.len(), 1);
+    }
+
+    #[test]
+    fn last_installation_admin_cannot_be_disabled() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        store.create_user(user()).unwrap();
+        seed_admin_authority(&store);
+        let mut proposed = store.user_by_id("user-01").unwrap();
+        proposed.enabled = false;
+        proposed.revision = 2;
+        proposed.auth_epoch = 2;
+        proposed.updated_at_unix = 200;
+
+        assert_eq!(
+            store.replace_user(proposed, 1),
+            Err(SecurityStoreError::LastAdminRequired)
+        );
+        assert!(store.user_by_id("user-01").unwrap().enabled);
+    }
+
+    #[test]
+    fn rbac_revision_conflict_does_not_append_audit_record() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        store.create_user(user()).unwrap();
+        seed_admin_authority(&store);
+        let principal =
+            AuthenticatedPrincipal::from_authenticated_user("user-01".into(), 1).unwrap();
+
+        assert_eq!(
+            store.replace_rbac_state_authorized(
+                &principal,
+                AuthorizationScope::Installation,
+                vec![seeded_admin_role()],
+                vec![seeded_admin_grant()],
+                0,
+                RbacAuditContext {
+                    timestamp_unix: 200,
+                    action: "role.update".into(),
+                    target: "security-admin".into()
+                },
+            ),
+            Err(SecurityStoreError::RevisionConflict)
+        );
+        let snapshot = store.rbac_snapshot().unwrap();
+        assert_eq!(snapshot.revision, 1);
+        assert_eq!(snapshot.audit.len(), 1);
+    }
+
+    #[test]
+    fn audit_hash_chain_detects_modified_persisted_record() {
+        let root = tempdir().unwrap();
+        let store = UserSessionStore::open(root.path()).unwrap();
+        store.create_user(user()).unwrap();
+        seed_admin_authority(&store);
+        let path = store.database_path();
+        let raw = fs::read_to_string(&path).unwrap();
+        let tampered = raw.replace("bootstrap.complete", "bootstrap.tampered");
+        fs::write(path, tampered).unwrap();
+
+        let reopened = UserSessionStore::open(root.path()).unwrap();
+        assert_eq!(
+            reopened.rbac_snapshot(),
+            Err(SecurityStoreError::AuditCorrupt)
+        );
     }
 
     #[test]

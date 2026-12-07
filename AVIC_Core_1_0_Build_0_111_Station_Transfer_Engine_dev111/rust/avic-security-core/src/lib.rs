@@ -5,9 +5,11 @@
 //! Runtime IPC sessions. This first slice provides password hashing, opaque
 //! token issuance, token hashing and session-lifetime validation only.
 //!
-//! Durable user/session repositories, login throttling/lockout, MFA, SecretStore,
-//! audit integration and HTTP middleware are separate implementation slices.
-//! Do not expose an API router until those services are composed fail-closed.
+//! Durable user/session repositories, login throttling/lockout, scoped RBAC
+//! persistence and atomic hash-chained RBAC audit are implemented as separate
+//! Rust services. MFA, SecretStore encryption, bootstrap challenge consumption,
+//! trusted HTTP middleware and API hosting remain separate slices. Do not expose
+//! an API router until those services are composed fail-closed.
 
 use argon2::{
     password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
@@ -28,6 +30,7 @@ pub const MIN_PASSWORD_CHARACTERS: usize = 12;
 pub const MAX_PASSWORD_CHARACTERS: usize = 1024;
 
 pub mod login;
+pub mod rbac;
 pub mod store;
 
 /// Argon2id PHC string. The value contains the salt and algorithm parameters,
@@ -52,7 +55,21 @@ impl PasswordVerifierString {
         if !value.starts_with("$argon2id$") || value.len() > 1024 {
             return Err(SecurityError::InvalidPasswordVerifier);
         }
-        PasswordHash::new(&value).map_err(|_| SecurityError::InvalidPasswordVerifier)?;
+        let parsed =
+            PasswordHash::new(&value).map_err(|_| SecurityError::InvalidPasswordVerifier)?;
+
+        // Never trust KDF cost parameters loaded from a writable/corrupt
+        // persistence file. Argon2 verifies using the PHC parameters, so an
+        // attacker-controlled m/t/p tuple could otherwise exhaust CPU/RAM.
+        // This crate currently creates only the following Argon2id profile.
+        if parsed.algorithm.as_str() != "argon2id"
+            || parsed.version != Some(19)
+            || parsed.params.to_string() != "m=19456,t=2,p=1"
+            || parsed.hash.as_ref().map(|output| output.len()) != Some(32)
+            || parsed.salt.as_ref().map(|salt| salt.len()).unwrap_or(0) < 8
+        {
+            return Err(SecurityError::InvalidPasswordVerifier);
+        }
         Ok(Self(value))
     }
 }
@@ -335,6 +352,22 @@ mod tests {
     fn malformed_phc_verifier_fails_closed() {
         assert_eq!(
             PasswordVerifierString::from_phc("not-a-phc-hash".to_owned()),
+            Err(SecurityError::InvalidPasswordVerifier)
+        );
+    }
+
+    #[test]
+    fn imported_phc_cost_parameters_are_bounded_to_the_supported_profile() {
+        let verifier = hash_password("correct horse battery staple").unwrap();
+        let excessive_cost = verifier.as_phc().replace("m=19456", "m=999999999");
+        assert_eq!(
+            PasswordVerifierString::from_phc(excessive_cost),
+            Err(SecurityError::InvalidPasswordVerifier)
+        );
+
+        let unsupported_profile = verifier.as_phc().replace("t=2", "t=99");
+        assert_eq!(
+            PasswordVerifierString::from_phc(unsupported_profile),
             Err(SecurityError::InvalidPasswordVerifier)
         );
     }
