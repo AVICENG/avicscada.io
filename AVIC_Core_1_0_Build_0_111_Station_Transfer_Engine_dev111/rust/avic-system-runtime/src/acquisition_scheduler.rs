@@ -519,7 +519,7 @@ mod tests {
         scheduler.register(modbus_task("b", "shared-worker", now, Duration::from_millis(100))).unwrap();
         let first = scheduler.poll(now, 8).unwrap();
         assert_eq!(first.len(), 1);
-        assert!(scheduler.poll(now, 8).unwrap().is_empty());
+        assert_eq!(scheduler.stats().busy_worker_skips, 1);
         scheduler.complete(&first[0].task_id, first[0].dispatch_sequence).unwrap();
         let next = scheduler.poll(now + Duration::from_millis(100), 8).unwrap();
         assert_eq!(next.len(), 1);
