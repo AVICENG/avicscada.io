@@ -344,7 +344,12 @@ mod tests {
         assert_eq!(root.children[0].node_id, "application/controller-app");
         let station = &root.children[1];
         assert_eq!(station.node_id, "station/station-a");
-        let point = &station.children[0].children[0].children[0].children[0];
+        let channel = &station.children[0].children[0];
+        assert_eq!(
+            channel.attributes.get("protocol").unwrap(),
+            "bacnet_ip"
+        );
+        let point = &channel.children[0].children[0];
         assert_eq!(point.node_id, "point/point-sat");
         assert_eq!(point.attributes.get("unit").unwrap(), "degC");
     }
