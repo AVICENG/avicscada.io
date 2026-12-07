@@ -408,6 +408,56 @@ impl StationRuntime {
         Ok(())
     }
 
+    /// Atomically register one authenticated Artifact plan against the exact
+    /// active Worker binding. Partial scheduler insertion is rolled back.
+    pub(crate) fn register_acquisition_plan(
+        &mut self,
+        plan: &crate::acquisition_plan::StationAcquisitionPlanV1,
+        binding: &TrustedWorkerIngressBinding,
+        bacnet_device_instance: Option<u32>,
+        now_monotonic_ms: u64,
+        now: Instant,
+    ) -> Result<(), StationAcquisitionError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationAcquisitionError::InvalidRuntimeState(self.state));
+        }
+        if !self.validate_worker_ingress_binding(binding, now_monotonic_ms) {
+            return Err(StationAcquisitionError::WorkerBindingRejected);
+        }
+        if plan.artifact_generation != self.generation {
+            return Err(StationAcquisitionError::ManifestIdentityMismatch);
+        }
+        let manifest_set = self.verified_manifest_set.as_ref()
+            .ok_or(StationAcquisitionError::MissingVerifiedManifestSet)?;
+        let manifest = manifest_set.manifests()
+            .find(|record| record.driver_instance_id == binding.driver_instance_id())
+            .ok_or(StationAcquisitionError::UnknownDriverInstance)?;
+        if manifest.manifest_id != plan.artifact_id
+            || manifest.manifest_sha256.as_deref() != Some(plan.manifest_sha256.as_str())
+            || plan.tasks.iter().any(|task| {
+                task.driver_instance_id != binding.driver_instance_id()
+                    || !manifest.point_ids.contains(&task.point_id)
+            })
+        {
+            return Err(StationAcquisitionError::ManifestIdentityMismatch);
+        }
+
+        let mut inserted = Vec::with_capacity(plan.tasks.len());
+        for descriptor in &plan.tasks {
+            let task = descriptor.to_scheduler_task(binding, bacnet_device_instance, now)
+                .map_err(|_| StationAcquisitionError::WorkerBindingMismatch)?;
+            let task_id = task.task_id.clone();
+            if let Err(error) = self.register_acquisition_task(task, binding, now_monotonic_ms) {
+                for registered in inserted {
+                    let _ = self.acquisition_scheduler.remove(&registered);
+                }
+                return Err(error);
+            }
+            inserted.push(task_id);
+        }
+        Ok(())
+    }
+
     /// Take a bounded set of due jobs from the Runtime owner loop.
     pub fn poll_acquisition_jobs(
         &mut self,
