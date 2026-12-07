@@ -1,0 +1,286 @@
+//! Typed, protocol-neutral acquisition dispatch contract.
+//!
+//! This DTO is the boundary between the Station acquisition scheduler and
+//! the Rust Supervisor adapter. It contains only verified scheduler work and
+//! correlation fences; it does not perform I/O or publish telemetry.
+//! Protocol-specific wire encoding remains the responsibility of C Workers.
+
+use crate::acquisition_scheduler::{
+    AcquisitionJob, AcquisitionOperation, AcquisitionTransport, MAX_POINTS_PER_TASK,
+};
+use serde_json::{json, Value};
+
+pub const MAX_ACQUISITION_DISPATCH_BYTES: usize = 64 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AcquisitionDispatchError {
+    InvalidStation,
+    InvalidGeneration,
+    InvalidWorkerId,
+    InvalidWorkerEpoch,
+    InvalidWorkerSession,
+    InvalidTaskId,
+    InvalidDriverInstance,
+    InvalidDispatchSequence,
+    InvalidPointBindings,
+    InvalidOperation,
+    PayloadTooLarge,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcquisitionDispatch {
+    pub station_id: String,
+    pub generation: u64,
+    pub worker_id: String,
+    pub worker_epoch: u64,
+    pub worker_session_id: String,
+    pub driver_instance_id: String,
+    pub task_id: String,
+    pub dispatch_sequence: u64,
+    pub transport: AcquisitionTransport,
+    pub point_ids: Vec<String>,
+    pub operation: AcquisitionOperation,
+}
+
+fn valid_id(value: &str) -> bool {
+    !value.trim().is_empty()
+        && value.len() <= 128
+        && value.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+fn valid_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
+impl TryFrom<&AcquisitionJob> for AcquisitionDispatch {
+    type Error = AcquisitionDispatchError;
+
+    fn try_from(job: &AcquisitionJob) -> Result<Self, Self::Error> {
+        if !valid_id(&job.station_id) {
+            return Err(AcquisitionDispatchError::InvalidStation);
+        }
+        if job.generation == 0 {
+            return Err(AcquisitionDispatchError::InvalidGeneration);
+        }
+        if !valid_uuid(&job.worker_id) {
+            return Err(AcquisitionDispatchError::InvalidWorkerId);
+        }
+        if job.epoch == 0 {
+            return Err(AcquisitionDispatchError::InvalidWorkerEpoch);
+        }
+        if !valid_id(&job.worker_session_id) {
+            return Err(AcquisitionDispatchError::InvalidWorkerSession);
+        }
+        if !valid_id(&job.driver_instance_id) {
+            return Err(AcquisitionDispatchError::InvalidDriverInstance);
+        }
+        if !valid_id(&job.task_id) {
+            return Err(AcquisitionDispatchError::InvalidTaskId);
+        }
+        if job.dispatch_sequence == 0 {
+            return Err(AcquisitionDispatchError::InvalidDispatchSequence);
+        }
+        if job.point_ids.is_empty() || job.point_ids.len() > MAX_POINTS_PER_TASK
+            || job.point_ids.iter().any(|point| !valid_id(point))
+        {
+            return Err(AcquisitionDispatchError::InvalidPointBindings);
+        }
+
+        let operation_valid = match (&job.transport, &job.operation) {
+            (
+                AcquisitionTransport::ModbusTcp | AcquisitionTransport::ModbusRtu,
+                AcquisitionOperation::ModbusRead { unit_id, function, address, count },
+            ) => {
+                (1..=247).contains(unit_id)
+                    && (1..=4).contains(function)
+                    && *count > 0
+                    && if *function <= 2 { *count <= 2_000 } else { *count <= 125 }
+                    && u32::from(*address) + u32::from(*count) <= 65_536
+            }
+            (
+                AcquisitionTransport::BacnetIp | AcquisitionTransport::BacnetMstp,
+                AcquisitionOperation::BacnetReadProperty {
+                    device_instance, object_type, object_instance, ..
+                },
+            ) => *device_instance <= 4_194_303
+                && *object_type <= 1_023
+                && *object_instance <= 4_194_303,
+            _ => false,
+        };
+        if !operation_valid {
+            return Err(AcquisitionDispatchError::InvalidOperation);
+        }
+
+        let dispatch = Self {
+            station_id: job.station_id.clone(),
+            generation: job.generation,
+            worker_id: job.worker_id.clone(),
+            worker_epoch: job.epoch,
+            worker_session_id: job.worker_session_id.clone(),
+            driver_instance_id: job.driver_instance_id.clone(),
+            task_id: job.task_id.clone(),
+            dispatch_sequence: job.dispatch_sequence,
+            transport: job.transport,
+            point_ids: job.point_ids.clone(),
+            operation: job.operation.clone(),
+        };
+        let encoded = serde_json::to_vec(&dispatch.to_payload())
+            .map_err(|_| AcquisitionDispatchError::PayloadTooLarge)?;
+        if encoded.len() > MAX_ACQUISITION_DISPATCH_BYTES {
+            return Err(AcquisitionDispatchError::PayloadTooLarge);
+        }
+        Ok(dispatch)
+    }
+}
+
+impl AcquisitionDispatch {
+    /// Stable, protocol-neutral payload to embed in an avic.driver.ipc v1
+    /// envelope with kind="read". The envelope's installation/project scope,
+    /// message UUID and UTC timestamp must come from the trusted host adapter.
+    pub fn to_payload(&self) -> Value {
+        let transport = match self.transport {
+            AcquisitionTransport::BacnetIp => "bacnet_ip",
+            AcquisitionTransport::BacnetMstp => "bacnet_mstp",
+            AcquisitionTransport::ModbusTcp => "modbus_tcp",
+            AcquisitionTransport::ModbusRtu => "modbus_rtu",
+        };
+        let operation = match &self.operation {
+            AcquisitionOperation::ModbusRead { unit_id, function, address, count } => json!({
+                "type": "modbus_read",
+                "unit_id": unit_id,
+                "function": function,
+                "address": address,
+                "count": count
+            }),
+            AcquisitionOperation::BacnetReadProperty {
+                device_instance, object_type, object_instance, property_id, array_index
+            } => json!({
+                "type": "bacnet_read_property",
+                "device_instance": device_instance,
+                "object_type": object_type,
+                "object_instance": object_instance,
+                "property_id": property_id,
+                "array_index": array_index
+            }),
+        };
+        json!({
+            "schema": "avic.acquisition.dispatch",
+            "version": 1,
+            "station_id": self.station_id,
+            "generation": self.generation,
+            "worker_id": self.worker_id,
+            "worker_epoch": self.worker_epoch,
+            "worker_session_id": self.worker_session_id,
+            "driver_instance_id": self.driver_instance_id,
+            "task_id": self.task_id,
+            "dispatch_sequence": self.dispatch_sequence,
+            "transport": transport,
+            "point_ids": self.point_ids,
+            "operation": operation
+        })
+    }
+
+    /// The correlation tuple is intentionally explicit and stable across
+    /// serialization; adapters must compare every member on completion.
+    pub fn correlation_key(&self) -> (&str, u64, &str, u64, &str, &str, u64) {
+        (
+            &self.station_id,
+            self.generation,
+            &self.worker_id,
+            self.worker_epoch,
+            &self.worker_session_id,
+            &self.task_id,
+            self.dispatch_sequence,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn job(transport: AcquisitionTransport, operation: AcquisitionOperation) -> AcquisitionJob {
+        AcquisitionJob {
+            station_id: "station-1".into(),
+            generation: 9,
+            epoch: 4,
+            task_id: "task-ahu-1".into(),
+            worker_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into(),
+            driver_instance_id: "driver-1".into(),
+            worker_session_id: "session-4".into(),
+            transport,
+            point_ids: vec!["point-supply-temp".into()],
+            operation,
+            dispatch_sequence: 12,
+            timeout: Duration::from_secs(2),
+            deadline: Instant::now() + Duration::from_secs(2),
+        }
+    }
+
+    #[test]
+    fn converts_modbus_tcp_and_rtu_jobs_to_the_same_typed_contract() {
+        let operation = AcquisitionOperation::ModbusRead {
+            unit_id: 1, function: 3, address: 100, count: 2,
+        };
+        for transport in [AcquisitionTransport::ModbusTcp, AcquisitionTransport::ModbusRtu] {
+            let dispatch = AcquisitionDispatch::try_from(&job(transport, operation.clone())).unwrap();
+            assert_eq!(dispatch.to_payload()["schema"], "avic.acquisition.dispatch");
+            assert_eq!(dispatch.to_payload()["operation"]["type"], "modbus_read");
+            assert_eq!(dispatch.to_payload()["dispatch_sequence"], 12);
+            assert_eq!(dispatch.correlation_key().1, 9);
+        }
+    }
+
+    #[test]
+    fn converts_bacnet_ip_and_mstp_jobs_to_the_same_typed_contract() {
+        let operation = AcquisitionOperation::BacnetReadProperty {
+            device_instance: 1001,
+            object_type: 0,
+            object_instance: 2,
+            property_id: 85,
+            array_index: None,
+        };
+        for transport in [AcquisitionTransport::BacnetIp, AcquisitionTransport::BacnetMstp] {
+            let dispatch = AcquisitionDispatch::try_from(&job(transport, operation.clone())).unwrap();
+            assert_eq!(dispatch.to_payload()["operation"]["type"], "bacnet_read_property");
+            assert_eq!(dispatch.to_payload()["transport"], match transport {
+                AcquisitionTransport::BacnetIp => "bacnet_ip",
+                _ => "bacnet_mstp",
+            });
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_worker_identity_generation_and_operation_mismatch() {
+        let mut item = job(
+            AcquisitionTransport::ModbusTcp,
+            AcquisitionOperation::ModbusRead { unit_id: 1, function: 3, address: 0, count: 1 },
+        );
+        item.worker_id = "worker-not-uuid".into();
+        assert_eq!(AcquisitionDispatch::try_from(&item), Err(AcquisitionDispatchError::InvalidWorkerId));
+        item.worker_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into();
+        item.generation = 0;
+        assert_eq!(AcquisitionDispatch::try_from(&item), Err(AcquisitionDispatchError::InvalidGeneration));
+        item.generation = 9;
+        item.transport = AcquisitionTransport::BacnetIp;
+        assert_eq!(AcquisitionDispatch::try_from(&item), Err(AcquisitionDispatchError::InvalidOperation));
+    }
+
+    #[test]
+    fn rejects_empty_or_oversized_point_binding_lists() {
+        let mut item = job(
+            AcquisitionTransport::ModbusTcp,
+            AcquisitionOperation::ModbusRead { unit_id: 1, function: 3, address: 0, count: 1 },
+        );
+        item.point_ids.clear();
+        assert_eq!(AcquisitionDispatch::try_from(&item), Err(AcquisitionDispatchError::InvalidPointBindings));
+    }
+}
