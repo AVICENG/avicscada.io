@@ -16,7 +16,7 @@ use serde::Serialize;
 use std::sync::Arc;
 use axum::middleware;
 mod security;
-pub use security::{DenyAllSessions, SessionError, SessionPrincipal, SessionVerifier};
+pub use security::{require_permission, AuthorizationError, AuthorizationScope, DenyAllSessions, SessionError, SessionPrincipal, SessionVerifier};
 use std::{
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
@@ -155,6 +155,10 @@ mod tests {
             Ok(SessionPrincipal {
                 user_id: "test-user".into(),
                 permissions: ["api:read".to_owned(), "api:write".to_owned()].into_iter().collect(),
+                installation_ids: ["*".to_owned()].into_iter().collect(),
+                project_ids: ["*".to_owned()].into_iter().collect(),
+                station_ids: ["*".to_owned()].into_iter().collect(),
+                mfa_verified: false,
                 csrf_token: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC".into(),
             })
         }
