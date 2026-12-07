@@ -53,35 +53,27 @@ pub fn authorize_session_scope(
     scope: &AuthorizationScope,
     now_unix: u64,
 ) -> Result<SessionAuthorization, SessionAuthorizationError> {
-    let session = store
-        .touch_session(session_token, now_unix)
-        .map_err(map_store_error)?;
-    let user = store.user_by_id(&session.user_id).map_err(map_store_error)?;
-
-    if !user.enabled || user.auth_epoch != session.user_auth_epoch {
-        return Err(SessionAuthorizationError::Unauthenticated);
-    }
-
-    let principal =
-        AuthenticatedPrincipal::from_authenticated_user(user.user_id.clone(), user.auth_epoch)
-            .map_err(|_| SessionAuthorizationError::Unauthenticated)?;
-
     let snapshot = store
-        .rbac_snapshot()
-        .map_err(|_| SessionAuthorizationError::Unavailable)?;
+        .session_authorization_snapshot(session_token, now_unix)
+        .map_err(map_store_error)?;
+    let principal = AuthenticatedPrincipal::from_authenticated_user(
+        snapshot.user.user_id.clone(),
+        snapshot.user.auth_epoch,
+    )
+    .map_err(|_| SessionAuthorizationError::Unauthenticated)?;
     let decision = authorize(
         &principal,
         permission,
         scope,
-        &snapshot.roles,
-        &snapshot.grants,
+        &snapshot.rbac.roles,
+        &snapshot.rbac.grants,
     );
 
     Ok(SessionAuthorization {
-        user_id: user.user_id,
-        session_id: session.session_id,
-        user_auth_epoch: session.user_auth_epoch,
-        csrf_token_hash: session.csrf_token_hash,
+        user_id: snapshot.user.user_id,
+        session_id: snapshot.session.session_id,
+        user_auth_epoch: snapshot.session.user_auth_epoch,
+        csrf_token_hash: snapshot.session.csrf_token_hash,
         decision,
     })
 }
