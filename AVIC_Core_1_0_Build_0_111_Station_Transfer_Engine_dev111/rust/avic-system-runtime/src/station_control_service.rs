@@ -551,7 +551,7 @@ impl StationRuntimeControlClient {
 
     /// Install the AVAQ identity only after OS peer authentication and
     /// obtain the matching active Station control binding from Runtime.
-    pub fn install_acquisition_session(
+    pub(crate) fn install_acquisition_session(
         &self,
         acquisition_binding: AuthenticatedAcquisitionBinding,
         control_binding: TrustedWorkerIngressBinding,
@@ -571,7 +571,7 @@ impl StationRuntimeControlClient {
 
     /// Register only compiler/Artifact-derived acquisition tasks and their
     /// exact decoder-to-Point bindings.
-    pub fn register_acquisition_task(
+    pub(crate) fn register_acquisition_task(
         &self,
         task: AcquisitionTask,
         point_bindings: Vec<AcquisitionPointBinding>,
@@ -591,7 +591,7 @@ impl StationRuntimeControlClient {
 
     /// Authenticated transport adapters publish decoded AVAQ events without
     /// blocking the Station Runtime owner. Queue saturation is returned intact.
-    pub fn publish_acquisition_event(
+    pub(crate) fn publish_acquisition_event(
         &self,
         binding: &AuthenticatedAcquisitionBinding,
         event: AcquisitionChannelEvent,
@@ -601,7 +601,7 @@ impl StationRuntimeControlClient {
 
     /// Bounded platform-dispatch handoff. A dedicated transport task consumes
     /// these typed requests and performs UDS/Named Pipe I/O outside Runtime.
-    pub fn try_receive_acquisition_dispatch(
+    pub(crate) fn try_receive_acquisition_dispatch(
         &self,
     ) -> Result<Option<AcquisitionDispatchRequest>, StationDataPlaneError> {
         let receiver = self
