@@ -459,6 +459,18 @@ pub trait StationRuntimeControlClient: Send + Sync {
     ) -> Result<(), &'static str> {
         Err("station_runtime_acquisition_plan_registration_not_implemented")
     }
+    fn poll_acquisition_jobs(&self, _max_jobs: usize) -> Result<Vec<crate::acquisition_scheduler::AcquisitionJob>, &'static str> {
+        Err("station_runtime_acquisition_poll_not_implemented")
+    }
+    fn expire_acquisition_jobs(&self) -> Result<Vec<crate::acquisition_scheduler::ExpiredAcquisition>, &'static str> {
+        Err("station_runtime_acquisition_expiry_not_implemented")
+    }
+    fn complete_acquisition_job(&self, _task_id: &str, _dispatch_sequence: u64) -> Result<(), &'static str> {
+        Err("station_runtime_acquisition_completion_not_implemented")
+    }
+    fn reject_acquisition_job(&self, _task_id: &str, _dispatch_sequence: u64) -> Result<(), &'static str> {
+        Err("station_runtime_acquisition_rejection_not_implemented")
+    }
     fn revoke_binding(&self, session_id: &str) -> Result<(), &'static str>;
 
     /// Read the Station Runtime owner's monotonic clock used for lease deadlines.
