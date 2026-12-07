@@ -5,10 +5,10 @@
 //! correlation fences; it does not perform I/O or publish telemetry.
 //! Protocol-specific wire encoding remains the responsibility of C Workers.
 
-use crate::ipc::{IpcEnvelope, WorkerScope};
 use crate::acquisition_scheduler::{
     AcquisitionJob, AcquisitionOperation, AcquisitionTransport, MAX_POINTS_PER_TASK,
 };
+use crate::ipc::{IpcEnvelope, WorkerScope};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -19,8 +19,17 @@ pub const MAX_ACQUISITION_DISPATCH_BYTES: usize = 64 * 1024;
 /// configuration in the active Station Artifact. It contains no credentials.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkerReadProfile {
-    BacnetIp { host: String, device_instance: u32, timeout_ms: u32 },
-    ModbusTcp { host: String, port: u16, configured_unit_id: u8, timeout_ms: u32 },
+    BacnetIp {
+        host: String,
+        device_instance: u32,
+        timeout_ms: u32,
+    },
+    ModbusTcp {
+        host: String,
+        port: u16,
+        configured_unit_id: u8,
+        timeout_ms: u32,
+    },
     ModbusRtu {
         serial_port: String,
         baud_rate: u32,
@@ -134,7 +143,8 @@ impl TryFrom<&AcquisitionJob> for AcquisitionDispatch {
         if job.dispatch_sequence == 0 {
             return Err(AcquisitionDispatchError::InvalidDispatchSequence);
         }
-        if job.point_ids.is_empty() || job.point_ids.len() > MAX_POINTS_PER_TASK
+        if job.point_ids.is_empty()
+            || job.point_ids.len() > MAX_POINTS_PER_TASK
             || job.point_ids.iter().any(|point| !valid_id(point))
         {
             return Err(AcquisitionDispatchError::InvalidPointBindings);
@@ -143,22 +153,36 @@ impl TryFrom<&AcquisitionJob> for AcquisitionDispatch {
         let operation_valid = match (&job.transport, &job.operation) {
             (
                 AcquisitionTransport::ModbusTcp | AcquisitionTransport::ModbusRtu,
-                AcquisitionOperation::ModbusRead { unit_id, function, address, count },
+                AcquisitionOperation::ModbusRead {
+                    unit_id,
+                    function,
+                    address,
+                    count,
+                },
             ) => {
                 (1..=247).contains(unit_id)
                     && (1..=4).contains(function)
                     && *count > 0
-                    && if *function <= 2 { *count <= 2_000 } else { *count <= 125 }
+                    && if *function <= 2 {
+                        *count <= 2_000
+                    } else {
+                        *count <= 125
+                    }
                     && u32::from(*address) + u32::from(*count) <= 65_536
             }
             (
                 AcquisitionTransport::BacnetIp | AcquisitionTransport::BacnetMstp,
                 AcquisitionOperation::BacnetReadProperty {
-                    device_instance, object_type, object_instance, ..
+                    device_instance,
+                    object_type,
+                    object_instance,
+                    ..
                 },
-            ) => *device_instance <= 4_194_303
-                && *object_type <= 1_023
-                && *object_instance <= 4_194_303,
+            ) => {
+                *device_instance <= 4_194_303
+                    && *object_type <= 1_023
+                    && *object_instance <= 4_194_303
+            }
             _ => false,
         };
         if !operation_valid {
@@ -237,8 +261,8 @@ impl AcquisitionDispatch {
         if bytes.len() > MAX_ACQUISITION_DISPATCH_BYTES {
             return Err(AcquisitionDispatchError::PayloadTooLarge);
         }
-        let parsed = IpcEnvelope::parse(&bytes)
-            .map_err(|_| AcquisitionDispatchError::InvalidTimestamp)?;
+        let parsed =
+            IpcEnvelope::parse(&bytes).map_err(|_| AcquisitionDispatchError::InvalidTimestamp)?;
         parsed
             .validate_outbound_request(scope, self.generation, ipc_sequence - 1)
             .map_err(|_| AcquisitionDispatchError::InvalidEnvelopeIdentity)?;
@@ -256,13 +280,24 @@ impl AcquisitionDispatch {
             (
                 AcquisitionTransport::BacnetIp,
                 AcquisitionOperation::BacnetReadProperty {
-                    device_instance, object_type, object_instance, property_id, array_index
+                    device_instance,
+                    object_type,
+                    object_instance,
+                    property_id,
+                    array_index,
                 },
-                WorkerReadProfile::BacnetIp { host, device_instance: configured_device, timeout_ms },
+                WorkerReadProfile::BacnetIp {
+                    host,
+                    device_instance: configured_device,
+                    timeout_ms,
+                },
             ) => {
-                if !valid_id(host) || *configured_device != *device_instance
-                    || *timeout_ms < 100 || *timeout_ms > 30_000
-                    || self.timeout < Duration::from_millis(u64::from(*timeout_ms)) {
+                if !valid_id(host)
+                    || *configured_device != *device_instance
+                    || *timeout_ms < 100
+                    || *timeout_ms > 30_000
+                    || self.timeout < Duration::from_millis(u64::from(*timeout_ms))
+                {
                     return Err(AcquisitionDispatchError::WorkerProfileMismatch);
                 }
                 Ok(json!({
@@ -277,12 +312,26 @@ impl AcquisitionDispatch {
             }
             (
                 AcquisitionTransport::ModbusTcp,
-                AcquisitionOperation::ModbusRead { unit_id, function, address, count },
-                WorkerReadProfile::ModbusTcp { host, port, configured_unit_id, timeout_ms },
+                AcquisitionOperation::ModbusRead {
+                    unit_id,
+                    function,
+                    address,
+                    count,
+                },
+                WorkerReadProfile::ModbusTcp {
+                    host,
+                    port,
+                    configured_unit_id,
+                    timeout_ms,
+                },
             ) => {
-                if !valid_id(host) || *port == 0 || *configured_unit_id != *unit_id
-                    || *timeout_ms < 100 || *timeout_ms > 10_000
-                    || self.timeout < Duration::from_millis(u64::from(*timeout_ms)) {
+                if !valid_id(host)
+                    || *port == 0
+                    || *configured_unit_id != *unit_id
+                    || *timeout_ms < 100
+                    || *timeout_ms > 10_000
+                    || self.timeout < Duration::from_millis(u64::from(*timeout_ms))
+                {
                     return Err(AcquisitionDispatchError::WorkerProfileMismatch);
                 }
                 Ok(json!({
@@ -298,14 +347,28 @@ impl AcquisitionDispatch {
             }
             (
                 AcquisitionTransport::ModbusRtu,
-                AcquisitionOperation::ModbusRead { unit_id, function, address, count },
+                AcquisitionOperation::ModbusRead {
+                    unit_id,
+                    function,
+                    address,
+                    count,
+                },
                 WorkerReadProfile::ModbusRtu {
-                    serial_port, baud_rate, parity, data_bits, stop_bits, rts_mode,
-                    configured_unit_ids, timeout_ms
+                    serial_port,
+                    baud_rate,
+                    parity,
+                    data_bits,
+                    stop_bits,
+                    rts_mode,
+                    configured_unit_ids,
+                    timeout_ms,
                 },
             ) => {
                 if !valid_id(serial_port)
-                    || !matches!(*baud_rate, 1200 | 2400 | 4800 | 9600 | 19200 | 38400 | 57600 | 115200)
+                    || !matches!(
+                        *baud_rate,
+                        1200 | 2400 | 4800 | 9600 | 19200 | 38400 | 57600 | 115200
+                    )
                     || !matches!(*parity, 'N' | 'E' | 'O')
                     || !(5..=8).contains(data_bits)
                     || !matches!(*stop_bits, 1 | 2)
@@ -313,9 +376,19 @@ impl AcquisitionDispatch {
                     || configured_unit_ids.is_empty()
                     || configured_unit_ids.len() > 247
                     || configured_unit_ids.iter().any(|id| !(1..=247).contains(id))
-                    || configured_unit_ids.iter().copied().collect::<BTreeSet<_>>().len() != configured_unit_ids.len()
-                    || configured_unit_ids.iter().filter(|id| **id == *unit_id).count() != 1
-                    || *timeout_ms < 100 || *timeout_ms > 10_000
+                    || configured_unit_ids
+                        .iter()
+                        .copied()
+                        .collect::<BTreeSet<_>>()
+                        .len()
+                        != configured_unit_ids.len()
+                    || configured_unit_ids
+                        .iter()
+                        .filter(|id| **id == *unit_id)
+                        .count()
+                        != 1
+                    || *timeout_ms < 100
+                    || *timeout_ms > 10_000
                     || self.timeout < Duration::from_millis(u64::from(*timeout_ms))
                 {
                     return Err(AcquisitionDispatchError::WorkerProfileMismatch);
@@ -361,8 +434,8 @@ impl AcquisitionDispatch {
         {
             return Err(AcquisitionDispatchError::StaleReadReply);
         }
-        let envelope = IpcEnvelope::parse(body)
-            .map_err(|_| AcquisitionDispatchError::InvalidReadReply)?;
+        let envelope =
+            IpcEnvelope::parse(body).map_err(|_| AcquisitionDispatchError::InvalidReadReply)?;
         envelope
             .validate_scope(scope)
             .map_err(|_| AcquisitionDispatchError::StaleReadReply)?;
@@ -398,7 +471,12 @@ impl AcquisitionDispatch {
             AcquisitionTransport::ModbusRtu => "modbus_rtu",
         };
         let operation = match &self.operation {
-            AcquisitionOperation::ModbusRead { unit_id, function, address, count } => json!({
+            AcquisitionOperation::ModbusRead {
+                unit_id,
+                function,
+                address,
+                count,
+            } => json!({
                 "type": "modbus_read",
                 "unit_id": unit_id,
                 "function": function,
@@ -406,7 +484,11 @@ impl AcquisitionDispatch {
                 "count": count
             }),
             AcquisitionOperation::BacnetReadProperty {
-                device_instance, object_type, object_instance, property_id, array_index
+                device_instance,
+                object_type,
+                object_instance,
+                property_id,
+                array_index,
             } => json!({
                 "type": "bacnet_read_property",
                 "device_instance": device_instance,
@@ -474,10 +556,17 @@ mod tests {
     #[test]
     fn converts_modbus_tcp_and_rtu_jobs_to_the_same_typed_contract() {
         let operation = AcquisitionOperation::ModbusRead {
-            unit_id: 1, function: 3, address: 100, count: 2,
+            unit_id: 1,
+            function: 3,
+            address: 100,
+            count: 2,
         };
-        for transport in [AcquisitionTransport::ModbusTcp, AcquisitionTransport::ModbusRtu] {
-            let dispatch = AcquisitionDispatch::try_from(&job(transport, operation.clone())).unwrap();
+        for transport in [
+            AcquisitionTransport::ModbusTcp,
+            AcquisitionTransport::ModbusRtu,
+        ] {
+            let dispatch =
+                AcquisitionDispatch::try_from(&job(transport, operation.clone())).unwrap();
             assert_eq!(dispatch.to_payload()["schema"], "avic.acquisition.dispatch");
             assert_eq!(dispatch.to_payload()["operation"]["type"], "modbus_read");
             assert_eq!(dispatch.to_payload()["dispatch_sequence"], 12);
@@ -494,13 +583,23 @@ mod tests {
             property_id: 85,
             array_index: None,
         };
-        for transport in [AcquisitionTransport::BacnetIp, AcquisitionTransport::BacnetMstp] {
-            let dispatch = AcquisitionDispatch::try_from(&job(transport, operation.clone())).unwrap();
-            assert_eq!(dispatch.to_payload()["operation"]["type"], "bacnet_read_property");
-            assert_eq!(dispatch.to_payload()["transport"], match transport {
-                AcquisitionTransport::BacnetIp => "bacnet_ip",
-                _ => "bacnet_mstp",
-            });
+        for transport in [
+            AcquisitionTransport::BacnetIp,
+            AcquisitionTransport::BacnetMstp,
+        ] {
+            let dispatch =
+                AcquisitionDispatch::try_from(&job(transport, operation.clone())).unwrap();
+            assert_eq!(
+                dispatch.to_payload()["operation"]["type"],
+                "bacnet_read_property"
+            );
+            assert_eq!(
+                dispatch.to_payload()["transport"],
+                match transport {
+                    AcquisitionTransport::BacnetIp => "bacnet_ip",
+                    _ => "bacnet_mstp",
+                }
+            );
         }
     }
 
@@ -508,23 +607,42 @@ mod tests {
     fn rejects_invalid_worker_identity_generation_and_operation_mismatch() {
         let mut item = job(
             AcquisitionTransport::ModbusTcp,
-            AcquisitionOperation::ModbusRead { unit_id: 1, function: 3, address: 0, count: 1 },
+            AcquisitionOperation::ModbusRead {
+                unit_id: 1,
+                function: 3,
+                address: 0,
+                count: 1,
+            },
         );
         item.worker_id = "worker-not-uuid".into();
-        assert_eq!(AcquisitionDispatch::try_from(&item), Err(AcquisitionDispatchError::InvalidWorkerId));
+        assert_eq!(
+            AcquisitionDispatch::try_from(&item),
+            Err(AcquisitionDispatchError::InvalidWorkerId)
+        );
         item.worker_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d5".into();
         item.generation = 0;
-        assert_eq!(AcquisitionDispatch::try_from(&item), Err(AcquisitionDispatchError::InvalidGeneration));
+        assert_eq!(
+            AcquisitionDispatch::try_from(&item),
+            Err(AcquisitionDispatchError::InvalidGeneration)
+        );
         item.generation = 9;
         item.transport = AcquisitionTransport::BacnetIp;
-        assert_eq!(AcquisitionDispatch::try_from(&item), Err(AcquisitionDispatchError::InvalidOperation));
+        assert_eq!(
+            AcquisitionDispatch::try_from(&item),
+            Err(AcquisitionDispatchError::InvalidOperation)
+        );
     }
 
     #[test]
     fn encodes_strict_ipc_read_request_from_trusted_worker_scope() {
         let job = job(
             AcquisitionTransport::ModbusTcp,
-            AcquisitionOperation::ModbusRead { unit_id: 1, function: 3, address: 100, count: 2 },
+            AcquisitionOperation::ModbusRead {
+                unit_id: 1,
+                function: 3,
+                address: 100,
+                count: 2,
+            },
         );
         let dispatch = AcquisitionDispatch::try_from(&job).unwrap();
         let scope = WorkerScope {
@@ -534,15 +652,20 @@ mod tests {
             driver_instance_id: "driver-1".into(),
             worker_id: job.worker_id.clone(),
         };
-        let bytes = dispatch.encode_ipc_read_request(
-            &scope,
-            &WorkerReadProfile::ModbusTcp {
-                host: "10.10.10.2".into(), port: 502, configured_unit_id: 1, timeout_ms: 2000,
-            },
-            "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6",
-            2,
-            "2026-12-07T12:00:00.000Z",
-        ).unwrap();
+        let bytes = dispatch
+            .encode_ipc_read_request(
+                &scope,
+                &WorkerReadProfile::ModbusTcp {
+                    host: "10.10.10.2".into(),
+                    port: 502,
+                    configured_unit_id: 1,
+                    timeout_ms: 2000,
+                },
+                "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6",
+                2,
+                "2026-12-07T12:00:00.000Z",
+            )
+            .unwrap();
         let envelope = IpcEnvelope::parse(&bytes).unwrap();
         assert_eq!(envelope.kind, "read");
         assert_eq!(envelope.generation, 9);
@@ -558,19 +681,26 @@ mod tests {
     fn emits_exact_modbus_rtu_read_fields_required_by_worker() {
         let job = job(
             AcquisitionTransport::ModbusRtu,
-            AcquisitionOperation::ModbusRead { unit_id: 7, function: 4, address: 12, count: 3 },
+            AcquisitionOperation::ModbusRead {
+                unit_id: 7,
+                function: 4,
+                address: 12,
+                count: 3,
+            },
         );
         let dispatch = AcquisitionDispatch::try_from(&job).unwrap();
-        let payload = dispatch.worker_read_payload(&WorkerReadProfile::ModbusRtu {
-            serial_port: "COM10".into(),
-            baud_rate: 19200,
-            parity: 'E',
-            data_bits: 8,
-            stop_bits: 1,
-            rts_mode: "none".into(),
-            configured_unit_ids: vec![7, 8],
-            timeout_ms: 1500,
-        }).unwrap();
+        let payload = dispatch
+            .worker_read_payload(&WorkerReadProfile::ModbusRtu {
+                serial_port: "COM10".into(),
+                baud_rate: 19200,
+                parity: 'E',
+                data_bits: 8,
+                stop_bits: 1,
+                rts_mode: "none".into(),
+                configured_unit_ids: vec![7, 8],
+                timeout_ms: 1500,
+            })
+            .unwrap();
         assert_eq!(payload["protocol"], "modbus-rtu");
         assert_eq!(payload["serial_port"], "COM10");
         assert_eq!(payload["baud_rate"], 19200);
@@ -586,16 +716,21 @@ mod tests {
         let job = job(
             AcquisitionTransport::BacnetIp,
             AcquisitionOperation::BacnetReadProperty {
-                device_instance: 1001, object_type: 0, object_instance: 2,
-                property_id: 85, array_index: None,
+                device_instance: 1001,
+                object_type: 0,
+                object_instance: 2,
+                property_id: 85,
+                array_index: None,
             },
         );
         let dispatch = AcquisitionDispatch::try_from(&job).unwrap();
-        let payload = dispatch.worker_read_payload(&WorkerReadProfile::BacnetIp {
-            host: "10.10.10.2".into(),
-            device_instance: 1001,
-            timeout_ms: 2000,
-        }).unwrap();
+        let payload = dispatch
+            .worker_read_payload(&WorkerReadProfile::BacnetIp {
+                host: "10.10.10.2".into(),
+                device_instance: 1001,
+                timeout_ms: 2000,
+            })
+            .unwrap();
         assert_eq!(payload["host"], "10.10.10.2");
         assert_eq!(payload["device_instance"], 1001);
         assert_eq!(payload["object_type"], 0);
@@ -610,28 +745,43 @@ mod tests {
     fn rejects_worker_profile_transport_mismatch_and_unavailable_mstp() {
         let modbus = job(
             AcquisitionTransport::ModbusTcp,
-            AcquisitionOperation::ModbusRead { unit_id: 1, function: 3, address: 0, count: 1 },
+            AcquisitionOperation::ModbusRead {
+                unit_id: 1,
+                function: 3,
+                address: 0,
+                count: 1,
+            },
         );
         let dispatch = AcquisitionDispatch::try_from(&modbus).unwrap();
         assert_eq!(
             dispatch.worker_read_payload(&WorkerReadProfile::ModbusRtu {
-                serial_port: "COM4".into(), baud_rate: 9600, parity: 'N',
-                data_bits: 8, stop_bits: 1, rts_mode: "none".into(),
-                configured_unit_ids: vec![1], timeout_ms: 2000,
+                serial_port: "COM4".into(),
+                baud_rate: 9600,
+                parity: 'N',
+                data_bits: 8,
+                stop_bits: 1,
+                rts_mode: "none".into(),
+                configured_unit_ids: vec![1],
+                timeout_ms: 2000,
             }),
             Err(AcquisitionDispatchError::UnsupportedWorkerTransport)
         );
         let mstp = job(
             AcquisitionTransport::BacnetMstp,
             AcquisitionOperation::BacnetReadProperty {
-                device_instance: 1001, object_type: 0, object_instance: 2,
-                property_id: 85, array_index: None,
+                device_instance: 1001,
+                object_type: 0,
+                object_instance: 2,
+                property_id: 85,
+                array_index: None,
             },
         );
         let dispatch = AcquisitionDispatch::try_from(&mstp).unwrap();
         assert_eq!(
             dispatch.worker_read_payload(&WorkerReadProfile::BacnetIp {
-                host: "10.10.10.2".into(), device_instance: 1001, timeout_ms: 2000,
+                host: "10.10.10.2".into(),
+                device_instance: 1001,
+                timeout_ms: 2000,
             }),
             Err(AcquisitionDispatchError::UnsupportedWorkerTransport)
         );
@@ -641,7 +791,12 @@ mod tests {
     fn validates_correlated_read_result_and_preserves_dispatch_identity() {
         let task = job(
             AcquisitionTransport::ModbusTcp,
-            AcquisitionOperation::ModbusRead { unit_id: 1, function: 3, address: 100, count: 2 },
+            AcquisitionOperation::ModbusRead {
+                unit_id: 1,
+                function: 3,
+                address: 100,
+                count: 2,
+            },
         );
         let dispatch = AcquisitionDispatch::try_from(&task).unwrap();
         let scope = WorkerScope {
@@ -663,9 +818,15 @@ mod tests {
             "correlation_id": request_id,
             "payload": {"transport_ok": true, "result": {"values": [21, 22]}}
         });
-        let reply = dispatch.validate_read_reply(
-            &serde_json::to_vec(&response).unwrap(), &scope, request_id, 9, 7,
-        ).unwrap();
+        let reply = dispatch
+            .validate_read_reply(
+                &serde_json::to_vec(&response).unwrap(),
+                &scope,
+                request_id,
+                9,
+                7,
+            )
+            .unwrap();
         assert_eq!(reply.dispatch.task_id, "task-ahu-1");
         assert_eq!(reply.dispatch.dispatch_sequence, 12);
         assert_eq!(reply.worker_sequence, 8);
@@ -676,12 +837,19 @@ mod tests {
     fn rejects_stale_generation_wrong_correlation_and_non_read_response() {
         let task = job(
             AcquisitionTransport::ModbusTcp,
-            AcquisitionOperation::ModbusRead { unit_id: 1, function: 3, address: 100, count: 2 },
+            AcquisitionOperation::ModbusRead {
+                unit_id: 1,
+                function: 3,
+                address: 100,
+                count: 2,
+            },
         );
         let dispatch = AcquisitionDispatch::try_from(&task).unwrap();
         let scope = WorkerScope {
-            installation_id: "install-1".into(), project_id: "project-1".into(),
-            station_id: task.station_id.clone(), driver_instance_id: task.driver_instance_id.clone(),
+            installation_id: "install-1".into(),
+            project_id: "project-1".into(),
+            station_id: task.station_id.clone(),
+            driver_instance_id: task.driver_instance_id.clone(),
             worker_id: task.worker_id.clone(),
         };
         let request_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6";
@@ -697,19 +865,37 @@ mod tests {
         let mut stale = base.clone();
         stale["generation"] = json!(8);
         assert_eq!(
-            dispatch.validate_read_reply(&serde_json::to_vec(&stale).unwrap(), &scope, request_id, 9, 7),
+            dispatch.validate_read_reply(
+                &serde_json::to_vec(&stale).unwrap(),
+                &scope,
+                request_id,
+                9,
+                7
+            ),
             Err(AcquisitionDispatchError::StaleReadReply)
         );
         let mut wrong_correlation = base.clone();
         wrong_correlation["correlation_id"] = json!("f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d8");
         assert_eq!(
-            dispatch.validate_read_reply(&serde_json::to_vec(&wrong_correlation).unwrap(), &scope, request_id, 9, 7),
+            dispatch.validate_read_reply(
+                &serde_json::to_vec(&wrong_correlation).unwrap(),
+                &scope,
+                request_id,
+                9,
+                7
+            ),
             Err(AcquisitionDispatchError::StaleReadReply)
         );
         let mut wrong_kind = base;
         wrong_kind["kind"] = json!("status");
         assert_eq!(
-            dispatch.validate_read_reply(&serde_json::to_vec(&wrong_kind).unwrap(), &scope, request_id, 9, 7),
+            dispatch.validate_read_reply(
+                &serde_json::to_vec(&wrong_kind).unwrap(),
+                &scope,
+                request_id,
+                9,
+                7
+            ),
             Err(AcquisitionDispatchError::InvalidReadReply)
         );
     }
@@ -718,7 +904,12 @@ mod tests {
     fn rejects_scope_mismatch_and_reserved_initialize_sequence() {
         let job = job(
             AcquisitionTransport::ModbusTcp,
-            AcquisitionOperation::ModbusRead { unit_id: 1, function: 3, address: 100, count: 2 },
+            AcquisitionOperation::ModbusRead {
+                unit_id: 1,
+                function: 3,
+                address: 100,
+                count: 2,
+            },
         );
         let dispatch = AcquisitionDispatch::try_from(&job).unwrap();
         let mut scope = WorkerScope {
@@ -732,7 +923,10 @@ mod tests {
             dispatch.encode_ipc_read_request(
                 &scope,
                 &WorkerReadProfile::ModbusTcp {
-                    host: "10.10.10.2".into(), port: 502, configured_unit_id: 1, timeout_ms: 2000,
+                    host: "10.10.10.2".into(),
+                    port: 502,
+                    configured_unit_id: 1,
+                    timeout_ms: 2000,
                 },
                 "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6",
                 2,
@@ -745,7 +939,10 @@ mod tests {
             dispatch.encode_ipc_read_request(
                 &scope,
                 &WorkerReadProfile::ModbusTcp {
-                    host: "10.10.10.2".into(), port: 502, configured_unit_id: 1, timeout_ms: 2000,
+                    host: "10.10.10.2".into(),
+                    port: 502,
+                    configured_unit_id: 1,
+                    timeout_ms: 2000,
                 },
                 "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6",
                 1,
@@ -759,9 +956,17 @@ mod tests {
     fn rejects_empty_or_oversized_point_binding_lists() {
         let mut item = job(
             AcquisitionTransport::ModbusTcp,
-            AcquisitionOperation::ModbusRead { unit_id: 1, function: 3, address: 0, count: 1 },
+            AcquisitionOperation::ModbusRead {
+                unit_id: 1,
+                function: 3,
+                address: 0,
+                count: 1,
+            },
         );
         item.point_ids.clear();
-        assert_eq!(AcquisitionDispatch::try_from(&item), Err(AcquisitionDispatchError::InvalidPointBindings));
+        assert_eq!(
+            AcquisitionDispatch::try_from(&item),
+            Err(AcquisitionDispatchError::InvalidPointBindings)
+        );
     }
 }
