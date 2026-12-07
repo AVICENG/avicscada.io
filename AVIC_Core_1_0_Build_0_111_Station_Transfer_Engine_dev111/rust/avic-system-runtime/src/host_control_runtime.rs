@@ -425,6 +425,8 @@ fn run_dispatcher_with_watchdog<F>(
         SyncSender<Result<Vec<u8>, HostControlError>>,
     );
     let mut pending_starts: BTreeMap<String, PendingStart> = BTreeMap::new();
+    let mut pending_acquisition_reads: BTreeMap<(String, String), PendingAcquisitionRead> =
+        BTreeMap::new();
 
     'dispatcher: loop {
         let mut watchdog_events = watchdog_tick(&mut supervisor);
@@ -500,6 +502,15 @@ fn run_dispatcher_with_watchdog<F>(
                     let _ = response.send(Ok(bytes));
                 }
             }
+        }
+
+        if let Some(deps) = provisioning_deps.as_ref() {
+            pump_acquisition_dispatch(
+                &mut supervisor,
+                instance_table,
+                deps,
+                &mut pending_acquisition_reads,
+            );
         }
 
         let ledger_poisoned = generation_ledger
