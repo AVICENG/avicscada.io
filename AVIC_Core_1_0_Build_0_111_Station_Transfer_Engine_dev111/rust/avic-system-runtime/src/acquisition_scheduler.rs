@@ -344,6 +344,13 @@ impl AcquisitionScheduler {
             let Some(task) = self.tasks.get_mut(task_id) else {
                 continue;
             };
+            if self.blocked_workers.contains(&task.descriptor.worker_id) {
+                if now >= task.next_deadline {
+                    self.stats.blocked_worker_skips =
+                        self.stats.blocked_worker_skips.saturating_add(1);
+                }
+                continue;
+            }
             if now < task.next_deadline {
                 continue;
             }
@@ -368,11 +375,6 @@ impl AcquisitionScheduler {
                 .ok_or(AcquisitionSchedulerError::InvalidInterval)?;
             self.stats.skipped_periods = self.stats.skipped_periods.saturating_add(skipped);
 
-            if self.blocked_workers.contains(&task.descriptor.worker_id) {
-                self.stats.blocked_worker_skips =
-                    self.stats.blocked_worker_skips.saturating_add(1);
-                continue;
-            }
             if task.in_flight.is_some()
                 || self
                     .worker_in_flight
@@ -514,7 +516,12 @@ impl AcquisitionScheduler {
         if new_epoch <= previous_epoch {
             return Err(AcquisitionSchedulerError::WorkerEpochNotAdvanced);
         }
-        if previous_session == Some(new_session_id) {
+        if previous_session == Some(new_session_id)
+            || self
+                .tasks
+                .values()
+                .any(|task| task.descriptor.worker_session_id == new_session_id)
+        {
             return Err(AcquisitionSchedulerError::WorkerSessionReused);
         }
         for task in self.tasks.values_mut() {
