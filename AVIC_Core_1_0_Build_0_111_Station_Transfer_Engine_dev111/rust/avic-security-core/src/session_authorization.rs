@@ -62,11 +62,9 @@ pub fn authorize_session_scope(
         return Err(SessionAuthorizationError::Unauthenticated);
     }
 
-    let principal = AuthenticatedPrincipal::from_authenticated_user(
-        user.user_id.clone(),
-        user.auth_epoch,
-    )
-    .map_err(|_| SessionAuthorizationError::Unauthenticated)?;
+    let principal =
+        AuthenticatedPrincipal::from_authenticated_user(user.user_id.clone(), user.auth_epoch)
+            .map_err(|_| SessionAuthorizationError::Unauthenticated)?;
 
     let snapshot = store
         .rbac_snapshot()
@@ -150,8 +148,7 @@ mod tests {
         let permission = PermissionId::new("engineering", "tree", "read", 1).unwrap();
         let scope = AuthorizationScope::project("project-a").unwrap();
 
-        let resolved =
-            authorize_session_scope(&store, &token, &permission, &scope, 201).unwrap();
+        let resolved = authorize_session_scope(&store, &token, &permission, &scope, 201).unwrap();
 
         assert_eq!(resolved.user_id, "engineer-01");
         assert_eq!(
