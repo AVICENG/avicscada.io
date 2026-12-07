@@ -1587,9 +1587,11 @@ mod tests {
                 vec![seeded_admin_role()],
                 vec![seeded_admin_grant()],
                 0,
-                200,
-                "role.update",
-                "security-admin",
+                RbacAuditContext {
+                    timestamp_unix: 200,
+                    action: "role.update".into(),
+                    target: "security-admin".into()
+                },
             ),
             Err(SecurityStoreError::RevisionConflict)
         );
