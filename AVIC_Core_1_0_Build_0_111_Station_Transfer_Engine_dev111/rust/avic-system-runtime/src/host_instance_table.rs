@@ -91,6 +91,8 @@ pub struct ProvisionedManifestState {
     pub point_ids: Vec<String>,
     pub fbd_input_bindings: Vec<crate::host_control::FbdInputBinding>,
     pub serial_config: Option<Value>,
+    /// Present only after the trusted Artifact resolver authenticated the detached plan.
+    pub acquisition_plan: Option<crate::acquisition_plan::StationAcquisitionPlanV1>,
 }
 
 /// Ephemeral authority for one live process incarnation; never restored from ledger.
@@ -1151,6 +1153,7 @@ mod tests {
                     point_ids: vec!["ahu.supply_temp".into()],
                     fbd_input_bindings: Vec::new(),
                     serial_config: None,
+                    acquisition_plan: None,
                 },
             )
             .unwrap();
@@ -1261,6 +1264,7 @@ mod tests {
                     point_ids: vec!["ahu.supply_temp".into()],
                     fbd_input_bindings: Vec::new(),
                     serial_config: None,
+                    acquisition_plan: None,
                 },
             )
             .unwrap();
@@ -1505,6 +1509,7 @@ mod tests {
                         point_ids: vec!["ahu.supply_temp".into()],
                         fbd_input_bindings: Vec::new(),
                         serial_config: None,
+                    acquisition_plan: None,
                     },
                 )
                 .unwrap();
