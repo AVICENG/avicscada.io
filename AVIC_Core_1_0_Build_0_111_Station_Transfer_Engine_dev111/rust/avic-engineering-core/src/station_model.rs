@@ -267,7 +267,7 @@ fn validate_address(protocol: ChannelProtocol, address: &DeviceAddress) -> Resul
         | (ChannelProtocol::BacnetMstp, DeviceAddress::BacnetMstp { device_instance, .. }) if *device_instance <= 4_194_303 => Ok(()),
         (ChannelProtocol::BacnetMstp, DeviceAddress::BacnetMstp { mac_address, .. }) if *mac_address <= 127 => Ok(()),
         (ChannelProtocol::ModbusTcp, DeviceAddress::ModbusTcp { unit_id })
-        | (ChannelProtocol::ModbusRtu, DeviceAddress::ModbusRtu { unit_id }) if *unit_id <= 247 => Ok(()),
+        | (ChannelProtocol::ModbusRtu, DeviceAddress::ModbusRtu { unit_id }) if (1..=247).contains(unit_id) => Ok(()),
         _ => Err(()),
     }
 }
@@ -323,6 +323,15 @@ pub fn project_engineering_tree(station: &StationModel) -> Result<Vec<Engineerin
 mod tests {
     use super::*;
 
+    fn sample_serial_endpoint() -> String {
+        #[cfg(windows)]
+        { return "COM5".into(); }
+        #[cfg(unix)]
+        { return "/dev/ttyUSB0".into(); }
+        #[allow(unreachable_code)]
+        String::new()
+    }
+
     fn sample_station() -> StationModel {
         StationModel {
             id: "station-1".into(), name: "Station".into(), revision: 1,
@@ -345,7 +354,7 @@ mod tests {
                 },
                 Network {
                     id: "rs485-1".into(), name: "RS-485".into(), kind: NetworkKind::SerialRs485,
-                    endpoint: "/dev/ttyUSB0".into(),
+                    endpoint: sample_serial_endpoint(),
                     channels: vec![
                         ProtocolChannel { id: "modbus-rtu-1".into(), name: "Modbus RTU".into(),
                             settings: ChannelSettings::ModbusRtu { baud_rate: 9600, parity: SerialParity::Even, data_bits: 8, stop_bits: 1, timeout_ms: 1000, rts_mode: RtsMode::None },
