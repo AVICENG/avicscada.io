@@ -34,7 +34,7 @@ use std::{
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::Semaphore};
 
 const SESSION_COOKIE: &str = "avic_workbench_session";
 const TREE_READ_SCOPE: &str = "engineering.tree.read";
@@ -45,6 +45,7 @@ const MAX_LOGIN_PASSWORD_BYTES: usize = 1024;
 struct HostState {
     store: UserSessionStore,
     login: Arc<LoginService>,
+    login_slots: Arc<Semaphore>,
 }
 
 #[derive(Deserialize)]
@@ -142,12 +143,19 @@ async fn login(
         return error(StatusCode::BAD_REQUEST, "invalid_request");
     }
 
+    let permit = match state.login_slots.clone().try_acquire_owned() {
+        Ok(value) => value,
+        Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "authentication_busy"),
+    };
     let service = state.login.clone();
     let username = input.username;
     let password = input.password;
     let now = now_unix();
-    let result =
-        tokio::task::spawn_blocking(move || service.login(&username, &password, now)).await;
+    let result = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        service.login(&username, &password, now)
+    })
+    .await;
     let session = match result {
         Ok(Ok(session)) => session,
         Ok(Err(LoginError::InvalidCredentials)) => {
@@ -368,6 +376,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let state = HostState {
         store: security_store,
         login: Arc::new(login_service),
+        login_slots: Arc::new(Semaphore::new(4)),
     };
     let app = Router::new()
         .route("/health/live", get(health_live))
