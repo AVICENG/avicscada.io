@@ -96,8 +96,10 @@ function selectNode(node,row) {
   state.selected=node;
   $("detail-title").textContent=node.display_name;
   $("detail-subtitle").textContent=labelFor(node.kind);
+  $("current-path").textContent=node.display_name;
   $("refresh-runtime").disabled=node.kind!=="station";
   renderNodeDetails(node);
+  renderInspector(node);
 }
 function addMeta(container, entries) {
   const dl=document.createElement("dl"); dl.className="meta-grid";
@@ -107,6 +109,13 @@ function addMeta(container, entries) {
     dl.append(dt,dd);
   }
   container.append(dl);
+}
+function renderInspector(node) {
+  const host=$("inspector-content");host.replaceChildren();
+  const dl=document.createElement("dl");dl.className="meta-grid";
+  const entries=[["Name",node.display_name],["Type",node.kind],["Node ID",node.node_id],["Parent",node.parent_id],["Revision",node.object_revision],["State",node.config_state]];
+  for(const [key,value] of entries){const dt=document.createElement("dt");dt.textContent=key;const dd=document.createElement("dd");dd.textContent=value===null||value===undefined?"—":String(value);dl.append(dt,dd);}
+  host.append(dl);
 }
 function renderNodeDetails(node) {
   const host=$("detail-content");host.replaceChildren();
@@ -175,7 +184,7 @@ async function openProject(projectId) {
   state.projectId=projectId.trim();state.selected=null;state.runtimeByStation.clear();state.nodes.clear();state.expanded.clear();
   if(!state.projectId)return;
   $("project-id").value=state.projectId;
-  $("tree-root").replaceChildren();$("detail-title").textContent="Inspector";$("detail-subtitle").textContent="Project: "+state.projectId;$("detail-content").replaceChildren();
+  $("tree-root").replaceChildren();$("detail-title").textContent="Property Sheet";$("detail-subtitle").textContent="Project: "+state.projectId;$("current-path").textContent=state.projectId;$("detail-content").replaceChildren();$("inspector-content").replaceChildren();
   setStatus("Загрузка конфигурационного дерева…");
   try {
     const page=await getJson(makeTreeUrl(`project/${state.projectId}`));
@@ -186,5 +195,21 @@ async function openProject(projectId) {
 $("project-form").addEventListener("submit",event=>{event.preventDefault();openProject($("project-id").value);});
 $("reload-tree").addEventListener("click",()=>openProject(state.projectId));
 $("refresh-runtime").addEventListener("click",refreshRuntime);
+
+document.querySelectorAll(".dock-tab").forEach(tab=>tab.addEventListener("click",()=>{
+  document.querySelectorAll(".dock-tab").forEach(item=>item.classList.toggle("active",item===tab));
+  const palette=tab.dataset.dock==="palette";
+  $("nav-dock-content").hidden=palette;
+  $("palette-dock-content").hidden=!palette;
+}));
+$("close-view").addEventListener("click",()=>{
+  state.selected=null;
+  document.querySelectorAll(".tree-row.selected").forEach(el=>el.classList.remove("selected"));
+  $("detail-title").textContent="Property Sheet";
+  $("detail-subtitle").textContent="Выберите объект в Nav";
+  $("detail-content").innerHTML='<div class="empty-state"><span class="empty-icon">⌖</span><strong>Рабочая область пуста</strong><p>Выберите объект в навигационном дереве, чтобы открыть его Property Sheet.</p></div>';
+  $("inspector-content").innerHTML='<div class="empty-state compact"><strong>Нет выбранного объекта</strong><p>Сведения об объекте и его конфигурации.</p></div>';
+  $("refresh-runtime").disabled=true;
+});
 const params=new URLSearchParams(location.search);const initial=params.get("project");
 if(initial)openProject(initial);else setStatus("Введите Project ID для подключения к Rust API");
