@@ -12,6 +12,7 @@ typedef struct avic_avaq_client avic_avaq_client;
 typedef struct avic_avaq_client_config {
     const char *endpoint;             /* absolute UDS path or \\\\.\\pipe\\avic-avaq-<worker-id> */
     uint32_t expected_server_pid;
+    uint64_t expected_server_start_token; /* kernel process creation/start token */
     uint32_t expected_server_uid;     /* Linux */
     uint32_t expected_server_gid;     /* Linux */
     const char *expected_server_sid;  /* Windows */
