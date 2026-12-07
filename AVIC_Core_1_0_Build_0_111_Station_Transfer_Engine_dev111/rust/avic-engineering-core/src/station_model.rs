@@ -423,18 +423,14 @@ fn validate_address(protocol: ChannelProtocol, address: &DeviceAddress) -> Resul
             DeviceAddress::BacnetIp {
                 device_instance, ..
             },
-        )
-        | (
+        ) if *device_instance <= 4_194_303 => Ok(()),
+        (
             ChannelProtocol::BacnetMstp,
             DeviceAddress::BacnetMstp {
-                device_instance, ..
+                device_instance,
+                mac_address,
             },
-        ) if *device_instance <= 4_194_303 => Ok(()),
-        (ChannelProtocol::BacnetMstp, DeviceAddress::BacnetMstp { mac_address, .. })
-            if *mac_address <= 127 =>
-        {
-            Ok(())
-        }
+        ) if *device_instance <= 4_194_303 && *mac_address <= 127 => Ok(()),
         (ChannelProtocol::ModbusTcp, DeviceAddress::ModbusTcp { unit_id })
         | (ChannelProtocol::ModbusRtu, DeviceAddress::ModbusRtu { unit_id })
             if (1..=247).contains(unit_id) =>
@@ -759,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_mstp_mac_and_modbus_unit_id() {
+    fn rejects_invalid_mstp_mac_address() {
         let mut station = sample_station();
         station.networks[1].channels[1].devices[0].address = DeviceAddress::BacnetMstp {
             device_instance: 2005,
@@ -769,6 +765,34 @@ mod tests {
             station.validate(),
             Err(StationModelError::InvalidDeviceAddress(
                 "mstp-device-5".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_mstp_device_instance() {
+        let mut station = sample_station();
+        station.networks[1].channels[1].devices[0].address = DeviceAddress::BacnetMstp {
+            device_instance: 4_194_304,
+            mac_address: 5,
+        };
+        assert_eq!(
+            station.validate(),
+            Err(StationModelError::InvalidDeviceAddress(
+                "mstp-device-5".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_modbus_unit_id() {
+        let mut station = sample_station();
+        station.networks[1].channels[0].devices[0].address =
+            DeviceAddress::ModbusRtu { unit_id: 248 };
+        assert_eq!(
+            station.validate(),
+            Err(StationModelError::InvalidDeviceAddress(
+                "rtu-unit-1".into()
             ))
         );
     }
