@@ -66,7 +66,7 @@ static int process_start_token_matches(uint32_t pid, uint64_t expected) {
     if (!ok) return 0;
     close = strrchr(line, ')');
     if (!close) return 0;
-    line[strcspn(line, "\\n")] = 0;
+    line[strcspn(line, "\n")] = 0;
     unsigned field = 0;
     token = strtok_r(close + 1, " ", &save);
     while (token) {
