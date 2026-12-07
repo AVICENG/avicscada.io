@@ -4,7 +4,7 @@
 
 static int valid_text(const char *value, size_t capacity) {
     if (!value || capacity == 0u) return 0;
-    const char *terminator = (const char *)memchr(value, '\\0', capacity);
+    const char *terminator = (const char *)memchr(value, '\0', capacity);
     return terminator != NULL && terminator != value;
 }
 
@@ -105,7 +105,10 @@ avic_bacnet_acquisition_queue_status avic_bacnet_acquisition_queue_mark_protocol
 avic_bacnet_acquisition_queue_status avic_bacnet_acquisition_queue_finish(
     avic_bacnet_acquisition_queue *queue,
     const avic_bacnet_avaq_read_request *identity) {
-    if (!queue || !identity) return AVIC_BACNET_ACQ_QUEUE_INVALID;
+    if (!queue || !valid_request(identity) ||
+        queue->head >= AVIC_BACNET_ACQUISITION_QUEUE_CAPACITY ||
+        queue->count > AVIC_BACNET_ACQUISITION_QUEUE_CAPACITY ||
+        (queue->has_active != 0 && queue->has_active != 1)) return AVIC_BACNET_ACQ_QUEUE_INVALID;
     if (!queue->has_active) return AVIC_BACNET_ACQ_QUEUE_NO_ACTIVE;
     if (!same_identity(&queue->active, identity)) return AVIC_BACNET_ACQ_QUEUE_INVALID;
     memset(&queue->active, 0, sizeof(queue->active));
