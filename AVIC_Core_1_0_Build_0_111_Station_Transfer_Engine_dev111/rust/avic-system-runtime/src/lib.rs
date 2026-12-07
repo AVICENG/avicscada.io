@@ -2434,7 +2434,16 @@ impl WorkerSupervisor {
         let frame = dispatch.encode_ipc_read_request(
             &scope, profile, &message_id, sequence, &utc_rfc3339_now(),
         ).map_err(|error| SupervisorError::Ipc(format!("acquisition request rejected: {error:?}")))?;
-        let response_timeout = dispatch.timeout.saturating_add(Duration::from_secs(2));
+        let configured_worker_timeout = match profile {
+            acquisition_dispatch::WorkerReadProfile::BacnetIp { timeout_ms, .. }
+            | acquisition_dispatch::WorkerReadProfile::ModbusTcp { timeout_ms, .. }
+            | acquisition_dispatch::WorkerReadProfile::ModbusRtu { timeout_ms, .. } => {
+                Duration::from_millis(u64::from(*timeout_ms))
+            }
+        };
+        let response_timeout = dispatch.timeout
+            .max(configured_worker_timeout)
+            .saturating_add(Duration::from_secs(2));
         self.enqueue_frame_with_response_timeout(
             &dispatch.worker_id, &frame, DEFAULT_SEND_TIMEOUT, response_timeout,
         )?;
