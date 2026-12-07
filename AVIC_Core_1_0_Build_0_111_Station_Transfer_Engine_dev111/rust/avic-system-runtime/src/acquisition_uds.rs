@@ -233,6 +233,33 @@ impl AcquisitionUdsConnection {
         Ok(())
     }
 
+    /// Execute one owner-issued dispatch on this dedicated Worker transport
+    /// task. Intermediate receipt/protocol events are forwarded; the call
+    /// returns only after ReadResult or NACK completes the channel request.
+    pub(crate) fn serve_runtime_dispatch(
+        &mut self,
+        dispatch: AcquisitionDispatchRequest,
+        ingress: &AcquisitionRuntimeIngress,
+    ) -> Result<(), AcquisitionUdsError> {
+        self.send_runtime_dispatch(dispatch)?;
+        loop {
+            let Some(event) = self.receive_event()? else {
+                continue;
+            };
+            let terminal = matches!(
+                &event,
+                AcquisitionChannelEvent::ReadResult(_)
+                    | AcquisitionChannelEvent::DispatchRejected(_)
+            );
+            ingress
+                .try_publish(&self.binding, event)
+                .map_err(AcquisitionUdsError::RuntimeQueue)?;
+            if terminal {
+                return Ok(());
+            }
+        }
+    }
+
     /// Read one validated event and enqueue it through the bounded Station
     /// Runtime ingress using this connection's authenticated session identity.
     /// Queue saturation is returned with the original event for explicit retry
