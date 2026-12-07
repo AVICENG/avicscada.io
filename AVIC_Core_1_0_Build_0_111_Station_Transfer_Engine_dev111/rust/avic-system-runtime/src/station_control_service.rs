@@ -301,6 +301,30 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .register_acquisition_plan(plan, binding, bacnet_device_instance, self.timeout)
             .map_err(|_| "station_runtime_acquisition_plan_register_failed")
     }
+    fn poll_acquisition_jobs(&self, max_jobs: usize) -> Result<Vec<crate::acquisition_scheduler::AcquisitionJob>, &'static str> {
+        self.client
+            .poll_acquisition_jobs(max_jobs, self.timeout)
+            .map_err(|_| "station_runtime_acquisition_poll_failed")
+    }
+
+    fn expire_acquisition_jobs(&self) -> Result<Vec<crate::acquisition_scheduler::ExpiredAcquisition>, &'static str> {
+        self.client
+            .expire_acquisition_jobs(self.timeout)
+            .map_err(|_| "station_runtime_acquisition_expiry_failed")
+    }
+
+    fn complete_acquisition_job(&self, task_id: &str, dispatch_sequence: u64) -> Result<(), &'static str> {
+        self.client
+            .complete_acquisition_job(task_id.to_owned(), dispatch_sequence, self.timeout)
+            .map_err(|_| "station_runtime_acquisition_completion_failed")
+    }
+
+    fn reject_acquisition_job(&self, task_id: &str, dispatch_sequence: u64) -> Result<(), &'static str> {
+        self.client
+            .reject_acquisition_job(task_id.to_owned(), dispatch_sequence, self.timeout)
+            .map_err(|_| "station_runtime_acquisition_rejection_failed")
+    }
+
     fn revoke_binding(&self, session_id: &str) -> Result<(), &'static str> {
         self.client
             .revoke_binding(session_id.to_owned(), self.timeout)
