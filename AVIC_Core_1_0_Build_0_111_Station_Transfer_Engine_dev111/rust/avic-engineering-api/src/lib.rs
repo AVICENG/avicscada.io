@@ -1010,6 +1010,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn driver_interface_requires_its_explicit_read_scope() {
+        let (app, _root) = fixture_router();
+        let principal = EngineeringPrincipal::new(
+            "engineer-a",
+            [TREE_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/networks/network-a/drivers/driver-a")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
     async fn runtime_overlay_returns_generation_and_preserves_missing_point_value() {
         let root = tempdir().unwrap();
         let registry = standard_logic_block_registry().unwrap();
