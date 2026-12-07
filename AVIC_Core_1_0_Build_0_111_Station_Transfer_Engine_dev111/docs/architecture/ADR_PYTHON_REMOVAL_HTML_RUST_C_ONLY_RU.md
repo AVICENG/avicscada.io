@@ -110,3 +110,27 @@ Release нельзя объявлять Python-free, пока не подтве�
 **Первый обязательный Python-removal implementation gate:** реализовать Rust HTTP Host с same-origin serving для HTML/JS assets, authenticated typed Engineering API, session/RBAC/CSRF/write-audit boundaries и подключением к Rust Engineering Core/Station Runtime. Перенести API по доменам, проверить UI workflow parity и только затем отключать FastAPI/Uvicorn launcher. Не создавать параллельный Python API и не оставлять Python fallback.
 
 Удаление `fastapi`/`uvicorn` из `pyproject.toml` до появления и проверки Rust Host запрещено: это не удалит зависимость по-настоящему, а просто сломает текущий Workbench entrypoint.
+
+
+## 8. Первый исполняемый Rust HTTP Host slice
+
+В PR #186 добавлен отдельный crate `rust/avic-http-host`. Это первый исполняемый шаг миграции, а не заявление о завершённом переносе Workbench.
+
+**Реализовано в исходниках:**
+- Axum/Tokio HTTP process с graceful shutdown.
+- Раздача существующих `avic_core/ui/static/` HTML/CSS/JavaScript assets через тот же origin.
+- Read-only `GET /api/v1/health`, явно возвращающий `engineering_api: not-yet-migrated` и `python_fallback: false`.
+- Bind guard: до реализации authenticated session boundary разрешён только IPv4/IPv6 loopback; внешний bind отклоняется.
+- Базовые response headers: `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Cache-Control: no-store`.
+- Unit tests на loopback enforcement, health response и serving index.html.
+- Отдельный CI job на Linux и Windows: fmt, tests, Clippy.
+
+**Ограничения этого increment:**
+- Rust Host пока не подключён к Engineering Core / Project Store / Station Runtime.
+- Sessions, authentication, RBAC, CSRF, audit и typed domain API ещё не реализованы.
+- Никакие write/command/driver endpoints не открыты.
+- Host пока не заменяет production entrypoint и не включён в installer/service.
+- FastAPI/Uvicorn и Python остаются временным действующим Workbench путём; их удаление сейчас запрещено.
+- Новый crate считается IMPLEMENTED как изолированный HTTP/static-host slice; TESTED — только после зелёных Linux и Windows CI jobs; ACCEPTED как замена Workbench — NO.
+
+**Следующая обязательная последовательность:** Rust session/auth boundary → typed read-only Project/Station API на Rust Store → write API с CSRF/RBAC/audit → миграция доменных сервисов и UI workflows → переключение launcher/installer → clean Windows Python-free acceptance. AVAQ provisioning and C Worker migration continue as separate runtime integration work; HTTP Host must not become an AVWK/AVAQ telemetry proxy.
