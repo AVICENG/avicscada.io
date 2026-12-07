@@ -353,7 +353,10 @@ impl SecurityStore {
     }
 
     pub fn verify_session(&self, token: &str) -> Result<VerifiedSession, SecurityStoreError> {
-        let now = Self::now()?;
+        self.verify_session_at(token, Self::now()?)
+    }
+
+    fn verify_session_at(&self, token: &str, now: i64) -> Result<VerifiedSession, SecurityStoreError> {
         let mut db = self.connect()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let row: Option<(String, String, i64, i64, i64, i64, i64)> = tx.query_row(
