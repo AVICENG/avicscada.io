@@ -7,12 +7,16 @@
 //! boundary and TLS deployment policy are implemented.
 
 use axum::{
-    http::{header, HeaderName, HeaderValue},
+    http::{header, HeaderName, HeaderValue, StatusCode},
     response::IntoResponse,
-    routing::get,
+    routing::{any, get},
     Json, Router,
 };
 use serde::Serialize;
+use std::sync::Arc;
+use axum::middleware;
+mod security;
+pub use security::{DenyAllSessions, SessionPrincipal, SessionVerifier};
 use std::{
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
@@ -82,10 +86,25 @@ async fn health() -> impl IntoResponse {
     })
 }
 
+async fn api_not_implemented() -> impl IntoResponse {
+    (StatusCode::NOT_IMPLEMENTED, "engineering_api_not_migrated")
+}
+
 pub fn build_router(static_dir: impl Into<PathBuf>) -> Router {
+    build_router_with_session_verifier(static_dir, Arc::new(DenyAllSessions))
+}
+
+pub fn build_router_with_session_verifier(
+    static_dir: impl Into<PathBuf>,
+    verifier: Arc<dyn SessionVerifier>,
+) -> Router {
     let static_service = ServeDir::new(static_dir).append_index_html_on_directories(true);
+    let protected_api = Router::new()
+        .route("/*path", any(api_not_implemented))
+        .route_layer(middleware::from_fn_with_state(verifier, security::require_session));
     Router::new()
         .route("/api/v1/health", get(health))
+        .nest("/api/v1", protected_api)
         .fallback_service(static_service)
         .layer(SetResponseHeaderLayer::if_not_present(
             header::X_CONTENT_TYPE_OPTIONS,
