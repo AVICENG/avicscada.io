@@ -2302,12 +2302,18 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn c_uds_client_interoperates_with_rust_worker_endpoint_end_to_end() {
+    fn modbus_c_uds_client_publishes_through_active_rust_runtime_binding() {
+        use crate::control_protocol::{
+            ControlEnvelope, ControlMessageType, CONTROL_PROTOCOL_VERSION,
+        };
+        use crate::control_sync::ProcessIdentity;
         use crate::driver_admission::{
             test_complete_evidence, DriverAdmissionGate, DriverProtocol,
         };
+        use crate::session_auth::{derive_session_key, SessionContext};
         use crate::station_runtime::StationRuntime;
-        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits};
+        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits, WorkerPublishOutcome};
+        use sha2::{Digest, Sha256};
         use std::io::{BufRead, BufReader, Read, Write};
         use std::os::unix::fs::PermissionsExt;
         use std::process::{Command, Stdio};
@@ -2315,7 +2321,7 @@ mod tests {
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let sdk = manifest.join("../../native-workers/worker-data-plane-v1");
         let executable =
-            std::env::temp_dir().join(format!("avic-c-uds-e2e-{}", std::process::id()));
+            std::env::temp_dir().join(format!("avic-modbus-c-uds-e2e-{}", std::process::id()));
         let compile = Command::new("cc")
             .arg("-std=c11")
             .arg("-Wall")
@@ -2333,16 +2339,16 @@ mod tests {
             .arg(sdk.join("transport/avic_worker_uds_client.c"))
             .arg(sdk.join("transport/avic_worker_retry.c"))
             .output()
-            .expect("invoke the platform C compiler for the C/Rust transport test");
+            .expect("invoke the platform C compiler for the C/Rust Modbus Data Plane test");
         assert!(
             compile.status.success(),
             "C helper compile failed: {}",
             String::from_utf8_lossy(&compile.stderr)
         );
 
-        let dir = private_test_dir("c-rust-e2e");
+        let dir = private_test_dir("modbus-c-rust-e2e");
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
-        let path = dir.join("bacnet-a.sock");
+        let path = dir.join("modbus-a.sock");
         let mut child = Command::new(&executable)
             .arg(&path)
             .stdin(Stdio::piped())
@@ -2356,6 +2362,112 @@ mod tests {
         reader.read_line(&mut pid_line).unwrap();
         let client_pid: u32 = pid_line.trim().parse().unwrap();
 
+        let stat = fs::read_to_string(format!("/proc/{client_pid}/stat"))
+            .expect("read live C client process identity");
+        let close = stat.rfind(')').expect("Linux stat comm terminator");
+        let fields = stat[close + 1..].split_whitespace().collect::<Vec<_>>();
+        let start_token = fields
+            .get(19)
+            .expect("Linux process start time field")
+            .parse::<u64>()
+            .expect("valid Linux process start time");
+        let executable_digest: [u8; 32] =
+            Sha256::digest(fs::read(format!("/proc/{client_pid}/exe")).unwrap()).into();
+        let process_identity = ProcessIdentity {
+            pid: client_pid,
+            start_token,
+            executable_sha256: format!("{:x}", executable_digest),
+        };
+
+        let context = SessionContext {
+            station_id: "site-a".into(),
+            worker_id: "modbus-a".into(),
+            driver_instance_id: "modbus-segment-a".into(),
+            artifact_id: "artifact-42".into(),
+            generation: 42,
+            epoch: 7,
+            session_id: "modbus-session-42-7".into(),
+            control_revision: 1,
+            protocol_version: CONTROL_PROTOCOL_VERSION,
+        };
+        let key = derive_session_key(
+            "runtime-control-key-v1",
+            &[0x5a; 32],
+            &context,
+            &[0x11; 32],
+            &[0x22; 32],
+        )
+        .unwrap();
+        let capability_digest = [0x33; 32];
+        let control_frame = |message_type, sequence: u64, payload: Vec<u8>| {
+            ControlEnvelope {
+                message_type,
+                message_id: [sequence as u8; 16],
+                correlation_id: [0xa5; 16],
+                control_revision: context.control_revision,
+                sequence,
+                deadline_monotonic_ns: 1_000_000_000_000,
+                station_id: context.station_id.clone(),
+                worker_id: context.worker_id.clone(),
+                driver_instance_id: context.driver_instance_id.clone(),
+                artifact_id: context.artifact_id.clone(),
+                generation: context.generation,
+                epoch: context.epoch,
+                session_id: context.session_id.clone(),
+                key_id: key.key_id().to_owned(),
+                capability_digest,
+                payload,
+            }
+            .encode_authenticated(&key)
+            .unwrap()
+        };
+        let prepare = control_frame(
+            ControlMessageType::PrepareBinding,
+            1,
+            1_000u64.to_be_bytes().to_vec(),
+        );
+        let mut ready_payload = Vec::with_capacity(44);
+        ready_payload.extend_from_slice(&client_pid.to_be_bytes());
+        ready_payload.extend_from_slice(&start_token.to_be_bytes());
+        ready_payload.extend_from_slice(&executable_digest);
+        let ready = control_frame(
+            ControlMessageType::WorkerReady,
+            2,
+            ready_payload,
+        );
+        let activate = control_frame(
+            ControlMessageType::ActivateBinding,
+            3,
+            Vec::new(),
+        );
+
+        let mut runtime = StationRuntime::new(&context.station_id, context.generation).unwrap();
+        runtime
+            .register_control_session_key(key, &context, capability_digest)
+            .unwrap();
+        runtime.start().unwrap();
+        assert_eq!(
+            runtime
+                .apply_supervisor_control_frame(&context.session_id, &prepare, 100)
+                .unwrap(),
+            crate::station_runtime::RuntimeControlOutcome::BindingPrepared
+        );
+        assert_eq!(
+            runtime
+                .apply_supervisor_control_frame(&context.session_id, &ready, 101)
+                .unwrap(),
+            crate::station_runtime::RuntimeControlOutcome::WorkerReady
+        );
+        assert_eq!(
+            runtime
+                .apply_supervisor_control_frame(&context.session_id, &activate, 102)
+                .unwrap(),
+            crate::station_runtime::RuntimeControlOutcome::BindingActive
+        );
+        let binding = runtime
+            .active_worker_ingress_binding(&context.worker_id, 103)
+            .expect("ACTIVE session with a live lease is required");
+
         let peer = PeerIdentity {
             pid: client_pid,
             uid: unsafe { libc::geteuid() },
@@ -2363,10 +2475,10 @@ mod tests {
         };
         let endpoint = WorkerUdsEndpoint::bind(
             &path,
-            "bacnet-a",
-            "trusted:bacnet-site-a",
+            &context.worker_id,
+            "trusted:modbus-site-a",
             peer,
-            1,
+            context.generation,
             Duration::from_secs(3),
         )
         .unwrap();
@@ -2381,42 +2493,62 @@ mod tests {
         })
         .unwrap();
         let approval = DriverAdmissionGate::evaluate(
-            "bacnet-a",
-            DriverProtocol::BacnetIp,
+            &context.worker_id,
+            DriverProtocol::ModbusTcp,
             test_complete_evidence(),
         )
         .unwrap();
-        hub.register_worker(approval, "trusted:bacnet-site-a")
-            .unwrap();
+        hub.register_worker_with_point_allowlist(
+            approval,
+            "trusted:modbus-site-a",
+            vec!["ahu.supply_temp".to_owned()],
+        )
+        .unwrap();
 
         writeln!(child.stdin.as_mut().unwrap(), "go").unwrap();
         drop(child.stdin.take());
-        let (actual, header, _, count) = endpoint.receive_and_enqueue(&mut hub, 100, 101).unwrap();
+        let (actual, header, _, count) = endpoint
+            .receive_and_enqueue_trusted(
+                &mut hub,
+                &mut runtime,
+                &binding,
+                103,
+                1_000,
+                1_001,
+            )
+            .unwrap();
         let mut child_output = String::new();
         reader.read_to_string(&mut child_output).unwrap();
         let exit = child.wait().unwrap();
         assert!(exit.success(), "C client failed: {child_output}");
         assert_eq!(child_output.trim(), "0 0");
         assert_eq!(actual, peer);
-        assert_eq!(header.worker_id, "bacnet-a");
+        assert_eq!(header.worker_id, "modbus-a");
+        assert_eq!(header.station_generation, 42);
         assert_eq!(header.correlation_id, 77);
         assert_eq!(count, 1);
         assert_eq!(hub.stats().queued_items, 1);
 
-        let mut runtime = StationRuntime::new("site-a", 1).unwrap();
-        runtime.start().unwrap();
-        assert!(matches!(
-            hub.publish_next(&mut runtime, 100),
-            crate::worker_ingress::WorkerPublishOutcome::Quarantined {
-                worker_id,
-                error: crate::station_runtime::PointPublishError::SessionNotAdmitted,
-            } if worker_id == "bacnet-a"
-        ));
-        assert!(runtime.point_snapshot("ahu.supply_temp").is_none());
-        assert_eq!(hub.stats().quarantined_items, 1);
+        assert_eq!(
+            hub.publish_next(&mut runtime, 104),
+            WorkerPublishOutcome::Published {
+                worker_id: "modbus-a".into()
+            }
+        );
+        let point = runtime
+            .point_snapshot("ahu.supply_temp")
+            .expect("trusted Modbus point must be visible in Station Runtime");
+        assert_eq!(point.value, serde_json::json!(22.25));
+        assert_eq!(point.quality, crate::station_runtime::PointQuality::Good);
+        assert_eq!(point.generation, 42);
+        assert_eq!(point.sequence, 1);
+        assert_eq!(hub.stats().queued_items, 0);
+        assert_eq!(hub.stats().quarantined_items, 0);
 
         drop(endpoint);
         fs::remove_dir_all(dir).unwrap();
         let _ = fs::remove_file(executable);
+        let _ = process_identity;
     }
+
 }
