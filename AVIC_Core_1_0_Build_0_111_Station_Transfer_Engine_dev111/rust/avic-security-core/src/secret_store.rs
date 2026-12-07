@@ -341,9 +341,7 @@ mod tests {
 
         assert_ne!(original.as_bytes(), rotated.as_bytes());
         assert_eq!(
-            &new_store
-                .decrypt("totp:user-rotation", &rotated)
-                .unwrap()[..],
+            &new_store.decrypt("totp:user-rotation", &rotated).unwrap()[..],
             b"totp seed bytes"
         );
         assert_eq!(
