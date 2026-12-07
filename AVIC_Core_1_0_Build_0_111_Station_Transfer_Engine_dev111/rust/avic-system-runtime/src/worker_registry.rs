@@ -1446,6 +1446,7 @@ mod registry_load_tests {
         let acquisition_descriptor = serde_json::json!({
             "endpoint": "/run/avic/avaq/worker.sock",
             "expected_server_pid": std::process::id(),
+            "expected_server_start_token": 123456,
             "expected_server_uid": unsafe { libc::geteuid() },
             "expected_server_gid": unsafe { libc::getegid() },
             "connect_timeout_ms": 1000,
