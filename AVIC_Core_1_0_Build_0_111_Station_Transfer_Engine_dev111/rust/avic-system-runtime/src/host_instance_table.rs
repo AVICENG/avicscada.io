@@ -732,6 +732,13 @@ impl HostInstanceTable {
         })
     }
 
+    /// Resolve a live Worker record by the Supervisor-assigned immutable ID.
+    /// Worker IDs are unique in the Host instance table and are never supplied
+    /// by the acquisition task's endpoint/config payload.
+    pub fn get_by_worker_id(&self, worker_id: &str) -> Option<&HostInstanceRecord> {
+        self.current.values().find(|record| record.prepared.spec.id == worker_id)
+    }
+
     /// Build and seal the exact Station manifest set from Host-owned,
     /// successfully provisioned records. Missing/unprovisioned/quarantined
     /// instances fail closed; callers cannot silently omit a registered Worker.
