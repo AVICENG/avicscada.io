@@ -14,6 +14,8 @@ pub mod acquisition_runtime_queue;
 pub mod acquisition_scheduler;
 #[cfg(target_os = "linux")]
 pub mod acquisition_uds;
+#[cfg(target_os = "linux")]
+pub mod acquisition_uds_dispatch;
 pub mod ai_point_context;
 pub mod control_protocol;
 pub mod control_sync;
