@@ -417,8 +417,9 @@ impl AcquisitionScheduler {
         Ok(jobs)
     }
 
-    /// Release timed-out Worker slots. A late completion for the expired
-    /// dispatch is rejected by complete() because its in-flight token changed.
+    /// Expire timed-out reads and quarantine their Worker. A timeout does not
+    /// prove that the old process stopped executing; only a newer authenticated
+    /// Worker session may release the quarantine.
     pub fn expire_overdue(&mut self, now: Instant) -> Vec<ExpiredAcquisition> {
         let expired_ids: Vec<String> = self
             .tasks
@@ -520,7 +521,7 @@ impl AcquisitionScheduler {
             || self
                 .tasks
                 .values()
-                .any(|task| task.descriptor.worker_session_id == new_session_id)
+                .any(|task| task.descriptor.worker_session_id.as_str() == new_session_id)
         {
             return Err(AcquisitionSchedulerError::WorkerSessionReused);
         }
