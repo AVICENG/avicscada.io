@@ -19,7 +19,8 @@ pub struct SessionPrincipal {
     pub project_ids: BTreeSet<String>,
     pub station_ids: BTreeSet<String>,
     pub mfa_verified: bool,
-    pub csrf_token: String,
+    /// SHA-256 digest of the browser CSRF token; raw CSRF material is never returned by storage.
+    pub csrf_hash: String,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -102,6 +103,11 @@ fn same_origin(request: &Request<Body>) -> bool {
     origin == format!("http://{host}")
 }
 
+pub(crate) fn sha256_hex(value: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(value.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn constant_time_equal(left: &str, right: &str) -> bool {
     left.len() == right.len() && bool::from(left.as_bytes().ct_eq(right.as_bytes()))
 }
@@ -116,7 +122,7 @@ pub async fn require_session(
         Err(_) => return (StatusCode::UNAUTHORIZED, "session_required").into_response(),
     };
     let principal = match verifier.verify_session(&token) {
-        Ok(value) if !value.user_id.trim().is_empty() && value.csrf_token.len() >= 32 => value,
+        Ok(value) if !value.user_id.trim().is_empty() && value.csrf_hash.len() == 64 => value,
         _ => return (StatusCode::UNAUTHORIZED, "session_invalid").into_response(),
     };
     let read_only = request.method() == axum::http::Method::GET
@@ -131,7 +137,7 @@ pub async fn require_session(
             return (StatusCode::FORBIDDEN, "same_origin_required").into_response();
         }
         let supplied = request.headers().get("x-avic-csrf").and_then(|v| v.to_str().ok());
-        if !supplied.is_some_and(|value| constant_time_equal(value, &principal.csrf_token)) {
+        if !supplied.is_some_and(|value| constant_time_equal(&sha256_hex(value), &principal.csrf_hash)) {
             return (StatusCode::FORBIDDEN, "csrf_validation_failed").into_response();
         }
     }
@@ -153,7 +159,7 @@ mod tests {
             project_ids: ["proj-1".to_owned()].into_iter().collect(),
             station_ids: ["station-1".to_owned()].into_iter().collect(),
             mfa_verified: false,
-            csrf_token: "C".repeat(48),
+            csrf_hash: sha256_hex(&"C".repeat(48)),
         }
     }
 
