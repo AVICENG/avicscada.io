@@ -118,7 +118,8 @@ avic_avaq_status avic_avaq_client_connect(
     DWORD server_pid = 0;
     if (!GetNamedPipeServerProcessId(pipe, &server_pid)
         || server_pid != cfg->expected_server_pid
-        || !server_start_token_matches(server_pid, cfg->expected_server_start_token)\n        || !server_sid_matches(server_pid, cfg->expected_server_sid)) {
+        || !server_start_token_matches(server_pid, cfg->expected_server_start_token)
+        || !server_sid_matches(server_pid, cfg->expected_server_sid)) {
         CloseHandle(pipe); return AVIC_AVAQ_IO_ERROR;
     }
     avic_avaq_client *client = calloc(1, sizeof(*client));
