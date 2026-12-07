@@ -611,6 +611,68 @@ mod tests {
     }
 
     #[test]
+    fn validates_bacnet_read_property_for_ip_and_mstp_transports() {
+        let now = Instant::now();
+        let mut task = modbus_task("bacnet-ip", "bacnet-worker", now, Duration::from_secs(1));
+        task.transport = AcquisitionTransport::BacnetIp;
+        task.operation = AcquisitionOperation::BacnetReadProperty {
+            device_instance: 4_194_303,
+            object_type: 8,
+            object_instance: 4_194_303,
+            property_id: 85,
+            array_index: None,
+        };
+        assert_eq!(task.validate(), Ok(()));
+
+        task.transport = AcquisitionTransport::BacnetMstp;
+        assert_eq!(task.validate(), Ok(()));
+
+        task.operation = AcquisitionOperation::BacnetReadProperty {
+            device_instance: 4_194_304,
+            object_type: 8,
+            object_instance: 1,
+            property_id: 85,
+            array_index: None,
+        };
+        assert_eq!(
+            task.validate(),
+            Err(AcquisitionSchedulerError::InvalidBacnetRead)
+        );
+    }
+
+    #[test]
+    fn rejects_missing_worker_epoch_and_invalid_worker_session() {
+        let now = Instant::now();
+        let mut task = modbus_task("a", "worker-a", now, Duration::from_secs(1));
+        task.worker_epoch = 0;
+        assert_eq!(
+            task.validate(),
+            Err(AcquisitionSchedulerError::InvalidWorkerEpoch)
+        );
+        task.worker_epoch = 1;
+        task.worker_session_id.clear();
+        assert_eq!(
+            task.validate(),
+            Err(AcquisitionSchedulerError::InvalidWorkerSession)
+        );
+    }
+
+    #[test]
+    fn rejects_point_reuse_across_distinct_scheduled_tasks() {
+        let now = Instant::now();
+        let mut scheduler = AcquisitionScheduler::new("station-1", 1).unwrap();
+        scheduler
+            .register(modbus_task("a", "worker-a", now, Duration::from_secs(1)))
+            .unwrap();
+        let mut duplicate = modbus_task("b", "worker-b", now, Duration::from_secs(1));
+        duplicate.point_ids = vec!["point-a".into()];
+        assert_eq!(
+            scheduler.register(duplicate),
+            Err(AcquisitionSchedulerError::DuplicatePointBinding)
+        );
+    }
+
+    #[test]
     fn rejects_duplicate_point_bindings_and_timeout_larger_than_interval() {
         let now = Instant::now();
         let mut task = modbus_task("a", "worker-a", now, Duration::from_millis(100));
