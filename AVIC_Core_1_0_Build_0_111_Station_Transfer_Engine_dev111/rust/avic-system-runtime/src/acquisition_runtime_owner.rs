@@ -38,6 +38,7 @@ pub enum AcquisitionRuntimeOwnerError {
     InvalidPointBindings,
     CorrelationIdExhausted,
     TimestampOverflow,
+    ClockUnavailable,
     InvalidTimeout,
     DispatchQueueFull,
     DispatchQueueClosed,
