@@ -474,7 +474,7 @@ impl SecurityStore {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let stored: Option<String> = tx.query_row(
             "SELECT mfa_secret FROM security_users WHERE user_id=?1", params![user_id], |r| r.get(0)
-        ).optional()?.flatten();
+        ).optional()?;
         let stored = stored.ok_or(SecurityStoreError::MfaMigrationRequired)?;
         let (secret, pending) = self.decode_mfa_secret(user_id, &stored)?;
         if !pending || !verify_totp(&secret, code, Self::now()?) {
