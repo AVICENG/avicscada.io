@@ -102,7 +102,7 @@ int avic_bacnet_avaq_decode_read_request(
     out->object_instance = (uint32_t)object_instance;
     out->property_id = (uint32_t)property;
     array_index = json_object_get(operation,"array_index");
-    if (array_index) {
+    if (array_index && !json_is_null(array_index)) {
         uint64_t index = 0;
         if (!get_u64(operation,"array_index",&index) || index > UINT32_MAX) {
             json_decref(root); return 0;
