@@ -52,7 +52,7 @@ function updateNodeLive(node, element) {
   const match = node.node_id.match(/^point\/([^/]+)\/([^/]+)\/(.+)$/);
   if (!match) return;
   const runtime = state.runtimeByStation.get(`${match[1]}::${match[2]}`);
-  const entry = runtime?.points?.find(p => p.point_id === node.node_id);
+  const entry = runtime?.points?.find(p => p.point_id === match[3]);
   const value = entry?.value;
   if (value && value.value !== null && value.value !== undefined) element.textContent = `${value.value} ${value.quality || ""}`;
   else if (value) element.textContent = value.quality || "—";
@@ -124,7 +124,7 @@ function renderNodeDetails(node) {
   if(node.kind==="point") {
     const match=node.node_id.match(/^point\/([^/]+)\/([^/]+)\/(.+)$/);
     const runtime=match?state.runtimeByStation.get(`${match[1]}::${match[2]}`):null;
-    const entry=runtime?.points?.find(p=>p.point_id===node.node_id);
+    const entry=runtime?.points?.find(p=>p.point_id===match[3]);
     const note=document.createElement("p");note.className="notice";
     if(entry?.value) note.textContent=`Runtime: ${entry.value.value ?? "нет значения"} · Quality: ${entry.value.quality} · Generation: ${entry.value.generation} · Sequence: ${entry.value.sequence}`;
     else note.textContent="Live snapshot отсутствует или ещё не запрошен. Выберите родительскую Station и обновите Runtime.";
