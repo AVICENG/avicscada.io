@@ -1437,7 +1437,10 @@ mod registry_load_tests {
         );
 
         let acquisition_identity = crate::acquisition_endpoint_manager::AcquisitionEndpointIdentity {
+            station_id: "station-1".to_owned(),
+            artifact_id: "artifact-1".to_owned(),
             worker_id: prepared.spec.expected_scope.worker_id.clone(),
+            driver_instance_id: prepared.driver_instance_id.clone(),
             artifact_generation: 44,
             runtime_generation: 100,
             epoch: 100,
