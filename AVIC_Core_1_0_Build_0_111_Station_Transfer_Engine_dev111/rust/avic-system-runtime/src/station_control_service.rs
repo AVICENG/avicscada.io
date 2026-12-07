@@ -1,10 +1,10 @@
 //! Bounded in-process owner queue for the Station Runtime Control Plane.
 //!
 //! This service is intentionally separate from HostControlRuntime. It is the
-//! sole mutable owner of StationRuntime and WorkerIngressHub; it never starts or
-//! stops C Workers, performs socket I/O, proxies telemetry through Supervisor,
-//! or accepts physical command payloads. Platform endpoint threads must submit
-//! bounded decoded telemetry events through this owner's client.
+//! sole mutable owner of StationRuntime, WorkerIngressHub and AcquisitionRuntimeOwner.
+//! It never starts or stops C Workers, performs socket I/O, proxies telemetry
+//! through Supervisor, or accepts physical command payloads. Platform endpoint
+//! threads submit bounded decoded telemetry and AVAQ events through its client.
 
 use crate::acquisition_binding::AuthenticatedAcquisitionBinding;
 use crate::acquisition_channel::AcquisitionChannelEvent;
@@ -978,8 +978,8 @@ pub struct StationRuntimeControlService {
 }
 
 impl StationRuntimeControlService {
-    /// Transfer exclusive mutable ownership of a started StationRuntime and
-    /// its bounded WorkerIngressHub to one dedicated owner thread.
+    /// Transfer exclusive mutable ownership of a started StationRuntime,
+    /// WorkerIngressHub and bounded acquisition queues to one owner thread.
     pub fn start(runtime: StationRuntime, clock: StationMonotonicClock) -> io::Result<Self> {
         if runtime.state() != StationRuntimeState::Running {
             return Err(io::Error::new(
