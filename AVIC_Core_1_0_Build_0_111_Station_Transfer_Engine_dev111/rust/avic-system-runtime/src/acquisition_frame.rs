@@ -319,6 +319,13 @@ pub struct AcquisitionFrameSequenceToken {
     acceptance: AcquisitionFrameSequenceAcceptance,
 }
 
+impl AcquisitionFrameSequenceToken {
+    /// Whether preview identified an exact retry of the most recently accepted frame.
+    pub fn is_duplicate(&self) -> bool {
+        self.acceptance.duplicate
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct AcquisitionFrameSequenceGuard {
     last_sequence: u64,
