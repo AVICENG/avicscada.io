@@ -268,6 +268,79 @@ impl AcquisitionEndpointManager {
         Self::default()
     }
 
+    /// Bind the Linux AVAQ listener directly from a live, opaque ACTIVE
+    /// Runtime binding. The socket directory must already be provisioned by
+    /// the Host with owner-only permissions; this method never creates it.
+    #[cfg(target_os = "linux")]
+    pub fn bind_and_attach_uds(
+        &mut self,
+        socket_directory: &std::path::Path,
+        binding: &crate::worker_ingress::TrustedWorkerIngressBinding,
+        runtime_client: StationRuntimeControlClient,
+        connect_timeout: Duration,
+        io_timeout: Duration,
+    ) -> Result<Value, &'static str> {
+        let identity = AcquisitionEndpointIdentity::from_active_binding(binding);
+        identity.validate()?;
+        if !identity.worker_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)) {
+            return Err("avaq_worker_id_not_path_safe");
+        }
+        let socket_path = socket_directory.join(format!("{}-{}.sock", identity.worker_id, identity.epoch));
+        let (worker_uid, worker_gid) = crate::process_host::process_user_ids(binding.process_identity())
+            .map_err(|_| "avaq_worker_os_identity_unavailable")?;
+        let endpoint = crate::acquisition_uds::AcquisitionUdsEndpoint::bind(
+            &socket_path,
+            binding.process_identity().clone(),
+            worker_uid,
+            worker_gid,
+            identity.session_identity(),
+            io_timeout,
+        )
+        .map_err(|_| "avaq_uds_endpoint_bind_failed")?;
+        let descriptor = build_acquisition_descriptor(
+            &identity,
+            socket_path.to_str().ok_or("avaq_endpoint_path_not_utf8")?,
+            connect_timeout,
+            io_timeout,
+        )?;
+        self.attach_uds(identity, descriptor.clone(), endpoint, runtime_client)?;
+        Ok(descriptor)
+    }
+
+    #[cfg(windows)]
+    pub fn bind_and_attach_named_pipe(
+        &mut self,
+        binding: &crate::worker_ingress::TrustedWorkerIngressBinding,
+        runtime_client: StationRuntimeControlClient,
+        connect_timeout: Duration,
+        io_timeout: Duration,
+    ) -> Result<Value, &'static str> {
+        let identity = AcquisitionEndpointIdentity::from_active_binding(binding);
+        identity.validate()?;
+        if !identity.worker_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_:. ".contains(&b)) {
+            return Err("avaq_worker_id_not_pipe_safe");
+        }
+        let worker_sid = crate::process_host::process_user_sid(binding.process_identity())
+            .map_err(|_| "avaq_worker_sid_unavailable")?;
+        let host_sid = crate::worker_named_pipe::current_process_sid()
+            .map_err(|_| "avaq_host_sid_unavailable")?;
+        let pipe_name = format!(r"\\.\pipe\avic-avaq-{}", identity.worker_id);
+        let endpoint = crate::acquisition_named_pipe::AcquisitionNamedPipeEndpoint::bind(
+            crate::acquisition_named_pipe::AcquisitionNamedPipeConfig {
+                pipe_name: pipe_name.clone(),
+                host_sid,
+                worker_sid,
+                process_identity: binding.process_identity().clone(),
+                session_identity: identity.session_identity(),
+                io_timeout,
+            },
+        )
+        .map_err(|_| "avaq_named_pipe_bind_failed")?;
+        let descriptor = build_acquisition_descriptor(&identity, &pipe_name, connect_timeout, io_timeout)?;
+        self.attach_named_pipe(identity, descriptor.clone(), endpoint, runtime_client)?;
+        Ok(descriptor)
+    }
+
     #[cfg(target_os = "linux")]
     pub fn attach_uds(
         &mut self,
