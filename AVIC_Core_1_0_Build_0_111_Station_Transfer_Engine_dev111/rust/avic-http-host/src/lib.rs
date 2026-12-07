@@ -148,9 +148,9 @@ mod tests {
 
     struct TestSessions;
     impl SessionVerifier for TestSessions {
-        fn verify_session(&self, token: &str) -> Result<SessionPrincipal, ()> {
+        fn verify_session(&self, token: &str) -> Result<SessionPrincipal, security::SessionError> {
             if token != "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" {
-                return Err(());
+                return Err(security::SessionError::Invalid);
             }
             Ok(SessionPrincipal {
                 user_id: "test-user".into(),
