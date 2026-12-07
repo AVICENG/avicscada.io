@@ -197,6 +197,7 @@ pub struct AuthenticatedPrincipal {
 impl AuthenticatedPrincipal {
     /// Restricted to the crate's trusted authentication composition.
     /// Never construct a principal from HTTP request fields or UI state.
+    #[allow(dead_code)] // Reserved for the trusted Rust authentication adapter.
     pub(crate) fn from_authenticated_user(
         user_id: String,
         user_auth_epoch: u64,
@@ -538,7 +539,7 @@ mod tests {
     fn system_admin_on_project_scope_is_rejected_even_for_same_scope_request() {
         let p = principal("user-01");
         let admin = PermissionId::system_admin();
-        let roles = [role("admin", &[admin.clone()])];
+        let roles = [role("admin", std::slice::from_ref(&admin))];
         let grants = [grant(
             "user-01",
             "admin",
