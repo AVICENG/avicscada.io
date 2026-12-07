@@ -1,0 +1,14 @@
+[package]
+name = "avic-security-store"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Persistent Rust identity, password and browser-session store for AVIC"
+
+[dependencies]
+argon2 = "0.5"
+base64 = "0.22"
+getrandom = "0.2"
+rusqlite = { version = "0.32", features = ["bundled"] }
+sha2 = "0.10"
+thiserror = "2"
