@@ -111,6 +111,8 @@ struct RuntimePointDto {
 #[derive(Serialize)]
 struct RuntimePointSnapshotDto {
     station_id: String,
+    application_revision: u64,
+    station_revision: u64,
     generation: Option<u64>,
     runtime_state: &'static str,
     points: Vec<RuntimePointDto>,
@@ -416,16 +418,16 @@ async fn runtime_points(
         return Err(ApiError::Forbidden);
     }
 
-    let point_ids = run_read(state.clone(), {
+    let catalog = run_read(state.clone(), {
         let project_id = project_id.clone();
         let application_id = application_id.clone();
         let station_id = station_id.clone();
         move || {
             state
                 .tree
-                .station_point_ids(&project_id, &application_id, &station_id)
-                .and_then(|ids| {
-                    ids.ok_or_else(|| {
+                .station_point_catalog(&project_id, &application_id, &station_id)
+                .and_then(|catalog| {
+                    catalog.ok_or_else(|| {
                         EngineeringTreeReadError::Projection(TreeError::UnknownNode(
                             format!("station/{}/{}", application_id, station_id),
                         ))
@@ -435,7 +437,7 @@ async fn runtime_points(
     })
     .await?;
 
-    if point_ids.len() > MAX_RUNTIME_POINT_IDS {
+    if catalog.point_ids.len() > MAX_RUNTIME_POINT_IDS {
         return Err(ApiError::BadRequest(
             "Station has too many Points for one runtime snapshot; request paging",
         ));
@@ -445,9 +447,11 @@ async fn runtime_points(
         application_id,
         station_id,
     };
-    if point_ids.is_empty() {
+    if catalog.point_ids.is_empty() {
         return Ok(Json(RuntimePointSnapshotDto {
             station_id: key.station_id,
+            application_revision: catalog.application_revision,
+            station_revision: catalog.station_revision,
             generation: None,
             runtime_state: "empty",
             points: Vec::new(),
@@ -463,7 +467,7 @@ async fn runtime_points(
     let task = task::spawn_blocking(move || {
         let _permit = permit;
         runtime
-            .point_snapshot_page(point_ids, Duration::from_secs(2))
+            .point_snapshot_page(catalog.point_ids, Duration::from_secs(2))
             .map_err(|_| ApiError::Unavailable)
     });
     let snapshot = match time::timeout(READ_TIMEOUT, task).await {
@@ -473,6 +477,11 @@ async fn runtime_points(
     };
 
     if snapshot.station_id != key.station_id
+        || snapshot.deployment_identity.as_ref().is_some_and(|identity| {
+            identity.project_id() != key.project_id
+                || identity.station_id() != key.station_id
+                || identity.generation() != snapshot.generation
+        })
         || snapshot.points.iter().any(|entry| {
             entry
                 .value
@@ -509,6 +518,8 @@ async fn runtime_points(
         .collect();
     Ok(Json(RuntimePointSnapshotDto {
         station_id: snapshot.station_id,
+        application_revision: catalog.application_revision,
+        station_revision: catalog.station_revision,
         generation: Some(snapshot.generation),
         runtime_state: match snapshot.runtime_state {
             StationRuntimeState::Prepared => "prepared",
