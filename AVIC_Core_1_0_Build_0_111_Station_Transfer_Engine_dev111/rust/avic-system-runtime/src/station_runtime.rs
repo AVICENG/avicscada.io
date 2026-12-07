@@ -354,7 +354,7 @@ impl StationRuntime {
             .deployment_identity()
             .ok_or(StationAcquisitionError::MissingVerifiedManifestSet)?;
         if expected != actual
-            || actual.station_id() != self.station_id
+            || actual.station_id() != self.station_id.as_str()
             || actual.generation() != self.generation
         {
             return Err(StationAcquisitionError::ManifestIdentityMismatch);
