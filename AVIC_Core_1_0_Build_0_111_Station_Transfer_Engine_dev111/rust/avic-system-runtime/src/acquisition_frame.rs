@@ -406,6 +406,27 @@ mod tests {
     use std::io::Cursor;
 
     #[test]
+    fn acquisition_frame_v1_header_matches_golden_vector() {
+        let frame = encode_acquisition_frame(
+            AcquisitionFrameKind::ReadRequest,
+            1,
+            2,
+            b"",
+        )
+        .unwrap();
+        let expected = vec![
+            0x41, 0x56, 0x41, 0x51, // AVAQ
+            0x00, 0x01, 0x00, 0x00, // major/minor
+            0x00, 0x24, 0x00, 0x01, // header size/kind
+            0x00, 0x00, 0x00, 0x00, // flags
+            0x00, 0x00, 0x00, 0x00, // payload length
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, // sequence
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, // correlation
+        ];
+        assert_eq!(frame, expected);
+    }
+
+    #[test]
     fn frame_round_trips_and_preserves_correlation() {
         let payload = br#"{"task_id":"task-1"}"#;
         let encoded = encode_acquisition_frame(
