@@ -108,3 +108,30 @@ PR не считается готовым к merge, если:
 - Legacy Python, если затронут, явно помечен, имеет owner/plan удаления и не расширяет production behavior.
 - Удаление legacy подтверждено dependency/package/runtime-path search и регрессионными тестами; отсутствие файла само по себе не доказывает отсутствие зависимости.
 - Новый драйвер использует versioned Driver SDK manifest/capabilities/IPC и не требует протокольных ветвлений в общем Workbench/Core.
+
+
+## Обязательный gate модульных библиотек
+
+Для добавления/изменения SVG, FBD-блока, UI extension, widget, page template, driver package или другого ресурса проверить:
+- ресурс имеет стабильный namespaced ID, версию, manifest/schema, зависимости и compatibility range;
+- установка/обновление/отключение одного ресурса не меняет несвязанные ресурсы и проекты;
+- зависимости закреплены по версиям/digest; обновление не меняет активный проект молча;
+- подпись/доверие, hash, permissions, sandbox и ограничения ресурсов проверены;
+- SVG sanitization запрещает script/event handlers/external fetch/опасные URL;
+- FBD descriptor не считается доказательством наличия исполняемого Rust runtime; compiler/runtime compatibility проверена;
+- breaking changes требуют явной migration preview, backup, approval и rollback;
+- отсутствующий/несовместимый ресурс вызывает диагностируемое состояние, а не повреждение всего Workbench/Station;
+- conformance tests подтверждают независимость установки/обновления и отсутствие регрессий в несвязанных модулях.
+
+## Обязательный gate пользователей и опубликованных страниц
+
+Для изменений identity, roles, permissions, sessions, pages или publication проверить:
+- Rust HTTP Host выполняет authentication и authorization на каждом защищённом API/route; UI visibility не является enforcement;
+- права scoped и разделяют view/edit/publish/operate/admin; read не подразумевает command;
+- published revision immutable; draft edits не меняют опубликованную страницу до republish;
+- публикация раскрывает только явно выбранную страницу, bindings и зависимости; не раскрывает engineering tree, driver config, FBD source или secrets;
+- public access включается явно и не зависит от секретности URL; public page не получает Workbench session;
+- read-only является default; command bindings explicit и проходят только через Rust Command Engine;
+- session expiry/revocation, CSRF, secure cookies, CSP, XSS protection, rate limits, cache isolation и audit проверены;
+- identity/policy failure fail-closed для защищённых данных и команд;
+- access matrix проверена для anonymous, authenticated, group/role, private, revoked и expired sessions.
