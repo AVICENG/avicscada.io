@@ -44,16 +44,25 @@ Rust Host обслуживает статические HTML/JS, health и за�
 - `DELETE /api/web-pages/{node_id}` (app.py:981)
 - `POST /api/web-pages/{node_id}/graphics` (app.py:988)
 - `DELETE /api/web-pages/{node_id}/graphics/{graphic_id}` (app.py:995)
+- `GET /api/stations/{station_id}/graphics` (app.py:1002)
+- `POST /api/stations/{station_id}/graphics` (app.py:1008)
+- `POST /api/stations/{station_id}/graphics/fan-demo` (app.py:1015)
+- `POST /api/stations/{station_id}/graphics/ahu-demo` (app.py:1022)
 - `GET /api/graphics/library` (app.py:1029)
+- `GET /api/stations/{station_id}/graphics/symbols` (app.py:1035)
+- `GET /api/stations/{station_id}/graphics/svg-assets` (app.py:1046)
+- `POST /api/stations/{station_id}/graphics/svg-assets` (app.py:1059)
 - `GET /api/graphics/custom-symbols/{symbol_id}/svg` (app.py:1081)
+- `DELETE /api/stations/{station_id}/graphics/svg-assets/{symbol_id}` (app.py:1093)
 - `GET /api/graphics/library/{symbol_id}/svg` (app.py:1123)
 - `GET /api/graphics/{document_id}/bindings/evaluate` (app.py:1141)
 - `GET /api/graphics/{document_id}/logic-bindings/evaluate` (app.py:1146)
 - `GET /api/graphics/{document_id}` (app.py:1199)
 - `GET /api/stations/{station_id}/graphics-points` (app.py:1204)
 - `PUT /api/graphics/{document_id}` (app.py:1210)
+- `POST /api/fbd/graphics-bindings` (app.py:1477)
 
-### Engineering drafts and FBD authoring
+### Engineering drafts, drivers and FBD authoring
 - `GET /api/stations/{station_id}/engineering-drafts` (app.py:1151)
 - `GET /api/engineering-drafts/{editor}/{station_id}/{resource_id}` (app.py:1159)
 - `PUT /api/engineering-drafts/{editor}/{station_id}/{resource_id}` (app.py:1169)
@@ -91,7 +100,6 @@ Rust Host обслуживает статические HTML/JS, health и за�
 - `POST /api/fbd-runtime/{document_id}/stop` (app.py:1461)
 - `GET /api/fbd-runtime/{document_id}/status` (app.py:1467)
 - `POST /api/fbd-runtime/{document_id}/tick` (app.py:1471)
-- `POST /api/fbd/graphics-bindings` (app.py:1477)
 
 ### Schedules and calendar
 - `GET /api/stations/{station_id}/schedules` (app.py:1484)
@@ -169,6 +177,7 @@ Rust Host обслуживает статические HTML/JS, health и за�
 - `GET /api/stations/{station_id}/history/points` (app.py:2276)
 - `PUT /api/stations/{station_id}/history/points/{point_id}` (app.py:2285)
 - `POST /api/history/samples` (app.py:2303)
+- `GET /api/stations/{station_id}/points/{point_id}/history` (app.py:2312)
 - `GET /api/stations/{station_id}/points/{point_id}/history/rollup` (app.py:2319)
 
 ### Dependencies, notifications and analytics
@@ -202,21 +211,10 @@ Rust Host обслуживает статические HTML/JS, health и за�
 - `GET /api/ui/manifest` (app.py:2590)
 - `GET /api/ui/health` (app.py:2653)
 
-### Не распределённые маршруты (нужна ручная классификация)
-- `GET /api/stations/{station_id}/graphics` (app.py:1002)
-- `POST /api/stations/{station_id}/graphics` (app.py:1008)
-- `POST /api/stations/{station_id}/graphics/fan-demo` (app.py:1015)
-- `POST /api/stations/{station_id}/graphics/ahu-demo` (app.py:1022)
-- `GET /api/stations/{station_id}/graphics/symbols` (app.py:1035)
-- `GET /api/stations/{station_id}/graphics/svg-assets` (app.py:1046)
-- `POST /api/stations/{station_id}/graphics/svg-assets` (app.py:1059)
-- `DELETE /api/stations/{station_id}/graphics/svg-assets/{symbol_id}` (app.py:1093)
-- `GET /api/stations/{station_id}/points/{point_id}/history` (app.py:2312)
-
 ## Статус
 
 - **INVENTORIED:** 175 route declarations.
 - **IMPLEMENTED in Rust:** health/static host and fail-closed session/permission/CSRF middleware only.
 - **NOT IMPLEMENTED:** production session store/login, audit persistence, role mapping, domain API parity, Project/Station Store integration, driver/FBD/schedule/alarm/history/transfer routes.
 - **NOT ACCEPTED:** FastAPI removal and Python-free Workbench release.
-- **Unclassified:** 9 route declarations (must be zero before route-by-route migration sign-off).
+- **Unclassified:** 0 route declarations (must be zero before route-by-route migration sign-off).
