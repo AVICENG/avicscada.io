@@ -733,6 +733,32 @@ mod tests {
     }
 
     #[test]
+    fn rejects_unsupported_station_document_schema_version() {
+        let document = StationDocument {
+            schema_version: STATION_MODEL_SCHEMA_VERSION + 1,
+            station: sample_station(),
+        };
+        assert_eq!(
+            document.validate(),
+            Err(StationModelError::UnsupportedSchemaVersion(
+                STATION_MODEL_SCHEMA_VERSION + 1
+            ))
+        );
+    }
+
+    #[test]
+    fn virtual_network_folder_id_cannot_collide_with_canonical_ids() {
+        let station = sample_station();
+        let nodes = project_engineering_tree(&station).unwrap();
+        let folder = nodes
+            .iter()
+            .find(|node| node.kind == EngineeringTreeNodeKind::Networks)
+            .unwrap();
+        assert!(folder.id.starts_with('@'));
+        assert!(!valid_id(&folder.id));
+    }
+
+    #[test]
     fn rejects_invalid_mstp_mac_and_modbus_unit_id() {
         let mut station = sample_station();
         station.networks[1].channels[1].devices[0].address = DeviceAddress::BacnetMstp {
