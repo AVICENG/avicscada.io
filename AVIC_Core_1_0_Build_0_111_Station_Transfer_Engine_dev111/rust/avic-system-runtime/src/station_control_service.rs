@@ -589,6 +589,11 @@ impl StationRuntimeControlClient {
         rx.recv_timeout(timeout).map_err(map_owner_timeout)?
     }
 
+    /// Clone the bounded ingress handle for a platform transport task.
+    pub(crate) fn acquisition_ingress(&self) -> AcquisitionRuntimeIngress {
+        self.acquisition_ingress.clone()
+    }
+
     /// Authenticated transport adapters publish decoded AVAQ events without
     /// blocking the Station Runtime owner. Queue saturation is returned intact.
     pub(crate) fn publish_acquisition_event(
