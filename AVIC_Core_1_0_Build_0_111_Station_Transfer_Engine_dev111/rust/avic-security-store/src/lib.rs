@@ -11,7 +11,7 @@ use argon2::{
     Algorithm, Argon2, Params, Version,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
 use thiserror::Error;
@@ -259,12 +259,12 @@ impl SecurityStore {
         let now = Self::now()?;
         let mut db = self.connect()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let row: Option<(String, String, i64, i64, Option<String>)> = tx.query_row(
-            "SELECT user_id,password_hash,enabled,locked_until,mfa_secret FROM security_users
+        let row: Option<(String, String, String, i64, i64, Option<String>)> = tx.query_row(
+            "SELECT user_id,username,password_hash,enabled,locked_until,mfa_secret FROM security_users
              WHERE username=?1 COLLATE NOCASE",
-            params![username.trim()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            params![username.trim()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
         ).optional()?;
-        let Some((user_id, password_hash, enabled, locked_until, mfa_secret)) = row else {
+        let Some((user_id, stored_username, password_hash, enabled, locked_until, mfa_secret)) = row else {
             let _ = self.verify_password(&self.dummy_hash, password);
             tx.commit()?;
             return Err(SecurityStoreError::AuthenticationFailed);
@@ -304,7 +304,7 @@ impl SecurityStore {
             params![digest_hex(&token), user_id, digest_hex(&csrf_token), now, expires_at])?;
         tx.commit()?;
         Ok(AuthenticatedSession {
-            user_id, username: username.trim().to_owned(), token, csrf_token, expires_at, mfa_verified: false
+            user_id, username: stored_username, token, csrf_token, expires_at, mfa_verified: false
         })
     }
 
@@ -312,7 +312,7 @@ impl SecurityStore {
         let now = Self::now()?;
         let mut db = self.connect()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let row: Option<(String, String, i64, i64, i64, i64, Option<String>)> = tx.query_row(
+        let row: Option<(String, String, i64, i64, i64, i64, i64)> = tx.query_row(
             "SELECT s.user_id,s.csrf_hash,s.expires_at,s.last_seen,s.revoked,s.mfa_verified,u.enabled
              FROM security_sessions s JOIN security_users u USING(user_id) WHERE s.token_hash=?1",
             params![digest_hex(token)],
@@ -322,7 +322,7 @@ impl SecurityStore {
             tx.commit()?;
             return Err(SecurityStoreError::InvalidSession);
         };
-        if revoked != 0 || enabled.unwrap_or(0) == 0 || expires_at <= now
+        if revoked != 0 || enabled == 0 || expires_at <= now
             || last_seen + self.config.idle_timeout_seconds <= now {
             tx.commit()?;
             return Err(SecurityStoreError::InvalidSession);
