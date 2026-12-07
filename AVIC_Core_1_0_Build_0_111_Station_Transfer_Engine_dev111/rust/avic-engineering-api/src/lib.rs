@@ -445,7 +445,6 @@ async fn runtime_points(
         application_id,
         station_id,
     };
-    let runtime = state.runtimes.get(&key).cloned().ok_or(ApiError::Unavailable)?;
     if point_ids.is_empty() {
         return Ok(Json(RuntimePointSnapshotDto {
             station_id: key.station_id,
@@ -454,6 +453,7 @@ async fn runtime_points(
             points: Vec::new(),
         }));
     }
+    let runtime = state.runtimes.get(&key).cloned().ok_or(ApiError::Unavailable)?;
 
     let permit = state
         .read_slots
