@@ -826,6 +826,14 @@ fn pump_acquisition_dispatch(
                             return Err("acquisition_worker_session_fence_mismatch");
                         }
                         let profile = worker_read_profile(record, job.transport)?;
+                        let configured_timeout_ms = match &profile {
+                            WorkerReadProfile::BacnetIp { timeout_ms, .. }
+                            | WorkerReadProfile::ModbusTcp { timeout_ms, .. }
+                            | WorkerReadProfile::ModbusRtu { timeout_ms, .. } => *timeout_ms,
+                        };
+                        if Duration::from_millis(u64::from(configured_timeout_ms)) > job.timeout {
+                            return Err("acquisition_timeout_shorter_than_worker_io_timeout");
+                        }
                         let dispatch = AcquisitionDispatch::try_from(&job)
                             .map_err(|_| "acquisition_dispatch_validation_failed")?;
                         let request_id = supervisor.send_acquisition_read(&dispatch, &profile)
