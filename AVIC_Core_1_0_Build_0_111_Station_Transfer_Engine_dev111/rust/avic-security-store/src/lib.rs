@@ -419,7 +419,7 @@ impl SecurityStore {
             permissions, installation_ids, project_ids, station_ids })
     }
 
-    pub fn revoke_session(&self, token: &str) -> Result<(), SecurityStoreError> {
+    pub fn set_user_enabled(&self, user_id: &str, enabled: bool) -> Result<(), SecurityStoreError> {\n        let mut db = self.connect()?;\n        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;\n        let changed = tx.execute("UPDATE security_users SET enabled=?1 WHERE user_id=?2",\n            params![enabled as i64, user_id])?;\n        if changed != 1 { return Err(SecurityStoreError::InvalidInput); }\n        if !enabled {\n            tx.execute("UPDATE security_sessions SET revoked=1 WHERE user_id=?1", params![user_id])?;\n        }\n        tx.commit()?;\n        Ok(())\n    }\n\n    pub fn revoke_session(&self, token: &str) -> Result<(), SecurityStoreError> {
         let db = self.connect()?;
         db.execute("UPDATE security_sessions SET revoked=1 WHERE token_hash=?1", params![digest_hex(token)])?;
         Ok(())
