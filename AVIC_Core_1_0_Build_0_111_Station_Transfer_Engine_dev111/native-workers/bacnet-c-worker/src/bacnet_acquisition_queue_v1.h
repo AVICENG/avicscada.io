@@ -15,7 +15,8 @@ typedef enum avic_bacnet_acquisition_queue_status {
     AVIC_BACNET_ACQ_QUEUE_BUSY,
     AVIC_BACNET_ACQ_QUEUE_EMPTY,
     AVIC_BACNET_ACQ_QUEUE_NO_ACTIVE,
-    AVIC_BACNET_ACQ_QUEUE_INVALID
+    AVIC_BACNET_ACQ_QUEUE_INVALID,
+    AVIC_BACNET_ACQ_QUEUE_DUPLICATE
 } avic_bacnet_acquisition_queue_status;
 
 typedef enum avic_bacnet_acquisition_phase {
@@ -24,6 +25,8 @@ typedef enum avic_bacnet_acquisition_phase {
     AVIC_BACNET_ACQ_PROTOCOL_RESPONSE
 } avic_bacnet_acquisition_phase;
 
+/* Single-owner data structure: only the BACnet owner loop may mutate it.
+ * Capacity is 32 pending requests plus one active single-flight request. */
 typedef struct avic_bacnet_acquisition_queue {
     avic_bacnet_avaq_read_request entries[AVIC_BACNET_ACQUISITION_QUEUE_CAPACITY];
     size_t head;
