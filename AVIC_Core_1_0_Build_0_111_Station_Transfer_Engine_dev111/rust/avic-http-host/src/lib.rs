@@ -1,0 +1,197 @@
+//! AVIC Rust HTTP Host — first migration slice.
+//!
+//! This crate deliberately serves only the browser assets and a read-only
+//! liveness endpoint. It does not proxy to Python, expose engineering writes,
+//! or claim that authentication/RBAC/CSRF/API domain migration is complete.
+//! The listener is restricted to loopback until the authenticated session
+//! boundary and TLS deployment policy are implemented.
+
+use axum::{
+    body::Body,
+    http::{header, HeaderValue, Request, StatusCode},
+    response::IntoResponse,
+    routing::get,
+    Json, Router,
+};
+use serde::Serialize;
+use std::{
+    net::{IpAddr, SocketAddr},
+    path::{Path, PathBuf},
+};
+use tower_http::{
+    fs::ServeDir,
+    set_header::SetResponseHeaderLayer,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostConfig {
+    pub bind: SocketAddr,
+    pub static_dir: PathBuf,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum HostConfigError {
+    #[error("invalid AVIC_WORKBENCH_BIND socket address")]
+    InvalidBind,
+    #[error("AVIC HTTP Host may bind only to a loopback address before authenticated access is enabled")]
+    NonLoopbackBind,
+    #[error("Workbench static directory does not exist: {0}")]
+    StaticDirectoryMissing(PathBuf),
+}
+
+impl HostConfig {
+    pub fn new(bind: SocketAddr, static_dir: impl Into<PathBuf>) -> Result<Self, HostConfigError> {
+        if !bind.ip().is_loopback() {
+            return Err(HostConfigError::NonLoopbackBind);
+        }
+        let static_dir = static_dir.into();
+        if !static_dir.is_dir() {
+            return Err(HostConfigError::StaticDirectoryMissing(static_dir));
+        }
+        Ok(Self { bind, static_dir })
+    }
+
+    pub fn from_env() -> Result<Self, HostConfigError> {
+        let bind = match std::env::var("AVIC_WORKBENCH_BIND") {
+            Ok(value) => value.parse().map_err(|_| HostConfigError::InvalidBind)?,
+            Err(_) => SocketAddr::from(([127, 0, 0, 1], 8080)),
+        };
+        let static_dir = match std::env::var_os("AVIC_WORKBENCH_STATIC_DIR") {
+            Some(value) => PathBuf::from(value),
+            None => Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../avic_core/ui/static"),
+        };
+        Self::new(bind, static_dir)
+    }
+}
+
+#[derive(Serialize)]
+struct HealthResponse {
+    service: &'static str,
+    status: &'static str,
+    api_version: &'static str,
+    python_fallback: bool,
+    engineering_api: &'static str,
+}
+
+async fn health() -> impl IntoResponse {
+    Json(HealthResponse {
+        service: "avic-http-host",
+        status: "alive",
+        api_version: "v1",
+        python_fallback: false,
+        engineering_api: "not-yet-migrated",
+    })
+}
+
+pub fn build_router(static_dir: impl Into<PathBuf>) -> Router {
+    let static_service = ServeDir::new(static_dir).append_index_html_on_directories(true);
+    Router::new()
+        .route("/api/v1/health", get(health))
+        .fallback_service(static_service)
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("same-origin"),
+        ))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        ))
+}
+
+pub async fn serve(config: HostConfig) -> std::io::Result<()> {
+    let listener = tokio::net::TcpListener::bind(config.bind).await?;
+    eprintln!(
+        "AVIC Rust HTTP Host listening on http://{} (loopback only)",
+        config.bind
+    );
+    axum::serve(listener, build_router(config.static_dir))
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await
+}
+
+pub fn validate_bind_address(address: IpAddr) -> bool {
+    address.is_loopback()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::to_bytes;
+    use tower::ServiceExt;
+
+    #[test]
+    fn refuses_non_loopback_bind() {
+        let dir = tempfile::tempdir().unwrap();
+        let bind = SocketAddr::from(([0, 0, 0, 0], 8080));
+        assert!(matches!(
+            HostConfig::new(bind, dir.path()),
+            Err(HostConfigError::NonLoopbackBind)
+        ));
+    }
+
+    #[test]
+    fn accepts_ipv4_and_ipv6_loopback_only() {
+        assert!(validate_bind_address(IpAddr::from([127, 0, 0, 1])));
+        assert!(validate_bind_address(IpAddr::from([0, 0, 0, 0, 0, 0, 0, 1])));
+        assert!(!validate_bind_address(IpAddr::from([192, 168, 1, 10])));
+    }
+
+    #[tokio::test]
+    async fn health_endpoint_is_read_only_and_discloses_migration_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = build_router(dir.path());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(),
+            "nosniff"
+        );
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["service"], "avic-http-host");
+        assert_eq!(value["status"], "alive");
+        assert_eq!(value["python_fallback"], false);
+        assert_eq!(value["engineering_api"], "not-yet-migrated");
+    }
+
+    #[tokio::test]
+    async fn serves_existing_html_assets_from_same_origin_router() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("index.html"),
+            "<!doctype html><title>AVIC test shell</title>",
+        )
+        .unwrap();
+        let app = build_router(dir.path());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        assert!(String::from_utf8(body.to_vec())
+            .unwrap()
+            .contains("AVIC test shell"));
+    }
+}
