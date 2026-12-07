@@ -293,8 +293,11 @@ async fn health_live() -> Response {
     Json(serde_json::json!({"status":"live"})).into_response()
 }
 
-async fn health_ready(State(_state): State<HostState>) -> Response {
-    Json(serde_json::json!({"status":"ready"})).into_response()
+async fn health_ready(State(state): State<HostState>) -> Response {
+    match state.store.rbac_snapshot() {
+        Ok(_) => Json(serde_json::json!({"status":"ready"})).into_response(),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE, "security_store_unavailable"),
+    }
 }
 
 async fn security_headers(request: Request<Body>, next: Next) -> Response {
@@ -327,8 +330,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|| PathBuf::from("./data/avic"));
     std::fs::create_dir_all(&data_dir)?;
 
-    let security_store = UserSessionStore::open(data_dir.join("security"))?;
-    let dummy_verifier = hash_password("AVIC_WORKBENCH_UNKNOWN_ACCOUNT_DUMMY_SECRET")?;
+    let security_store = UserSessionStore::open(data_dir.join("security"))
+        .map_err(|_| std::io::Error::other("security store initialization failed"))?;
+    let dummy_verifier = hash_password("AVIC_WORKBENCH_UNKNOWN_ACCOUNT_DUMMY_SECRET")
+        .map_err(|_| std::io::Error::other("dummy password verifier initialization failed"))?;
     let login = LoginService::new(
         security_store.clone(),
         dummy_verifier,
@@ -341,7 +346,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .map_err(|_| std::io::Error::other("invalid Workbench login policy"))?;
 
-    let project_store = DurableProjectStore::open(data_dir.join("projects"))?;
+    let project_store = DurableProjectStore::open(data_dir.join("projects"))
+        .map_err(|_| std::io::Error::other("engineering project store initialization failed"))?;
     let registry = standard_logic_block_registry()
         .map_err(|_| std::io::Error::other("engineering block registry initialization failed"))?;
     let tree_service = EngineeringTreeReadService::new(project_store, registry);
