@@ -34,6 +34,7 @@ FbdInput ссылается на Application ID + Block ID + Port ID. Контр
 - порт имеет направление Input;
 - scalar и unit совпадают строго, включая единицы измерения;
 - source Point не является write-only;
+- FBD-derived output не может повторно входить в тот же Application через Point binding: внутриграфовые связи обязаны оставаться явными GraphConnection, чтобы не обходить анализ циклов;
 - все ожидаемые Project/Application/Station document/Station/Point revisions совпадают.
 
 Выход FBD публикуется как канонический Station Point с PointOwner::FbdDerived { application_id, block_id, port_id }. Для него проверяется, что ссылка ведёт на существующий Output port, а тип совпадает. Это не отдельная копия выхода в графике.
@@ -57,7 +58,8 @@ rust/avic-engineering-core/src/point_binding_contract.rs:
 - проверка FBD-derived Point против output port;
 - единый type checker для Graphics display/animation/command targets;
 - строгая конвертация стабильных Station unit codes в FBD Unit; неизвестная единица отклоняется;
-- запрет прямого command/write пути из Graphics.
+- запрет прямого command/write пути из Graphics;
+- запрет скрытого feedback ребра FBD output → Point binding → FBD input в том же Application.
 
 Модуль является чистым контрактом/валидатором. Он не хранит bindings и не исполняет операции.
 
