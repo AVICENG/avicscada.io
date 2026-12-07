@@ -54,10 +54,12 @@
 - SessionPrincipal carries permission IDs, installation/project/station scope sets and MFA assurance bit.
 - require_permission() enforces permission and scope independently; wildcard permission alone does not imply wildcard scope.
 - Unit tests cover cookie parsing, CSRF compare, Origin match, permission denial and scope mismatch/wildcards.
-- `rust/avic-security-store` now provides SQLite/WAL storage, Argon2id password hashing with the legacy parameters (t=3, m=65536 KiB, p=2), one-time administrator bootstrap, generic unknown-user failure path, configurable lockout, opaque SHA-256-hashed session/CSRF tokens, absolute/idle expiry, single/all-session revocation, password-change revocation and explicit legacy role-template expansion.
+- `rust/avic-security-store` provides SQLite/WAL storage, Argon2id password hashing with legacy parameters (t=3, m=65536 KiB, p=2), one-time administrator bootstrap, dummy unknown-user path, configurable lockout, opaque SHA-256-hashed session/CSRF tokens, absolute/idle expiry, revocation, password-change revocation and role-template expansion.
+- Rust SecretStore implements the Python-compatible AES-256-GCM v1 envelope and AAD exactly; TOTP RFC 6238 (6 digits/30 seconds/±1), pending enrollment, explicit transactional legacy plaintext migration and atomic encrypted-key rotation are implemented.
+- Recovery-code issue requires an active MFA-verified session plus password/TOTP reauthentication; only hashes are stored and code consumption is one-time. Security audit sink is not yet connected.
 - The Rust store initializes the compatible user/role/grant/session/meta/recovery schema and adds missing break-glass columns without dropping existing rows. It does not yet perform a full Python DB cutover or data audit.
 - `PersistentSessionVerifier` adapts the persistent store to the HTTP Host; CSRF comparison uses the stored digest, not the raw CSRF token.
-- Login/logout HTTP routes, secure cookie issuance/clearing, role/grant administration APIs, MFA/TOTP AES-GCM SecretStore, recovery-code workflows, break-glass flow and audit persistence remain unimplemented. Any account with an existing MFA secret is rejected with `MfaMigrationRequired`; no MFA bypass is allowed.
+- Login/logout HTTP routes and secure cookie issuance/clearing remain unimplemented. Windows DPAPI/ACL key provisioning remains unimplemented; Windows file-key APIs fail closed. Break-glass, security audit persistence, recovery-code audit, role/grant administration APIs and full DB cutover/rollback remain open. MFA accounts fail closed unless Rust SecretStore is configured and an active TOTP is supplied; pending/legacy unconverted secrets cannot log in.
 
 ## Порядок реализации Rust replacement
 
@@ -65,8 +67,8 @@
 2. Password/account service: Argon2id verify/hash, password policy, one-time bootstrap, account lockout, generic failure timing mitigation.
 3. Session service: random opaque token + CSRF, hash-at-rest, absolute/idle expiry, revocation, password-change revocation, typed session verifier adapter for HTTP Host.
 4. RBAC service: port role templates and scoped grants; per-domain permission IDs and scope tests.
-5. SecretStore: AES-256-GCM v1 envelope compatibility, key-file/OS ACL policy, explicit migration and atomic key rotation; do not generate replacement keys on ordinary startup.
-6. MFA/recovery/break-glass: TOTP, pending enrollment, recovery codes, step-up and emergency TTL, audit.
+5. SecretStore envelope and MFA base: Python-compatible AES-256-GCM v1 envelope/AAD, TOTP, pending enrollment, explicit legacy plaintext migration and atomic key rotation — IMPLEMENTED; Windows key provider remains open.
+6. Recovery-code base: MFA-session + password/TOTP gated issuance, hash-at-rest and one-time consumption — IMPLEMENTED; audit sink and break-glass integration remain open.
 7. HTTP integration: login/logout/session status, secure cookie issue/clear, CSRF token delivery, rate limits and audit; keep domain API closed until each route has domain permission and scope.
 8. Cutover: migrate existing SQLite data in-place with backup/rollback, compare auth behavior, run Linux+Windows tests, then retire Python SecurityManager.
 
@@ -83,6 +85,6 @@
 ## Status
 
 - SPECIFIED: compatibility behavior and Rust migration order.
-- IMPLEMENTED: HTTP session/CSRF gate and scoped RBAC primitive only.
-- TESTED: awaiting latest Linux/Windows CI for the Host crate.
-- ACCEPTED: NO — production Rust identity store and migration are not yet implemented.
+- IMPLEMENTED: initial Rust identity store, Argon2id, session/CSRF hashes, lockout, RBAC role expansion/scopes, Python-compatible AES-256-GCM envelope, TOTP enrollment/login verification, explicit legacy-secret migration, atomic key rotation and gated one-time recovery codes.
+- TESTED: unit tests are authored; latest Linux/Windows CI for the Security Store is queued/pending. No PASS is claimed.
+- ACCEPTED: NO — Windows DPAPI/ACL provider, login/logout HTTP endpoints/cookies, break-glass + audit, recovery audit, full legacy DB backup/reconciliation/rollback, security review and production cutover remain open.
