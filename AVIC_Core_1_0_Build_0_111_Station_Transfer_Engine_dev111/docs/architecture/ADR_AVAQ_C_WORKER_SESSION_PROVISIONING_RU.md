@@ -1,6 +1,6 @@
 # AVAQ C Worker session provisioning — архитектурное решение
 
-**Статус:** SPECIFIED. Реализация endpoint manager и подключение BACnet Worker к AVAQ ещё не завершены.  
+**Статус:** частично IMPLEMENTED, CI pending. Endpoint manager, OS-authenticated transport primitives и Station Runtime acquisition owner существуют; интеграция staged-start Host ↔ Supervisor ↔ C Worker и BACnet AVAQ main loop ещё не завершены. Не считать acquisition production-ready.  
 **Область:** Linux/Windows, BACnet/IP first increment.  
 **Связанные компоненты:** Rust WorkerSupervisor, Host Control staged start, Station Runtime AVAQ endpoint, C AVAQ SDK v1, BACnet C Worker.
 
@@ -75,10 +75,10 @@ AVAQ — отдельный канал запросов сбора данных 
 | Rust AVAQ channel/session validation and Station Runtime endpoint tasks | IMPLEMENTED, CI pending |
 | BACnet/IP strict typed AVAQ request/result contract | IMPLEMENTED, narrow first slice |
 | AVAQ endpoint dispatch-task registry, descriptor validation, explicit stop/join | IMPLEMENTED; bind factories available for Linux/Windows |
-| Authenticated peer + Runtime session-ready signal and START gate API | IMPLEMENTED in transport manager; Host staged-start wiring pending |
-| Separate `acquisition` descriptor injection helper | IMPLEMENTED; Host staged-start wiring and C parsing remain pending |
-| Host-created Linux UDS / Windows Named Pipe endpoint bind factory and Host-measured server descriptor | IMPLEMENTED as manager APIs; staged-start wiring pending |
-| C BACnet Worker AVAQ connect/handshake | NOT IMPLEMENTED |
+| Authenticated peer + Runtime session-ready signal and START gate API | IMPLEMENTED in transport manager; not wired into Supervisor CONFIGURE/START state machine |
+| Separate `acquisition` descriptor injection into the staged Host/Supervisor Configure path | NOT IMPLEMENTED; generic full-config injection exists, but no AVAQ-specific merge/validation/readiness gate is wired |
+| Host-created Linux UDS / Windows Named Pipe endpoint bind factory and Host-measured server descriptor | IMPLEMENTED as manager APIs; not called by production staged-start flow |
+| C BACnet Worker AVAQ connect/handshake and lifecycle READY acknowledgement | NOT IMPLEMENTED |
 | BACnet ReadProperty over AVAQ main loop | NOT IMPLEMENTED |
 | End-to-end Windows/Linux CI and hardware validation | NOT TESTED |
 
