@@ -2,27 +2,23 @@
 
 **Источник:** `AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/avic_core/ui/app.py`, ветка `feat/rust-station-acquisition-scheduler-v1`, blob `267ec60f53f9c9990bfb99268fe7397ab4b1233d`.
 
-Это инвентаризация текущих FastAPI route declarations, не спецификация их полного поведения. В найденном файле: **175 route declarations**. Маршруты сгруппированы по инженерным доменам для поэтапного переноса в Rust Host. Параметры, модели запросов/ответов, RBAC, побочные эффекты и привязки к сервисам должны быть извлечены отдельно до замены каждого домена.
+В файле найдено **175 route declarations**. Это инвентаризация деклараций FastAPI, не полная спецификация поведения. Путь, метод и строка приведены для трассируемости; request/response schemas, ошибки, permissions, audit events, service ownership и побочные эффекты ещё требуется извлечь.
 
 ## Правила миграции
 
 1. Не переносить маршруты как Python proxy и не запускать Python subprocess из Rust.
 2. Для каждого маршрута зафиксировать request/response schema, ошибки, permissions, audit events, ownership, generation/lease checks и побочные эффекты.
 3. Read-only API переносить отдельно от mutations. Mutations — только через Rust domain services; команды — исключительно через Rust Command Engine.
-4. Discovery остаётся observation/candidate до явного подтверждения import; никакой guessed manufacturer/model.
+4. Discovery остаётся observation/candidate до явного подтверждения import; производитель/модель/instance не угадываются.
 5. FBD compile/runtime API не должен исполняться в HTTP task; HTTP вызывает bounded Core/Runtime command interface.
-6. Station transfer должен сохранять Artifact ID/Generation и stage/validate/activate/rollback transaction.
-7. Удалять FastAPI route только после parity tests, UI cutover и regression coverage на Windows.
+6. Station transfer сохраняет Artifact ID/Generation и stage/validate/activate/rollback transaction.
+7. FastAPI route удаляется только после parity tests, UI cutover и regression coverage на Windows.
 
 ## Текущая граница Rust Host
 
-Rust Host пока обслуживает статические HTML/JS, health и закрытую API boundary. Все ниже перечисленные инженерные endpoints ещё не реализованы в Rust. Default session verifier — deny-all; domain routes отвечают NOT_IMPLEMENTED после прохождения тестового/подключённого verifier. Эта инвентаризация не означает готовность маршрутов.
+Rust Host обслуживает статические HTML/JS, health и закрытую API boundary. Default session verifier — deny-all. Engineering API routes ещё не реализованы в Rust; после прохождения тестового/подключённого verifier возвращается NOT_IMPLEMENTED. Эта инвентаризация не означает готовность маршрутов.
 
-### Workbench pages and graphics
-- `GET /api/core/shutdown-preview` (app.py:468)
-- `POST /api/core/shutdown` (app.py:476)
-- `GET /avic-static/save-manager.js` (app.py:665)
-- `GET /avic-static/application-lifecycle.js` (app.py:671)
+### Workbench pages, web pages and graphics
 - `GET /` (app.py:677)
 - `GET /pages` (app.py:681)
 - `GET /repository` (app.py:686)
@@ -59,22 +55,16 @@ Rust Host пока обслуживает статические HTML/JS, health
 - `GET /api/graphics/library/{symbol_id}/svg` (app.py:1123)
 - `GET /api/graphics/{document_id}/bindings/evaluate` (app.py:1141)
 - `GET /api/graphics/{document_id}/logic-bindings/evaluate` (app.py:1146)
-- `GET /api/stations/{station_id}/engineering-drafts` (app.py:1151)
-- `GET /api/engineering-drafts/{editor}/{station_id}/{resource_id}` (app.py:1159)
-- `PUT /api/engineering-drafts/{editor}/{station_id}/{resource_id}` (app.py:1169)
-- `DELETE /api/engineering-drafts/{editor}/{station_id}/{resource_id}` (app.py:1184)
 - `GET /api/graphics/{document_id}` (app.py:1199)
-- `GET /api/stations/{station_id}/graphics-points` (app.py:1204)
 - `PUT /api/graphics/{document_id}` (app.py:1210)
+
+### Drivers and FBD engineering
 - `GET /api/drivers/catalog` (app.py:1221)
-- `GET /api/stations/{station_id}/drivers` (app.py:1225)
-- `POST /api/stations/{station_id}/drivers` (app.py:1231)
 - `GET /api/driver-instances/{instance_id}` (app.py:1238)
 - `PUT /api/driver-instances/{instance_id}/config` (app.py:1244)
 - `POST /api/driver-instances/{instance_id}/start` (app.py:1263)
 - `POST /api/driver-instances/{instance_id}/stop` (app.py:1276)
 - `GET /api/driver-instances/{instance_id}/diagnostics` (app.py:1289)
-- `GET /api/stations/{station_id}/engineering-workflow` (app.py:1296)
 - `GET /api/stations/{station_id}/fbd-studio` (app.py:1305)
 - `POST /api/stations/{station_id}/fbd-studio` (app.py:1311)
 - `DELETE /api/fbd-studio/{document_id}` (app.py:1318)
@@ -100,6 +90,8 @@ Rust Host пока обслуживает статические HTML/JS, health
 - `GET /api/fbd-runtime/{document_id}/status` (app.py:1467)
 - `POST /api/fbd-runtime/{document_id}/tick` (app.py:1471)
 - `POST /api/fbd/graphics-bindings` (app.py:1477)
+
+### Schedules and calendar
 - `GET /api/stations/{station_id}/schedules` (app.py:1484)
 - `POST /api/schedules` (app.py:1494)
 - `POST /api/schedules/{schedule_id}/weekly-events` (app.py:1511)
@@ -113,17 +105,23 @@ Rust Host пока обслуживает статические HTML/JS, health
 - `DELETE /api/schedules/{schedule_id}/points/{point_id}` (app.py:1599)
 - `POST /api/schedules/{schedule_id}/override` (app.py:1607)
 - `DELETE /api/schedules/{schedule_id}/override` (app.py:1617)
+
+### Projects, station model and licensing
 - `GET /api/projects/tree` (app.py:1626)
 - `GET /api/engineering/tree` (app.py:1630)
 - `GET /api/licensing/status` (app.py:1635)
 - `GET /api/licensing/point-usage` (app.py:1662)
-- `POST /api/engineering/devices/{device_id}/read-values` (app.py:1674)
 - `POST /api/projects` (app.py:1683)
 - `POST /api/stations` (app.py:1691)
 - `GET /api/engineering/objects/{entity_id}/delete-preview` (app.py:1701)
 - `DELETE /api/engineering/objects/{entity_id}` (app.py:1710)
 - `PATCH /api/projects/{entity_id}` (app.py:1727)
 - `PATCH /api/stations/{entity_id}` (app.py:1728)
+- `GET /api/engineering/entities/{entity_id}` (app.py:1950)
+- `DELETE /api/engineering/entities/{entity_id}` (app.py:1981)
+
+### Networks, discovery and devices
+- `POST /api/engineering/devices/{device_id}/read-values` (app.py:1674)
 - `POST /api/stations/{station_id}/networks` (app.py:1741)
 - `POST /api/network/{network_id}/channels` (app.py:1789)
 - `GET /api/network/interfaces` (app.py:1816)
@@ -138,10 +136,10 @@ Rust Host пока обслуживает статические HTML/JS, health
 - `POST /api/stations/{station_id}/protocol-devices/import-preview` (app.py:1909)
 - `POST /api/stations/{station_id}/protocol-devices/import` (app.py:1925)
 - `GET /api/stations/{station_id}/device-tree` (app.py:1941)
-- `GET /api/engineering/entities/{entity_id}` (app.py:1950)
-- `DELETE /api/engineering/entities/{entity_id}` (app.py:1981)
 - `POST /api/network/modbus/read` (app.py:2030)
 - `POST /api/network/modbus/identify` (app.py:2052)
+
+### Commands, access leases and point runtime
 - `POST /api/stations/{station_id}/control/access-lease` (app.py:2073)
 - `DELETE /api/control/access-lease/{lease_id}` (app.py:2081)
 - `POST /api/stations/{station_id}/control/commands` (app.py:2089)
@@ -154,8 +152,8 @@ Rust Host пока обслуживает статические HTML/JS, health
 - `POST /api/engineering/points/{point_id}/favorite` (app.py:2163)
 - `DELETE /api/engineering/points/{point_id}/favorite` (app.py:2175)
 - `GET /api/engineering/points/export.csv` (app.py:2180)
-- `GET /api/platform/catalog` (app.py:2194)
-- `GET /api/platform/catalog/{module_id}` (app.py:2198)
+
+### Alarms, events and history
 - `GET /api/alarms` (app.py:2204)
 - `POST /api/alarms` (app.py:2211)
 - `POST /api/alarms/{alarm_id}/acknowledge` (app.py:2220)
@@ -169,8 +167,9 @@ Rust Host пока обслуживает статические HTML/JS, health
 - `GET /api/stations/{station_id}/history/points` (app.py:2276)
 - `PUT /api/stations/{station_id}/history/points/{point_id}` (app.py:2285)
 - `POST /api/history/samples` (app.py:2303)
-- `GET /api/stations/{station_id}/points/{point_id}/history` (app.py:2312)
 - `GET /api/stations/{station_id}/points/{point_id}/history/rollup` (app.py:2319)
+
+### Dependencies, notifications and analytics
 - `POST /api/dependencies` (app.py:2324)
 - `GET /api/engineering/objects/{object_id}/dependencies` (app.py:2333)
 - `GET /api/engineering/objects/{object_id}/cleanup-preview` (app.py:2337)
@@ -181,6 +180,12 @@ Rust Host пока обслуживает статические HTML/JS, health
 - `POST /api/analytics/tags` (app.py:2365)
 - `GET /api/analytics/tags/{tag}` (app.py:2374)
 - `POST /api/analytics/aggregate` (app.py:2378)
+
+### Time, transfer, platform and lifecycle
+- `GET /api/core/shutdown-preview` (app.py:468)
+- `POST /api/core/shutdown` (app.py:476)
+- `GET /api/platform/catalog` (app.py:2194)
+- `GET /api/platform/catalog/{module_id}` (app.py:2198)
 - `PUT /api/stations/{station_id}/time` (app.py:2384)
 - `GET /api/stations/{station_id}/time` (app.py:2393)
 - `PUT /api/stations/{station_id}/devices/{device_id}/time-sync-permission` (app.py:2396)
@@ -195,9 +200,23 @@ Rust Host пока обслуживает статические HTML/JS, health
 - `GET /api/ui/manifest` (app.py:2590)
 - `GET /api/ui/health` (app.py:2653)
 
+### Не распределённые маршруты (нужна ручная классификация)
+- `GET /avic-static/save-manager.js` (app.py:665)
+- `GET /avic-static/application-lifecycle.js` (app.py:671)
+- `GET /api/stations/{station_id}/engineering-drafts` (app.py:1151)
+- `GET /api/engineering-drafts/{editor}/{station_id}/{resource_id}` (app.py:1159)
+- `PUT /api/engineering-drafts/{editor}/{station_id}/{resource_id}` (app.py:1169)
+- `DELETE /api/engineering-drafts/{editor}/{station_id}/{resource_id}` (app.py:1184)
+- `GET /api/stations/{station_id}/graphics-points` (app.py:1204)
+- `GET /api/stations/{station_id}/drivers` (app.py:1225)
+- `POST /api/stations/{station_id}/drivers` (app.py:1231)
+- `GET /api/stations/{station_id}/engineering-workflow` (app.py:1296)
+- `GET /api/stations/{station_id}/points/{point_id}/history` (app.py:2312)
+
 ## Статус
 
-- **INVENTORIED:** 175 route declarations in `avic_core/ui/app.py`.
+- **INVENTORIED:** 175 route declarations.
 - **IMPLEMENTED in Rust:** health/static host and fail-closed session/permission/CSRF middleware only.
-- **NOT IMPLEMENTED:** domain API parity, production session store/login, audit persistence, RBAC role mapping, project/station store integration, driver/FBD/schedule/alarm/history/transfer routes.
+- **NOT IMPLEMENTED:** production session store/login, audit persistence, role mapping, domain API parity, Project/Station Store integration, driver/FBD/schedule/alarm/history/transfer routes.
 - **NOT ACCEPTED:** FastAPI removal and Python-free Workbench release.
+- **Unclassified:** 11 route declarations (must be zero before route-by-route migration sign-off).
