@@ -1,0 +1,10 @@
+#include "bacnet_read_transaction_v1.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+static avic_bacnet_read_transaction fresh(void){avic_bacnet_read_transaction t;assert(avic_bacnet_read_transaction_begin(&t,7,2,4,85,UINT32_MAX));return t;}
+static void test_ack(void){avic_bacnet_read_transaction t=fresh();const uint8_t b[]={0x44,0x41,0xbc,0,0};assert(!avic_bacnet_read_transaction_ack(&t,8,2,4,85,UINT32_MAX,b,sizeof b));assert(avic_bacnet_read_transaction_ack(&t,7,2,4,85,UINT32_MAX,b,sizeof b));assert(t.state==AVIC_BACNET_READ_SUCCESS&&t.data_length==sizeof b&&!memcmp(t.data,b,sizeof b));assert(!avic_bacnet_read_transaction_ack(&t,7,2,4,85,UINT32_MAX,b,sizeof b));}
+static void test_malformed_ack(void){avic_bacnet_read_transaction t=fresh();uint8_t b=1;assert(avic_bacnet_read_transaction_ack(&t,7,3,4,85,UINT32_MAX,&b,1));assert(t.state==AVIC_BACNET_READ_MALFORMED_ACK);t=fresh();assert(avic_bacnet_read_transaction_ack(&t,7,2,4,85,UINT32_MAX,NULL,1));assert(t.state==AVIC_BACNET_READ_MALFORMED_ACK);}
+static void test_terminal_errors(void){avic_bacnet_read_transaction t=fresh();assert(avic_bacnet_read_transaction_error(&t,7,5,9));assert(t.state==AVIC_BACNET_READ_ERROR&&t.error_class==5&&t.error_code==9);t=fresh();assert(avic_bacnet_read_transaction_abort(&t,7,3));assert(t.state==AVIC_BACNET_READ_ABORT&&t.abort_reason==3);t=fresh();assert(avic_bacnet_read_transaction_reject(&t,7,4));assert(t.state==AVIC_BACNET_READ_REJECT&&t.reject_reason==4);}
+static void test_timeout_clock_and_invoke_id(void){avic_bacnet_read_transaction t;assert(!avic_bacnet_read_transaction_begin(&t,0,0,0,0,0));t=fresh();assert(!avic_bacnet_read_transaction_fail(&t,AVIC_BACNET_READ_SUCCESS));assert(avic_bacnet_read_transaction_fail(&t,AVIC_BACNET_READ_TSM_TIMEOUT));assert(!avic_bacnet_read_transaction_fail(&t,AVIC_BACNET_READ_CLOCK_FAILURE));t=fresh();assert(avic_bacnet_read_transaction_fail(&t,AVIC_BACNET_READ_CLOCK_FAILURE));assert(t.state==AVIC_BACNET_READ_CLOCK_FAILURE);}
+int main(void){test_ack();test_malformed_ack();test_terminal_errors();test_timeout_clock_and_invoke_id();puts("BACnet ReadProperty transaction tests passed");return 0;}
