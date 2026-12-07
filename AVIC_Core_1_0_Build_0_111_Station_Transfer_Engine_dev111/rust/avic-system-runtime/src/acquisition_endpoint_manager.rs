@@ -140,6 +140,15 @@ impl RunningAcquisitionTask {
         }
     }
 
+    fn wait_until_ready(&self, timeout: Duration) -> Result<(), &'static str> {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::Uds(task) => task.wait_until_ready(timeout),
+            #[cfg(windows)]
+            Self::NamedPipe(task) => task.wait_until_ready(timeout),
+        }
+    }
+
     fn shutdown(self) -> Result<(), String> {
         match self {
             #[cfg(target_os = "linux")]
@@ -238,6 +247,23 @@ impl AcquisitionEndpointManager {
 
     pub fn identity(&self, worker_id: &str) -> Option<&AcquisitionEndpointIdentity> {
         self.endpoints.get(worker_id).map(|entry| &entry.identity)
+    }
+
+    /// Wait for kernel peer authentication and successful Station Runtime
+    /// acquisition-session installation. This is the gate to Worker START.
+    pub fn wait_until_ready(
+        &self,
+        worker_id: &str,
+        timeout: Duration,
+    ) -> Result<(), &'static str> {
+        if timeout.is_zero() {
+            return Err("avaq_ready_timeout_invalid");
+        }
+        self.endpoints
+            .get(worker_id)
+            .ok_or("avaq_endpoint_worker_not_registered")?
+            .task
+            .wait_until_ready(timeout)
     }
 
     /// Finished tasks remain registered until Supervisor explicitly reaps and
