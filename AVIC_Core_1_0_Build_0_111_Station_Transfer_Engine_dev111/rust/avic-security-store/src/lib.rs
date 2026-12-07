@@ -400,6 +400,10 @@ impl SecurityStore {
         for role in &roles {
             permissions.extend(role_permissions(role).iter().map(|permission| (*permission).to_owned()));
         }
+        // These are coarse HTTP-host lane permissions only. Every domain handler
+        // must still enforce its concrete permission ID and resource scope.
+        permissions.insert("api:read".into());
+        permissions.insert("api:write".into());
         let is_admin: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM security_roles WHERE user_id=?1 AND role_id='system_administrator')",
             params![user_id], |r| r.get(0)
@@ -547,7 +551,7 @@ mod tests {
         assert!(principal.permissions.contains("equipment.command.start"));
         assert!(!principal.permissions.contains("logic.edit"));
         assert!(!principal.permissions.contains("driver.configure"));
-        assert!(principal.station_ids.contains("station-1"));
+        assert!(principal.station_ids.contains("station-1"));\n        assert!(principal.permissions.contains("api:read"));\n        assert!(principal.permissions.contains("api:write"));
 
         let engineer = store.create_user("engineer", "StrongPassword123", &["avic_engineer"], true).unwrap();
         store.grant(&engineer, "point.read", None, None, Some("station-1")).unwrap();
