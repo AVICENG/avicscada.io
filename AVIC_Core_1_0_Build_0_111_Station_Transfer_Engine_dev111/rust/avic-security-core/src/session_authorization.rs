@@ -6,7 +6,9 @@
 //! by a browser. The caller still owns cookie, Origin and CSRF transport policy.
 
 use crate::{
-    rbac::{authorize, AuthorizationDecision, AuthorizationScope, AuthenticatedPrincipal, PermissionId},
+    rbac::{
+        authorize, AuthenticatedPrincipal, AuthorizationDecision, AuthorizationScope, PermissionId,
+    },
     store::{SecurityStoreError, UserSessionStore},
     TokenHash,
 };
@@ -65,8 +67,8 @@ pub fn authorize_session_scope(
         &principal,
         permission,
         scope,
-        &snapshot.rbac.roles,
-        &snapshot.rbac.grants,
+        &snapshot.roles,
+        &snapshot.grants,
     );
 
     Ok(SessionAuthorization {

@@ -1,0 +1,20 @@
+[package]
+name = "avic-http-host"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Production Rust HTTP host for the AVIC Engineering Workbench"
+
+[[bin]]
+name = "avic-http-host"
+path = "src/main.rs"
+
+[dependencies]
+avic-engineering-api = { path = "../avic-engineering-api" }
+avic-engineering-core = { path = "../avic-engineering-core" }
+avic-security-core = { path = "../avic-security-core" }
+axum = { version = "0.7", features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal"] }
+tower-http = { version = "0.5", features = ["timeout"] }
