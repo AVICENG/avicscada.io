@@ -107,6 +107,19 @@ pub trait TrustedManifestResolver: Send + Sync {
         manifest_id: &str,
         manifest_sha256: &str,
     ) -> Result<ResolvedPointManifest, &'static str>;
+
+    /// Resolve an optional separately signed acquisition plan from the same
+    /// immutable Artifact directory. None preserves legacy Manifest v1 behavior:
+    /// the Station has no cyclic polling tasks unless a verified plan is present.
+    fn resolve_acquisition_plan(
+        &self,
+        _scope: &WorkerScope,
+        _profile_id: &str,
+        _manifest_id: &str,
+        _manifest: &ResolvedPointManifest,
+    ) -> Result<Option<crate::acquisition_plan::StationAcquisitionPlanV1>, &'static str> {
+        Ok(None)
+    }
 }
 
 /// Production admission authority. Implementations must derive evidence from
