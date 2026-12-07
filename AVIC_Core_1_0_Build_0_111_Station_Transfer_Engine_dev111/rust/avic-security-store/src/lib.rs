@@ -2,9 +2,8 @@
 //!
 //! This first migration slice deliberately implements password accounts,
 //! one-time administrator bootstrap, lockout and opaque hashed sessions.
-//! MFA/SecretStore, role-template expansion, audit integration and legacy DB
-//! migration are separate gated increments; callers must fail closed for MFA
-//! accounts until that migration is complete.
+//! AES-GCM SecretStore and TOTP migration are provided by the secret_store module;
+//! MFA login remains fail-closed until the full step-up and recovery workflow is wired.
 
 use argon2::{
     password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
@@ -15,6 +14,9 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
 use thiserror::Error;
+
+pub mod secret_store;
+pub use secret_store::{SecretStore, SecretStoreError};
 
 #[derive(Debug, Error)]
 pub enum SecurityStoreError {
@@ -422,7 +424,20 @@ impl SecurityStore {
             permissions, installation_ids, project_ids, station_ids })
     }
 
-    pub fn set_user_enabled(&self, user_id: &str, enabled: bool) -> Result<(), SecurityStoreError> {\n        let mut db = self.connect()?;\n        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;\n        let changed = tx.execute("UPDATE security_users SET enabled=?1 WHERE user_id=?2",\n            params![enabled as i64, user_id])?;\n        if changed != 1 { return Err(SecurityStoreError::InvalidInput); }\n        if !enabled {\n            tx.execute("UPDATE security_sessions SET revoked=1 WHERE user_id=?1", params![user_id])?;\n        }\n        tx.commit()?;\n        Ok(())\n    }\n\n    pub fn revoke_session(&self, token: &str) -> Result<(), SecurityStoreError> {
+    pub fn set_user_enabled(&self, user_id: &str, enabled: bool) -> Result<(), SecurityStoreError> {
+        let mut db = self.connect()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = tx.execute("UPDATE security_users SET enabled=?1 WHERE user_id=?2",
+            params![enabled as i64, user_id])?;
+        if changed != 1 { return Err(SecurityStoreError::InvalidInput); }
+        if !enabled {
+            tx.execute("UPDATE security_sessions SET revoked=1 WHERE user_id=?1", params![user_id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn revoke_session(&self, token: &str) -> Result<(), SecurityStoreError> {
         let db = self.connect()?;
         db.execute("UPDATE security_sessions SET revoked=1 WHERE token_hash=?1", params![digest_hex(token)])?;
         Ok(())
@@ -554,7 +569,9 @@ mod tests {
         assert!(principal.permissions.contains("equipment.command.start"));
         assert!(!principal.permissions.contains("logic.edit"));
         assert!(!principal.permissions.contains("driver.configure"));
-        assert!(principal.station_ids.contains("station-1"));\n        assert!(principal.permissions.contains("api:read"));\n        assert!(principal.permissions.contains("api:write"));
+        assert!(principal.station_ids.contains("station-1"));
+        assert!(principal.permissions.contains("api:read"));
+        assert!(principal.permissions.contains("api:write"));
 
         let engineer = store.create_user("engineer", "StrongPassword123", &["avic_engineer"], true).unwrap();
         store.grant(&engineer, "point.read", None, None, Some("station-1")).unwrap();
