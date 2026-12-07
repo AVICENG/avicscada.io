@@ -245,6 +245,25 @@ fn unix_secure_open_trust_root(path: &Path) -> Result<std::os::fd::OwnedFd, Arti
     Ok(current)
 }
 
+
+#[cfg(unix)]
+fn unix_file_exists_at(parent_fd: std::os::fd::RawFd, name: &str) -> Result<bool, ArtifactResolveError> {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(name.as_bytes())
+        .map_err(|_| ArtifactResolveError::InvalidIdentifier("invalid_artifact_file_name"))?;
+    let mut metadata = unsafe { std::mem::zeroed::<libc::stat>() };
+    let result = unsafe { libc::fstatat(parent_fd, name.as_ptr(), &mut metadata, libc::AT_SYMLINK_NOFOLLOW) };
+    if result == 0 {
+        return Ok(true);
+    }
+    let error = std::io::Error::last_os_error();
+    if error.raw_os_error() == Some(libc::ENOENT) {
+        Ok(false)
+    } else {
+        Err(ArtifactResolveError::InvalidTrustConfig("station_artifact_file_stat_failed"))
+    }
+}
+
 #[cfg(unix)]
 fn unix_read_file_at(
     parent_fd: std::os::fd::RawFd,
@@ -2262,6 +2281,79 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
             generation: resolved.artifact_generation,
         });
         Ok(resolved)
+    }
+
+    fn resolve_acquisition_plan(
+        &self,
+        scope: &WorkerScope,
+        profile_id: &str,
+        manifest_id: &str,
+        manifest: &ResolvedPointManifest,
+    ) -> Result<Option<crate::acquisition_plan::StationAcquisitionPlanV1>, &'static str> {
+        use std::os::fd::AsRawFd;
+        self.config.validate_trust_root().map_err(|e| e.as_code())?;
+        validate_artifact_identifier(profile_id, "invalid_profile_id").map_err(|e| e.as_code())?;
+        let directory = unix_open_manifest_directory(&self.config, scope, manifest_id)
+            .map_err(|e| e.as_code())?;
+        let plan_exists = unix_file_exists_at(directory.as_raw_fd(), "acquisition-plan.json")
+            .map_err(|e| e.as_code())?;
+        let signature_exists = unix_file_exists_at(directory.as_raw_fd(), "acquisition-plan.sig")
+            .map_err(|e| e.as_code())?;
+        if !plan_exists && !signature_exists {
+            return Ok(None);
+        }
+        if !plan_exists || !signature_exists {
+            return Err("station_acquisition_plan_bundle_incomplete");
+        }
+
+        let manifest_signature = unix_read_file_at(directory.as_raw_fd(), "manifest.sig", 4 * 1024)
+            .map_err(|e| e.as_code())?;
+        let manifest_envelope = DetachedSignatureEnvelope::parse(&manifest_signature)
+            .map_err(|_| "station_manifest_signature_envelope_invalid")?;
+        let plan_signature = unix_read_file_at(directory.as_raw_fd(), "acquisition-plan.sig", 4 * 1024)
+            .map_err(|e| e.as_code())?;
+        let plan_envelope = DetachedSignatureEnvelope::parse(&plan_signature)
+            .map_err(|_| "station_acquisition_plan_signature_envelope_invalid")?;
+        if plan_envelope.key_id != manifest_envelope.key_id {
+            return Err("station_acquisition_plan_signing_key_mismatch");
+        }
+        validate_artifact_identifier(&plan_envelope.key_id, "invalid_plan_signing_key_id")
+            .map_err(|e| e.as_code())?;
+        if !self.config.is_key_trusted(&plan_envelope.key_id) {
+            return Err("station_acquisition_plan_untrusted_signing_key");
+        }
+
+        let root = unix_secure_open_trust_root(self.config.trust_root()).map_err(|e| e.as_code())?;
+        let keys = unix_open_child_dir(root.as_raw_fd(), "keys").map_err(|e| e.as_code())?;
+        let key_name = format!("{}.pub", plan_envelope.key_id);
+        let public_key_hex = unix_read_file_at(keys.as_raw_fd(), &key_name, 64).map_err(|e| e.as_code())?;
+        if public_key_hex.len() != 64 || !public_key_hex.is_ascii() {
+            return Err("station_manifest_public_key_invalid");
+        }
+        let public_key_hex = std::str::from_utf8(&public_key_hex)
+            .map_err(|_| "station_manifest_public_key_invalid")?;
+        if public_key_hex.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            return Err("station_manifest_public_key_invalid");
+        }
+        let public_key = decode_fixed_hex::<32>(public_key_hex)
+            .map_err(|_| "station_manifest_public_key_invalid")?;
+        let plan_bytes = unix_read_file_at(
+            directory.as_raw_fd(),
+            "acquisition-plan.json",
+            crate::acquisition_plan::MAX_STATION_ACQUISITION_PLAN_BYTES,
+        ).map_err(|e| e.as_code())?;
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(&plan_bytes);
+        let digest_hex = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        crate::acquisition_plan::authenticate_and_parse_station_acquisition_plan_v1(
+            &plan_bytes,
+            &plan_signature,
+            &digest_hex,
+            &manifest_envelope.key_id,
+            &self.config,
+            &public_key,
+            manifest,
+        ).map(Some).map_err(|_| "station_acquisition_plan_authentication_failed")
     }
 }
 
