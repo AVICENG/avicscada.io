@@ -13,6 +13,13 @@ else()
   target_compile_options(avic_avaq_v1 PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
+if(WIN32)
+  target_sources(avic_avaq_v1 PRIVATE src/avic_avaq_transport_windows.c)
+  target_link_libraries(avic_avaq_v1 PRIVATE advapi32)
+else()
+  target_sources(avic_avaq_v1 PRIVATE src/avic_avaq_transport_linux.c)
+endif()
+
 enable_testing()
 add_executable(avic_avaq_v1_tests tests/test_avaq_v1.c)
 target_link_libraries(avic_avaq_v1_tests PRIVATE avic_avaq_v1)
