@@ -101,7 +101,7 @@ impl AcquisitionChannelSession {
             .inbound_sequence
             .preview(&header, payload)
             .map_err(AcquisitionChannelError::Sequence)?;
-        if sequence_token.acceptance().duplicate {
+        if sequence_token.is_duplicate() {
             return Ok((AcquisitionFrameDisposition::ExactDuplicateIgnored, None));
         }
 
@@ -145,7 +145,7 @@ impl AcquisitionChannelSession {
             .map_err(AcquisitionChannelError::Sequence)?;
 
         if matches!(
-            event,
+            &event,
             AcquisitionChannelEvent::ReadResult(_)
                 | AcquisitionChannelEvent::DispatchRejected(_)
         ) {
