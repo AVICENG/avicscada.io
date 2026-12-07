@@ -321,6 +321,11 @@ impl AcquisitionNamedPipeDispatchTask {
         Ok(Self { stop, join: Some(join) })
     }
 
+    /// Whether the dedicated transport thread has already exited.
+    pub fn is_finished(&self) -> bool {
+        self.join.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
     pub fn shutdown(mut self) -> Result<(), AcquisitionNamedPipeError> {
         self.stop.store(true, Ordering::Release);
         match self.join.take() {
