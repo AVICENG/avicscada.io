@@ -452,4 +452,19 @@ mod tests {
         assert!(value.contains("SameSite=Strict"));
         assert!(value.contains("Max-Age=60"));
     }
+
+    #[test]
+    fn rejects_duplicate_or_empty_session_cookies() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::COOKIE,
+            HeaderValue::from_static("avic_workbench_session=one; avic_workbench_session=two"),
+        );
+        assert!(session_token(&headers).is_none());
+        headers.insert(
+            header::COOKIE,
+            HeaderValue::from_static("avic_workbench_session="),
+        );
+        assert!(session_token(&headers).is_none());
+    }
 }
