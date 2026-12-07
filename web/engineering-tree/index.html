@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light"><title>AVIC Engineering Workbench</title>
+  <link rel="stylesheet" href="./tree.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand"><span class="brand-mark">A</span><span class="brand-name"><strong>AVIC</strong><small>Engineering Workbench</small></span></div>
+    <nav class="menubar" aria-label="Главное меню">
+      <span class="menu-label">File</span><span class="menu-label">Edit</span><span class="menu-label">Search</span><span class="menu-label">Bookmarks</span><span class="menu-label">Tools</span><span class="menu-label">Window</span><span class="menu-label">Help</span>
+    </nav>
+    <div class="header-right"><span id="connection-state" class="connection-state" role="status">Не подключено</span><span class="user-indicator" title="Текущая сессия">●</span></div>
+  </header>
+  <div class="toolbar">
+    <div class="toolbar-actions"><button id="reload-tree" type="button" title="Обновить дерево" aria-label="Обновить дерево">↻</button><button type="button" title="Назад" disabled>←</button><button type="button" title="Вперёд" disabled>→</button></div>
+    <div class="breadcrumb"><span>My Network</span><span class="crumb-sep">›</span><strong id="current-path">Project</strong></div>
+    <div class="quick-search"><span>⌕</span><input id="quick-search" type="search" placeholder="Поиск объектов…" aria-label="Поиск объектов"><kbd>Ctrl K</kbd></div>
+  </div>
+  <main class="workbench">
+    <aside class="nav-dock">
+      <div class="dock-tabs"><button id="toggle-nav-dock" class="dock-collapse" type="button" aria-label="Свернуть панель навигации" aria-expanded="true" title="Свернуть панель">‹</button><button class="dock-tab active" type="button" data-dock="nav">Nav</button><button class="dock-tab" type="button" data-dock="palette">Palette</button></div>
+      <section id="nav-dock-content" class="dock-content">
+        <div class="dock-heading"><strong>My Network</strong><span>⌄</span></div>
+        <form id="project-form" class="project-form"><label for="project-id">Project ID</label><div class="project-input-row"><input id="project-id" name="project" autocomplete="off" spellcheck="false" placeholder="site-a" required><button type="submit">Open</button></div></form>
+        <div id="tree-root" class="tree-root" role="tree" aria-label="Project navigation tree"></div>
+      </section>
+      <section id="palette-dock-content" class="dock-content palette-content" hidden>
+        <div class="dock-heading"><strong>Palette</strong><span>Components</span></div>
+        <p class="palette-note">Палитра компонентов появится после подключения каталога Rust Component Registry. Здесь не показываются фиктивные блоки.</p>
+        <p class="palette-note">Компоненты будут доступны для добавления после появления Rust Component Registry и команд изменения Project. До этого Palette работает как информационная панель, без фиктивных draggable-элементов.</p>
+      </section>
+    </aside>
+    <section class="center-dock" aria-label="Рабочая область">
+      <div class="view-tabs"><div class="view-tab active"><span class="tab-icon">▤</span><span id="detail-title">Property Sheet</span><button id="close-view" type="button" title="Закрыть представление" aria-label="Закрыть представление">×</button></div><div class="view-spacer"></div><span class="view-mode">AVIC · Engineering</span></div>
+      <div class="view-toolbar"><span id="detail-subtitle">Выберите объект в Nav</span><div class="view-actions"><button id="refresh-runtime" class="secondary-button" type="button" disabled>Refresh Runtime</button></div></div>
+      <div id="detail-content" class="detail-content"><div class="empty-state"><span class="empty-icon">⌖</span><strong>Рабочая область пуста</strong><p>Выберите объект в навигационном дереве, чтобы открыть его Property Sheet.</p></div></div>
+    </section>
+    <aside class="inspector-dock" aria-label="Inspector">
+      <div class="dock-heading"><strong>Inspector</strong><span>Properties</span></div>
+      <div id="inspector-content" class="inspector-content"><div class="empty-state compact"><strong>Нет выбранного объекта</strong><p>Сведения об объекте и его конфигурации.</p></div></div>
+    </aside>
+  </main>
+  <section class="bottom-dock" aria-label="Нижняя панель">
+    <div class="bottom-tabs"><button class="bottom-tab active" type="button" data-bottom="console">Console</button><button class="bottom-tab" type="button" data-bottom="validation">Validation</button><button class="bottom-tab" type="button" data-bottom="events">Events</button><button class="bottom-tab" type="button" data-bottom="jobs">Jobs</button></div>
+    <div id="console-content" class="console-content">AVIC Engineering Workbench · Rust Engineering API · ожидание подключения</div>
+  </section>
+  <footer class="statusbar"><span id="status-message">Введите Project ID</span><span>Rust owns model & runtime · HTML5 client · read-only</span></footer>
+  <div id="tree-context-menu" class="tree-context-menu" role="menu" aria-label="Действия объекта" hidden></div>
+  <script type="module" src="./tree.js"></script>
+</body>
+</html>

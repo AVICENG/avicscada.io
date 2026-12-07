@@ -13,6 +13,7 @@
 use avic_engineering_core::{
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
+    station_model::{DriverInstance, DriverManifest, NetworkKind, Point},
     tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
 };
 use axum::{
@@ -44,6 +45,7 @@ const MAX_CONCURRENT_READS: usize = 64;
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const TREE_READ_SCOPE: &str = "engineering.tree.read";
 const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
+const DRIVER_READ_SCOPE: &str = "engineering.driver.read";
 const MAX_RUNTIME_POINT_IDS: usize = MAX_POINT_SNAPSHOT_PAGE;
 const MAX_REGISTERED_RUNTIME_STATIONS: usize = 4_096;
 
@@ -264,6 +266,22 @@ struct ApiState {
 }
 
 #[derive(Serialize)]
+struct DriverInterfaceDto {
+    project_id: String,
+    application_id: String,
+    station_id: String,
+    application_revision: u64,
+    station_revision: u64,
+    network_id: String,
+    network_name: String,
+    network_revision: u64,
+    network_kind: NetworkKind,
+    driver: DriverInstance,
+    manifest: Option<DriverManifest>,
+    points: Vec<Point>,
+}
+
+#[derive(Serialize)]
 struct RuntimePointValueDto {
     value: serde_json::Value,
     quality: &'static str,
@@ -419,6 +437,10 @@ pub fn router_with_runtime_registry(
         .route(
             "/api/v1/projects/:project_id/tree/breadcrumbs",
             get(breadcrumbs),
+        )
+        .route(
+            "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/networks/:network_id/drivers/:driver_id",
+            get(driver_interface),
         )
         .route(
             "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/runtime/points",
@@ -588,6 +610,46 @@ async fn breadcrumbs(
     })
     .await
     .map(Json)
+}
+
+async fn driver_interface(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, application_id, station_id, network_id, driver_id)): Path<(String, String, String, String, String)>,
+) -> Result<Json<DriverInterfaceDto>, ApiError> {
+    for id in [&project_id, &application_id, &station_id, &network_id, &driver_id] {
+        validate_id(id)?;
+    }
+    require_project_access(&principal, &project_id)?;
+    if !principal.scopes.contains(DRIVER_READ_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    let tree = state.tree.clone();
+    let details = run_read(state, move || {
+        tree.station_driver_details(
+            &project_id,
+            &application_id,
+            &station_id,
+            &network_id,
+            &driver_id,
+        )
+    })
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    Ok(Json(DriverInterfaceDto {
+        project_id: details.project_id,
+        application_id: details.application_id,
+        station_id: details.station_id,
+        application_revision: details.application_revision,
+        station_revision: details.station_revision,
+        network_id: details.network.id,
+        network_name: details.network.name,
+        network_revision: details.network.revision,
+        network_kind: details.network.kind,
+        driver: details.driver,
+        manifest: details.manifest,
+        points: details.points,
+    }))
 }
 
 async fn runtime_points(
@@ -941,6 +1003,27 @@ mod tests {
             .oneshot(
                 HttpRequest::builder()
                     .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/runtime/points")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn driver_interface_requires_its_explicit_read_scope() {
+        let (app, _root) = fixture_router();
+        let principal = EngineeringPrincipal::new(
+            "engineer-a",
+            [TREE_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/networks/network-a/drivers/driver-a")
                     .body(Body::empty())
                     .unwrap(),
             )

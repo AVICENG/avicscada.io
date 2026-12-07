@@ -1,0 +1,67 @@
+# HTML5 Engineering Tree — первый потребитель Rust API
+
+Статус: **SOURCE IMPLEMENTED / BROWSER E2E PENDING / HOST INTEGRATION PENDING**.
+
+## Назначение
+
+Это отдельный HTML/CSS/JavaScript consumer для Rust Engineering API. Он не импортирует Python, не вызывает Python endpoints и не содержит runtime execution logic.
+
+- Конфигурационное дерево читает через `GET /api/v1/projects/{project_id}/tree/children`.
+- Live Runtime Overlay читает через `GET /api/v1/projects/{project_id}/applications/{application_id}/stations/{station_id}/runtime/points`.
+- Runtime snapshot хранится только в памяти вкладки и никогда не записывается в Project Store.
+- UI показывает Quality, Generation и Sequence без подмены отсутствующих значений.
+- Дерево использует offset pagination; страницы дочерних узлов загружаются по требованию.
+- Поиск использует Rust endpoint `GET /api/v1/projects/{project_id}/tree/search`; breadcrumb запрашивается у `GET /api/v1/projects/{project_id}/tree/breadcrumbs`.
+- Driver Property Sheet получает конфигурацию через `GET /api/v1/projects/{project_id}/applications/{application_id}/stations/{station_id}/networks/{network_id}/drivers/{driver_id}`. Отдельное разрешение: `engineering.driver.read`. Ответ включает сохранённые Network kind, Driver, Manifest/protocol, transport binding, Device protocol addresses/verified identity и только те Physical Points, у которых PointOwner точно ссылается на выбранные Network ID + Driver ID. Для каждой точки показываются Device ID, direction, scalar/unit и source binding.
+- Для каждого объекта доступны контекстное меню (правый клик и кнопка ⋮), открытие Property Sheet, раскрытие/сворачивание, копирование Node ID и пути. Поддержаны Enter/Space, стрелки и Shift+F10.
+- Для Driver добавлена отдельная секция Supervisor Runtime с явным состоянием `Runtime API not connected` и перечнем полей, ожидающих доверенной публикации от Rust Supervisor; интерфейс не имитирует health/lease/process state.
+- Nav dock сворачивается в узкую полосу. Нижние Console / Validation / Events / Jobs переключаются; для неподключённых сервисов интерфейс прямо показывает отсутствие API.
+- Запросы same-origin используют текущую пользовательскую сессию (`credentials: same-origin`). Секреты, токены и пароли в HTML/JS не хранятся.
+
+## Запуск / интеграция
+
+Файлы пока являются отдельным статическим frontend-пакетом:
+- `index.html`
+- `tree.css`
+- `tree.js`
+
+Их должен раздавать доверенный HTTP host с того же origin, что и Rust Engineering API, после пользовательской аутентификации. Сам Rust Engineering API router пока не включает static-file serving и не является самостоятельным сетевым listener. Не подключать старый Python Workbench как скрытый backend для этого UI.
+
+Открытие: `/engineering-tree/?project=<project-id>`, либо ввести Project ID в форме.
+
+## Ограничения
+
+- Это read-only Engineering Tree + live snapshot consumer, не полноценная Niagara-подобная инженерная станция.
+- Нет browser E2E и подтверждения совместимости с реальным auth middleware.
+- Нет WebSocket/SSE подписки; обновление Runtime выполняется вручную.
+- API v1 ограничивает один Runtime snapshot размером до 4096 точек; paging Runtime snapshot ещё не реализован.
+- Нет команд записи, discovery, настройки драйверов, редактирования Station/FBD, alarms/history. Контекстное меню намеренно не показывает New/Edit/Delete/Copy/Paste, пока Rust command API не реализует и не авторизует эти операции.
+- Текущий Rust Tree DTO даёт конфигурационную топологию Network/Driver/Device/Point. Отдельный Driver Interface API раскрывает сохранённые Driver Manifest, protocol, transport binding, Device identity и привязанные Physical Points (с фильтрацией по точной паре Network/Driver). Supervisor Runtime API пока не подключён и не содержит C Worker process identity, Worker health, lease, watchdog или активную Generation; HTML не выводит эти runtime-поля из имени узла или предположений.
+- В текущей модели путь драйвера — `Station → Networks → Network → Driver → Device → Point`. Сами BACnet/IP, BACnet MS/TP, Modbus TCP и Modbus RTU отображаются через сохранённые canonical Network/Driver/Device объекты. Неподтверждённые устройства и discovery observations не превращаются в рабочие Device/Point.
+- Не подтверждено, что static assets смонтированы в продуктовый Rust host.
+- Не считать PR принятым или готовым к эксплуатации до Linux/Windows Rust CI, browser tests и host integration.
+
+## Приёмка следующего этапа
+
+1. Host монтирует static assets same-origin без Python.
+2. Реальная сессия проходит auth middleware; отсутствие `engineering.tree.read`, `engineering.runtime.read` и Project grant корректно блокируется.
+3. Browser E2E: загрузка Project → раскрытие Application/Station/Network/Driver/Device/Points; проверка Driver Interface manifest/transport/device/physical-point bindings → Runtime snapshot.
+4. Проверить пустое значение, Good/Uncertain/Bad/CommLost, недоступный Runtime, Generation replacement и config revision conflict.
+5. Проверить >100 дочерних узлов и все страницы; >4096 точек должно давать явную ошибку API, а не частичный «успешный» snapshot.
+6. Только после этого подключать непрерывные обновления и дальнейшие инженерные функции.
+
+
+## Визуальная модель Workbench
+
+Обновлённая оболочка следует инженерной компоновке Niagara Workbench:
+- верхняя строка меню и toolbar с navigation path / breadcrumb;
+- левый dock с переключением Nav и Palette;
+- центральная вкладка Property Sheet как рабочая область;
+- отдельный Inspector справа;
+- нижний dock для Console / Validation / Events / Jobs;
+- компактные строки дерева, disclosure controls, выбранный узел выделяется нейтральным серым;
+- значения Runtime не смешиваются с конфигурационными свойствами.
+
+Это **Niagara-inspired layout**, а не копия закрытых/непубличных исходников Tridium и не заявление о полном совпадении с Niagara 5. Публичная страница Tridium для Niagara 5 указывает на обновления Workbench UI/UX и Dark Mode, но не раскрывает полный визуальный спецификатор или все элементы интерфейса. Поэтому компоновка Nav / Palette / Property Sheet / Wire Sheet опирается на документированные Workbench workflows и официальные учебные материалы Niagara, а Niagara 5 остаётся целевым современным ориентиром.
+
+Неактивные будущие представления и команды нельзя выдавать за реализованные. В этой версии функциональны Nav tree, Rust search, breadcrumb, контекстные действия чтения/копирования, Palette/Nav dock switch, Property Sheet, Inspector, сворачивание Nav и ручной Runtime refresh. Validation/Events/Jobs имеют явные состояния отсутствующего API; они не выдают заглушки за реальные журналы или задачи. Остальные инженерные редакторы подключаются только после реализации соответствующих Rust API и UI workflows.

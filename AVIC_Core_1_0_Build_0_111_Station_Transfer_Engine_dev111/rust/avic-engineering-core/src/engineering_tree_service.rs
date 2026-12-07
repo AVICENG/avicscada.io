@@ -10,7 +10,7 @@ use crate::tree_api::{
     breadcrumbs_with_station_resources, children_with_station_resources,
     search_with_station_resources, TreeError, TreeNode, TreePage, TreeQuery,
 };
-use crate::BlockTypeRegistry;
+use crate::{station_model::{DriverInstance, DriverManifest, Network, Point, PointOwner}, BlockTypeRegistry};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineeringTreeReadError {
@@ -26,6 +26,19 @@ pub struct StationPointCatalog {
     pub application_revision: u64,
     pub station_revision: u64,
     pub point_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StationDriverDetails {
+    pub project_id: String,
+    pub application_id: String,
+    pub station_id: String,
+    pub application_revision: u64,
+    pub station_revision: u64,
+    pub network: Network,
+    pub driver: DriverInstance,
+    pub manifest: Option<DriverManifest>,
+    pub points: Vec<Point>,
 }
 
 #[derive(Clone, Debug)]
@@ -114,6 +127,63 @@ impl EngineeringTreeReadService {
         }))
     }
 
+
+    /// Resolve one configured Driver and its exact manifest from one persisted
+    /// Project/Station snapshot. No Worker runtime state is inferred here.
+    pub fn station_driver_details(
+        &self,
+        project_id: &str,
+        application_id: &str,
+        station_id: &str,
+        network_id: &str,
+        driver_id: &str,
+    ) -> Result<Option<StationDriverDetails>, EngineeringTreeReadError> {
+        let snapshot = self
+            .store
+            .load_project_station_snapshot(project_id, &self.registry)
+            .map_err(EngineeringTreeReadError::Store)?;
+        let Some(document) = snapshot.station_documents.iter().find(|document| {
+            document.project_id == project_id && document.application_id == application_id
+        }) else {
+            return Ok(None);
+        };
+        let Some(station) = document.stations.iter().find(|station| station.id == station_id)
+        else {
+            return Ok(None);
+        };
+        let Some(network) = station.networks.iter().find(|network| network.id == network_id)
+        else {
+            return Ok(None);
+        };
+        let Some(driver) = network.drivers.iter().find(|driver| driver.id == driver_id)
+        else {
+            return Ok(None);
+        };
+        let manifest = document.driver_catalog.iter().find(|manifest| {
+            manifest.id == driver.manifest_id && manifest.version == driver.manifest_version
+        });
+        Ok(Some(StationDriverDetails {
+            project_id: document.project_id.clone(),
+            application_id: document.application_id.clone(),
+            station_id: station.id.clone(),
+            application_revision: document.application_revision,
+            station_revision: station.revision,
+            network: network.clone(),
+            driver: driver.clone(),
+            manifest: manifest.cloned(),
+            points: station.points.iter().filter(|point| {
+                matches!(
+                    &point.owner,
+                    PointOwner::Physical {
+                        network_id: owner_network,
+                        driver_id: owner_driver,
+                        ..
+                    } if owner_network == network_id && owner_driver == driver_id
+                )
+            }).cloned().collect(),
+        }))
+    }
+
     /// Return root-first breadcrumbs from one persisted snapshot.
     pub fn breadcrumbs(
         &self,
@@ -137,8 +207,9 @@ mod tests {
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
         standard_logic_block_registry,
         station_model::{
-            Point, PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
-            ScalarType, Station, StationDomainDocument, UnitDimension,
+            Device, DriverInstance, DriverManifest, Network, NetworkKind, Point, PointAccess,
+            PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics, ScalarType,
+            Station, StationDomainDocument, TransportBinding, TransportKind, UnitDimension,
             STATION_MODEL_SCHEMA_VERSION,
         },
         tree_api::{TreeNodeKind, DEFAULT_PAGE_SIZE},
@@ -302,4 +373,81 @@ mod tests {
         drop(service);
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn driver_details_resolve_exact_manifest_transport_and_devices() {
+        let (registry, project, root) = fixture();
+        let store = DurableProjectStore::open(&root).unwrap();
+        store.create(project, "engineer-a", &registry).unwrap();
+        let mut document = station_fixture();
+        document.driver_catalog.push(DriverManifest {
+            id: "bacnet-ip".into(),
+            version: 1,
+            protocol: ProtocolId("bacnet".into()),
+            supported_transports: vec![TransportKind::Ip],
+        });
+        document.stations[0].networks.push(Network {
+            id: "building-lan".into(),
+            name: "Building LAN".into(),
+            revision: 4,
+            kind: NetworkKind::Ip,
+            drivers: vec![DriverInstance {
+                id: "bacnet-main".into(),
+                name: "BACnet/IP".into(),
+                revision: 2,
+                manifest_id: "bacnet-ip".into(),
+                manifest_version: 1,
+                transport: TransportBinding::Ip {
+                    host: "10.10.10.2".into(),
+                    port: 47808,
+                },
+                devices: vec![Device {
+                    id: "ahu-1".into(),
+                    name: "AHU Controller".into(),
+                    revision: 1,
+                    protocol_address: "device:1001".into(),
+                    verified_identity: None,
+                }],
+            }],
+        });
+        document.stations[0].points.push(Point {
+            id: "ahu-supply-temp".into(),
+            name: "Supply Air Temperature".into(),
+            revision: 1,
+            value_type: PointValueType {
+                scalar: ScalarType::F32,
+                dimension: UnitDimension::Temperature,
+                unit_code: "degC".into(),
+            },
+            direction: PointDirection::Input,
+            access: PointAccess::ReadOnly,
+            owner: PointOwner::Physical {
+                network_id: "building-lan".into(),
+                driver_id: "bacnet-main".into(),
+                device_id: "ahu-1".into(),
+                source_binding: "analog-input,1/present-value".into(),
+            },
+            quality_semantics: QualitySemantics::ReportedBySource,
+        });
+        store.create_station_domain(document, "engineer-a", &registry).unwrap();
+        let service = EngineeringTreeReadService::new(store, registry);
+        let details = service.station_driver_details(
+            "site-a", "scada-app", "station-a", "building-lan", "bacnet-main",
+        ).unwrap().unwrap();
+        assert_eq!(details.manifest.unwrap().protocol, ProtocolId("bacnet".into()));
+        assert_eq!(details.driver.transport, TransportBinding::Ip {
+            host: "10.10.10.2".into(), port: 47808,
+        });
+        assert_eq!(details.driver.devices[0].protocol_address, "device:1001");
+        assert_eq!(details.points.len(), 1);
+        assert_eq!(details.points[0].owner, PointOwner::Physical {
+            network_id: "building-lan".into(), driver_id: "bacnet-main".into(),
+            device_id: "ahu-1".into(), source_binding: "analog-input,1/present-value".into(),
+        });
+        assert!(service.station_driver_details(
+            "site-a", "scada-app", "station-a", "wrong-network", "bacnet-main",
+        ).unwrap().is_none());
+        drop(service);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
 }
