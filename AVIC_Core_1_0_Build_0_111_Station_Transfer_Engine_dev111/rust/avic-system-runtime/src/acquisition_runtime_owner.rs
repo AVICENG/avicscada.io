@@ -325,6 +325,10 @@ impl AcquisitionRuntimeOwner {
 
             match queued.event {
                 AcquisitionChannelEvent::DispatchAccepted(receipt) => {
+                    let request = self.in_flight.get(&queued.identity.worker_id)
+                        .ok_or(AcquisitionRuntimeOwnerError::SessionIdentityMismatch)?;
+                    receipt.validate_for(request)
+                        .map_err(AcquisitionRuntimeOwnerError::Contract)?;
                     self.validate_event_fence(
                         &queued.identity,
                         &receipt.station_id,
@@ -340,6 +344,10 @@ impl AcquisitionRuntimeOwner {
                     )?;
                 }
                 AcquisitionChannelEvent::ProtocolResponse(response) => {
+                    let request = self.in_flight.get(&queued.identity.worker_id)
+                        .ok_or(AcquisitionRuntimeOwnerError::SessionIdentityMismatch)?;
+                    response.validate_for(request)
+                        .map_err(AcquisitionRuntimeOwnerError::Contract)?;
                     self.validate_event_fence(
                         &queued.identity,
                         &response.station_id,
@@ -355,6 +363,10 @@ impl AcquisitionRuntimeOwner {
                     )?;
                 }
                 AcquisitionChannelEvent::DispatchRejected(nack) => {
+                    let request = self.in_flight.get(&queued.identity.worker_id)
+                        .ok_or(AcquisitionRuntimeOwnerError::SessionIdentityMismatch)?;
+                    nack.validate_for(request)
+                        .map_err(AcquisitionRuntimeOwnerError::Contract)?;
                     self.validate_event_fence(
                         &queued.identity,
                         &nack.station_id,
@@ -372,6 +384,10 @@ impl AcquisitionRuntimeOwner {
                     self.in_flight.remove(&queued.identity.worker_id);
                 }
                 AcquisitionChannelEvent::ReadResult(result) => {
+                    let request = self.in_flight.get(&queued.identity.worker_id)
+                        .ok_or(AcquisitionRuntimeOwnerError::SessionIdentityMismatch)?;
+                    result.validate_for(request)
+                        .map_err(AcquisitionRuntimeOwnerError::Contract)?;
                     self.validate_event_fence(
                         &queued.identity,
                         &result.station_id,
