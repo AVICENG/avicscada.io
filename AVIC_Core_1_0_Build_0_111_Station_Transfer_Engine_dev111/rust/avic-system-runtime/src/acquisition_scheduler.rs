@@ -1,9 +1,11 @@
 //! Station-owned, protocol-neutral cyclic acquisition scheduler.
 //!
 //! This module plans bounded read work. It does not perform I/O, own Worker
-//! processes, or route telemetry. The caller dispatches returned jobs through
-//! the Rust Supervisor and accepts results only through the authenticated
-//! Station Runtime Data Plane.
+//! processes, or route telemetry. The Station Runtime dispatches returned jobs
+//! through its authenticated, bounded Worker acquisition lane. The Rust
+//! Supervisor owns Worker lifecycle and endpoint admission, but is not a
+//! telemetry or acquisition hot-path proxy. Results are accepted only through
+//! the authenticated Station Runtime Data Plane.
 //!
 //! One in-flight request per Worker preserves the sequential avic.driver.ipc
 //! contract and prevents a slow serial device from creating an unbounded queue.
