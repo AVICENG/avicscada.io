@@ -128,7 +128,9 @@ mod platform {
             if metadata.uid() != 0 && metadata.uid() != service_uid {
                 return Err(KeyProviderError::InsecureDirectory);
             }
-            if metadata.mode() & 0o022 != 0 {
+            let sticky_root_directory =
+                metadata.uid() == 0 && metadata.mode() & 0o1000 != 0;
+            if metadata.mode() & 0o022 != 0 && !sticky_root_directory {
                 return Err(KeyProviderError::InsecureDirectory);
             }
             current = next;
@@ -331,10 +333,10 @@ mod platform {
             let directory = protected_directory();
             std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o755))
                 .unwrap();
-            assert_eq!(
+            assert!(matches!(
                 ProtectedKeyFile::load(directory.path(), OsStr::new("secret.key")),
                 Err(KeyProviderError::InsecureDirectory)
-            );
+            ));
         }
 
         #[test]
@@ -344,10 +346,10 @@ mod platform {
             std::fs::write(&target, [7u8; KEY_BYTES]).unwrap();
             std::fs::set_permissions(&target, std::fs::Permissions::from_mode(KEY_MODE)).unwrap();
             symlink(&target, directory.path().join("secret.key")).unwrap();
-            assert_eq!(
+            assert!(matches!(
                 ProtectedKeyFile::load(directory.path(), OsStr::new("secret.key")),
                 Err(KeyProviderError::InsecureKeyFile)
-            );
+            ));
         }
 
         #[test]
@@ -356,23 +358,23 @@ mod platform {
             ProtectedKeyFile::provision(directory.path(), OsStr::new("secret.key")).unwrap();
             let path = directory.path().join("secret.key");
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-            assert_eq!(
+            assert!(matches!(
                 ProtectedKeyFile::load(directory.path(), OsStr::new("secret.key")),
                 Err(KeyProviderError::InsecureKeyFile)
-            );
+            ));
         }
 
         #[test]
         fn rejects_relative_and_multicomponent_key_names() {
             let directory = protected_directory();
-            assert_eq!(
+            assert!(matches!(
                 ProtectedKeyFile::load(directory.path(), OsStr::new("../secret.key")),
                 Err(KeyProviderError::InvalidPath)
-            );
-            assert_eq!(
+            ));
+            assert!(matches!(
                 ProtectedKeyFile::load(directory.path(), OsStr::new("nested/secret.key")),
                 Err(KeyProviderError::InvalidPath)
-            );
+            ));
         }
 
         #[test]
@@ -383,10 +385,10 @@ mod platform {
             std::fs::set_permissions(&actual, std::fs::Permissions::from_mode(0o700)).unwrap();
             let alias = parent.path().join("alias");
             symlink(&actual, &alias).unwrap();
-            assert_eq!(
+            assert!(matches!(
                 ProtectedKeyFile::load(&alias, OsStr::new("secret.key")),
                 Err(KeyProviderError::InsecureDirectory)
-            );
+            ));
         }
     }
 }
