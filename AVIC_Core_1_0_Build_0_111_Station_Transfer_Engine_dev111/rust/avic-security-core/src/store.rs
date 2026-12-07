@@ -125,6 +125,14 @@ pub struct SecurityAuditRecord {
     pub record_hash: String,
 }
 
+/// Audit metadata committed atomically with an RBAC state replacement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RbacAuditContext {
+    pub timestamp_unix: u64,
+    pub action: String,
+    pub target: String,
+}
+
 #[derive(Serialize)]
 struct AuditHashPayload<'a> {
     sequence: u64,
@@ -665,11 +673,11 @@ impl UserSessionStore {
         proposed_roles: Vec<RoleDefinition>,
         proposed_grants: Vec<RoleGrant>,
         expected_revision: u64,
-        now_unix: u64,
-        action: &str,
-        target: &str,
+        audit_context: RbacAuditContext,
     ) -> Result<u64, SecurityStoreError> {
-        if !valid_audit_text(action, 128) || !valid_audit_text(target, 256) {
+        if !valid_audit_text(&audit_context.action, 128)
+            || !valid_audit_text(&audit_context.target, 256)
+        {
             return Err(SecurityStoreError::InvalidRbacState);
         }
         let permission = PermissionId::new("security", "rbac", "write", 1)
@@ -733,7 +741,7 @@ impl UserSessionStore {
                 let is_new_or_changed = database
                     .grants
                     .get(&grant.grant_id)
-                    .map_or(true, |current| current != &grant);
+                    .is_none_or(|current| current != &grant);
                 if !database.users.contains_key(&grant.user_id)
                     || (is_new_or_changed && grant.granted_by != principal.user_id())
                     || !database.users.contains_key(&grant.granted_by)
@@ -817,10 +825,10 @@ impl UserSessionStore {
                 sequence: (database.audit.len() as u64).saturating_add(1),
                 rbac_revision: next_revision,
                 actor_user_id: principal.user_id().to_owned(),
-                action: action.to_owned(),
-                target: target.to_owned(),
+                action: audit_context.action,
+                target: audit_context.target,
                 scope,
-                timestamp_unix: now_unix,
+                timestamp_unix: audit_context.timestamp_unix,
                 previous_hash,
                 record_hash: String::new(),
             };
@@ -1277,9 +1285,7 @@ mod tests {
                 vec![admin_role, viewer_role],
                 vec![admin_grant, viewer_grant],
                 1,
-                200,
-                "role.assign",
-                "user-02",
+                RbacAuditContext { timestamp_unix: 200, action: "role.assign".into(), target: "user-02".into() },
             ),
             Ok(2)
         );
@@ -1317,9 +1323,7 @@ mod tests {
                 vec![seeded_admin_role()],
                 vec![seeded_admin_grant()],
                 1,
-                200,
-                "role.update",
-                "security-admin",
+                RbacAuditContext { timestamp_unix: 200, action: "role.update".into(), target: "security-admin".into() },
             ),
             Err(SecurityStoreError::Unauthorized)
         );
@@ -1343,9 +1347,7 @@ mod tests {
                 Vec::new(),
                 Vec::new(),
                 0,
-                200,
-                "role.assign",
-                "user-02",
+                RbacAuditContext { timestamp_unix: 200, action: "role.assign".into(), target: "user-02".into() },
             ),
             Err(SecurityStoreError::Unauthorized)
         );
@@ -1407,9 +1409,7 @@ mod tests {
                 viewer_roles,
                 grants,
                 1,
-                200,
-                "role.assign",
-                "project-b",
+                RbacAuditContext { timestamp_unix: 200, action: "role.assign".into(), target: "project-b".into() },
             ),
             Err(SecurityStoreError::Unauthorized)
         );
@@ -1492,9 +1492,7 @@ mod tests {
                     new_project_grant
                 ],
                 1,
-                200,
-                "role.assign",
-                "project-b",
+                RbacAuditContext { timestamp_unix: 200, action: "role.assign".into(), target: "project-b".into() },
             ),
             Err(SecurityStoreError::Unauthorized)
         );
@@ -1520,9 +1518,7 @@ mod tests {
                 Vec::new(),
                 Vec::new(),
                 1,
-                200,
-                "role.revoke",
-                "last-admin",
+                RbacAuditContext { timestamp_unix: 200, action: "role.revoke".into(), target: "last-admin".into() },
             ),
             Err(SecurityStoreError::LastAdminRequired)
         );
