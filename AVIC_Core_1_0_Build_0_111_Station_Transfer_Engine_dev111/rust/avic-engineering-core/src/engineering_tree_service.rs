@@ -18,6 +18,16 @@ pub enum EngineeringTreeReadError {
     Projection(TreeError),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StationPointCatalog {
+    pub project_id: String,
+    pub application_id: String,
+    pub station_id: String,
+    pub application_revision: u64,
+    pub station_revision: u64,
+    pub point_ids: Vec<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct EngineeringTreeReadService {
     store: DurableProjectStore,
@@ -63,12 +73,12 @@ impl EngineeringTreeReadService {
     /// This is the authorization boundary for runtime overlays: callers must
     /// derive the requested Point set from persisted Station configuration,
     /// never accept arbitrary client-supplied Point IDs.
-    pub fn station_point_ids(
+    pub fn station_point_catalog(
         &self,
         project_id: &str,
         application_id: &str,
         station_id: &str,
-    ) -> Result<Option<Vec<String>>, EngineeringTreeReadError> {
+    ) -> Result<Option<StationPointCatalog>, EngineeringTreeReadError> {
         let snapshot = self
             .store
             .load_project_station_snapshot(project_id, &self.registry)
@@ -90,7 +100,14 @@ impl EngineeringTreeReadService {
             .collect();
         point_ids.sort();
         point_ids.dedup();
-        Ok(Some(point_ids))
+        Ok(Some(StationPointCatalog {
+            project_id: document.project_id.clone(),
+            application_id: document.application_id.clone(),
+            station_id: station.id.clone(),
+            application_revision: document.application_revision,
+            station_revision: station.revision,
+            point_ids,
+        }))
     }
 
     /// Return root-first breadcrumbs from one persisted snapshot.
@@ -237,17 +254,19 @@ mod tests {
             .unwrap();
         let service = EngineeringTreeReadService::new(store, registry);
 
-        let point_ids = service
-            .station_point_ids("site-a", "scada-app", "station-a")
+        let catalog = service
+            .station_point_catalog("site-a", "scada-app", "station-a")
             .unwrap()
             .unwrap();
-        assert_eq!(point_ids, vec!["space.temp"]);
+        assert_eq!(catalog.point_ids, vec!["space.temp"]);
+        assert_eq!(catalog.application_revision, 1);
+        assert_eq!(catalog.station_revision, 1);
         assert!(service
-            .station_point_ids("site-a", "other-app", "station-a")
+            .station_point_catalog("site-a", "other-app", "station-a")
             .unwrap()
             .is_none());
         assert!(service
-            .station_point_ids("site-a", "scada-app", "missing-station")
+            .station_point_catalog("site-a", "scada-app", "missing-station")
             .unwrap()
             .is_none());
 
