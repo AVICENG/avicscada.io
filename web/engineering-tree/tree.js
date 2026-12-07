@@ -240,12 +240,12 @@ async function loadDriverInterface(node,host,note) {
     const pointsTitle=document.createElement("h3");pointsTitle.className="section-title";pointsTitle.textContent="Physical Points · "+(detail.points?.length||0);host.append(pointsTitle);
     const pointsTable=document.createElement("table");pointsTable.className="runtime-table";
     const pointsHead=document.createElement("thead");const pointsHeader=document.createElement("tr");
-    for(const label of ["Point","Device","Direction","Type / Unit","Source binding"]) {const th=document.createElement("th");th.textContent=label;pointsHeader.append(th);}
+    for(const label of ["Point","Device","Direction","Access","Type / Unit","Quality semantics","Source binding"]) {const th=document.createElement("th");th.textContent=label;pointsHeader.append(th);}
     pointsHead.append(pointsHeader);pointsTable.append(pointsHead);
     const pointsBody=document.createElement("tbody");
     for(const point of detail.points||[]) {
       const row=document.createElement("tr");
-      const cells=[point.name+" ("+point.id+")",point.owner?.device_id,point.direction,point.value_type?.scalar+" / "+point.value_type?.unit_code,point.owner?.source_binding];
+      const cells=[point.name+" ("+point.id+")",point.owner?.device_id,point.direction,point.access,point.value_type?.scalar+" / "+point.value_type?.unit_code,point.quality_semantics,point.owner?.source_binding];
       for(const value of cells){const td=document.createElement("td");td.textContent=value===undefined||value===null?"—":String(value);row.append(td);}
       pointsBody.append(row);
     }
