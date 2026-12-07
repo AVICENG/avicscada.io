@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 pub struct PointBindingPrecondition {
     pub project_revision: u64,
     pub application_revision: u64,
+    pub station_document_revision: u64,
     pub station_revision: u64,
     pub point_revision: u64,
 }
@@ -131,9 +132,9 @@ pub fn validate_point_binding(
     {
         return Err(PointBindingContractError::StationDocumentMismatch);
     }
-    if station_document.revision != request.precondition.station_revision {
+    if station_document.revision != request.precondition.station_document_revision {
         return Err(PointBindingContractError::StationRevisionConflict {
-            expected: request.precondition.station_revision,
+            expected: request.precondition.station_document_revision,
             actual: station_document.revision,
         });
     }
@@ -142,6 +143,12 @@ pub fn validate_point_binding(
         .iter()
         .find(|station| station.id == request.station_id)
         .ok_or(PointBindingContractError::StationNotFound)?;
+    if station.revision != request.precondition.station_revision {
+        return Err(PointBindingContractError::StationRevisionConflict {
+            expected: request.precondition.station_revision,
+            actual: station.revision,
+        });
+    }
     let point = station
         .points
         .iter()
@@ -429,7 +436,8 @@ mod tests {
             precondition: PointBindingPrecondition {
                 project_revision: 7,
                 application_revision: 3,
-                station_revision: 11,
+                station_document_revision: 11,
+                station_revision: 5,
                 point_revision: if point_id == "space.temp" { 2 } else { 1 },
             },
             consumer,
