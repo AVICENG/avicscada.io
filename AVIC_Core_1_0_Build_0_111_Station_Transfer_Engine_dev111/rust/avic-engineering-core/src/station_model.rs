@@ -791,9 +791,7 @@ mod tests {
             DeviceAddress::ModbusRtu { unit_id: 248 };
         assert_eq!(
             station.validate(),
-            Err(StationModelError::InvalidDeviceAddress(
-                "rtu-unit-1".into()
-            ))
+            Err(StationModelError::InvalidDeviceAddress("rtu-unit-1".into()))
         );
     }
 }
