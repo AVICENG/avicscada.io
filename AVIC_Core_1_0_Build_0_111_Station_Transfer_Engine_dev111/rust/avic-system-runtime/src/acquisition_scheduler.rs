@@ -171,6 +171,9 @@ pub struct AcquisitionScheduler {
     worker_in_flight: BTreeMap<String, String>,
     domain_in_flight: BTreeMap<String, usize>,
     domain_limits: BTreeMap<String, usize>,
+    /// A timed-out Worker may still own the physical bus until its process is
+    /// replaced. Keep that port slot reserved until a newer session is fenced in.
+    quarantined_worker_domains: BTreeMap<String, String>,
     blocked_workers: BTreeSet<String>,
     round_robin_cursor: usize,
     stats: AcquisitionSchedulerStats,
@@ -285,6 +288,7 @@ impl AcquisitionScheduler {
             worker_in_flight: BTreeMap::new(),
             domain_in_flight: BTreeMap::new(),
             domain_limits: BTreeMap::new(),
+            quarantined_worker_domains: BTreeMap::new(),
             blocked_workers: BTreeSet::new(),
             round_robin_cursor: 0,
             stats: AcquisitionSchedulerStats::default(),
@@ -519,18 +523,12 @@ impl AcquisitionScheduler {
                         self.worker_in_flight.remove(&worker_id);
                     }
                     let domain_id = task.descriptor.scheduling_domain_id.clone();
-                    let remove_domain =
-                        if let Some(count) = self.domain_in_flight.get_mut(&domain_id) {
-                        *count = count.saturating_sub(1);
-                        *count == 0
-                    } else {
-                        false
-                    };
-                    if remove_domain {
-                        self.domain_in_flight.remove(&domain_id);
-                    }
-                    // A timeout does not prove that the old process stopped executing.
-                    // Block this Worker until a strictly newer authenticated session is installed.
+                    // Do not release this port's in-flight slot on timeout. The
+                    // old process may still be executing or holding a serial bus.
+                    // Only authenticated replacement of that Worker session
+                    // proves the old process generation has been fenced out.
+                    self.quarantined_worker_domains
+                        .insert(worker_id.clone(), domain_id);
                     self.blocked_workers.insert(worker_id.clone());
                     expired.push(ExpiredAcquisition {
                         task_id,
@@ -567,16 +565,7 @@ impl AcquisitionScheduler {
         if self.worker_in_flight.get(&worker_id).map(String::as_str) == Some(task_id) {
             self.worker_in_flight.remove(&worker_id);
         }
-        let remove_domain =
-            if let Some(count) = self.domain_in_flight.get_mut(&domain_id) {
-            *count = count.saturating_sub(1);
-            *count == 0
-        } else {
-            false
-        };
-        if remove_domain {
-            self.domain_in_flight.remove(&domain_id);
-        }
+        self.release_domain_slot(&domain_id);
         Ok(())
     }
 
@@ -630,8 +619,23 @@ impl AcquisitionScheduler {
                 task.descriptor.worker_session_id = new_session_id.to_owned();
             }
         }
+        if let Some(domain_id) = self.quarantined_worker_domains.remove(worker_id) {
+            self.release_domain_slot(&domain_id);
+        }
         self.blocked_workers.remove(worker_id);
         Ok(())
+    }
+
+    fn release_domain_slot(&mut self, domain_id: &str) {
+        let remove_domain = if let Some(count) = self.domain_in_flight.get_mut(domain_id) {
+            *count = count.saturating_sub(1);
+            *count == 0
+        } else {
+            false
+        };
+        if remove_domain {
+            self.domain_in_flight.remove(domain_id);
+        }
     }
 
     pub fn next_deadline(&self) -> Option<Instant> {
@@ -775,6 +779,48 @@ mod tests {
         let jobs = scheduler.poll(now, 8).unwrap();
         assert_eq!(jobs.len(), 2);
         assert_eq!(scheduler.stats().normal_dispatched, 2);
+    }
+
+    #[test]
+    fn timed_out_worker_keeps_physical_domain_reserved_until_new_session() {
+        let now = Instant::now();
+        let mut scheduler = AcquisitionScheduler::new("station-1", 1).unwrap();
+        let mut timed_out = modbus_task("a", "worker-a", now, Duration::from_secs(10));
+        timed_out.scheduling_domain_id = "shared-serial-bus".into();
+        timed_out.timeout = Duration::from_millis(500);
+        let mut waiting = modbus_task(
+            "b",
+            "worker-b",
+            now + Duration::from_millis(50),
+            Duration::from_millis(100),
+        );
+        waiting.scheduling_domain_id = "shared-serial-bus".into();
+        waiting.timeout = Duration::from_millis(50);
+        scheduler.register(timed_out).unwrap();
+        scheduler.register(waiting).unwrap();
+
+        let first = scheduler.poll(now, 8).unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].task_id, "a");
+
+        let expired = scheduler.expire_overdue(now + Duration::from_millis(500));
+        assert_eq!(expired.len(), 1);
+        assert_eq!(expired[0].worker_id, "worker-a");
+
+        let blocked = scheduler
+            .poll(now + Duration::from_millis(600), 8)
+            .unwrap();
+        assert!(blocked.is_empty());
+        assert_eq!(scheduler.stats().busy_domain_skips, 1);
+
+        scheduler
+            .replace_worker_session("worker-a", 12, "session-worker-a-restarted")
+            .unwrap();
+        let released = scheduler
+            .poll(now + Duration::from_millis(700), 8)
+            .unwrap();
+        assert_eq!(released.len(), 1);
+        assert_eq!(released[0].task_id, "b");
     }
 
     #[test]
