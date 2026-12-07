@@ -435,7 +435,11 @@ impl AcquisitionScheduler {
                 continue;
             }
             let domain_id = task.descriptor.scheduling_domain_id.clone();
-            let domain_in_flight = self.domain_in_flight.get(&domain_id).copied().unwrap_or(0);
+            let domain_in_flight = self
+                .domain_in_flight
+                .get(&domain_id)
+                .copied()
+                .unwrap_or(0);
             let domain_limit = self.domain_limits.get(&domain_id).copied().unwrap_or(1);
             if domain_in_flight >= domain_limit {
                 self.stats.busy_domain_skips = self.stats.busy_domain_skips.saturating_add(1);
@@ -453,7 +457,8 @@ impl AcquisitionScheduler {
             task.in_flight = Some(InFlight { sequence, deadline });
             self.worker_in_flight
                 .insert(task.descriptor.worker_id.clone(), task_id.clone());
-            self.domain_in_flight.insert(domain_id.clone(), domain_in_flight + 1);
+            self.domain_in_flight
+                .insert(domain_id.clone(), domain_in_flight + 1);
             match task.descriptor.polling_class {
                 AcquisitionPollingClass::Fast => {
                     self.stats.fast_dispatched = self.stats.fast_dispatched.saturating_add(1);
@@ -514,7 +519,8 @@ impl AcquisitionScheduler {
                         self.worker_in_flight.remove(&worker_id);
                     }
                     let domain_id = task.descriptor.scheduling_domain_id.clone();
-                    let remove_domain = if let Some(count) = self.domain_in_flight.get_mut(&domain_id) {
+                    let remove_domain =
+                        if let Some(count) = self.domain_in_flight.get_mut(&domain_id) {
                         *count = count.saturating_sub(1);
                         *count == 0
                     } else {
@@ -561,7 +567,8 @@ impl AcquisitionScheduler {
         if self.worker_in_flight.get(&worker_id).map(String::as_str) == Some(task_id) {
             self.worker_in_flight.remove(&worker_id);
         }
-        let remove_domain = if let Some(count) = self.domain_in_flight.get_mut(&domain_id) {
+        let remove_domain =
+            if let Some(count) = self.domain_in_flight.get_mut(&domain_id) {
             *count = count.saturating_sub(1);
             *count == 0
         } else {
