@@ -60,7 +60,7 @@ impl From<AcquisitionRuntimeQueueError> for AcquisitionRuntimeOwnerError {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AcquisitionDispatchFrame {
+pub struct AcquisitionDispatchRequest {
     pub worker_id: String,
     pub task_id: String,
     pub dispatch_sequence: u64,
@@ -92,7 +92,7 @@ pub struct AcquisitionRuntimeOwner {
     tasks: BTreeMap<String, RegisteredAcquisitionTask>,
     sessions: BTreeMap<String, WorkerAcquisitionSession>,
     next_correlation_id: u64,
-    in_flight: BTreeMap<String, (String, u64, u64)>,
+    in_flight: BTreeMap<String, AcquisitionReadRequest>,
 }
 
 impl AcquisitionRuntimeOwner {
@@ -229,7 +229,7 @@ impl AcquisitionRuntimeOwner {
         now_monotonic_ms: u64,
         issued_at_ns: u64,
         max_jobs: usize,
-    ) -> Result<Vec<AcquisitionDispatchFrame>, AcquisitionRuntimeOwnerError> {
+    ) -> Result<Vec<AcquisitionDispatchRequest>, AcquisitionRuntimeOwnerError> {
         let jobs = self.scheduler.poll(now, max_jobs)?;
         let mut frames = Vec::with_capacity(jobs.len());
         for job in jobs {
@@ -279,11 +279,8 @@ impl AcquisitionRuntimeOwner {
                 self.scheduler.complete(&job.task_id, job.dispatch_sequence)?;
                 return Err(AcquisitionRuntimeOwnerError::SessionIdentityMismatch);
             }
-            self.in_flight.insert(
-                job.worker_id.clone(),
-                (job.task_id.clone(), job.dispatch_sequence, correlation_id),
-            );
-            frames.push(AcquisitionDispatchFrame {
+            self.in_flight.insert(job.worker_id.clone(), request.clone());
+            frames.push(AcquisitionDispatchRequest {
                 worker_id: job.worker_id,
                 task_id: job.task_id,
                 dispatch_sequence: job.dispatch_sequence,
@@ -527,9 +524,7 @@ impl AcquisitionRuntimeOwner {
         dispatch_sequence: u64,
         correlation_id: u64,
     ) -> Result<(), AcquisitionRuntimeOwnerError> {
-        let Some((expected_task, expected_sequence, expected_correlation)) =
-            self.in_flight.get(&identity.worker_id)
-        else {
+        let Some(request) = self.in_flight.get(&identity.worker_id) else {
             return Err(AcquisitionRuntimeOwnerError::SessionIdentityMismatch);
         };
         if station_id != self.station_id
@@ -539,9 +534,16 @@ impl AcquisitionRuntimeOwner {
             || generation != self.generation
             || *epoch != identity.worker_epoch
             || session_id != identity.worker_session_id
-            || task_id != expected_task
-            || dispatch_sequence != *expected_sequence
-            || correlation_id != *expected_correlation
+            || request.station_id != station_id
+            || request.worker_id != worker_id
+            || request.driver_instance_id != driver_instance_id
+            || request.artifact_id != artifact_id
+            || request.generation != generation
+            || request.worker_epoch != *epoch
+            || request.worker_session_id != session_id
+            || request.task_id != task_id
+            || request.dispatch_sequence != dispatch_sequence
+            || request.correlation_id != correlation_id
         {
             return Err(AcquisitionRuntimeOwnerError::SessionIdentityMismatch);
         }
