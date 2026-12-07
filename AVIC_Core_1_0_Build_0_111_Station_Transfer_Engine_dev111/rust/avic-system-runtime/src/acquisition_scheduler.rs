@@ -806,6 +806,45 @@ mod tests {
     }
 
     #[test]
+    fn active_session_rebind_is_idempotent_and_fences_old_epoch() {
+        let now = Instant::now();
+        let mut scheduler = AcquisitionScheduler::new("station-1", 7).unwrap();
+        scheduler.register(modbus_task(
+            "task-rebind",
+            "worker-rebind",
+            now,
+            Duration::from_secs(2),
+        )).unwrap();
+
+        assert!(scheduler.contains_task("task-rebind"));
+        scheduler.activate_worker_session(
+            "worker-rebind",
+            11,
+            "session-worker-rebind",
+        ).unwrap();
+
+        scheduler.activate_worker_session(
+            "worker-rebind",
+            12,
+            "session-worker-rebind-new",
+        ).unwrap();
+
+        let jobs = scheduler.poll(now, 1).unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].epoch, 12);
+        assert_eq!(jobs[0].worker_session_id, "session-worker-rebind-new");
+
+        assert_eq!(
+            scheduler.activate_worker_session(
+                "worker-rebind",
+                12,
+                "session-worker-rebind-third",
+            ),
+            Err(AcquisitionSchedulerError::WorkerEpochNotAdvanced),
+        );
+    }
+
+    #[test]
     fn rejects_mixed_worker_sessions_across_tasks() {
         let now = Instant::now();
         let mut scheduler = AcquisitionScheduler::new("station-1", 1).unwrap();
