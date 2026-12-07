@@ -74,8 +74,9 @@ AVAQ — отдельный канал запросов сбора данных 
 | AVAQ frame v1 C codec and Linux/Windows client transport sources | IMPLEMENTED, CI pending |
 | Rust AVAQ channel/session validation and Station Runtime endpoint tasks | IMPLEMENTED, CI pending |
 | BACnet/IP strict typed AVAQ request/result contract | IMPLEMENTED, narrow first slice |
-| Supervisor/Host dedicated AVAQ endpoint manager and lease | NOT IMPLEMENTED |
-| Separate `acquisition` configure descriptor injection | NOT IMPLEMENTED |
+| AVAQ endpoint dispatch-task registry, descriptor validation, explicit stop/join | IMPLEMENTED; platform endpoint bind is still external |
+| Separate `acquisition` descriptor injection helper | IMPLEMENTED; Host staged-start wiring and C parsing remain pending |
+| Host-created AVAQ endpoint factory and staged-start integration | NOT IMPLEMENTED |
 | C BACnet Worker AVAQ connect/handshake | NOT IMPLEMENTED |
 | BACnet ReadProperty over AVAQ main loop | NOT IMPLEMENTED |
 | End-to-end Windows/Linux CI and hardware validation | NOT TESTED |
