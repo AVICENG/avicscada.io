@@ -19,7 +19,7 @@ Live Runtime Overlay — отдельное read-only представление
 - principal должен иметь доступ к указанному Project;
 - клиент не передаёт произвольный список Point IDs;
 - Point IDs извлекаются из точного persisted Project/Application/Station snapshot;
-- Runtime client регистрируется доверенным composition root через lifecycle-managed `RuntimeStationRegistry` по ключу Project/Application/Station. Регистрация после старта owner; unregister до его остановки или замены. Дубликат ключа отклоняется.
+- Runtime client регистрируется доверенным composition root через lifecycle-managed `RuntimeStationRegistry` по ключу Project/Application/Station. Регистрация после старта owner; unregister до его остановки или замены. Дубликат ключа отклоняется; registry ограничен 4096 зарегистрированными Station.
 
 ## Snapshot consistency
 
