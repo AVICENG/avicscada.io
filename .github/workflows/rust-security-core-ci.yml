@@ -1,6 +1,12 @@
 name: AVIC Rust Security Core CI
 
 on:
+  push:
+    branches:
+      - feat/rust-first-admin-bootstrap-rbac-sync-v1
+    paths:
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-security-core/**'
+      - '.github/workflows/rust-security-core-ci.yml'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
