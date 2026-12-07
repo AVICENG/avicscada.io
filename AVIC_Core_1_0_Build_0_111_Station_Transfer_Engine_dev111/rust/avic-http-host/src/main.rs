@@ -39,6 +39,18 @@ use tower_http::timeout::TimeoutLayer;
 
 const SESSION_COOKIE: &str = "avic_workbench_session";
 const TREE_READ_SCOPE: &str = "engineering.tree.read";
+const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
+const DRIVER_READ_SCOPE: &str = "engineering.driver.read";
+
+fn engineering_read_requirement(path: &str) -> (&'static str, &'static str) {
+    if path.ends_with("/runtime/points") {
+        ("runtime", RUNTIME_READ_SCOPE)
+    } else if path.contains("/drivers/") {
+        ("driver", DRIVER_READ_SCOPE)
+    } else {
+        ("tree", TREE_READ_SCOPE)
+    }
+}
 const MAX_LOGIN_USERNAME_BYTES: usize = 256;
 const MAX_LOGIN_PASSWORD_BYTES: usize = 1024;
 
@@ -283,7 +295,8 @@ async fn authorize_tree_request(
     let Some(token) = session_token(request.headers()) else {
         return error(StatusCode::UNAUTHORIZED, "authentication_required");
     };
-    let permission = match PermissionId::new("engineering", "tree", "read", 1) {
+    let (resource, scope_name) = engineering_read_requirement(request.uri().path());
+    let permission = match PermissionId::new("engineering", resource, "read", 1) {
         Ok(value) => value,
         Err(_) => {
             return error(
@@ -306,7 +319,7 @@ async fn authorize_tree_request(
     }
     let principal = EngineeringPrincipal::new(
         authorization.user_id,
-        [TREE_READ_SCOPE.to_owned()],
+        [scope_name.to_owned()],
         [(*project_id).to_owned()],
     );
     request.extensions_mut().insert(principal);
@@ -419,6 +432,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engineering_read_routes_require_their_own_scopes() {
+        assert_eq!(
+            engineering_read_requirement("/api/v1/projects/site-a/tree/children"),
+            ("tree", TREE_READ_SCOPE)
+        );
+        assert_eq!(
+            engineering_read_requirement("/api/v1/projects/site-a/applications/app/stations/station/runtime/points"),
+            ("runtime", RUNTIME_READ_SCOPE)
+        );
+        assert_eq!(
+            engineering_read_requirement("/api/v1/projects/site-a/applications/app/stations/station/networks/network/drivers/driver"),
+            ("driver", DRIVER_READ_SCOPE)
+        );
+    }
 
     #[test]
     fn rejects_missing_or_cross_origin_request_origins() {
