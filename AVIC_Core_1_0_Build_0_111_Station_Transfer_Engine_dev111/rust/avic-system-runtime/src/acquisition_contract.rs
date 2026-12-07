@@ -388,9 +388,9 @@ impl AcquisitionReadRequest {
             {
                 return Err(AcquisitionContractError::DuplicateBinding);
             }
-            match self.operation {
+            match &self.operation {
                 AcquisitionOperation::ModbusRead { count, .. }
-                    if binding.value_index >= count =>
+                    if binding.value_index >= *count =>
                 {
                     return Err(AcquisitionContractError::InvalidBindings);
                 }
