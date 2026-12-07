@@ -330,7 +330,9 @@ impl AcquisitionRuntimeOwner {
                 AcquisitionChannelEvent::DispatchAccepted(receipt) => {
                     self.validate_event_fence(
                         &queued.identity,
+                        &receipt.station_id,
                         &receipt.worker_id,
+                        &receipt.driver_instance_id,
                         &receipt.artifact_id,
                         receipt.generation,
                         &receipt.worker_epoch,
@@ -343,7 +345,9 @@ impl AcquisitionRuntimeOwner {
                 AcquisitionChannelEvent::ProtocolResponse(response) => {
                     self.validate_event_fence(
                         &queued.identity,
+                        &response.station_id,
                         &response.worker_id,
+                        &response.driver_instance_id,
                         &response.artifact_id,
                         response.generation,
                         &response.worker_epoch,
@@ -356,7 +360,9 @@ impl AcquisitionRuntimeOwner {
                 AcquisitionChannelEvent::DispatchRejected(nack) => {
                     self.validate_event_fence(
                         &queued.identity,
+                        &nack.station_id,
                         &nack.worker_id,
+                        &nack.driver_instance_id,
                         &nack.artifact_id,
                         nack.generation,
                         &nack.worker_epoch,
@@ -371,7 +377,9 @@ impl AcquisitionRuntimeOwner {
                 AcquisitionChannelEvent::ReadResult(result) => {
                     self.validate_event_fence(
                         &queued.identity,
+                        &result.station_id,
                         &result.worker_id,
+                        &result.driver_instance_id,
                         &result.artifact_id,
                         result.generation,
                         &result.worker_epoch,
@@ -508,7 +516,9 @@ impl AcquisitionRuntimeOwner {
     fn validate_event_fence(
         &self,
         identity: &AcquisitionSessionIdentity,
+        station_id: &str,
         worker_id: &str,
+        driver_instance_id: &str,
         artifact_id: &str,
         generation: u64,
         epoch: &u64,
@@ -522,7 +532,9 @@ impl AcquisitionRuntimeOwner {
         else {
             return Err(AcquisitionRuntimeOwnerError::SessionIdentityMismatch);
         };
-        if worker_id != identity.worker_id
+        if station_id != self.station_id
+            || worker_id != identity.worker_id
+            || driver_instance_id != identity.driver_instance_id
             || artifact_id != self.artifact_id
             || generation != self.generation
             || *epoch != identity.worker_epoch
