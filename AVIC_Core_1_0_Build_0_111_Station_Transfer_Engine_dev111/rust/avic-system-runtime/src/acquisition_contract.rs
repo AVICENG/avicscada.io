@@ -388,6 +388,19 @@ impl AcquisitionReadRequest {
             {
                 return Err(AcquisitionContractError::DuplicateBinding);
             }
+            match self.operation {
+                AcquisitionOperation::ModbusRead { count, .. }
+                    if binding.value_index >= count =>
+                {
+                    return Err(AcquisitionContractError::InvalidBindings);
+                }
+                AcquisitionOperation::BacnetReadProperty { .. }
+                    if binding.value_index != 0 =>
+                {
+                    return Err(AcquisitionContractError::InvalidBindings);
+                }
+                _ => {}
+            }
         }
         let encoded =
             serde_json::to_vec(self).map_err(|_| AcquisitionContractError::InvalidEncoding)?;
@@ -449,7 +462,7 @@ impl AcquisitionDispatchReceipt {
             &self.worker_session_id, &self.task_id, self.dispatch_sequence,
             self.correlation_id, request,
         )?;
-        if self.accepted_at_ns == 0 || self.accepted_at_ns > request.deadline_ns {
+        if self.accepted_at_ns < request.issued_at_ns || self.accepted_at_ns > request.deadline_ns {
             return Err(AcquisitionContractError::InvalidTimestamp);
         }
         Ok(())
@@ -469,7 +482,7 @@ impl AcquisitionProtocolResponse {
             &self.worker_session_id, &self.task_id, self.dispatch_sequence,
             self.correlation_id, request,
         )?;
-        if self.received_at_ns == 0 || self.received_at_ns > request.deadline_ns {
+        if self.received_at_ns < request.issued_at_ns || self.received_at_ns > request.deadline_ns {
             return Err(AcquisitionContractError::InvalidTimestamp);
         }
         let has_error = self.protocol_error_code.as_deref().is_some_and(valid_id);
@@ -504,7 +517,7 @@ impl AcquisitionDispatchNack {
             &self.worker_session_id, &self.task_id, self.dispatch_sequence,
             self.correlation_id, request,
         )?;
-        if self.rejected_at_ns == 0 || self.rejected_at_ns > request.deadline_ns {
+        if self.rejected_at_ns < request.issued_at_ns || self.rejected_at_ns > request.deadline_ns {
             return Err(AcquisitionContractError::InvalidTimestamp);
         }
         Ok(())
