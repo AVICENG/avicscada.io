@@ -24,13 +24,27 @@ jobs:
         with:
           node-version: 22
       - name: Check JavaScript syntax
-        run: node --check web/engineering-tree/tree.js
+        run: |
+          node --check web/engineering-tree/tree.js
+          grep -q 'new AbortController()' web/engineering-tree/tree.js
+          grep -q 'signal:state.activeController?.signal' web/engineering-tree/tree.js
+          grep -q 'viewEpoch' web/engineering-tree/tree.js
+          grep -q 'loadingNodes' web/engineering-tree/tree.js
+          grep -q 'isAbortError' web/engineering-tree/tree.js
+          grep -q 'node --test web/engineering-tree/tests/workbench-race.test.mjs' .github/workflows/html5-engineering-tree-ci.yml
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - name: Run browser race regression
+        run: node --test web/engineering-tree/tests/workbench-race.test.mjs
       - name: Check required static assets
         run: |
           test -s web/engineering-tree/index.html
           test -s web/engineering-tree/tree.css
           test -s web/engineering-tree/tree.js
           test -s web/engineering-tree/README_RU.md
+          test -s web/engineering-tree/tests/workbench-race.test.mjs
       - name: Enforce Rust API-only frontend boundary
         run: |
           ! grep -R -nE 'import[[:space:]].*python|/api/.*python|subprocess|uvicorn|fastapi' web/engineering-tree
