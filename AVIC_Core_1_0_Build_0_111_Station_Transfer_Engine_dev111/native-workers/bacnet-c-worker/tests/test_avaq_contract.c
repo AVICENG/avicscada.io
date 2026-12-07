@@ -51,21 +51,22 @@ int main(void) {
     json_decref(result);
     json_decref(value);
 
-    const char wrong_transport[] = "\"transport\":\"bacnet_mstp\"";
-    char modified[sizeof(valid_request) + 1];
-    memcpy(modified, valid_request, sizeof(valid_request));
-    char *transport = strstr(modified, "\"transport\":\"bacnet_ip\"");
-    assert(transport);
-    memcpy(transport, wrong_transport, strlen(wrong_transport));
+    char modified[sizeof(valid_request) + 32];
+    const char *needle = "\"transport\":\"bacnet_ip\"";
+    const char *found = strstr(valid_request, needle);
+    assert(found);
+    size_t prefix = (size_t)(found - valid_request);
+    memcpy(modified, valid_request, prefix);
+    memcpy(modified + prefix, "\"transport\":\"bacnet_mstp\"", 25);
+    strcpy(modified + prefix + 25, found + strlen(needle));
     assert(!avic_bacnet_avaq_decode_read_request(
         (const uint8_t *)modified, strlen(modified), &request));
 
     char unknown[sizeof(valid_request) + 32];
-    snprintf(unknown, sizeof(unknown), "%s", valid_request);
-    char *end = strrchr(unknown, '}');
-    assert(end);
-    memmove(end + 1, end, 2);
-    memcpy(end, ",\"unexpected\":true", 18);
+    strcpy(unknown, valid_request);
+    size_t unknown_length = strlen(unknown);
+    unknown[unknown_length - 1] = '\\0';
+    strcat(unknown, ",\"unexpected\":true}");
     assert(!avic_bacnet_avaq_decode_read_request(
         (const uint8_t *)unknown, strlen(unknown), &request));
 
