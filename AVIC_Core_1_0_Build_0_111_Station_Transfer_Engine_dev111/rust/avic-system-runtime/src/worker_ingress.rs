@@ -68,6 +68,7 @@ pub struct WorkerPoint {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrustedWorkerIngressBinding {
     worker_id: String,
+    driver_instance_id: String,
     session_id: String,
     generation: u64,
     epoch: u64,
@@ -90,6 +91,7 @@ impl TrustedWorkerIngressBinding {
         let process_identity = snapshot.process_identity.clone()?;
         Some(Self {
             worker_id: snapshot.descriptor.worker_id.clone(),
+            driver_instance_id: snapshot.descriptor.driver_instance_id.clone(),
             session_id: snapshot.descriptor.session_id.clone(),
             generation: snapshot.descriptor.generation,
             epoch: snapshot.descriptor.epoch,
@@ -100,6 +102,9 @@ impl TrustedWorkerIngressBinding {
 
     pub fn worker_id(&self) -> &str {
         &self.worker_id
+    }
+    pub fn driver_instance_id(&self) -> &str {
+        &self.driver_instance_id
     }
     pub fn session_id(&self) -> &str {
         &self.session_id
@@ -1617,6 +1622,7 @@ mod tests {
     fn endpoint_activation_requires_exact_worker_artifact_runtime_and_live_lease() {
         let binding = TrustedWorkerIngressBinding {
             worker_id: "worker-test".into(),
+            driver_instance_id: "driver-test".into(),
             session_id: "session-9".into(),
             generation: 17,
             epoch: 9,

@@ -13,6 +13,10 @@ pub mod ingress_journal;
 #[path = "ingress_journal_store.rs"]
 pub mod ingress_journal_store;
 
+use crate::acquisition_scheduler::{
+    AcquisitionJob, AcquisitionScheduler, AcquisitionSchedulerError, AcquisitionSchedulerStats,
+    AcquisitionTask, ExpiredAcquisition, MAX_JOBS_PER_POLL,
+};
 use crate::control_protocol::{
     ControlEnvelope, ControlMessageType, ControlProtocolError, CONTROL_PROTOCOL_VERSION,
 };
@@ -30,6 +34,7 @@ use crate::startup_grace::{
     StartupGraceError,
 };
 use crate::station_deployment_identity::StationDeploymentIdentity;
+use crate::station_manifest_set::VerifiedStationManifestSet;
 use crate::worker_ingress::TrustedWorkerIngressBinding;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -197,6 +202,25 @@ pub enum RuntimeTransitionError {
     BindingsStillOwned,
     FbdScheduleNotConfigured,
     DeploymentIdentityMismatch,
+    AcquisitionScheduler(AcquisitionSchedulerError),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StationAcquisitionError {
+    InvalidRuntimeState(StationRuntimeState),
+    MissingVerifiedManifestSet,
+    ManifestIdentityMismatch,
+    UnknownDriverInstance,
+    PointNotInManifest(String),
+    WorkerBindingRejected,
+    WorkerBindingMismatch,
+    Scheduler(AcquisitionSchedulerError),
+}
+
+impl From<AcquisitionSchedulerError> for StationAcquisitionError {
+    fn from(value: AcquisitionSchedulerError) -> Self {
+        Self::Scheduler(value)
+    }
 }
 
 /// Single-writer Point/Signal state owned by one Station Runtime instance.
@@ -207,6 +231,11 @@ pub struct StationRuntime {
     generation: u64,
     /// Set once from the sealed verified Manifest set before activation.
     deployment_identity: Option<StationDeploymentIdentity>,
+    /// Signed manifest-derived point catalog required before acquisition tasks
+    /// can be registered by the trusted Runtime acquisition planner.
+    verified_manifest_set: Option<VerifiedStationManifestSet>,
+    /// Single-writer acquisition scheduler; no Worker process handles live here.
+    acquisition_scheduler: AcquisitionScheduler,
     state: StationRuntimeState,
     points: BTreeMap<String, PointValue>,
     /// Runtime-owned binding admission state; Supervisor owns process lifecycle.
@@ -254,10 +283,14 @@ impl StationRuntime {
         if generation == 0 {
             return Err(RuntimeTransitionError::InvalidGeneration);
         }
+        let acquisition_scheduler = AcquisitionScheduler::new(station_id.clone(), generation)
+            .map_err(RuntimeTransitionError::AcquisitionScheduler)?;
         Ok(Self {
             station_id,
             generation,
             deployment_identity: None,
+            verified_manifest_set: None,
+            acquisition_scheduler,
             state: StationRuntimeState::Prepared,
             points: BTreeMap::new(),
             control_bindings: ControlBindingRegistry::new(),
@@ -301,6 +334,176 @@ impl StationRuntime {
 
     pub fn deployment_identity(&self) -> Option<&StationDeploymentIdentity> {
         self.deployment_identity.as_ref()
+    }
+
+    /// Install only a sealed, resolver-produced manifest set matching this
+    /// Runtime's exact deployment identity. It is immutable for this generation.
+    pub fn install_verified_manifest_set(
+        &mut self,
+        manifest_set: VerifiedStationManifestSet,
+    ) -> Result<(), StationAcquisitionError> {
+        if self.state != StationRuntimeState::Prepared {
+            return Err(StationAcquisitionError::InvalidRuntimeState(self.state));
+        }
+        let expected = self
+            .deployment_identity
+            .as_ref()
+            .ok_or(StationAcquisitionError::MissingVerifiedManifestSet)?;
+        let actual = manifest_set
+            .deployment_identity()
+            .ok_or(StationAcquisitionError::MissingVerifiedManifestSet)?;
+        if expected != actual
+            || actual.station_id() != self.station_id.as_str()
+            || actual.generation() != self.generation
+        {
+            return Err(StationAcquisitionError::ManifestIdentityMismatch);
+        }
+        self.verified_manifest_set = Some(manifest_set);
+        Ok(())
+    }
+
+    /// Register a poll task only from the single Runtime owner after validating
+    /// the current authenticated Worker binding and signed manifest point scope.
+    /// This is crate-private until the protocol profile compiler supplies
+    /// compiler-derived operations; HTTP/UI input must never call it directly.
+    #[expect(
+        dead_code,
+        reason = "kept private until the bounded Supervisor acquisition bridge is integrated"
+    )]
+    pub(crate) fn register_acquisition_task(
+        &mut self,
+        task: AcquisitionTask,
+        binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
+    ) -> Result<(), StationAcquisitionError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationAcquisitionError::InvalidRuntimeState(self.state));
+        }
+        if !self.validate_worker_ingress_binding(binding, now_monotonic_ms) {
+            return Err(StationAcquisitionError::WorkerBindingRejected);
+        }
+        if task.worker_id != binding.worker_id()
+            || task.driver_instance_id != binding.driver_instance_id()
+            || task.worker_epoch != binding.epoch()
+            || task.worker_session_id != binding.session_id()
+        {
+            return Err(StationAcquisitionError::WorkerBindingMismatch);
+        }
+        let manifest_set = self
+            .verified_manifest_set
+            .as_ref()
+            .ok_or(StationAcquisitionError::MissingVerifiedManifestSet)?;
+        let manifest = manifest_set
+            .manifests()
+            .find(|record| record.driver_instance_id == task.driver_instance_id)
+            .ok_or(StationAcquisitionError::UnknownDriverInstance)?;
+        for point_id in &task.point_ids {
+            if !manifest.point_ids.contains(point_id) {
+                return Err(StationAcquisitionError::PointNotInManifest(
+                    point_id.clone(),
+                ));
+            }
+        }
+        self.acquisition_scheduler.register(task)?;
+        Ok(())
+    }
+
+    /// Take a bounded set of due jobs from the Runtime owner loop.
+    pub fn poll_acquisition_jobs(
+        &mut self,
+        now: Instant,
+        max_jobs: usize,
+    ) -> Result<Vec<AcquisitionJob>, StationAcquisitionError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationAcquisitionError::InvalidRuntimeState(self.state));
+        }
+        if max_jobs == 0 || max_jobs > MAX_JOBS_PER_POLL {
+            return Err(StationAcquisitionError::Scheduler(
+                AcquisitionSchedulerError::InvalidPollBudget,
+            ));
+        }
+        self.acquisition_scheduler
+            .poll(now, max_jobs)
+            .map_err(StationAcquisitionError::Scheduler)
+    }
+
+    /// Expire overdue reads and publish CommLost only to the runtime value
+    /// overlay. Configuration and project revisions are not modified.
+    pub fn expire_acquisition_jobs(
+        &mut self,
+        now: Instant,
+    ) -> Result<Vec<ExpiredAcquisition>, StationAcquisitionError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationAcquisitionError::InvalidRuntimeState(self.state));
+        }
+        let expired = self.acquisition_scheduler.expire_overdue(now);
+        for job in &expired {
+            for point_id in &job.point_ids {
+                if let Some(point) = self.points.get_mut(point_id) {
+                    point.quality = PointQuality::CommLost;
+                }
+            }
+        }
+        Ok(expired)
+    }
+
+    /// Completion is reserved to the in-crate Supervisor response correlator;
+    /// arbitrary callers cannot clear an in-flight task by guessing its sequence.
+    #[expect(
+        dead_code,
+        reason = "kept private until the bounded Supervisor acquisition bridge is integrated"
+    )]
+    pub(crate) fn complete_acquisition_job(
+        &mut self,
+        task_id: &str,
+        dispatch_sequence: u64,
+    ) -> Result<(), StationAcquisitionError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationAcquisitionError::InvalidRuntimeState(self.state));
+        }
+        self.acquisition_scheduler
+            .complete(task_id, dispatch_sequence)
+            .map_err(StationAcquisitionError::Scheduler)
+    }
+
+    /// Clear a timed-out Worker quarantine only after a newer authenticated
+    /// active binding has been installed in the Runtime control registry.
+    #[expect(
+        dead_code,
+        reason = "kept private until the bounded Supervisor acquisition bridge is integrated"
+    )]
+    pub(crate) fn replace_acquisition_worker_session(
+        &mut self,
+        binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
+    ) -> Result<(), StationAcquisitionError> {
+        if !self.validate_worker_ingress_binding(binding, now_monotonic_ms) {
+            return Err(StationAcquisitionError::WorkerBindingRejected);
+        }
+        self.acquisition_scheduler
+            .replace_worker_session(binding.worker_id(), binding.epoch(), binding.session_id())
+            .map_err(StationAcquisitionError::Scheduler)
+    }
+
+    #[expect(
+        dead_code,
+        reason = "kept private until the bounded Supervisor acquisition bridge is integrated"
+    )]
+    pub(crate) fn remove_acquisition_task(
+        &mut self,
+        task_id: &str,
+    ) -> Result<(), StationAcquisitionError> {
+        self.acquisition_scheduler
+            .remove(task_id)
+            .map_err(StationAcquisitionError::Scheduler)
+    }
+
+    pub fn next_acquisition_deadline(&self) -> Option<Instant> {
+        self.acquisition_scheduler.next_deadline()
+    }
+
+    pub fn acquisition_scheduler_stats(&self) -> &AcquisitionSchedulerStats {
+        self.acquisition_scheduler.stats()
     }
 
     /// Install a compiler-produced FBD IR engine before the Station starts.
@@ -597,6 +800,9 @@ impl StationRuntime {
             return Err(RuntimeTransitionError::BindingsStillOwned);
         }
         self.generation = generation;
+        self.acquisition_scheduler = AcquisitionScheduler::new(self.station_id.clone(), generation)
+            .map_err(RuntimeTransitionError::AcquisitionScheduler)?;
+        self.verified_manifest_set = None;
         self.points.clear();
         self.fbd_engine = None;
         self.fbd_scheduler = None;
@@ -1256,6 +1462,55 @@ mod tests {
             status_flags: 0,
             schema_version: POINT_VALUE_SCHEMA_VERSION,
         }
+    }
+
+    #[test]
+    fn acquisition_scheduler_is_owned_by_station_runtime_and_timeout_updates_quality_only() {
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        assert_eq!(
+            runtime.poll_acquisition_jobs(Instant::now(), 1),
+            Err(StationAcquisitionError::InvalidRuntimeState(
+                StationRuntimeState::Prepared
+            ))
+        );
+        runtime.start().unwrap();
+
+        runtime.points.insert("space.temp".to_owned(), point(42, 1));
+        let now = Instant::now();
+        runtime
+            .acquisition_scheduler
+            .register(AcquisitionTask {
+                task_id: "poll-space-temp".to_owned(),
+                worker_id: "worker-bacnet-a".to_owned(),
+                driver_instance_id: "bacnet-a".to_owned(),
+                worker_epoch: 7,
+                worker_session_id: "session-bacnet-a-7".to_owned(),
+                transport: crate::acquisition_scheduler::AcquisitionTransport::BacnetIp,
+                point_ids: vec!["space.temp".to_owned()],
+                operation: crate::acquisition_scheduler::AcquisitionOperation::BacnetReadProperty {
+                    device_instance: 1001,
+                    object_type: 2,
+                    object_instance: 1,
+                    property_id: 85,
+                    array_index: None,
+                },
+                interval: Duration::from_secs(1),
+                timeout: Duration::from_millis(100),
+                first_deadline: now,
+            })
+            .unwrap();
+
+        let jobs = runtime.poll_acquisition_jobs(now, 1).unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].generation, 42);
+        assert_eq!(jobs[0].epoch, 7);
+        let expired = runtime.expire_acquisition_jobs(jobs[0].deadline).unwrap();
+        assert_eq!(expired.len(), 1);
+        assert_eq!(
+            runtime.point_snapshot("space.temp").unwrap().quality,
+            PointQuality::CommLost
+        );
+        assert_eq!(runtime.point_snapshot("space.temp").unwrap().generation, 42);
     }
 
     #[test]
