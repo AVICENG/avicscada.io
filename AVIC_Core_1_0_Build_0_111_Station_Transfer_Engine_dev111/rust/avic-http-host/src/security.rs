@@ -1,0 +1,138 @@
+//! Fail-closed browser session boundary for the Rust Workbench API.
+//! No session issuer or credential database is provided by this initial slice.
+
+use axum::{
+    body::Body,
+    extract::State,
+    http::{header, Request, StatusCode},
+    middleware::Next,
+    response::{IntoResponse, Response},
+};
+use std::{collections::BTreeSet, sync::Arc};
+use subtle::ConstantTimeEq;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionPrincipal {
+    pub user_id: String,
+    pub permissions: BTreeSet<String>,
+    pub csrf_token: String,
+}
+
+pub trait SessionVerifier: Send + Sync + 'static {
+    fn verify_session(&self, opaque_token: &str) -> Result<SessionPrincipal, ()>;
+}
+
+pub struct DenyAllSessions;
+impl SessionVerifier for DenyAllSessions {
+    fn verify_session(&self, _opaque_token: &str) -> Result<SessionPrincipal, ()> {
+        Err(())
+    }
+}
+
+fn cookie_token(request: &Request<Body>) -> Result<String, ()> {
+    let mut found: Option<String> = None;
+    for value in request.headers().get_all(header::COOKIE).iter() {
+        let text = value.to_str().map_err(|_| ())?;
+        for pair in text.split(';') {
+            let Some((name, value)) = pair.trim().split_once('=') else { continue };
+            if name == "avic_session" {
+                if found.is_some() { return Err(()); }
+                let token = value.trim();
+                if !(32..=512).contains(&token.len())
+                    || !token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                { return Err(()); }
+                found = Some(token.to_owned());
+            }
+        }
+    }
+    found.ok_or(())
+}
+
+fn same_origin(request: &Request<Body>) -> bool {
+    let Some(origin) = request.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok()) else { return false };
+    let Some(host) = request.headers().get(header::HOST).and_then(|v| v.to_str().ok()) else { return false };
+    origin == format!("http://{host}")
+}
+
+fn constant_time_equal(left: &str, right: &str) -> bool {
+    left.len() == right.len() && bool::from(left.as_bytes().ct_eq(right.as_bytes()))
+}
+
+pub async fn require_session(
+    State(verifier): State<Arc<dyn SessionVerifier>>,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
+    let token = match cookie_token(&request) {
+        Ok(value) => value,
+        Err(_) => return (StatusCode::UNAUTHORIZED, "session_required").into_response(),
+    };
+    let principal = match verifier.verify_session(&token) {
+        Ok(value) if !value.user_id.trim().is_empty() && value.csrf_token.len() >= 32 => value,
+        _ => return (StatusCode::UNAUTHORIZED, "session_invalid").into_response(),
+    };
+    let read_only = request.method() == axum::http::Method::GET
+        || request.method() == axum::http::Method::HEAD
+        || request.method() == axum::http::Method::OPTIONS;
+    let permission = if read_only { "api:read" } else { "api:write" };
+    if !principal.permissions.contains(permission) {
+        return (StatusCode::FORBIDDEN, "permission_denied").into_response();
+    }
+    if !read_only {
+        if !same_origin(&request) {
+            return (StatusCode::FORBIDDEN, "same_origin_required").into_response();
+        }
+        let supplied = request.headers().get("x-avic-csrf").and_then(|v| v.to_str().ok());
+        if !supplied.is_some_and(|value| constant_time_equal(value, &principal.csrf_token)) {
+            return (StatusCode::FORBIDDEN, "csrf_validation_failed").into_response();
+        }
+    }
+    let mut request = request;
+    request.extensions_mut().insert(principal);
+    next.run(request).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::Method;
+
+    #[test]
+    fn rejects_missing_and_duplicate_session_cookies() {
+        let missing = Request::builder().body(Body::empty()).unwrap();
+        assert!(cookie_token(&missing).is_err());
+        let duplicate = Request::builder()
+            .header(header::COOKIE, "avic_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA; avic_session=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB")
+            .body(Body::empty()).unwrap();
+        assert!(cookie_token(&duplicate).is_err());
+    }
+
+    #[test]
+    fn rejects_non_url_safe_or_short_session_tokens() {
+        let short = Request::builder().header(header::COOKIE, "avic_session=short").body(Body::empty()).unwrap();
+        assert!(cookie_token(&short).is_err());
+        let invalid = Request::builder().header(header::COOKIE, "avic_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA!").body(Body::empty()).unwrap();
+        assert!(cookie_token(&invalid).is_err());
+    }
+
+    #[test]
+    fn csrf_comparison_requires_equal_length_and_value() {
+        assert!(constant_time_equal("A".repeat(48).as_str(), "A".repeat(48).as_str()));
+        assert!(!constant_time_equal("A".repeat(48).as_str(), "B".repeat(48).as_str()));
+        assert!(!constant_time_equal("A", "AA"));
+    }
+
+    #[test]
+    fn mutation_origin_is_exact_host_match() {
+        let good = Request::builder().method(Method::POST)
+            .header(header::HOST, "127.0.0.1:8080")
+            .header(header::ORIGIN, "http://127.0.0.1:8080")
+            .body(Body::empty()).unwrap();
+        assert!(same_origin(&good));
+        let bad = Request::builder().method(Method::POST)
+            .header(header::HOST, "127.0.0.1:8080")
+            .header(header::ORIGIN, "http://evil.example")
+            .body(Body::empty()).unwrap();
+        assert!(!same_origin(&bad));
+    }
+}
