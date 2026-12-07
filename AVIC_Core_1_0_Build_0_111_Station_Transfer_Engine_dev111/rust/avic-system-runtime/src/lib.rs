@@ -1720,6 +1720,69 @@ impl WorkerSupervisor {
         self.advance_worker_startup(id)
     }
 
+    /// Send CONFIGURE but retain the startup barrier after its ACK. The
+    /// Worker may establish authenticated auxiliary sessions (for example
+    /// AVAQ) during Configure; START remains forbidden until the Host grants
+    /// the explicit post-Configure permit.
+    pub fn configure_startup_and_pause_before_start(
+        &mut self,
+        id: &str,
+    ) -> Result<(), SupervisorError> {
+        {
+            let worker = self
+                .workers
+                .get_mut(id)
+                .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+            if !worker.startup_paused_after_ready
+                || worker.startup_phase != StartupPhase::NeedConfigure
+                || worker.lifecycle_state != WorkerLifecycleState::Ready
+                || worker.spec.initial_config.is_none()
+            {
+                return Err(SupervisorError::HandshakeRejected(
+                    "configure requires a provisioned READY Worker behind the startup barrier".to_owned(),
+                ));
+            }
+            // Permit exactly the CONFIGURE dispatch. Re-arm the barrier
+            // synchronously before returning to the Host dispatcher.
+            worker.startup_paused_after_ready = false;
+        }
+        let result = self.advance_worker_startup(id);
+        let worker = self
+            .workers
+            .get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        worker.startup_paused_after_ready = true;
+        result?;
+        if worker.startup_phase != StartupPhase::AwaitConfigure {
+            return Err(SupervisorError::HandshakeRejected(
+                "configure dispatch did not enter AwaitConfigure".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Release the post-Configure barrier only after Host has independently
+    /// confirmed every required authenticated auxiliary session.
+    pub fn resume_startup_after_configure(
+        &mut self,
+        id: &str,
+    ) -> Result<(), SupervisorError> {
+        let worker = self
+            .workers
+            .get_mut(id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        if !worker.startup_paused_after_ready
+            || worker.startup_phase != StartupPhase::NeedStart
+            || worker.lifecycle_state != WorkerLifecycleState::Ready
+        {
+            return Err(SupervisorError::HandshakeRejected(
+                "START permit requires paused Worker with acknowledged CONFIGURE".to_owned(),
+            ));
+        }
+        worker.startup_paused_after_ready = false;
+        self.advance_worker_startup(id)
+    }
+
     /// Return the Supervisor-verified process identity at authenticated READY.
     pub fn ready_process_identity(&mut self, id: &str) -> Result<ProcessIdentity, SupervisorError> {
         let worker = self
@@ -4171,6 +4234,56 @@ mod tests {
             .stop()
             .unwrap();
     }
+    #[test]
+    fn configure_ack_keeps_start_paused_until_explicit_permit() {
+        let mut supervisor = WorkerSupervisor::new();
+        let mut spec = fixture_spec("configure-start-gate", true);
+        spec.initial_config = Some(serde_json::json!({"protocol":"bacnet-ip","acquisition":{"endpoint":"runtime-owned"}}));
+        supervisor.start_deferred(spec.clone()).unwrap();
+        let init_correlation = supervisor.workers["configure-start-gate"]
+            .startup_correlation_id.clone().unwrap();
+        let ready = ready_test_frame(
+            &spec, 1, 1, &init_correlation,
+            serde_json::json!({
+                "driver_id": spec.expected_identity.driver_id,
+                "package_version": spec.expected_identity.package_version,
+                "ipc_contract_version": spec.expected_identity.ipc_contract_version,
+                "capabilities": spec.expected_identity.capabilities,
+            }),
+        );
+        supervisor.workers.get_mut("configure-start-gate").unwrap()
+            .accept_inbound_frame(&ready).unwrap();
+        supervisor.watchdog_tick();
+        assert_eq!(supervisor.workers["configure-start-gate"].startup_phase, StartupPhase::NeedConfigure);
+
+        supervisor.configure_startup_and_pause_before_start("configure-start-gate").unwrap();
+        assert_eq!(supervisor.workers["configure-start-gate"].startup_phase, StartupPhase::AwaitConfigure);
+        assert!(supervisor.workers["configure-start-gate"].startup_paused_after_ready);
+
+        let configure_correlation = supervisor.workers["configure-start-gate"]
+            .startup_correlation_id.clone().unwrap();
+        supervisor.workers.get_mut("configure-start-gate").unwrap()
+            .accept_inbound_frame(&make_response(2, "configured", configure_correlation, serde_json::json!({})))
+            .unwrap();
+        assert_eq!(supervisor.workers["configure-start-gate"].startup_phase, StartupPhase::NeedStart);
+
+        // Both watchdog and ordinary startup advancement must respect the
+        // barrier while Host waits for authenticated AVAQ session readiness.
+        supervisor.watchdog_tick();
+        assert_eq!(supervisor.workers["configure-start-gate"].startup_phase, StartupPhase::NeedStart);
+        assert!(supervisor.workers["configure-start-gate"].startup_paused_after_ready);
+
+        supervisor.resume_startup_after_configure("configure-start-gate").unwrap();
+        assert_eq!(supervisor.workers["configure-start-gate"].startup_phase, StartupPhase::AwaitStart);
+        let start_correlation = supervisor.workers["configure-start-gate"]
+            .startup_correlation_id.clone().unwrap();
+        supervisor.workers.get_mut("configure-start-gate").unwrap()
+            .accept_inbound_frame(&make_response(3, "status", start_correlation, serde_json::json!({"state":"RUNNING"})))
+            .unwrap();
+        assert_eq!(supervisor.status("configure-start-gate").unwrap().state, WorkerState::Running);
+        supervisor.workers.get_mut("configure-start-gate").unwrap().stop().unwrap();
+    }
+
     #[test]
     fn deferred_start_holds_authenticated_ready_until_runtime_provisioning() {
         let mut supervisor = WorkerSupervisor::new();
