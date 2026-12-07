@@ -265,8 +265,8 @@ mod platform {
             && unsafe {
                 libc::fchown(
                     temporary.as_raw_fd(),
-                    service_uid as libc::uid_t,
-                    !0 as libc::gid_t,
+                    service_uid,
+                    !0,
                 )
             } != 0
         {
@@ -300,6 +300,9 @@ mod platform {
         }
 
         if unsafe { libc::unlinkat(directory.as_raw_fd(), temporary_name.as_ptr(), 0) } != 0 {
+            unsafe {
+                libc::unlinkat(directory.as_raw_fd(), final_name.as_ptr(), 0);
+            }
             return Err(KeyProviderError::IoFailure);
         }
         cleanup.linked = true;
@@ -372,6 +375,44 @@ mod platform {
                 &store.decrypt("totp:user-1", &envelope).unwrap()[..],
                 b"seed"
             );
+        }
+
+        #[test]
+        fn rejects_missing_key_without_generating_a_replacement() {
+            let directory = protected_directory();
+            assert!(matches!(
+                ProtectedKeyFile::load(
+                    directory.path(),
+                    OsStr::new("missing.key"),
+                    service_uid()
+                ),
+                Err(KeyProviderError::MissingKey)
+            ));
+            assert!(!directory.path().join("missing.key").exists());
+        }
+
+        #[test]
+        fn rejects_hard_linked_key_file() {
+            let directory = protected_directory();
+            ProtectedKeyFile::provision(
+                directory.path(),
+                OsStr::new("secret.key"),
+                service_uid()
+            )
+            .unwrap();
+            std::fs::hard_link(
+                directory.path().join("secret.key"),
+                directory.path().join("second-link")
+            )
+            .unwrap();
+            assert!(matches!(
+                ProtectedKeyFile::load(
+                    directory.path(),
+                    OsStr::new("secret.key"),
+                    service_uid()
+                ),
+                Err(KeyProviderError::InsecureKeyFile)
+            ));
         }
 
         #[test]
