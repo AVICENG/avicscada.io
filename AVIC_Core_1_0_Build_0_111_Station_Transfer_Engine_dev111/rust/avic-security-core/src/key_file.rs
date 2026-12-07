@@ -442,7 +442,8 @@ mod platform {
         #[test]
         fn rejects_wrong_owner_mode_or_link_count() {
             let directory = protected_directory();
-            ProtectedKeyFile::provision(directory.path(), OsStr::new("secret.key"), service_uid()).unwrap();
+            ProtectedKeyFile::provision(directory.path(), OsStr::new("secret.key"), service_uid())
+                .unwrap();
             let path = directory.path().join("secret.key");
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
             assert!(matches!(
@@ -455,11 +456,19 @@ mod platform {
         fn rejects_relative_and_multicomponent_key_names() {
             let directory = protected_directory();
             assert!(matches!(
-                ProtectedKeyFile::load(directory.path(), OsStr::new("../secret.key"), service_uid()),
+                ProtectedKeyFile::load(
+                    directory.path(),
+                    OsStr::new("../secret.key"),
+                    service_uid()
+                ),
                 Err(KeyProviderError::InvalidPath)
             ));
             assert!(matches!(
-                ProtectedKeyFile::load(directory.path(), OsStr::new("nested/secret.key"), service_uid()),
+                ProtectedKeyFile::load(
+                    directory.path(),
+                    OsStr::new("nested/secret.key"),
+                    service_uid()
+                ),
                 Err(KeyProviderError::InvalidPath)
             ));
         }
@@ -516,7 +525,11 @@ mod platform_tests {
     #[test]
     fn unsupported_platform_fails_closed_without_creating_files() {
         assert_eq!(
-            ProtectedKeyFile::provision(Path::new("C:\\AVIC\\secrets"), OsStr::new("secret.key"), 0),
+            ProtectedKeyFile::provision(
+                Path::new("C:\\AVIC\\secrets"),
+                OsStr::new("secret.key"),
+                0
+            ),
             Err(KeyProviderError::PlatformAclUnavailable)
         );
     }
