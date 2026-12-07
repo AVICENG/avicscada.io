@@ -100,7 +100,7 @@ async function loadChildren(parentId, container) {
   more.addEventListener("click", async () => {
     more.disabled = true;
     try { await appendPage(); }
-    catch (error) { showError(error); }
+    catch (error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); }
     finally { more.disabled = false; }
   });
   await appendPage();
@@ -330,6 +330,7 @@ async function runTreeSearch(query) {
   if(!state.projectId) return;
   const epoch = beginViewTransition();
   state.selected=null; state.runtimeByStation.clear(); state.nodes.clear(); state.expanded.clear();
+  $("tree-root").replaceChildren(); $("detail-title").textContent="Property Sheet"; $("detail-subtitle").textContent="Результаты поиска"; $("detail-content").replaceChildren(); $("inspector-content").replaceChildren();
   setStatus("Поиск объектов в Rust Engineering Tree…");
   try {
     const q=new URLSearchParams({q:value,limit:"100"});
@@ -344,9 +345,9 @@ async function runTreeSearch(query) {
 async function openProject(projectId) {
   const epoch = beginViewTransition();
   state.projectId=projectId.trim();state.selected=null;state.searchActive=false;state.runtimeByStation.clear();state.nodes.clear();state.expanded.clear();
-  if(!state.projectId)return;
   $("project-id").value=state.projectId;
-  $("tree-root").replaceChildren();$("detail-title").textContent="Property Sheet";$("detail-subtitle").textContent="Project: "+state.projectId;$("current-path").textContent=state.projectId;$("detail-content").replaceChildren();$("inspector-content").replaceChildren();
+  $("tree-root").replaceChildren();$("detail-title").textContent="Property Sheet";$("detail-subtitle").textContent=state.projectId?"Project: "+state.projectId:"Выберите Project";$("current-path").textContent=state.projectId;$("detail-content").replaceChildren();$("inspector-content").replaceChildren();$("quick-search").disabled=true;
+  if(!state.projectId){setStatus("Введите Project ID для подключения к Rust API");return;}
   setStatus("Загрузка конфигурационного дерева…");
   try {
     const page=await getJson(makeTreeUrl(`project/${state.projectId}`));
