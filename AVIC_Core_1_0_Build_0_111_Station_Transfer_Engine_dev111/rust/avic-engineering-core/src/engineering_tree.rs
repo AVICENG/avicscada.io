@@ -202,10 +202,15 @@ pub fn build_engineering_tree(
                     &channel.name,
                     Some(network_node_id.clone()),
                 );
-                channel_node.attributes.insert(
-                    "protocol".into(),
-                    format!("{:?}", channel.settings.protocol()).to_ascii_lowercase(),
-                );
+                let protocol_name = match channel.settings.protocol() {
+                    crate::station_model::ChannelProtocol::BacnetIp => "bacnet_ip",
+                    crate::station_model::ChannelProtocol::BacnetMstp => "bacnet_mstp",
+                    crate::station_model::ChannelProtocol::ModbusTcp => "modbus_tcp",
+                    crate::station_model::ChannelProtocol::ModbusRtu => "modbus_rtu",
+                };
+                channel_node
+                    .attributes
+                    .insert("protocol".into(), protocol_name.into());
                 for device in &channel.devices {
                     let device_node_id = node_id(EngineeringNodeKind::Device, &device.id);
                     let mut device_node = node(
@@ -221,11 +226,14 @@ pub fn build_engineering_tree(
                             &point.name,
                             Some(device_node_id.clone()),
                         );
-                        point_node
-                            .attributes
-                            .insert("value_type".into(), format!("{:?}", point.value_type).to_ascii_lowercase());
+                        point_node.attributes.insert(
+                            "value_type".into(),
+                            format!("{:?}", point.value_type).to_ascii_lowercase(),
+                        );
                         if !point.unit.is_empty() {
-                            point_node.attributes.insert("unit".into(), point.unit.clone());
+                            point_node
+                                .attributes
+                                .insert("unit".into(), point.unit.clone());
                         }
                         device_node.children.push(point_node);
                     }
