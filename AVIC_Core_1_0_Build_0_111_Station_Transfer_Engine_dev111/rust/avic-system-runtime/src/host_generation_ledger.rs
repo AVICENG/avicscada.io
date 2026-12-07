@@ -106,6 +106,15 @@ pub struct HostGenerationLedger {
     poisoned: bool,
 }
 
+// Release the advisory lock explicitly when the ledger owner is dropped.
+// Closing the file also releases it on supported platforms; the explicit
+// unlock makes the ownership boundary deterministic for immediate reopen.
+impl Drop for HostGenerationLedger {
+    fn drop(&mut self) {
+        let _ = FileExt::unlock(&self.file);
+    }
+}
+
 impl HostGenerationLedger {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, GenerationLedgerError> {
         let path = path.as_ref().to_path_buf();
