@@ -1,6 +1,6 @@
 # ADR — Station Acquisition Dispatch между Rust Runtime и C Workers
 
-**Статус:** PROPOSED — контракт и границы ответственности специфицированы; реализация не заявляется  
+**Статус:** SPECIFIED; начальные Rust schema/codec/framing внесены в PR #186, но live IPC endpoints, C Worker migration, CI acceptance и end-to-end acquisition не подтверждены  
 **Дата:** 2026-12-07  
 **Область:** Rust Station Runtime, Rust Supervisor, C Protocol Workers, Worker IPC, BACnet/IP, BACnet MS/TP, Modbus TCP, Modbus RTU  
 **Связанные решения:** `ADR_HTML5_RUST_PYTHON_RETIREMENT_RU.md`, `ADR_UNIVERSAL_DRIVER_SDK_RU.md`, `ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md`, `ADR_PROTOCOL_DRIVERS_C_WORKERS_ONLY_RU.md`
@@ -37,7 +37,13 @@ Supervisor не является транзитным узлом цикличе�
 - Runtime создаёт dispatch только после проверки active binding, Worker identity, session, Artifact Generation и epoch.
 - Supervisor обеспечивает жизненный цикл процесса и авторизованную регистрацию endpoint; он не проксирует содержимое read jobs.
 - Endpoint и session keys принадлежат Runtime/Data Plane boundary; секреты и ключевой материал не передаются в payload задания.
-- Конкретная wire encoding/transport реализация (named pipe, UDS или другой квалифицированный локальный IPC) фиксируется отдельным implementation contract и проходит Windows/Linux conformance tests.
+- Wire framing v1 зафиксирован в Rust `acquisition_frame.rs` как отдельный `AVAQ` протокол; он не расширяет `AVWK` telemetry framing.
+- Заголовок `AVAQ` — 36 bytes, big-endian: magic `AVAQ` (u32), major/minor (u16/u16), header size (u16), message kind (u16), flags (u32), payload length (u32), per-direction frame sequence (u64), correlation ID (u64).
+- Payload — UTF-8 JSON typed contract; максимальный размер 1 MiB. Unknown major, unsupported minor, kind, flags, malformed length, zero sequence/correlation и oversized payload отклоняются fail-closed.
+- Message kinds: `READ_REQUEST=1`, `DISPATCH_ACCEPTED=2`, `PROTOCOL_RESPONSE=3`, `READ_RESULT=4`, `NACK=5`. `POINT_PUBLISHED` остаётся внутренним подтверждением Station Runtime, не Worker frame.
+- Frame `sequence` — монотонный sequence сообщений конкретного направления/сессии; `dispatch_sequence` — семантический номер acquisition job. Они не взаимозаменяемы: один dispatch может породить несколько независимо sequenced событий.
+- Sequence guard поддерживает только exact-byte retry с теми же kind/correlation; тот же sequence с изменённым payload отклоняется. Gaps фиксируются, replay/out-of-order отвергаются.
+- Windows Named Pipe и Linux UDS остаются отдельными transport implementations; ни один endpoint не считается реализованным только из наличия framing codec. Оба обязаны иметь kernel peer identity, finite I/O deadlines, bounded queues и Windows/Linux conformance tests.
 - Канал bounded по числу запросов, байтам и времени; нет неограниченных очередей или скрытого catch-up burst.
 
 ### 2.3 Telemetry Data Plane
@@ -48,7 +54,7 @@ Acquisition response не является автоматическим разр
 
 ## 3. Семантический контракт Acquisition v1
 
-Wire serialization остаётся отдельным решением, но все реализации обязаны поддерживать следующие поля и семантику.
+Typed JSON payload schema задаётся `acquisition_contract.rs`; binary frame framing задаётся `acquisition_frame.rs`. Все реализации обязаны поддерживать следующие поля и семантику.
 
 ### 3.1 Read Request: Runtime → Worker
 
@@ -71,9 +77,10 @@ Wire serialization остаётся отдельным решением, но в
 Обязательные поля:
 - все correlation/fencing identifiers исходного задания;
 - `outcome`: `SUCCESS`, `PARTIAL`, `PROTOCOL_ERROR`, `TIMEOUT`, `UNSUPPORTED`, `CANCELLED`;
-- `completed_at`;
-- bounded `results[]`, каждый результат с canonical binding reference, typed value либо явной ошибкой, source timestamp (если предоставлен протоколом), receive timestamp и protocol quality/status;
-- диагностический код/краткое сообщение без секретов и неограниченных сырых payloads.
+- `completed_at_ns`;
+- bounded `results[]`, каждый результат с canonical `point_id`, typed JSON value, protocol quality, optional source timestamp и optional bounded status code;
+- receive timestamp добавляет Runtime на границе ingress; Worker не подменяет его временем устройства;
+- диагностический код без секретов и неограниченных сырых payloads.
 
 Worker не имеет права подменять `station_id`, `generation`, `worker_id`, `worker_epoch`, `session_id`, `task_id` или sequence. Runtime не доверяет этим полям только потому, что они пришли в сообщении: они сверяются с активным dispatch ledger и authenticated endpoint session.
 
@@ -81,6 +88,7 @@ Worker не имеет права подменять `station_id`, `generation`,
 
 Нельзя смешивать:
 - `DISPATCH_ACCEPTED`: Worker принял задание в bounded execution slot;
+- `NACK`: Worker/endpoint отклонил dispatch до начала протокольной операции с типизированным reject code;
 - `PROTOCOL_RESPONSE`: протокол вернул ответ/ошибку;
 - `READ_RESULT`: результат декодирован и сопоставлен с binding;
 - `POINT_PUBLISHED`: Station Runtime принял значение в Point Runtime.
@@ -154,7 +162,9 @@ Worker не имеет права подменять `station_id`, `generation`,
 |---|---|
 | Scheduler plans bounded read jobs | SPECIFIED / PRESENT IN SOURCE; CI has a failing Linux runtime test in the inspected PR revision |
 | Telemetry Data Plane v1 framing/ingress | PRESENT IN SOURCE; not proof of acquisition dispatch |
-| Acquisition request/response IPC contract | SPECIFIED HERE; not IMPLEMENTED |
+| Typed request/result schemas + `AVAQ` frame codec | IMPLEMENTED IN PR #186; CI pending |
+| Authenticated Acquisition IPC endpoints (Windows/ Linux) | NOT IMPLEMENTED |
+| Scheduler → authenticated Worker dispatch adapter | NOT VERIFIED / NOT IMPLEMENTED |
 | Scheduler → authenticated Worker dispatch adapter | NOT VERIFIED / NOT IMPLEMENTED |
 | C BACnet/Modbus read execution through this contract | NOT VERIFIED |
 | Read Result → Point Runtime end-to-end | NOT VERIFIED |
@@ -166,12 +176,12 @@ No claim of performance, industrial readiness, or production support follows fro
 
 ## 9. Последовательность реализации
 
-1. Freeze semantic contract and define wire encoding/version negotiation.
-2. Implement Rust contract codec + golden vectors; preserve existing telemetry v1 compatibility.
-3. Implement Runtime-owned bounded duplex acquisition lane and dispatch ledger.
-4. Connect scheduler jobs to active authenticated Worker sessions without routing through Supervisor.
-5. Implement C Worker request handling and BACnet/IP + Modbus TCP reads.
-6. Convert validated read results to canonical telemetry ingress and Station Point updates.
+1. Semantic contract and `AVAQ` v1 frame format frozen in Rust schema/codec; C/Rust golden vectors must be kept identical.
+2. Complete CI conformance for Rust schema, frame codec, ledger lock ownership and Windows/Linux builds.
+3. Implement authenticated Runtime-owned bounded duplex Acquisition endpoints (Windows Named Pipe and Linux UDS) with per-session sequence guard.
+4. Connect scheduler jobs to active authenticated Worker sessions without routing through Supervisor; maintain one in-flight job per Worker.
+5. Migrate C BACnet/IP and Modbus TCP Workers to the separate `AVAQ` lane while keeping lifecycle/configuration on Supervisor Control Plane.
+6. Convert validated read results to canonical telemetry ingress and Station Point updates; apply timeout/quality/freshness policy.
 7. Add BACnet MS/TP + Modbus RTU serial profiles and hardware qualification.
 8. Add Windows/Linux end-to-end, fault injection and performance tests.
 9. Only then expose acquisition state and live values as accepted Engineering Tree functionality.
