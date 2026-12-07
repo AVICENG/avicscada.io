@@ -285,7 +285,10 @@ pub fn decode_dispatch_nack_frame(
             actual: header.kind,
         });
     }
-    if header.sequence != request.dispatch_sequence || header.correlation_id != request.correlation_id {
+    // Frame sequence is per-direction transport ordering. The semantic
+    // dispatch_sequence is validated from the typed NACK payload by
+    // nack.validate_for(request); the two counters are intentionally distinct.
+    if header.correlation_id != request.correlation_id {
         return Err(AcquisitionFrameError::InvalidCorrelation);
     }
     let nack: crate::acquisition_contract::AcquisitionDispatchNack =
