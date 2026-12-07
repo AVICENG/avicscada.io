@@ -31,7 +31,9 @@ impl fmt::Display for KeyProviderError {
             Self::InsecureKeyFile => f.write_str("SecretStore key file permissions are unsafe"),
             Self::EntropyUnavailable => f.write_str("SecretStore key provisioning unavailable"),
             Self::IoFailure => f.write_str("SecretStore key operation failed"),
-            Self::PlatformAclUnavailable => f.write_str("SecretStore platform ACL verification unavailable"),
+            Self::PlatformAclUnavailable => {
+                f.write_str("SecretStore platform ACL verification unavailable")
+            },
         }
     }
 }
@@ -51,10 +53,7 @@ impl ProtectedKeyFile {
 
     /// Load an existing key only after the platform security policy is checked.
     /// Missing or insecure key material is an error; it is never regenerated.
-    pub fn load(
-        directory: &Path,
-        file_name: &OsStr,
-    ) -> Result<SecretStoreKey, KeyProviderError> {
+    pub fn load(directory: &Path, file_name: &OsStr) -> Result<SecretStoreKey, KeyProviderError> {
         platform::load(directory, file_name)
     }
 }
@@ -226,11 +225,7 @@ mod platform {
             libc::openat(
                 directory.as_raw_fd(),
                 temporary_name.as_ptr(),
-                libc::O_WRONLY
-                    | libc::O_CREAT
-                    | libc::O_EXCL
-                    | libc::O_NOFOLLOW
-                    | libc::O_CLOEXEC,
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
                 KEY_MODE,
             )
         };
@@ -254,7 +249,9 @@ mod platform {
         temporary
             .write_all(&*key)
             .map_err(|_| KeyProviderError::IoFailure)?;
-        temporary.sync_all().map_err(|_| KeyProviderError::IoFailure)?;
+        temporary
+            .sync_all()
+            .map_err(|_| KeyProviderError::IoFailure)?;
         validate_key_file(&temporary)?;
 
         if unsafe {
@@ -277,8 +274,12 @@ mod platform {
             return Err(KeyProviderError::IoFailure);
         }
         cleanup.linked = true;
-        directory.sync_all().map_err(|_| KeyProviderError::IoFailure)?;
-        temporary.sync_all().map_err(|_| KeyProviderError::IoFailure)?;
+        directory
+            .sync_all()
+            .map_err(|_| KeyProviderError::IoFailure)?;
+        temporary
+            .sync_all()
+            .map_err(|_| KeyProviderError::IoFailure)?;
         key.zeroize();
         Ok(())
     }
@@ -291,7 +292,11 @@ mod platform {
         file.read_exact(&mut *bytes)
             .map_err(|_| KeyProviderError::InsecureKeyFile)?;
         let mut trailing = [0u8; 1];
-        if file.read(&mut trailing).map_err(|_| KeyProviderError::IoFailure)? != 0 {
+        if file
+            .read(&mut trailing)
+            .map_err(|_| KeyProviderError::IoFailure)?
+            != 0
+        {
             return Err(KeyProviderError::InsecureKeyFile);
         }
         trailing.zeroize();
@@ -325,7 +330,10 @@ mod platform {
             let key = ProtectedKeyFile::load(directory.path(), name).unwrap();
             let store = SecretStore::new(key);
             let envelope = store.encrypt("totp:user-1", b"seed").unwrap();
-            assert_eq!(&store.decrypt("totp:user-1", &envelope).unwrap()[..], b"seed");
+            assert_eq!(
+                &store.decrypt("totp:user-1", &envelope).unwrap()[..],
+                b"seed"
+            );
         }
 
         #[test]
@@ -406,10 +414,7 @@ mod platform {
         Err(KeyProviderError::PlatformAclUnavailable)
     }
 
-    pub fn load(
-        _directory: &Path,
-        _file_name: &OsStr,
-    ) -> Result<SecretStoreKey, KeyProviderError> {
+    pub fn load(_directory: &Path, _file_name: &OsStr) -> Result<SecretStoreKey, KeyProviderError> {
         Err(KeyProviderError::PlatformAclUnavailable)
     }
 }
