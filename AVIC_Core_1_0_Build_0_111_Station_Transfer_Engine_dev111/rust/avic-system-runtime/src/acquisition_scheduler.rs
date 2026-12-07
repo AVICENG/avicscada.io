@@ -514,6 +514,39 @@ impl AcquisitionScheduler {
         Ok(())
     }
 
+    pub fn contains_task(&self, task_id: &str) -> bool {
+        self.tasks.contains_key(task_id)
+    }
+
+    /// Idempotent activation for a Worker that already owns scheduled tasks.
+    /// A strictly newer authenticated Epoch and fresh Session ID rebind all
+    /// existing tasks; replay of the exact current binding is harmless.
+    pub fn activate_worker_session(
+        &mut self,
+        worker_id: &str,
+        new_epoch: u64,
+        new_session_id: &str,
+    ) -> Result<(), AcquisitionSchedulerError> {
+        let mut current: Option<(u64, String)> = None;
+        for task in self.tasks.values() {
+            if task.descriptor.worker_id == worker_id {
+                let candidate = (
+                    task.descriptor.worker_epoch,
+                    task.descriptor.worker_session_id.clone(),
+                );
+                if current.as_ref().is_some_and(|existing| existing != &candidate) {
+                    return Err(AcquisitionSchedulerError::WorkerSessionMismatch);
+                }
+                current = Some(candidate);
+            }
+        }
+        let (old_epoch, old_session) = current.ok_or(AcquisitionSchedulerError::WorkerNotRegistered)?;
+        if old_epoch == new_epoch && old_session == new_session_id {
+            return Ok(());
+        }
+        self.replace_worker_session(worker_id, new_epoch, new_session_id)
+    }
+
     /// Install a newly authenticated Worker process session after restart.
     /// A timed-out Worker remains blocked until both Epoch and Session ID advance.
     pub fn replace_worker_session(
