@@ -259,6 +259,7 @@ The existing `worker_uds.rs` is a telemetry-only AVWK endpoint. It is a security
 Дополнительно:
 - Приоритет определяется критичностью и deadline, но starvation prevention обязателен для Normal/Slow.
 - Missed periods coalesce: не воспроизводить очередь просроченных опросов серией catch-up запросов.
+- Timeout не освобождает slot физического scheduling domain, если старый Worker process ещё не доказанно завершён. Worker quarantine сохраняет занятость его порта/шины до подтверждённой reaping/replacement и установки новой аутентифицированной Session/Epoch. Нельзя запускать другой запрос на общей MS/TP/RTU-шине только потому, что истёк локальный deadline.
 - Один Worker/последовательный физический канал не получает конфликтующие параллельные запросы; независимые порты/каналы могут исполняться параллельно в пределах бюджета.
 - BACnet/IP, BACnet MS/TP, Modbus TCP и Modbus RTU получают отдельные scheduling domains там, где независимы их физические/транспортные ресурсы. MS/TP и RTU учитывают serial bus turnaround, baud rate, frame size и device response timeout.
 - Discovery, configuration writes, bulk reads, history export и diagnostics не конкурируют с control-critical polling без явного отдельного бюджета.
