@@ -4255,10 +4255,12 @@ mod tests {
             .accept_inbound_frame(&ready).unwrap();
         supervisor.watchdog_tick();
         assert_eq!(supervisor.workers["configure-start-gate"].startup_phase, StartupPhase::NeedConfigure);
+        assert!(supervisor.resume_startup_after_configure("configure-start-gate").is_err());
 
         supervisor.configure_startup_and_pause_before_start("configure-start-gate").unwrap();
         assert_eq!(supervisor.workers["configure-start-gate"].startup_phase, StartupPhase::AwaitConfigure);
         assert!(supervisor.workers["configure-start-gate"].startup_paused_after_ready);
+        assert!(supervisor.resume_startup_after_configure("configure-start-gate").is_err());
 
         let configure_correlation = supervisor.workers["configure-start-gate"]
             .startup_correlation_id.clone().unwrap();
