@@ -27,6 +27,7 @@ pub enum AcquisitionPlanError {
     ArtifactIdentityMissing,
     ArtifactIdentityMismatch,
     ManifestDigestMissing,
+    WorkerProfileMissing,
     ManifestDigestMismatch,
     GenerationMismatch,
     UnsupportedProtocol,
@@ -88,7 +89,7 @@ impl AcquisitionPlanTask {
             AcquisitionPlanOperation::BacnetReadProperty {
                 object_type, object_instance, property_id, array_index,
             } => AcquisitionOperation::BacnetReadProperty {
-                device_instance: bacnet_device_instance.ok_or(AcquisitionPlanError::ArtifactIdentityMissing)?,
+                device_instance: bacnet_device_instance.ok_or(AcquisitionPlanError::WorkerProfileMissing)?,
                 object_type: *object_type,
                 object_instance: *object_instance,
                 property_id: *property_id,
@@ -205,7 +206,7 @@ pub fn parse_station_acquisition_plan_v1(
     {
         return Err(AcquisitionPlanError::ManifestDigestMismatch);
     }
-    let transport = match manifest.protocol {
+    let transport = match &manifest.protocol {
         DriverProtocol::BacnetIp => AcquisitionTransport::BacnetIp,
         DriverProtocol::ModbusTcp => AcquisitionTransport::ModbusTcp,
         DriverProtocol::ModbusRtu => AcquisitionTransport::ModbusRtu,
