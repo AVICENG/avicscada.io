@@ -1,0 +1,417 @@
+//! Bounded binary framing for the dedicated Station ↔ C Worker acquisition lane.
+//!
+//! This is deliberately separate from Worker Data Plane v1 telemetry frames.
+//! It defines framing only: endpoint authentication, session admission, deadlines,
+//! and dispatch ownership remain responsibilities of the transport/runtime layer.
+
+use std::io::{self, Read, Write};
+
+pub const ACQUISITION_FRAME_MAGIC: u32 = 0x4156_4151; // "AVAQ"
+pub const ACQUISITION_FRAME_MAJOR: u16 = 1;
+pub const ACQUISITION_FRAME_MINOR: u16 = 0;
+pub const ACQUISITION_FRAME_HEADER_SIZE: usize = 36;
+pub const ACQUISITION_FRAME_MAX_PAYLOAD: usize = 1024 * 1024;
+pub const ACQUISITION_FRAME_FLAG_MASK: u32 = 0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u16)]
+pub enum AcquisitionFrameKind {
+    ReadRequest = 1,
+    DispatchAccepted = 2,
+    ProtocolResponse = 3,
+    ReadResult = 4,
+    Nack = 5,
+}
+
+impl TryFrom<u16> for AcquisitionFrameKind {
+    type Error = AcquisitionFrameError;
+
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        match value {
+            1 => Ok(Self::ReadRequest),
+            2 => Ok(Self::DispatchAccepted),
+            3 => Ok(Self::ProtocolResponse),
+            4 => Ok(Self::ReadResult),
+            5 => Ok(Self::Nack),
+            other => Err(AcquisitionFrameError::UnknownKind(other)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcquisitionFrameHeader {
+    pub kind: AcquisitionFrameKind,
+    pub flags: u32,
+    pub payload_len: u32,
+    pub sequence: u64,
+    pub correlation_id: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AcquisitionFrameError {
+    TruncatedHeader,
+    BadMagic,
+    UnsupportedMajor(u16),
+    UnsupportedMinor(u16),
+    InvalidHeaderSize(u16),
+    UnknownKind(u16),
+    UnexpectedKind { expected: AcquisitionFrameKind, actual: AcquisitionFrameKind },
+    UnsupportedFlags(u32),
+    PayloadTooLarge(u32),
+    InvalidSequence,
+    InvalidCorrelation,
+    FrameLengthMismatch { expected: usize, actual: usize },
+    Io(String),
+}
+
+fn read_u16(bytes: &[u8], offset: usize) -> u16 {
+    u16::from_be_bytes([bytes[offset], bytes[offset + 1]])
+}
+
+fn read_u32(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_be_bytes(bytes[offset..offset + 4].try_into().expect("fixed frame slice"))
+}
+
+fn read_u64(bytes: &[u8], offset: usize) -> u64 {
+    u64::from_be_bytes(bytes[offset..offset + 8].try_into().expect("fixed frame slice"))
+}
+
+fn put_u16(bytes: &mut [u8], offset: usize, value: u16) {
+    bytes[offset..offset + 2].copy_from_slice(&value.to_be_bytes());
+}
+
+fn put_u32(bytes: &mut [u8], offset: usize, value: u32) {
+    bytes[offset..offset + 4].copy_from_slice(&value.to_be_bytes());
+}
+
+fn put_u64(bytes: &mut [u8], offset: usize, value: u64) {
+    bytes[offset..offset + 8].copy_from_slice(&value.to_be_bytes());
+}
+
+pub fn encode_acquisition_frame(
+    kind: AcquisitionFrameKind,
+    sequence: u64,
+    correlation_id: u64,
+    payload: &[u8],
+) -> Result<Vec<u8>, AcquisitionFrameError> {
+    if sequence == 0 {
+        return Err(AcquisitionFrameError::InvalidSequence);
+    }
+    if correlation_id == 0 {
+        return Err(AcquisitionFrameError::InvalidCorrelation);
+    }
+    if payload.len() > ACQUISITION_FRAME_MAX_PAYLOAD {
+        return Err(AcquisitionFrameError::PayloadTooLarge(
+            u32::try_from(payload.len()).unwrap_or(u32::MAX),
+        ));
+    }
+    let payload_len = u32::try_from(payload.len())
+        .map_err(|_| AcquisitionFrameError::PayloadTooLarge(u32::MAX))?;
+    let mut frame = vec![0u8; ACQUISITION_FRAME_HEADER_SIZE + payload.len()];
+    put_u32(&mut frame, 0, ACQUISITION_FRAME_MAGIC);
+    put_u16(&mut frame, 4, ACQUISITION_FRAME_MAJOR);
+    put_u16(&mut frame, 6, ACQUISITION_FRAME_MINOR);
+    put_u16(&mut frame, 8, ACQUISITION_FRAME_HEADER_SIZE as u16);
+    put_u16(&mut frame, 10, kind as u16);
+    put_u32(&mut frame, 12, 0);
+    put_u32(&mut frame, 16, payload_len);
+    put_u64(&mut frame, 20, sequence);
+    put_u64(&mut frame, 28, correlation_id);
+    frame[ACQUISITION_FRAME_HEADER_SIZE..].copy_from_slice(payload);
+    Ok(frame)
+}
+
+/// Validate exactly one complete frame. Stream callers must read the fixed
+/// header first, validate its declared bounded length, then read that payload.
+pub fn validate_acquisition_frame(
+    frame: &[u8],
+) -> Result<AcquisitionFrameHeader, AcquisitionFrameError> {
+    if frame.len() < ACQUISITION_FRAME_HEADER_SIZE {
+        return Err(AcquisitionFrameError::TruncatedHeader);
+    }
+    if read_u32(frame, 0) != ACQUISITION_FRAME_MAGIC {
+        return Err(AcquisitionFrameError::BadMagic);
+    }
+    let major = read_u16(frame, 4);
+    if major != ACQUISITION_FRAME_MAJOR {
+        return Err(AcquisitionFrameError::UnsupportedMajor(major));
+    }
+    let minor = read_u16(frame, 6);
+    if minor > ACQUISITION_FRAME_MINOR {
+        return Err(AcquisitionFrameError::UnsupportedMinor(minor));
+    }
+    let header_size = read_u16(frame, 8);
+    if usize::from(header_size) != ACQUISITION_FRAME_HEADER_SIZE {
+        return Err(AcquisitionFrameError::InvalidHeaderSize(header_size));
+    }
+    let kind = AcquisitionFrameKind::try_from(read_u16(frame, 10))?;
+    let flags = read_u32(frame, 12);
+    if flags & !ACQUISITION_FRAME_FLAG_MASK != 0 {
+        return Err(AcquisitionFrameError::UnsupportedFlags(flags));
+    }
+    let payload_len = read_u32(frame, 16);
+    if payload_len as usize > ACQUISITION_FRAME_MAX_PAYLOAD {
+        return Err(AcquisitionFrameError::PayloadTooLarge(payload_len));
+    }
+    let expected = ACQUISITION_FRAME_HEADER_SIZE + payload_len as usize;
+    if frame.len() != expected {
+        return Err(AcquisitionFrameError::FrameLengthMismatch {
+            expected,
+            actual: frame.len(),
+        });
+    }
+    let sequence = read_u64(frame, 20);
+    if sequence == 0 {
+        return Err(AcquisitionFrameError::InvalidSequence);
+    }
+    let correlation_id = read_u64(frame, 28);
+    if correlation_id == 0 {
+        return Err(AcquisitionFrameError::InvalidCorrelation);
+    }
+    Ok(AcquisitionFrameHeader {
+        kind,
+        flags,
+        payload_len,
+        sequence,
+        correlation_id,
+    })
+}
+
+/// Encode a typed read request into the dedicated acquisition frame.
+pub fn encode_read_request_frame(
+    request: &crate::acquisition_contract::AcquisitionReadRequest,
+) -> Result<Vec<u8>, AcquisitionFrameError> {
+    let payload = crate::acquisition_contract::encode_read_request(request)
+        .map_err(|error| AcquisitionFrameError::Io(format!("invalid read request: {error:?}")))?;
+    encode_acquisition_frame(
+        AcquisitionFrameKind::ReadRequest,
+        request.dispatch_sequence,
+        request.correlation_id,
+        &payload,
+    )
+}
+
+/// Decode a typed read request and bind its semantic tokens to the frame header.
+pub fn decode_read_request_frame(
+    frame: &[u8],
+) -> Result<crate::acquisition_contract::AcquisitionReadRequest, AcquisitionFrameError> {
+    let header = validate_acquisition_frame(frame)?;
+    if header.kind != AcquisitionFrameKind::ReadRequest {
+        return Err(AcquisitionFrameError::UnexpectedKind { expected: AcquisitionFrameKind::ReadRequest, actual: header.kind });
+    }
+    let request = crate::acquisition_contract::decode_read_request(
+        &frame[ACQUISITION_FRAME_HEADER_SIZE..],
+    )
+    .map_err(|error| AcquisitionFrameError::Io(format!("invalid read request: {error:?}")))?;
+    if request.dispatch_sequence != header.sequence
+        || request.correlation_id != header.correlation_id
+    {
+        return Err(AcquisitionFrameError::InvalidCorrelation);
+    }
+    Ok(request)
+}
+
+/// Encode a typed read result only when it matches its original request.
+pub fn encode_read_result_frame(
+    result: &crate::acquisition_contract::AcquisitionReadResult,
+    request: &crate::acquisition_contract::AcquisitionReadRequest,
+) -> Result<Vec<u8>, AcquisitionFrameError> {
+    let payload = crate::acquisition_contract::encode_read_result(result, request)
+        .map_err(|error| AcquisitionFrameError::Io(format!("invalid read result: {error:?}")))?;
+    encode_acquisition_frame(
+        AcquisitionFrameKind::ReadResult,
+        result.dispatch_sequence,
+        result.correlation_id,
+        &payload,
+    )
+}
+
+/// Decode a result and verify frame correlation plus all Station/Worker fences.
+pub fn decode_read_result_frame(
+    frame: &[u8],
+    request: &crate::acquisition_contract::AcquisitionReadRequest,
+) -> Result<crate::acquisition_contract::AcquisitionReadResult, AcquisitionFrameError> {
+    let header = validate_acquisition_frame(frame)?;
+    if header.kind != AcquisitionFrameKind::ReadResult {
+        return Err(AcquisitionFrameError::UnexpectedKind { expected: AcquisitionFrameKind::ReadResult, actual: header.kind });
+    }
+    if header.sequence != request.dispatch_sequence
+        || header.correlation_id != request.correlation_id
+    {
+        return Err(AcquisitionFrameError::InvalidCorrelation);
+    }
+    crate::acquisition_contract::decode_read_result(
+        &frame[ACQUISITION_FRAME_HEADER_SIZE..],
+        request,
+    )
+    .map_err(|error| AcquisitionFrameError::Io(format!("invalid read result: {error:?}")))
+}
+
+/// Read one bounded frame from a stream. The caller must configure a finite
+/// read timeout on the stream before calling this function.
+pub fn read_acquisition_frame<R: Read>(
+    reader: &mut R,
+) -> Result<(AcquisitionFrameHeader, Vec<u8>), AcquisitionFrameError> {
+    let mut header = [0u8; ACQUISITION_FRAME_HEADER_SIZE];
+    reader
+        .read_exact(&mut header)
+        .map_err(|error| AcquisitionFrameError::Io(error.to_string()))?;
+    let payload_len = read_u32(&header, 16);
+    if payload_len as usize > ACQUISITION_FRAME_MAX_PAYLOAD {
+        return Err(AcquisitionFrameError::PayloadTooLarge(payload_len));
+    }
+    let mut frame = Vec::with_capacity(ACQUISITION_FRAME_HEADER_SIZE + payload_len as usize);
+    frame.extend_from_slice(&header);
+    frame.resize(ACQUISITION_FRAME_HEADER_SIZE + payload_len as usize, 0);
+    reader
+        .read_exact(&mut frame[ACQUISITION_FRAME_HEADER_SIZE..])
+        .map_err(|error| AcquisitionFrameError::Io(error.to_string()))?;
+    let parsed = validate_acquisition_frame(&frame)?;
+    let payload = frame.split_off(ACQUISITION_FRAME_HEADER_SIZE);
+    Ok((parsed, payload))
+}
+
+/// Write exactly one frame. The caller owns peer authentication and write timeout.
+pub fn write_acquisition_frame<W: Write>(
+    writer: &mut W,
+    kind: AcquisitionFrameKind,
+    sequence: u64,
+    correlation_id: u64,
+    payload: &[u8],
+) -> Result<(), AcquisitionFrameError> {
+    let frame = encode_acquisition_frame(kind, sequence, correlation_id, payload)?;
+    writer
+        .write_all(&frame)
+        .map_err(|error| AcquisitionFrameError::Io(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn frame_round_trips_and_preserves_correlation() {
+        let payload = br#"{"task_id":"task-1"}"#;
+        let encoded = encode_acquisition_frame(
+            AcquisitionFrameKind::ReadRequest,
+            7,
+            19,
+            payload,
+        )
+        .unwrap();
+        let header = validate_acquisition_frame(&encoded).unwrap();
+        assert_eq!(header.kind, AcquisitionFrameKind::ReadRequest);
+        assert_eq!(header.sequence, 7);
+        assert_eq!(header.correlation_id, 19);
+        assert_eq!(&encoded[ACQUISITION_FRAME_HEADER_SIZE..], payload);
+
+        let (read_header, read_payload) =
+            read_acquisition_frame(&mut Cursor::new(encoded)).unwrap();
+        assert_eq!(read_header, header);
+        assert_eq!(read_payload, payload);
+    }
+
+    #[test]
+    fn typed_request_frame_round_trips_and_checks_header_tokens() {
+        let request = crate::acquisition_contract::tests::request();
+        let encoded = encode_read_request_frame(&request).unwrap();
+        let decoded = decode_read_request_frame(&encoded).unwrap();
+        assert_eq!(decoded, request);
+
+        let mut stale = encoded;
+        put_u64(&mut stale, 20, request.dispatch_sequence + 1);
+        assert_eq!(
+            decode_read_request_frame(&stale),
+            Err(AcquisitionFrameError::InvalidCorrelation)
+        );
+    }
+
+    #[test]
+    fn typed_result_frame_checks_request_fencing_and_round_trips() {
+        let request = crate::acquisition_contract::tests::request();
+        let result = crate::acquisition_contract::tests::success_result(&request);
+        let encoded = encode_read_result_frame(&result, &request).unwrap();
+        let decoded = decode_read_result_frame(&encoded, &request).unwrap();
+        assert_eq!(decoded, result);
+
+        let mut stale = encoded;
+        put_u64(&mut stale, 28, request.correlation_id + 1);
+        assert_eq!(
+            decode_read_result_frame(&stale, &request),
+            Err(AcquisitionFrameError::InvalidCorrelation)
+        );
+    }
+
+    #[test]
+    fn frame_rejects_truncation_bad_magic_and_wrong_length() {
+        assert_eq!(
+            validate_acquisition_frame(&[0u8; 8]),
+            Err(AcquisitionFrameError::TruncatedHeader)
+        );
+        let mut bad_magic =
+            encode_acquisition_frame(AcquisitionFrameKind::ReadRequest, 1, 1, b"x").unwrap();
+        put_u32(&mut bad_magic, 0, 0);
+        assert_eq!(
+            validate_acquisition_frame(&bad_magic),
+            Err(AcquisitionFrameError::BadMagic)
+        );
+        let mut wrong_length =
+            encode_acquisition_frame(AcquisitionFrameKind::ReadRequest, 1, 1, b"x").unwrap();
+        wrong_length.pop();
+        assert!(matches!(
+            validate_acquisition_frame(&wrong_length),
+            Err(AcquisitionFrameError::FrameLengthMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn frame_rejects_zero_tokens_and_oversized_payloads() {
+        assert_eq!(
+            encode_acquisition_frame(AcquisitionFrameKind::ReadRequest, 0, 1, b""),
+            Err(AcquisitionFrameError::InvalidSequence)
+        );
+        assert_eq!(
+            encode_acquisition_frame(AcquisitionFrameKind::ReadRequest, 1, 0, b""),
+            Err(AcquisitionFrameError::InvalidCorrelation)
+        );
+        assert!(matches!(
+            encode_acquisition_frame(
+                AcquisitionFrameKind::ReadRequest,
+                1,
+                1,
+                &vec![0u8; ACQUISITION_FRAME_MAX_PAYLOAD + 1]
+            ),
+            Err(AcquisitionFrameError::PayloadTooLarge(_))
+        ));
+    }
+
+    #[test]
+    fn frame_rejects_unsupported_flags_and_kind() {
+        let mut unsupported =
+            encode_acquisition_frame(AcquisitionFrameKind::ReadRequest, 1, 1, b"").unwrap();
+        put_u32(&mut unsupported, 12, 1);
+        assert_eq!(
+            validate_acquisition_frame(&unsupported),
+            Err(AcquisitionFrameError::UnsupportedFlags(1))
+        );
+        let mut unknown =
+            encode_acquisition_frame(AcquisitionFrameKind::ReadRequest, 1, 1, b"").unwrap();
+        put_u16(&mut unknown, 10, 99);
+        assert_eq!(
+            validate_acquisition_frame(&unknown),
+            Err(AcquisitionFrameError::UnknownKind(99))
+        );
+    }
+
+    #[test]
+    fn read_rejects_declared_oversize_before_allocating_payload() {
+        let mut header = [0u8; ACQUISITION_FRAME_HEADER_SIZE];
+        put_u32(&mut header, 0, ACQUISITION_FRAME_MAGIC);
+        put_u32(&mut header, 16, (ACQUISITION_FRAME_MAX_PAYLOAD + 1) as u32);
+        assert!(matches!(
+            read_acquisition_frame(&mut Cursor::new(header)),
+            Err(AcquisitionFrameError::PayloadTooLarge(_))
+        ));
+    }
+}
