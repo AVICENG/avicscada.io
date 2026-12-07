@@ -33,7 +33,7 @@ impl fmt::Display for KeyProviderError {
             Self::IoFailure => f.write_str("SecretStore key operation failed"),
             Self::PlatformAclUnavailable => {
                 f.write_str("SecretStore platform ACL verification unavailable")
-            },
+            }
         }
     }
 }
@@ -127,8 +127,7 @@ mod platform {
             if metadata.uid() != 0 && metadata.uid() != service_uid {
                 return Err(KeyProviderError::InsecureDirectory);
             }
-            let sticky_root_directory =
-                metadata.uid() == 0 && metadata.mode() & 0o1000 != 0;
+            let sticky_root_directory = metadata.uid() == 0 && metadata.mode() & 0o1000 != 0;
             if metadata.mode() & 0o022 != 0 && !sticky_root_directory {
                 return Err(KeyProviderError::InsecureDirectory);
             }
