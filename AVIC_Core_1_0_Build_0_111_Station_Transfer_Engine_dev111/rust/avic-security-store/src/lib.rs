@@ -146,7 +146,12 @@ impl SecurityStore {
         Ok(store)
     }
 
-    pub fn with_secret_store(mut self, store: SecretStore) -> Self {\n        self.secret_store = Some(store);\n        self\n    }\n\n    fn connect(&self) -> Result<Connection, SecurityStoreError> {
+    pub fn with_secret_store(mut self, store: SecretStore) -> Self {
+        self.secret_store = Some(store);
+        self
+    }
+
+    fn connect(&self) -> Result<Connection, SecurityStoreError> {
         let db = Connection::open(&self.path)?;
         db.busy_timeout(std::time::Duration::from_secs(10))?;
         db.pragma_update(None, "foreign_keys", "ON")?;
@@ -307,7 +312,12 @@ impl SecurityStore {
         Ok(user_id)
     }
 
-    pub fn login(&self, username: &str, password: &str) -> Result<AuthenticatedSession, SecurityStoreError> {\n        self.login_with_totp(username, password, None)\n    }\n\n    pub fn login_with_totp(&self, username: &str, password: &str, totp_code: Option<&str>) -> Result<AuthenticatedSession, SecurityStoreError> {\n        let now = Self::now()?;
+    pub fn login(&self, username: &str, password: &str) -> Result<AuthenticatedSession, SecurityStoreError> {
+        self.login_with_totp(username, password, None)
+    }
+
+    pub fn login_with_totp(&self, username: &str, password: &str, totp_code: Option<&str>) -> Result<AuthenticatedSession, SecurityStoreError> {
+        let now = Self::now()?;
         let mut db = self.connect()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let row: Option<(String, String, String, i64, i64, Option<String>)> = tx.query_row(
@@ -341,7 +351,13 @@ impl SecurityStore {
             tx.commit()?;
             return Err(if lock_until > 0 { SecurityStoreError::AccountLocked } else { SecurityStoreError::AuthenticationFailed });
         }
-        let mfa_verified = if let Some(stored) = mfa_secret.as_deref() {\n            let (secret, pending) = self.decode_mfa_secret(&user_id, stored)?;\n            if pending { return Err(SecurityStoreError::MfaMigrationRequired); }\n            let code = totp_code.ok_or(SecurityStoreError::AuthenticationFailed)?;\n            if !verify_totp(&secret, code, now) { return Err(SecurityStoreError::AuthenticationFailed); }\n            true\n        } else { false };
+        let mfa_verified = if let Some(stored) = mfa_secret.as_deref() {
+            let (secret, pending) = self.decode_mfa_secret(&user_id, stored)?;
+            if pending { return Err(SecurityStoreError::MfaMigrationRequired); }
+            let code = totp_code.ok_or(SecurityStoreError::AuthenticationFailed)?;
+            if !verify_totp(&secret, code, now) { return Err(SecurityStoreError::AuthenticationFailed); }
+            true
+        } else { false };
         let token = random_token()?;
         let csrf_token = random_token()?;
         let expires_at = now + self.config.session_ttl_seconds;
@@ -731,6 +747,60 @@ mod tests {
         assert!(matches!(store.verify_session(&session.token), Err(SecurityStoreError::InvalidSession)));
         assert!(matches!(store.login("admin", "StrongPassword123"), Err(SecurityStoreError::AuthenticationFailed)));
         assert!(store.login("admin", "NewStrongPassword456").is_ok());
+    }
+
+    #[test]
+    fn totp_matches_rfc6238_sha1_six_digit_vector_and_adjacent_window() {
+        let secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+        assert!(verify_totp(secret, "287082", 59));
+        assert!(verify_totp(secret, "287082", 60));
+        assert!(!verify_totp(secret, "287083", 59));
+        assert!(!verify_totp(secret, "2870820", 59));
+    }
+
+    #[test]
+    fn mfa_enrollment_blocks_pending_login_then_requires_totp() {
+        let (_dir, base) = store();
+        let (user_id, _) = base.bootstrap_admin("admin", "StrongPassword123").unwrap();
+        let secret_store = SecretStore::from_key(&[9u8; 32]).unwrap();
+        let store = base.with_secret_store(secret_store);
+        let secret = store.begin_totp_enrollment(&user_id).unwrap();
+        assert!(matches!(store.login("admin", "StrongPassword123"), Err(SecurityStoreError::MfaMigrationRequired)));
+        let code = totp_for_test(&secret, SecurityStore::now().unwrap());
+        store.confirm_totp_enrollment(&user_id, &code).unwrap();
+        assert!(matches!(store.login("admin", "StrongPassword123"), Err(SecurityStoreError::AuthenticationFailed)));
+        let session = store.login_with_totp("admin", "StrongPassword123", Some(&code)).unwrap();
+        assert!(session.mfa_verified);
+        assert!(store.verify_session(&session.token).unwrap().mfa_verified);
+    }
+
+    #[test]
+    fn legacy_plaintext_totp_requires_explicit_migration() {
+        let (dir, base) = store();
+        let (user_id, _) = base.bootstrap_admin("admin", "StrongPassword123").unwrap();
+        let db = Connection::open(dir.path().join("security.sqlite3")).unwrap();
+        db.execute("UPDATE security_users SET mfa_secret=?1 WHERE user_id=?2",
+            params!["GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", user_id]).unwrap();
+        assert!(matches!(base.login("admin", "StrongPassword123"), Err(SecurityStoreError::MfaMigrationRequired)));
+        let store = base.with_secret_store(SecretStore::from_key(&[8u8; 32]).unwrap());
+        assert_eq!(store.migrate_legacy_totp_secrets().unwrap(), 1);
+        let stored: String = db.query_row("SELECT mfa_secret FROM security_users WHERE user_id=?1", params![user_id], |r| r.get(0)).unwrap();
+        assert!(stored.starts_with("avic:v1:"));
+        assert!(store.decode_mfa_secret(&user_id, &stored).is_ok());
+    }
+
+    fn totp_for_test(secret: &str, now: i64) -> String {
+        let key = BASE32_NOPAD.decode(secret.as_bytes()).unwrap();
+        let counter = (now.max(0) as u64) / 30;
+        let mut mac = <Hmac<Sha1> as Mac>::new_from_slice(&key).unwrap();
+        mac.update(&counter.to_be_bytes());
+        let digest = mac.finalize().into_bytes();
+        let offset = (digest[19] & 0x0f) as usize;
+        let binary = (u32::from(digest[offset] & 0x7f) << 24)
+            | (u32::from(digest[offset + 1]) << 16)
+            | (u32::from(digest[offset + 2]) << 8)
+            | u32::from(digest[offset + 3]);
+        format!("{:06}", binary % 1_000_000)
     }
 
     #[test]
