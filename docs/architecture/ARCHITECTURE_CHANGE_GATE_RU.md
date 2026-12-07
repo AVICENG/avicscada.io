@@ -18,7 +18,7 @@
 3. Проверить:
    - не нарушается ли разделение Control Plane / Data Plane;
    - не появляется ли второй владелец процесса, восстановления, состояния или физических команд;
-   - сохраняются ли границы Python Core, Rust Supervisor, Rust Station Runtime и C Workers;
+   - сохраняются ли границы HTML5 Workbench, Rust Engineering Core, Rust Supervisor, Rust Station Runtime и C Workers;
    - не смешиваются ли Host Control IPC, Worker Data/Control IPC и Station Protocol;
    - соблюдаются ли quality/timestamp/generation/sequence и правила совместимости;
    - учтены ли безопасность, права, fencing, backpressure, bounded queues и resource isolation;
@@ -76,7 +76,7 @@ PR не считается готовым к merge, если:
 3. Текущий код без подтверждённого acceptance — не основание отменять архитектурное требование.
 4. При конфликте двух ADR или отсутствии решения — зарегистрировать конфликт и разрешить его отдельным архитектурным решением до реализации спорной части.
 
-Базовый обязательный документ: `docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md`.
+Базовые обязательные документы: `docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md`, `docs/architecture/ADR_HTML5_RUST_PYTHON_RETIREMENT_RU.md` и применимые профильные ADR. Python не является целевой частью платформы; новые Python-компоненты, endpoints, subprocess launchers и fallback запрещены.
 
 **Принцип:** каждое изменение AVIC проходит архитектурную сверку до и после реализации. Ни одна новая функция не должна незаметно уводить проект от согласованной архитектуры.
 
@@ -96,3 +96,58 @@ PR не считается готовым к merge, если:
 ## Исполняемый контроль в CI
 
 .github/workflows/architecture-gate.yml проверяет наличие заполненных архитектурных секций и отмеченных обязательных пунктов в теле каждого PR. Этот CI check должен быть настроен как required status check в branch protection для main. Сам workflow не может заменить настройку branch protection на стороне GitHub. Любое исключение — только отдельное ADR с ограниченной областью и сроком.
+
+
+## Обязательный gate HTML5 / Rust / C и удаления Python
+
+Для каждого изменения проверить:
+- HTML/CSS/JavaScript остаётся клиентским Workbench и обращается к данным/командам только через Rust HTTP/Engineering API.
+- Rust владеет canonical engineering model, project store/compiler, Driver Registry, deployment coordination, Supervisor и Station Runtime в пределах закреплённого ownership.
+- C Workers выполняют только protocol I/O; их lifecycle принадлежит Rust Supervisor, а горячий data/command path не проксируется Supervisor.
+- Не добавлены Python backend, runtime, UI server, driver host, compiler, subprocess launcher или fallback.
+- Legacy Python, если затронут, явно помечен, имеет owner/plan удаления и не расширяет production behavior.
+- Удаление legacy подтверждено dependency/package/runtime-path search и регрессионными тестами; отсутствие файла само по себе не доказывает отсутствие зависимости.
+- Новый драйвер использует versioned Driver SDK manifest/capabilities/IPC и не требует протокольных ветвлений в общем Workbench/Core.
+
+
+## Обязательный gate модульных библиотек
+
+Для добавления/изменения SVG, FBD-блока, UI extension, widget, page template, driver package или другого ресурса проверить:
+- ресурс имеет стабильный namespaced ID, версию, manifest/schema, зависимости и compatibility range;
+- установка/обновление/отключение одного ресурса не меняет несвязанные ресурсы и проекты;
+- зависимости закреплены по версиям/digest; обновление не меняет активный проект молча;
+- подпись/доверие, hash, permissions, sandbox и ограничения ресурсов проверены;
+- SVG sanitization запрещает script/event handlers/external fetch/опасные URL;
+- FBD descriptor не считается доказательством наличия исполняемого Rust runtime; compiler/runtime compatibility проверена;
+- breaking changes требуют явной migration preview, backup, approval и rollback;
+- отсутствующий/несовместимый ресурс вызывает диагностируемое состояние, а не повреждение всего Workbench/Station;
+- conformance tests подтверждают независимость установки/обновления и отсутствие регрессий в несвязанных модулях.
+
+## Обязательный gate пользователей и опубликованных страниц
+
+Для изменений identity, roles, permissions, sessions, pages или publication проверить:
+- Rust HTTP Host выполняет authentication и authorization на каждом защищённом API/route; UI visibility не является enforcement;
+- права scoped и разделяют view/edit/publish/operate/admin; read не подразумевает command;
+- published revision immutable; draft edits не меняют опубликованную страницу до republish;
+- публикация раскрывает только явно выбранную страницу, bindings и зависимости; не раскрывает engineering tree, driver config, FBD source или secrets;
+- public access включается явно и не зависит от секретности URL; public page не получает Workbench session;
+- read-only является default; command bindings explicit и проходят только через Rust Command Engine;
+- session expiry/revocation, CSRF, secure cookies, CSP, XSS protection, rate limits, cache isolation и audit проверены;
+- identity/policy failure fail-closed для защищённых данных и команд;
+- access matrix проверена для anonymous, authenticated, group/role, private, revoked и expired sessions.
+
+
+## Обязательный gate совместимости JACE-like Edge
+
+Для любого изменения Core, FBD, драйвера, resource package, security, publication или deployment:
+- проверено, что Workbench/PC/cloud не становится обязательной runtime dependency;
+- локальная Station продолжает безопасную работу при потере связи с PC Supervisor;
+- указаны target profiles, OS/CPU/ABI и resource budgets (CPU/RAM/flash/storage/network);
+- Station Artifact проверен по capabilities до stage/activate; нет silent fallback или silent feature degradation;
+- FBD editor descriptor отделён от реально доступной Rust execution implementation;
+- SVG/HTML assets не являются зависимостью control runtime; в Edge поставляются только необходимые assets;
+- C Worker имеет binary/ABI для целевого triple, корректный bounded IPC transport и локальный Supervisor lifecycle;
+- serial BACnet MS/TP и Modbus RTU проверены на реальном target hardware и timing;
+- проверены local command ownership, lease expiry, epoch/generation fencing, split-brain prevention, interlocks и physical readback;
+- проверены network partition, worker crash/restart, power loss, storage exhaustion, rollback и flash-wear policy;
+- Edge support не объявляется без hardware-in-loop evidence на квалифицированном устройстве.
