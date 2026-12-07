@@ -5,22 +5,18 @@
 //! around SO_PEERCRED inspection before issuing an authenticated channel binding.
 //! This module does not own Worker lifecycle, scheduling, or Point publication.
 
-use crate::acquisition_binding::{
-    AcquisitionSessionIdentity, AuthenticatedAcquisitionBinding,
-};
+use crate::acquisition_binding::{AcquisitionSessionIdentity, AuthenticatedAcquisitionBinding};
 use crate::acquisition_channel::{
     AcquisitionChannelError, AcquisitionChannelEvent, AcquisitionChannelSession,
 };
 use crate::acquisition_contract::AcquisitionReadRequest;
-use crate::acquisition_frame::{
-    ACQUISITION_FRAME_HEADER_SIZE, ACQUISITION_FRAME_MAX_PAYLOAD,
-};
+use crate::acquisition_frame::{ACQUISITION_FRAME_HEADER_SIZE, ACQUISITION_FRAME_MAX_PAYLOAD};
 use crate::control_sync::ProcessIdentity;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -47,7 +43,9 @@ pub enum AcquisitionUdsError {
 }
 
 impl From<io::Error> for AcquisitionUdsError {
-    fn from(error: io::Error) -> Self { Self::Io(error.to_string()) }
+    fn from(error: io::Error) -> Self {
+        Self::Io(error.to_string())
+    }
 }
 
 pub struct AcquisitionUdsEndpoint {
@@ -110,8 +108,13 @@ impl AcquisitionUdsEndpoint {
         }
         listener.set_nonblocking(true)?;
         Ok(Self {
-            path, listener, process_identity, expected_uid, expected_gid,
-            session_identity, io_timeout,
+            path,
+            listener,
+            process_identity,
+            expected_uid,
+            expected_gid,
+            session_identity,
+            io_timeout,
         })
     }
 
@@ -152,9 +155,8 @@ impl AcquisitionUdsEndpoint {
         }
         let binding = AuthenticatedAcquisitionBinding::after_peer_authentication(
             self.session_identity.clone(),
-        ).map_err(|error| AcquisitionUdsError::Channel(
-            AcquisitionChannelError::Binding(error)
-        ))?;
+        )
+        .map_err(|error| AcquisitionUdsError::Channel(AcquisitionChannelError::Binding(error)))?;
         Ok(AcquisitionUdsConnection {
             stream,
             channel: AcquisitionChannelSession::new(binding),
@@ -162,7 +164,9 @@ impl AcquisitionUdsEndpoint {
         })
     }
 
-    pub fn path(&self) -> &Path { &self.path }
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
 }
 
 impl Drop for AcquisitionUdsEndpoint {
@@ -184,7 +188,9 @@ impl AcquisitionUdsConnection {
         request: AcquisitionReadRequest,
     ) -> Result<(), AcquisitionUdsError> {
         self.stream.set_write_timeout(Some(self.io_timeout))?;
-        let frame = self.channel.begin_request(request)
+        let frame = self
+            .channel
+            .begin_request(request)
             .map_err(AcquisitionUdsError::Channel)?;
         self.stream.write_all(&frame)?;
         Ok(())
@@ -197,23 +203,27 @@ impl AcquisitionUdsConnection {
         self.stream.set_read_timeout(Some(self.io_timeout))?;
         let mut header = [0u8; ACQUISITION_FRAME_HEADER_SIZE];
         self.stream.read_exact(&mut header)?;
-        let payload_len = u32::from_be_bytes(
-            header[20..24].try_into().expect("fixed AVAQ header")
-        ) as usize;
+        let payload_len =
+            u32::from_be_bytes(header[20..24].try_into().expect("fixed AVAQ header")) as usize;
         if payload_len > ACQUISITION_FRAME_MAX_PAYLOAD {
             return Err(AcquisitionUdsError::InvalidFrameLength);
         }
         let mut frame = Vec::with_capacity(ACQUISITION_FRAME_HEADER_SIZE + payload_len);
         frame.extend_from_slice(&header);
         frame.resize(ACQUISITION_FRAME_HEADER_SIZE + payload_len, 0);
-        self.stream.read_exact(&mut frame[ACQUISITION_FRAME_HEADER_SIZE..])?;
-        let (_, event) = self.channel.accept_worker_frame(&frame)
+        self.stream
+            .read_exact(&mut frame[ACQUISITION_FRAME_HEADER_SIZE..])?;
+        let (_, event) = self
+            .channel
+            .accept_worker_frame(&frame)
             .map_err(AcquisitionUdsError::Channel)?;
         Ok(event)
     }
 }
 
-fn peer_credentials(stream: &UnixStream) -> Result<AcquisitionPeerCredentials, AcquisitionUdsError> {
+fn peer_credentials(
+    stream: &UnixStream,
+) -> Result<AcquisitionPeerCredentials, AcquisitionUdsError> {
     let mut credentials = std::mem::MaybeUninit::<libc::ucred>::uninit();
     let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
     let result = unsafe {
