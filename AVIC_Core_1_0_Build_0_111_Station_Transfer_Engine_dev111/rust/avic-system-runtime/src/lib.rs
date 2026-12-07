@@ -7,6 +7,7 @@
 
 pub mod acquisition_scheduler;
 pub mod acquisition_contract;
+pub mod acquisition_binding;
 pub mod acquisition_frame;
 pub mod ai_point_context;
 pub mod control_protocol;
