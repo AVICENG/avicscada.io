@@ -598,6 +598,27 @@ pub fn provision_driver_instance_transaction(
         return Err("driver_instance_artifact_generation_mismatch");
     }
 
+    // Resolve the optional acquisition plan from the same immutable Artifact
+    // directory. The resolver authenticates exact bytes with the same trusted
+    // release key as manifest.sig; absence is legacy/no-polling, not a default.
+    let acquisition_plan = deps
+        .manifest_resolver
+        .resolve_acquisition_plan(
+            &prepared.spec.expected_scope,
+            &profile_id,
+            manifest_id,
+            &resolved,
+        )
+        .map_err(|_| "driver_instance_acquisition_plan_rejected")?;
+    if acquisition_plan.as_ref().is_some_and(|plan| {
+        plan.artifact_id != manifest_id
+            || plan.artifact_generation != resolved.artifact_generation
+            || resolved.verified_manifest_sha256.as_deref() != Some(plan.manifest_sha256.as_str())
+            || plan.tasks.iter().any(|task| task.driver_instance_id != driver_instance_id)
+    }) {
+        return Err("driver_instance_acquisition_plan_identity_mismatch");
+    }
+
     // The artifact resolver is trusted, but its result must agree with the
     // immutable Worker identity selected by the Host registry.
     let expected_protocol = match prepared.spec.expected_identity.driver_id.as_str() {
@@ -666,6 +687,7 @@ pub fn provision_driver_instance_transaction(
         point_ids: resolved.point_ids.clone(),
         fbd_input_bindings: resolved.fbd_input_bindings,
         serial_config: resolved.serial_config,
+        acquisition_plan,
     };
     if table
         .attach_manifest_provisioning(
