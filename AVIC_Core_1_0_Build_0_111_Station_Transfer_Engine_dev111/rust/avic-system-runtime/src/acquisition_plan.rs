@@ -116,6 +116,7 @@ impl AcquisitionPlanTask {
 pub struct StationAcquisitionPlanV1 {
     pub artifact_id: String,
     pub artifact_generation: u64,
+    pub plan_revision: u64,
     pub manifest_sha256: String,
     pub tasks: Vec<AcquisitionPlanTask>,
 }
@@ -176,7 +177,7 @@ pub fn parse_station_acquisition_plan_v1(
     let value: Value = serde_json::from_slice(raw).map_err(|_| AcquisitionPlanError::ParseFailed)?;
     let root = exact_object(
         &value,
-        &["plan_version", "artifact_id", "artifact_generation", "manifest_sha256", "tasks"],
+        &["plan_version", "artifact_id", "artifact_generation", "plan_revision", "manifest_sha256", "tasks"],
         &[],
     )?;
     if number(root, "plan_version")? != STATION_ACQUISITION_PLAN_VERSION {
@@ -196,6 +197,10 @@ pub fn parse_station_acquisition_plan_v1(
     let verified_identity = manifest.identity.as_ref().ok_or(AcquisitionPlanError::ArtifactIdentityMissing)?;
     if verified_identity.artifact_id != artifact_id || verified_identity.generation != generation {
         return Err(AcquisitionPlanError::ArtifactIdentityMismatch);
+    }
+    let plan_revision = number(root, "plan_revision")?;
+    if plan_revision == 0 {
+        return Err(AcquisitionPlanError::InvalidSchema("plan_revision_invalid"));
     }
     let digest = string(root, "manifest_sha256")?;
     if !digest_valid(digest) || !digest_valid(expected_manifest_sha256) {
@@ -299,6 +304,7 @@ pub fn parse_station_acquisition_plan_v1(
     Ok(StationAcquisitionPlanV1 {
         artifact_id: artifact_id.to_owned(),
         artifact_generation: generation,
+        plan_revision,
         manifest_sha256: digest.to_owned(),
         tasks: parsed,
     })
@@ -336,6 +342,7 @@ mod tests {
             "plan_version": 1,
             "artifact_id": "artifact-7",
             "artifact_generation": 7,
+            "plan_revision": 1,
             "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "tasks": [task]
         })).unwrap()
@@ -403,7 +410,7 @@ mod tests {
         });
         let duplicated = serde_json::to_vec(&json!({
             "plan_version": 1, "artifact_id": "artifact-7", "artifact_generation": 7,
-            "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "plan_revision": 1, "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "tasks": [task.clone(), task.clone()]
         })).unwrap();
         assert_eq!(parse_station_acquisition_plan_v1(&duplicated, "artifact-7", 7, &"a".repeat(64), &manifest), Err(AcquisitionPlanError::DuplicateTask));
