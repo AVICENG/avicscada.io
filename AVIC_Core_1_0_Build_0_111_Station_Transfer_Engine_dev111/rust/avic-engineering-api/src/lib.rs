@@ -43,6 +43,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const TREE_READ_SCOPE: &str = "engineering.tree.read";
 const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
 const MAX_RUNTIME_POINT_IDS: usize = MAX_POINT_SNAPSHOT_PAGE;
+const MAX_REGISTERED_RUNTIME_STATIONS: usize = 4_096;
 
 /// Trusted identity injected by the host's real user-authentication middleware.
 ///
@@ -90,6 +91,7 @@ pub struct RuntimeStationRegistry {
 pub enum RuntimeRegistryError {
     InvalidKey,
     DuplicateStation,
+    CapacityExceeded,
     Poisoned,
 }
 
@@ -122,6 +124,9 @@ impl RuntimeStationRegistry {
             .map_err(|_| RuntimeRegistryError::Poisoned)?;
         if clients.contains_key(&key) {
             return Err(RuntimeRegistryError::DuplicateStation);
+        }
+        if clients.len() >= MAX_REGISTERED_RUNTIME_STATIONS {
+            return Err(RuntimeRegistryError::CapacityExceeded);
         }
         clients.insert(key, client);
         Ok(())
