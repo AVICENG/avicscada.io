@@ -69,6 +69,55 @@ impl AcquisitionEndpointIdentity {
     }
 }
 
+/// Build a strict descriptor from Host-measured server identity and the
+/// authenticated active Worker binding. The caller supplies only the private
+/// endpoint address and bounded timeouts; PID/start token and OS credentials
+/// are captured by this process, never accepted from Worker or IPC input.
+pub fn build_acquisition_descriptor(
+    identity: &AcquisitionEndpointIdentity,
+    endpoint: &str,
+    connect_timeout: Duration,
+    io_timeout: Duration,
+) -> Result<Value, &'static str> {
+    identity.validate()?;
+    if endpoint.trim().is_empty() || endpoint.len() > 240
+        || connect_timeout.is_zero() || connect_timeout > Duration::from_secs(60)
+        || io_timeout.is_zero() || io_timeout > Duration::from_secs(60)
+    {
+        return Err("avaq_endpoint_configuration_invalid");
+    }
+    let server = crate::process_host::current_process_identity()
+        .map_err(|_| "avaq_host_process_identity_unavailable")?;
+    let mut descriptor = serde_json::json!({
+        "endpoint": endpoint,
+        "expected_server_pid": server.pid,
+        "expected_server_start_token": server.start_token,
+        "connect_timeout_ms": connect_timeout.as_millis() as u64,
+        "io_timeout_ms": io_timeout.as_millis() as u64,
+        "station_id": identity.station_id,
+        "artifact_id": identity.artifact_id,
+        "worker_id": identity.worker_id,
+        "driver_instance_id": identity.driver_instance_id,
+        "generation": identity.artifact_generation,
+        "runtime_generation": identity.runtime_generation,
+        "epoch": identity.epoch,
+        "session_id": identity.session_id
+    });
+    #[cfg(target_os = "linux")]
+    {
+        descriptor["expected_server_uid"] = serde_json::json!(unsafe { libc::geteuid() });
+        descriptor["expected_server_gid"] = serde_json::json!(unsafe { libc::getegid() });
+    }
+    #[cfg(windows)]
+    {
+        let sid = crate::worker_named_pipe::current_process_sid()
+            .map_err(|_| "avaq_host_sid_unavailable")?;
+        descriptor["expected_server_sid"] = serde_json::json!(sid);
+    }
+    validate_acquisition_descriptor(&descriptor, identity)?;
+    Ok(descriptor)
+}
+
 /// Validate the complete Host-generated descriptor before it is injected into
 /// the C Worker Configure payload. OS credentials are never caller-provided.
 pub fn validate_acquisition_descriptor(
@@ -86,7 +135,10 @@ pub fn validate_acquisition_descriptor(
         "expected_server_start_token",
         "connect_timeout_ms",
         "io_timeout_ms",
+        "station_id",
+        "artifact_id",
         "worker_id",
+        "driver_instance_id",
         "generation",
         "runtime_generation",
         "epoch",
@@ -140,7 +192,10 @@ pub fn validate_acquisition_descriptor(
         .filter(|value| !value.trim().is_empty() && value.len() <= 183)
         .ok_or("avaq_endpoint_os_identity_invalid")?;
 
-    if object.get("worker_id").and_then(Value::as_str) != Some(identity.worker_id.as_str())
+    if object.get("station_id").and_then(Value::as_str) != Some(identity.station_id.as_str())
+        || object.get("artifact_id").and_then(Value::as_str) != Some(identity.artifact_id.as_str())
+        || object.get("worker_id").and_then(Value::as_str) != Some(identity.worker_id.as_str())
+        || object.get("driver_instance_id").and_then(Value::as_str) != Some(identity.driver_instance_id.as_str())
         || object.get("generation").and_then(Value::as_u64)
             != Some(identity.artifact_generation)
         || object.get("runtime_generation").and_then(Value::as_u64)
@@ -373,7 +428,10 @@ mod tests {
             "expected_server_start_token": 123456,
             "connect_timeout_ms": 1000,
             "io_timeout_ms": 2000,
+            "station_id": "station-1",
+            "artifact_id": "artifact-1",
             "worker_id": "worker-1",
+            "driver_instance_id": "driver-1",
             "generation": 7,
             "runtime_generation": 12,
             "epoch": 12,
