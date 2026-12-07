@@ -43,3 +43,16 @@ Optional environment variables:
   directory. If omitted, the repository-relative asset directory is used.
 
 This is an initial development host, not a production security acceptance.
+
+## Slice 2 — fail-closed browser API security boundary
+
+The Host now has a protected `/api/v1/*` route boundary:
+
+- Session identity is resolved only through an injected `SessionVerifier`; the browser cannot submit user IDs or permissions as trusted claims.
+- The default Host router installs `DenyAllSessions`, so no API session is accepted until a production verifier is wired.
+- Session cookie parsing rejects missing, duplicate, malformed and non URL-safe opaque tokens.
+- Read and write permissions are checked separately (`api:read` / `api:write`).
+- Mutating requests require an exact same-origin Origin/Host match and a session-bound `X-Avic-CSRF` token, compared in constant time.
+- Protected API routes still return `501 engineering_api_not_migrated` after passing the security gate. No project, point, command or driver operation is exposed.
+
+This is a security boundary and an injectable contract, **not** a complete login system. Credential verification, durable session storage, session expiry/revocation, cookie issuance with HttpOnly/SameSite/Secure policy, user administration, role-to-permission mapping and audit persistence remain unimplemented. Until these are wired, the default router denies all sessions and the Host remains loopback-only.
