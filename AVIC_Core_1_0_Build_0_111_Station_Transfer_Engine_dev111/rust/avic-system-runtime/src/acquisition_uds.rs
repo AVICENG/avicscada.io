@@ -159,7 +159,8 @@ impl AcquisitionUdsEndpoint {
         .map_err(|error| AcquisitionUdsError::Channel(AcquisitionChannelError::Binding(error)))?;
         Ok(AcquisitionUdsConnection {
             stream,
-            channel: AcquisitionChannelSession::new(binding),
+            channel: AcquisitionChannelSession::new(binding.clone()),
+            binding,
             io_timeout: self.io_timeout,
         })
     }
@@ -178,10 +179,17 @@ impl Drop for AcquisitionUdsEndpoint {
 pub struct AcquisitionUdsConnection {
     stream: UnixStream,
     channel: AcquisitionChannelSession,
+    binding: AuthenticatedAcquisitionBinding,
     io_timeout: Duration,
 }
 
 impl AcquisitionUdsConnection {
+    /// Return the exact session binding created only after kernel peer authentication.
+    /// The Station Runtime owner pins this identity to its active control binding.
+    pub fn authenticated_binding(&self) -> &AuthenticatedAcquisitionBinding {
+        &self.binding
+    }
+
     /// Send one bounded read request; the channel enforces single-flight semantics.
     pub fn send_read_request(
         &mut self,
