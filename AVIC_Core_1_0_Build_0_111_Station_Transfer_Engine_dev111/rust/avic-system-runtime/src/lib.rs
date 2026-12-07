@@ -6,6 +6,7 @@
 //! commands are admitted only through the dedicated Command Gateway/Engine.
 
 pub mod acquisition_scheduler;
+pub mod acquisition_contract;
 pub mod ai_point_context;
 pub mod control_protocol;
 pub mod control_sync;
