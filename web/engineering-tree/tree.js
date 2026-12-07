@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { projectId: "", selected: null, runtimeByStation: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false };
+const state = { projectId: "", selected: null, runtimeByStation: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null };
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
@@ -10,8 +10,17 @@ function setStatus(message, connected = null) {
   }
 }
 function apiUrl(path) { return path; }
+function beginViewTransition() {
+  state.activeController?.abort();
+  state.activeController = new AbortController();
+  state.viewEpoch += 1;
+  state.selectionEpoch += 1;
+  return state.viewEpoch;
+}
+function isCurrentView(epoch) { return epoch === state.viewEpoch; }
+function isAbortError(error) { return error?.name === "AbortError"; }
 async function getJson(path) {
-  const response = await fetch(apiUrl(path), { method:"GET", credentials:"same-origin", headers:{ "Accept":"application/json" }, cache:"no-store" });
+  const response = await fetch(apiUrl(path), { method:"GET", credentials:"same-origin", headers:{ "Accept":"application/json" }, cache:"no-store", signal:state.activeController?.signal });
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
     const error = new Error(detail || `HTTP ${response.status}`);
@@ -71,16 +80,20 @@ function updateNodeLive(node, element) {
   else if (runtime) element.textContent = "нет выборки";
 }
 async function loadChildren(parentId, container) {
+  const epoch = state.viewEpoch;
   container.replaceChildren();
   let offset = 0;
   let total = 0;
   const appendPage = async () => {
     const page = await getJson(makeTreeUrl(parentId,offset));
+    if (!isCurrentView(epoch)) return false;
     total = page.total;
     for (const node of page.nodes) createNodeRow(node,container);
     offset += page.nodes.length;
+    container.append(more);
     if (offset >= total || page.nodes.length === 0) more.remove();
     else more.hidden = false;
+    return true;
   };
   const more = document.createElement("button");
   more.className = "secondary-button"; more.type = "button"; more.textContent = "Загрузить ещё"; more.hidden = true;
@@ -90,16 +103,20 @@ async function loadChildren(parentId, container) {
     catch (error) { showError(error); }
     finally { more.disabled = false; }
   });
-  container.append(more);
   await appendPage();
 }
 async function toggleNode(node, wrap, row, twisty) {
+  const epoch = state.viewEpoch;
   const children = wrap.querySelector(":scope > .tree-children");
   if (!children.hidden) { children.hidden=true; row.setAttribute("aria-expanded","false"); twisty.textContent="▸"; state.expanded.delete(node.node_id); return; }
   if (!children.dataset.loaded) {
-    try { await loadChildren(node.node_id,children); children.dataset.loaded="true"; }
-    catch (error) { showError(error); return; }
+    try {
+      await loadChildren(node.node_id,children);
+      if (!isCurrentView(epoch)) return;
+      children.dataset.loaded="true";
+    } catch (error) { if (!isAbortError(error)) showError(error); return; }
   }
+  if (!isCurrentView(epoch)) return;
   children.hidden=false; row.setAttribute("aria-expanded","true"); twisty.textContent="▾"; state.expanded.add(node.node_id);
 }
 function hideContextMenu() {
@@ -135,6 +152,8 @@ function showContextMenu(node,row,x,y) {
   menu.querySelector("button")?.focus();
 }
 function selectNode(node,row) {
+  const selectionEpoch = ++state.selectionEpoch;
+  const projectId = state.projectId;
   document.querySelectorAll(".tree-row.selected").forEach(el=>el.classList.remove("selected"));
   row.classList.add("selected");
   state.selected=node;
@@ -144,7 +163,7 @@ function selectNode(node,row) {
   $("refresh-runtime").disabled=node.kind!=="station";
   renderNodeDetails(node);
   renderInspector(node);
-  getJson(`/api/v1/projects/${encodeURIComponent(state.projectId)}/tree/breadcrumbs?node_id=${encodeURIComponent(node.node_id)}`).then(path=>{ if(state.selected?.node_id===node.node_id) $("current-path").textContent=path.map(item=>item.display_name).join(" / "); }).catch(()=>{});
+  getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/tree/breadcrumbs?node_id=${encodeURIComponent(node.node_id)}`).then(path=>{ if(state.projectId===projectId && state.selectionEpoch===selectionEpoch && state.selected?.node_id===node.node_id) $("current-path").textContent=path.map(item=>item.display_name).join(" / "); }).catch(()=>{});
 }
 function addMeta(container, entries) {
   const dl=document.createElement("dl"); dl.className="meta-grid";
@@ -195,13 +214,15 @@ function renderNodeDetails(node) {
   }
 }
 async function loadDriverInterface(node,host,note) {
+  const projectId = state.projectId;
+  const viewEpoch = state.viewEpoch;
   const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/);
   if(!match) { note.textContent="Не удалось разобрать канонический Driver identity."; return; }
   const appId=match[1], stationId=match[2], networkId=match[3], driverId=match[4];
-  const url="/api/v1/projects/"+encodeURIComponent(state.projectId)+"/applications/"+encodeURIComponent(appId)+"/stations/"+encodeURIComponent(stationId)+"/networks/"+encodeURIComponent(networkId)+"/drivers/"+encodeURIComponent(driverId);
+  const url="/api/v1/projects/"+encodeURIComponent(projectId)+"/applications/"+encodeURIComponent(appId)+"/stations/"+encodeURIComponent(stationId)+"/networks/"+encodeURIComponent(networkId)+"/drivers/"+encodeURIComponent(driverId);
   try {
     const detail=await getJson(url);
-    if(state.selected?.node_id!==node.node_id || !host.isConnected) return;
+    if(!isCurrentView(viewEpoch) || state.projectId!==projectId || state.selected?.node_id!==node.node_id || !host.isConnected) return;
     note.remove();
     const table=document.createElement("table"); table.className="driver-detail-table";
     const body=document.createElement("tbody");
@@ -258,7 +279,7 @@ async function loadDriverInterface(node,host,note) {
     for(const field of ["Worker lifecycle / health","Process identity (PID + OS identity)","Artifact Generation / Runtime Generation","Session / lease / epoch","Watchdog / restart count","Data Plane binding state"]) {const item=document.createElement("span");item.textContent=field;runtimeFields.append(item);}
     runtimePanel.append(runtimeState,runtimeDetail,runtimeFields);host.append(runtimePanel);
   } catch(error) {
-    if(state.selected?.node_id===node.node_id && host.isConnected) note.textContent=error.status===403?"Нет разрешения engineering.driver.read для просмотра Driver Interface.":"Driver Interface API недоступен: "+error.message;
+    if(!isAbortError(error) && isCurrentView(viewEpoch) && state.projectId===projectId && state.selected?.node_id===node.node_id && host.isConnected) note.textContent=error.status===403?"Нет разрешения engineering.driver.read для просмотра Driver Interface.":"Driver Interface API недоступен: "+error.message;
   }
 }
 function stationKey(nodeId) {
@@ -285,16 +306,19 @@ function renderRuntime(host,snapshot) {
 }
 async function refreshRuntime() {
   const node=state.selected;if(!node||node.kind!=="station")return;
+  const epoch = state.viewEpoch;
+  const projectId = state.projectId;
   const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)$/);
   if(!match){setStatus("Не удалось определить Station identity");return;}
   const [,appId,stationId]=match;
   setStatus("Чтение Runtime snapshot…");
   try {
-    const snapshot=await getJson(`/api/v1/projects/${encodeURIComponent(state.projectId)}/applications/${encodeURIComponent(appId)}/stations/${encodeURIComponent(stationId)}/runtime/points`);
+    const snapshot=await getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/applications/${encodeURIComponent(appId)}/stations/${encodeURIComponent(stationId)}/runtime/points`);
+    if (!isCurrentView(epoch) || state.projectId!==projectId || state.selected?.node_id!==node.node_id) return;
     state.runtimeByStation.set(`${appId}::${stationId}`,snapshot);
     document.querySelectorAll(".tree-row").forEach(row=>{const node=state.nodes.get(row.dataset.nodeId);if(node){const live=row.querySelector(".node-live");if(live)updateNodeLive(node,live);}});
     renderNodeDetails(node);setStatus(`Runtime snapshot получен · Generation ${snapshot.generation ?? "—"}`,true);
-  } catch(error) { showError(error); }
+  } catch(error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); }
 }
 function showError(error) {
   const status=error.status? `HTTP ${error.status}`: "ошибка соединения";
@@ -304,17 +328,21 @@ function showError(error) {
 async function runTreeSearch(query) {
   const value=query.trim(); if(!value) { if(state.searchActive) openProject(state.projectId); return; }
   if(!state.projectId) return;
+  const epoch = beginViewTransition();
+  state.selected=null; state.runtimeByStation.clear(); state.nodes.clear(); state.expanded.clear();
   setStatus("Поиск объектов в Rust Engineering Tree…");
   try {
     const q=new URLSearchParams({q:value,limit:"100"});
     const results=await getJson(`/api/v1/projects/${encodeURIComponent(state.projectId)}/tree/search?${q}`);
+    if (!isCurrentView(epoch)) return;
     state.searchActive=true; $("tree-root").replaceChildren(); state.nodes.clear();
     for(const node of results) createNodeRow(node,$("tree-root"));
     setStatus(`Найдено объектов: ${results.length}`,true);
     $("current-path").textContent=`Search: ${value}`;
-  } catch(error) { showError(error); }
+  } catch(error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); }
 }
 async function openProject(projectId) {
+  const epoch = beginViewTransition();
   state.projectId=projectId.trim();state.selected=null;state.searchActive=false;state.runtimeByStation.clear();state.nodes.clear();state.expanded.clear();
   if(!state.projectId)return;
   $("project-id").value=state.projectId;
@@ -322,10 +350,11 @@ async function openProject(projectId) {
   setStatus("Загрузка конфигурационного дерева…");
   try {
     const page=await getJson(makeTreeUrl(`project/${state.projectId}`));
+    if (!isCurrentView(epoch)) return;
     for(const node of page.nodes)createNodeRow(node,$("tree-root"));
     $("quick-search").disabled=false;
     setStatus(`Project ${state.projectId} · ${page.total} корневых узлов`,true);
-  } catch(error) { showError(error); }
+  } catch(error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); }
 }
 $("project-form").addEventListener("submit",event=>{event.preventDefault();openProject($("project-id").value);});
 $("reload-tree").addEventListener("click",()=>openProject(state.projectId));
@@ -358,6 +387,7 @@ document.querySelectorAll(".dock-tab").forEach(tab=>tab.addEventListener("click"
 }));
 $("close-view").addEventListener("click",()=>{
   state.selected=null;
+  state.selectionEpoch += 1;
   document.querySelectorAll(".tree-row.selected").forEach(el=>el.classList.remove("selected"));
   $("detail-title").textContent="Property Sheet";
   $("detail-subtitle").textContent="Выберите объект в Nav";
