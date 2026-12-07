@@ -54,7 +54,10 @@
 - SessionPrincipal carries permission IDs, installation/project/station scope sets and MFA assurance bit.
 - require_permission() enforces permission and scope independently; wildcard permission alone does not imply wildcard scope.
 - Unit tests cover cookie parsing, CSRF compare, Origin match, permission denial and scope mismatch/wildcards.
-- No credential store, login, persistent session store, role-template expansion, password change, MFA, recovery, break-glass or audit persistence is implemented yet.
+- `rust/avic-security-store` now provides SQLite/WAL storage, Argon2id password hashing with the legacy parameters (t=3, m=65536 KiB, p=2), one-time administrator bootstrap, generic unknown-user failure path, configurable lockout, opaque SHA-256-hashed session/CSRF tokens, absolute/idle expiry, single/all-session revocation, password-change revocation and explicit legacy role-template expansion.
+- The Rust store initializes the compatible user/role/grant/session/meta/recovery schema and adds missing break-glass columns without dropping existing rows. It does not yet perform a full Python DB cutover or data audit.
+- `PersistentSessionVerifier` adapts the persistent store to the HTTP Host; CSRF comparison uses the stored digest, not the raw CSRF token.
+- Login/logout HTTP routes, secure cookie issuance/clearing, role/grant administration APIs, MFA/TOTP AES-GCM SecretStore, recovery-code workflows, break-glass flow and audit persistence remain unimplemented. Any account with an existing MFA secret is rejected with `MfaMigrationRequired`; no MFA bypass is allowed.
 
 ## Порядок реализации Rust replacement
 
