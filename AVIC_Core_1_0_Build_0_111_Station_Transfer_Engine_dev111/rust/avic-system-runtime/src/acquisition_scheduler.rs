@@ -50,7 +50,6 @@ pub struct AcquisitionTask {
     pub worker_id: String,
     pub driver_instance_id: String,
     /// Epoch and session are issued by the active Station binding for this Worker.
-    pub worker_epoch: u64,
     pub worker_session_id: String,
     pub transport: AcquisitionTransport,
     /// Canonical Station Point IDs covered by this read operation.
@@ -263,6 +262,12 @@ impl AcquisitionScheduler {
         if self.tasks.len() >= MAX_ACQUISITION_TASKS {
             return Err(AcquisitionSchedulerError::TaskCapacityReached);
         }
+        let new_points: BTreeSet<&str> = task.point_ids.iter().map(String::as_str).collect();
+        if self.tasks.values().any(|existing| {
+            existing.descriptor.point_ids.iter().any(|point| new_points.contains(point.as_str()))
+        }) {
+            return Err(AcquisitionSchedulerError::DuplicatePointBinding);
+        }
         let task_id = task.task_id.clone();
         let first_deadline = task.first_deadline;
         self.tasks.insert(
@@ -333,10 +338,12 @@ impl AcquisitionScheduler {
             let periods = skipped
                 .checked_add(1)
                 .ok_or(AcquisitionSchedulerError::InvalidInterval)?;
+            let periods_u32 = u32::try_from(periods)
+                .map_err(|_| AcquisitionSchedulerError::InvalidInterval)?;
             let advance = task
                 .descriptor
                 .interval
-                .checked_mul(u32::try_from(periods).unwrap_or(u32::MAX))
+                .checked_mul(periods_u32)
                 .ok_or(AcquisitionSchedulerError::InvalidInterval)?;
             task.next_deadline = task
                 .next_deadline
@@ -369,7 +376,6 @@ impl AcquisitionScheduler {
                 task_id: task_id.clone(),
                 worker_id: task.descriptor.worker_id.clone(),
                 driver_instance_id: task.descriptor.driver_instance_id.clone(),
-                worker_epoch: task.descriptor.worker_epoch,
                 worker_session_id: task.descriptor.worker_session_id.clone(),
                 transport: task.descriptor.transport,
                 point_ids: task.descriptor.point_ids.clone(),
@@ -381,7 +387,7 @@ impl AcquisitionScheduler {
             self.stats.dispatched = self.stats.dispatched.saturating_add(1);
         }
 
-        self.round_robin_cursor = (start + inspected) % len;
+        self.round_robin_cursor = (start + 1) % len;
         Ok(jobs)
     }
 
@@ -523,7 +529,7 @@ mod tests {
     #[test]
     fn coalesces_missed_periods_instead_of_catch_up_burst() {
         let now = Instant::now();
-        let mut scheduler = AcquisitionScheduler::new("station-1", 1, 1).unwrap();
+        let mut scheduler = AcquisitionScheduler::new("station-1", 1).unwrap();
         scheduler.register(modbus_task("a", "worker-a", now, Duration::from_millis(100))).unwrap();
         let jobs = scheduler.poll(now + Duration::from_millis(550), 8).unwrap();
         assert_eq!(jobs.len(), 1);
