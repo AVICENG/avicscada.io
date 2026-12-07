@@ -10,6 +10,7 @@ use crate::acquisition_channel::{
     AcquisitionChannelError, AcquisitionChannelEvent, AcquisitionChannelSession,
 };
 use crate::acquisition_contract::AcquisitionReadRequest;
+use crate::acquisition_runtime_owner::AcquisitionDispatchRequest;
 use crate::acquisition_runtime_queue::{
     AcquisitionRuntimeIngress, AcquisitionRuntimePublishError,
 };
@@ -192,6 +193,30 @@ impl AcquisitionUdsConnection {
     /// The Station Runtime owner pins this identity to its active control binding.
     pub fn authenticated_binding(&self) -> &AuthenticatedAcquisitionBinding {
         &self.binding
+    }
+
+    /// Send a typed dispatch emitted by this Station's Runtime owner.
+    /// Worker/task/sequence/correlation are cross-checked before AVAQ framing.
+    pub(crate) fn send_runtime_dispatch(
+        &mut self,
+        dispatch: AcquisitionDispatchRequest,
+    ) -> Result<(), AcquisitionUdsError> {
+        let identity = self.binding.identity();
+        if dispatch.worker_id != identity.worker_id
+            || dispatch.request.station_id != identity.station_id
+            || dispatch.request.artifact_id != identity.artifact_id
+            || dispatch.request.generation != identity.generation
+            || dispatch.request.worker_id != identity.worker_id
+            || dispatch.request.driver_instance_id != identity.driver_instance_id
+            || dispatch.request.worker_epoch != identity.worker_epoch
+            || dispatch.request.worker_session_id != identity.worker_session_id
+            || dispatch.task_id != dispatch.request.task_id
+            || dispatch.dispatch_sequence != dispatch.request.dispatch_sequence
+            || dispatch.correlation_id != dispatch.request.correlation_id
+        {
+            return Err(AcquisitionUdsError::PeerIdentityMismatch);
+        }
+        self.send_read_request(dispatch.request)
     }
 
     /// Send one bounded read request; the channel enforces single-flight semantics.
