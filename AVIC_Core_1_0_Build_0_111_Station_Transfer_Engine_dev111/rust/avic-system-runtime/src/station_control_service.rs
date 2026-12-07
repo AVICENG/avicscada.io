@@ -30,7 +30,7 @@ use crate::worker_ingress::{
     TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerIngressLimits,
     WorkerIngressStats, WorkerPoint, WorkerPublishOutcome,
 };
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, Read, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -39,6 +39,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const STATION_CONTROL_QUEUE_CAPACITY: usize = 128;
+pub const ACQUISITION_DISPATCH_QUEUE_CAPACITY: usize = 16;
 pub const DEFAULT_CONTROL_REPLY_TTL_NS: u64 = 2_000_000_000;
 pub const MAX_TELEMETRY_DRAIN_BATCH: usize = 4_096;
 pub const MAX_POINT_SNAPSHOT_BATCH: usize = 256;
@@ -205,7 +206,7 @@ pub struct StationRuntimeControlClient {
     clock: StationMonotonicClock,
     accepting: Arc<Mutex<bool>>,
     acquisition_ingress: AcquisitionRuntimeIngress,
-    acquisition_dispatch_receiver: Arc<Mutex<Receiver<AcquisitionDispatchRequest>>>,
+    acquisition_dispatch_senders: Arc<Mutex<BTreeMap<String, SyncSender<AcquisitionDispatchRequest>>>>,
     acquisition_errors: Arc<Mutex<VecDeque<AcquisitionRuntimeOwnerError>>>,
     dropped_acquisition_errors: Arc<AtomicU64>,
 }
@@ -604,20 +605,41 @@ impl StationRuntimeControlClient {
         self.acquisition_ingress.try_publish(binding, event)
     }
 
-    /// Bounded platform-dispatch handoff. A dedicated transport task consumes
-    /// these typed requests and performs UDS/Named Pipe I/O outside Runtime.
-    pub(crate) fn try_receive_acquisition_dispatch(
+    /// Register one bounded dispatch queue for a single authenticated Worker
+    /// transport task. Each Worker has an independent queue and cannot consume
+    /// another Worker session's requests.
+    pub(crate) fn register_acquisition_dispatch_worker(
         &self,
-    ) -> Result<Option<AcquisitionDispatchRequest>, StationDataPlaneError> {
-        let receiver = self
-            .acquisition_dispatch_receiver
+        worker_id: impl Into<String>,
+    ) -> Result<Receiver<AcquisitionDispatchRequest>, StationDataPlaneError> {
+        let worker_id = worker_id.into();
+        if worker_id.trim().is_empty()
+            || worker_id.len() > 128
+            || worker_id.bytes().any(|byte| !byte.is_ascii_graphic())
+        {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (sender, receiver) = mpsc::sync_channel(ACQUISITION_DISPATCH_QUEUE_CAPACITY);
+        let mut senders = self
+            .acquisition_dispatch_senders
             .lock()
             .map_err(|_| StationDataPlaneError::Stopped)?;
-        match receiver.try_recv() {
-            Ok(request) => Ok(Some(request)),
-            Err(mpsc::TryRecvError::Empty) => Ok(None),
-            Err(mpsc::TryRecvError::Disconnected) => Err(StationDataPlaneError::Stopped),
+        if senders.contains_key(&worker_id) {
+            return Err(StationDataPlaneError::ActiveWorker);
         }
+        senders.insert(worker_id, sender);
+        Ok(receiver)
+    }
+
+    pub(crate) fn unregister_acquisition_dispatch_worker(
+        &self,
+        worker_id: &str,
+    ) -> Result<bool, StationDataPlaneError> {
+        let mut senders = self
+            .acquisition_dispatch_senders
+            .lock()
+            .map_err(|_| StationDataPlaneError::Stopped)?;
+        Ok(senders.remove(worker_id).is_some())
     }
 
     /// Read bounded owner-loop faults. The oldest entries are evicted only
@@ -1008,13 +1030,13 @@ impl StationRuntimeControlService {
             io::Error::other(format!("Acquisition owner initialization failed: {error:?}"))
         })?;
         let (sender, receiver) = mpsc::sync_channel(STATION_CONTROL_QUEUE_CAPACITY);
-        let (dispatch_sender, dispatch_receiver) = mpsc::sync_channel(1_024);
-        let acquisition_dispatch_receiver = Arc::new(Mutex::new(dispatch_receiver));
+        let acquisition_dispatch_senders = Arc::new(Mutex::new(BTreeMap::new()));
         let acquisition_errors = Arc::new(Mutex::new(VecDeque::with_capacity(64)));
         let dropped_acquisition_errors = Arc::new(AtomicU64::new(0));
         let thread_clock = clock.clone();
         let thread_errors = acquisition_errors.clone();
         let thread_dropped_errors = dropped_acquisition_errors.clone();
+        let thread_dispatch_senders = acquisition_dispatch_senders.clone();
         let accepting = Arc::new(Mutex::new(true));
         let join = thread::Builder::new()
             .name("avic-station-runtime-control".to_owned())
@@ -1025,7 +1047,7 @@ impl StationRuntimeControlService {
                     receiver,
                     thread_clock,
                     acquisition_owner,
-                    dispatch_sender,
+                    thread_dispatch_senders,
                     thread_errors,
                     thread_dropped_errors,
                 )
@@ -1036,7 +1058,7 @@ impl StationRuntimeControlService {
                 clock,
                 accepting,
                 acquisition_ingress,
-                acquisition_dispatch_receiver,
+                acquisition_dispatch_senders,
                 acquisition_errors,
                 dropped_acquisition_errors,
             },
@@ -1120,7 +1142,7 @@ fn run_owner(
     receiver: Receiver<Command>,
     clock: StationMonotonicClock,
     mut acquisition_owner: AcquisitionRuntimeOwner,
-    dispatch_sender: SyncSender<AcquisitionDispatchRequest>,
+    dispatch_senders: Arc<Mutex<BTreeMap<String, SyncSender<AcquisitionDispatchRequest>>>>,
     acquisition_errors: Arc<Mutex<VecDeque<AcquisitionRuntimeOwnerError>>>,
     dropped_acquisition_errors: Arc<AtomicU64>,
 ) {
@@ -1138,7 +1160,7 @@ fn run_owner(
                 run_acquisition_cycle(
                     &mut acquisition_owner,
                     &mut runtime,
-                    &dispatch_sender,
+                    &dispatch_senders,
                     &clock,
                     &acquisition_errors,
                     &dropped_acquisition_errors,
@@ -1427,7 +1449,7 @@ fn run_owner(
         run_acquisition_cycle(
             &mut acquisition_owner,
             &mut runtime,
-            &dispatch_sender,
+            &dispatch_senders,
             &clock,
             &acquisition_errors,
             &dropped_acquisition_errors,
@@ -1439,7 +1461,7 @@ fn run_owner(
 fn run_acquisition_cycle(
     owner: &mut AcquisitionRuntimeOwner,
     runtime: &mut StationRuntime,
-    dispatch_sender: &SyncSender<AcquisitionDispatchRequest>,
+    dispatch_senders: &Arc<Mutex<BTreeMap<String, SyncSender<AcquisitionDispatchRequest>>>>,
     clock: &StationMonotonicClock,
     errors: &Arc<Mutex<VecDeque<AcquisitionRuntimeOwnerError>>>,
     dropped_errors: &AtomicU64,
@@ -1470,7 +1492,23 @@ fn run_acquisition_cycle(
     match owner.poll_dispatch(runtime, Instant::now(), now_monotonic_ms, clock.now_ns(), 128) {
         Ok(dispatches) => {
             for dispatch in dispatches {
-                match dispatch_sender.try_send(dispatch) {
+                let sender = dispatch_senders
+                    .lock()
+                    .ok()
+                    .and_then(|senders| senders.get(&dispatch.worker_id).cloned());
+                let Some(sender) = sender else {
+                    let error = owner
+                        .cancel_dispatch(
+                            &dispatch.worker_id,
+                            &dispatch.task_id,
+                            dispatch.dispatch_sequence,
+                        )
+                        .err()
+                        .unwrap_or(AcquisitionRuntimeOwnerError::DispatchQueueClosed);
+                    record_acquisition_error(errors, dropped_errors, error);
+                    continue;
+                };
+                match sender.try_send(dispatch) {
                     Ok(()) => {}
                     Err(TrySendError::Full(dispatch)) => {
                         let error = owner
