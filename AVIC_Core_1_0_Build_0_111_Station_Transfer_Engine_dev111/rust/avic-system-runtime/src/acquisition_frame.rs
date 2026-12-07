@@ -459,6 +459,36 @@ mod tests {
     }
 
     #[test]
+    fn dispatch_acceptance_is_not_protocol_response_or_readback() {
+        let request = crate::acquisition_contract::tests::request();
+
+        let receipt = crate::acquisition_contract::tests::dispatch_receipt(&request);
+        let receipt_frame = encode_dispatch_receipt_frame(&receipt, &request).unwrap();
+        assert_eq!(
+            decode_dispatch_receipt_frame(&receipt_frame, &request).unwrap(),
+            receipt
+        );
+
+        let protocol = crate::acquisition_contract::tests::protocol_response(&request);
+        let protocol_frame = encode_protocol_response_frame(&protocol, &request).unwrap();
+        assert_eq!(
+            decode_protocol_response_frame(&protocol_frame, &request).unwrap(),
+            protocol
+        );
+
+        let nack = crate::acquisition_contract::tests::dispatch_nack(&request);
+        let nack_frame = encode_dispatch_nack_frame(&nack, &request).unwrap();
+        assert_eq!(decode_dispatch_nack_frame(&nack_frame, &request).unwrap(), nack);
+
+        let mut stale = receipt_frame;
+        put_u64(&mut stale, 20, request.dispatch_sequence + 1);
+        assert!(matches!(
+            decode_dispatch_receipt_frame(&stale, &request),
+            Err(AcquisitionFrameError::InvalidCorrelation)
+        ));
+    }
+
+    #[test]
     fn frame_rejects_truncation_bad_magic_and_wrong_length() {
         assert_eq!(
             validate_acquisition_frame(&[0u8; 8]),
