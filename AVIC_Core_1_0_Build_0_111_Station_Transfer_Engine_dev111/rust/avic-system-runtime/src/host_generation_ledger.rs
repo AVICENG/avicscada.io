@@ -106,6 +106,16 @@ pub struct HostGenerationLedger {
     poisoned: bool,
 }
 
+impl Drop for HostGenerationLedger {
+    fn drop(&mut self) {
+        // Release the advisory writer lock explicitly before the file handle is
+        // closed. This makes the single-writer handoff deterministic for a
+        // subsequent Host reopen while preserving exclusion for the full
+        // lifetime of this ledger instance.
+        let _ = FileExt::unlock(&self.file);
+    }
+}
+
 impl HostGenerationLedger {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, GenerationLedgerError> {
         let path = path.as_ref().to_path_buf();
@@ -885,6 +895,10 @@ mod tests {
             Err(GenerationLedgerError::LockUnavailable)
         ));
         drop(first);
+        // A new Host owner must be able to acquire the same durable ledger
+        // immediately after the previous owner has been dropped.
+        let reopened = HostGenerationLedger::open(&path).unwrap();
+        drop(reopened);
         super::remove_test_ledger(&path);
     }
 }
