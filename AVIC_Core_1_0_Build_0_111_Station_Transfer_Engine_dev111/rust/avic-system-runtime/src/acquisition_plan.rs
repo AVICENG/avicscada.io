@@ -258,6 +258,9 @@ pub fn parse_station_acquisition_plan_v1(
                 let unit_id = u8::try_from(number(op, "unit_id")?).map_err(|_| AcquisitionPlanError::InvalidSchema("unit_id_invalid"))?;
                 let function = u8::try_from(number(op, "function")?).map_err(|_| AcquisitionPlanError::InvalidSchema("function_invalid"))?;
                 let address = u16::try_from(number(op, "address")?).map_err(|_| AcquisitionPlanError::InvalidSchema("address_invalid"))?;
+                if !(1..=247).contains(&unit_id) || !(1..=4).contains(&function) {
+                    return Err(AcquisitionPlanError::InvalidSchema("modbus_read_range_invalid"));
+                }
                 if binding.get("unit_id").and_then(Value::as_u64) != Some(u64::from(unit_id))
                     || binding.get("function").and_then(Value::as_u64) != Some(u64::from(function))
                     || binding.get("address").and_then(Value::as_u64) != Some(u64::from(address))
