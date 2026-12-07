@@ -366,6 +366,7 @@ impl StationRuntime {
     /// the current authenticated Worker binding and signed manifest point scope.
     /// This is crate-private until the protocol profile compiler supplies
     /// compiler-derived operations; HTTP/UI input must never call it directly.
+    #[expect(dead_code, reason = "kept private until the bounded Supervisor acquisition bridge is integrated")]
     pub(crate) fn register_acquisition_task(
         &mut self,
         task: AcquisitionTask,
@@ -445,6 +446,7 @@ impl StationRuntime {
 
     /// Completion is reserved to the in-crate Supervisor response correlator;
     /// arbitrary callers cannot clear an in-flight task by guessing its sequence.
+    #[expect(dead_code, reason = "kept private until the bounded Supervisor acquisition bridge is integrated")]
     pub(crate) fn complete_acquisition_job(
         &mut self,
         task_id: &str,
@@ -460,6 +462,7 @@ impl StationRuntime {
 
     /// Clear a timed-out Worker quarantine only after a newer authenticated
     /// active binding has been installed in the Runtime control registry.
+    #[expect(dead_code, reason = "kept private until the bounded Supervisor acquisition bridge is integrated")]
     pub(crate) fn replace_acquisition_worker_session(
         &mut self,
         binding: &TrustedWorkerIngressBinding,
@@ -473,6 +476,7 @@ impl StationRuntime {
             .map_err(StationAcquisitionError::Scheduler)
     }
 
+    #[expect(dead_code, reason = "kept private until the bounded Supervisor acquisition bridge is integrated")]
     pub(crate) fn remove_acquisition_task(
         &mut self,
         task_id: &str,
