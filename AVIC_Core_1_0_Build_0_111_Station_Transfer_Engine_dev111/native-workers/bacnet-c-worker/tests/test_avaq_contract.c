@@ -52,6 +52,10 @@ int main(void) {
     json_decref(result);
     assert(avic_bacnet_avaq_build_read_result(
         &request, value, "GOOD", UINT64_MAX, NULL) == NULL);
+    avic_bacnet_avaq_read_request invalid_identity = request;
+    invalid_identity.generation = UINT64_MAX;
+    assert(avic_bacnet_avaq_build_read_result(
+        &invalid_identity, value, "GOOD", 2000000000u, NULL) == NULL);
     json_decref(value);
 
     char modified[sizeof(valid_request) + 32];
