@@ -1,0 +1,16 @@
+[package]
+name = "avic-http-host"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "AVIC same-origin Rust HTTP host for the HTML Workbench"
+
+[dependencies]
+axum = "0.7"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tower-http = { version = "0.5", features = ["fs", "set-header"] }
+http = "1"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+tempfile = "3"
