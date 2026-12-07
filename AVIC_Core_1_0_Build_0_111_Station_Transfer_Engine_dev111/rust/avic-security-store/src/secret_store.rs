@@ -4,7 +4,9 @@
 
 use aes_gcm::{aead::{Aead, KeyInit, Payload}, Aes256Gcm, Nonce};
 use base64::{engine::general_purpose::URL_SAFE, Engine as _};
-use std::{fs, path::Path};
+#[cfg(unix)]
+use std::fs;
+use std::path::Path;
 use thiserror::Error;
 
 const MAGIC: &[u8; 7] = b"AVICSEC";
@@ -55,6 +57,10 @@ impl SecretStore {
     /// dedicated ACL/DPAPI provider is implemented; use from_key with that provider.
     pub fn from_key_file(path: impl AsRef<Path>) -> Result<Self, SecretStoreError> {
         let path = path.as_ref();
+        #[cfg(windows)]
+        let _ = path;
+        #[cfg(not(any(unix, windows)))]
+        let _ = path;
         #[cfg(unix)]
         let mut file = {
             use std::os::unix::fs::OpenOptionsExt;
