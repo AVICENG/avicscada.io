@@ -470,11 +470,7 @@ impl StationRuntime {
             return Err(StationAcquisitionError::WorkerBindingRejected);
         }
         self.acquisition_scheduler
-            .replace_worker_session(
-                binding.worker_id(),
-                binding.epoch(),
-                binding.session_id(),
-            )
+            .replace_worker_session(binding.worker_id(), binding.epoch(), binding.session_id())
             .map_err(StationAcquisitionError::Scheduler)
     }
 
@@ -1499,10 +1495,7 @@ mod tests {
             runtime.point_snapshot("space.temp").unwrap().quality,
             PointQuality::CommLost
         );
-        assert_eq!(
-            runtime.point_snapshot("space.temp").unwrap().generation,
-            42
-        );
+        assert_eq!(runtime.point_snapshot("space.temp").unwrap().generation, 42);
     }
 
     #[test]
