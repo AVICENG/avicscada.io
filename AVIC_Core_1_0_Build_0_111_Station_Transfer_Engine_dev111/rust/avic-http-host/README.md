@@ -56,3 +56,6 @@ The Host now has a protected `/api/v1/*` route boundary:
 - Protected API routes still return `501 engineering_api_not_migrated` after passing the security gate. No project, point, command or driver operation is exposed.
 
 This is a security boundary and an injectable contract, **not** a complete login system. Credential verification, durable session storage, session expiry/revocation, cookie issuance with HttpOnly/SameSite/Secure policy, user administration, role-to-permission mapping and audit persistence remain unimplemented. Until these are wired, the default router denies all sessions and the Host remains loopback-only.
+
+- Added a scoped RBAC primitive matching the existing AVIC security model: permission IDs and installation/project/station grants are independent; wildcard permission does not grant wildcard resource scope. The trusted session verifier must populate these fields from server-side role templates and explicit grants.
+- MFA assurance is carried as a principal attribute for future step-up policies; no login/MFA issuance is claimed in this slice.
