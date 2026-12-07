@@ -112,7 +112,7 @@ impl SecurityStore {
             argon2,
             dummy_hash: String::new(),
         };
-        if let Some(parent) = store.path.parent() {
+        if let Some(parent) = store.path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent).map_err(|_| SecurityStoreError::InvalidInput)?;
         }
         store.initialize()?;
@@ -374,6 +374,25 @@ impl SecurityStore {
         Ok(db.execute("UPDATE security_sessions SET revoked=1 WHERE user_id=?1 AND revoked=0", params![user_id])?)
     }
 
+    pub fn change_password(&self, user_id: &str, old_password: &str, new_password: &str) -> Result<(), SecurityStoreError> {
+        Self::validate_password(new_password)?;
+        let new_hash = self.hash_password(new_password)?;
+        let now = Self::now()?;
+        let mut db = self.connect()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let old_hash: Option<String> = tx.query_row(
+            "SELECT password_hash FROM security_users WHERE user_id=?1 AND enabled=1",
+            params![user_id], |r| r.get(0)
+        ).optional()?;
+        let Some(old_hash) = old_hash else { return Err(SecurityStoreError::AuthenticationFailed); };
+        if !self.verify_password(&old_hash, old_password) { return Err(SecurityStoreError::AuthenticationFailed); }
+        tx.execute("UPDATE security_users SET password_hash=?1,password_changed_at=?2 WHERE user_id=?3",
+            params![new_hash, now, user_id])?;
+        tx.execute("UPDATE security_sessions SET revoked=1 WHERE user_id=?1", params![user_id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn grant(&self, user_id: &str, permission_id: &str, installation_id: Option<&str>,
         project_id: Option<&str>, station_id: Option<&str>) -> Result<(), SecurityStoreError> {
         if permission_id.trim().is_empty() || permission_id.chars().any(char::is_whitespace) {
@@ -437,6 +456,9 @@ mod tests {
         let db = Connection::open(dir.path().join("security.sqlite3")).unwrap();
         let stored: String = db.query_row("SELECT token_hash FROM security_sessions", [], |r| r.get(0)).unwrap();
         assert_ne!(stored, session.token);
+        let stored_csrf: String = db.query_row("SELECT csrf_hash FROM security_sessions", [], |r| r.get(0)).unwrap();
+        assert_ne!(stored_csrf, session.csrf_token);
+        assert_eq!(stored_csrf, digest_hex(&session.csrf_token));
         assert!(store.verify_session(&session.token).is_ok());
         store.revoke_session(&session.token).unwrap();
         assert!(matches!(store.verify_session(&session.token), Err(SecurityStoreError::InvalidSession)));
@@ -461,6 +483,17 @@ mod tests {
         let session = store.login("admin", "StrongPassword123").unwrap();
         assert!(store.verify_session(&session.token).is_ok());
         // Expiry semantics are exercised through the persisted timestamps in later clock-injection tests.
+    }
+
+    #[test]
+    fn password_change_revokes_every_existing_session() {
+        let (_dir, store) = store();
+        let (user_id, _) = store.bootstrap_admin("admin", "StrongPassword123").unwrap();
+        let session = store.login("admin", "StrongPassword123").unwrap();
+        store.change_password(&user_id, "StrongPassword123", "NewStrongPassword456").unwrap();
+        assert!(matches!(store.verify_session(&session.token), Err(SecurityStoreError::InvalidSession)));
+        assert!(matches!(store.login("admin", "StrongPassword123"), Err(SecurityStoreError::AuthenticationFailed)));
+        assert!(store.login("admin", "NewStrongPassword456").is_ok());
     }
 
     #[test]
