@@ -250,6 +250,8 @@ impl AcquisitionRuntimeOwner {
             if timeout_ms == 0 {
                 return Err(AcquisitionRuntimeOwnerError::InvalidTimeout);
             }
+            let session = self.sessions.get(&job.worker_id)
+                .ok_or(AcquisitionRuntimeOwnerError::SessionNotInstalled)?;
             let task = self.tasks.get(&job.task_id)
                 .ok_or(AcquisitionRuntimeOwnerError::UnknownTask)?;
             let request = request_from_job(
@@ -265,8 +267,6 @@ impl AcquisitionRuntimeOwner {
                 self.scheduler.complete(&job.task_id, job.dispatch_sequence)?;
                 return Err(AcquisitionRuntimeOwnerError::Contract(error));
             }
-            let session = self.sessions.get(&job.worker_id)
-                .ok_or(AcquisitionRuntimeOwnerError::SessionNotInstalled)?;
             if session.identity.worker_epoch != job.epoch
                 || session.identity.worker_session_id != job.worker_session_id
                 || session.identity.generation != job.generation
