@@ -514,11 +514,14 @@ impl AcquisitionScheduler {
                         self.worker_in_flight.remove(&worker_id);
                     }
                     let domain_id = task.descriptor.scheduling_domain_id.clone();
-                    if let Some(count) = self.domain_in_flight.get_mut(&domain_id) {
+                    let remove_domain = if let Some(count) = self.domain_in_flight.get_mut(&domain_id) {
                         *count = count.saturating_sub(1);
-                        if *count == 0 {
-                            self.domain_in_flight.remove(&domain_id);
-                        }
+                        *count == 0
+                    } else {
+                        false
+                    };
+                    if remove_domain {
+                        self.domain_in_flight.remove(&domain_id);
                     }
                     // A timeout does not prove that the old process stopped executing.
                     // Block this Worker until a strictly newer authenticated session is installed.
@@ -558,11 +561,14 @@ impl AcquisitionScheduler {
         if self.worker_in_flight.get(&worker_id).map(String::as_str) == Some(task_id) {
             self.worker_in_flight.remove(&worker_id);
         }
-        if let Some(count) = self.domain_in_flight.get_mut(&domain_id) {
+        let remove_domain = if let Some(count) = self.domain_in_flight.get_mut(&domain_id) {
             *count = count.saturating_sub(1);
-            if *count == 0 {
-                self.domain_in_flight.remove(&domain_id);
-            }
+            *count == 0
+        } else {
+            false
+        };
+        if remove_domain {
+            self.domain_in_flight.remove(&domain_id);
         }
         Ok(())
     }
@@ -719,6 +725,49 @@ mod tests {
         let next = scheduler.poll(now + Duration::from_millis(100), 8).unwrap();
         assert_eq!(next.len(), 1);
         assert_ne!(first[0].task_id, next[0].task_id);
+    }
+
+    #[test]
+    fn enforces_per_domain_concurrency_while_independent_domains_run_in_parallel() {
+        let now = Instant::now();
+        let mut scheduler = AcquisitionScheduler::new("station-1", 1).unwrap();
+        let mut first = modbus_task("a", "worker-a", now, Duration::from_millis(100));
+        first.scheduling_domain_id = "serial-bus-1".into();
+        let mut second = modbus_task("b", "worker-b", now, Duration::from_millis(100));
+        second.scheduling_domain_id = "serial-bus-1".into();
+        let mut independent = modbus_task("c", "worker-c", now, Duration::from_millis(100));
+        independent.scheduling_domain_id = "ethernet-port-2".into();
+        scheduler.register(first).unwrap();
+        scheduler.register(second).unwrap();
+        scheduler.register(independent).unwrap();
+
+        let jobs = scheduler.poll(now, 8).unwrap();
+        assert_eq!(jobs.len(), 2);
+        assert!(jobs.iter().any(|job| job.task_id == "a"));
+        assert!(jobs.iter().any(|job| job.task_id == "c"));
+        assert_eq!(scheduler.stats().busy_domain_skips, 1);
+    }
+
+    #[test]
+    fn domain_concurrency_is_explicitly_configurable_and_bounded() {
+        let now = Instant::now();
+        let mut scheduler = AcquisitionScheduler::new("station-1", 1).unwrap();
+        assert_eq!(
+            scheduler.set_domain_concurrency("serial-bus-1", 0),
+            Err(AcquisitionSchedulerError::InvalidDomainConcurrency)
+        );
+        scheduler.set_domain_concurrency("serial-bus-1", 2).unwrap();
+
+        let mut first = modbus_task("a", "worker-a", now, Duration::from_millis(100));
+        first.scheduling_domain_id = "serial-bus-1".into();
+        let mut second = modbus_task("b", "worker-b", now, Duration::from_millis(100));
+        second.scheduling_domain_id = "serial-bus-1".into();
+        scheduler.register(first).unwrap();
+        scheduler.register(second).unwrap();
+
+        let jobs = scheduler.poll(now, 8).unwrap();
+        assert_eq!(jobs.len(), 2);
+        assert_eq!(scheduler.stats().normal_dispatched, 2);
     }
 
     #[test]
