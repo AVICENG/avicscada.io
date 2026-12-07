@@ -568,7 +568,14 @@ mod tests {
             "operation": {"kind": "bacnet_read_property", "object_type": 2,
                 "object_instance": 17, "property_id": 85, "array_index": 0}
         }));
-        let parsed = parse_station_acquisition_plan_v1(&raw, "artifact-7", 7, &"a".repeat(64), &manifest).unwrap();
+        let parsed = parse_station_acquisition_plan_v1(
+            &raw,
+            "artifact-7",
+            7,
+            &"a".repeat(64),
+            &manifest,
+        )
+        .unwrap();
         assert!(matches!(
             parsed.tasks[0].operation,
             AcquisitionPlanOperation::BacnetReadProperty { .. }
@@ -631,7 +638,9 @@ mod tests {
         });
         let duplicated = serde_json::to_vec(&json!({
             "plan_version": 1, "artifact_id": "artifact-7", "artifact_generation": 7,
-            "plan_revision": 1, "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "plan_revision": 1,
+            "manifest_sha256":
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "tasks": [task.clone(), task.clone()]
         })).unwrap();
         assert_eq!(
