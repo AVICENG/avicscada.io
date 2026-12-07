@@ -237,7 +237,6 @@ struct BootstrapChallengeRecord {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // Consumed by the trusted local setup CLI when integrated.
 pub(crate) struct BootstrapStatus {
     pub revision: u64,
     pub armed: bool,
@@ -1233,7 +1232,6 @@ impl UserSessionStore {
     }
 }
 
-#[allow(dead_code)] // Used by the first-admin bootstrap transaction.
 fn append_bootstrap_attempt(
     database: &mut SecurityDatabase,
     attempted_at_unix: u64,
