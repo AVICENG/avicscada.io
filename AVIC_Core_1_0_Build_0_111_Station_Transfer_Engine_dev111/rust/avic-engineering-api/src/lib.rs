@@ -111,7 +111,7 @@ struct RuntimePointDto {
 #[derive(Serialize)]
 struct RuntimePointSnapshotDto {
     station_id: String,
-    generation: u64,
+    generation: Option<u64>,
     runtime_state: &'static str,
     points: Vec<RuntimePointDto>,
 }
@@ -449,7 +449,7 @@ async fn runtime_points(
     if point_ids.is_empty() {
         return Ok(Json(RuntimePointSnapshotDto {
             station_id: key.station_id,
-            generation: 0,
+            generation: None,
             runtime_state: "empty",
             points: Vec::new(),
         }));
@@ -509,7 +509,7 @@ async fn runtime_points(
         .collect();
     Ok(Json(RuntimePointSnapshotDto {
         station_id: snapshot.station_id,
-        generation: snapshot.generation,
+        generation: Some(snapshot.generation),
         runtime_state: match snapshot.runtime_state {
             StationRuntimeState::Prepared => "prepared",
             StationRuntimeState::Running => "running",
