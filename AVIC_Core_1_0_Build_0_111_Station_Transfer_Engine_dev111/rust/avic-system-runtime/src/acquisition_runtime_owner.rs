@@ -748,4 +748,61 @@ mod tests {
         assert_eq!(point_quality(AcquisitionQuality::Bad), PointQuality::Bad);
         assert_eq!(point_quality(AcquisitionQuality::CommLost), PointQuality::CommLost);
     }
+
+    #[test]
+    fn owner_event_fence_requires_exact_inflight_task_sequence_and_correlation() {
+        let (_ingress, queue) = crate::acquisition_runtime_queue::AcquisitionRuntimeIngress::bounded(1).unwrap();
+        let mut owner = AcquisitionRuntimeOwner::new("station-a", "artifact-a", 7, queue).unwrap();
+        let identity = AcquisitionSessionIdentity {
+            station_id: "station-a".into(),
+            artifact_id: "artifact-a".into(),
+            generation: 7,
+            worker_id: "worker-a".into(),
+            driver_instance_id: "driver-a".into(),
+            worker_epoch: 3,
+            worker_session_id: "session-a".into(),
+        };
+        let job = AcquisitionJob {
+            station_id: "station-a".into(),
+            generation: 7,
+            epoch: 3,
+            task_id: "task-a".into(),
+            worker_id: "worker-a".into(),
+            driver_instance_id: "driver-a".into(),
+            worker_session_id: "session-a".into(),
+            transport: AcquisitionTransport::ModbusTcp,
+            point_ids: vec!["point-a".into()],
+            operation: AcquisitionOperation::ModbusRead {
+                unit_id: 1, function: 3, address: 100, count: 1,
+            },
+            dispatch_sequence: 12,
+            timeout: std::time::Duration::from_secs(1),
+            deadline: Instant::now() + std::time::Duration::from_secs(1),
+        };
+        let request = request_from_job(
+            &job,
+            "artifact-a".into(),
+            99,
+            1_000,
+            1_000_001_000,
+            1_000,
+            vec![AcquisitionPointBinding {
+                point_id: "point-a".into(),
+                value_index: 0,
+                value_encoding: "modbus.uint16".into(),
+            }],
+        );
+        owner.in_flight.insert("worker-a".into(), request);
+        assert!(owner.validate_event_fence(
+            &identity, "station-a", "worker-a", "driver-a", "artifact-a",
+            7, &3, "session-a", "task-a", 12, 99,
+        ).is_ok());
+        assert_eq!(
+            owner.validate_event_fence(
+                &identity, "station-a", "worker-a", "driver-a", "artifact-a",
+                7, &3, "session-a", "task-a", 12, 100,
+            ),
+            Err(AcquisitionRuntimeOwnerError::SessionIdentityMismatch),
+        );
+    }
 }
