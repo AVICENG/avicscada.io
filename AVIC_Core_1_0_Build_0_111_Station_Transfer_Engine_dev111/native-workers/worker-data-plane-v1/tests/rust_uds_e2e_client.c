@@ -19,7 +19,7 @@ int main(int argc, char **argv) {
         "{\"schema_version\":1,\"items\":[{\"point_id\":\"ahu.supply_temp\","
         "\"value\":22.25,\"quality\":\"GOOD\",\"sequence\":1}]}";
     avic_worker_frame_fields fields = {
-        AVIC_WORKER_TELEMETRY_BATCH, 0, "bacnet-a", 1, 1, 77
+        AVIC_WORKER_TELEMETRY_BATCH, 0, "modbus-a", 42, 1, 77
     };
     uint8_t frame[AVIC_WORKER_HEADER_SIZE + sizeof(payload) - 1u];
     size_t frame_length = 0;
