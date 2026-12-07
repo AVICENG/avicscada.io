@@ -2443,11 +2443,6 @@ impl WorkerSupervisor {
         Ok(message_id)
     }
 
-    pub(crate) fn last_inbound_sequence(&self, id: &str) -> Result<u64, SupervisorError> {
-        self.workers.get(id)
-            .map(|worker| worker.inbound_sequence)
-            .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))
-    }
 
     /// Receive one framed worker message. None means the bounded wait expired.
     pub fn receive_frame(
