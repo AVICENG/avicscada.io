@@ -47,14 +47,22 @@ impl ProtectedKeyFile {
     /// Create a new key exactly once. The parent directory must already have
     /// been provisioned by the installer with restrictive permissions.
     /// Existing files, symlinks, and path substitutions are never overwritten.
-    pub fn provision(directory: &Path, file_name: &OsStr) -> Result<(), KeyProviderError> {
-        platform::provision(directory, file_name)
+    pub fn provision(
+        directory: &Path,
+        file_name: &OsStr,
+        service_uid: u32,
+    ) -> Result<(), KeyProviderError> {
+        platform::provision(directory, file_name, service_uid)
     }
 
     /// Load an existing key only after the platform security policy is checked.
     /// Missing or insecure key material is an error; it is never regenerated.
-    pub fn load(directory: &Path, file_name: &OsStr) -> Result<SecretStoreKey, KeyProviderError> {
-        platform::load(directory, file_name)
+    pub fn load(
+        directory: &Path,
+        file_name: &OsStr,
+        service_uid: u32,
+    ) -> Result<SecretStoreKey, KeyProviderError> {
+        platform::load(directory, file_name, service_uid)
     }
 }
 
@@ -88,7 +96,7 @@ mod platform {
     // Walk every directory component from root with openat(O_NOFOLLOW).
     // Ancestors must be owned by root or the service uid and not writable by
     // group/other. The final directory must be service-owned and exactly 0700.
-    fn open_protected_directory(path: &Path) -> Result<File, KeyProviderError> {
+    fn open_protected_directory(path: &Path, service_uid: u32) -> Result<File, KeyProviderError> {
         if !path.is_absolute() {
             return Err(KeyProviderError::InvalidPath);
         }
@@ -97,7 +105,10 @@ mod platform {
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
             .open("/")
             .map_err(|_| KeyProviderError::InsecureDirectory)?;
-        let service_uid = unsafe { libc::geteuid() };
+        let caller_uid = unsafe { libc::geteuid() };
+        if caller_uid != 0 && caller_uid != service_uid {
+            return Err(KeyProviderError::InsecureDirectory);
+        }
         let mut current = root;
         let mut saw_component = false;
 
@@ -149,11 +160,10 @@ mod platform {
         Ok(current)
     }
 
-    fn validate_key_file(file: &File) -> Result<(), KeyProviderError> {
+    fn validate_key_file(file: &File, service_uid: u32) -> Result<(), KeyProviderError> {
         let metadata = file
             .metadata()
             .map_err(|_| KeyProviderError::InsecureKeyFile)?;
-        let service_uid = unsafe { libc::geteuid() };
         if !metadata.is_file()
             || metadata.uid() != service_uid
             || metadata.mode() & 0o7777 != KEY_MODE
@@ -165,7 +175,11 @@ mod platform {
         Ok(())
     }
 
-    fn open_existing(directory: &File, name: &CString) -> Result<File, KeyProviderError> {
+    fn open_existing(
+        directory: &File,
+        name: &CString,
+        service_uid: u32,
+    ) -> Result<File, KeyProviderError> {
         let fd = unsafe {
             libc::openat(
                 directory.as_raw_fd(),
@@ -181,7 +195,7 @@ mod platform {
         }
         // SAFETY: openat returned a new owned descriptor.
         let file = unsafe { File::from_raw_fd(fd) };
-        validate_key_file(&file)?;
+        validate_key_file(&file, service_uid)?;
         Ok(file)
     }
 
@@ -201,9 +215,13 @@ mod platform {
         }
     }
 
-    pub fn provision(directory: &Path, file_name: &OsStr) -> Result<(), KeyProviderError> {
+    pub fn provision(
+        directory: &Path,
+        file_name: &OsStr,
+        service_uid: u32,
+    ) -> Result<(), KeyProviderError> {
         let final_name = file_name_cstring(file_name)?;
-        let directory = open_protected_directory(directory)?;
+        let directory = open_protected_directory(directory, service_uid)?;
 
         let mut key = Zeroizing::new([0u8; KEY_BYTES]);
         getrandom::getrandom(&mut *key).map_err(|_| KeyProviderError::EntropyUnavailable)?;
@@ -242,6 +260,18 @@ mod platform {
             linked: false,
         };
 
+        let caller_uid = unsafe { libc::geteuid() };
+        if caller_uid == 0
+            && unsafe {
+                libc::fchown(
+                    temporary.as_raw_fd(),
+                    service_uid as libc::uid_t,
+                    !0 as libc::gid_t,
+                )
+            } != 0
+        {
+            return Err(KeyProviderError::IoFailure);
+        }
         if unsafe { libc::fchmod(temporary.as_raw_fd(), KEY_MODE as libc::mode_t) } != 0 {
             return Err(KeyProviderError::IoFailure);
         }
@@ -251,7 +281,7 @@ mod platform {
         temporary
             .sync_all()
             .map_err(|_| KeyProviderError::IoFailure)?;
-        validate_key_file(&temporary)?;
+        validate_key_file(&temporary, service_uid)?;
 
         if unsafe {
             libc::linkat(
@@ -283,10 +313,14 @@ mod platform {
         Ok(())
     }
 
-    pub fn load(directory: &Path, file_name: &OsStr) -> Result<SecretStoreKey, KeyProviderError> {
+    pub fn load(
+        directory: &Path,
+        file_name: &OsStr,
+        service_uid: u32,
+    ) -> Result<SecretStoreKey, KeyProviderError> {
         let name = file_name_cstring(file_name)?;
-        let directory = open_protected_directory(directory)?;
-        let mut file = open_existing(&directory, &name)?;
+        let directory = open_protected_directory(directory, service_uid)?;
+        let mut file = open_existing(&directory, &name, service_uid)?;
         let mut bytes = Zeroizing::new([0u8; KEY_BYTES]);
         file.read_exact(&mut *bytes)
             .map_err(|_| KeyProviderError::InsecureKeyFile)?;
@@ -307,6 +341,10 @@ mod platform {
         use super::*;
         use crate::key_file::ProtectedKeyFile;
         use crate::secret_store::SecretStore;
+
+        fn service_uid() -> u32 {
+            unsafe { libc::geteuid() }
+        }
         use std::os::unix::fs::{symlink, PermissionsExt};
         use tempfile::tempdir;
 
@@ -321,13 +359,13 @@ mod platform {
         fn provisions_once_and_loads_key_for_encryption() {
             let directory = protected_directory();
             let name = OsStr::new("secret.key");
-            ProtectedKeyFile::provision(directory.path(), name).unwrap();
+            ProtectedKeyFile::provision(directory.path(), name, service_uid()).unwrap();
             assert_eq!(
-                ProtectedKeyFile::provision(directory.path(), name),
+                ProtectedKeyFile::provision(directory.path(), name, service_uid()),
                 Err(KeyProviderError::AlreadyExists)
             );
 
-            let key = ProtectedKeyFile::load(directory.path(), name).unwrap();
+            let key = ProtectedKeyFile::load(directory.path(), name, service_uid()).unwrap();
             let store = SecretStore::new(key);
             let envelope = store.encrypt("totp:user-1", b"seed").unwrap();
             assert_eq!(
@@ -342,7 +380,7 @@ mod platform {
             std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o755))
                 .unwrap();
             assert!(matches!(
-                ProtectedKeyFile::load(directory.path(), OsStr::new("secret.key")),
+                ProtectedKeyFile::load(directory.path(), OsStr::new("secret.key"), service_uid()),
                 Err(KeyProviderError::InsecureDirectory)
             ));
         }
@@ -355,7 +393,7 @@ mod platform {
             std::fs::set_permissions(&target, std::fs::Permissions::from_mode(KEY_MODE)).unwrap();
             symlink(&target, directory.path().join("secret.key")).unwrap();
             assert!(matches!(
-                ProtectedKeyFile::load(directory.path(), OsStr::new("secret.key")),
+                ProtectedKeyFile::load(directory.path(), OsStr::new("secret.key"), service_uid()),
                 Err(KeyProviderError::InsecureKeyFile)
             ));
         }
@@ -363,11 +401,11 @@ mod platform {
         #[test]
         fn rejects_wrong_owner_mode_or_link_count() {
             let directory = protected_directory();
-            ProtectedKeyFile::provision(directory.path(), OsStr::new("secret.key")).unwrap();
+            ProtectedKeyFile::provision(directory.path(), OsStr::new("secret.key"), service_uid()).unwrap();
             let path = directory.path().join("secret.key");
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
             assert!(matches!(
-                ProtectedKeyFile::load(directory.path(), OsStr::new("secret.key")),
+                ProtectedKeyFile::load(directory.path(), OsStr::new("secret.key"), service_uid()),
                 Err(KeyProviderError::InsecureKeyFile)
             ));
         }
@@ -376,11 +414,11 @@ mod platform {
         fn rejects_relative_and_multicomponent_key_names() {
             let directory = protected_directory();
             assert!(matches!(
-                ProtectedKeyFile::load(directory.path(), OsStr::new("../secret.key")),
+                ProtectedKeyFile::load(directory.path(), OsStr::new("../secret.key"), service_uid()),
                 Err(KeyProviderError::InvalidPath)
             ));
             assert!(matches!(
-                ProtectedKeyFile::load(directory.path(), OsStr::new("nested/secret.key")),
+                ProtectedKeyFile::load(directory.path(), OsStr::new("nested/secret.key"), service_uid()),
                 Err(KeyProviderError::InvalidPath)
             ));
         }
@@ -394,7 +432,7 @@ mod platform {
             let alias = parent.path().join("alias");
             symlink(&actual, &alias).unwrap();
             assert!(matches!(
-                ProtectedKeyFile::load(&alias, OsStr::new("secret.key")),
+                ProtectedKeyFile::load(&alias, OsStr::new("secret.key"), service_uid()),
                 Err(KeyProviderError::InsecureDirectory)
             ));
         }
@@ -410,11 +448,19 @@ mod platform {
 
     // Windows deliberately fails closed until restrictive service/Admin/SYSTEM
     // DACL verification is implemented and tested on the Windows runner.
-    pub fn provision(_directory: &Path, _file_name: &OsStr) -> Result<(), KeyProviderError> {
+    pub fn provision(
+        _directory: &Path,
+        _file_name: &OsStr,
+        _service_uid: u32,
+    ) -> Result<(), KeyProviderError> {
         Err(KeyProviderError::PlatformAclUnavailable)
     }
 
-    pub fn load(_directory: &Path, _file_name: &OsStr) -> Result<SecretStoreKey, KeyProviderError> {
+    pub fn load(
+        _directory: &Path,
+        _file_name: &OsStr,
+        _service_uid: u32,
+    ) -> Result<SecretStoreKey, KeyProviderError> {
         Err(KeyProviderError::PlatformAclUnavailable)
     }
 }
@@ -429,7 +475,7 @@ mod platform_tests {
     #[test]
     fn unsupported_platform_fails_closed_without_creating_files() {
         assert_eq!(
-            ProtectedKeyFile::provision(Path::new("C:\\AVIC\\secrets"), OsStr::new("secret.key")),
+            ProtectedKeyFile::provision(Path::new("C:\\AVIC\\secrets"), OsStr::new("secret.key"), 0),
             Err(KeyProviderError::PlatformAclUnavailable)
         );
     }
