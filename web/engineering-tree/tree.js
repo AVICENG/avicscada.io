@@ -261,6 +261,22 @@ async function openProject(projectId) {
 $("project-form").addEventListener("submit",event=>{event.preventDefault();openProject($("project-id").value);});
 $("reload-tree").addEventListener("click",()=>openProject(state.projectId));
 $("refresh-runtime").addEventListener("click",refreshRuntime);
+$("toggle-nav-dock").addEventListener("click",()=>{
+  const collapsed=document.querySelector(".workbench").classList.toggle("nav-collapsed");
+  $("toggle-nav-dock").textContent=collapsed?"›":"‹";
+  $("toggle-nav-dock").setAttribute("aria-expanded",String(!collapsed));
+  $("toggle-nav-dock").title=collapsed?"Развернуть панель":"Свернуть панель";
+});
+const bottomMessages={
+  console:"AVIC Engineering Workbench · Rust Engineering API · сообщения интерфейса и запросов",
+  validation:"Validation API пока не подключён. Ошибки конфигурации не имитируются и не скрываются.",
+  events:"Event service пока не подключён. Здесь появится журнал событий Station Runtime.",
+  jobs:"Job service пока не подключён. Здесь появятся задачи discovery, deployment и обслуживания."
+};
+document.querySelectorAll(".bottom-tab").forEach(tab=>tab.addEventListener("click",()=>{
+  document.querySelectorAll(".bottom-tab").forEach(item=>item.classList.toggle("active",item===tab));
+  $("console-content").textContent=bottomMessages[tab.dataset.bottom]||bottomMessages.console;
+}));
 $("quick-search").addEventListener("keydown",event=>{ if(event.key==="Enter"){event.preventDefault();runTreeSearch(event.currentTarget.value);} if(event.key==="Escape"){event.currentTarget.value="";openProject(state.projectId);} });
 document.addEventListener("pointerdown",event=>{if(!event.target.closest("#tree-context-menu")&&!event.target.closest(".tree-row-menu"))hideContextMenu();});
 document.addEventListener("keydown",event=>{if(event.key==="Escape")hideContextMenu();});
