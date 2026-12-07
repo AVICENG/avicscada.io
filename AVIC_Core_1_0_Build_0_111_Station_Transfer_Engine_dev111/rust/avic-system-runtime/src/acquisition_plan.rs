@@ -264,6 +264,107 @@ pub fn parse_station_acquisition_plan_v1(
     })
 }
 
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AcquisitionPlanAuthenticationError {
+    EmptyOrTooLarge,
+    DigestMismatch,
+    InvalidSignatureEnvelope,
+    UntrustedSigningKey,
+    SigningKeyMismatch,
+    InvalidPublicKey,
+    SignatureVerificationFailed,
+    Plan(AcquisitionPlanError),
+}
+
+/// Verify exact plan bytes with the service-pinned release trust store.
+/// expected_signing_key_id must come from trusted Artifact release metadata,
+/// never from a browser or from the plan payload itself.
+pub fn authenticate_and_parse_station_acquisition_plan_v1(
+    raw_plan_bytes: &[u8],
+    raw_signature_envelope: &[u8],
+    expected_sha256_hex: &str,
+    expected_signing_key_id: &str,
+    config: &crate::station_artifact_resolver::TrustStoreConfig,
+    trusted_public_key_bytes: &[u8],
+    manifest: &ResolvedPointManifest,
+) -> Result<StationAcquisitionPlanV1, AcquisitionPlanAuthenticationError> {
+    use ed25519_dalek::{Signature, VerifyingKey};
+    use sha2::{Digest, Sha256};
+
+    if raw_plan_bytes.is_empty() || raw_plan_bytes.len() > MAX_STATION_ACQUISITION_PLAN_BYTES {
+        return Err(AcquisitionPlanAuthenticationError::EmptyOrTooLarge);
+    }
+    let expected_digest = decode_fixed_hex::<32>(expected_sha256_hex)
+        .ok_or(AcquisitionPlanAuthenticationError::DigestMismatch)?;
+    let actual_digest: [u8; 32] = Sha256::digest(raw_plan_bytes).into();
+    if actual_digest != expected_digest {
+        return Err(AcquisitionPlanAuthenticationError::DigestMismatch);
+    }
+    if raw_signature_envelope.is_empty() || raw_signature_envelope.len() > 4 * 1024 {
+        return Err(AcquisitionPlanAuthenticationError::InvalidSignatureEnvelope);
+    }
+    let envelope: Value = serde_json::from_slice(raw_signature_envelope)
+        .map_err(|_| AcquisitionPlanAuthenticationError::InvalidSignatureEnvelope)?;
+    let object = envelope.as_object()
+        .filter(|value| value.len() == 2)
+        .ok_or(AcquisitionPlanAuthenticationError::InvalidSignatureEnvelope)?;
+    let key_id = object.get("key_id").and_then(Value::as_str)
+        .ok_or(AcquisitionPlanAuthenticationError::InvalidSignatureEnvelope)?;
+    let signature_hex = object.get("signature_hex").and_then(Value::as_str)
+        .ok_or(AcquisitionPlanAuthenticationError::InvalidSignatureEnvelope)?;
+    crate::station_artifact_resolver::validate_artifact_identifier(key_id, "invalid_plan_signing_key_id")
+        .map_err(|_| AcquisitionPlanAuthenticationError::UntrustedSigningKey)?;
+    if !config.is_key_trusted(key_id) {
+        return Err(AcquisitionPlanAuthenticationError::UntrustedSigningKey);
+    }
+    if key_id != expected_signing_key_id {
+        return Err(AcquisitionPlanAuthenticationError::SigningKeyMismatch);
+    }
+    let public_key: [u8; 32] = trusted_public_key_bytes.try_into()
+        .map_err(|_| AcquisitionPlanAuthenticationError::InvalidPublicKey)?;
+    let verifying_key = VerifyingKey::from_bytes(&public_key)
+        .map_err(|_| AcquisitionPlanAuthenticationError::InvalidPublicKey)?;
+    let signature_bytes = decode_fixed_hex::<64>(signature_hex)
+        .ok_or(AcquisitionPlanAuthenticationError::InvalidSignatureEnvelope)?;
+    verifying_key.verify_strict(raw_plan_bytes, &Signature::from_bytes(&signature_bytes))
+        .map_err(|_| AcquisitionPlanAuthenticationError::SignatureVerificationFailed)?;
+
+    let expected_digest_lower = expected_sha256_hex.to_ascii_lowercase();
+    let artifact_id = manifest.identity.as_ref()
+        .map(|identity| identity.artifact_id.as_str())
+        .ok_or_else(|| AcquisitionPlanAuthenticationError::Plan(AcquisitionPlanError::ArtifactIdentityMissing))?;
+    parse_station_acquisition_plan_v1(
+        raw_plan_bytes,
+        artifact_id,
+        manifest.artifact_generation,
+        &expected_digest_lower,
+        manifest,
+    ).map_err(AcquisitionPlanAuthenticationError::Plan)
+}
+
+fn decode_fixed_hex<const N: usize>(value: &str) -> Option<[u8; N]> {
+    if value.len() != N * 2 || !value.is_ascii() {
+        return None;
+    }
+    let mut bytes = [0u8; N];
+    for (index, output) in bytes.iter_mut().enumerate() {
+        let high = hex_nibble(value.as_bytes()[index * 2])?;
+        let low = hex_nibble(value.as_bytes()[index * 2 + 1])?;
+        *output = (high << 4) | low;
+    }
+    Some(bytes)
+}
+
+fn hex_nibble(value: u8) -> Option<u8> {
+    match value {
+        b'0'..=b'9' => Some(value - b'0'),
+        b'a'..=b'f' => Some(value - b'a' + 10),
+        b'A'..=b'F' => Some(value - b'A' + 10),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
