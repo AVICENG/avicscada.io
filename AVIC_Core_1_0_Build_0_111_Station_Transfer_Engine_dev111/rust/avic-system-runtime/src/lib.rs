@@ -16,6 +16,8 @@ pub mod acquisition_scheduler;
 pub mod acquisition_uds;
 #[cfg(target_os = "linux")]
 pub mod acquisition_uds_dispatch;
+#[cfg(windows)]
+pub mod acquisition_named_pipe;
 pub mod ai_point_context;
 pub mod control_protocol;
 pub mod control_sync;
