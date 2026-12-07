@@ -48,7 +48,6 @@ use windows_sys::Win32::System::Threading::{
     CreateEventW, GetCurrentThread, OpenThreadToken, RevertToSelf, SetEvent, WaitForSingleObject,
 };
 use windows_sys::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY};
-use std::sync::atomic::Ordering as AtomicOrdering;
 
 const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
 const SDDL_REVISION_1: u32 = 1;
@@ -525,7 +524,7 @@ mod tests {
 
     #[test]
     fn rejects_unpinned_or_unbounded_named_pipe_config() {
-        let identity = ProcessIdentity { pid: 10, start_token: 20 };
+        let identity = ProcessIdentity { pid: 10, start_token: 20, executable_sha256: "a".repeat(64) };
         let session = AcquisitionSessionIdentity {
             station_id: "station-a".into(),
             artifact_id: "artifact-a".into(),
