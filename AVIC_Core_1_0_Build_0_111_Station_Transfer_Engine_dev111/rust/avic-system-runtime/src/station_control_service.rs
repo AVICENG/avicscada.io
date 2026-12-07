@@ -273,6 +273,17 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .activate_binding(session_id.to_owned(), self.timeout)
             .map_err(|_| "station_runtime_binding_activate_failed")
     }
+
+    fn register_acquisition_plan(
+        &self,
+        plan: crate::acquisition_plan::StationAcquisitionPlanV1,
+        binding: TrustedWorkerIngressBinding,
+        bacnet_device_instance: Option<u32>,
+    ) -> Result<(), &'static str> {
+        self.client
+            .register_acquisition_plan(plan, binding, bacnet_device_instance, self.timeout)
+            .map_err(|_| "station_runtime_acquisition_plan_register_failed")
+    }
     fn revoke_binding(&self, session_id: &str) -> Result<(), &'static str> {
         self.client
             .revoke_binding(session_id.to_owned(), self.timeout)
