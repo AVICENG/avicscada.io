@@ -60,21 +60,26 @@ function updateNodeLive(node, element) {
 }
 async function loadChildren(parentId, container) {
   container.replaceChildren();
-  const page = await getJson(makeTreeUrl(parentId));
-  for (const node of page.nodes) createNodeRow(node,container);
-  if (page.total > page.nodes.length) {
-    const more = document.createElement("button");
-    more.className = "secondary-button"; more.type = "button"; more.textContent = "Загрузить ещё";
-    more.addEventListener("click", async () => {
-      more.disabled = true;
-      try {
-        const next = await getJson(makeTreeUrl(parentId,page.nodes.length));
-        for (const node of next.nodes) createNodeRow(node,container);
-        more.remove();
-      } catch (error) { more.disabled=false; showError(error); }
-    });
-    container.append(more);
-  }
+  let offset = 0;
+  let total = 0;
+  const appendPage = async () => {
+    const page = await getJson(makeTreeUrl(parentId,offset));
+    total = page.total;
+    for (const node of page.nodes) createNodeRow(node,container);
+    offset += page.nodes.length;
+    if (offset >= total || page.nodes.length === 0) more.remove();
+    else more.hidden = false;
+  };
+  const more = document.createElement("button");
+  more.className = "secondary-button"; more.type = "button"; more.textContent = "Загрузить ещё"; more.hidden = true;
+  more.addEventListener("click", async () => {
+    more.disabled = true;
+    try { await appendPage(); }
+    catch (error) { showError(error); }
+    finally { more.disabled = false; }
+  });
+  container.append(more);
+  await appendPage();
 }
 async function toggleNode(node, wrap, row, twisty) {
   const children = wrap.querySelector(":scope > .tree-children");
