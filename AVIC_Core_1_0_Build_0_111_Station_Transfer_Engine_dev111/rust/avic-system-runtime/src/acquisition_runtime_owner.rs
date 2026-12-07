@@ -8,9 +8,7 @@
 use crate::acquisition_binding::{
     AcquisitionSessionIdentity, AuthenticatedAcquisitionBinding,
 };
-use crate::acquisition_channel::{
-    AcquisitionChannelEvent, AcquisitionChannelSession,
-};
+use crate::acquisition_channel::AcquisitionChannelEvent;
 use crate::acquisition_contract::{
     AcquisitionOperation as WireOperation, AcquisitionOutcome, AcquisitionPointBinding,
     AcquisitionQuality, AcquisitionReadRequest, AcquisitionTransport as WireTransport,
@@ -66,7 +64,8 @@ pub struct AcquisitionDispatchFrame {
     pub task_id: String,
     pub dispatch_sequence: u64,
     pub correlation_id: u64,
-    pub bytes: Vec<u8>,
+    /// Typed request; the platform transport owns AVAQ framing and socket/pipe I/O.
+    pub request: AcquisitionReadRequest,
 }
 
 #[derive(Clone, Debug)]
@@ -77,7 +76,7 @@ struct RegisteredAcquisitionTask {
 struct WorkerAcquisitionSession {
     identity: AcquisitionSessionIdentity,
     control_binding: TrustedWorkerIngressBinding,
-    channel: AcquisitionChannelSession,
+    acquisition_binding: AuthenticatedAcquisitionBinding,
 }
 
 /// One Station Runtime's acquisition owner. It owns the scheduler, task
@@ -92,6 +91,7 @@ pub struct AcquisitionRuntimeOwner {
     tasks: BTreeMap<String, RegisteredAcquisitionTask>,
     sessions: BTreeMap<String, WorkerAcquisitionSession>,
     next_correlation_id: u64,
+    in_flight: BTreeMap<String, (String, u64, u64)>,
 }
 
 impl AcquisitionRuntimeOwner {
@@ -121,6 +121,7 @@ impl AcquisitionRuntimeOwner {
             tasks: BTreeMap::new(),
             sessions: BTreeMap::new(),
             next_correlation_id: 1,
+            in_flight: BTreeMap::new(),
         })
     }
 
@@ -165,7 +166,7 @@ impl AcquisitionRuntimeOwner {
             WorkerAcquisitionSession {
                 identity,
                 control_binding,
-                channel: AcquisitionChannelSession::new(acquisition_binding),
+                acquisition_binding,
             },
         );
         Ok(())
@@ -218,7 +219,9 @@ impl AcquisitionRuntimeOwner {
     /// through the matching authenticated transport; no socket I/O occurs here.
     pub fn poll_dispatch(
         &mut self,
+        runtime: &mut StationRuntime,
         now: Instant,
+        now_monotonic_ms: u64,
         issued_at_ns: u64,
         max_jobs: usize,
     ) -> Result<Vec<AcquisitionDispatchFrame>, AcquisitionRuntimeOwnerError> {
@@ -250,22 +253,33 @@ impl AcquisitionRuntimeOwner {
                 timeout_ms,
                 task.point_bindings.clone(),
             );
-            let session = self.sessions.get_mut(&job.worker_id)
+            let session = self.sessions.get(&job.worker_id)
                 .ok_or(AcquisitionRuntimeOwnerError::SessionNotInstalled)?;
             if session.identity.worker_epoch != job.epoch
                 || session.identity.worker_session_id != job.worker_session_id
                 || session.identity.generation != job.generation
+                || !runtime.validate_worker_ingress_binding(
+                    &session.control_binding,
+                    now_monotonic_ms,
+                )
             {
+                self.scheduler.complete(&job.task_id, job.dispatch_sequence)?;
+                return Err(AcquisitionRuntimeOwnerError::ControlBindingRejected);
+            }
+            if self.in_flight.contains_key(&job.worker_id) {
+                self.scheduler.complete(&job.task_id, job.dispatch_sequence)?;
                 return Err(AcquisitionRuntimeOwnerError::SessionIdentityMismatch);
             }
-            let bytes = session.channel.begin_request(request)
-                .map_err(|error| AcquisitionRuntimeOwnerError::Channel(format!("{error:?}")))?;
+            self.in_flight.insert(
+                job.worker_id.clone(),
+                (job.task_id.clone(), job.dispatch_sequence, correlation_id),
+            );
             frames.push(AcquisitionDispatchFrame {
                 worker_id: job.worker_id,
                 task_id: job.task_id,
                 dispatch_sequence: job.dispatch_sequence,
                 correlation_id,
-                bytes,
+                request,
             });
         }
         Ok(frames)
@@ -304,24 +318,61 @@ impl AcquisitionRuntimeOwner {
             }
 
             match queued.event {
-                AcquisitionChannelEvent::DispatchAccepted(_) |
-                AcquisitionChannelEvent::ProtocolResponse(_) => {}
+                AcquisitionChannelEvent::DispatchAccepted(receipt) => {
+                    self.validate_event_fence(
+                        &queued.identity,
+                        &receipt.worker_id,
+                        &receipt.artifact_id,
+                        receipt.generation,
+                        &receipt.worker_epoch,
+                        &receipt.worker_session_id,
+                        &receipt.task_id,
+                        receipt.dispatch_sequence,
+                        receipt.correlation_id,
+                    )?;
+                }
+                AcquisitionChannelEvent::ProtocolResponse(response) => {
+                    self.validate_event_fence(
+                        &queued.identity,
+                        &response.worker_id,
+                        &response.artifact_id,
+                        response.generation,
+                        &response.worker_epoch,
+                        &response.worker_session_id,
+                        &response.task_id,
+                        response.dispatch_sequence,
+                        response.correlation_id,
+                    )?;
+                }
                 AcquisitionChannelEvent::DispatchRejected(nack) => {
-                    if nack.worker_id != queued.identity.worker_id
-                        || nack.generation != self.generation
-                    {
-                        return Err(AcquisitionRuntimeOwnerError::SessionIdentityMismatch);
-                    }
+                    self.validate_event_fence(
+                        &queued.identity,
+                        &nack.worker_id,
+                        &nack.artifact_id,
+                        nack.generation,
+                        &nack.worker_epoch,
+                        &nack.worker_session_id,
+                        &nack.task_id,
+                        nack.dispatch_sequence,
+                        nack.correlation_id,
+                    )?;
                     self.scheduler.complete(&nack.task_id, nack.dispatch_sequence)?;
+                    self.in_flight.remove(&queued.identity.worker_id);
                 }
                 AcquisitionChannelEvent::ReadResult(result) => {
+                    self.validate_event_fence(
+                        &queued.identity,
+                        &result.worker_id,
+                        &result.artifact_id,
+                        result.generation,
+                        &result.worker_epoch,
+                        &result.worker_session_id,
+                        &result.task_id,
+                        result.dispatch_sequence,
+                        result.correlation_id,
+                    )?;
                     if result.station_id != self.station_id
-                        || result.artifact_id != self.artifact_id
-                        || result.generation != self.generation
-                        || result.worker_id != queued.identity.worker_id
                         || result.driver_instance_id != queued.identity.driver_instance_id
-                        || result.worker_epoch != queued.identity.worker_epoch
-                        || result.worker_session_id != queued.identity.worker_session_id
                     {
                         return Err(AcquisitionRuntimeOwnerError::SessionIdentityMismatch);
                     }
@@ -399,6 +450,7 @@ impl AcquisitionRuntimeOwner {
                         }
                     }
                     self.scheduler.complete(&result.task_id, result.dispatch_sequence)?;
+                    self.in_flight.remove(&queued.identity.worker_id);
                 }
             }
             processed += 1;
@@ -427,6 +479,7 @@ impl AcquisitionRuntimeOwner {
             ) {
                 return Err(AcquisitionRuntimeOwnerError::ControlBindingRejected);
             }
+            self.in_flight.remove(&item.worker_id);
             for point_id in &item.point_ids {
                 publish_quality_only(
                     runtime,
@@ -441,6 +494,46 @@ impl AcquisitionRuntimeOwner {
             }
         }
         Ok(updated)
+    }
+
+    fn validate_event_fence(
+        &self,
+        identity: &AcquisitionSessionIdentity,
+        worker_id: &str,
+        artifact_id: &str,
+        generation: u64,
+        epoch: &u64,
+        session_id: &str,
+        task_id: &str,
+        dispatch_sequence: u64,
+        correlation_id: u64,
+    ) -> Result<(), AcquisitionRuntimeOwnerError> {
+        let Some((expected_task, expected_sequence, expected_correlation)) =
+            self.in_flight.get(&identity.worker_id)
+        else {
+            return Err(AcquisitionRuntimeOwnerError::SessionIdentityMismatch);
+        };
+        if worker_id != identity.worker_id
+            || artifact_id != self.artifact_id
+            || generation != self.generation
+            || *epoch != identity.worker_epoch
+            || session_id != identity.worker_session_id
+            || task_id != expected_task
+            || dispatch_sequence != *expected_sequence
+            || correlation_id != *expected_correlation
+        {
+            return Err(AcquisitionRuntimeOwnerError::SessionIdentityMismatch);
+        }
+        Ok(())
+    }
+
+    /// Clone the pinned acquisition identity for the authenticated transport
+    /// adapter. It is used only to stamp events entering the bounded queue.
+    pub fn acquisition_binding(
+        &self,
+        worker_id: &str,
+    ) -> Option<AuthenticatedAcquisitionBinding> {
+        self.sessions.get(worker_id).map(|session| session.acquisition_binding.clone())
     }
 
     pub fn scheduler(&self) -> &AcquisitionScheduler {
