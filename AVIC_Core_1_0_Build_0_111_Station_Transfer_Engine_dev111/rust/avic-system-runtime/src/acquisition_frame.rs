@@ -176,6 +176,76 @@ pub fn validate_acquisition_frame(
     })
 }
 
+/// Encode a typed read request into the dedicated acquisition frame.
+pub fn encode_read_request_frame(
+    request: &crate::acquisition_contract::AcquisitionReadRequest,
+) -> Result<Vec<u8>, AcquisitionFrameError> {
+    let payload = crate::acquisition_contract::encode_read_request(request)
+        .map_err(|error| AcquisitionFrameError::Io(format!("invalid read request: {error:?}")))?;
+    encode_acquisition_frame(
+        AcquisitionFrameKind::ReadRequest,
+        request.dispatch_sequence,
+        request.correlation_id,
+        &payload,
+    )
+}
+
+/// Decode a typed read request and bind its semantic tokens to the frame header.
+pub fn decode_read_request_frame(
+    frame: &[u8],
+) -> Result<crate::acquisition_contract::AcquisitionReadRequest, AcquisitionFrameError> {
+    let header = validate_acquisition_frame(frame)?;
+    if header.kind != AcquisitionFrameKind::ReadRequest {
+        return Err(AcquisitionFrameError::InvalidHeaderSize(0));
+    }
+    let request = crate::acquisition_contract::decode_read_request(
+        &frame[ACQUISITION_FRAME_HEADER_SIZE..],
+    )
+    .map_err(|error| AcquisitionFrameError::Io(format!("invalid read request: {error:?}")))?;
+    if request.dispatch_sequence != header.sequence
+        || request.correlation_id != header.correlation_id
+    {
+        return Err(AcquisitionFrameError::InvalidCorrelation);
+    }
+    Ok(request)
+}
+
+/// Encode a typed read result only when it matches its original request.
+pub fn encode_read_result_frame(
+    result: &crate::acquisition_contract::AcquisitionReadResult,
+    request: &crate::acquisition_contract::AcquisitionReadRequest,
+) -> Result<Vec<u8>, AcquisitionFrameError> {
+    let payload = crate::acquisition_contract::encode_read_result(result, request)
+        .map_err(|error| AcquisitionFrameError::Io(format!("invalid read result: {error:?}")))?;
+    encode_acquisition_frame(
+        AcquisitionFrameKind::ReadResult,
+        result.dispatch_sequence,
+        result.correlation_id,
+        &payload,
+    )
+}
+
+/// Decode a result and verify frame correlation plus all Station/Worker fences.
+pub fn decode_read_result_frame(
+    frame: &[u8],
+    request: &crate::acquisition_contract::AcquisitionReadRequest,
+) -> Result<crate::acquisition_contract::AcquisitionReadResult, AcquisitionFrameError> {
+    let header = validate_acquisition_frame(frame)?;
+    if header.kind != AcquisitionFrameKind::ReadResult {
+        return Err(AcquisitionFrameError::InvalidHeaderSize(0));
+    }
+    if header.sequence != request.dispatch_sequence
+        || header.correlation_id != request.correlation_id
+    {
+        return Err(AcquisitionFrameError::InvalidCorrelation);
+    }
+    crate::acquisition_contract::decode_read_result(
+        &frame[ACQUISITION_FRAME_HEADER_SIZE..],
+        request,
+    )
+    .map_err(|error| AcquisitionFrameError::Io(format!("invalid read result: {error:?}")))
+}
+
 /// Read one bounded frame from a stream. The caller must configure a finite
 /// read timeout on the stream before calling this function.
 pub fn read_acquisition_frame<R: Read>(
@@ -239,6 +309,21 @@ mod tests {
             read_acquisition_frame(&mut Cursor::new(encoded)).unwrap();
         assert_eq!(read_header, header);
         assert_eq!(read_payload, payload);
+    }
+
+    #[test]
+    fn typed_request_frame_round_trips_and_checks_header_tokens() {
+        let request = crate::acquisition_contract::tests::request();
+        let encoded = encode_read_request_frame(&request).unwrap();
+        let decoded = decode_read_request_frame(&encoded).unwrap();
+        assert_eq!(decoded, request);
+
+        let mut stale = encoded;
+        put_u64(&mut stale, 20, request.dispatch_sequence + 1);
+        assert_eq!(
+            decode_read_request_frame(&stale),
+            Err(AcquisitionFrameError::InvalidCorrelation)
+        );
     }
 
     #[test]
