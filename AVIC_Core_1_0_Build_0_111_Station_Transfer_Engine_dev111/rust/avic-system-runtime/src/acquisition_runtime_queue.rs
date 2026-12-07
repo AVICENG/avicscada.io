@@ -7,9 +7,7 @@
 //! producer; callers must apply a bounded retry/backpressure policy or fault
 //! the acquisition session. Events are never silently discarded here.
 
-use crate::acquisition_binding::{
-    AcquisitionSessionIdentity, AuthenticatedAcquisitionBinding,
-};
+use crate::acquisition_binding::{AcquisitionSessionIdentity, AuthenticatedAcquisitionBinding};
 use crate::acquisition_channel::AcquisitionChannelEvent;
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 
@@ -53,17 +51,13 @@ impl AcquisitionRuntimeIngress {
     pub fn bounded(
         capacity: usize,
     ) -> Result<(Self, AcquisitionRuntimeOwnerQueue), AcquisitionRuntimeQueueError> {
-        if !(MIN_ACQUISITION_RUNTIME_QUEUE_CAPACITY
-            ..=MAX_ACQUISITION_RUNTIME_QUEUE_CAPACITY)
+        if !(MIN_ACQUISITION_RUNTIME_QUEUE_CAPACITY..=MAX_ACQUISITION_RUNTIME_QUEUE_CAPACITY)
             .contains(&capacity)
         {
             return Err(AcquisitionRuntimeQueueError::InvalidCapacity);
         }
         let (sender, receiver) = mpsc::sync_channel(capacity);
-        Ok((
-            Self { sender },
-            AcquisitionRuntimeOwnerQueue { receiver },
-        ))
+        Ok((Self { sender }, AcquisitionRuntimeOwnerQueue { receiver }))
     }
 
     /// Non-blocking publication. On saturation or shutdown, the complete
@@ -79,9 +73,7 @@ impl AcquisitionRuntimeIngress {
         };
         match self.sender.try_send(queued) {
             Ok(()) => Ok(()),
-            Err(TrySendError::Full(event)) => {
-                Err(AcquisitionRuntimePublishError::QueueFull(event))
-            }
+            Err(TrySendError::Full(event)) => Err(AcquisitionRuntimePublishError::QueueFull(event)),
             Err(TrySendError::Disconnected(event)) => {
                 Err(AcquisitionRuntimePublishError::OwnerClosed(event))
             }
@@ -92,9 +84,7 @@ impl AcquisitionRuntimeIngress {
 impl AcquisitionRuntimeOwnerQueue {
     /// Pop one event without waiting. The owner uses this when it must stop
     /// processing on an error without discarding the remainder of the queue.
-    pub fn try_pop(
-        &self,
-    ) -> Result<Option<AcquisitionRuntimeEvent>, AcquisitionRuntimeQueueError> {
+    pub fn try_pop(&self) -> Result<Option<AcquisitionRuntimeEvent>, AcquisitionRuntimeQueueError> {
         match self.receiver.try_recv() {
             Ok(event) => Ok(Some(event)),
             Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => Ok(None),
@@ -129,17 +119,16 @@ mod tests {
 
     fn binding() -> AuthenticatedAcquisitionBinding {
         let request = request();
-        AuthenticatedAcquisitionBinding::after_peer_authentication(
-            AcquisitionSessionIdentity {
-                station_id: request.station_id,
-                artifact_id: request.artifact_id,
-                generation: request.generation,
-                worker_id: request.worker_id,
-                driver_instance_id: request.driver_instance_id,
-                worker_epoch: request.worker_epoch,
-                worker_session_id: request.worker_session_id,
-            },
-        ).unwrap()
+        AuthenticatedAcquisitionBinding::after_peer_authentication(AcquisitionSessionIdentity {
+            station_id: request.station_id,
+            artifact_id: request.artifact_id,
+            generation: request.generation,
+            worker_id: request.worker_id,
+            driver_instance_id: request.driver_instance_id,
+            worker_epoch: request.worker_epoch,
+            worker_session_id: request.worker_session_id,
+        })
+        .unwrap()
     }
 
     #[test]
@@ -168,10 +157,12 @@ mod tests {
         let binding = binding();
         let receipt = dispatch_receipt(&request());
         for _ in 0..3 {
-            ingress.try_publish(
-                &binding,
-                AcquisitionChannelEvent::DispatchAccepted(receipt.clone()),
-            ).unwrap();
+            ingress
+                .try_publish(
+                    &binding,
+                    AcquisitionChannelEvent::DispatchAccepted(receipt.clone()),
+                )
+                .unwrap();
         }
         assert_eq!(owner.drain(2).unwrap().len(), 2);
         assert_eq!(owner.drain(2).unwrap().len(), 1);
