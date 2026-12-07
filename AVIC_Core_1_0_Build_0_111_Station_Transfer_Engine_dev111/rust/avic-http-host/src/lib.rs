@@ -13,6 +13,7 @@ use axum::{
     Json, Router,
 };
 use serde::Serialize;
+use avic_security_store::SecurityStore;
 use std::sync::Arc;
 use axum::middleware;
 mod security;
@@ -90,6 +91,33 @@ async fn api_not_implemented() -> impl IntoResponse {
     (StatusCode::NOT_IMPLEMENTED, "engineering_api_not_migrated")
 }
 
+pub struct PersistentSessionVerifier {
+    store: Arc<SecurityStore>,
+}
+
+impl PersistentSessionVerifier {
+    pub fn new(store: Arc<SecurityStore>) -> Self { Self { store } }
+}
+
+impl SessionVerifier for PersistentSessionVerifier {
+    fn verify_session(&self, opaque_token: &str) -> Result<SessionPrincipal, SessionError> {
+        let session = self.store.verify_session(opaque_token).map_err(|_| SessionError::Invalid)?;
+        Ok(SessionPrincipal {
+            user_id: session.user_id,
+            permissions: session.permissions,
+            installation_ids: session.installation_ids,
+            project_ids: session.project_ids,
+            station_ids: session.station_ids,
+            mfa_verified: session.mfa_verified,
+            csrf_hash: session.csrf_hash,
+        })
+    }
+}
+
+pub fn build_router_with_security_store(static_dir: impl Into<PathBuf>, store: Arc<SecurityStore>) -> Router {
+    build_router_with_session_verifier(static_dir, Arc::new(PersistentSessionVerifier::new(store)))
+}
+
 pub fn build_router(static_dir: impl Into<PathBuf>) -> Router {
     build_router_with_session_verifier(static_dir, Arc::new(DenyAllSessions))
 }
@@ -159,7 +187,7 @@ mod tests {
                 project_ids: ["*".to_owned()].into_iter().collect(),
                 station_ids: ["*".to_owned()].into_iter().collect(),
                 mfa_verified: false,
-                csrf_token: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC".into(),
+                csrf_hash: security::sha256_hex("CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"),
             })
         }
     }
