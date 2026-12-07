@@ -12,6 +12,7 @@
 - UI показывает Quality, Generation и Sequence без подмены отсутствующих значений.
 - Дерево использует offset pagination; страницы дочерних узлов загружаются по требованию.
 - Поиск использует Rust endpoint `GET /api/v1/projects/{project_id}/tree/search`; breadcrumb запрашивается у `GET /api/v1/projects/{project_id}/tree/breadcrumbs`.
+- Driver Property Sheet получает конфигурацию через `GET /api/v1/projects/{project_id}/applications/{application_id}/stations/{station_id}/networks/{network_id}/drivers/{driver_id}`. Отдельное разрешение: `engineering.driver.read`. Ответ включает сохранённые Network kind, Driver, Manifest/protocol, transport binding и Device protocol addresses/verified identity.
 - Для каждого объекта доступны контекстное меню (правый клик и кнопка ⋮), открытие Property Sheet, раскрытие/сворачивание, копирование Node ID и пути. Поддержаны Enter/Space, стрелки и Shift+F10.
 - Nav dock сворачивается в узкую полосу. Нижние Console / Validation / Events / Jobs переключаются; для неподключённых сервисов интерфейс прямо показывает отсутствие API.
 - Запросы same-origin используют текущую пользовательскую сессию (`credentials: same-origin`). Секреты, токены и пароли в HTML/JS не хранятся.
@@ -34,7 +35,7 @@
 - Нет WebSocket/SSE подписки; обновление Runtime выполняется вручную.
 - API v1 ограничивает один Runtime snapshot размером до 4096 точек; paging Runtime snapshot ещё не реализован.
 - Нет команд записи, discovery, настройки драйверов, редактирования Station/FBD, alarms/history. Контекстное меню намеренно не показывает New/Edit/Delete/Copy/Paste, пока Rust command API не реализует и не авторизует эти операции.
-- Текущий Rust Tree DTO даёт конфигурационную топологию Network/Driver/Device/Point, но не содержит полного Driver Manifest, transport binding, C Worker process identity, Worker health, lease или generation. Для полноценного Driver Interface требуется отдельный read API от Rust Supervisor/Station composition root; HTML не должен выводить эти поля из имени узла или предполагать протокол.
+- Текущий Rust Tree DTO даёт конфигурационную топологию Network/Driver/Device/Point. Отдельный Driver Interface API раскрывает сохранённые Driver Manifest, protocol, transport binding и Device identity. Он пока не содержит C Worker process identity, Worker health, lease, watchdog или активную Generation; HTML не выводит эти runtime-поля из имени узла или предположений.
 - В текущей модели путь драйвера — `Station → Networks → Network → Driver → Device → Point`. Сами BACnet/IP, BACnet MS/TP, Modbus TCP и Modbus RTU отображаются через сохранённые canonical Network/Driver/Device объекты. Неподтверждённые устройства и discovery observations не превращаются в рабочие Device/Point.
 - Не подтверждено, что static assets смонтированы в продуктовый Rust host.
 - Не считать PR принятым или готовым к эксплуатации до Linux/Windows Rust CI, browser tests и host integration.
