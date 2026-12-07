@@ -1,3 +1,6 @@
+#ifndef _WIN32
+#define _GNU_SOURCE
+#endif
 #include "telemetry_publisher.h"
 
 #ifdef NDEBUG
@@ -5,6 +8,11 @@
 #endif
 #include <assert.h>
 #include <string.h>
+#ifndef _WIN32
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#endif
 #ifndef _WIN32
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -272,9 +280,11 @@ static void test_mapped_batch_delivers_only_allowlisted_points(void)
         if (!json_is_object(batch)
             || json_integer_value(json_object_get(batch, "schema_version")) != 1
             || !json_is_object(item)
+            || !json_is_string(json_object_get(item, "point_id"))
             || strcmp(json_string_value(json_object_get(item, "point_id")),
                       "ahu.supply_temp") != 0
             || json_integer_value(json_object_get(item, "value")) != 1234
+            || !json_is_string(json_object_get(item, "quality"))
             || strcmp(json_string_value(json_object_get(item, "quality")), "GOOD") != 0
             || json_integer_value(json_object_get(item, "sequence")) != 1
             || !json_is_null(json_object_get(item, "source_timestamp_ns"))
