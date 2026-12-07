@@ -786,6 +786,7 @@ pub(crate) struct StagedStartDriverInstance {
     running_deadline: Option<std::time::Instant>,
     phase: StagedStartPhase,
     session_id: Option<String>,
+    active_binding: Option<TrustedWorkerIngressBinding>,
     process_identity: Option<ProcessIdentity>,
     binding_prepare_attempted: bool,
     /// A bounded PrepareBinding reply timeout is ambiguous: the owner may still apply it.
@@ -1044,6 +1045,7 @@ impl StagedStartDriverInstance {
             running_deadline: None,
             phase: StagedStartPhase::AwaitReady,
             session_id: None,
+            active_binding: None,
             process_identity: None,
             binding_prepare_attempted: false,
             binding_prepare_uncertain: false,
@@ -1258,6 +1260,7 @@ impl StagedStartDriverInstance {
         {
             return Err("driver_instance_runtime_binding_identity_mismatch");
         }
+        self.active_binding = Some(binding.clone());
         let now_monotonic_ms = deps
             .runtime_client
             .monotonic_now_ms()
@@ -1372,6 +1375,29 @@ impl StagedStartDriverInstance {
             )
             .map_err(|_| "driver_instance_active_session_attach_failed")?;
         self.active_session_attached = true;
+
+        // Only after Worker reached Running and the exact ACTIVE binding was
+        // attached do we register signed cyclic reads in the Station scheduler.
+        if let Some(plan) = self.manifest.acquisition_plan.clone() {
+            let binding = self.active_binding.clone()
+                .ok_or("driver_instance_active_binding_missing")?;
+            let needs_bacnet_device = plan.tasks.iter().any(|task| {
+                matches!(task.operation, crate::acquisition_plan::AcquisitionPlanOperation::BacnetReadProperty { .. })
+            });
+            let bacnet_device_instance = if needs_bacnet_device {
+                self.prepared.spec.initial_config.as_ref()
+                    .and_then(|config| config.get("device_instance"))
+                    .and_then(Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+            } else {
+                None
+            };
+            deps.runtime_client.register_acquisition_plan(
+                plan,
+                binding,
+                bacnet_device_instance,
+            )?;
+        }
 
         if table
             .transition_durable(
