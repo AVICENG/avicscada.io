@@ -32,9 +32,10 @@ use std::{
     net::SocketAddr,
     path::PathBuf,
     sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{net::TcpListener, sync::Semaphore};
+use tower_http::timeout::TimeoutLayer;
 
 const SESSION_COOKIE: &str = "avic_workbench_session";
 const TREE_READ_SCOPE: &str = "engineering.tree.read";
@@ -396,6 +397,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .merge(tree_router)
         .with_state(state.clone())
         .layer(DefaultBodyLimit::max(16 * 1024))
+        .layer(TimeoutLayer::new(Duration::from_secs(30)))
         .layer(middleware::from_fn(security_headers));
 
     let address: SocketAddr = env::var("AVIC_LISTEN_ADDR")
