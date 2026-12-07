@@ -6,7 +6,9 @@
 //! by a browser. The caller still owns cookie, Origin and CSRF transport policy.
 
 use crate::{
-    rbac::{authorize, AuthorizationDecision, AuthorizationScope, AuthenticatedPrincipal, PermissionId},
+    rbac::{
+        authorize, AuthenticatedPrincipal, AuthorizationDecision, AuthorizationScope, PermissionId,
+    },
     store::{SecurityStoreError, UserSessionStore},
     TokenHash,
 };
