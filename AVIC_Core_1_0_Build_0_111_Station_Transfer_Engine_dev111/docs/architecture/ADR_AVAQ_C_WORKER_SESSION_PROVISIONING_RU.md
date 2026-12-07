@@ -75,6 +75,7 @@ AVAQ — отдельный канал запросов сбора данных 
 | Rust AVAQ channel/session validation and Station Runtime endpoint tasks | IMPLEMENTED, CI pending |
 | BACnet/IP strict typed AVAQ request/result contract | IMPLEMENTED, narrow first slice |
 | AVAQ endpoint dispatch-task registry, descriptor validation, explicit stop/join | IMPLEMENTED; platform endpoint bind is still external |
+| Authenticated peer + Runtime session-ready signal and START gate API | IMPLEMENTED in transport manager; Host staged-start wiring pending |
 | Separate `acquisition` descriptor injection helper | IMPLEMENTED; Host staged-start wiring and C parsing remain pending |
 | Host-created AVAQ endpoint factory and staged-start integration | NOT IMPLEMENTED |
 | C BACnet Worker AVAQ connect/handshake | NOT IMPLEMENTED |
