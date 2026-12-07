@@ -253,7 +253,7 @@ fn validate_settings(settings: &ChannelSettings) -> Result<(), ()> {
             if host.trim().is_empty() || host.len() > 255 || *port == 0 || !(50..=60_000).contains(timeout_ms) { return Err(()); }
         }
         ChannelSettings::ModbusRtu { baud_rate, data_bits, stop_bits, timeout_ms, .. } => {
-            if !valid_baud(*baud_rate) || !(5..=8).contains(data_bits) || !matches!(stop_bits, 1 | 2) || !(100..=10_000).contains(timeout_ms) { return Err(()); }
+            if !valid_baud(*baud_rate) || !(5..=8).contains(data_bits) || !matches!(*stop_bits, 1 | 2) || !(100..=10_000).contains(timeout_ms) { return Err(()); }
         }
     }
     Ok(())
