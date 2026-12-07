@@ -24,7 +24,13 @@ jobs:
         with:
           node-version: 22
       - name: Check JavaScript syntax
-        run: node --check web/engineering-tree/tree.js
+        run: |
+          node --check web/engineering-tree/tree.js
+          grep -q 'new AbortController()' web/engineering-tree/tree.js
+          grep -q 'signal:state.activeController?.signal' web/engineering-tree/tree.js
+          grep -q 'viewEpoch' web/engineering-tree/tree.js
+          grep -q 'loadingNodes' web/engineering-tree/tree.js
+          grep -q 'isAbortError' web/engineering-tree/tree.js
       - name: Check required static assets
         run: |
           test -s web/engineering-tree/index.html
