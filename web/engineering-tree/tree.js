@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { projectId: "", selected: null, runtimeByStation: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false };
+const state = { projectId: "", selected: null, runtimeByStation: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, csrfToken: null, userId: null, authenticated: false };
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
@@ -20,6 +20,75 @@ async function getJson(path) {
   }
   return response.json();
 }
+async function postJson(path, body, csrf = false) {
+  const headers={ "Accept":"application/json", "Content-Type":"application/json" };
+  if(csrf && state.csrfToken) headers["X-CSRF-Token"]=state.csrfToken;
+  const response=await fetch(path,{method:"POST",credentials:"same-origin",headers,cache:"no-store",body:JSON.stringify(body)});
+  if(!response.ok) {
+    const detail=await response.text().catch(()=>"");
+    const error=new Error(detail||`HTTP ${response.status}`);
+    error.status=response.status;
+    throw error;
+  }
+  if(response.status===204) return null;
+  return response.json();
+}
+function showAuthGate(message="") {
+  $("auth-gate").hidden=false;
+  $("logout-button").hidden=true;
+  $("user-indicator").title="Требуется вход";
+  $("login-error").textContent=message;
+  $("login-error").hidden=!message;
+  $("login-username").focus();
+}
+function hideAuthGate(userId) {
+  $("auth-gate").hidden=true;
+  $("logout-button").hidden=false;
+  $("user-indicator").title="Сессия: "+userId;
+  state.userId=userId;
+  state.authenticated=true;
+}
+async function initializeSession(initialProject) {
+  try {
+    const session=await getJson("/api/v1/auth/session");
+    hideAuthGate(session.user_id);
+    if(initialProject) await openProject(initialProject);
+    else setStatus("Сессия подтверждена · введите Project ID",true);
+  } catch(error) {
+    state.authenticated=false;
+    if(error.status===401) showAuthGate();
+    else { showAuthGate("Rust HTTP Host недоступен: "+error.message); setStatus("Ошибка подключения к Rust HTTP Host",false); }
+  }
+}
+$("login-form").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const button=$("login-submit");button.disabled=true;
+  $("login-error").hidden=true;
+  try {
+    const result=await postJson("/api/v1/auth/login",{username:$("login-username").value,password:$("login-password").value});
+    state.csrfToken=result.csrf_token;
+    $("login-password").value="";
+    const session=await getJson("/api/v1/auth/session");
+    hideAuthGate(session.user_id);
+    setStatus("Вход выполнен · Rust session подтверждена",true);
+    if(state.projectId) await openProject(state.projectId);
+    else if(new URLSearchParams(location.search).get("project")) await openProject(new URLSearchParams(location.search).get("project"));
+  } catch(error) {
+    $("login-password").value="";
+    $("login-error").textContent=error.status===401?"Неверное имя пользователя или пароль.":error.status===403?"Запрос входа отклонён политикой Origin.":"Не удалось войти: "+error.message;
+    $("login-error").hidden=false;
+  } finally { button.disabled=false; }
+});
+$("logout-button").addEventListener("click",async()=>{
+  if(!state.csrfToken) { state.authenticated=false;showAuthGate("Сессия требует повторного входа.");return; }
+  try {
+    await postJson("/api/v1/auth/logout",{},true);
+    state.csrfToken=null;state.userId=null;state.authenticated=false;
+    $("tree-root").replaceChildren();state.nodes.clear();state.selected=null;
+    setStatus("Сессия завершена");
+    showAuthGate();
+  } catch(error) { setStatus("Не удалось завершить сессию: "+error.message,false); }
+});
 function makeTreeUrl(parentId, offset = 0) {
   const q = new URLSearchParams({ parent_id:parentId, offset:String(offset), limit:"100" });
   return `/api/v1/projects/${encodeURIComponent(state.projectId)}/tree/children?${q}`;
@@ -366,4 +435,4 @@ $("close-view").addEventListener("click",()=>{
   $("refresh-runtime").disabled=true;
 });
 const params=new URLSearchParams(location.search);const initial=params.get("project");
-if(initial)openProject(initial);else setStatus("Введите Project ID для подключения к Rust API");
+initializeSession(initial);
