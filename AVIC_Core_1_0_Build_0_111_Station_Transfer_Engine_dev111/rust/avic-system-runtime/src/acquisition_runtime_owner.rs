@@ -119,7 +119,7 @@ impl AcquisitionRuntimeOwner {
         })
     }
 
-    /// Install a channel only after the platform transport authenticated the
+    /// Install a Worker session only after the platform transport authenticated the
     /// OS peer and Station Runtime issued a live control-plane binding.
     pub fn install_worker_session(
         &mut self,
@@ -362,7 +362,9 @@ impl AcquisitionRuntimeOwner {
                     )?;
                 }
                 AcquisitionChannelEvent::ProtocolResponse(response) => {
-                    let request = self.in_flight.get(&queued.identity.worker_id)
+                    let request = self
+                        .in_flight
+                        .get(&queued.identity.worker_id)
                         .ok_or(AcquisitionRuntimeOwnerError::SessionIdentityMismatch)?;
                     response
                         .validate_for(request)
@@ -853,7 +855,10 @@ mod tests {
             transport: AcquisitionTransport::ModbusTcp,
             point_ids: vec!["point-a".into()],
             operation: AcquisitionOperation::ModbusRead {
-                unit_id: 1, function: 3, address: 100, count: 1,
+                unit_id: 1,
+                function: 3,
+                address: 100,
+                count: 1,
             },
             dispatch_sequence: 12,
             timeout: std::time::Duration::from_secs(1),
