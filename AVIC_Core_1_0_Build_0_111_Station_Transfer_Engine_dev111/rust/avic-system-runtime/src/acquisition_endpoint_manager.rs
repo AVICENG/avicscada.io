@@ -53,6 +53,7 @@ pub fn validate_acquisition_descriptor(
     let mut allowed = vec![
         "endpoint",
         "expected_server_pid",
+        "expected_server_start_token",
         "connect_timeout_ms",
         "io_timeout_ms",
         "worker_id",
@@ -82,6 +83,11 @@ pub fn validate_acquisition_descriptor(
         .and_then(Value::as_u64)
         .filter(|value| *value > 0 && *value <= u32::MAX as u64)
         .ok_or("avaq_endpoint_server_pid_invalid")?;
+    object
+        .get("expected_server_start_token")
+        .and_then(Value::as_u64)
+        .filter(|value| *value > 0)
+        .ok_or("avaq_endpoint_server_start_token_invalid")?;
     for key in ["connect_timeout_ms", "io_timeout_ms"] {
         object
             .get(key)
@@ -305,6 +311,7 @@ mod tests {
         let mut value = serde_json::json!({
             "endpoint": "/run/avic/avaq/worker-1.sock",
             "expected_server_pid": 100,
+            "expected_server_start_token": 123456,
             "connect_timeout_ms": 1000,
             "io_timeout_ms": 2000,
             "worker_id": "worker-1",
