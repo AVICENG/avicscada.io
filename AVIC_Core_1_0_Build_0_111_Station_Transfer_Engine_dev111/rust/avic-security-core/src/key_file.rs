@@ -305,6 +305,7 @@ mod platform {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use crate::key_file::ProtectedKeyFile;
         use crate::secret_store::SecretStore;
         use std::os::unix::fs::{symlink, PermissionsExt};
         use tempfile::tempdir;
