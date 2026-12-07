@@ -31,6 +31,12 @@ jobs:
           grep -q 'viewEpoch' web/engineering-tree/tree.js
           grep -q 'loadingNodes' web/engineering-tree/tree.js
           grep -q 'isAbortError' web/engineering-tree/tree.js
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - name: Run browser race regression
+        run: node --test web/engineering-tree/tests/workbench-race.test.mjs
       - name: Check required static assets
         run: |
           test -s web/engineering-tree/index.html
