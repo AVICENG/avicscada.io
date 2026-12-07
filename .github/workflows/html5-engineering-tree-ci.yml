@@ -48,5 +48,7 @@ jobs:
           grep -q 'engineering.driver.read' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/src/lib.rs
           grep -q 'loadDriverInterface' web/engineering-tree/tree.js
           grep -q 'Physical Points' web/engineering-tree/tree.js
+          grep -q 'Supervisor Runtime' web/engineering-tree/tree.js
+          grep -q 'Runtime API not connected' web/engineering-tree/tree.js
           grep -q 'points: Vec<Point>' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/src/lib.rs
           grep -q 'PointOwner::Physical' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-core/src/engineering_tree_service.rs
