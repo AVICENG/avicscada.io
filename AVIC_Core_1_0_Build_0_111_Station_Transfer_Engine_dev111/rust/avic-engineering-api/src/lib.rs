@@ -709,6 +709,18 @@ async fn runtime_points(
         return Err(ApiError::Unavailable);
     }
 
+    // Fence a request that cloned the previous Runtime handle immediately
+    // before a Generation replacement/unregister operation.
+    let active_generation = state
+        .runtimes
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?
+        .expected_generation;
+    if active_generation != expected_generation {
+        return Err(ApiError::Conflict);
+    }
+
     let points = snapshot
         .points
         .into_iter()
