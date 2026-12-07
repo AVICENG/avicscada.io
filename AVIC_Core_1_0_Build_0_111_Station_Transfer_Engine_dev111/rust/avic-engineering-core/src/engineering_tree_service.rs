@@ -10,7 +10,7 @@ use crate::tree_api::{
     breadcrumbs_with_station_resources, children_with_station_resources,
     search_with_station_resources, TreeError, TreeNode, TreePage, TreeQuery,
 };
-use crate::{station_model::{DriverInstance, DriverManifest, Network, StationModelError}, BlockTypeRegistry};
+use crate::{station_model::{DriverInstance, DriverManifest, Network}, BlockTypeRegistry};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineeringTreeReadError {
@@ -196,8 +196,9 @@ mod tests {
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
         standard_logic_block_registry,
         station_model::{
-            Point, PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
-            ScalarType, Station, StationDomainDocument, UnitDimension,
+            Device, DriverInstance, DriverManifest, Network, NetworkKind, Point, PointAccess,
+            PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics, ScalarType,
+            Station, StationDomainDocument, TransportBinding, TransportKind, UnitDimension,
             STATION_MODEL_SCHEMA_VERSION,
         },
         tree_api::{TreeNodeKind, DEFAULT_PAGE_SIZE},
@@ -361,4 +362,57 @@ mod tests {
         drop(service);
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn driver_details_resolve_exact_manifest_transport_and_devices() {
+        let (registry, project, root) = fixture();
+        let store = DurableProjectStore::open(&root).unwrap();
+        store.create(project, "engineer-a", &registry).unwrap();
+        let mut document = station_fixture();
+        document.driver_catalog.push(DriverManifest {
+            id: "bacnet-ip".into(),
+            version: 1,
+            protocol: ProtocolId("bacnet".into()),
+            supported_transports: vec![TransportKind::Ip],
+        });
+        document.stations[0].networks.push(Network {
+            id: "building-lan".into(),
+            name: "Building LAN".into(),
+            revision: 4,
+            kind: NetworkKind::Ip,
+            drivers: vec![DriverInstance {
+                id: "bacnet-main".into(),
+                name: "BACnet/IP".into(),
+                revision: 2,
+                manifest_id: "bacnet-ip".into(),
+                manifest_version: 1,
+                transport: TransportBinding::Ip {
+                    host: "10.10.10.2".into(),
+                    port: 47808,
+                },
+                devices: vec![Device {
+                    id: "ahu-1".into(),
+                    name: "AHU Controller".into(),
+                    revision: 1,
+                    protocol_address: "device:1001".into(),
+                    verified_identity: None,
+                }],
+            }],
+        });
+        store.create_station_domain(document, "engineer-a", &registry).unwrap();
+        let service = EngineeringTreeReadService::new(store, registry);
+        let details = service.station_driver_details(
+            "site-a", "scada-app", "station-a", "building-lan", "bacnet-main",
+        ).unwrap().unwrap();
+        assert_eq!(details.manifest.unwrap().protocol, ProtocolId("bacnet".into()));
+        assert_eq!(details.driver.transport, TransportBinding::Ip {
+            host: "10.10.10.2".into(), port: 47808,
+        });
+        assert_eq!(details.driver.devices[0].protocol_address, "device:1001");
+        assert!(service.station_driver_details(
+            "site-a", "scada-app", "station-a", "wrong-network", "bacnet-main",
+        ).unwrap().is_none());
+        drop(service);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
 }
