@@ -13,6 +13,10 @@ pub mod ingress_journal;
 #[path = "ingress_journal_store.rs"]
 pub mod ingress_journal_store;
 
+use crate::acquisition_scheduler::{
+    AcquisitionJob, AcquisitionScheduler, AcquisitionSchedulerError, AcquisitionSchedulerStats,
+    AcquisitionTask, ExpiredAcquisition, MAX_JOBS_PER_POLL,
+};
 use crate::control_protocol::{
     ControlEnvelope, ControlMessageType, ControlProtocolError, CONTROL_PROTOCOL_VERSION,
 };
@@ -30,6 +34,7 @@ use crate::startup_grace::{
     StartupGraceError,
 };
 use crate::station_deployment_identity::StationDeploymentIdentity;
+use crate::station_manifest_set::VerifiedStationManifestSet;
 use crate::worker_ingress::TrustedWorkerIngressBinding;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -197,7 +202,27 @@ pub enum RuntimeTransitionError {
     BindingsStillOwned,
     FbdScheduleNotConfigured,
     DeploymentIdentityMismatch,
+    AcquisitionScheduler(AcquisitionSchedulerError),
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StationAcquisitionError {
+    InvalidRuntimeState(StationRuntimeState),
+    MissingVerifiedManifestSet,
+    ManifestIdentityMismatch,
+    UnknownDriverInstance,
+    PointNotInManifest(String),
+    WorkerBindingRejected,
+    WorkerBindingMismatch,
+    Scheduler(AcquisitionSchedulerError),
+}
+
+impl From<AcquisitionSchedulerError> for StationAcquisitionError {
+    fn from(value: AcquisitionSchedulerError) -> Self {
+        Self::Scheduler(value)
+    }
+}
+
 
 /// Single-writer Point/Signal state owned by one Station Runtime instance.
 /// Mutation requires &mut self; readers obtain consistent cloned snapshots.
@@ -207,6 +232,11 @@ pub struct StationRuntime {
     generation: u64,
     /// Set once from the sealed verified Manifest set before activation.
     deployment_identity: Option<StationDeploymentIdentity>,
+    /// Signed manifest-derived point catalog required before acquisition tasks
+    /// can be registered by the trusted Runtime acquisition planner.
+    verified_manifest_set: Option<VerifiedStationManifestSet>,
+    /// Single-writer acquisition scheduler; no Worker process handles live here.
+    acquisition_scheduler: AcquisitionScheduler,
     state: StationRuntimeState,
     points: BTreeMap<String, PointValue>,
     /// Runtime-owned binding admission state; Supervisor owns process lifecycle.
@@ -254,10 +284,14 @@ impl StationRuntime {
         if generation == 0 {
             return Err(RuntimeTransitionError::InvalidGeneration);
         }
+        let acquisition_scheduler = AcquisitionScheduler::new(station_id.clone(), generation)
+            .map_err(RuntimeTransitionError::AcquisitionScheduler)?;
         Ok(Self {
             station_id,
             generation,
             deployment_identity: None,
+            verified_manifest_set: None,
+            acquisition_scheduler,
             state: StationRuntimeState::Prepared,
             points: BTreeMap::new(),
             control_bindings: ControlBindingRegistry::new(),
@@ -597,6 +631,9 @@ impl StationRuntime {
             return Err(RuntimeTransitionError::BindingsStillOwned);
         }
         self.generation = generation;
+        self.acquisition_scheduler = AcquisitionScheduler::new(self.station_id.clone(), generation)
+            .map_err(RuntimeTransitionError::AcquisitionScheduler)?;
+        self.verified_manifest_set = None;
         self.points.clear();
         self.fbd_engine = None;
         self.fbd_scheduler = None;
