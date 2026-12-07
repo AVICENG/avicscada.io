@@ -479,6 +479,30 @@ async fn runtime_points(
         Err(_elapsed) => return Err(ApiError::Unavailable),
     };
 
+    let tree = state.tree.clone();
+    let current_catalog = run_read(state.clone(), {
+        let tree = tree.clone();
+        let project_id = key.project_id.clone();
+        let application_id = key.application_id.clone();
+        let station_id = key.station_id.clone();
+        move || {
+            tree.station_point_catalog(&project_id, &application_id, &station_id)
+                .and_then(|catalog| {
+                    catalog.ok_or_else(|| {
+                        EngineeringTreeReadError::Projection(TreeError::UnknownNode(
+                            format!("station/{}/{}", application_id, station_id),
+                        ))
+                    })
+                })
+        }
+    })
+    .await?;
+    if current_catalog.application_revision != application_revision
+        || current_catalog.station_revision != station_revision
+    {
+        return Err(ApiError::Conflict);
+    }
+
     if snapshot.station_id != key.station_id
         || snapshot.deployment_identity.as_ref().is_some_and(|identity| {
             identity.project_id() != key.project_id
