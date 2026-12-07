@@ -173,7 +173,6 @@ fn unix_open_dir_at(
     require_service_owner: bool,
 ) -> Result<std::os::fd::OwnedFd, ArtifactResolveError> {
     use std::os::fd::{AsRawFd, FromRawFd};
-    use std::os::unix::ffi::OsStrExt;
     let name = std::ffi::CString::new(segment.as_bytes())
         .map_err(|_| ArtifactResolveError::InvalidTrustConfig("trust_path_component_invalid"))?;
     let fd = unsafe {
