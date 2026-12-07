@@ -18,9 +18,7 @@ pub const ACQUISITION_MAX_MESSAGE_BYTES: usize = 1_048_576;
 pub const ACQUISITION_MAX_TIMEOUT_MS: u32 = 60_000;
 
 fn valid_id(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && value.bytes().all(|byte| byte.is_ascii_graphic())
+    !value.is_empty() && value.len() <= 128 && value.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -389,14 +387,10 @@ impl AcquisitionReadRequest {
                 return Err(AcquisitionContractError::DuplicateBinding);
             }
             match &self.operation {
-                AcquisitionOperation::ModbusRead { count, .. }
-                    if binding.value_index >= *count =>
-                {
+                AcquisitionOperation::ModbusRead { count, .. } if binding.value_index >= *count => {
                     return Err(AcquisitionContractError::InvalidBindings);
                 }
-                AcquisitionOperation::BacnetReadProperty { .. }
-                    if binding.value_index != 0 =>
-                {
+                AcquisitionOperation::BacnetReadProperty { .. } if binding.value_index != 0 => {
                     return Err(AcquisitionContractError::InvalidBindings);
                 }
                 _ => {}
@@ -456,11 +450,20 @@ impl AcquisitionDispatchReceipt {
     ) -> Result<(), AcquisitionContractError> {
         request.validate()?;
         validate_common_identity(
-            &self.contract, self.major_version, self.minor_version,
-            &self.station_id, &self.artifact_id, self.generation,
-            &self.worker_id, &self.driver_instance_id, self.worker_epoch,
-            &self.worker_session_id, &self.task_id, self.dispatch_sequence,
-            self.correlation_id, request,
+            &self.contract,
+            self.major_version,
+            self.minor_version,
+            &self.station_id,
+            &self.artifact_id,
+            self.generation,
+            &self.worker_id,
+            &self.driver_instance_id,
+            self.worker_epoch,
+            &self.worker_session_id,
+            &self.task_id,
+            self.dispatch_sequence,
+            self.correlation_id,
+            request,
         )?;
         if self.accepted_at_ns < request.issued_at_ns || self.accepted_at_ns > request.deadline_ns {
             return Err(AcquisitionContractError::InvalidTimestamp);
@@ -476,11 +479,20 @@ impl AcquisitionProtocolResponse {
     ) -> Result<(), AcquisitionContractError> {
         request.validate()?;
         validate_common_identity(
-            &self.contract, self.major_version, self.minor_version,
-            &self.station_id, &self.artifact_id, self.generation,
-            &self.worker_id, &self.driver_instance_id, self.worker_epoch,
-            &self.worker_session_id, &self.task_id, self.dispatch_sequence,
-            self.correlation_id, request,
+            &self.contract,
+            self.major_version,
+            self.minor_version,
+            &self.station_id,
+            &self.artifact_id,
+            self.generation,
+            &self.worker_id,
+            &self.driver_instance_id,
+            self.worker_epoch,
+            &self.worker_session_id,
+            &self.task_id,
+            self.dispatch_sequence,
+            self.correlation_id,
+            request,
         )?;
         if self.received_at_ns < request.issued_at_ns || self.received_at_ns > request.deadline_ns {
             return Err(AcquisitionContractError::InvalidTimestamp);
@@ -490,11 +502,19 @@ impl AcquisitionProtocolResponse {
             return Err(AcquisitionContractError::InvalidResult);
         }
         match self.status {
-            AcquisitionProtocolStatus::ResponseReceived if self.protocol_error_code.is_none() => Ok(()),
-            AcquisitionProtocolStatus::ResponseReceived => Err(AcquisitionContractError::InvalidResult),
+            AcquisitionProtocolStatus::ResponseReceived if self.protocol_error_code.is_none() => {
+                Ok(())
+            }
+            AcquisitionProtocolStatus::ResponseReceived => {
+                Err(AcquisitionContractError::InvalidResult)
+            }
             AcquisitionProtocolStatus::ProtocolError
             | AcquisitionProtocolStatus::Abort
-            | AcquisitionProtocolStatus::Reject if has_error => Ok(()),
+            | AcquisitionProtocolStatus::Reject
+                if has_error =>
+            {
+                Ok(())
+            }
             AcquisitionProtocolStatus::ProtocolError
             | AcquisitionProtocolStatus::Abort
             | AcquisitionProtocolStatus::Reject => Err(AcquisitionContractError::InvalidResult),
@@ -511,11 +531,20 @@ impl AcquisitionDispatchNack {
     ) -> Result<(), AcquisitionContractError> {
         request.validate()?;
         validate_common_identity(
-            &self.contract, self.major_version, self.minor_version,
-            &self.station_id, &self.artifact_id, self.generation,
-            &self.worker_id, &self.driver_instance_id, self.worker_epoch,
-            &self.worker_session_id, &self.task_id, self.dispatch_sequence,
-            self.correlation_id, request,
+            &self.contract,
+            self.major_version,
+            self.minor_version,
+            &self.station_id,
+            &self.artifact_id,
+            self.generation,
+            &self.worker_id,
+            &self.driver_instance_id,
+            self.worker_epoch,
+            &self.worker_session_id,
+            &self.task_id,
+            self.dispatch_sequence,
+            self.correlation_id,
+            request,
         )?;
         if self.rejected_at_ns < request.issued_at_ns || self.rejected_at_ns > request.deadline_ns {
             return Err(AcquisitionContractError::InvalidTimestamp);
@@ -654,9 +683,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn dispatch_receipt(
-        request: &AcquisitionReadRequest,
-    ) -> AcquisitionDispatchReceipt {
+    pub(crate) fn dispatch_receipt(request: &AcquisitionReadRequest) -> AcquisitionDispatchReceipt {
         AcquisitionDispatchReceipt {
             contract: request.contract.clone(),
             major_version: request.major_version,
@@ -698,9 +725,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn dispatch_nack(
-        request: &AcquisitionReadRequest,
-    ) -> AcquisitionDispatchNack {
+    pub(crate) fn dispatch_nack(request: &AcquisitionReadRequest) -> AcquisitionDispatchNack {
         AcquisitionDispatchNack {
             contract: request.contract.clone(),
             major_version: request.major_version,
