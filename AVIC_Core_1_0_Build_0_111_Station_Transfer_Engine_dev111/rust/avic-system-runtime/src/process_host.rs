@@ -1027,6 +1027,29 @@ pub(crate) fn verify_process_start_token(_: &ProcessIdentity) -> io::Result<bool
     Ok(false)
 }
 
+/// Read the effective UID/GID of the exact Worker PID and recheck its
+/// measured process-start token to prevent PID reuse during credential capture.
+#[cfg(target_os = "linux")]
+pub(crate) fn process_user_ids(identity: &ProcessIdentity) -> io::Result<(u32, u32)> {
+    if !verify_process_start_token(identity)? {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Worker process identity changed"));
+    }
+    let status = std::fs::read_to_string(format!("/proc/{}/status", identity.pid))?;
+    let parse_effective = |key: &str| -> io::Result<u32> {
+        let line = status.lines().find(|line| line.starts_with(key))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing process credential"))?;
+        let value = line.split_whitespace().nth(2)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "malformed process credential"))?;
+        value.parse::<u32>().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid process credential"))
+    };
+    let uid = parse_effective("Uid:")?;
+    let gid = parse_effective("Gid:")?;
+    if !verify_process_start_token(identity)? {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Worker process identity changed during credential capture"));
+    }
+    Ok((uid, gid))
+}
+
 #[cfg(target_os = "linux")]
 fn linux_process_start_token(pid: u32) -> io::Result<u64> {
     let path = format!("/proc/{pid}/stat");
