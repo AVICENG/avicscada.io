@@ -379,6 +379,16 @@ mod tests {
     }
 
     #[test]
+    fn server_process_start_token_is_mandatory() {
+        let mut value = descriptor();
+        value["expected_server_start_token"] = serde_json::json!(0);
+        assert_eq!(
+            validate_acquisition_descriptor(&value, &identity()),
+            Err("avaq_endpoint_server_start_token_invalid")
+        );
+    }
+
+    #[test]
     fn runtime_generation_must_equal_epoch() {
         let mut value = identity();
         value.runtime_generation = 13;
