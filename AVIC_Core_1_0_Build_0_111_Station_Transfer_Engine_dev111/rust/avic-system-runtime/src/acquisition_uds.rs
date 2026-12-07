@@ -193,7 +193,7 @@ impl AcquisitionUdsConnection {
     /// Read and validate one Worker AVAQ event under a fixed I/O deadline.
     pub fn receive_event(
         &mut self,
-    ) -> Result<AcquisitionChannelEvent, AcquisitionUdsError> {
+    ) -> Result<Option<AcquisitionChannelEvent>, AcquisitionUdsError> {
         self.stream.set_read_timeout(Some(self.io_timeout))?;
         let mut header = [0u8; ACQUISITION_FRAME_HEADER_SIZE];
         self.stream.read_exact(&mut header)?;
@@ -209,7 +209,7 @@ impl AcquisitionUdsConnection {
         self.stream.read_exact(&mut frame[ACQUISITION_FRAME_HEADER_SIZE..])?;
         let (_, event) = self.channel.accept_worker_frame(&frame)
             .map_err(AcquisitionUdsError::Channel)?;
-        event.ok_or(AcquisitionUdsError::InvalidFrameLength)
+        Ok(event)
     }
 }
 
