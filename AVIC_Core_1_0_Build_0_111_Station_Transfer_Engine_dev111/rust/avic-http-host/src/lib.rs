@@ -57,8 +57,7 @@ impl HostConfig {
         };
         let static_dir = match std::env::var_os("AVIC_WORKBENCH_STATIC_DIR") {
             Some(value) => PathBuf::from(value),
-            None => Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../avic_core/ui/static"),
+            None => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../avic_core/ui/static"),
         };
         Self::new(bind, static_dir)
     }
