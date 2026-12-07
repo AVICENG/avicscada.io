@@ -308,7 +308,7 @@ pub struct AcquisitionFrameSequenceAcceptance {
     pub duplicate: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AcquisitionFrameSequenceToken {
     expected_last_sequence: u64,
     header: AcquisitionFrameHeader,
