@@ -160,11 +160,10 @@ Worker не имеет права подменять `station_id`, `generation`,
 
 | Возможность | Статус на момент ADR |
 |---|---|
-| Scheduler plans bounded read jobs | SPECIFIED / PRESENT IN SOURCE; CI has a failing Linux runtime test in the inspected PR revision |
+| Scheduler plans bounded read jobs | PRESENT IN SOURCE; prior Linux failure had an explicit lock-release fix added in PR #186; latest CI pending |
 | Telemetry Data Plane v1 framing/ingress | PRESENT IN SOURCE; not proof of acquisition dispatch |
 | Typed request/result schemas + `AVAQ` frame codec | IMPLEMENTED IN PR #186; CI pending |
 | Authenticated Acquisition IPC endpoints (Windows/ Linux) | NOT IMPLEMENTED |
-| Scheduler → authenticated Worker dispatch adapter | NOT VERIFIED / NOT IMPLEMENTED |
 | Scheduler → authenticated Worker dispatch adapter | NOT VERIFIED / NOT IMPLEMENTED |
 | C BACnet/Modbus read execution through this contract | NOT VERIFIED |
 | Read Result → Point Runtime end-to-end | NOT VERIFIED |
