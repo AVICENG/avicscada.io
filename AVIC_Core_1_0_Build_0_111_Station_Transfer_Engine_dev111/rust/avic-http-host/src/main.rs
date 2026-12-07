@@ -24,7 +24,7 @@ use axum::{
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
-    Extension, Json, Router,
+    Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -393,7 +393,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/auth/login", post(login))
         .route("/api/v1/auth/session", get(current_session))
         .route("/api/v1/auth/logout", post(logout))
-        .merge(tree_router)
+        .merge(tree_router.with_state::<HostState>(()))
         .with_state(state.clone())
         .layer(DefaultBodyLimit::max(16 * 1024))
         .layer(TimeoutLayer::new(Duration::from_secs(30)))
