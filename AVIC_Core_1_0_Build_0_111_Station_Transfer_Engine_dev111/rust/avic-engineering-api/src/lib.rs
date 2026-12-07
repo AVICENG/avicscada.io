@@ -654,8 +654,18 @@ mod tests {
     use super::*;
     use avic_engineering_core::{
         durable_project_store::DurableProjectStore,
-        engineering_tree_service::EngineeringTreeReadService, project_model::SystemProject,
+        engineering_tree_service::EngineeringTreeReadService,
+        project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
+        station_model::{
+            Point, PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
+            ScalarType, Station, StationDomainDocument, UnitDimension,
+            STATION_MODEL_SCHEMA_VERSION,
+        },
         standard_logic_block_registry,
+    };
+    use avic_system_runtime::{
+        station_control_service::{StationMonotonicClock, StationRuntimeControlService},
+        station_runtime::StationRuntime,
     };
     use axum::{body::to_bytes, http::Request as HttpRequest};
     use tempfile::{tempdir, TempDir};
