@@ -49,6 +49,9 @@ pub struct AcquisitionTask {
     pub task_id: String,
     pub worker_id: String,
     pub driver_instance_id: String,
+    /// Epoch and session are issued by the active Station binding for this Worker.
+    pub worker_epoch: u64,
+    pub worker_session_id: String,
     pub transport: AcquisitionTransport,
     /// Canonical Station Point IDs covered by this read operation.
     pub point_ids: Vec<String>,
@@ -62,7 +65,8 @@ pub struct AcquisitionTask {
 pub enum AcquisitionSchedulerError {
     InvalidStationIdentity,
     InvalidGeneration,
-    InvalidEpoch,
+    InvalidWorkerEpoch,
+    InvalidWorkerSession,
     InvalidTaskId,
     InvalidWorkerId,
     InvalidDriverInstanceId,
@@ -90,6 +94,8 @@ pub struct AcquisitionJob {
     pub task_id: String,
     pub worker_id: String,
     pub driver_instance_id: String,
+    pub worker_epoch: u64,
+    pub worker_session_id: String,
     pub transport: AcquisitionTransport,
     pub point_ids: Vec<String>,
     pub operation: AcquisitionOperation,
@@ -132,7 +138,6 @@ struct ScheduledTask {
 pub struct AcquisitionScheduler {
     station_id: String,
     generation: u64,
-    epoch: u64,
     tasks: BTreeMap<String, ScheduledTask>,
     worker_in_flight: BTreeMap<String, String>,
     round_robin_cursor: usize,
@@ -155,6 +160,12 @@ impl AcquisitionTask {
         }
         if !valid_identifier(&self.driver_instance_id) {
             return Err(AcquisitionSchedulerError::InvalidDriverInstanceId);
+        }
+        if self.worker_epoch == 0 {
+            return Err(AcquisitionSchedulerError::InvalidWorkerEpoch);
+        }
+        if !valid_identifier(&self.worker_session_id) {
+            return Err(AcquisitionSchedulerError::InvalidWorkerSession);
         }
         if self.point_ids.is_empty() || self.point_ids.len() > MAX_POINTS_PER_TASK {
             return Err(AcquisitionSchedulerError::InvalidPointBindings);
@@ -226,7 +237,6 @@ impl AcquisitionScheduler {
     pub fn new(
         station_id: impl Into<String>,
         generation: u64,
-        epoch: u64,
     ) -> Result<Self, AcquisitionSchedulerError> {
         let station_id = station_id.into();
         if !valid_identifier(&station_id) {
@@ -235,13 +245,9 @@ impl AcquisitionScheduler {
         if generation == 0 {
             return Err(AcquisitionSchedulerError::InvalidGeneration);
         }
-        if epoch == 0 {
-            return Err(AcquisitionSchedulerError::InvalidEpoch);
-        }
         Ok(Self {
             station_id,
             generation,
-            epoch,
             tasks: BTreeMap::new(),
             worker_in_flight: BTreeMap::new(),
             round_robin_cursor: 0,
@@ -359,10 +365,12 @@ impl AcquisitionScheduler {
             jobs.push(AcquisitionJob {
                 station_id: self.station_id.clone(),
                 generation: self.generation,
-                epoch: self.epoch,
+                epoch: task.descriptor.worker_epoch,
                 task_id: task_id.clone(),
                 worker_id: task.descriptor.worker_id.clone(),
                 driver_instance_id: task.descriptor.driver_instance_id.clone(),
+                worker_epoch: task.descriptor.worker_epoch,
+                worker_session_id: task.descriptor.worker_session_id.clone(),
                 transport: task.descriptor.transport,
                 point_ids: task.descriptor.point_ids.clone(),
                 operation: task.descriptor.operation.clone(),
@@ -449,9 +457,6 @@ impl AcquisitionScheduler {
         self.generation
     }
 
-    pub fn epoch(&self) -> u64 {
-        self.epoch
-    }
 }
 
 #[cfg(test)]
@@ -468,6 +473,8 @@ mod tests {
             task_id: task_id.into(),
             worker_id: worker_id.into(),
             driver_instance_id: format!("driver-{worker_id}"),
+            worker_epoch: 11,
+            worker_session_id: format!("session-{worker_id}"),
             transport: AcquisitionTransport::ModbusTcp,
             point_ids: vec![format!("point-{task_id}")],
             operation: AcquisitionOperation::ModbusRead {
@@ -485,7 +492,7 @@ mod tests {
     #[test]
     fn dispatches_only_due_work_and_carries_station_fences() {
         let now = Instant::now();
-        let mut scheduler = AcquisitionScheduler::new("station-1", 7, 11).unwrap();
+        let mut scheduler = AcquisitionScheduler::new("station-1", 7).unwrap();
         scheduler
             .register(modbus_task("task-1", "worker-1", now, Duration::from_secs(1)))
             .unwrap();
@@ -494,20 +501,21 @@ mod tests {
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].generation, 7);
         assert_eq!(jobs[0].epoch, 11);
+        assert_eq!(jobs[0].worker_session_id, "session-worker-1");
         assert_eq!(jobs[0].dispatch_sequence, 1);
     }
 
     #[test]
     fn enforces_one_in_flight_job_per_worker_and_resumes_after_completion() {
         let now = Instant::now();
-        let mut scheduler = AcquisitionScheduler::new("station-1", 1, 1).unwrap();
+        let mut scheduler = AcquisitionScheduler::new("station-1", 1).unwrap();
         scheduler.register(modbus_task("a", "shared-worker", now, Duration::from_millis(100))).unwrap();
         scheduler.register(modbus_task("b", "shared-worker", now, Duration::from_millis(100))).unwrap();
         let first = scheduler.poll(now, 8).unwrap();
         assert_eq!(first.len(), 1);
         assert!(scheduler.poll(now + Duration::from_millis(100), 8).unwrap().is_empty());
         scheduler.complete(&first[0].task_id, first[0].dispatch_sequence).unwrap();
-        let next = scheduler.poll(now + Duration::from_millis(101), 8).unwrap();
+        let next = scheduler.poll(now + Duration::from_millis(201), 8).unwrap();
         assert_eq!(next.len(), 1);
         assert_ne!(first[0].task_id, next[0].task_id);
     }
