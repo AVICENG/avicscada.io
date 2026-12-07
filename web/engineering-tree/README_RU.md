@@ -29,6 +29,15 @@
 
 Открытие: `/engineering-tree/?project=<project-id>`, либо ввести Project ID в форме.
 
+## Асинхронная модель представления
+
+- При смене Project или режима поиска предыдущие запросы представления отменяются через `AbortController`.
+- Каждый view имеет монотонный `viewEpoch`; ответы предыдущего epoch не имеют права изменять дерево, Property Sheet или Runtime Overlay.
+- Breadcrumb привязан к конкретному Project и текущему selection epoch.
+- Lazy expansion сериализована по Node ID в пределах текущего view, чтобы быстрые повторные нажатия не создавали дублирующие запросы и узлы.
+- `AbortError` при штатном переключении представления не отображается как отказ Rust API.
+- Эти проверки защищают браузерный клиент от гонок, но не заменяют серверную авторизацию, revision/CAS или Generation fencing.
+
 ## Ограничения
 
 - Это read-only Engineering Tree + live snapshot consumer, не полноценная Niagara-подобная инженерная станция.
