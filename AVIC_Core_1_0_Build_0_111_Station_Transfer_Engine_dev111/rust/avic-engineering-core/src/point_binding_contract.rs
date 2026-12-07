@@ -87,6 +87,9 @@ pub enum PointBindingContractError {
     FbdPortIsNotInput,
     FbdDerivedOwnerMismatch,
     FbdDerivedPortIsNotOutput,
+    FbdDerivedPointDirectionMismatch,
+    FbdOutputCannotFeedSameApplicationInput,
+    FbdOutputCannotBeCommandTarget,
     InvalidGraphicIdentity,
 }
 
@@ -163,6 +166,7 @@ pub fn validate_point_binding(
 
     let point_type = point_value_type_to_port_type(&point.value_type)?;
     validate_fbd_derived_owner(point, application, registry, &point_type)?;
+    let is_fbd_derived = matches!(point.owner, PointOwner::FbdDerived { .. });
 
     match &request.consumer {
         PointBindingConsumer::FbdInput {
@@ -175,6 +179,11 @@ pub fn validate_point_binding(
             }
             if point.access == PointAccess::WriteOnly {
                 return Err(PointBindingContractError::PointIsWriteOnly);
+            }
+            if is_fbd_derived {
+                // Intra-application FBD flow must be an explicit GraphConnection,
+                // never a hidden Point-reference edge that bypasses cycle analysis.
+                return Err(PointBindingContractError::FbdOutputCannotFeedSameApplicationInput);
             }
             let block = application
                 .graph
@@ -220,6 +229,9 @@ pub fn validate_point_binding(
                     }
                 }
                 GraphicBindingRole::CommandTarget => {
+                    if is_fbd_derived {
+                        return Err(PointBindingContractError::FbdOutputCannotBeCommandTarget);
+                    }
                     if point.access == PointAccess::ReadOnly
                         || point.direction == PointDirection::Input
                     {
@@ -306,6 +318,9 @@ fn validate_fbd_derived_owner(
     };
     if application_id != &application.id {
         return Err(PointBindingContractError::FbdDerivedOwnerMismatch);
+    }
+    if point.direction != PointDirection::Output {
+        return Err(PointBindingContractError::FbdDerivedPointDirectionMismatch);
     }
     let block = application
         .graph
@@ -473,6 +488,26 @@ mod tests {
             expected_type: FbdPortType { scalar: FbdScalarType::F64, unit: Unit::Celsius },
         }, "space.temp");
         assert_eq!(validate_point_binding(&project, &station, &registry, &read_only), Err(PointBindingContractError::PointIsNotCommandable));
+    }
+
+    #[test]
+    fn fbd_derived_output_cannot_be_rebound_as_same_application_input() {
+        let (project, station, registry) = fixtures();
+        let binding = request(PointBindingConsumer::FbdInput {
+            application_id: "scada-app".into(), block_id: "sink".into(), port_id: "IN".into(),
+        }, "supply.temp");
+        assert_eq!(validate_point_binding(&project, &station, &registry, &binding), Err(PointBindingContractError::FbdOutputCannotFeedSameApplicationInput));
+    }
+
+    #[test]
+    fn fbd_derived_output_cannot_be_a_graphics_command_target() {
+        let (project, station, registry) = fixtures();
+        let binding = request(PointBindingConsumer::GraphicElement {
+            application_id: "scada-app".into(), page_id: "ahu-page".into(), element_id: "command".into(),
+            role: GraphicBindingRole::CommandTarget,
+            expected_type: FbdPortType { scalar: FbdScalarType::F64, unit: Unit::Celsius },
+        }, "supply.temp");
+        assert_eq!(validate_point_binding(&project, &station, &registry, &binding), Err(PointBindingContractError::FbdOutputCannotBeCommandTarget));
     }
 
     #[test]
