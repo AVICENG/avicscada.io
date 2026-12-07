@@ -261,14 +261,7 @@ mod platform {
         };
 
         let caller_uid = unsafe { libc::geteuid() };
-        if caller_uid == 0
-            && unsafe {
-                libc::fchown(
-                    temporary.as_raw_fd(),
-                    service_uid,
-                    !0,
-                )
-            } != 0
+        if caller_uid == 0 && unsafe { libc::fchown(temporary.as_raw_fd(), service_uid, !0) } != 0
         {
             return Err(KeyProviderError::IoFailure);
         }
@@ -381,11 +374,7 @@ mod platform {
         fn rejects_missing_key_without_generating_a_replacement() {
             let directory = protected_directory();
             assert!(matches!(
-                ProtectedKeyFile::load(
-                    directory.path(),
-                    OsStr::new("missing.key"),
-                    service_uid()
-                ),
+                ProtectedKeyFile::load(directory.path(), OsStr::new("missing.key"), service_uid()),
                 Err(KeyProviderError::MissingKey)
             ));
             assert!(!directory.path().join("missing.key").exists());
@@ -394,23 +383,15 @@ mod platform {
         #[test]
         fn rejects_hard_linked_key_file() {
             let directory = protected_directory();
-            ProtectedKeyFile::provision(
-                directory.path(),
-                OsStr::new("secret.key"),
-                service_uid()
-            )
-            .unwrap();
+            ProtectedKeyFile::provision(directory.path(), OsStr::new("secret.key"), service_uid())
+                .unwrap();
             std::fs::hard_link(
                 directory.path().join("secret.key"),
-                directory.path().join("second-link")
+                directory.path().join("second-link"),
             )
             .unwrap();
             assert!(matches!(
-                ProtectedKeyFile::load(
-                    directory.path(),
-                    OsStr::new("secret.key"),
-                    service_uid()
-                ),
+                ProtectedKeyFile::load(directory.path(), OsStr::new("secret.key"), service_uid()),
                 Err(KeyProviderError::InsecureKeyFile)
             ));
         }
@@ -456,19 +437,11 @@ mod platform {
         fn rejects_relative_and_multicomponent_key_names() {
             let directory = protected_directory();
             assert!(matches!(
-                ProtectedKeyFile::load(
-                    directory.path(),
-                    OsStr::new("../secret.key"),
-                    service_uid()
-                ),
+                ProtectedKeyFile::load(directory.path(), OsStr::new("../secret.key"), service_uid()),
                 Err(KeyProviderError::InvalidPath)
             ));
             assert!(matches!(
-                ProtectedKeyFile::load(
-                    directory.path(),
-                    OsStr::new("nested/secret.key"),
-                    service_uid()
-                ),
+                ProtectedKeyFile::load(directory.path(), OsStr::new("nested/secret.key"), service_uid()),
                 Err(KeyProviderError::InvalidPath)
             ));
         }
