@@ -732,6 +732,15 @@ impl HostInstanceTable {
         })
     }
 
+    pub fn has_active_acquisition_plan(&self) -> bool {
+        self.current.values().any(|record| {
+            record.state == HostInstanceState::Active
+                && record.active_session.is_some()
+                && record.provisioned_manifest.as_ref()
+                    .is_some_and(|manifest| manifest.acquisition_plan.is_some())
+        })
+    }
+
     /// Resolve a live Worker record by the Supervisor-assigned immutable ID.
     /// Worker IDs are unique in the Host instance table and are never supplied
     /// by the acquisition task's endpoint/config payload.
