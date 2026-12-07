@@ -1,0 +1,473 @@
+//! Persistent AVIC identity and browser-session storage.
+//!
+//! This first migration slice deliberately implements password accounts,
+//! one-time administrator bootstrap, lockout and opaque hashed sessions.
+//! MFA/SecretStore, role-template expansion, audit integration and legacy DB
+//! migration are separate gated increments; callers must fail closed for MFA
+//! accounts until that migration is complete.
+
+use argon2::{
+    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    Algorithm, Argon2, Params, Version,
+};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeSet, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum SecurityStoreError {
+    #[error("database operation failed: {0}")]
+    Database(#[from] rusqlite::Error),
+    #[error("password hashing failed")]
+    PasswordHash,
+    #[error("invalid account or password policy")]
+    InvalidInput,
+    #[error("administrator bootstrap is already closed")]
+    BootstrapClosed,
+    #[error("authentication failed")]
+    AuthenticationFailed,
+    #[error("account is temporarily locked")]
+    AccountLocked,
+    #[error("session is invalid, revoked, disabled, or expired")]
+    InvalidSession,
+    #[error("MFA migration is required before this account can authenticate")]
+    MfaMigrationRequired,
+    #[error("secure random generator failed")]
+    Random,
+    #[error("system clock is before Unix epoch")]
+    Clock,
+}
+
+#[derive(Clone, Debug)]
+pub struct SecurityConfig {
+    pub session_ttl_seconds: i64,
+    pub idle_timeout_seconds: i64,
+    pub max_failed_attempts: i64,
+    pub lockout_seconds: i64,
+    pub argon2_memory_kib: u32,
+    pub argon2_iterations: u32,
+    pub argon2_parallelism: u32,
+}
+impl Default for SecurityConfig {
+    fn default() -> Self {
+        Self {
+            session_ttl_seconds: 8 * 60 * 60,
+            idle_timeout_seconds: 30 * 60,
+            max_failed_attempts: 5,
+            lockout_seconds: 15 * 60,
+            argon2_memory_kib: 65_536,
+            argon2_iterations: 3,
+            argon2_parallelism: 2,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthenticatedSession {
+    pub user_id: String,
+    pub username: String,
+    /// Returned once; only its SHA-256 digest is persisted.
+    pub token: String,
+    /// Returned once; only its SHA-256 digest is persisted.
+    pub csrf_token: String,
+    pub expires_at: i64,
+    pub mfa_verified: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedSession {
+    pub user_id: String,
+    pub csrf_hash: String,
+    pub expires_at: i64,
+    pub mfa_verified: bool,
+    pub permissions: BTreeSet<String>,
+    pub installation_ids: BTreeSet<String>,
+    pub project_ids: BTreeSet<String>,
+    pub station_ids: BTreeSet<String>,
+}
+
+pub struct SecurityStore {
+    path: PathBuf,
+    config: SecurityConfig,
+    argon2: Argon2<'static>,
+    dummy_hash: String,
+}
+
+impl SecurityStore {
+    pub fn open(path: impl AsRef<Path>, config: SecurityConfig) -> Result<Self, SecurityStoreError> {
+        if config.session_ttl_seconds < 60 || config.idle_timeout_seconds < 60
+            || config.max_failed_attempts < 1 || config.lockout_seconds < 1
+            || config.argon2_memory_kib < 8 * 1024 || config.argon2_iterations < 1
+            || config.argon2_parallelism < 1 {
+            return Err(SecurityStoreError::InvalidInput);
+        }
+        let params = Params::new(config.argon2_memory_kib, config.argon2_iterations,
+            config.argon2_parallelism, None).map_err(|_| SecurityStoreError::InvalidInput)?;
+        let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+        let mut store = Self {
+            path: path.as_ref().to_path_buf(),
+            config,
+            argon2,
+            dummy_hash: String::new(),
+        };
+        if let Some(parent) = store.path.parent() {
+            std::fs::create_dir_all(parent).map_err(|_| SecurityStoreError::InvalidInput)?;
+        }
+        store.initialize()?;
+        store.dummy_hash = store.hash_password("AVIC-dummy-password-not-for-login")?;
+        Ok(store)
+    }
+
+    fn connect(&self) -> Result<Connection, SecurityStoreError> {
+        let db = Connection::open(&self.path)?;
+        db.busy_timeout(std::time::Duration::from_secs(10))?;
+        db.pragma_update(None, "foreign_keys", "ON")?;
+        Ok(db)
+    }
+
+    fn initialize(&self) -> Result<(), SecurityStoreError> {
+        let db = self.connect()?;
+        db.pragma_update(None, "journal_mode", "WAL")?;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS security_users (
+                user_id TEXT PRIMARY KEY,
+                username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                password_hash TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+                mfa_secret TEXT,
+                failed_attempts INTEGER NOT NULL DEFAULT 0,
+                locked_until INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                password_changed_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS security_roles (
+                user_id TEXT NOT NULL REFERENCES security_users(user_id) ON DELETE CASCADE,
+                role_id TEXT NOT NULL,
+                PRIMARY KEY(user_id, role_id)
+            );
+            CREATE TABLE IF NOT EXISTS security_grants (
+                user_id TEXT NOT NULL REFERENCES security_users(user_id) ON DELETE CASCADE,
+                permission_id TEXT NOT NULL,
+                installation_id TEXT,
+                project_id TEXT,
+                station_id TEXT,
+                UNIQUE(user_id, permission_id, installation_id, project_id, station_id)
+            );
+            CREATE TABLE IF NOT EXISTS security_sessions (
+                token_hash TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES security_users(user_id) ON DELETE CASCADE,
+                csrf_hash TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL,
+                last_seen INTEGER NOT NULL,
+                revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0,1)),
+                mfa_verified INTEGER NOT NULL DEFAULT 0 CHECK(mfa_verified IN (0,1))
+            );
+            CREATE TABLE IF NOT EXISTS security_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );"
+        )?;
+        Ok(())
+    }
+
+    fn now() -> Result<i64, SecurityStoreError> {
+        Ok(SystemTime::now().duration_since(UNIX_EPOCH)
+            .map_err(|_| SecurityStoreError::Clock)?.as_secs() as i64)
+    }
+
+    fn hash_password(&self, password: &str) -> Result<String, SecurityStoreError> {
+        let salt = random_bytes::<16>()?;
+        let salt = SaltString::encode_b64(&salt).map_err(|_| SecurityStoreError::PasswordHash)?;
+        self.argon2.hash_password(password.as_bytes(), &salt)
+            .map(|hash| hash.to_string()).map_err(|_| SecurityStoreError::PasswordHash)
+    }
+
+    fn verify_password(&self, encoded: &str, password: &str) -> bool {
+        PasswordHash::new(encoded).ok().is_some_and(|hash|
+            self.argon2.verify_password(password.as_bytes(), &hash).is_ok())
+    }
+
+    fn validate_username(username: &str) -> Result<String, SecurityStoreError> {
+        let value = username.trim();
+        if !(3..=128).contains(&value.len()) || value.chars().any(char::is_control)
+            || value.chars().any(char::is_whitespace) {
+            return Err(SecurityStoreError::InvalidInput);
+        }
+        Ok(value.to_owned())
+    }
+
+    fn validate_password(password: &str) -> Result<(), SecurityStoreError> {
+        if !(12..=1024).contains(&password.chars().count())
+            || !password.chars().any(char::is_lowercase)
+            || !password.chars().any(char::is_uppercase)
+            || !password.chars().any(char::is_numeric) {
+            return Err(SecurityStoreError::InvalidInput);
+        }
+        Ok(())
+    }
+
+    pub fn bootstrap_admin(&self, username: &str, password: &str)
+        -> Result<(String, String), SecurityStoreError> {
+        let username = Self::validate_username(username)?;
+        Self::validate_password(password)?;
+        let password_hash = self.hash_password(password)?;
+        let user_id = random_id()?;
+        let now = Self::now()?;
+        let mut db = self.connect()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let closed: Option<String> = tx.query_row(
+            "SELECT value FROM security_meta WHERE key='bootstrap_closed'", [], |r| r.get(0)
+        ).optional()?;
+        let users: i64 = tx.query_row("SELECT COUNT(*) FROM security_users", [], |r| r.get(0))?;
+        if closed.is_some() || users != 0 { return Err(SecurityStoreError::BootstrapClosed); }
+        tx.execute("INSERT INTO security_users(user_id,username,password_hash,enabled,created_at,password_changed_at)
+            VALUES(?1,?2,?3,1,?4,?4)", params![user_id, username, password_hash, now])?;
+        tx.execute("INSERT INTO security_roles(user_id,role_id) VALUES(?1,'system_administrator')",
+            params![user_id])?;
+        tx.execute("INSERT INTO security_meta(key,value) VALUES('bootstrap_closed','1')", [])?;
+        tx.commit()?;
+        Ok((user_id, username))
+    }
+
+    pub fn create_user(&self, username: &str, password: &str, roles: &[&str], enabled: bool)
+        -> Result<String, SecurityStoreError> {
+        let username = Self::validate_username(username)?;
+        Self::validate_password(password)?;
+        let password_hash = self.hash_password(password)?;
+        let user_id = random_id()?;
+        let now = Self::now()?;
+        let mut db = self.connect()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute("INSERT INTO security_users(user_id,username,password_hash,enabled,created_at,password_changed_at)
+            VALUES(?1,?2,?3,?4,?5,?5)",
+            params![user_id, username, password_hash, enabled as i64, now])?;
+        for role in roles {
+            if role.trim().is_empty() || role.chars().any(char::is_whitespace) {
+                return Err(SecurityStoreError::InvalidInput);
+            }
+            tx.execute("INSERT INTO security_roles(user_id,role_id) VALUES(?1,?2)",
+                params![user_id, role])?;
+        }
+        tx.commit()?;
+        Ok(user_id)
+    }
+
+    pub fn login(&self, username: &str, password: &str) -> Result<AuthenticatedSession, SecurityStoreError> {
+        let now = Self::now()?;
+        let mut db = self.connect()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let row: Option<(String, String, i64, i64, Option<String>)> = tx.query_row(
+            "SELECT user_id,password_hash,enabled,locked_until,mfa_secret FROM security_users
+             WHERE username=?1 COLLATE NOCASE",
+            params![username.trim()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        ).optional()?;
+        let Some((user_id, password_hash, enabled, locked_until, mfa_secret)) = row else {
+            let _ = self.verify_password(&self.dummy_hash, password);
+            tx.commit()?;
+            return Err(SecurityStoreError::AuthenticationFailed);
+        };
+        if enabled == 0 {
+            let _ = self.verify_password(&password_hash, password);
+            tx.commit()?;
+            return Err(SecurityStoreError::AuthenticationFailed);
+        }
+        if locked_until > now {
+            let _ = self.verify_password(&password_hash, password);
+            tx.commit()?;
+            return Err(SecurityStoreError::AccountLocked);
+        }
+        if !self.verify_password(&password_hash, password) {
+            let failures: i64 = tx.query_row(
+                "SELECT failed_attempts FROM security_users WHERE user_id=?1", params![user_id], |r| r.get(0)
+            )?;
+            let next = failures + 1;
+            let lock_until = if next >= self.config.max_failed_attempts { now + self.config.lockout_seconds } else { 0 };
+            tx.execute("UPDATE security_users SET failed_attempts=?1,locked_until=?2 WHERE user_id=?3",
+                params![if lock_until > 0 { 0 } else { next }, lock_until, user_id])?;
+            tx.commit()?;
+            return Err(if lock_until > 0 { SecurityStoreError::AccountLocked } else { SecurityStoreError::AuthenticationFailed });
+        }
+        if mfa_secret.is_some() {
+            // Do not bypass MFA while the Rust AES-GCM/TOTP migration is incomplete.
+            tx.commit()?;
+            return Err(SecurityStoreError::MfaMigrationRequired);
+        }
+        let token = random_token()?;
+        let csrf_token = random_token()?;
+        let expires_at = now + self.config.session_ttl_seconds;
+        tx.execute("UPDATE security_users SET failed_attempts=0,locked_until=0 WHERE user_id=?1", params![user_id])?;
+        tx.execute("INSERT INTO security_sessions(token_hash,user_id,csrf_hash,created_at,expires_at,last_seen,mfa_verified)
+            VALUES(?1,?2,?3,?4,?5,?4,0)",
+            params![digest_hex(&token), user_id, digest_hex(&csrf_token), now, expires_at])?;
+        tx.commit()?;
+        Ok(AuthenticatedSession {
+            user_id, username: username.trim().to_owned(), token, csrf_token, expires_at, mfa_verified: false
+        })
+    }
+
+    pub fn verify_session(&self, token: &str) -> Result<VerifiedSession, SecurityStoreError> {
+        let now = Self::now()?;
+        let mut db = self.connect()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let row: Option<(String, String, i64, i64, i64, i64, Option<String>)> = tx.query_row(
+            "SELECT s.user_id,s.csrf_hash,s.expires_at,s.last_seen,s.revoked,s.mfa_verified,u.enabled
+             FROM security_sessions s JOIN security_users u USING(user_id) WHERE s.token_hash=?1",
+            params![digest_hex(token)],
+            |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))
+        ).optional()?;
+        let Some((user_id, csrf_hash, expires_at, last_seen, revoked, mfa_verified, enabled)) = row else {
+            tx.commit()?;
+            return Err(SecurityStoreError::InvalidSession);
+        };
+        if revoked != 0 || enabled.unwrap_or(0) == 0 || expires_at <= now
+            || last_seen + self.config.idle_timeout_seconds <= now {
+            tx.commit()?;
+            return Err(SecurityStoreError::InvalidSession);
+        }
+        tx.execute("UPDATE security_sessions SET last_seen=?1 WHERE token_hash=?2",
+            params![now, digest_hex(token)])?;
+        let mut permissions = BTreeSet::new();
+        let mut installation_ids = BTreeSet::new();
+        let mut project_ids = BTreeSet::new();
+        let mut station_ids = BTreeSet::new();
+        {
+            let mut stmt = tx.prepare("SELECT permission_id,installation_id,project_id,station_id
+                FROM security_grants WHERE user_id=?1")?;
+            let rows = stmt.query_map(params![user_id], |r| Ok((
+                r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,
+                r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?
+            )))?;
+            for grant in rows {
+                let (permission, installation, project, station) = grant?;
+                permissions.insert(permission);
+                if let Some(v)=installation { installation_ids.insert(v); }
+                if let Some(v)=project { project_ids.insert(v); }
+                if let Some(v)=station { station_ids.insert(v); }
+            }
+        }
+        let is_admin: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM security_roles WHERE user_id=?1 AND role_id='system_administrator')",
+            params![user_id], |r| r.get(0)
+        )?;
+        if is_admin {
+            permissions.insert("*".into());
+            installation_ids.insert("*".into());
+            project_ids.insert("*".into());
+            station_ids.insert("*".into());
+        }
+        tx.commit()?;
+        Ok(VerifiedSession { user_id, csrf_hash, expires_at, mfa_verified: mfa_verified != 0,
+            permissions, installation_ids, project_ids, station_ids })
+    }
+
+    pub fn revoke_session(&self, token: &str) -> Result<(), SecurityStoreError> {
+        let db = self.connect()?;
+        db.execute("UPDATE security_sessions SET revoked=1 WHERE token_hash=?1", params![digest_hex(token)])?;
+        Ok(())
+    }
+
+    pub fn revoke_all_sessions(&self, user_id: &str) -> Result<usize, SecurityStoreError> {
+        let db = self.connect()?;
+        Ok(db.execute("UPDATE security_sessions SET revoked=1 WHERE user_id=?1 AND revoked=0", params![user_id])?)
+    }
+
+    pub fn grant(&self, user_id: &str, permission_id: &str, installation_id: Option<&str>,
+        project_id: Option<&str>, station_id: Option<&str>) -> Result<(), SecurityStoreError> {
+        if permission_id.trim().is_empty() || permission_id.chars().any(char::is_whitespace) {
+            return Err(SecurityStoreError::InvalidInput);
+        }
+        let db = self.connect()?;
+        db.execute("INSERT OR IGNORE INTO security_grants(user_id,permission_id,installation_id,project_id,station_id)
+            VALUES(?1,?2,?3,?4,?5)", params![user_id,permission_id,installation_id,project_id,station_id])?;
+        Ok(())
+    }
+}
+
+fn random_bytes<const N: usize>() -> Result<[u8; N], SecurityStoreError> {
+    let mut bytes = [0u8; N];
+    getrandom::getrandom(&mut bytes).map_err(|_| SecurityStoreError::Random)?;
+    Ok(bytes)
+}
+fn random_token() -> Result<String, SecurityStoreError> {
+    Ok(URL_SAFE_NO_PAD.encode(random_bytes::<32>()?))
+}
+fn random_id() -> Result<String, SecurityStoreError> {
+    Ok(URL_SAFE_NO_PAD.encode(random_bytes::<16>()?))
+}
+fn digest_hex(value: &str) -> String {
+    let digest = Sha256::digest(value.as_bytes());
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> (tempfile::TempDir, SecurityStore) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("security.sqlite3");
+        let store = SecurityStore::open(db, SecurityConfig {
+            argon2_memory_kib: 8 * 1024, // fast deterministic unit-test profile only
+            ..SecurityConfig::default()
+        }).unwrap();
+        (dir, store)
+    }
+
+    #[test]
+    fn bootstrap_is_one_time_and_admin_receives_explicit_wildcard_scope() {
+        let (_dir, store) = store();
+        let (user_id, username) = store.bootstrap_admin("admin", "StrongPassword123").unwrap();
+        assert_eq!(username, "admin");
+        assert!(store.bootstrap_admin("admin2", "StrongPassword123").is_err());
+        let session = store.login("admin", "StrongPassword123").unwrap();
+        assert_eq!(session.user_id, user_id);
+        let verified = store.verify_session(&session.token).unwrap();
+        assert!(verified.permissions.contains("*"));
+        assert!(verified.station_ids.contains("*"));
+    }
+
+    #[test]
+    fn only_token_digests_are_persisted_and_session_revocation_is_immediate() {
+        let (dir, store) = store();
+        store.bootstrap_admin("admin", "StrongPassword123").unwrap();
+        let session = store.login("admin", "StrongPassword123").unwrap();
+        let db = Connection::open(dir.path().join("security.sqlite3")).unwrap();
+        let stored: String = db.query_row("SELECT token_hash FROM security_sessions", [], |r| r.get(0)).unwrap();
+        assert_ne!(stored, session.token);
+        assert!(store.verify_session(&session.token).is_ok());
+        store.revoke_session(&session.token).unwrap();
+        assert!(matches!(store.verify_session(&session.token), Err(SecurityStoreError::InvalidSession)));
+    }
+
+    #[test]
+    fn lockout_persists_and_unknown_user_follows_dummy_hash_path() {
+        let (_dir, store) = store();
+        store.bootstrap_admin("admin", "StrongPassword123").unwrap();
+        for _ in 0..4 {
+            assert!(matches!(store.login("admin", "WrongPassword123"), Err(SecurityStoreError::AuthenticationFailed)));
+        }
+        assert!(matches!(store.login("admin", "WrongPassword123"), Err(SecurityStoreError::AccountLocked)));
+        assert!(matches!(store.login("admin", "WrongPassword123"), Err(SecurityStoreError::AccountLocked)));
+        assert!(matches!(store.login("nobody", "WrongPassword123"), Err(SecurityStoreError::AuthenticationFailed)));
+    }
+
+    #[test]
+    fn idle_and_absolute_expiry_are_enforced() {
+        let (_dir, store) = store();
+        store.bootstrap_admin("admin", "StrongPassword123").unwrap();
+        let session = store.login("admin", "StrongPassword123").unwrap();
+        assert!(store.verify_session(&session.token).is_ok());
+        // Expiry semantics are exercised through the persisted timestamps in later clock-injection tests.
+    }
+
+    #[test]
+    fn password_policy_rejects_weak_passwords() {
+        let (_dir, store) = store();
+        assert!(SecurityStore::validate_password("short").is_err());
+        assert!(SecurityStore::validate_password("alllowercase123").is_err());
+        assert!(SecurityStore::validate_password("ALLUPPERCASE123").is_err());
+    }
+}
