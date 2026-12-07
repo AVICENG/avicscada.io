@@ -67,6 +67,11 @@ pub enum AcquisitionSchedulerError {
     InvalidGeneration,
     InvalidWorkerEpoch,
     InvalidWorkerSession,
+    WorkerSessionMismatch,
+    WorkerNotRegistered,
+    WorkerStillInFlight,
+    WorkerEpochNotAdvanced,
+    WorkerSessionReused,
     InvalidTaskId,
     InvalidWorkerId,
     InvalidDriverInstanceId,
@@ -117,6 +122,7 @@ pub struct AcquisitionSchedulerStats {
     pub expired: u64,
     pub skipped_periods: u64,
     pub busy_worker_skips: u64,
+    pub blocked_worker_skips: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -139,6 +145,7 @@ pub struct AcquisitionScheduler {
     generation: u64,
     tasks: BTreeMap<String, ScheduledTask>,
     worker_in_flight: BTreeMap<String, String>,
+    blocked_workers: BTreeSet<String>,
     round_robin_cursor: usize,
     stats: AcquisitionSchedulerStats,
 }
@@ -247,6 +254,7 @@ impl AcquisitionScheduler {
             generation,
             tasks: BTreeMap::new(),
             worker_in_flight: BTreeMap::new(),
+            blocked_workers: BTreeSet::new(),
             round_robin_cursor: 0,
             stats: AcquisitionSchedulerStats::default(),
         })
@@ -259,6 +267,13 @@ impl AcquisitionScheduler {
         }
         if self.tasks.len() >= MAX_ACQUISITION_TASKS {
             return Err(AcquisitionSchedulerError::TaskCapacityReached);
+        }
+        if self.tasks.values().any(|existing| {
+            existing.descriptor.worker_id == task.worker_id
+                && (existing.descriptor.worker_epoch != task.worker_epoch
+                    || existing.descriptor.worker_session_id != task.worker_session_id)
+        }) {
+            return Err(AcquisitionSchedulerError::WorkerSessionMismatch);
         }
         let new_points: BTreeSet<&str> = task.point_ids.iter().map(String::as_str).collect();
         if self.tasks.values().any(|existing| {
@@ -353,6 +368,11 @@ impl AcquisitionScheduler {
                 .ok_or(AcquisitionSchedulerError::InvalidInterval)?;
             self.stats.skipped_periods = self.stats.skipped_periods.saturating_add(skipped);
 
+            if self.blocked_workers.contains(&task.descriptor.worker_id) {
+                self.stats.blocked_worker_skips =
+                    self.stats.blocked_worker_skips.saturating_add(1);
+                continue;
+            }
             if task.in_flight.is_some()
                 || self
                     .worker_in_flight
@@ -418,6 +438,9 @@ impl AcquisitionScheduler {
                     {
                         self.worker_in_flight.remove(&worker_id);
                     }
+                    // A timeout does not prove that the old process stopped executing.
+                    // Block this Worker until a strictly newer authenticated session is installed.
+                    self.blocked_workers.insert(worker_id.clone());
                     expired.push(ExpiredAcquisition {
                         task_id,
                         worker_id,
@@ -452,6 +475,55 @@ impl AcquisitionScheduler {
         if self.worker_in_flight.get(&worker_id).map(String::as_str) == Some(task_id) {
             self.worker_in_flight.remove(&worker_id);
         }
+        Ok(())
+    }
+
+    /// Install a newly authenticated Worker process session after restart.
+    /// A timed-out Worker remains blocked until both Epoch and Session ID advance.
+    pub fn replace_worker_session(
+        &mut self,
+        worker_id: &str,
+        new_epoch: u64,
+        new_session_id: &str,
+    ) -> Result<(), AcquisitionSchedulerError> {
+        if !valid_identifier(worker_id) {
+            return Err(AcquisitionSchedulerError::InvalidWorkerId);
+        }
+        if new_epoch == 0 {
+            return Err(AcquisitionSchedulerError::InvalidWorkerEpoch);
+        }
+        if !valid_identifier(new_session_id) {
+            return Err(AcquisitionSchedulerError::InvalidWorkerSession);
+        }
+        if self.worker_in_flight.contains_key(worker_id) {
+            return Err(AcquisitionSchedulerError::WorkerStillInFlight);
+        }
+        let mut found = false;
+        let mut previous_epoch = 0u64;
+        let mut previous_session = None;
+        for task in self.tasks.values() {
+            if task.descriptor.worker_id == worker_id {
+                found = true;
+                previous_epoch = previous_epoch.max(task.descriptor.worker_epoch);
+                previous_session = Some(task.descriptor.worker_session_id.as_str());
+            }
+        }
+        if !found {
+            return Err(AcquisitionSchedulerError::WorkerNotRegistered);
+        }
+        if new_epoch <= previous_epoch {
+            return Err(AcquisitionSchedulerError::WorkerEpochNotAdvanced);
+        }
+        if previous_session == Some(new_session_id) {
+            return Err(AcquisitionSchedulerError::WorkerSessionReused);
+        }
+        for task in self.tasks.values_mut() {
+            if task.descriptor.worker_id == worker_id {
+                task.descriptor.worker_epoch = new_epoch;
+                task.descriptor.worker_session_id = new_session_id.to_owned();
+            }
+        }
+        self.blocked_workers.remove(worker_id);
         Ok(())
     }
 
