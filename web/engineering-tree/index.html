@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>AVIC Engineering Tree</title>
+  <link rel="stylesheet" href="./tree.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">A</span><div><strong>AVIC</strong><small>Engineering Workbench</small></div></div>
+    <div class="topbar-title">Engineering Tree</div>
+    <span id="connection-state" class="connection-state" role="status">Не подключено</span>
+  </header>
+  <main class="workspace">
+    <aside class="tree-panel" aria-label="Инженерное дерево">
+      <div class="panel-heading"><div><strong>Project Explorer</strong><small>Каноническая конфигурация Rust</small></div><button id="reload-tree" class="icon-button" type="button" title="Обновить дерево" aria-label="Обновить дерево">↻</button></div>
+      <form id="project-form" class="project-form">
+        <label for="project-id">Project ID</label>
+        <div class="project-input-row"><input id="project-id" name="project" autocomplete="off" spellcheck="false" placeholder="например, site-a" required><button type="submit">Открыть</button></div>
+      </form>
+      <div id="tree-root" class="tree-root" role="tree" aria-label="Проект"></div>
+      <p class="panel-footnote">Конфигурация и Runtime отображаются раздельно. Значения не записываются в Project Store.</p>
+    </aside>
+    <section class="detail-panel" aria-label="Инспектор">
+      <div class="panel-heading"><div><strong id="detail-title">Inspector</strong><small id="detail-subtitle">Выберите Station или Point</small></div><button id="refresh-runtime" class="secondary-button" type="button" disabled>Обновить Runtime</button></div>
+      <div id="detail-content" class="detail-content"><div class="empty-state"><span class="empty-icon">⌖</span><strong>Нет выбранного объекта</strong><p>Раскройте Project Explorer и выберите Station или Point.</p></div></div>
+    </section>
+  </main>
+  <footer class="statusbar"><span id="status-message">Ожидание Project ID</span><span>Rust Engineering API · read-only</span></footer>
+  <script type="module" src="./tree.js"></script>
+</body>
+</html>
