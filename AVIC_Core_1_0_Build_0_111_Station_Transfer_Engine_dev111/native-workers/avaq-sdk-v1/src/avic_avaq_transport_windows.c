@@ -42,6 +42,19 @@ done:
     if (process) CloseHandle(process);
     return matches;
 }
+static int server_start_token_matches(DWORD pid, uint64_t expected) {
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return 0;
+    FILETIME creation, exit_time, kernel, user;
+    int matches = 0;
+    if (GetProcessTimes(process, &creation, &exit_time, &kernel, &user)) {
+        uint64_t actual = ((uint64_t)creation.dwHighDateTime << 32)
+                        | (uint64_t)creation.dwLowDateTime;
+        matches = actual != 0 && actual == expected;
+    }
+    CloseHandle(process);
+    return matches;
+}
 static int transfer(HANDLE pipe, uint8_t *buffer, size_t length, uint32_t timeout, int writing) {
     size_t offset = 0;
     while (offset < length) {
@@ -75,7 +88,7 @@ static int transfer(HANDLE pipe, uint8_t *buffer, size_t length, uint32_t timeou
 avic_avaq_status avic_avaq_client_connect(
     const avic_avaq_client_config *cfg, avic_avaq_client **out) {
     if (out) *out = NULL;
-    if (!cfg || !out || !cfg->endpoint || !cfg->expected_server_pid || !cfg->expected_server_sid
+    if (!cfg || !out || !cfg->endpoint || !cfg->expected_server_pid || !cfg->expected_server_start_token || !cfg->expected_server_sid
         || !cfg->connect_timeout_ms || cfg->connect_timeout_ms > 60000
         || !cfg->io_timeout_ms || cfg->io_timeout_ms > 60000)
         return AVIC_AVAQ_INVALID_ARGUMENT;
@@ -104,7 +117,7 @@ avic_avaq_status avic_avaq_client_connect(
     DWORD server_pid = 0;
     if (!GetNamedPipeServerProcessId(pipe, &server_pid)
         || server_pid != cfg->expected_server_pid
-        || !server_sid_matches(server_pid, cfg->expected_server_sid)) {
+        || !server_start_token_matches(server_pid, cfg->expected_server_start_token)\n        || !server_sid_matches(server_pid, cfg->expected_server_sid)) {
         CloseHandle(pipe); return AVIC_AVAQ_IO_ERROR;
     }
     avic_avaq_client *client = calloc(1, sizeof(*client));
