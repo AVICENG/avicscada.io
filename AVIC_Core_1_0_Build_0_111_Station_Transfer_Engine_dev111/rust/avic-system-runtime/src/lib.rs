@@ -8,6 +8,7 @@
 pub mod acquisition_binding;
 pub mod acquisition_channel;
 pub mod acquisition_contract;
+pub mod acquisition_endpoint_manager;
 pub mod acquisition_frame;
 pub mod acquisition_runtime_owner;
 pub mod acquisition_runtime_queue;
