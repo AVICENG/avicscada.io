@@ -10,7 +10,7 @@ use crate::tree_api::{
     breadcrumbs_with_station_resources, children_with_station_resources,
     search_with_station_resources, TreeError, TreeNode, TreePage, TreeQuery,
 };
-use crate::{station_model::{DriverInstance, DriverManifest, Network}, BlockTypeRegistry};
+use crate::{station_model::{DriverInstance, DriverManifest, Network, Point, PointOwner}, BlockTypeRegistry};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineeringTreeReadError {
@@ -38,6 +38,7 @@ pub struct StationDriverDetails {
     pub network: Network,
     pub driver: DriverInstance,
     pub manifest: Option<DriverManifest>,
+    pub points: Vec<Point>,
 }
 
 #[derive(Clone, Debug)]
@@ -170,6 +171,16 @@ impl EngineeringTreeReadService {
             network: network.clone(),
             driver: driver.clone(),
             manifest: manifest.cloned(),
+            points: station.points.iter().filter(|point| {
+                matches!(
+                    &point.owner,
+                    PointOwner::Physical {
+                        network_id: owner_network,
+                        driver_id: owner_driver,
+                        ..
+                    } if owner_network == network_id && owner_driver == driver_id
+                )
+            }).cloned().collect(),
         }))
     }
 
