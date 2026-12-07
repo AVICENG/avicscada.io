@@ -96,3 +96,17 @@ Release нельзя объявлять Python-free, пока не подтве�
 - Python-free Windows package acceptance: **NOT TESTED**.
 
 Этот ADR запрещает считать миграцию завершённой только потому, что интерфейс уже HTML. Python должен быть удалён из всей поставляемой системы, включая build, tests/dev dependencies и installer, с доказанной заменой поведения.
+
+## 7. Подтверждённое состояние Workbench Host в этой ревизии
+
+Проверка исходников показала, что текущая точка запуска Workbench всё ещё Python:
+
+- `avic_core/ui/app.py` импортирует FastAPI/Pydantic и собирает UI API из Python-сервисов.
+- `avic_core/ui/__main__.py` предоставляет запуск через `python -m avic_core.ui`.
+- `pyproject.toml` содержит optional HTTP dependencies `fastapi` и `uvicorn`; dev extra также устанавливает их.
+- `avic_core/ui/static/` уже содержит HTML/JavaScript presentation assets, но это ещё не означает, что серверная часть стала Rust.
+- В текущих `rust/avic-system-runtime/Cargo.toml` и `rust/avic-engineering-core/Cargo.toml` пока нет HTTP server framework/dependency. Следовательно, полноценный Rust HTTP Host в этой ревизии не подтверждён.
+
+**Первый обязательный Python-removal implementation gate:** реализовать Rust HTTP Host с same-origin serving для HTML/JS assets, authenticated typed Engineering API, session/RBAC/CSRF/write-audit boundaries и подключением к Rust Engineering Core/Station Runtime. Перенести API по доменам, проверить UI workflow parity и только затем отключать FastAPI/Uvicorn launcher. Не создавать параллельный Python API и не оставлять Python fallback.
+
+Удаление `fastapi`/`uvicorn` из `pyproject.toml` до появления и проверки Rust Host запрещено: это не удалит зависимость по-настоящему, а просто сломает текущий Workbench entrypoint.
