@@ -27,7 +27,7 @@ use crate::station_runtime::{
 };
 use crate::worker_ingress::TrustedWorkerIngressBinding;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,7 +81,7 @@ struct WorkerAcquisitionSession {
 }
 
 /// One Station Runtime's acquisition owner. It owns the scheduler, task
-/// bindings, authenticated session channels and bounded event receiver.
+/// bindings, authenticated session identities and bounded event receiver.
 /// Construct and call it on the same single-writer owner thread as StationRuntime.
 pub struct AcquisitionRuntimeOwner {
     station_id: String,
@@ -203,13 +203,23 @@ impl AcquisitionRuntimeOwner {
         ids.sort_unstable();
         let mut expected: Vec<&str> = task.point_ids.iter().map(String::as_str).collect();
         expected.sort_unstable();
-        if ids != expected
-            || point_bindings.iter().any(|binding| {
-                binding.value_encoding.trim().is_empty()
-                    || binding.value_encoding.len() > 128
-                    || !binding.value_encoding.bytes().all(|byte| byte.is_ascii_graphic())
-            })
-        {
+        let mut value_indices = BTreeSet::new();
+        let invalid_encoding = point_bindings.iter().any(|binding| {
+            binding.value_encoding.trim().is_empty()
+                || binding.value_encoding.len() > 128
+                || !binding.value_encoding.bytes().all(|byte| byte.is_ascii_graphic())
+                || !value_indices.insert(binding.value_index)
+        });
+        let invalid_index = match &task.operation {
+            AcquisitionOperation::ModbusRead { count, .. } => {
+                point_bindings.iter().any(|binding| binding.value_index >= *count)
+            }
+            AcquisitionOperation::BacnetReadProperty { .. } => {
+                point_bindings.len() != 1
+                    || point_bindings.iter().any(|binding| binding.value_index != 0)
+            }
+        };
+        if ids != expected || invalid_encoding || invalid_index {
             return Err(AcquisitionRuntimeOwnerError::InvalidPointBindings);
         }
         let task_id = task.task_id.clone();
