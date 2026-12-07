@@ -21,6 +21,7 @@
 #include "bacnet/iam.h"
 #include "value_codec.h"
 #include "telemetry_publisher.h"
+#include "bacnet_read_transaction_v1.h"
 #include "bacnet/rp.h"
 #include "bacnet/apdu.h"
 #include "bacnet/basic/binding/address.h"
@@ -63,12 +64,7 @@ typedef struct {
 } worker_t;
 
 static BACNET_ADDRESS read_target;
-static uint8_t read_invoke_id;
-static int read_state;
-static uint8_t read_data[MAX_VALUE_BYTES];
-static unsigned read_data_length;
-static unsigned read_error_class, read_error_code, read_abort_reason, read_reject_reason;
-static uint32_t expected_object_type, expected_object_instance, expected_property_id, expected_array_index;
+static avic_bacnet_read_transaction read_tx;
 
 #define BACNET_DISCOVERY_MAX 128u
 typedef struct {
@@ -298,24 +294,30 @@ static int parse_ipv4(const char *s,unsigned port,BACNET_ADDRESS *a) {
 }
 static void ack_handler(uint8_t *bytes,uint16_t len,BACNET_ADDRESS *src,BACNET_CONFIRMED_SERVICE_ACK_DATA *meta) {
     BACNET_READ_PROPERTY_DATA d={0};
-    if(!meta || !src || !address_match(&read_target,src) || meta->invoke_id!=read_invoke_id)return;
+    if(!meta || !src || !address_match(&read_target,src) ||
+       !avic_bacnet_read_transaction_matches(&read_tx,meta->invoke_id)) return;
     int n=rp_ack_decode_service_request(bytes,len,&d);
-    if(n != (int)len || !avic_bacnet_read_ack_matches(
-           expected_object_type, expected_object_instance, expected_property_id, expected_array_index,
-           (uint32_t)d.object_type, d.object_instance, (uint32_t)d.object_property, (uint32_t)d.array_index) ||
-       d.application_data_len<=0 ||
-       (unsigned)d.application_data_len>sizeof(read_data)){read_state=-1;return;}
-    memcpy(read_data,d.application_data,(size_t)d.application_data_len);
-    read_data_length=(unsigned)d.application_data_len;read_state=1;
+    if(n != (int)len) {
+        (void)avic_bacnet_read_transaction_ack(&read_tx,meta->invoke_id,UINT32_MAX,UINT32_MAX,UINT32_MAX,UINT32_MAX,NULL,0u);
+        return;
+    }
+    (void)avic_bacnet_read_transaction_ack(&read_tx,meta->invoke_id,
+        (uint32_t)d.object_type,d.object_instance,(uint32_t)d.object_property,
+        (uint32_t)d.array_index,d.application_data,
+        d.application_data_len > 0 ? (size_t)d.application_data_len : 0u);
 }
 static void error_handler(BACNET_ADDRESS *src,uint8_t invoke,BACNET_ERROR_CLASS c,BACNET_ERROR_CODE e) {
-    if(src && address_match(&read_target,src)&&invoke==read_invoke_id){read_error_class=(unsigned)c;read_error_code=(unsigned)e;read_state=-2;}
+    if(src && address_match(&read_target,src))
+        (void)avic_bacnet_read_transaction_error(&read_tx,invoke,(unsigned)c,(unsigned)e);
 }
 static void abort_handler(BACNET_ADDRESS *src,uint8_t invoke,uint8_t reason,bool server) {
-    (void)server;if(src && address_match(&read_target,src)&&invoke==read_invoke_id){read_abort_reason=reason;read_state=-3;}
+    (void)server;
+    if(src && address_match(&read_target,src))
+        (void)avic_bacnet_read_transaction_abort(&read_tx,invoke,(unsigned)reason);
 }
 static void reject_handler(BACNET_ADDRESS *src,uint8_t invoke,uint8_t reason) {
-    if(src && address_match(&read_target,src)&&invoke==read_invoke_id){read_reject_reason=reason;read_state=-4;}
+    if(src && address_match(&read_target,src))
+        (void)avic_bacnet_read_transaction_reject(&read_tx,invoke,(unsigned)reason);
 }
 static int start_stack(worker_t *w) {
     char local_port[16], broadcast_port[16];
@@ -342,9 +344,7 @@ static int start_stack(worker_t *w) {
     }
     return 1;
 }
-static void stop_stack(worker_t *w) {
-    (void)w; datalink_cleanup(); read_invoke_id=0; read_state=0;
-}
+static void stop_stack(worker_t *w) { (void)w; datalink_cleanup(); avic_bacnet_read_transaction_init(&read_tx); }
 static int valid_bacnet_discover_keys(json_t *payload) {
     static const char *const allowed[] = {
         "low_device_instance", "high_device_instance", "timeout_ms", "max_devices"
@@ -476,24 +476,26 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
        !parse_ipv4(w->host,w->port,&target)){
         *kind="read_error";return error_payload("INVALID_READ","BACnet ReadProperty parameters are invalid or outside worker scope");
     }
-    read_target=target; read_state=0; read_data_length=0; read_invoke_id=0;
-    expected_object_type=(uint32_t)obj; expected_object_instance=(uint32_t)inst;
-    expected_property_id=(uint32_t)prop; expected_array_index=(uint32_t)array_index;
-    read_error_class=read_error_code=read_abort_reason=read_reject_reason=0;
+    read_target=target; avic_bacnet_read_transaction_init(&read_tx);
+    
     address_add(w->device_instance,MAX_APDU,&target);
     address_set_device_TTL(w->device_instance,0u,true);
-    read_invoke_id=Send_Read_Property_Request(w->device_instance,(BACNET_OBJECT_TYPE)obj,
+    uint8_t invoke_id=Send_Read_Property_Request(w->device_instance,(BACNET_OBJECT_TYPE)obj,
         (uint32_t)inst,(BACNET_PROPERTY_ID)prop,array_index);
-    if(!read_invoke_id){*kind="read_error";return error_payload("SEND_FAILED","BACnet stack could not allocate or send ReadProperty");}
+    if(!invoke_id){*kind="read_error";return error_payload("SEND_FAILED","BACnet stack could not allocate or send ReadProperty");}
+    if (!avic_bacnet_read_transaction_begin(&read_tx,invoke_id,(uint32_t)obj,(uint32_t)inst,(uint32_t)prop,(uint32_t)array_index)) {
+        if (!tsm_invoke_id_free(invoke_id)) tsm_free_invoke_id(invoke_id);
+        *kind="read_error"; return error_payload("TRANSACTION_INIT_FAILED","Unable to initialize ReadProperty transaction state");
+    }
     uint64_t start_ms = 0, previous_ms = 0, now_ms = 0;
     uint64_t maintenance_ms = 0;
     if (!monotonic_milliseconds(&start_ms)) {
-        read_state = -6;
+        (void)avic_bacnet_read_transaction_fail(&read_tx,AVIC_BACNET_READ_CLOCK_FAILURE);
     } else {
         previous_ms = start_ms;
-        while (read_state == 0) {
+        while (read_tx.state == AVIC_BACNET_READ_PENDING) {
             if (!monotonic_milliseconds(&now_ms) || now_ms < start_ms || now_ms < previous_ms) {
-                read_state = -6;
+                (void)avic_bacnet_read_transaction_fail(&read_tx,AVIC_BACNET_READ_CLOCK_FAILURE);
                 break;
             }
             uint64_t elapsed = now_ms - start_ms;
@@ -504,7 +506,7 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
             uint16_t n=datalink_receive(&source,rx,MAX_MPDU,receive_timeout);
             if(n>0)npdu_handler(&source,rx,n);
             if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
-                read_state = -6;
+                (void)avic_bacnet_read_transaction_fail(&read_tx,AVIC_BACNET_READ_CLOCK_FAILURE);
                 break;
             }
             uint64_t delta_ms = now_ms - previous_ms;
@@ -515,15 +517,15 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
                 maintenance_ms -= 1000u;
             }
             previous_ms = now_ms;
-            if(tsm_invoke_id_failed(read_invoke_id)&&read_state==0)read_state=-5;
+            if(tsm_invoke_id_failed(read_tx.invoke_id)&&read_tx.state == AVIC_BACNET_READ_PENDING)(void)avic_bacnet_read_transaction_fail(&read_tx,AVIC_BACNET_READ_TSM_TIMEOUT);
         }
     }
-    if(read_state==1){
-        json_t *decoded = avic_bacnet_decode_application_value(read_data, read_data_length);
+    if(read_tx.state == AVIC_BACNET_READ_SUCCESS){
+        json_t *decoded = avic_bacnet_decode_application_value(read_tx.data, read_tx.data_length);
         if (!decoded) {
             *kind = "read_error";
-            if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) tsm_free_invoke_id(read_invoke_id);
-            read_invoke_id = 0;
+            if (read_tx.invoke_id && !tsm_invoke_id_free(read_tx.invoke_id)) tsm_free_invoke_id(read_tx.invoke_id);
+            read_tx.invoke_id = 0;
             return error_payload("UNSUPPORTED_OR_MALFORMED_APPLICATION_DATA",
                 "ReadProperty ACK did not contain exactly one supported BACnet application value");
         }
@@ -533,8 +535,8 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
         if (delivery < 0) {
             json_decref(decoded);
             *kind = "read_error";
-            if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) tsm_free_invoke_id(read_invoke_id);
-            read_invoke_id = 0;
+            if (read_tx.invoke_id && !tsm_invoke_id_free(read_tx.invoke_id)) tsm_free_invoke_id(read_tx.invoke_id);
+            read_tx.invoke_id = 0;
             return error_payload("TELEMETRY_INGRESS_REJECTED",
                 "BACnet value decoded but trusted Station Runtime did not admit the telemetry batch");
         }
@@ -542,20 +544,21 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
             "device_instance",(int)w->device_instance,"object_type",(int)obj,
             "object_instance",(int)inst,"property_id",(int)prop,
             "array_index",(json_int_t)array_index,
-            "application_data_length",(int)read_data_length,
+            "application_data_length",(int)read_tx.data_length,
             "typed_value",decoded,
             "telemetry_delivery", delivery == 1 ? "ingress_admitted" : (delivery == 2 ? "disabled" : "unmapped"));
         *kind="read_result";
-        if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) tsm_free_invoke_id(read_invoke_id);
-        read_invoke_id=0;return v;
+        if (read_tx.invoke_id && !tsm_invoke_id_free(read_tx.invoke_id)) tsm_free_invoke_id(read_tx.invoke_id);
+        read_tx.invoke_id=0;return v;
     }
-    if(read_invoke_id&&!tsm_invoke_id_free(read_invoke_id))tsm_free_invoke_id(read_invoke_id);
-    read_invoke_id=0;*kind="read_error";
-    if(read_state==-2)return json_pack("{s:s,s:i,s:i}","code","BACNET_ERROR","error_class",(int)read_error_class,"error_code",(int)read_error_code);
-    if(read_state==-3)return json_pack("{s:s,s:i}","code","BACNET_ABORT","abort_reason",(int)read_abort_reason);
-    if(read_state==-4)return json_pack("{s:s,s:i}","code","BACNET_REJECT","reject_reason",(int)read_reject_reason);
-    if(read_state==-6)return error_payload("MONOTONIC_CLOCK_FAILED","Unable to maintain a monotonic ReadProperty deadline");
-    if(read_state==-5)return error_payload("BACNET_TSM_TIMEOUT","BACnet transaction timed out in TSM");
+    if(read_tx.invoke_id&&!tsm_invoke_id_free(read_tx.invoke_id))tsm_free_invoke_id(read_tx.invoke_id);
+    read_tx.invoke_id=0;*kind="read_error";
+    if(read_tx.state == AVIC_BACNET_READ_ERROR)return json_pack("{s:s,s:i,s:i}","code","BACNET_ERROR","error_class",(int)read_tx.error_class,"error_code",(int)read_tx.error_code);
+    if(read_tx.state == AVIC_BACNET_READ_ABORT)return json_pack("{s:s,s:i}","code","BACNET_ABORT","abort_reason",(int)read_tx.abort_reason);
+    if(read_tx.state == AVIC_BACNET_READ_REJECT)return json_pack("{s:s,s:i}","code","BACNET_REJECT","reject_reason",(int)read_tx.reject_reason);
+    if(read_tx.state == AVIC_BACNET_READ_CLOCK_FAILURE)return error_payload("MONOTONIC_CLOCK_FAILED","Unable to maintain a monotonic ReadProperty deadline");
+    if(read_tx.state == AVIC_BACNET_READ_TSM_TIMEOUT)return error_payload("BACNET_TSM_TIMEOUT","BACnet transaction timed out in TSM");
+    if(read_tx.state == AVIC_BACNET_READ_MALFORMED_ACK) return error_payload("BACNET_TIMEOUT_OR_MALFORMED_ACK","ReadProperty ACK did not match requested property or contained invalid application data");
     return error_payload("BACNET_TIMEOUT_OR_MALFORMED_ACK","No valid ReadProperty ACK before deadline");
 }
 static int valid_heartbeat_nonce(json_t *nonce) {
