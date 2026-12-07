@@ -55,13 +55,17 @@ impl SecretStore {
     /// dedicated ACL/DPAPI provider is implemented; use from_key with that provider.
     pub fn from_key_file(path: impl AsRef<Path>) -> Result<Self, SecretStoreError> {
         let path = path.as_ref();
-        let metadata = fs::symlink_metadata(path).map_err(|_| SecretStoreError::InvalidKeyFile)?;
-        if metadata.file_type().is_symlink() || !metadata.is_file() {
-            return Err(SecretStoreError::InvalidKeyFile);
-        }
+        #[cfg(unix)]
+        let mut file = {
+            use std::os::unix::fs::OpenOptionsExt;
+            fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)
+                .map_err(|_| SecretStoreError::InvalidKeyFile)?
+        };
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            let metadata = file.metadata()?;
+            if !metadata.is_file() { return Err(SecretStoreError::InvalidKeyFile); }
             if metadata.permissions().mode() & 0o077 != 0 {
                 return Err(SecretStoreError::InsecureKeyPermissions);
             }
@@ -76,7 +80,9 @@ impl SecretStore {
         }
         #[cfg(unix)]
         {
-            let key = fs::read(path)?;
+            use std::io::Read;
+            let mut key = Vec::new();
+            file.read_to_end(&mut key)?;
             Self::from_key(&key)
         }
     }
@@ -177,6 +183,13 @@ mod tests {
         assert_eq!(packed.len(), 7 + 1 + 12 + b"totp-secret".len() + 16);
         assert!(envelope.ends_with('=') || envelope.len() % 4 == 0);
         assert_eq!(store.decrypt(&envelope, "totp:user-123").unwrap(), b"totp-secret");
+    }
+
+    #[test]
+    fn decrypts_exact_python_secretstore_v1_fixture() {
+        let store = SecretStore::from_key(&key(7)).unwrap();
+        let fixture = "QVZJQ1NFQwEAAQIDBAUGBwgJCgtSw7onRDqdGTL6tdfRCDSq0dE0S4HzXa8OYN0iUc5aSg==";
+        assert_eq!(store.decrypt(fixture, "totp:fixture-user").unwrap(), b"JBSWY3DPEHPK3PXP");
     }
 
     #[test]
