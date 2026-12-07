@@ -35,7 +35,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{net::TcpListener, sync::Semaphore};
-use tower_http::timeout::TimeoutLayer;
+use tower_http::{services::ServeDir, timeout::TimeoutLayer};
 
 const SESSION_COOKIE: &str = "avic_workbench_session";
 const TREE_READ_SCOPE: &str = "engineering.tree.read";
@@ -387,7 +387,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         login: Arc::new(login_service),
         login_slots: Arc::new(Semaphore::new(4)),
     };
+    // Serve the HTML5 Workbench from the same origin as the authenticated Rust API.
+    // The static bundle contains no secrets; API authorization remains enforced separately.
+    let web_root = env::var_os("AVIC_WEB_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("./web/engineering-tree"));
+    let workbench_files = ServeDir::new(web_root).append_index_html_on_directories(true);
+
     let app = Router::new()
+        .nest_service("/engineering-tree", workbench_files)
         .route("/health/live", get(health_live))
         .route("/health/ready", get(health_ready))
         .route("/api/v1/auth/login", post(login))
