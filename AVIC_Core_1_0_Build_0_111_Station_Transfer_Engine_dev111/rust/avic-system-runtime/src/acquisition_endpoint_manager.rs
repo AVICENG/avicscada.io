@@ -317,7 +317,7 @@ impl AcquisitionEndpointManager {
     ) -> Result<Value, &'static str> {
         let identity = AcquisitionEndpointIdentity::from_active_binding(binding);
         identity.validate()?;
-        if !identity.worker_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_:. ".contains(&b)) {
+        if !identity.worker_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_:.".contains(&b)) {
             return Err("avaq_worker_id_not_pipe_safe");
         }
         let worker_sid = crate::process_host::process_user_sid(binding.process_identity())
@@ -525,6 +525,38 @@ mod tests {
     #[test]
     fn accepts_exact_descriptor_for_active_worker_session() {
         validate_acquisition_descriptor(&descriptor(), &identity()).unwrap();
+    }
+
+    #[test]
+    fn descriptor_is_built_from_measured_host_process_identity() {
+        let value = build_acquisition_descriptor(
+            &identity(),
+            "/run/avic/avaq/worker-1-12.sock",
+            Duration::from_secs(1),
+            Duration::from_secs(2),
+        ).unwrap();
+        validate_acquisition_descriptor(&value, &identity()).unwrap();
+        assert_eq!(
+            value["expected_server_pid"].as_u64(),
+            Some(std::process::id() as u64)
+        );
+        assert!(value["expected_server_start_token"].as_u64().unwrap_or(0) > 0);
+    }
+
+    #[test]
+    fn rejects_station_artifact_and_driver_scope_mismatch() {
+        for (field, replacement) in [
+            ("station_id", "station-other"),
+            ("artifact_id", "artifact-other"),
+            ("driver_instance_id", "driver-other"),
+        ] {
+            let mut value = descriptor();
+            value[field] = serde_json::json!(replacement);
+            assert_eq!(
+                validate_acquisition_descriptor(&value, &identity()),
+                Err("avaq_endpoint_descriptor_identity_mismatch")
+            );
+        }
     }
 
     #[test]
