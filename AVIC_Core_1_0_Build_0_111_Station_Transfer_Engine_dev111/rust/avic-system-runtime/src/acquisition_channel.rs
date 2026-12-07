@@ -6,17 +6,14 @@
 //! The transport adapter must authenticate the OS peer and create the
 //! AuthenticatedAcquisitionBinding before constructing this channel.
 
-use crate::acquisition_binding::{
-    AcquisitionBindingError, AuthenticatedAcquisitionBinding,
-};
+use crate::acquisition_binding::{AcquisitionBindingError, AuthenticatedAcquisitionBinding};
 use crate::acquisition_contract::{
     AcquisitionDispatchNack, AcquisitionDispatchReceipt, AcquisitionProtocolResponse,
     AcquisitionReadRequest, AcquisitionReadResult,
 };
 use crate::acquisition_frame::{
-    decode_dispatch_nack_frame, decode_dispatch_receipt_frame,
-    decode_protocol_response_frame, decode_read_result_frame,
-    encode_read_request_frame, validate_acquisition_frame,
+    decode_dispatch_nack_frame, decode_dispatch_receipt_frame, decode_protocol_response_frame,
+    decode_read_result_frame, encode_read_request_frame, validate_acquisition_frame,
     AcquisitionFrameError, AcquisitionFrameKind, AcquisitionFrameSequenceError,
     AcquisitionFrameSequenceGuard, ACQUISITION_FRAME_HEADER_SIZE,
 };
@@ -93,9 +90,11 @@ impl AcquisitionChannelSession {
     pub fn accept_worker_frame(
         &mut self,
         frame: &[u8],
-    ) -> Result<(AcquisitionFrameDisposition, Option<AcquisitionChannelEvent>), AcquisitionChannelError> {
-        let header = validate_acquisition_frame(frame)
-            .map_err(AcquisitionChannelError::Frame)?;
+    ) -> Result<
+        (AcquisitionFrameDisposition, Option<AcquisitionChannelEvent>),
+        AcquisitionChannelError,
+    > {
+        let header = validate_acquisition_frame(frame).map_err(AcquisitionChannelError::Frame)?;
         let payload = &frame[ACQUISITION_FRAME_HEADER_SIZE..];
         let sequence_token = self
             .inbound_sequence
@@ -111,18 +110,14 @@ impl AcquisitionChannelSession {
             .ok_or(AcquisitionChannelError::NoRequestInFlight)?;
 
         let event = match header.kind {
-            AcquisitionFrameKind::DispatchAccepted => {
-                AcquisitionChannelEvent::DispatchAccepted(
-                    decode_dispatch_receipt_frame(frame, request)
-                        .map_err(AcquisitionChannelError::Frame)?,
-                )
-            }
-            AcquisitionFrameKind::ProtocolResponse => {
-                AcquisitionChannelEvent::ProtocolResponse(
-                    decode_protocol_response_frame(frame, request)
-                        .map_err(AcquisitionChannelError::Frame)?,
-                )
-            }
+            AcquisitionFrameKind::DispatchAccepted => AcquisitionChannelEvent::DispatchAccepted(
+                decode_dispatch_receipt_frame(frame, request)
+                    .map_err(AcquisitionChannelError::Frame)?,
+            ),
+            AcquisitionFrameKind::ProtocolResponse => AcquisitionChannelEvent::ProtocolResponse(
+                decode_protocol_response_frame(frame, request)
+                    .map_err(AcquisitionChannelError::Frame)?,
+            ),
             AcquisitionFrameKind::ReadResult => {
                 let result = decode_read_result_frame(frame, request)
                     .map_err(AcquisitionChannelError::Frame)?;
@@ -131,12 +126,10 @@ impl AcquisitionChannelSession {
                     .map_err(AcquisitionChannelError::Binding)?;
                 AcquisitionChannelEvent::ReadResult(result)
             }
-            AcquisitionFrameKind::Nack => {
-                AcquisitionChannelEvent::DispatchRejected(
-                    decode_dispatch_nack_frame(frame, request)
-                        .map_err(AcquisitionChannelError::Frame)?,
-                )
-            }
+            AcquisitionFrameKind::Nack => AcquisitionChannelEvent::DispatchRejected(
+                decode_dispatch_nack_frame(frame, request)
+                    .map_err(AcquisitionChannelError::Frame)?,
+            ),
             other => return Err(AcquisitionChannelError::UnexpectedFrameKind(other)),
         };
 
@@ -146,8 +139,7 @@ impl AcquisitionChannelSession {
 
         if matches!(
             &event,
-            AcquisitionChannelEvent::ReadResult(_)
-                | AcquisitionChannelEvent::DispatchRejected(_)
+            AcquisitionChannelEvent::ReadResult(_) | AcquisitionChannelEvent::DispatchRejected(_)
         ) {
             self.in_flight = None;
         }
@@ -178,9 +170,8 @@ mod tests {
         dispatch_nack, dispatch_receipt, protocol_response, request, success_result,
     };
     use crate::acquisition_frame::{
-        encode_dispatch_nack_frame, encode_dispatch_receipt_frame,
+        decode_read_request_frame, encode_dispatch_nack_frame, encode_dispatch_receipt_frame,
         encode_protocol_response_frame, encode_read_result_frame,
-        decode_read_request_frame,
     };
 
     fn session() -> AcquisitionChannelSession {
@@ -224,13 +215,19 @@ mod tests {
         let receipt = dispatch_receipt(&request);
         let frame = encode_dispatch_receipt_frame(&receipt, &request, 1).unwrap();
         let (_, event) = channel.accept_worker_frame(&frame).unwrap();
-        assert_eq!(event, Some(AcquisitionChannelEvent::DispatchAccepted(receipt)));
+        assert_eq!(
+            event,
+            Some(AcquisitionChannelEvent::DispatchAccepted(receipt))
+        );
         assert!(channel.in_flight_request().is_some());
 
         let protocol = protocol_response(&request);
         let frame = encode_protocol_response_frame(&protocol, &request, 2).unwrap();
         let (_, event) = channel.accept_worker_frame(&frame).unwrap();
-        assert_eq!(event, Some(AcquisitionChannelEvent::ProtocolResponse(protocol)));
+        assert_eq!(
+            event,
+            Some(AcquisitionChannelEvent::ProtocolResponse(protocol))
+        );
         assert!(channel.in_flight_request().is_some());
     }
 
