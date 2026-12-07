@@ -25,7 +25,15 @@ use axum::{
     Extension, Json, Router,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::Duration,
+};
+use avic_system_runtime::{
+    station_control_service::{StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
+    station_runtime::{PointQuality, StationRuntimeState},
+};
 use tokio::{sync::Semaphore, task, time};
 
 const MAX_QUERY_TEXT_BYTES: usize = 256;
@@ -33,6 +41,8 @@ const MAX_NODE_ID_BYTES: usize = 512;
 const MAX_CONCURRENT_READS: usize = 64;
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const TREE_READ_SCOPE: &str = "engineering.tree.read";
+const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
+const MAX_RUNTIME_POINT_IDS: usize = MAX_POINT_SNAPSHOT_PAGE;
 
 /// Trusted identity injected by the host's real user-authentication middleware.
 ///
@@ -64,10 +74,46 @@ impl EngineeringPrincipal {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RuntimeStationKey {
+    pub project_id: String,
+    pub application_id: String,
+    pub station_id: String,
+}
+
 #[derive(Clone)]
 struct ApiState {
     tree: Arc<EngineeringTreeReadService>,
+    runtimes: Arc<BTreeMap<RuntimeStationKey, StationRuntimeControlClient>>,
     read_slots: Arc<Semaphore>,
+}
+
+#[derive(Serialize)]
+struct RuntimePointValueDto {
+    value: serde_json::Value,
+    quality: &'static str,
+    source_timestamp_ns: Option<u64>,
+    receive_timestamp_ns: u64,
+    server_timestamp_ns: u64,
+    source_id: String,
+    generation: u64,
+    sequence: u64,
+    status_flags: u32,
+    schema_version: u16,
+}
+
+#[derive(Serialize)]
+struct RuntimePointDto {
+    point_id: String,
+    value: Option<RuntimePointValueDto>,
+}
+
+#[derive(Serialize)]
+struct RuntimePointSnapshotDto {
+    station_id: String,
+    generation: u64,
+    runtime_state: &'static str,
+    points: Vec<RuntimePointDto>,
 }
 
 #[derive(Debug)]
@@ -164,8 +210,19 @@ struct BreadcrumbQuery {
 /// extensions. This router rejects missing identities and identities without
 /// the explicit read scope. Mutation routes are intentionally absent.
 pub fn router(tree: EngineeringTreeReadService) -> Router {
+    router_with_runtime(tree, BTreeMap::new())
+}
+
+/// Build the Engineering Tree router with explicitly registered live Station
+/// Runtime clients. Each key is a canonical Project/Application/Station tuple;
+/// runtime values are never read from the persisted tree or Supervisor.
+pub fn router_with_runtime(
+    tree: EngineeringTreeReadService,
+    runtimes: BTreeMap<RuntimeStationKey, StationRuntimeControlClient>,
+) -> Router {
     let state = ApiState {
         tree: Arc::new(tree),
+        runtimes: Arc::new(runtimes),
         read_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_READS)),
     };
 
@@ -175,6 +232,10 @@ pub fn router(tree: EngineeringTreeReadService) -> Router {
         .route(
             "/api/v1/projects/:project_id/tree/breadcrumbs",
             get(breadcrumbs),
+        )
+        .route(
+            "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/runtime/points",
+            get(runtime_points),
         )
         .with_state(state)
         .layer(middleware::from_fn(require_tree_read_scope))
@@ -340,6 +401,112 @@ async fn breadcrumbs(
     })
     .await
     .map(Json)
+}
+
+async fn runtime_points(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, application_id, station_id)): Path<(String, String, String)>,
+) -> Result<Json<RuntimePointSnapshotDto>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    require_project_access(&principal, &project_id)?;
+    if !principal.scopes.contains(RUNTIME_READ_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+
+    let point_ids = run_read(state.clone(), {
+        let project_id = project_id.clone();
+        let application_id = application_id.clone();
+        let station_id = station_id.clone();
+        move || {
+            state
+                .tree
+                .station_point_ids(&project_id, &application_id, &station_id)
+                .and_then(|ids| {
+                    ids.ok_or_else(|| {
+                        EngineeringTreeReadError::Projection(TreeError::UnknownNode(
+                            format!("station/{}/{}", application_id, station_id),
+                        ))
+                    })
+                })
+        }
+    })
+    .await?;
+
+    if point_ids.len() > MAX_RUNTIME_POINT_IDS {
+        return Err(ApiError::BadRequest(
+            "Station has too many Points for one runtime snapshot; request paging",
+        ));
+    }
+    let key = RuntimeStationKey {
+        project_id,
+        application_id,
+        station_id,
+    };
+    let runtime = state.runtimes.get(&key).cloned().ok_or(ApiError::Unavailable)?;
+    if point_ids.is_empty() {
+        return Ok(Json(RuntimePointSnapshotDto {
+            station_id: key.station_id,
+            generation: 0,
+            runtime_state: "unavailable",
+            points: Vec::new(),
+        }));
+    }
+
+    let permit = state
+        .read_slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiError::Unavailable)?;
+    let task = task::spawn_blocking(move || {
+        let _permit = permit;
+        runtime
+            .point_snapshot_page(point_ids, Duration::from_secs(2))
+            .map_err(|_| ApiError::Unavailable)
+    });
+    let snapshot = match time::timeout(READ_TIMEOUT, task).await {
+        Ok(Ok(result)) => result?,
+        Ok(Err(_join_error)) => return Err(ApiError::Internal),
+        Err(_elapsed) => return Err(ApiError::Unavailable),
+    };
+
+    let points = snapshot
+        .points
+        .into_iter()
+        .map(|entry| RuntimePointDto {
+            point_id: entry.point_id,
+            value: entry.value.map(|point| RuntimePointValueDto {
+                value: point.value,
+                quality: match point.quality {
+                    PointQuality::Good => "good",
+                    PointQuality::Uncertain => "uncertain",
+                    PointQuality::Bad => "bad",
+                    PointQuality::CommLost => "comm_lost",
+                },
+                source_timestamp_ns: point.source_timestamp_ns,
+                receive_timestamp_ns: point.receive_timestamp_ns,
+                server_timestamp_ns: point.server_timestamp_ns,
+                source_id: point.source_id,
+                generation: point.generation,
+                sequence: point.sequence,
+                status_flags: point.status_flags,
+                schema_version: point.schema_version,
+            }),
+        })
+        .collect();
+    Ok(Json(RuntimePointSnapshotDto {
+        station_id: snapshot.station_id,
+        generation: snapshot.generation,
+        runtime_state: match snapshot.runtime_state {
+            StationRuntimeState::Prepared => "prepared",
+            StationRuntimeState::Running => "running",
+            StationRuntimeState::Stopped => "stopped",
+            StationRuntimeState::Faulted => "faulted",
+        },
+        points,
+    }))
 }
 
 #[cfg(test)]
