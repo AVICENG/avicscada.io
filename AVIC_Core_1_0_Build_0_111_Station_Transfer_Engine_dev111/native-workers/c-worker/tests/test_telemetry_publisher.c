@@ -2,6 +2,9 @@
 #define _GNU_SOURCE
 #endif
 #include "telemetry_publisher.h"
+#ifndef _WIN32
+#include "avic_worker_data_v1.h"
+#endif
 
 #ifdef NDEBUG
 #undef NDEBUG
