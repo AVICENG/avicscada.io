@@ -246,12 +246,22 @@ fn unix_secure_open_trust_root(path: &Path) -> Result<std::os::fd::OwnedFd, Arti
 
 
 #[cfg(unix)]
-fn unix_file_exists_at(parent_fd: std::os::fd::RawFd, name: &str) -> Result<bool, ArtifactResolveError> {
+fn unix_file_exists_at(
+    parent_fd: std::os::fd::RawFd,
+    name: &str,
+) -> Result<bool, ArtifactResolveError> {
     use std::os::unix::ffi::OsStrExt;
     let name = std::ffi::CString::new(name.as_bytes())
         .map_err(|_| ArtifactResolveError::InvalidIdentifier("invalid_artifact_file_name"))?;
     let mut metadata = unsafe { std::mem::zeroed::<libc::stat>() };
-    let result = unsafe { libc::fstatat(parent_fd, name.as_ptr(), &mut metadata, libc::AT_SYMLINK_NOFOLLOW) };
+    let result = unsafe {
+        libc::fstatat(
+            parent_fd,
+            name.as_ptr(),
+            &mut metadata,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
     if result == 0 {
         return Ok(true);
     }
@@ -2309,7 +2319,11 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
             .map_err(|e| e.as_code())?;
         let manifest_envelope = DetachedSignatureEnvelope::parse(&manifest_signature)
             .map_err(|_| "station_manifest_signature_envelope_invalid")?;
-        let plan_signature = unix_read_file_at(directory.as_raw_fd(), "acquisition-plan.sig", 4 * 1024)
+        let plan_signature = unix_read_file_at(
+            directory.as_raw_fd(),
+            "acquisition-plan.sig",
+            4 * 1024,
+        )
             .map_err(|e| e.as_code())?;
         let plan_envelope = DetachedSignatureEnvelope::parse(&plan_signature)
             .map_err(|_| "station_acquisition_plan_signature_envelope_invalid")?;
@@ -2325,7 +2339,8 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
         let root = unix_secure_open_trust_root(self.config.trust_root()).map_err(|e| e.as_code())?;
         let keys = unix_open_child_dir(root.as_raw_fd(), "keys").map_err(|e| e.as_code())?;
         let key_name = format!("{}.pub", plan_envelope.key_id);
-        let public_key_hex = unix_read_file_at(keys.as_raw_fd(), &key_name, 64).map_err(|e| e.as_code())?;
+        let public_key_hex = unix_read_file_at(keys.as_raw_fd(), &key_name, 64)
+            .map_err(|error| error.as_code())?;
         if public_key_hex.len() != 64 || !public_key_hex.is_ascii() {
             return Err("station_manifest_public_key_invalid");
         }
