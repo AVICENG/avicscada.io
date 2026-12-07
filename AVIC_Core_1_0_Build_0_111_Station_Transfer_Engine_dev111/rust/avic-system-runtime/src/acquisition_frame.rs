@@ -55,12 +55,18 @@ pub enum AcquisitionFrameError {
     UnsupportedMinor(u16),
     InvalidHeaderSize(u16),
     UnknownKind(u16),
-    UnexpectedKind { expected: AcquisitionFrameKind, actual: AcquisitionFrameKind },
+    UnexpectedKind {
+        expected: AcquisitionFrameKind,
+        actual: AcquisitionFrameKind,
+    },
     UnsupportedFlags(u32),
     PayloadTooLarge(u32),
     InvalidSequence,
     InvalidCorrelation,
-    FrameLengthMismatch { expected: usize, actual: usize },
+    FrameLengthMismatch {
+        expected: usize,
+        actual: usize,
+    },
     Io(String),
 }
 
@@ -69,11 +75,19 @@ fn read_u16(bytes: &[u8], offset: usize) -> u16 {
 }
 
 fn read_u32(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_be_bytes(bytes[offset..offset + 4].try_into().expect("fixed frame slice"))
+    u32::from_be_bytes(
+        bytes[offset..offset + 4]
+            .try_into()
+            .expect("fixed frame slice"),
+    )
 }
 
 fn read_u64(bytes: &[u8], offset: usize) -> u64 {
-    u64::from_be_bytes(bytes[offset..offset + 8].try_into().expect("fixed frame slice"))
+    u64::from_be_bytes(
+        bytes[offset..offset + 8]
+            .try_into()
+            .expect("fixed frame slice"),
+    )
 }
 
 fn put_u16(bytes: &mut [u8], offset: usize, value: u16) {
@@ -192,8 +206,9 @@ pub fn encode_dispatch_receipt_frame(
     request: &crate::acquisition_contract::AcquisitionReadRequest,
     frame_sequence: u64,
 ) -> Result<Vec<u8>, AcquisitionFrameError> {
-    receipt.validate_for(request)
-        .map_err(|error| AcquisitionFrameError::Io(format!("invalid dispatch receipt: {error:?}")))?;
+    receipt.validate_for(request).map_err(|error| {
+        AcquisitionFrameError::Io(format!("invalid dispatch receipt: {error:?}"))
+    })?;
     encode_acquisition_frame(
         AcquisitionFrameKind::DispatchAccepted,
         frame_sequence,
@@ -228,8 +243,9 @@ pub fn encode_protocol_response_frame(
     request: &crate::acquisition_contract::AcquisitionReadRequest,
     frame_sequence: u64,
 ) -> Result<Vec<u8>, AcquisitionFrameError> {
-    response.validate_for(request)
-        .map_err(|error| AcquisitionFrameError::Io(format!("invalid protocol response: {error:?}")))?;
+    response.validate_for(request).map_err(|error| {
+        AcquisitionFrameError::Io(format!("invalid protocol response: {error:?}"))
+    })?;
     encode_acquisition_frame(
         AcquisitionFrameKind::ProtocolResponse,
         frame_sequence,
@@ -432,14 +448,16 @@ pub fn decode_read_request_frame(
 ) -> Result<crate::acquisition_contract::AcquisitionReadRequest, AcquisitionFrameError> {
     let header = validate_acquisition_frame(frame)?;
     if header.kind != AcquisitionFrameKind::ReadRequest {
-        return Err(AcquisitionFrameError::UnexpectedKind { expected: AcquisitionFrameKind::ReadRequest, actual: header.kind });
+        return Err(AcquisitionFrameError::UnexpectedKind {
+            expected: AcquisitionFrameKind::ReadRequest,
+            actual: header.kind,
+        });
     }
     let request = crate::acquisition_contract::decode_read_request(
         &frame[ACQUISITION_FRAME_HEADER_SIZE..],
     )
     .map_err(|error| AcquisitionFrameError::Io(format!("invalid read request: {error:?}")))?;
-    if header.correlation_id != request.correlation_id
-    {
+    if header.correlation_id != request.correlation_id {
         return Err(AcquisitionFrameError::InvalidCorrelation);
     }
     Ok(request)
@@ -468,7 +486,10 @@ pub fn decode_read_result_frame(
 ) -> Result<crate::acquisition_contract::AcquisitionReadResult, AcquisitionFrameError> {
     let header = validate_acquisition_frame(frame)?;
     if header.kind != AcquisitionFrameKind::ReadResult {
-        return Err(AcquisitionFrameError::UnexpectedKind { expected: AcquisitionFrameKind::ReadResult, actual: header.kind });
+        return Err(AcquisitionFrameError::UnexpectedKind {
+            expected: AcquisitionFrameKind::ReadResult,
+            actual: header.kind,
+        });
     }
     if header.correlation_id != request.correlation_id
     {
@@ -526,13 +547,7 @@ mod tests {
 
     #[test]
     fn acquisition_frame_v1_header_matches_golden_vector() {
-        let frame = encode_acquisition_frame(
-            AcquisitionFrameKind::ReadRequest,
-            1,
-            2,
-            b"",
-        )
-        .unwrap();
+        let frame = encode_acquisition_frame(AcquisitionFrameKind::ReadRequest, 1, 2, b"").unwrap();
         let expected = vec![
             0x41, 0x56, 0x41, 0x51, // AVAQ
             0x00, 0x01, 0x00, 0x00, // major/minor
@@ -548,13 +563,8 @@ mod tests {
     #[test]
     fn frame_round_trips_and_preserves_correlation() {
         let payload = br#"{"task_id":"task-1"}"#;
-        let encoded = encode_acquisition_frame(
-            AcquisitionFrameKind::ReadRequest,
-            7,
-            19,
-            payload,
-        )
-        .unwrap();
+        let encoded =
+            encode_acquisition_frame(AcquisitionFrameKind::ReadRequest, 7, 19, payload).unwrap();
         let header = validate_acquisition_frame(&encoded).unwrap();
         assert_eq!(header.kind, AcquisitionFrameKind::ReadRequest);
         assert_eq!(header.sequence, 7);
@@ -618,7 +628,10 @@ mod tests {
 
         let nack = crate::acquisition_contract::tests::dispatch_nack(&request);
         let nack_frame = encode_dispatch_nack_frame(&nack, &request, 3).unwrap();
-        assert_eq!(decode_dispatch_nack_frame(&nack_frame, &request).unwrap(), nack);
+        assert_eq!(
+            decode_dispatch_nack_frame(&nack_frame, &request).unwrap(),
+            nack
+        );
 
         let mut stale = receipt_frame;
         put_u64(&mut stale, 28, request.correlation_id + 1);
@@ -630,13 +643,9 @@ mod tests {
 
     #[test]
     fn sequence_guard_allows_exact_retry_and_rejects_replay_or_payload_change() {
-        let first = encode_acquisition_frame(
-            AcquisitionFrameKind::DispatchAccepted,
-            1,
-            100,
-            b"accepted",
-        )
-        .unwrap();
+        let first =
+            encode_acquisition_frame(AcquisitionFrameKind::DispatchAccepted, 1, 100, b"accepted")
+                .unwrap();
         let (header, payload) = read_acquisition_frame(&mut Cursor::new(first.clone())).unwrap();
         let mut guard = AcquisitionFrameSequenceGuard::default();
         let token = guard.preview(&header, &payload).unwrap();
@@ -646,16 +655,14 @@ mod tests {
 
         let (duplicate_header, duplicate_payload) =
             read_acquisition_frame(&mut Cursor::new(first)).unwrap();
-        let duplicate = guard.preview(&duplicate_header, &duplicate_payload).unwrap();
+        let duplicate = guard
+            .preview(&duplicate_header, &duplicate_payload)
+            .unwrap();
         assert!(guard.commit(duplicate).unwrap().duplicate);
 
-        let changed = encode_acquisition_frame(
-            AcquisitionFrameKind::DispatchAccepted,
-            1,
-            100,
-            b"changed",
-        )
-        .unwrap();
+        let changed =
+            encode_acquisition_frame(AcquisitionFrameKind::DispatchAccepted, 1, 100, b"changed")
+                .unwrap();
         let (changed_header, changed_payload) =
             read_acquisition_frame(&mut Cursor::new(changed)).unwrap();
         assert_eq!(
@@ -663,26 +670,17 @@ mod tests {
             Err(AcquisitionFrameSequenceError::CorrelationPayloadMismatch)
         );
 
-        let third = encode_acquisition_frame(
-            AcquisitionFrameKind::ReadResult,
-            3,
-            101,
-            b"result",
-        )
-        .unwrap();
+        let third =
+            encode_acquisition_frame(AcquisitionFrameKind::ReadResult, 3, 101, b"result").unwrap();
         let (third_header, third_payload) =
             read_acquisition_frame(&mut Cursor::new(third)).unwrap();
         let token = guard.preview(&third_header, &third_payload).unwrap();
         assert_eq!(token.acceptance.gap, Some((2, 2)));
         guard.commit(token).unwrap();
 
-        let second = encode_acquisition_frame(
-            AcquisitionFrameKind::ProtocolResponse,
-            2,
-            100,
-            b"late",
-        )
-        .unwrap();
+        let second =
+            encode_acquisition_frame(AcquisitionFrameKind::ProtocolResponse, 2, 100, b"late")
+                .unwrap();
         let (second_header, second_payload) =
             read_acquisition_frame(&mut Cursor::new(second)).unwrap();
         assert!(matches!(
