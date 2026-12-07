@@ -418,14 +418,14 @@ async fn runtime_points(
         return Err(ApiError::Forbidden);
     }
 
+    let tree = state.tree.clone();
     let catalog = run_read(state.clone(), {
+        let tree = tree.clone();
         let project_id = project_id.clone();
         let application_id = application_id.clone();
         let station_id = station_id.clone();
         move || {
-            state
-                .tree
-                .station_point_catalog(&project_id, &application_id, &station_id)
+            tree.station_point_catalog(&project_id, &application_id, &station_id)
                 .and_then(|catalog| {
                     catalog.ok_or_else(|| {
                         EngineeringTreeReadError::Projection(TreeError::UnknownNode(
@@ -442,16 +442,19 @@ async fn runtime_points(
             "Station has too many Points for one runtime snapshot; request paging",
         ));
     }
+    let application_revision = catalog.application_revision;
+    let station_revision = catalog.station_revision;
+    let point_ids = catalog.point_ids;
     let key = RuntimeStationKey {
         project_id,
         application_id,
         station_id,
     };
-    if catalog.point_ids.is_empty() {
+    if point_ids.is_empty() {
         return Ok(Json(RuntimePointSnapshotDto {
             station_id: key.station_id,
-            application_revision: catalog.application_revision,
-            station_revision: catalog.station_revision,
+            application_revision,
+            station_revision,
             generation: None,
             runtime_state: "empty",
             points: Vec::new(),
@@ -467,7 +470,7 @@ async fn runtime_points(
     let task = task::spawn_blocking(move || {
         let _permit = permit;
         runtime
-            .point_snapshot_page(catalog.point_ids, Duration::from_secs(2))
+            .point_snapshot_page(point_ids, Duration::from_secs(2))
             .map_err(|_| ApiError::Unavailable)
     });
     let snapshot = match time::timeout(READ_TIMEOUT, task).await {
@@ -518,8 +521,8 @@ async fn runtime_points(
         .collect();
     Ok(Json(RuntimePointSnapshotDto {
         station_id: snapshot.station_id,
-        application_revision: catalog.application_revision,
-        station_revision: catalog.station_revision,
+        application_revision,
+        station_revision,
         generation: Some(snapshot.generation),
         runtime_state: match snapshot.runtime_state {
             StationRuntimeState::Prepared => "prepared",
