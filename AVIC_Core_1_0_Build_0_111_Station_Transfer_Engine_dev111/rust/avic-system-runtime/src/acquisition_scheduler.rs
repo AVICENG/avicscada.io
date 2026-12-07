@@ -679,7 +679,10 @@ mod tests {
         let expired = scheduler.expire_overdue(now + Duration::from_millis(500));
         assert_eq!(expired.len(), 1);
         assert_eq!(
-            scheduler.poll(now + Duration::from_secs(1), 1).unwrap().len(),
+            scheduler
+                .poll(now + Duration::from_secs(1), 1)
+                .unwrap()
+                .len(),
             0
         );
         assert_eq!(scheduler.stats().blocked_worker_skips, 1);
