@@ -135,3 +135,19 @@ PR не считается готовым к merge, если:
 - session expiry/revocation, CSRF, secure cookies, CSP, XSS protection, rate limits, cache isolation и audit проверены;
 - identity/policy failure fail-closed для защищённых данных и команд;
 - access matrix проверена для anonymous, authenticated, group/role, private, revoked и expired sessions.
+
+
+## Обязательный gate совместимости JACE-like Edge
+
+Для любого изменения Core, FBD, драйвера, resource package, security, publication или deployment:
+- проверено, что Workbench/PC/cloud не становится обязательной runtime dependency;
+- локальная Station продолжает безопасную работу при потере связи с PC Supervisor;
+- указаны target profiles, OS/CPU/ABI и resource budgets (CPU/RAM/flash/storage/network);
+- Station Artifact проверен по capabilities до stage/activate; нет silent fallback или silent feature degradation;
+- FBD editor descriptor отделён от реально доступной Rust execution implementation;
+- SVG/HTML assets не являются зависимостью control runtime; в Edge поставляются только необходимые assets;
+- C Worker имеет binary/ABI для целевого triple, корректный bounded IPC transport и локальный Supervisor lifecycle;
+- serial BACnet MS/TP и Modbus RTU проверены на реальном target hardware и timing;
+- проверены local command ownership, lease expiry, epoch/generation fencing, split-brain prevention, interlocks и physical readback;
+- проверены network partition, worker crash/restart, power loss, storage exhaustion, rollback и flash-wear policy;
+- Edge support не объявляется без hardware-in-loop evidence на квалифицированном устройстве.
