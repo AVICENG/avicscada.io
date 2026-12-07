@@ -369,7 +369,7 @@ impl StationRuntime {
     #[expect(
         dead_code,
         reason = "kept private until the bounded Supervisor acquisition bridge is integrated"
-    )
+    )]
     pub(crate) fn register_acquisition_task(
         &mut self,
         task: AcquisitionTask,
@@ -452,7 +452,7 @@ impl StationRuntime {
     #[expect(
         dead_code,
         reason = "kept private until the bounded Supervisor acquisition bridge is integrated"
-    )
+    )]
     pub(crate) fn complete_acquisition_job(
         &mut self,
         task_id: &str,
@@ -471,7 +471,7 @@ impl StationRuntime {
     #[expect(
         dead_code,
         reason = "kept private until the bounded Supervisor acquisition bridge is integrated"
-    )
+    )]
     pub(crate) fn replace_acquisition_worker_session(
         &mut self,
         binding: &TrustedWorkerIngressBinding,
@@ -488,7 +488,7 @@ impl StationRuntime {
     #[expect(
         dead_code,
         reason = "kept private until the bounded Supervisor acquisition bridge is integrated"
-    )
+    )]
     pub(crate) fn remove_acquisition_task(
         &mut self,
         task_id: &str,
