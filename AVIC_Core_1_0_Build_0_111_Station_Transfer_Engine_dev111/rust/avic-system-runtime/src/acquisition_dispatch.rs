@@ -10,6 +10,7 @@ use crate::acquisition_scheduler::{
     AcquisitionJob, AcquisitionOperation, AcquisitionTransport, MAX_POINTS_PER_TASK,
 };
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 
 pub const MAX_ACQUISITION_DISPATCH_BYTES: usize = 64 * 1024;
 
@@ -50,6 +51,24 @@ pub enum AcquisitionDispatchError {
     EnvelopeSerialization,
     WorkerProfileMismatch,
     UnsupportedWorkerTransport,
+    InvalidReadReply,
+    StaleReadReply,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum AcquisitionReadOutcome {
+    Result(Value),
+    Error(Value),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AcquisitionReadReply {
+    /// The original typed dispatch is restored from the Supervisor's
+    /// outstanding-message map; the C Worker echoes only correlation_id.
+    pub dispatch: AcquisitionDispatch,
+    pub worker_message_id: String,
+    pub worker_sequence: u64,
+    pub outcome: AcquisitionReadOutcome,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -306,6 +325,53 @@ impl AcquisitionDispatch {
         }
     }
 
+    /// Validate a correlated C Worker read completion. The caller must
+    /// retrieve the dispatch from its outstanding-message map using
+    /// request_message_id before calling this method. Data Plane telemetry
+    /// remains the authoritative Point update; this reply only completes the
+    /// request/timeout lifecycle.
+    pub fn validate_read_reply(
+        &self,
+        body: &[u8],
+        scope: &WorkerScope,
+        request_message_id: &str,
+        expected_generation: u64,
+        previous_worker_sequence: u64,
+    ) -> Result<AcquisitionReadReply, AcquisitionDispatchError> {
+        if !valid_uuid(request_message_id)
+            || self.generation != expected_generation
+            || self.station_id != scope.station_id
+            || self.driver_instance_id != scope.driver_instance_id
+            || self.worker_id != scope.worker_id
+        {
+            return Err(AcquisitionDispatchError::StaleReadReply);
+        }
+        let envelope = IpcEnvelope::parse(body)
+            .map_err(|_| AcquisitionDispatchError::InvalidReadReply)?;
+        envelope
+            .validate_scope(scope)
+            .map_err(|_| AcquisitionDispatchError::StaleReadReply)?;
+        envelope
+            .validate_fence(expected_generation, previous_worker_sequence)
+            .map_err(|_| AcquisitionDispatchError::StaleReadReply)?;
+        let mut outstanding = BTreeSet::new();
+        outstanding.insert(request_message_id.to_owned());
+        envelope
+            .validate_inbound_correlation(&outstanding)
+            .map_err(|_| AcquisitionDispatchError::StaleReadReply)?;
+        let outcome = match envelope.kind.as_str() {
+            "read_result" => AcquisitionReadOutcome::Result(envelope.payload),
+            "read_error" => AcquisitionReadOutcome::Error(envelope.payload),
+            _ => return Err(AcquisitionDispatchError::InvalidReadReply),
+        };
+        Ok(AcquisitionReadReply {
+            dispatch: self.clone(),
+            worker_message_id: envelope.message_id,
+            worker_sequence: envelope.sequence,
+            outcome,
+        })
+    }
+
     /// Stable, protocol-neutral payload to embed in an avic.driver.ipc v1
     /// envelope with kind="read". The envelope's installation/project scope,
     /// message UUID and UTC timestamp must come from the trusted host adapter.
@@ -550,6 +616,83 @@ mod tests {
                 host: "10.10.10.2".into(), timeout_ms: 2000,
             }),
             Err(AcquisitionDispatchError::UnsupportedWorkerTransport)
+        );
+    }
+
+    #[test]
+    fn validates_correlated_read_result_and_preserves_dispatch_identity() {
+        let task = job(
+            AcquisitionTransport::ModbusTcp,
+            AcquisitionOperation::ModbusRead { unit_id: 1, function: 3, address: 100, count: 2 },
+        );
+        let dispatch = AcquisitionDispatch::try_from(&task).unwrap();
+        let scope = WorkerScope {
+            installation_id: "install-1".into(),
+            project_id: "project-1".into(),
+            station_id: task.station_id.clone(),
+            driver_instance_id: task.driver_instance_id.clone(),
+            worker_id: task.worker_id.clone(),
+        };
+        let request_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6";
+        let response = json!({
+            "contract": "avic.driver.ipc", "version": 1,
+            "message_id": "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7",
+            "kind": "read_result", "installation_id": "install-1",
+            "project_id": "project-1", "station_id": "station-1",
+            "driver_instance_id": "driver-1",
+            "worker_id": task.worker_id, "generation": 9, "sequence": 8,
+            "sent_at": "2026-12-07T12:00:01Z",
+            "correlation_id": request_id,
+            "payload": {"transport_ok": true, "result": {"values": [21, 22]}}
+        });
+        let reply = dispatch.validate_read_reply(
+            &serde_json::to_vec(&response).unwrap(), &scope, request_id, 9, 7,
+        ).unwrap();
+        assert_eq!(reply.dispatch.task_id, "task-ahu-1");
+        assert_eq!(reply.dispatch.dispatch_sequence, 12);
+        assert_eq!(reply.worker_sequence, 8);
+        assert!(matches!(reply.outcome, AcquisitionReadOutcome::Result(_)));
+    }
+
+    #[test]
+    fn rejects_stale_generation_wrong_correlation_and_non_read_response() {
+        let task = job(
+            AcquisitionTransport::ModbusTcp,
+            AcquisitionOperation::ModbusRead { unit_id: 1, function: 3, address: 100, count: 2 },
+        );
+        let dispatch = AcquisitionDispatch::try_from(&task).unwrap();
+        let scope = WorkerScope {
+            installation_id: "install-1".into(), project_id: "project-1".into(),
+            station_id: task.station_id.clone(), driver_instance_id: task.driver_instance_id.clone(),
+            worker_id: task.worker_id.clone(),
+        };
+        let request_id = "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6";
+        let base = json!({
+            "contract": "avic.driver.ipc", "version": 1,
+            "message_id": "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d7",
+            "kind": "read_error", "installation_id": "install-1",
+            "project_id": "project-1", "station_id": "station-1",
+            "driver_instance_id": "driver-1", "worker_id": task.worker_id,
+            "generation": 9, "sequence": 8, "sent_at": "2026-12-07T12:00:01Z",
+            "correlation_id": request_id, "payload": {"code": "TIMEOUT"}
+        });
+        let mut stale = base.clone();
+        stale["generation"] = json!(8);
+        assert_eq!(
+            dispatch.validate_read_reply(&serde_json::to_vec(&stale).unwrap(), &scope, request_id, 9, 7),
+            Err(AcquisitionDispatchError::StaleReadReply)
+        );
+        let mut wrong_correlation = base.clone();
+        wrong_correlation["correlation_id"] = json!("f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d8");
+        assert_eq!(
+            dispatch.validate_read_reply(&serde_json::to_vec(&wrong_correlation).unwrap(), &scope, request_id, 9, 7),
+            Err(AcquisitionDispatchError::StaleReadReply)
+        );
+        let mut wrong_kind = base;
+        wrong_kind["kind"] = json!("status");
+        assert_eq!(
+            dispatch.validate_read_reply(&serde_json::to_vec(&wrong_kind).unwrap(), &scope, request_id, 9, 7),
+            Err(AcquisitionDispatchError::InvalidReadReply)
         );
     }
 
