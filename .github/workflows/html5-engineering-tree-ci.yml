@@ -1,0 +1,38 @@
+name: AVIC HTML5 Engineering Tree CI
+
+on:
+  pull_request:
+    paths:
+      - 'web/engineering-tree/**'
+      - '.github/workflows/html5-engineering-tree-ci.yml'
+  push:
+    paths:
+      - 'web/engineering-tree/**'
+      - '.github/workflows/html5-engineering-tree-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  html5-engineering-tree:
+    name: HTML5 Engineering Tree / Node syntax and contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check JavaScript syntax
+        run: node --check web/engineering-tree/tree.js
+      - name: Check required static assets
+        run: |
+          test -s web/engineering-tree/index.html
+          test -s web/engineering-tree/tree.css
+          test -s web/engineering-tree/tree.js
+          test -s web/engineering-tree/README_RU.md
+      - name: Enforce Rust API-only frontend boundary
+        run: |
+          ! grep -R -nE 'import[[:space:]].*python|/api/.*python|subprocess|uvicorn|fastapi' web/engineering-tree
+          grep -q '/api/v1/projects/' web/engineering-tree/tree.js
+          grep -q 'engineering.runtime.read' web/engineering-tree/README_RU.md
