@@ -450,7 +450,7 @@ async fn runtime_points(
         return Ok(Json(RuntimePointSnapshotDto {
             station_id: key.station_id,
             generation: 0,
-            runtime_state: "unavailable",
+            runtime_state: "empty",
             points: Vec::new(),
         }));
     }
@@ -612,6 +612,27 @@ mod tests {
             .oneshot(
                 HttpRequest::builder()
                     .uri("/api/v1/projects/site-a/tree/children?parent_id=project%2Fsite-a")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn runtime_point_overlay_requires_its_own_explicit_scope() {
+        let (app, _root) = fixture_router();
+        let principal = EngineeringPrincipal::new(
+            "viewer",
+            [TREE_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/runtime/points")
                     .body(Body::empty())
                     .unwrap(),
             )
