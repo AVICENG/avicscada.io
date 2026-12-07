@@ -111,10 +111,14 @@ enum Command {
     },
     PollAcquisitionJobs {
         max_jobs: usize,
-        response: SyncSender<Result<Vec<crate::acquisition_scheduler::AcquisitionJob>, StationDataPlaneError>>,
+        response: SyncSender<
+            Result<Vec<crate::acquisition_scheduler::AcquisitionJob>, StationDataPlaneError>,
+        >,
     },
     ExpireAcquisitionJobs {
-        response: SyncSender<Result<Vec<crate::acquisition_scheduler::ExpiredAcquisition>, StationDataPlaneError>>,
+        response: SyncSender<
+            Result<Vec<crate::acquisition_scheduler::ExpiredAcquisition>, StationDataPlaneError>,
+        >,
     },
     CompleteAcquisitionJob {
         task_id: String,
@@ -301,25 +305,38 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .register_acquisition_plan(plan, binding, bacnet_device_instance, self.timeout)
             .map_err(|_| "station_runtime_acquisition_plan_register_failed")
     }
-    fn poll_acquisition_jobs(&self, max_jobs: usize) -> Result<Vec<crate::acquisition_scheduler::AcquisitionJob>, &'static str> {
+    fn poll_acquisition_jobs(
+        &self,
+        max_jobs: usize,
+    ) -> Result<Vec<crate::acquisition_scheduler::AcquisitionJob>, &'static str> {
         self.client
             .poll_acquisition_jobs(max_jobs, self.timeout)
             .map_err(|_| "station_runtime_acquisition_poll_failed")
     }
 
-    fn expire_acquisition_jobs(&self) -> Result<Vec<crate::acquisition_scheduler::ExpiredAcquisition>, &'static str> {
+    fn expire_acquisition_jobs(
+        &self,
+    ) -> Result<Vec<crate::acquisition_scheduler::ExpiredAcquisition>, &'static str> {
         self.client
             .expire_acquisition_jobs(self.timeout)
             .map_err(|_| "station_runtime_acquisition_expiry_failed")
     }
 
-    fn complete_acquisition_job(&self, task_id: &str, dispatch_sequence: u64) -> Result<(), &'static str> {
+    fn complete_acquisition_job(
+        &self,
+        task_id: &str,
+        dispatch_sequence: u64,
+    ) -> Result<(), &'static str> {
         self.client
             .complete_acquisition_job(task_id.to_owned(), dispatch_sequence, self.timeout)
             .map_err(|_| "station_runtime_acquisition_completion_failed")
     }
 
-    fn reject_acquisition_job(&self, task_id: &str, dispatch_sequence: u64) -> Result<(), &'static str> {
+    fn reject_acquisition_job(
+        &self,
+        task_id: &str,
+        dispatch_sequence: u64,
+    ) -> Result<(), &'static str> {
         self.client
             .reject_acquisition_job(task_id.to_owned(), dispatch_sequence, self.timeout)
             .map_err(|_| "station_runtime_acquisition_rejection_failed")
@@ -558,11 +575,17 @@ impl StationRuntimeControlClient {
         max_jobs: usize,
         timeout: Duration,
     ) -> Result<Vec<crate::acquisition_scheduler::AcquisitionJob>, StationDataPlaneError> {
-        if max_jobs == 0 || max_jobs > crate::acquisition_scheduler::MAX_JOBS_PER_POLL || timeout.is_zero() {
+        if max_jobs == 0
+            || max_jobs > crate::acquisition_scheduler::MAX_JOBS_PER_POLL
+            || timeout.is_zero()
+        {
             return Err(StationDataPlaneError::InvalidRequest);
         }
         let (tx, rx) = mpsc::sync_channel(1);
-        self.enqueue_command(Command::PollAcquisitionJobs { max_jobs, response: tx })?;
+        self.enqueue_command(Command::PollAcquisitionJobs {
+            max_jobs,
+            response: tx,
+        })?;
         rx.recv_timeout(timeout).map_err(map_owner_timeout)?
     }
 
@@ -589,7 +612,11 @@ impl StationRuntimeControlClient {
             return Err(StationDataPlaneError::InvalidRequest);
         }
         let (tx, rx) = mpsc::sync_channel(1);
-        self.enqueue_command(Command::CompleteAcquisitionJob { task_id, dispatch_sequence, response: tx })?;
+        self.enqueue_command(Command::CompleteAcquisitionJob {
+            task_id,
+            dispatch_sequence,
+            response: tx,
+        })?;
         rx.recv_timeout(timeout).map_err(map_owner_timeout)?
     }
 
@@ -604,7 +631,11 @@ impl StationRuntimeControlClient {
             return Err(StationDataPlaneError::InvalidRequest);
         }
         let (tx, rx) = mpsc::sync_channel(1);
-        self.enqueue_command(Command::RejectAcquisitionJob { task_id, dispatch_sequence, response: tx })?;
+        self.enqueue_command(Command::RejectAcquisitionJob {
+            task_id,
+            dispatch_sequence,
+            response: tx,
+        })?;
         rx.recv_timeout(timeout).map_err(map_owner_timeout)?
     }
 
@@ -1245,13 +1276,21 @@ fn run_owner(
                     .map_err(|_| StationDataPlaneError::InvalidRequest);
                 let _ = response.send(result);
             }
-            Command::CompleteAcquisitionJob { task_id, dispatch_sequence, response } => {
+            Command::CompleteAcquisitionJob {
+                task_id,
+                dispatch_sequence,
+                response,
+            } => {
                 let result = runtime
                     .complete_acquisition_job(&task_id, dispatch_sequence)
                     .map_err(|_| StationDataPlaneError::InvalidRequest);
                 let _ = response.send(result);
             }
-            Command::RejectAcquisitionJob { task_id, dispatch_sequence, response } => {
+            Command::RejectAcquisitionJob {
+                task_id,
+                dispatch_sequence,
+                response,
+            } => {
                 let result = runtime
                     .reject_acquisition_dispatch(&task_id, dispatch_sequence)
                     .map_err(|_| StationDataPlaneError::InvalidRequest);
