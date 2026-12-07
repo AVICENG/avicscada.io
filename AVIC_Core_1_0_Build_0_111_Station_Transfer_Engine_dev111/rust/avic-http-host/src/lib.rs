@@ -146,6 +146,75 @@ mod tests {
     };
     use tower::ServiceExt;
 
+    struct TestSessions;
+    impl SessionVerifier for TestSessions {
+        fn verify_session(&self, token: &str) -> Result<SessionPrincipal, ()> {
+            if token != "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" {
+                return Err(());
+            }
+            Ok(SessionPrincipal {
+                user_id: "test-user".into(),
+                permissions: ["api:read".to_owned(), "api:write".to_owned()].into_iter().collect(),
+                csrf_token: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC".into(),
+            })
+        }
+    }
+
+    fn verified_test_router(dir: &std::path::Path) -> Router {
+        build_router_with_session_verifier(dir, Arc::new(TestSessions))
+    }
+
+    #[tokio::test]
+    async fn protected_api_denies_missing_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let response = verified_test_router(dir.path()).oneshot(
+            Request::builder().uri("/api/v1/projects").body(Body::empty()).unwrap()
+        ).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn protected_api_requires_same_origin_for_mutations() {
+        let dir = tempfile::tempdir().unwrap();
+        let response = verified_test_router(dir.path()).oneshot(
+            Request::builder().method("POST").uri("/api/v1/projects")
+                .header(header::HOST, "127.0.0.1:8080")
+                .header(header::ORIGIN, "http://evil.example")
+                .header(header::COOKIE, "avic_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+                .header("x-avic-csrf", "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC")
+                .body(Body::empty()).unwrap()
+        ).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn protected_api_requires_valid_session_bound_csrf() {
+        let dir = tempfile::tempdir().unwrap();
+        let response = verified_test_router(dir.path()).oneshot(
+            Request::builder().method("POST").uri("/api/v1/projects")
+                .header(header::HOST, "127.0.0.1:8080")
+                .header(header::ORIGIN, "http://127.0.0.1:8080")
+                .header(header::COOKIE, "avic_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+                .header("x-avic-csrf", "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX")
+                .body(Body::empty()).unwrap()
+        ).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn valid_session_and_csrf_pass_security_gate_but_domain_api_remains_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let response = verified_test_router(dir.path()).oneshot(
+            Request::builder().method("POST").uri("/api/v1/projects")
+                .header(header::HOST, "127.0.0.1:8080")
+                .header(header::ORIGIN, "http://127.0.0.1:8080")
+                .header(header::COOKIE, "avic_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+                .header("x-avic-csrf", "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC")
+                .body(Body::empty()).unwrap()
+        ).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    }
+
     #[test]
     fn refuses_non_loopback_bind() {
         let dir = tempfile::tempdir().unwrap();
