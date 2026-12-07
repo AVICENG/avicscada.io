@@ -185,3 +185,49 @@ No claim of performance, industrial readiness, or production support follows fro
 8. Add Windows/Linux end-to-end, fault injection and performance tests.
 9. Only then expose acquisition state and live values as accepted Engineering Tree functionality.
 
+
+
+## 10. Linux UDS Acquisition endpoint — implementation contract
+
+The existing `worker_uds.rs` is a telemetry-only AVWK endpoint. It is a security/transport reference, not an Acquisition endpoint and MUST NOT be extended to accept AVAQ frames. The AVAQ listener is a separate Runtime-owned adapter with its own socket path, protocol decoder, session state and bounded request/result queues.
+
+### 10.1 Endpoint creation and peer admission
+
+- Runtime creates one socket endpoint per active Worker session only after the Supervisor-pinned process identity and active Station binding are available.
+- Socket path is derived from a service-owned canonical absolute runtime directory; reject symlink directories, parent traversal, unexpected owner and group/world permissions.
+- Runtime directory mode is 0700; socket mode is 0600. Never accept a socket path, UID, PID or executable path from an AVAQ payload or an untrusted Worker.
+- On accept, obtain kernel peer credentials with Linux `SO_PEERCRED`. Compare PID/UID/GID with the expected Worker identity and independently verify the PID start token/executable identity against the Supervisor-measured process identity. A matching `worker_id` inside the frame is not authentication.
+- Recheck process identity around credential verification to reduce PID-reuse races. Reject and close any peer mismatch before reading or dispatching a request.
+- Construct `AuthenticatedAcquisitionBinding` only after OS peer authentication succeeds. Bind Station ID, Artifact ID, Artifact Generation, Worker ID, Driver Instance ID, Worker Epoch and Session ID from trusted Runtime/Supervisor state, never from the peer's self-asserted identity.
+- One endpoint/session is bound to one Worker process epoch. On revoke, process exit, lease expiry or generation activation, close the stream and invalidate the binding. A replacement process requires a strictly newer epoch and a fresh session; do not re-arm the old socket identity.
+
+### 10.2 AVAQ stream handling
+
+- Use the existing 36-byte AVAQ header and typed payload codec; do not wrap AVAQ in AVWK or the legacy JSON stdio protocol.
+- Read the fixed header first, validate magic/version/header length/kind/flags/payload length/sequence/correlation, then allocate at most the validated 1 MiB payload. Reject truncated frames, zero identifiers, unsupported kinds and oversized lengths before JSON decode.
+- Use exact frame bytes for duplicate detection. An exact retransmission may be acknowledged idempotently; the same sequence with changed bytes, stale sequence, gap outside the defined recovery policy or mismatched correlation closes/rejects the session. Never commit inbound sequence state before the typed frame and active request have passed validation.
+- Keep per-direction frame sequence independent from `dispatch_sequence`. One dispatch may produce `DISPATCH_ACCEPTED`, one or more `PROTOCOL_RESPONSE` events, then one terminal `READ_RESULT` or `NACK`.
+- Enforce one in-flight read per Worker session. The transport adapter must not create an unbounded task per frame or block the Station Runtime owner loop on socket I/O.
+- Use finite read/write deadlines and bounded queues with both item and byte budgets. Queue saturation returns a typed NACK/backpressure result; it must not silently drop a request or allocate without limit.
+- A disconnect, timeout or malformed frame quarantines the current dispatch. A late result from the old stream cannot complete a later dispatch or update Point Runtime.
+
+### 10.3 Ownership and integration boundary
+
+- Station Runtime owns scheduler dispatch, the active dispatch ledger, the authenticated AVAQ session state and acceptance of results.
+- Supervisor remains the sole process lifecycle owner and supplies trusted process identity/session admission; it does not forward acquisition frames.
+- C Worker owns BACnet/Modbus protocol execution. It receives only validated read-only operations and canonical point bindings.
+- AVAQ `READ_RESULT` is validated against the exact in-flight request and authenticated binding, then passed through the existing canonical telemetry ingress/Point Runtime validation path. The socket adapter must not write Point state directly.
+- `AVWK` remains telemetry publication; `AVAQ` remains read-job dispatch/result. Separate socket paths, codecs, counters, quotas and tests are mandatory.
+
+### 10.4 Linux UDS acceptance tests
+
+1. Valid peer PID/UID/GID + matching process start token is admitted; wrong PID, UID, GID, executable identity or reused PID is rejected.
+2. Symlink directory, non-canonical path, wrong owner, permissive directory/socket mode and pre-existing socket path are rejected.
+3. Correct AVAQ golden vectors pass; AVWK frames, legacy JSON IPC, unknown kinds, malformed headers, truncated payloads and payloads over 1 MiB are rejected.
+4. Stale Artifact Generation, Worker Epoch, Session ID, Driver Instance ID, task, dispatch sequence, correlation or Point binding is rejected.
+5. Exact duplicate is idempotent; changed duplicate, replay and invalid sequence do not mutate session state.
+6. One in-flight request is enforced; queue item/byte caps and finite deadlines hold under a slow or non-reading peer.
+7. Worker exit, endpoint revoke, generation activation and socket disconnect close the old session; a late frame cannot publish.
+8. End-to-end test proves Scheduler → AVAQ UDS → C test Worker → AVAQ result → canonical Point Runtime, without Supervisor hot-path proxying.
+
+**Status:** this section is the implementation contract only. It does not claim that an AVAQ UDS listener, OS peer-auth adapter, Scheduler dispatch loop, C Worker AVAQ client or end-to-end test exists. Those remain implementation work in PR #186 or a dependent implementation PR.
