@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -54,6 +55,31 @@ static int transfer(int fd, void *buffer, size_t length, uint32_t timeout, int w
     }
     return 1;
 }
+static int process_start_token_matches(uint32_t pid, uint64_t expected) {
+    char path[64], line[4096], *close, *save = NULL, *token;
+    if (!pid || !expected || snprintf(path, sizeof(path), "/proc/%u/stat", pid) <= 0)
+        return 0;
+    FILE *file = fopen(path, "r");
+    if (!file) return 0;
+    int ok = fgets(line, sizeof(line), file) != NULL;
+    fclose(file);
+    if (!ok) return 0;
+    close = strrchr(line, ')');
+    if (!close) return 0;
+    line[strcspn(line, "\\n")] = 0;
+    unsigned field = 0;
+    token = strtok_r(close + 1, " ", &save);
+    while (token) {
+        if (field == 19) {
+            char *end = NULL;
+            unsigned long long actual = strtoull(token, &end, 10);
+            return end && *end == 0 && (uint64_t)actual == expected;
+        }
+        ++field;
+        token = strtok_r(NULL, " ", &save);
+    }
+    return 0;
+}
 static avic_avaq_status io_status(int rc) {
     return rc == 0 ? AVIC_AVAQ_IO_TIMEOUT : AVIC_AVAQ_IO_ERROR;
 }
@@ -100,7 +126,7 @@ avic_avaq_status avic_avaq_client_connect(
     if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &peer_len) != 0
         || (uint32_t)peer.pid != cfg->expected_server_pid
         || (uint32_t)peer.uid != cfg->expected_server_uid
-        || (uint32_t)peer.gid != cfg->expected_server_gid) {
+        || (uint32_t)peer.gid != cfg->expected_server_gid\n        || !process_start_token_matches((uint32_t)peer.pid, cfg->expected_server_start_token)) {
         close(fd); return AVIC_AVAQ_IO_ERROR;
     }
     struct avic_avaq_client *client = calloc(1, sizeof(*client));
