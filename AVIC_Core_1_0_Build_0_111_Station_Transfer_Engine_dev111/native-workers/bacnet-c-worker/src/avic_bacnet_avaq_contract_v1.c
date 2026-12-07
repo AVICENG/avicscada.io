@@ -125,7 +125,7 @@ json_t *avic_bacnet_avaq_build_read_result(
     const avic_bacnet_avaq_read_request *r, const json_t *value,
     const char *quality, uint64_t completed, const char *diagnostic) {
     if (!r || !value || !quality || completed < r->issued_at_ns ||
-        completed > r->deadline_ns ||
+        completed > r->deadline_ns || completed > (uint64_t)INT64_MAX ||
         (strcmp(quality,"GOOD") && strcmp(quality,"UNCERTAIN") &&
          strcmp(quality,"BAD") && strcmp(quality,"COMM_LOST"))) return NULL;
     json_t *results = json_array();
