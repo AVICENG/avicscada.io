@@ -65,8 +65,8 @@ pub fn authorize_session_scope(
         &principal,
         permission,
         scope,
-        &snapshot.rbac.roles,
-        &snapshot.rbac.grants,
+        &snapshot.roles,
+        &snapshot.grants,
     );
 
     Ok(SessionAuthorization {
