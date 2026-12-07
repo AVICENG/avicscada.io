@@ -13,7 +13,7 @@
 use avic_engineering_core::{
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
-    station_model::{DriverInstance, DriverManifest, NetworkKind},
+    station_model::{DriverInstance, DriverManifest, NetworkKind, Point},
     tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
 };
 use axum::{
@@ -278,6 +278,7 @@ struct DriverInterfaceDto {
     network_kind: NetworkKind,
     driver: DriverInstance,
     manifest: Option<DriverManifest>,
+    points: Vec<Point>,
 }
 
 #[derive(Serialize)]
@@ -647,6 +648,7 @@ async fn driver_interface(
         network_kind: details.network.kind,
         driver: details.driver,
         manifest: details.manifest,
+        points: details.points,
     }))
 }
 
