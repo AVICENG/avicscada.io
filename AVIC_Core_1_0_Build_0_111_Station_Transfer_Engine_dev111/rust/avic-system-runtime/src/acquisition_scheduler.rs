@@ -661,6 +661,54 @@ mod tests {
     }
 
     #[test]
+    fn timed_out_worker_stays_blocked_until_new_epoch_and_session_are_installed() {
+        let now = Instant::now();
+        let mut scheduler = AcquisitionScheduler::new("station-1", 1).unwrap();
+        let task = modbus_task("a", "worker-a", now, Duration::from_secs(1));
+        scheduler.register(task).unwrap();
+        let old_job = scheduler.poll(now, 1).unwrap().remove(0);
+
+        let expired = scheduler.expire_overdue(now + Duration::from_millis(500));
+        assert_eq!(expired.len(), 1);
+        assert_eq!(
+            scheduler.poll(now + Duration::from_secs(1), 1).unwrap().len(),
+            0
+        );
+        assert_eq!(scheduler.stats().blocked_worker_skips, 1);
+        assert_eq!(
+            scheduler.complete("a", old_job.dispatch_sequence),
+            Err(AcquisitionSchedulerError::StaleCompletion)
+        );
+
+        scheduler
+            .replace_worker_session("worker-a", 12, "session-worker-a-restarted")
+            .unwrap();
+        let restarted = scheduler
+            .poll(now + Duration::from_secs(1), 1)
+            .unwrap()
+            .remove(0);
+        assert_eq!(restarted.epoch, 12);
+        assert_eq!(restarted.worker_session_id, "session-worker-a-restarted");
+        assert_eq!(restarted.dispatch_sequence, 2);
+    }
+
+    #[test]
+    fn rejects_mixed_worker_sessions_across_tasks() {
+        let now = Instant::now();
+        let mut scheduler = AcquisitionScheduler::new("station-1", 1).unwrap();
+        scheduler
+            .register(modbus_task("a", "worker-a", now, Duration::from_secs(1)))
+            .unwrap();
+        let mut other = modbus_task("b", "worker-a", now, Duration::from_secs(1));
+        other.worker_epoch = 12;
+        other.worker_session_id = "different-session".into();
+        assert_eq!(
+            scheduler.register(other),
+            Err(AcquisitionSchedulerError::WorkerSessionMismatch)
+        );
+    }
+
+    #[test]
     fn rejects_invalid_transport_operation_and_modbus_ranges() {
         let now = Instant::now();
         let mut task = modbus_task("a", "worker-a", now, Duration::from_secs(1));
