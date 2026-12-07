@@ -364,8 +364,8 @@ impl StationRuntime {
 
     /// Register a poll task only from the single Runtime owner after validating
     /// the current authenticated Worker binding and signed manifest point scope.
-    /// This is crate-private until the protocol profile compiler supplies
-    /// compiler-derived operations; HTTP/UI input must never call it directly.
+    /// It is called only by the Host/Runtime owner bridge after Artifact
+    /// authentication; HTTP/UI input must never call it directly.
     pub(crate) fn register_acquisition_task(
         &mut self,
         task: AcquisitionTask,
@@ -423,9 +423,12 @@ impl StationRuntime {
         if plan.artifact_generation != self.generation {
             return Err(StationAcquisitionError::ManifestIdentityMismatch);
         }
-        let manifest_set = self.verified_manifest_set.as_ref()
+        let manifest_set = self
+            .verified_manifest_set
+            .as_ref()
             .ok_or(StationAcquisitionError::MissingVerifiedManifestSet)?;
-        let manifest = manifest_set.manifests()
+        let manifest = manifest_set
+            .manifests()
             .find(|record| record.driver_instance_id == binding.driver_instance_id())
             .ok_or(StationAcquisitionError::UnknownDriverInstance)?;
         if manifest.manifest_id != plan.artifact_id
@@ -438,12 +441,21 @@ impl StationRuntime {
             return Err(StationAcquisitionError::ManifestIdentityMismatch);
         }
 
-        let existing = plan.tasks.iter()
-            .filter(|descriptor| self.acquisition_scheduler.contains_task(&descriptor.task_id))
+        let existing = plan
+            .tasks
+            .iter()
+            .filter(|descriptor| {
+                self.acquisition_scheduler
+                    .contains_task(&descriptor.task_id)
+            })
             .count();
         if existing == plan.tasks.len() && existing > 0 {
             self.acquisition_scheduler
-                .activate_worker_session(binding.worker_id(), binding.epoch(), binding.session_id())
+                .activate_worker_session(
+                    binding.worker_id(),
+                    binding.epoch(),
+                    binding.session_id(),
+                )
                 .map_err(StationAcquisitionError::Scheduler)?;
             return Ok(());
         }
@@ -453,7 +465,8 @@ impl StationRuntime {
 
         let mut inserted = Vec::with_capacity(plan.tasks.len());
         for descriptor in &plan.tasks {
-            let task = descriptor.to_scheduler_task(binding, bacnet_device_instance, now)
+            let task = descriptor
+                .to_scheduler_task(binding, bacnet_device_instance, now)
                 .map_err(|_| StationAcquisitionError::WorkerBindingMismatch)?;
             let task_id = task.task_id.clone();
             if let Err(error) = self.register_acquisition_task(task, binding, now_monotonic_ms) {
