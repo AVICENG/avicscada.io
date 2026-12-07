@@ -261,8 +261,7 @@ mod platform {
         };
 
         let caller_uid = unsafe { libc::geteuid() };
-        if caller_uid == 0 && unsafe { libc::fchown(temporary.as_raw_fd(), service_uid, !0) } != 0
-        {
+        if caller_uid == 0 && unsafe { libc::fchown(temporary.as_raw_fd(), service_uid, !0) } != 0 {
             return Err(KeyProviderError::IoFailure);
         }
         if unsafe { libc::fchmod(temporary.as_raw_fd(), KEY_MODE as libc::mode_t) } != 0 {
@@ -437,11 +436,19 @@ mod platform {
         fn rejects_relative_and_multicomponent_key_names() {
             let directory = protected_directory();
             assert!(matches!(
-                ProtectedKeyFile::load(directory.path(), OsStr::new("../secret.key"), service_uid()),
+                ProtectedKeyFile::load(
+                    directory.path(),
+                    OsStr::new("../secret.key"),
+                    service_uid()
+                ),
                 Err(KeyProviderError::InvalidPath)
             ));
             assert!(matches!(
-                ProtectedKeyFile::load(directory.path(), OsStr::new("nested/secret.key"), service_uid()),
+                ProtectedKeyFile::load(
+                    directory.path(),
+                    OsStr::new("nested/secret.key"),
+                    service_uid()
+                ),
                 Err(KeyProviderError::InvalidPath)
             ));
         }
