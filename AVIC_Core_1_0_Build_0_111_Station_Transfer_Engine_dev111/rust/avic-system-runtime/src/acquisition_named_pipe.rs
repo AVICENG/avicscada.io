@@ -28,8 +28,8 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
-    DuplicateHandle, GetCurrentProcess, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED,
-    HANDLE, HLOCAL, INVALID_HANDLE_VALUE, DUPLICATE_SAME_ACCESS, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED,
+    HANDLE, HLOCAL, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -83,7 +83,7 @@ impl From<io::Error> for AcquisitionNamedPipeError {
 }
 
 pub struct AcquisitionNamedPipeEndpoint {
-    pipe: OwnedHandle,
+    pipe: Option<OwnedHandle>,
     config: AcquisitionNamedPipeConfig,
 }
 
@@ -138,15 +138,16 @@ impl AcquisitionNamedPipeEndpoint {
         }
         Ok(Self {
             // SAFETY: CreateNamedPipeW returned a new owned kernel handle.
-            pipe: unsafe { OwnedHandle::from_raw_handle(pipe as RawHandle) },
+            pipe: Some(unsafe { OwnedHandle::from_raw_handle(pipe as RawHandle) }),
             config,
         })
     }
 
     pub fn accept_authenticated(
-        &self,
+        &mut self,
     ) -> Result<AcquisitionNamedPipeConnection, AcquisitionNamedPipeError> {
-        let pipe = self.pipe.as_raw_handle() as HANDLE;
+        let pipe_handle = self.pipe.take().ok_or(AcquisitionNamedPipeError::InvalidConfiguration)?;
+        let pipe = pipe_handle.as_raw_handle() as HANDLE;
         let deadline = Instant::now() + self.config.io_timeout;
         connect_pipe(pipe, deadline)?;
 
@@ -182,24 +183,10 @@ impl AcquisitionNamedPipeEndpoint {
         .map_err(|error| AcquisitionNamedPipeError::Channel(
             AcquisitionChannelError::Binding(error),
         ))?;
-        let mut duplicate = ptr::null_mut();
-        let current = unsafe { GetCurrentProcess() };
-        if unsafe {
-            DuplicateHandle(
-                current,
-                self.pipe.as_raw_handle() as HANDLE,
-                current,
-                &mut duplicate,
-                0,
-                0,
-                DUPLICATE_SAME_ACCESS,
-            )
-        } == 0 {
-            return Err(io::Error::last_os_error().into());
-        }
         Ok(AcquisitionNamedPipeConnection {
-            // SAFETY: DuplicateHandle returned an owned duplicate of the pipe.
-            pipe: unsafe { OwnedHandle::from_raw_handle(duplicate as RawHandle) },
+            // The connected endpoint handle is moved into the connection, so
+            // the connection cannot outlive a closed server-side handle.
+            pipe: pipe_handle,
             channel: AcquisitionChannelSession::new(binding.clone()),
             binding,
             io_timeout: self.config.io_timeout,
@@ -362,6 +349,7 @@ fn run_worker_transport(
     ingress: &AcquisitionRuntimeIngress,
     stop: &AtomicBool,
 ) -> Result<(), AcquisitionNamedPipeError> {
+    let mut endpoint = endpoint;
     let mut connection = endpoint.accept_authenticated()?;
     let acquisition_binding = connection.authenticated_binding().clone();
     if acquisition_binding.identity().worker_id != worker_id {
