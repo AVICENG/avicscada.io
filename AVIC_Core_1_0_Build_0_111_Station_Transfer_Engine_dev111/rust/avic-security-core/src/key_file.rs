@@ -495,13 +495,12 @@ mod platform {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "linux")))]
 mod platform_tests {
     use crate::key_file::{KeyProviderError, ProtectedKeyFile};
     use std::ffi::OsStr;
     use std::path::Path;
 
-    #[cfg(not(target_os = "linux"))]
     #[test]
     fn unsupported_platform_fails_closed_without_creating_files() {
         assert_eq!(
