@@ -237,6 +237,7 @@ struct BootstrapChallengeRecord {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // Consumed by the trusted local setup CLI when integrated.
 pub(crate) struct BootstrapStatus {
     pub revision: u64,
     pub armed: bool,
@@ -399,6 +400,7 @@ impl UserSessionStore {
     }
 
     /// Read non-secret bootstrap state for the local setup CLI.
+    #[allow(dead_code)] // Reserved for the trusted local setup CLI; not exposed over HTTP.
     pub(crate) fn bootstrap_status(&self) -> Result<BootstrapStatus, SecurityStoreError> {
         self.with_database(false, |database| {
             let challenge = database.bootstrap_challenge.as_ref();
@@ -1023,6 +1025,7 @@ impl UserSessionStore {
         })
     }
 
+    #[allow(dead_code)] // Reserved for the trusted Rust session-reaper service.
     pub(crate) fn purge_inactive_sessions(
         &self,
         now_unix: u64,
@@ -1230,6 +1233,7 @@ impl UserSessionStore {
     }
 }
 
+#[allow(dead_code)] // Used by the first-admin bootstrap transaction.
 fn append_bootstrap_attempt(
     database: &mut SecurityDatabase,
     attempted_at_unix: u64,
