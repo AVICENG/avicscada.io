@@ -18,21 +18,29 @@ pub struct SessionPrincipal {
     pub csrf_token: String,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    #[error("invalid or expired session")]
+    Invalid,
+    #[error("malformed session cookie")]
+    MalformedCookie,
+}
+
 pub trait SessionVerifier: Send + Sync + 'static {
-    fn verify_session(&self, opaque_token: &str) -> Result<SessionPrincipal, ()>;
+    fn verify_session(&self, opaque_token: &str) -> Result<SessionPrincipal, SessionError>;
 }
 
 pub struct DenyAllSessions;
 impl SessionVerifier for DenyAllSessions {
     fn verify_session(&self, _opaque_token: &str) -> Result<SessionPrincipal, ()> {
-        Err(())
+        Err(SessionError::Invalid)
     }
 }
 
-fn cookie_token(request: &Request<Body>) -> Result<String, ()> {
+fn cookie_token(request: &Request<Body>) -> Result<String, SessionError> {
     let mut found: Option<String> = None;
     for value in request.headers().get_all(header::COOKIE).iter() {
-        let text = value.to_str().map_err(|_| ())?;
+        let text = value.to_str().map_err(|_| SessionError::MalformedCookie)?;
         for pair in text.split(';') {
             let Some((name, value)) = pair.trim().split_once('=') else { continue };
             if name == "avic_session" {
@@ -45,7 +53,7 @@ fn cookie_token(request: &Request<Body>) -> Result<String, ()> {
             }
         }
     }
-    found.ok_or(())
+    found.ok_or(SessionError::MalformedCookie)
 }
 
 fn same_origin(request: &Request<Body>) -> bool {
