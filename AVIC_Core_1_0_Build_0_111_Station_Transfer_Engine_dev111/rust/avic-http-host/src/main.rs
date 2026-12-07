@@ -334,7 +334,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|_| std::io::Error::other("security store initialization failed"))?;
     let dummy_verifier = hash_password("AVIC_WORKBENCH_UNKNOWN_ACCOUNT_DUMMY_SECRET")
         .map_err(|_| std::io::Error::other("dummy password verifier initialization failed"))?;
-    let login = LoginService::new(
+    let login_service = LoginService::new(
         security_store.clone(),
         dummy_verifier,
         LoginPolicy {
@@ -357,7 +357,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let state = HostState {
         store: security_store,
-        login: Arc::new(login),
+        login: Arc::new(login_service),
     };
     let app = Router::new()
         .route("/health/live", get(health_live))
