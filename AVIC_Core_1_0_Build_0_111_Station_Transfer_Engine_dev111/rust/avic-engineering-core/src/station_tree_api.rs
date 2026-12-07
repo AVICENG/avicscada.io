@@ -32,21 +32,6 @@ impl TreeIndex {
         self.nodes.insert(node.node_id.clone(), node);
     }
 
-    fn reparent(&mut self, node_id: &str, new_parent: &str) {
-        if let Some(node) = self.nodes.get_mut(node_id) {
-            if let Some(old_parent) = node.parent_id.clone() {
-                if let Some(children) = self.children.get_mut(&old_parent) {
-                    children.retain(|child| child != node_id);
-                }
-            }
-            node.parent_id = Some(new_parent.to_owned());
-            self.children
-                .entry(new_parent.to_owned())
-                .or_default()
-                .push(node_id.to_owned());
-        }
-    }
-
     fn finish(&mut self) {
         for ids in self.children.values_mut() {
             ids.sort_by(|a, b| {
@@ -215,12 +200,9 @@ impl TreeIndex {
         for station in &document.stations {
             self.add_station(project, app, document, station);
         }
-        // A SCADA/Controller Application normally owns one Station. When there
-        // is exactly one, expose FBD beneath that Station in the navigation.
-        if document.stations.len() == 1 {
-            let station_id = format!("application/{}/station/{}", app.id, document.stations[0].id);
-            self.reparent(&format!("application/{}/fbd", app.id), &station_id);
-        }
+        // FBD is persisted on Application in the current schema, not on Station.
+        // Keep it under Application until an explicit Station-scoped FBD resource
+        // exists. Do not infer ownership from a single-Station cardinality heuristic.
     }
 
     fn add_station(
@@ -873,11 +855,11 @@ mod tests {
     }
 
     #[test]
-    fn fbd_is_nested_under_the_single_station_for_the_application() {
+    fn application_scoped_fbd_is_not_misrepresented_as_station_owned() {
         let project = project_fixture();
         let station = station_fixture();
         let station_id = "application/scada-a/station/station-a";
-        let children = children_with_station_resources(
+        let station_children = children_with_station_resources(
             &project,
             &[station],
             &TreeQuery {
@@ -887,7 +869,22 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(children
+        assert!(!station_children
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::FbdFolder));
+
+        let app_children = children_with_station_resources(
+            &project,
+            &[station_fixture()],
+            &TreeQuery {
+                parent_id: "application/scada-a".into(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        assert!(app_children
             .nodes
             .iter()
             .any(|node| node.kind == TreeNodeKind::FbdFolder));
