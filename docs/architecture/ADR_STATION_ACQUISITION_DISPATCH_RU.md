@@ -231,3 +231,80 @@ The existing `worker_uds.rs` is a telemetry-only AVWK endpoint. It is a security
 8. End-to-end test proves Scheduler → AVAQ UDS → C test Worker → AVAQ result → canonical Point Runtime, without Supervisor hot-path proxying.
 
 **Status:** this section is the implementation contract only. It does not claim that an AVAQ UDS listener, OS peer-auth adapter, Scheduler dispatch loop, C Worker AVAQ client or end-to-end test exists. Those remain implementation work in PR #186 or a dependent implementation PR.
+
+
+## 11. Баланс нагрузки и скорости — Niagara-inspired policy
+
+Этот раздел фиксирует обязательную политику планирования для PC Station и Edge/JACE-class Station. Цель — не максимизировать число параллельных запросов, а обеспечивать предсказуемую свежесть данных, ограниченную задержку управления и запас CPU/RAM при росте нагрузки.
+
+### 11.1 Единая модель, раздельные бюджеты исполнения
+
+- PC и Edge используют один Scheduler contract, одни классы приоритета, одну семантику Quality/Deadline/Backpressure и одинаковые правила справедливости. Различаются только объявленные ресурсные бюджеты и capability limits.
+- Station Runtime остаётся единственным владельцем canonical Point/FBD/Command state. Это не означает, что все операции должны исполняться последовательно в одном потоке.
+- Station owner выполняет короткие state transitions и bounded batches. Socket/pipe I/O, ожидание Worker, DNS, файловые операции, тяжёлое кодирование и клиентские запросы запрещены в owner loop.
+- Acquisition transport adapters работают вне owner loop на ограниченных потоках/задачах. Они возвращают проверенные события через bounded queue; только owner применяет результат к canonical state.
+- FBD deadlines, command admission, safety/interlock и generation/lease fencing не должны ждать завершения сетевого опроса, истории или HTTP-клиента.
+- Не создавать поток на каждую точку. Единицы конкуренции — порт/канал/Worker и ограниченный пул transport executors.
+
+### 11.2 Poll classes и равномерное распределение
+
+Для каждого pollable задаётся tuning class с интервалом и deadline, а не только глобальный интервал драйвера:
+
+- **Fast** — только точки, реально нужные быстрому control loop или критической индикации.
+- **Normal** — обычные рабочие значения и точки мнемосхем.
+- **Slow** — редко меняющиеся параметры, диагностические значения и низкочастотные источники истории.
+
+Интервалы — конфигурация проекта/устройства, не жёстко зашитые универсальные секунды. Scheduler равномерно распределяет запросы внутри каждого класса (rate bucket / smooth pacing), чтобы одинаковые интервалы не создавали синхронные bursts. Изменение tuning policy применяется контролируемо, без сброса всех задач в немедленный опрос.
+
+Дополнительно:
+- Приоритет определяется критичностью и deadline, но starvation prevention обязателен для Normal/Slow.
+- Missed periods coalesce: не воспроизводить очередь просроченных опросов серией catch-up запросов.
+- Один Worker/последовательный физический канал не получает конфликтующие параллельные запросы; независимые порты/каналы могут исполняться параллельно в пределах бюджета.
+- BACnet/IP, BACnet MS/TP, Modbus TCP и Modbus RTU получают отдельные scheduling domains там, где независимы их физические/транспортные ресурсы. MS/TP и RTU учитывают serial bus turnaround, baud rate, frame size и device response timeout.
+- Discovery, configuration writes, bulk reads, history export и diagnostics не конкурируют с control-critical polling без явного отдельного бюджета.
+
+### 11.3 Backpressure и адаптация
+
+- У каждой очереди есть лимиты одновременно по элементам и байтам; у каждого Worker, порта и Station есть concurrency cap.
+- При росте latency, timeout rate или очереди Scheduler сначала снижает низкоприоритетную нагрузку и растягивает допустимые интервалы, а не увеличивает число потоков без предела.
+- Fast/control-critical polling защищён отдельной квотой, но не может вытеснить safety processing или заблокировать FBD deadline.
+- При восстановлении канала применяется gradual ramp-up с jitter; массовый reconnect не должен запускать полный burst всех точек.
+- Backpressure виден оператору как измеряемое состояние и причина stale/uncertain data; молчаливого сброса запросов нет.
+- Повтор запроса безопасен только согласно idempotency/retry policy конкретного протокола и с сохранением dispatch/session fencing.
+
+### 11.4 Ресурсные резервы и overload states
+
+Station Resource Monitor измеряет CPU, RSS/working set, память процесса, queue depth/age, scheduler lag, FBD execution time/jitter, command latency, transport utilization, timeouts, dropped/coalesced periods и storage headroom.
+
+- Ресурсные лимиты задаются профилем платформы и проверяются при deployment; PC и Edge не получают искусственно одинаковые численные пределы.
+- Для Edge запрещается проектная конфигурация, которая устойчиво съедает весь CPU/RAM/storage budget: должен оставаться измеряемый reserve для FBD, команд, alarm processing, watchdog и recovery.
+- Заимствованный ориентир Niagara 4 embedded guidance — держать среднюю CPU и используемую heap memory ниже примерно 75%, сохраняя свободную системную память; это не норматив Niagara 5 и не универсальная константа AVIC. AVIC thresholds утверждаются испытаниями на конкретных target profiles.
+- Ввести состояния **Normal / Constrained / Overloaded / Recovery** с явными порогами, hysteresis и audit events. В Constrained/Overloaded ограничивать сначала фоновые операции; не отключать скрытно функции и не нарушать safety semantics.
+- Deployment validation использует измеренные worst-case/peak budgets, а не только число точек.
+
+### 11.5 Наблюдаемость и tuning
+
+Для каждого Network/Port/Worker и tuning class публикуются:
+- configured interval, effective interval, due count, dispatch count;
+- average/p95/p99 cycle and response latency;
+- queue depth, oldest age, in-flight count;
+- timeout/error/retry rate, missed/coalesced periods;
+- Worker busy skips, port utilization и estimated bus occupancy;
+- point freshness/age и Quality distribution.
+
+Workbench должен показывать эти показатели в Driver/Port/Poll Scheduler views. Система должна помогать отличить медленное устройство, перегруженную шину, слишком агрессивный poll rate и нехватку CPU/RAM. Tuning recommendations не меняют конфигурацию без подтверждения инженера.
+
+### 11.6 Обязательные performance acceptance profiles
+
+Измерения выполняются отдельно для PC и каждого Edge target profile, с одинаковым набором сценариев и семантикой:
+
+1. Номинальная нагрузка: Fast/Normal/Slow mixed polling, FBD, commands, alarms, trends и несколько Workbench clients одновременно.
+2. Пиковая нагрузка: bursts ответов, alarm storm, reconnect storm, массовое открытие графики и history queries.
+3. Ограниченная сеть/шина: медленные устройства, serial turnaround, packet loss, timeout и частичные ответы.
+4. Overload: заполнение bounded queues, CPU pressure, memory pressure и storage pressure; доказать bounded latency и отсутствие unbounded growth.
+5. Recovery: постепенное восстановление без catch-up storm, duplicate commands или публикации stale generation.
+6. Fairness: доказать, что медленные устройства и Slow class не голодают, а Fast class и FBD deadlines соблюдаются в пределах принятого профиля.
+
+Acceptance публикует p50/p95/p99, максимальный scheduler lag, FBD jitter, command latency, point freshness, CPU/RSS high-water marks и запас ресурсов. Никаких заявлений «быстрее Niagara» без сопоставимого тестового стенда и воспроизводимых результатов.
+
+**Implementation status:** policy specified in this ADR; scheduler classes, adaptive throttling, resource states, Workbench diagnostics and cross-target performance acceptance remain implementation/test work. This section does not claim they already exist.
