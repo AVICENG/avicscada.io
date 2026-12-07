@@ -112,6 +112,8 @@ if(BUILD_TESTING)
       -fsanitize=address,undefined)
   endif()
   add_test(NAME bacnet-value-codec COMMAND avic-bacnet-value-codec-tests)
+  # Keep platform-specific decoder regressions bounded and diagnosable in CI.
+  set_tests_properties(bacnet-value-codec PROPERTIES TIMEOUT 45)
 
   add_executable(avic-bacnet-telemetry-batch-tests
     tests/test_telemetry_batch.c
