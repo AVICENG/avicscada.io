@@ -58,7 +58,12 @@ static int server_start_token_matches(DWORD pid, uint64_t expected) {
 }
 static int transfer(HANDLE pipe, uint8_t *buffer, size_t length, uint32_t timeout, int writing) {
     size_t offset = 0;
+    ULONGLONG start = GetTickCount64();
+    ULONGLONG deadline = start + (ULONGLONG)timeout;
     while (offset < length) {
+        ULONGLONG now = GetTickCount64();
+        if (now >= deadline) return 0;
+        DWORD remaining = (DWORD)(deadline - now);
         DWORD chunk = (DWORD)((length - offset) > 0x7ffff000u ? 0x7ffff000u : length - offset);
         OVERLAPPED ov; memset(&ov, 0, sizeof(ov));
         ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -67,7 +72,7 @@ static int transfer(HANDLE pipe, uint8_t *buffer, size_t length, uint32_t timeou
         BOOL ok = writing ? WriteFile(pipe, buffer + offset, chunk, &done, &ov)
                           : ReadFile(pipe, buffer + offset, chunk, &done, &ov);
         if (!ok && GetLastError() == ERROR_IO_PENDING) {
-            DWORD wait = WaitForSingleObject(ov.hEvent, timeout);
+            DWORD wait = WaitForSingleObject(ov.hEvent, remaining);
             if (wait != WAIT_OBJECT_0) {
                 (void)CancelIoEx(pipe, &ov);
                 (void)WaitForSingleObject(ov.hEvent, INFINITE);
