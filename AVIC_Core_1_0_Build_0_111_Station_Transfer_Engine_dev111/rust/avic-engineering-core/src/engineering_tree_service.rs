@@ -115,7 +115,11 @@ mod tests {
         durable_project_store::DurableProjectStore,
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
         standard_logic_block_registry,
-        station_model::{Station, StationDomainDocument, STATION_MODEL_SCHEMA_VERSION},
+        station_model::{
+            Point, PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
+            ScalarType, Station, StationDomainDocument, UnitDimension,
+            STATION_MODEL_SCHEMA_VERSION,
+        },
         tree_api::{TreeNodeKind, DEFAULT_PAGE_SIZE},
         FbdGraph,
     };
@@ -164,7 +168,20 @@ mod tests {
                 name: "Main Station".into(),
                 revision: 1,
                 networks: vec![],
-                points: vec![],
+                points: vec![Point {
+                    id: "space.temp".into(),
+                    name: "Space Temperature".into(),
+                    revision: 1,
+                    value_type: PointValueType {
+                        scalar: ScalarType::F64,
+                        dimension: UnitDimension::Temperature,
+                        unit_code: "degC".into(),
+                    },
+                    direction: PointDirection::Input,
+                    access: PointAccess::ReadOnly,
+                    owner: PointOwner::Virtual,
+                    quality_semantics: QualitySemantics::NotProvidedBySource,
+                }],
             }],
             discovery_inbox: vec![],
         }
@@ -206,6 +223,34 @@ mod tests {
             breadcrumbs.last().unwrap().node_id,
             "application/scada-app/station/station-a"
         );
+        drop(service);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn station_point_ids_are_resolved_from_the_exact_persisted_station() {
+        let (registry, project, root) = fixture();
+        let store = DurableProjectStore::open(&root).unwrap();
+        store.create(project, "engineer-a", &registry).unwrap();
+        store
+            .create_station_domain(station_fixture(), "engineer-a", &registry)
+            .unwrap();
+        let service = EngineeringTreeReadService::new(store, registry);
+
+        let point_ids = service
+            .station_point_ids("site-a", "scada-app", "station-a")
+            .unwrap()
+            .unwrap();
+        assert_eq!(point_ids, vec!["space.temp"]);
+        assert!(service
+            .station_point_ids("site-a", "other-app", "station-a")
+            .unwrap()
+            .is_none());
+        assert!(service
+            .station_point_ids("site-a", "scada-app", "missing-station")
+            .unwrap()
+            .is_none());
+
         drop(service);
         std::fs::remove_dir_all(root).unwrap();
     }
