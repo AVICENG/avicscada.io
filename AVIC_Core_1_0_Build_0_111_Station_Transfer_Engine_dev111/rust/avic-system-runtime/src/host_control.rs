@@ -459,16 +459,29 @@ pub trait StationRuntimeControlClient: Send + Sync {
     ) -> Result<(), &'static str> {
         Err("station_runtime_acquisition_plan_registration_not_implemented")
     }
-    fn poll_acquisition_jobs(&self, _max_jobs: usize) -> Result<Vec<crate::acquisition_scheduler::AcquisitionJob>, &'static str> {
+    fn poll_acquisition_jobs(
+        &self,
+        _max_jobs: usize,
+    ) -> Result<Vec<crate::acquisition_scheduler::AcquisitionJob>, &'static str> {
         Err("station_runtime_acquisition_poll_not_implemented")
     }
-    fn expire_acquisition_jobs(&self) -> Result<Vec<crate::acquisition_scheduler::ExpiredAcquisition>, &'static str> {
+    fn expire_acquisition_jobs(
+        &self,
+    ) -> Result<Vec<crate::acquisition_scheduler::ExpiredAcquisition>, &'static str> {
         Err("station_runtime_acquisition_expiry_not_implemented")
     }
-    fn complete_acquisition_job(&self, _task_id: &str, _dispatch_sequence: u64) -> Result<(), &'static str> {
+    fn complete_acquisition_job(
+        &self,
+        _task_id: &str,
+        _dispatch_sequence: u64,
+    ) -> Result<(), &'static str> {
         Err("station_runtime_acquisition_completion_not_implemented")
     }
-    fn reject_acquisition_job(&self, _task_id: &str, _dispatch_sequence: u64) -> Result<(), &'static str> {
+    fn reject_acquisition_job(
+        &self,
+        _task_id: &str,
+        _dispatch_sequence: u64,
+    ) -> Result<(), &'static str> {
         Err("station_runtime_acquisition_rejection_not_implemented")
     }
     fn revoke_binding(&self, session_id: &str) -> Result<(), &'static str>;
@@ -1394,7 +1407,10 @@ impl StagedStartDriverInstance {
             let binding = self.active_binding.clone()
                 .ok_or("driver_instance_active_binding_missing")?;
             let needs_bacnet_device = plan.tasks.iter().any(|task| {
-                matches!(&task.operation, crate::acquisition_plan::AcquisitionPlanOperation::BacnetReadProperty { .. })
+                matches!(
+                    &task.operation,
+                    crate::acquisition_plan::AcquisitionPlanOperation::BacnetReadProperty { .. }
+                )
             });
             let bacnet_device_instance = if needs_bacnet_device {
                 self.prepared.spec.initial_config.as_ref()
