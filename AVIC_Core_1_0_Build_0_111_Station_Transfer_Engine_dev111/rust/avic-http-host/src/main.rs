@@ -30,7 +30,7 @@ use avic_security_core::{
 use serde::{Deserialize, Serialize};
 use std::{
     env,
-    net::{IpAddr, SocketAddr},
+    net::SocketAddr,
     path::PathBuf,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
@@ -248,7 +248,7 @@ async fn logout(State(state): State<HostState>, headers: HeaderMap) -> Response 
 }
 
 async fn authorize_tree_request(
-    State(state): State<HostState>,
+    State(store): State<UserSessionStore>,
     mut request: Request<Body>,
     next: Next,
 ) -> Response {
@@ -268,7 +268,7 @@ async fn authorize_tree_request(
         Err(_) => return error(StatusCode::FORBIDDEN, "forbidden"),
     };
     let authorization = match authorize_session_scope(
-        &state.store,
+        &store,
         &token,
         &permission,
         &scope,
@@ -338,10 +338,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             idle_timeout_seconds: 900,
             absolute_lifetime_seconds: 28_800,
         },
-    )?;
+    )
+    .map_err(|_| std::io::Error::other("invalid Workbench login policy"))?;
 
     let project_store = DurableProjectStore::open(data_dir.join("projects"))?;
-    let registry = standard_logic_block_registry()?;
+    let registry = standard_logic_block_registry()
+        .map_err(|_| std::io::Error::other("engineering block registry initialization failed"))?;
     let tree_service = EngineeringTreeReadService::new(project_store, registry);
     let tree_router = avic_engineering_api::router(tree_service).layer(
         middleware::from_fn_with_state(security_store.clone(), authorize_tree_request),
@@ -368,7 +370,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !address.ip().is_loopback() {
         return Err("AVIC HTTP host currently requires a loopback listener behind a TLS reverse proxy".into());
     }
-    let _ip: IpAddr = address.ip();
     let listener = TcpListener::bind(address).await?;
     eprintln!("AVIC Rust HTTP host listening on {address}");
     axum::serve(listener, app)
