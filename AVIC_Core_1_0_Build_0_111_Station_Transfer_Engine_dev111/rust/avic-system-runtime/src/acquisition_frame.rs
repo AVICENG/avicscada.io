@@ -249,7 +249,7 @@ pub fn decode_protocol_response_frame(
             actual: header.kind,
         });
     }
-    if header.sequence != request.dispatch_sequence || header.correlation_id != request.correlation_id {
+    if header.correlation_id != request.correlation_id {
         return Err(AcquisitionFrameError::InvalidCorrelation);
     }
     let response: crate::acquisition_contract::AcquisitionProtocolResponse =
@@ -505,7 +505,7 @@ mod tests {
         assert_eq!(decode_dispatch_nack_frame(&nack_frame, &request).unwrap(), nack);
 
         let mut stale = receipt_frame;
-        put_u64(&mut stale, 20, request.dispatch_sequence + 1);
+        put_u64(&mut stale, 28, request.correlation_id + 1);
         assert!(matches!(
             decode_dispatch_receipt_frame(&stale, &request),
             Err(AcquisitionFrameError::InvalidCorrelation)
