@@ -25,7 +25,6 @@ use zeroize::Zeroize;
 
 const SESSION_TOKEN_DOMAIN: &[u8] = b"AVIC/WORKBENCH/SESSION-TOKEN/V1";
 const CSRF_TOKEN_DOMAIN: &[u8] = b"AVIC/WORKBENCH/CSRF-TOKEN/V1";
-#[allow(dead_code)] // Used by the trusted local bootstrap setup CLI once wired.
 const BOOTSTRAP_TOKEN_DOMAIN: &[u8] = b"AVIC/WORKBENCH/FIRST-ADMIN-BOOTSTRAP/V1";
 const TOKEN_BYTES: usize = 32;
 const MAX_PASSWORD_BYTES: usize = 4096;
@@ -195,7 +194,6 @@ impl TokenHash {
             .unwrap_or(false)
     }
 
-    #[allow(dead_code)] // Used by the trusted local bootstrap setup flow.
     pub(crate) fn matches_bootstrap_challenge(&self, token: &str) -> bool {
         hash_bootstrap_challenge_token(token)
             .map(|candidate| constant_time_eq(&self.0, &candidate.0))
@@ -212,7 +210,6 @@ pub fn hash_csrf_token(token: &str) -> Result<TokenHash, SecurityError> {
 }
 
 /// Domain-separated digest used only for the one-time first-admin bootstrap.
-#[allow(dead_code)] // Used by the trusted local bootstrap setup flow.
 pub(crate) fn hash_bootstrap_challenge_token(token: &str) -> Result<TokenHash, SecurityError> {
     token_hash(BOOTSTRAP_TOKEN_DOMAIN, token)
 }
