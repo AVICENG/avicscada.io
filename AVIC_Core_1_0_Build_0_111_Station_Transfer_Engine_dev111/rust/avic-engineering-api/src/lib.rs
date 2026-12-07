@@ -27,15 +27,12 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    sync::{Arc, RwLock},
     time::Duration,
 };
 use avic_system_runtime::{
-    station_control_service::{
-        StationRuntimeControlClient, StationRuntimeControlService, MAX_POINT_SNAPSHOT_PAGE,
-    },
-    station_runtime::{PointQuality, StationRuntime, StationRuntimeState},
-    station_control_service::StationMonotonicClock,
+    station_control_service::{StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
+    station_runtime::{PointQuality, StationRuntimeState},
 };
 use tokio::{sync::Semaphore, task, time};
 
@@ -84,10 +81,87 @@ pub struct RuntimeStationKey {
     pub station_id: String,
 }
 
+#[derive(Clone, Default)]
+pub struct RuntimeStationRegistry {
+    clients: Arc<RwLock<BTreeMap<RuntimeStationKey, StationRuntimeControlClient>>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeRegistryError {
+    InvalidKey,
+    DuplicateStation,
+    Poisoned,
+}
+
+impl RuntimeStationRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register(
+        &self,
+        key: RuntimeStationKey,
+        client: StationRuntimeControlClient,
+    ) -> Result<(), RuntimeRegistryError> {
+        if [
+            key.project_id.as_str(),
+            key.application_id.as_str(),
+            key.station_id.as_str(),
+        ]
+        .iter()
+        .any(|value| {
+            value.trim().is_empty()
+                || value.len() > MAX_NODE_ID_BYTES
+                || value.bytes().any(|byte| byte.is_ascii_control())
+        }) {
+            return Err(RuntimeRegistryError::InvalidKey);
+        }
+        let mut clients = self
+            .clients
+            .write()
+            .map_err(|_| RuntimeRegistryError::Poisoned)?;
+        if clients.contains_key(&key) {
+            return Err(RuntimeRegistryError::DuplicateStation);
+        }
+        clients.insert(key, client);
+        Ok(())
+    }
+
+    pub fn unregister(
+        &self,
+        key: &RuntimeStationKey,
+    ) -> Result<bool, RuntimeRegistryError> {
+        let mut clients = self
+            .clients
+            .write()
+            .map_err(|_| RuntimeRegistryError::Poisoned)?;
+        Ok(clients.remove(key).is_some())
+    }
+
+    fn get(
+        &self,
+        key: &RuntimeStationKey,
+    ) -> Result<Option<StationRuntimeControlClient>, RuntimeRegistryError> {
+        let clients = self
+            .clients
+            .read()
+            .map_err(|_| RuntimeRegistryError::Poisoned)?;
+        Ok(clients.get(key).cloned())
+    }
+
+    fn from_map(
+        clients: BTreeMap<RuntimeStationKey, StationRuntimeControlClient>,
+    ) -> Self {
+        Self {
+            clients: Arc::new(RwLock::new(clients)),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct ApiState {
     tree: Arc<EngineeringTreeReadService>,
-    runtimes: Arc<BTreeMap<RuntimeStationKey, StationRuntimeControlClient>>,
+    runtimes: RuntimeStationRegistry,
     read_slots: Arc<Semaphore>,
 }
 
@@ -225,9 +299,19 @@ pub fn router_with_runtime(
     tree: EngineeringTreeReadService,
     runtimes: BTreeMap<RuntimeStationKey, StationRuntimeControlClient>,
 ) -> Router {
+    router_with_runtime_registry(tree, RuntimeStationRegistry::from_map(runtimes))
+}
+
+/// Build the Engineering Tree router with a lifecycle-managed Runtime registry.
+/// The trusted composition root registers a Station after its Runtime owner is
+/// ready and unregisters it before that owner is shut down or replaced.
+pub fn router_with_runtime_registry(
+    tree: EngineeringTreeReadService,
+    runtimes: RuntimeStationRegistry,
+) -> Router {
     let state = ApiState {
         tree: Arc::new(tree),
-        runtimes: Arc::new(runtimes),
+        runtimes,
         read_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_READS)),
     };
 
@@ -463,7 +547,11 @@ async fn runtime_points(
             points: Vec::new(),
         }));
     }
-    let runtime = state.runtimes.get(&key).cloned().ok_or(ApiError::Unavailable)?;
+    let runtime = state
+        .runtimes
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
 
     let permit = state
         .read_slots
@@ -808,7 +896,13 @@ mod tests {
             application_id: "scada-app".into(),
             station_id: "station-a".into(),
         };
-        let app = router_with_runtime(tree, BTreeMap::from([(key, client)]));
+        let runtimes = RuntimeStationRegistry::new();
+        runtimes.register(key.clone(), client).unwrap();
+        assert_eq!(
+            runtimes.register(key.clone(), runtime.client()),
+            Err(RuntimeRegistryError::DuplicateStation)
+        );
+        let app = router_with_runtime_registry(tree, runtimes.clone());
         let principal = EngineeringPrincipal::new(
             "test-engineer",
             [TREE_READ_SCOPE.to_owned(), RUNTIME_READ_SCOPE.to_owned()],
@@ -835,6 +929,8 @@ mod tests {
         assert_eq!(snapshot.points.len(), 1);
         assert_eq!(snapshot.points[0].point_id, "space.temp");
         assert!(snapshot.points[0].value.is_none());
+        assert_eq!(runtimes.unregister(&key), Ok(true));
+        assert_eq!(runtimes.unregister(&key), Ok(false));
         runtime.shutdown().unwrap();
     }
 
