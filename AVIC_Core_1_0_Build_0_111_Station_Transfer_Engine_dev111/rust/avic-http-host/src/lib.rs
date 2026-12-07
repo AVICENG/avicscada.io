@@ -7,8 +7,7 @@
 //! boundary and TLS deployment policy are implemented.
 
 use axum::{
-    body::Body,
-    http::{header, HeaderName, HeaderValue, StatusCode},
+    http::{header, HeaderName, HeaderValue},
     response::IntoResponse,
     routing::get,
     Json, Router,
@@ -123,7 +122,7 @@ pub fn validate_bind_address(address: IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{body::to_bytes, http::Request};
+    use axum::{body::{to_bytes, Body}, http::{Request, StatusCode}};
     use tower::ServiceExt;
 
     #[test]
