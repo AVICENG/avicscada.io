@@ -10,7 +10,7 @@ use crate::tree_api::{
     breadcrumbs_with_station_resources, children_with_station_resources,
     search_with_station_resources, TreeError, TreeNode, TreePage, TreeQuery,
 };
-use crate::BlockTypeRegistry;
+use crate::{station_model::{DriverInstance, DriverManifest, Network, StationModelError}, BlockTypeRegistry};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineeringTreeReadError {
@@ -26,6 +26,18 @@ pub struct StationPointCatalog {
     pub application_revision: u64,
     pub station_revision: u64,
     pub point_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StationDriverDetails {
+    pub project_id: String,
+    pub application_id: String,
+    pub station_id: String,
+    pub application_revision: u64,
+    pub station_revision: u64,
+    pub network: Network,
+    pub driver: DriverInstance,
+    pub manifest: Option<DriverManifest>,
 }
 
 #[derive(Clone, Debug)]
@@ -111,6 +123,53 @@ impl EngineeringTreeReadService {
             application_revision: document.application_revision,
             station_revision: station.revision,
             point_ids,
+        }))
+    }
+
+
+    /// Resolve one configured Driver and its exact manifest from one persisted
+    /// Project/Station snapshot. No Worker runtime state is inferred here.
+    pub fn station_driver_details(
+        &self,
+        project_id: &str,
+        application_id: &str,
+        station_id: &str,
+        network_id: &str,
+        driver_id: &str,
+    ) -> Result<Option<StationDriverDetails>, EngineeringTreeReadError> {
+        let snapshot = self
+            .store
+            .load_project_station_snapshot(project_id, &self.registry)
+            .map_err(EngineeringTreeReadError::Store)?;
+        let Some(document) = snapshot.station_documents.iter().find(|document| {
+            document.project_id == project_id && document.application_id == application_id
+        }) else {
+            return Ok(None);
+        };
+        let Some(station) = document.stations.iter().find(|station| station.id == station_id)
+        else {
+            return Ok(None);
+        };
+        let Some(network) = station.networks.iter().find(|network| network.id == network_id)
+        else {
+            return Ok(None);
+        };
+        let Some(driver) = network.drivers.iter().find(|driver| driver.id == driver_id)
+        else {
+            return Ok(None);
+        };
+        let manifest = document.driver_catalog.iter().find(|manifest| {
+            manifest.id == driver.manifest_id && manifest.version == driver.manifest_version
+        });
+        Ok(Some(StationDriverDetails {
+            project_id: document.project_id.clone(),
+            application_id: document.application_id.clone(),
+            station_id: station.id.clone(),
+            application_revision: document.application_revision,
+            station_revision: station.revision,
+            network: network.clone(),
+            driver: driver.clone(),
+            manifest: manifest.cloned(),
         }))
     }
 
