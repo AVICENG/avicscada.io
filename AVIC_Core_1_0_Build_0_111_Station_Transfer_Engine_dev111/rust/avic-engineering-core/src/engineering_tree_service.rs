@@ -409,6 +409,25 @@ mod tests {
                 }],
             }],
         });
+        document.stations[0].points.push(Point {
+            id: "ahu-supply-temp".into(),
+            name: "Supply Air Temperature".into(),
+            revision: 1,
+            value_type: PointValueType {
+                scalar: ScalarType::F32,
+                dimension: UnitDimension::Temperature,
+                unit_code: "degC".into(),
+            },
+            direction: PointDirection::Input,
+            access: PointAccess::ReadOnly,
+            owner: PointOwner::Physical {
+                network_id: "building-lan".into(),
+                driver_id: "bacnet-main".into(),
+                device_id: "ahu-1".into(),
+                source_binding: "analog-input,1/present-value".into(),
+            },
+            quality_semantics: QualitySemantics::ReportedBySource,
+        });
         store.create_station_domain(document, "engineer-a", &registry).unwrap();
         let service = EngineeringTreeReadService::new(store, registry);
         let details = service.station_driver_details(
@@ -419,6 +438,11 @@ mod tests {
             host: "10.10.10.2".into(), port: 47808,
         });
         assert_eq!(details.driver.devices[0].protocol_address, "device:1001");
+        assert_eq!(details.points.len(), 1);
+        assert_eq!(details.points[0].owner, PointOwner::Physical {
+            network_id: "building-lan".into(), driver_id: "bacnet-main".into(),
+            device_id: "ahu-1".into(), source_binding: "analog-input,1/present-value".into(),
+        });
         assert!(service.station_driver_details(
             "site-a", "scada-app", "station-a", "wrong-network", "bacnet-main",
         ).unwrap().is_none());
