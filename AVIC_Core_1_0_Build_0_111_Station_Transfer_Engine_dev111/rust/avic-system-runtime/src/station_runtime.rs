@@ -442,6 +442,19 @@ impl StationRuntime {
             return Err(StationAcquisitionError::ManifestIdentityMismatch);
         }
 
+        let existing = plan.tasks.iter()
+            .filter(|descriptor| self.acquisition_scheduler.contains_task(&descriptor.task_id))
+            .count();
+        if existing == plan.tasks.len() && existing > 0 {
+            self.acquisition_scheduler
+                .activate_worker_session(binding.worker_id(), binding.epoch(), binding.session_id())
+                .map_err(StationAcquisitionError::Scheduler)?;
+            return Ok(());
+        }
+        if existing != 0 {
+            return Err(StationAcquisitionError::ManifestIdentityMismatch);
+        }
+
         let mut inserted = Vec::with_capacity(plan.tasks.len());
         for descriptor in &plan.tasks {
             let task = descriptor.to_scheduler_task(binding, bacnet_device_instance, now)
