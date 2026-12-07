@@ -10,6 +10,9 @@ use crate::acquisition_channel::{
     AcquisitionChannelError, AcquisitionChannelEvent, AcquisitionChannelSession,
 };
 use crate::acquisition_contract::AcquisitionReadRequest;
+use crate::acquisition_runtime_queue::{
+    AcquisitionRuntimeIngress, AcquisitionRuntimePublishError,
+};
 use crate::acquisition_frame::{ACQUISITION_FRAME_HEADER_SIZE, ACQUISITION_FRAME_MAX_PAYLOAD};
 use crate::control_sync::ProcessIdentity;
 use std::fs;
@@ -40,6 +43,7 @@ pub enum AcquisitionUdsError {
     ProcessIdentityChanged,
     InvalidFrameLength,
     Channel(AcquisitionChannelError),
+    RuntimeQueue(AcquisitionRuntimePublishError),
 }
 
 impl From<io::Error> for AcquisitionUdsError {
@@ -202,6 +206,23 @@ impl AcquisitionUdsConnection {
             .map_err(AcquisitionUdsError::Channel)?;
         self.stream.write_all(&frame)?;
         Ok(())
+    }
+
+    /// Read one validated event and enqueue it through the bounded Station
+    /// Runtime ingress using this connection's authenticated session identity.
+    /// Queue saturation is returned with the original event for explicit retry
+    /// or session-fault handling by the transport task.
+    pub fn receive_and_publish(
+        &mut self,
+        ingress: &AcquisitionRuntimeIngress,
+    ) -> Result<bool, AcquisitionUdsError> {
+        let Some(event) = self.receive_event()? else {
+            return Ok(false);
+        };
+        ingress
+            .try_publish(&self.binding, event)
+            .map_err(AcquisitionUdsError::RuntimeQueue)?;
+        Ok(true)
     }
 
     /// Read and validate one Worker AVAQ event under a fixed I/O deadline.
