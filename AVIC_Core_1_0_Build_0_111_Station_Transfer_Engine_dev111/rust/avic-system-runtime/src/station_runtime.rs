@@ -516,6 +516,19 @@ impl StationRuntime {
             .map_err(StationAcquisitionError::Scheduler)
     }
 
+    pub(crate) fn reject_acquisition_dispatch(
+        &mut self,
+        task_id: &str,
+        dispatch_sequence: u64,
+    ) -> Result<(), StationAcquisitionError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationAcquisitionError::InvalidRuntimeState(self.state));
+        }
+        self.acquisition_scheduler
+            .reject_dispatch(task_id, dispatch_sequence)
+            .map_err(StationAcquisitionError::Scheduler)
+    }
+
     /// Clear a timed-out Worker quarantine only after a newer authenticated
     /// active binding has been installed in the Runtime control registry.
     #[expect(
