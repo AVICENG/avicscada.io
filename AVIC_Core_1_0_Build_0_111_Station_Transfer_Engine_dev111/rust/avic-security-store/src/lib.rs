@@ -88,6 +88,24 @@ pub struct VerifiedSession {
     pub station_ids: BTreeSet<String>,
 }
 
+fn role_permissions(role: &str) -> &'static [&'static str] {
+    match role {
+        "customer_administrator" => &["project.read","station.read","point.read","point.write","alarm.read","alarm.acknowledge","trend.read","report.read","report.export","schedule.configure","user.manage","backup.create"],
+        "system_administrator" => &["*"],
+        "project_administrator" => &["project.read","project.configure","station.read","station.start","station.stop","point.read","point.create","point.delete","point.write","logic.read","logic.edit","logic.deploy","driver.install","driver.configure","alarm.read","alarm.acknowledge","audit.read"],
+        "engineer" => &["project.read","station.read","station.start","station.stop","point.read","point.create","point.write","logic.read","logic.edit","logic.deploy","driver.configure","alarm.read","alarm.acknowledge"],
+        "operator" => &["project.read","station.read","point.read","point.write","alarm.read","alarm.acknowledge"],
+        "dispatcher" => &["project.read","station.read","point.read","alarm.read","alarm.acknowledge"],
+        "viewer" => &["project.read","station.read","point.read","alarm.read"],
+        "avic_viewer" => &["project.read","station.read","point.read","graphics.read","alarm.read","trend.read","event.read"],
+        "avic_operator" => &["project.read","station.read","point.read","graphics.read","alarm.read","alarm.acknowledge","event.read","trend.read","equipment.command.start","equipment.command.stop"],
+        "avic_senior_operator" => &["project.read","station.read","point.read","graphics.read","alarm.read","alarm.acknowledge","event.read","trend.read","equipment.command.start","equipment.command.stop","setpoint.write","schedule.configure","equipment.manual_mode"],
+        "avic_engineer" => &["project.read","project.configure","station.read","station.start","station.stop","point.read","point.create","point.write","graphics.read","graphics.configure","graphics.binding.configure","graphics.publish","alarm.read","alarm.acknowledge","event.read","trend.read","schedule.configure","logic.read","logic.edit","logic.deploy","driver.configure","network.discovery"],
+        "avic_security_admin" => &["project.read","station.read","point.read","graphics.read","alarm.read","event.read","audit.read","user.manage","role.assign","security.configure"],
+        _ => &[],
+    }
+}
+
 pub struct SecurityStore {
     path: PathBuf,
     config: SecurityConfig,
@@ -374,6 +392,14 @@ impl SecurityStore {
                 if let Some(v)=station { station_ids.insert(v); }
             }
         }
+        let roles = {
+            let mut stmt = tx.prepare("SELECT role_id FROM security_roles WHERE user_id=?1")?;
+            let rows = stmt.query_map(params![user_id], |r| r.get::<_, String>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for role in &roles {
+            permissions.extend(role_permissions(role).iter().map(|permission| (*permission).to_owned()));
+        }
         let is_admin: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM security_roles WHERE user_id=?1 AND role_id='system_administrator')",
             params![user_id], |r| r.get(0)
@@ -509,6 +535,26 @@ mod tests {
         let session = store.login("admin", "StrongPassword123").unwrap();
         assert!(store.verify_session(&session.token).is_ok());
         // Expiry semantics are exercised through the persisted timestamps in later clock-injection tests.
+    }
+
+    #[test]
+    fn role_templates_preserve_operator_engineer_and_security_separation() {
+        let (_dir, store) = store();
+        let operator = store.create_user("operator", "StrongPassword123", &["avic_operator"], true).unwrap();
+        store.grant(&operator, "point.read", None, None, Some("station-1")).unwrap();
+        let session = store.login("operator", "StrongPassword123").unwrap();
+        let principal = store.verify_session(&session.token).unwrap();
+        assert!(principal.permissions.contains("equipment.command.start"));
+        assert!(!principal.permissions.contains("logic.edit"));
+        assert!(!principal.permissions.contains("driver.configure"));
+        assert!(principal.station_ids.contains("station-1"));
+
+        let engineer = store.create_user("engineer", "StrongPassword123", &["avic_engineer"], true).unwrap();
+        store.grant(&engineer, "point.read", None, None, Some("station-1")).unwrap();
+        let engineer_session = store.login("engineer", "StrongPassword123").unwrap();
+        let engineer_principal = store.verify_session(&engineer_session.token).unwrap();
+        assert!(engineer_principal.permissions.contains("logic.edit"));
+        assert!(!engineer_principal.permissions.contains("equipment.command.start"));
     }
 
     #[test]
