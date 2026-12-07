@@ -316,7 +316,7 @@ Acceptance публикует p50/p95/p99, максимальный scheduler la
 - `AcquisitionScheduler` ограничивает in-flight работу в одном scheduling domain. Не настроенный домен консервативно допускает одну операцию; явный лимит конфигурируется отдельно и ограничен сверху.
 - Независимые domains могут получать jobs параллельно, общий serial/port domain — только в пределах своего concurrency cap.
 - `Fast / Normal / Slow` представлены как tuning metadata; effective interval остаётся явно заданным у каждой задачи. Есть отдельные dispatch counters по классам.
-- Сохранены round-robin task fairness, один in-flight запрос на Worker, coalescing missed periods и timeout quarantine до установки новой authenticated Worker session.
+- Сохранены round-robin task fairness, один in-flight запрос на Worker, coalescing missed periods и timeout quarantine до установки новой authenticated Worker session. После timeout slot физического scheduling domain остаётся занятым до установки новой Session/Epoch: локальное истечение deadline не доказывает, что старый процесс перестал использовать порт/шину.
 
 Это **не** означает, что реализованы smooth pacing/rate buckets, динамический приоритет с starvation budgets, автоматическое adaptive throttling, byte-budget transport executors, Resource Monitor или Workbench diagnostics. `scheduling_domain_id` должен поступать из подтверждённой конфигурации physical/logical port; production Artifact → Scheduler registration path ещё требуется подключить. Изменения PR #186 ожидают CI; этот кодовый срез пока нельзя отмечать TESTED или ACCEPTED.
 
