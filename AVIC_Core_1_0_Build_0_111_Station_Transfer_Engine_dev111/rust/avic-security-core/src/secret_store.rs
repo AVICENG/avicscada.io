@@ -209,7 +209,9 @@ mod tests {
     #[test]
     fn encrypts_and_decrypts_utf8_and_binary_payloads() {
         let store = store_with_key(7);
-        let text = store.encrypt("totp:user-123", "секретное значение".as_bytes()).unwrap();
+        let text = store
+            .encrypt("totp:user-123", "секретное значение".as_bytes())
+            .unwrap();
         let opened = store.decrypt("totp:user-123", &text).unwrap();
         assert_eq!(&opened[..], "секретное значение".as_bytes());
 
@@ -240,7 +242,9 @@ mod tests {
             SecretStoreError::DecryptionFailed
         );
         assert_eq!(
-            store_with_key(10).decrypt("totp:user-123", &envelope).unwrap_err(),
+            store_with_key(10)
+                .decrypt("totp:user-123", &envelope)
+                .unwrap_err(),
             SecretStoreError::DecryptionFailed
         );
     }
@@ -303,7 +307,9 @@ mod tests {
             SecretStoreError::InvalidContext
         );
         assert_eq!(
-            store.encrypt(&"x".repeat(MAX_CONTEXT_BYTES + 1), b"seed").unwrap_err(),
+            store
+                .encrypt(&"x".repeat(MAX_CONTEXT_BYTES + 1), b"seed")
+                .unwrap_err(),
             SecretStoreError::InvalidContext
         );
     }
