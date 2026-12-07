@@ -119,3 +119,16 @@ No component in this document is considered field-ready until the corresponding 
 6. Пройти Linux + Windows CI, затем HIL с реальным BACnet/IP устройством. До этого статусы остаются NOT TESTED / NOT ACCEPTED.
 
 Нельзя сокращать порядок путём запуска Worker до AVAQ session-ready или объединения AVAQ descriptor с AVWK `data_plane`.
+
+## 7. Supervisor CONFIGURE → START barrier — implementation slice
+
+Commit `6477539` adds two explicit Supervisor APIs:
+
+- `configure_startup_and_pause_before_start(worker_id)`: dispatches CONFIGURE from authenticated READY, then synchronously restores the startup pause while the Worker is in `AwaitConfigure`. Once the matching `configured` response arrives, the lifecycle moves to `NeedStart`, but the watchdog cannot dispatch START while the pause remains set.
+- `resume_startup_after_configure(worker_id)`: accepts START permission only for a Worker that is still READY, has acknowledged CONFIGURE, and remains paused at `NeedStart`. It then dispatches START.
+
+The existing `resume_startup()` remains available for legacy callers; staged AVAQ provisioning must use the split APIs, not the legacy combined resume path.
+
+A Supervisor unit test exercises READY → CONFIGURE → configured ACK → paused `NeedStart` → explicit permit → START → RUNNING, including a watchdog tick while the AVAQ readiness barrier is closed.
+
+**Scope:** this commit creates the Supervisor primitive only. Host Control does not yet call these APIs, the AVAQ descriptor is not yet injected as a separate Configure field, and no production AVAQ session-ready gate is wired. Therefore the staged lifecycle is not end-to-end implemented. CI for this commit has not yet returned results.
