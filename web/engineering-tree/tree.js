@@ -250,7 +250,13 @@ async function loadDriverInterface(node,host,note) {
       pointsBody.append(row);
     }
     pointsTable.append(pointsBody);host.append(pointsTable);
-    const runtimeNote=document.createElement("p");runtimeNote.className="notice";runtimeNote.textContent="Это сохранённая конфигурация Driver/Manifest/Transport/Devices/Physical Points. Состояние C Worker, PID/process identity, lease, watchdog и Runtime Generation здесь не заявляются: они требуют отдельного доверенного Supervisor Runtime API.";host.append(runtimeNote);
+    const runtimeTitle=document.createElement("h3");runtimeTitle.className="section-title";runtimeTitle.textContent="Supervisor Runtime";host.append(runtimeTitle);
+    const runtimePanel=document.createElement("div");runtimePanel.className="supervisor-runtime-unavailable";
+    const runtimeState=document.createElement("strong");runtimeState.textContent="Runtime API not connected";
+    const runtimeDetail=document.createElement("p");runtimeDetail.textContent="Достоверное состояние C Worker пока не публикуется в Engineering API. Ниже перечислены данные, которые должны поступать непосредственно из Rust Supervisor, а не вычисляться в браузере.";
+    const runtimeFields=document.createElement("div");runtimeFields.className="supervisor-runtime-fields";
+    for(const field of ["Worker lifecycle / health","Process identity (PID + OS identity)","Artifact Generation / Runtime Generation","Session / lease / epoch","Watchdog / restart count","Data Plane binding state"]) {const item=document.createElement("span");item.textContent=field;runtimeFields.append(item);}
+    runtimePanel.append(runtimeState,runtimeDetail,runtimeFields);host.append(runtimePanel);
   } catch(error) {
     if(state.selected?.node_id===node.node_id && host.isConnected) note.textContent=error.status===403?"Нет разрешения engineering.driver.read для просмотра Driver Interface.":"Driver Interface API недоступен: "+error.message;
   }
