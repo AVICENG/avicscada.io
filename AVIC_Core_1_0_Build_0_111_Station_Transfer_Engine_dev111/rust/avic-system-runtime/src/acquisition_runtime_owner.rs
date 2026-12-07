@@ -10,8 +10,9 @@ use crate::acquisition_binding::{
 };
 use crate::acquisition_channel::AcquisitionChannelEvent;
 use crate::acquisition_contract::{
-    AcquisitionOperation as WireOperation, AcquisitionOutcome, AcquisitionPointBinding,
-    AcquisitionQuality, AcquisitionReadRequest, AcquisitionTransport as WireTransport,
+    AcquisitionContractError, AcquisitionOperation as WireOperation, AcquisitionOutcome,
+    AcquisitionPointBinding, AcquisitionQuality, AcquisitionReadRequest,
+    AcquisitionTransport as WireTransport,
     ACQUISITION_CONTRACT_ID, ACQUISITION_CONTRACT_MAJOR, ACQUISITION_CONTRACT_MINOR,
 };
 use crate::acquisition_runtime_queue::{
@@ -43,7 +44,7 @@ pub enum AcquisitionRuntimeOwnerError {
     Scheduler(AcquisitionSchedulerError),
     Queue(AcquisitionRuntimeQueueError),
     Point(PointPublishError),
-    Channel(String),
+    Contract(AcquisitionContractError),
 }
 
 impl From<AcquisitionSchedulerError> for AcquisitionRuntimeOwnerError {
@@ -108,6 +109,8 @@ impl AcquisitionRuntimeOwner {
             || generation == 0
             || station_id.len() > 128
             || artifact_id.len() > 128
+            || !station_id.bytes().all(|byte| byte.is_ascii_graphic())
+            || !artifact_id.bytes().all(|byte| byte.is_ascii_graphic())
         {
             return Err(AcquisitionRuntimeOwnerError::InvalidIdentity);
         }
@@ -215,8 +218,10 @@ impl AcquisitionRuntimeOwner {
         Ok(())
     }
 
-    /// Poll due jobs and create AVAQ frames. The caller writes returned frames
-    /// through the matching authenticated transport; no socket I/O occurs here.
+    /// Poll due jobs and create typed AVAQ requests. The caller passes each
+    /// request to the matching authenticated platform connection, which owns
+    /// frame sequencing and bounded socket/pipe I/O. issued_at_ns must use the
+    /// same monotonic clock domain as the Worker-side deadline validation.
     pub fn poll_dispatch(
         &mut self,
         runtime: &mut StationRuntime,
@@ -253,6 +258,10 @@ impl AcquisitionRuntimeOwner {
                 timeout_ms,
                 task.point_bindings.clone(),
             );
+            if let Err(error) = request.validate() {
+                self.scheduler.complete(&job.task_id, job.dispatch_sequence)?;
+                return Err(AcquisitionRuntimeOwnerError::Contract(error));
+            }
             let session = self.sessions.get(&job.worker_id)
                 .ok_or(AcquisitionRuntimeOwnerError::SessionNotInstalled)?;
             if session.identity.worker_epoch != job.epoch
