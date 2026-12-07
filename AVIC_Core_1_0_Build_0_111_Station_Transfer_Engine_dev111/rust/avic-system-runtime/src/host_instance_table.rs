@@ -422,6 +422,14 @@ impl HostInstanceTable {
                 .serial_config
                 .as_ref()
                 .is_some_and(|config| !config.is_object())
+            || manifest.acquisition_plan.as_ref().is_some_and(|plan| {
+                plan.artifact_id != manifest.manifest_id
+                    || plan.manifest_sha256 != manifest.manifest_sha256
+                    || plan.tasks.iter().any(|task| {
+                        task.driver_instance_id.trim().is_empty()
+                            || !manifest.point_ids.contains(&task.point_id)
+                    })
+            })
         {
             return Err(InstanceTableError::InvalidManifest);
         }
