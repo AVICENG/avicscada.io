@@ -8,7 +8,7 @@
 
 use axum::{
     body::Body,
-    http::{header, HeaderValue, Request, StatusCode},
+    http::{header, HeaderName, HeaderValue, StatusCode},
     response::IntoResponse,
     routing::get,
     Json, Router,
@@ -94,7 +94,7 @@ pub fn build_router(static_dir: impl Into<PathBuf>) -> Router {
             HeaderValue::from_static("nosniff"),
         ))
         .layer(SetResponseHeaderLayer::if_not_present(
-            header::REFERRER_POLICY,
+            HeaderName::from_static("referrer-policy"),
             HeaderValue::from_static("same-origin"),
         ))
         .layer(SetResponseHeaderLayer::if_not_present(
@@ -123,7 +123,7 @@ pub fn validate_bind_address(address: IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::body::to_bytes;
+    use axum::{body::to_bytes, http::Request};
     use tower::ServiceExt;
 
     #[test]
