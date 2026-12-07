@@ -19,6 +19,8 @@
 Rust Host обслуживает статические HTML/JS, health и закрытую API boundary. Default session verifier — deny-all. Engineering API routes ещё не реализованы в Rust; после прохождения тестового/подключённого verifier возвращается NOT_IMPLEMENTED. Эта инвентаризация не означает готовность маршрутов.
 
 ### Workbench pages, web pages and graphics
+- `GET /avic-static/save-manager.js` (app.py:665)
+- `GET /avic-static/application-lifecycle.js` (app.py:671)
 - `GET /` (app.py:677)
 - `GET /pages` (app.py:681)
 - `GET /repository` (app.py:686)
@@ -42,29 +44,29 @@ Rust Host обслуживает статические HTML/JS, health и за�
 - `DELETE /api/web-pages/{node_id}` (app.py:981)
 - `POST /api/web-pages/{node_id}/graphics` (app.py:988)
 - `DELETE /api/web-pages/{node_id}/graphics/{graphic_id}` (app.py:995)
-- `GET /api/stations/{station_id}/graphics` (app.py:1002)
-- `POST /api/stations/{station_id}/graphics` (app.py:1008)
-- `POST /api/stations/{station_id}/graphics/fan-demo` (app.py:1015)
-- `POST /api/stations/{station_id}/graphics/ahu-demo` (app.py:1022)
 - `GET /api/graphics/library` (app.py:1029)
-- `GET /api/stations/{station_id}/graphics/symbols` (app.py:1035)
-- `GET /api/stations/{station_id}/graphics/svg-assets` (app.py:1046)
-- `POST /api/stations/{station_id}/graphics/svg-assets` (app.py:1059)
 - `GET /api/graphics/custom-symbols/{symbol_id}/svg` (app.py:1081)
-- `DELETE /api/stations/{station_id}/graphics/svg-assets/{symbol_id}` (app.py:1093)
 - `GET /api/graphics/library/{symbol_id}/svg` (app.py:1123)
 - `GET /api/graphics/{document_id}/bindings/evaluate` (app.py:1141)
 - `GET /api/graphics/{document_id}/logic-bindings/evaluate` (app.py:1146)
 - `GET /api/graphics/{document_id}` (app.py:1199)
+- `GET /api/stations/{station_id}/graphics-points` (app.py:1204)
 - `PUT /api/graphics/{document_id}` (app.py:1210)
 
-### Drivers and FBD engineering
+### Engineering drafts and FBD authoring
+- `GET /api/stations/{station_id}/engineering-drafts` (app.py:1151)
+- `GET /api/engineering-drafts/{editor}/{station_id}/{resource_id}` (app.py:1159)
+- `PUT /api/engineering-drafts/{editor}/{station_id}/{resource_id}` (app.py:1169)
+- `DELETE /api/engineering-drafts/{editor}/{station_id}/{resource_id}` (app.py:1184)
 - `GET /api/drivers/catalog` (app.py:1221)
+- `GET /api/stations/{station_id}/drivers` (app.py:1225)
+- `POST /api/stations/{station_id}/drivers` (app.py:1231)
 - `GET /api/driver-instances/{instance_id}` (app.py:1238)
 - `PUT /api/driver-instances/{instance_id}/config` (app.py:1244)
 - `POST /api/driver-instances/{instance_id}/start` (app.py:1263)
 - `POST /api/driver-instances/{instance_id}/stop` (app.py:1276)
 - `GET /api/driver-instances/{instance_id}/diagnostics` (app.py:1289)
+- `GET /api/stations/{station_id}/engineering-workflow` (app.py:1296)
 - `GET /api/stations/{station_id}/fbd-studio` (app.py:1305)
 - `POST /api/stations/{station_id}/fbd-studio` (app.py:1311)
 - `DELETE /api/fbd-studio/{document_id}` (app.py:1318)
@@ -201,16 +203,14 @@ Rust Host обслуживает статические HTML/JS, health и за�
 - `GET /api/ui/health` (app.py:2653)
 
 ### Не распределённые маршруты (нужна ручная классификация)
-- `GET /avic-static/save-manager.js` (app.py:665)
-- `GET /avic-static/application-lifecycle.js` (app.py:671)
-- `GET /api/stations/{station_id}/engineering-drafts` (app.py:1151)
-- `GET /api/engineering-drafts/{editor}/{station_id}/{resource_id}` (app.py:1159)
-- `PUT /api/engineering-drafts/{editor}/{station_id}/{resource_id}` (app.py:1169)
-- `DELETE /api/engineering-drafts/{editor}/{station_id}/{resource_id}` (app.py:1184)
-- `GET /api/stations/{station_id}/graphics-points` (app.py:1204)
-- `GET /api/stations/{station_id}/drivers` (app.py:1225)
-- `POST /api/stations/{station_id}/drivers` (app.py:1231)
-- `GET /api/stations/{station_id}/engineering-workflow` (app.py:1296)
+- `GET /api/stations/{station_id}/graphics` (app.py:1002)
+- `POST /api/stations/{station_id}/graphics` (app.py:1008)
+- `POST /api/stations/{station_id}/graphics/fan-demo` (app.py:1015)
+- `POST /api/stations/{station_id}/graphics/ahu-demo` (app.py:1022)
+- `GET /api/stations/{station_id}/graphics/symbols` (app.py:1035)
+- `GET /api/stations/{station_id}/graphics/svg-assets` (app.py:1046)
+- `POST /api/stations/{station_id}/graphics/svg-assets` (app.py:1059)
+- `DELETE /api/stations/{station_id}/graphics/svg-assets/{symbol_id}` (app.py:1093)
 - `GET /api/stations/{station_id}/points/{point_id}/history` (app.py:2312)
 
 ## Статус
@@ -219,4 +219,4 @@ Rust Host обслуживает статические HTML/JS, health и за�
 - **IMPLEMENTED in Rust:** health/static host and fail-closed session/permission/CSRF middleware only.
 - **NOT IMPLEMENTED:** production session store/login, audit persistence, role mapping, domain API parity, Project/Station Store integration, driver/FBD/schedule/alarm/history/transfer routes.
 - **NOT ACCEPTED:** FastAPI removal and Python-free Workbench release.
-- **Unclassified:** 11 route declarations (must be zero before route-by-route migration sign-off).
+- **Unclassified:** 9 route declarations (must be zero before route-by-route migration sign-off).
