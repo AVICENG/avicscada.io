@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { projectId: "", selected: null, runtimeByStation: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null };
+const state = { projectId: "", selected: null, runtimeByStation: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
@@ -110,11 +110,14 @@ async function toggleNode(node, wrap, row, twisty) {
   const children = wrap.querySelector(":scope > .tree-children");
   if (!children.hidden) { children.hidden=true; row.setAttribute("aria-expanded","false"); twisty.textContent="▸"; state.expanded.delete(node.node_id); return; }
   if (!children.dataset.loaded) {
+    if (state.loadingNodes.get(node.node_id) === epoch) return;
+    state.loadingNodes.set(node.node_id,epoch);
     try {
       await loadChildren(node.node_id,children);
       if (!isCurrentView(epoch)) return;
       children.dataset.loaded="true";
-    } catch (error) { if (!isAbortError(error)) showError(error); return; }
+    } catch (error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); return; }
+    finally { if (state.loadingNodes.get(node.node_id) === epoch) state.loadingNodes.delete(node.node_id); }
   }
   if (!isCurrentView(epoch)) return;
   children.hidden=false; row.setAttribute("aria-expanded","true"); twisty.textContent="▾"; state.expanded.add(node.node_id);
