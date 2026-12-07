@@ -244,20 +244,19 @@ async fn logout(State(state): State<HostState>, headers: HeaderMap) -> Response 
     let Some(csrf) = headers.get("x-csrf-token").and_then(|v| v.to_str().ok()) else {
         return error(StatusCode::FORBIDDEN, "csrf_rejected");
     };
-    let authorization =
-        match session_probe(&state.store, &token, now_unix()) {
-            Ok(value) => value,
-            Err(()) => {
-                let mut response = StatusCode::NO_CONTENT.into_response();
-                response.headers_mut().insert(
-                    header::SET_COOKIE,
-                    HeaderValue::from_static(
-                        "avic_workbench_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0",
-                    ),
-                );
-                return response;
-            }
-        };
+    let authorization = match session_probe(&state.store, &token, now_unix()) {
+        Ok(value) => value,
+        Err(()) => {
+            let mut response = StatusCode::NO_CONTENT.into_response();
+            response.headers_mut().insert(
+                header::SET_COOKIE,
+                HeaderValue::from_static(
+                    "avic_workbench_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0",
+                ),
+            );
+            return response;
+        }
+    };
     if !authorization.verify_csrf(csrf) {
         return error(StatusCode::FORBIDDEN, "csrf_rejected");
     }
