@@ -83,3 +83,39 @@ AVAQ — отдельный канал запросов сбора данных 
 | End-to-end Windows/Linux CI and hardware validation | NOT TESTED |
 
 No component in this document is considered field-ready until the corresponding tests pass on the current commit and the hardware-in-the-loop checks are accepted.
+
+## 6. Дополнение: фактический BACnet Worker срез и следующий integration boundary
+
+### 6.1 Что добавлено после базового ADR
+
+В ветке PR #186 присутствуют отдельные C-компоненты:
+
+- bounded BACnet AVAQ admission queue: 32 pending entries и один active single-flight slot;
+- проверка полного request identity (Station, Artifact, Generation, Worker, Driver Instance, Epoch, Session, Task, Dispatch Sequence, Correlation ID);
+- duplicate rejection для active и pending requests;
+- проверка NUL termination строковых полей до строковых сравнений;
+- явные transaction states ReadProperty: PENDING, SUCCESS, MALFORMED_ACK, ERROR, ABORT, REJECT, TSM_TIMEOUT, CLOCK_FAILURE;
+- выделенный `bacnet_owner_step()` для ограниченной итерации обслуживания BACnet stack.
+
+Это отдельные implementation slices. Они **не означают**, что AVAQ уже подключён к действующему lifecycle IPC или что ReadProperty выполняется через AVAQ.
+
+### 6.2 Ограничения текущего кода
+
+- `main()` всё ещё обслуживает legacy lifecycle IPC своим текущим способом.
+- `do_read()` всё ещё синхронно ожидает BACnet transaction и удерживает вызывающий путь.
+- Queue не подключена к `bacnet_owner_step()` и к живому AVAQ receive loop.
+- `PROTOCOL_RESPONSE` frame и финальная сериализация `READ_RESULT`/NACK из BACnet owner loop не завершены.
+- Queue является single-owner структурой; mutex/concurrent mutation не добавлять. Любой transport ingress должен передавать событие owner loop через отдельную bounded ingress queue.
+- Transaction state module не заменяет BACnet stack TSM; он хранит и проверяет прикладное состояние одного ожидаемого ReadProperty invoke.
+- Эти изменения не дают оснований объявлять BACnet AVAQ end-to-end, Windows build или HIL проверенными.
+
+### 6.3 Обязательный следующий порядок интеграции
+
+1. Ввести отдельный Host-owned `AcquisitionSessionProvisioner` contract. Он должен принимать только ACTIVE opaque Runtime binding и measured Worker ProcessIdentity; caller не может передавать PID/SID/UID или endpoint path как доверенные данные.
+2. Реализовать платформенные adapters: Linux UDS и Windows Named Pipe. Они создают/arm endpoint, формируют отдельный `acquisition` descriptor и владеют transport task/lease независимо от AVWK `data_plane`.
+3. Разделить staged-start на фазы `AwaitReady → AwaitAcquisitionSessionReady → AwaitRunning`. После CONFIGURE Worker подключает AVAQ; START запрещён до подтверждения authenticated peer и установки Session в Station Runtime.
+4. Сделать rollback симметричным: остановить/закрыть AVAQ transport task, revoke exact Runtime session, disarm endpoint, STOP/reap Worker, подтвердить Runtime reap; при неопределённости сохранять quarantine.
+5. Только после lifecycle gate подключать C AVAQ client к BACnet owner loop. Основной IPC loop не должен ожидать ReadProperty; owner loop получает bounded requests, выполняет BACnet stack работу и возвращает typed terminal result.
+6. Пройти Linux + Windows CI, затем HIL с реальным BACnet/IP устройством. До этого статусы остаются NOT TESTED / NOT ACCEPTED.
+
+Нельзя сокращать порядок путём запуска Worker до AVAQ session-ready или объединения AVAQ descriptor с AVWK `data_plane`.
