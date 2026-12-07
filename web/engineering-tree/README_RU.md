@@ -42,3 +42,19 @@
 4. Проверить пустое значение, Good/Uncertain/Bad/CommLost, недоступный Runtime, Generation replacement и config revision conflict.
 5. Проверить >100 дочерних узлов и все страницы; >4096 точек должно давать явную ошибку API, а не частичный «успешный» snapshot.
 6. Только после этого подключать непрерывные обновления и дальнейшие инженерные функции.
+
+
+## Визуальная модель Workbench
+
+Обновлённая оболочка следует инженерной компоновке Niagara Workbench:
+- верхняя строка меню и toolbar с navigation path / breadcrumb;
+- левый dock с переключением Nav и Palette;
+- центральная вкладка Property Sheet как рабочая область;
+- отдельный Inspector справа;
+- нижний dock для Console / Validation / Events / Jobs;
+- компактные строки дерева, disclosure controls, выбранный узел выделяется нейтральным серым;
+- значения Runtime не смешиваются с конфигурационными свойствами.
+
+Это **Niagara-inspired layout**, а не копия закрытых/непубличных исходников Tridium и не заявление о полном совпадении с Niagara 5. Публичная страница Tridium для Niagara 5 указывает на обновления Workbench UI/UX и Dark Mode, но не раскрывает полный визуальный спецификатор или все элементы интерфейса. Поэтому компоновка Nav / Palette / Property Sheet / Wire Sheet опирается на документированные Workbench workflows и официальные учебные материалы Niagara, а Niagara 5 остаётся целевым современным ориентиром.
+
+Неактивные будущие представления и команды нельзя выдавать за реализованные. В этой версии функциональны Nav tree, Palette/ Nav dock switch, Property Sheet, Inspector и ручной Runtime refresh; остальные инженерные редакторы подключаются только после реализации соответствующих Rust API и UI workflows.
