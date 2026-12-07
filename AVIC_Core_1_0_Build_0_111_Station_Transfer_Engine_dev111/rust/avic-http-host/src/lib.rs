@@ -122,7 +122,10 @@ pub fn validate_bind_address(address: IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{body::{to_bytes, Body}, http::{Request, StatusCode}};
+    use axum::{
+        body::{to_bytes, Body},
+        http::{Request, StatusCode},
+    };
     use tower::ServiceExt;
 
     #[test]
