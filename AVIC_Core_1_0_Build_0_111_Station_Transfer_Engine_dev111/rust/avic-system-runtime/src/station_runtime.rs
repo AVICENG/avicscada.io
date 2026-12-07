@@ -1454,6 +1454,58 @@ mod tests {
     }
 
     #[test]
+    fn acquisition_scheduler_is_owned_by_station_runtime_and_timeout_updates_quality_only() {
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        assert_eq!(
+            runtime.poll_acquisition_jobs(Instant::now(), 1),
+            Err(StationAcquisitionError::InvalidRuntimeState(
+                StationRuntimeState::Prepared
+            ))
+        );
+        runtime.start().unwrap();
+
+        runtime.points.insert("space.temp".to_owned(), point(42, 1));
+        let now = Instant::now();
+        runtime
+            .acquisition_scheduler
+            .register(AcquisitionTask {
+                task_id: "poll-space-temp".to_owned(),
+                worker_id: "worker-bacnet-a".to_owned(),
+                driver_instance_id: "bacnet-a".to_owned(),
+                worker_epoch: 7,
+                worker_session_id: "session-bacnet-a-7".to_owned(),
+                transport: crate::acquisition_scheduler::AcquisitionTransport::BacnetIp,
+                point_ids: vec!["space.temp".to_owned()],
+                operation: crate::acquisition_scheduler::AcquisitionOperation::BacnetReadProperty {
+                    device_instance: 1001,
+                    object_type: 2,
+                    object_instance: 1,
+                    property_id: 85,
+                    array_index: None,
+                },
+                interval: Duration::from_secs(1),
+                timeout: Duration::from_millis(100),
+                first_deadline: now,
+            })
+            .unwrap();
+
+        let jobs = runtime.poll_acquisition_jobs(now, 1).unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].generation, 42);
+        assert_eq!(jobs[0].epoch, 7);
+        let expired = runtime.expire_acquisition_jobs(jobs[0].deadline).unwrap();
+        assert_eq!(expired.len(), 1);
+        assert_eq!(
+            runtime.point_snapshot("space.temp").unwrap().quality,
+            PointQuality::CommLost
+        );
+        assert_eq!(
+            runtime.point_snapshot("space.temp").unwrap().generation,
+            42
+        );
+    }
+
+    #[test]
     fn station_scheduler_runs_only_when_due_and_skips_missed_periods() {
         use crate::fbd_runtime::{FbdExecutionEngine, FbdSignal};
         use avic_engineering_core::{
