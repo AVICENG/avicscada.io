@@ -61,7 +61,7 @@ rust/avic-engineering-core/src/point_binding_contract.rs:
 - запрет прямого command/write пути из Graphics;
 - запрет скрытого feedback ребра FBD output → Point binding → FBD input в том же Application.
 
-Модуль является чистым контрактом/валидатором. Он не хранит bindings и не исполняет операции.
+Модуль является чистым контрактом/валидатором. Он не хранит bindings и не исполняет операции. Пока нет Rust Graphics document/element store, существование Page ID и Element ID должно быть подтверждено вызывающим сервисом по доверенному сохранённому Graphics snapshot; этот валидатор не может подтвердить их существование самостоятельно.
 
 ## Что ещё обязательно до функционального редактора
 
@@ -114,7 +114,7 @@ Tridium currently publicly lists for Niagara 5 a modernized Java 25 foundation, 
 | FBD-derived Point identity | Есть в Rust Station Model |
 | Shared typed binding validator | Реализован в этом срезе |
 | Persistent FBD external bindings | Не реализовано |
-| Rust Graphics document/element model | Не реализовано |
+| Rust Graphics document/element model and page/element identity validation | Не реализовано |
 | Atomic binding write API / audit | Не реализовано |
 | HTML cross-navigation and editors | Не реализовано |
 | Runtime Graphics renderer / command widget | Не реализовано |
