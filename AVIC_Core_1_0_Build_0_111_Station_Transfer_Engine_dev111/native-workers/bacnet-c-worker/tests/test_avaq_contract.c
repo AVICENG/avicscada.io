@@ -48,6 +48,7 @@ int main(void) {
                   "point-supply-temp") == 0);
     assert(strcmp(json_string_value(json_object_get(item,"quality")),"GOOD") == 0);
     assert(json_real_value(json_object_get(item,"value")) == 21.5);
+    assert(json_is_null(json_object_get(item,"source_timestamp_ns")));
     json_decref(result);
     json_decref(value);
 

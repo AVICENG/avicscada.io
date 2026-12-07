@@ -2,6 +2,7 @@
 #define AVIC_BACNET_AVAQ_CONTRACT_V1_H
 
 #include <stdint.h>
+#include <stddef.h>
 #include <jansson.h>
 
 #ifdef __cplusplus

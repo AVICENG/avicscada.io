@@ -134,7 +134,7 @@ json_t *avic_bacnet_avaq_build_read_result(
         json_object_set_new(item,"point_id",json_string(r->point_id)) != 0 ||
         json_object_set(item,"value",(json_t *)value) != 0 ||
         json_object_set_new(item,"quality",json_string(quality)) != 0 ||
-        json_object_set_new(item,"source_timestamp_ns",json_integer((json_int_t)completed)) != 0 ||
+        json_object_set_new(item,"source_timestamp_ns",json_null()) != 0 ||
         (diagnostic && json_object_set_new(item,"status_code",json_string(diagnostic)) != 0) ||
         json_array_append_new(results,item) != 0) {
         if (item) json_decref(item);
@@ -149,5 +149,11 @@ json_t *avic_bacnet_avaq_build_read_result(
         "task_id",r->task_id,"dispatch_sequence",(json_int_t)r->dispatch_sequence,
         "correlation_id",(json_int_t)r->correlation_id,"outcome","SUCCESS",
         "completed_at_ns",(json_int_t)completed,"results",results);
+    if (result && diagnostic) {
+        if (json_object_set_new(result, "diagnostic_code", json_string(diagnostic)) != 0) {
+            json_decref(result);
+            return NULL;
+        }
+    }
     return result;
 }
