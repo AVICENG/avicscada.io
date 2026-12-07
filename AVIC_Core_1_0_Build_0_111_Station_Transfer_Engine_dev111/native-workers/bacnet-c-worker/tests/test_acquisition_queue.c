@@ -13,6 +13,8 @@ static avic_bacnet_avaq_read_request make_request(unsigned n) {
     strcpy(r.driver_instance_id, "bacnet-driver-1");
     strcpy(r.worker_session_id, "session-abc");
     strcpy(r.task_id, n == 1u ? "task-1" : "task-2");
+    strcpy(r.point_id, "point-1");
+    strcpy(r.value_encoding, "real32");
     r.generation = 7;
     r.worker_epoch = 3;
     r.dispatch_sequence = n;
