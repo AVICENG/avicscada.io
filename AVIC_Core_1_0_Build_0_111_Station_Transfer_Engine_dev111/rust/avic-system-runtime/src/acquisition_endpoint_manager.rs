@@ -14,7 +14,10 @@ use crate::station_control_service::StationRuntimeControlClient;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AcquisitionEndpointIdentity {
+    pub station_id: String,
+    pub artifact_id: String,
     pub worker_id: String,
+    pub driver_instance_id: String,
     pub artifact_generation: u64,
     pub runtime_generation: u64,
     pub epoch: u64,
@@ -23,7 +26,7 @@ pub struct AcquisitionEndpointIdentity {
 
 impl AcquisitionEndpointIdentity {
     fn validate(&self) -> Result<(), &'static str> {
-        for value in [&self.worker_id, &self.session_id] {
+        for value in [&self.station_id, &self.artifact_id, &self.worker_id, &self.driver_instance_id, &self.session_id] {
             if value.trim().is_empty() || value.len() > 128 {
                 return Err("avaq_endpoint_identity_invalid");
             }
@@ -36,6 +39,33 @@ impl AcquisitionEndpointIdentity {
             return Err("avaq_endpoint_generation_invalid");
         }
         Ok(())
+    }
+
+    pub fn from_active_binding(
+        binding: &crate::worker_ingress::TrustedWorkerIngressBinding,
+    ) -> Self {
+        Self {
+            station_id: binding.station_id().to_owned(),
+            artifact_id: binding.artifact_id().to_owned(),
+            worker_id: binding.worker_id().to_owned(),
+            driver_instance_id: binding.driver_instance_id().to_owned(),
+            artifact_generation: binding.generation(),
+            runtime_generation: binding.epoch(),
+            epoch: binding.epoch(),
+            session_id: binding.session_id().to_owned(),
+        }
+    }
+
+    pub fn session_identity(&self) -> crate::acquisition_binding::AcquisitionSessionIdentity {
+        crate::acquisition_binding::AcquisitionSessionIdentity {
+            station_id: self.station_id.clone(),
+            artifact_id: self.artifact_id.clone(),
+            generation: self.artifact_generation,
+            worker_id: self.worker_id.clone(),
+            driver_instance_id: self.driver_instance_id.clone(),
+            worker_epoch: self.epoch,
+            worker_session_id: self.session_id.clone(),
+        }
     }
 }
 
@@ -325,7 +355,10 @@ mod tests {
 
     fn identity() -> AcquisitionEndpointIdentity {
         AcquisitionEndpointIdentity {
+            station_id: "station-1".into(),
+            artifact_id: "artifact-1".into(),
             worker_id: "worker-1".into(),
+            driver_instance_id: "driver-1".into(),
             artifact_generation: 7,
             runtime_generation: 12,
             epoch: 12,
