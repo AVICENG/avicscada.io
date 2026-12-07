@@ -15,6 +15,10 @@ use subtle::ConstantTimeEq;
 pub struct SessionPrincipal {
     pub user_id: String,
     pub permissions: BTreeSet<String>,
+    pub installation_ids: BTreeSet<String>,
+    pub project_ids: BTreeSet<String>,
+    pub station_ids: BTreeSet<String>,
+    pub mfa_verified: bool,
     pub csrf_token: String,
 }
 
@@ -28,6 +32,42 @@ pub enum SessionError {
 
 pub trait SessionVerifier: Send + Sync + 'static {
     fn verify_session(&self, opaque_token: &str) -> Result<SessionPrincipal, SessionError>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AuthorizationScope<'a> {
+    Installation(&'a str),
+    Project(&'a str),
+    Station(&'a str),
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum AuthorizationError {
+    #[error("required permission is missing")]
+    PermissionDenied,
+    #[error("resource scope is not granted")]
+    ScopeDenied,
+}
+
+/// Server-side RBAC primitive. Roles are expanded into permission IDs by the
+/// trusted identity store; scope grants remain independent from role templates.
+pub fn require_permission(
+    principal: &SessionPrincipal,
+    permission_id: &str,
+    scope: AuthorizationScope<'_>,
+) -> Result<(), AuthorizationError> {
+    if permission_id.trim().is_empty()
+        || (!principal.permissions.contains(permission_id) && !principal.permissions.contains("*"))
+    {
+        return Err(AuthorizationError::PermissionDenied);
+    }
+    let allowed = match scope {
+        AuthorizationScope::Installation(id) => principal.installation_ids.contains("*") || principal.installation_ids.contains(id),
+        AuthorizationScope::Project(id) => principal.project_ids.contains("*") || principal.project_ids.contains(id),
+        AuthorizationScope::Station(id) => principal.station_ids.contains("*") || principal.station_ids.contains(id),
+    };
+    if !allowed { return Err(AuthorizationError::ScopeDenied); }
+    Ok(())
 }
 
 pub struct DenyAllSessions;
@@ -104,6 +144,54 @@ pub async fn require_session(
 mod tests {
     use super::*;
     use axum::http::Method;
+
+    fn principal() -> SessionPrincipal {
+        SessionPrincipal {
+            user_id: "u1".into(),
+            permissions: ["point.read".to_owned()].into_iter().collect(),
+            installation_ids: ["inst-1".to_owned()].into_iter().collect(),
+            project_ids: ["proj-1".to_owned()].into_iter().collect(),
+            station_ids: ["station-1".to_owned()].into_iter().collect(),
+            mfa_verified: false,
+            csrf_token: "C".repeat(48),
+        }
+    }
+
+    #[test]
+    fn rbac_requires_both_permission_and_matching_station_scope() {
+        let user = principal();
+        assert_eq!(
+            require_permission(&user, "point.read", AuthorizationScope::Station("station-1")),
+            Ok(())
+        );
+        assert_eq!(
+            require_permission(&user, "point.write", AuthorizationScope::Station("station-1")),
+            Err(AuthorizationError::PermissionDenied)
+        );
+        assert_eq!(
+            require_permission(&user, "point.read", AuthorizationScope::Station("station-2")),
+            Err(AuthorizationError::ScopeDenied)
+        );
+    }
+
+    #[test]
+    fn rbac_wildcards_are_explicit_and_do_not_infer_scope() {
+        let mut user = principal();
+        user.permissions.insert("*".into());
+        assert_eq!(
+            require_permission(&user, "driver.configure", AuthorizationScope::Station("station-1")),
+            Ok(())
+        );
+        assert_eq!(
+            require_permission(&user, "driver.configure", AuthorizationScope::Station("station-2")),
+            Err(AuthorizationError::ScopeDenied)
+        );
+        user.station_ids.insert("*".into());
+        assert_eq!(
+            require_permission(&user, "driver.configure", AuthorizationScope::Station("station-2")),
+            Ok(())
+        );
+    }
 
     #[test]
     fn rejects_missing_and_duplicate_session_cookies() {
