@@ -307,4 +307,16 @@ Workbench должен показывать эти показатели в Drive
 
 Acceptance публикует p50/p95/p99, максимальный scheduler lag, FBD jitter, command latency, point freshness, CPU/RSS high-water marks и запас ресурсов. Никаких заявлений «быстрее Niagara» без сопоставимого тестового стенда и воспроизводимых результатов.
 
-**Implementation status:** policy specified in this ADR; scheduler classes, adaptive throttling, resource states, Workbench diagnostics and cross-target performance acceptance remain implementation/test work. This section does not claim they already exist.
+### 11.7 Реализованный срез Scheduler — PR #186
+
+В отдельной Rust-ветке PR #186 добавлен первый кодовый срез, соответствующий части этой политики:
+
+- `AcquisitionTask` несёт явный `scheduling_domain_id`; физический/логический порт задаётся конфигурацией, а не выводится из имени Worker или Driver.
+- `AcquisitionScheduler` ограничивает in-flight работу в одном scheduling domain. Не настроенный домен консервативно допускает одну операцию; явный лимит конфигурируется отдельно и ограничен сверху.
+- Независимые domains могут получать jobs параллельно, общий serial/port domain — только в пределах своего concurrency cap.
+- `Fast / Normal / Slow` представлены как tuning metadata; effective interval остаётся явно заданным у каждой задачи. Есть отдельные dispatch counters по классам.
+- Сохранены round-robin task fairness, один in-flight запрос на Worker, coalescing missed periods и timeout quarantine до установки новой authenticated Worker session.
+
+Это **не** означает, что реализованы smooth pacing/rate buckets, динамический приоритет с starvation budgets, автоматическое adaptive throttling, byte-budget transport executors, Resource Monitor или Workbench diagnostics. `scheduling_domain_id` должен поступать из подтверждённой конфигурации physical/logical port; production Artifact → Scheduler registration path ещё требуется подключить. Изменения PR #186 ожидают CI; этот кодовый срез пока нельзя отмечать TESTED или ACCEPTED.
+
+**Implementation status:** specified — полная политика этого раздела; implemented — базовый scheduler с domain concurrency, tuning-class metadata, round-robin, Worker single-flight и missed-period coalescing (отдельный PR #186); tested — pending CI на актуальном HEAD; accepted — NO. Smooth pacing/rate buckets, adaptive throttling, resource states, byte-bounded transport executors, Workbench diagnostics and cross-target performance acceptance remain implementation/test work.
