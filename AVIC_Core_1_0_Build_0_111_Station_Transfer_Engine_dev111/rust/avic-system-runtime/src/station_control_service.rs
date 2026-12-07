@@ -6,6 +6,16 @@
 //! or accepts physical command payloads. Platform endpoint threads must submit
 //! bounded decoded telemetry events through this owner's client.
 
+use crate::acquisition_binding::AuthenticatedAcquisitionBinding;
+use crate::acquisition_channel::AcquisitionChannelEvent;
+use crate::acquisition_contract::AcquisitionPointBinding;
+use crate::acquisition_runtime_owner::{
+    AcquisitionDispatchRequest, AcquisitionRuntimeOwner, AcquisitionRuntimeOwnerError,
+};
+use crate::acquisition_runtime_queue::{
+    AcquisitionRuntimeIngress, AcquisitionRuntimePublishError,
+};
+use crate::acquisition_scheduler::AcquisitionTask;
 use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope, MAX_CONTROL_FRAME_BYTES,
 };
@@ -20,9 +30,10 @@ use crate::worker_ingress::{
     TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerIngressLimits,
     WorkerIngressStats, WorkerPoint, WorkerPublishOutcome,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, Read, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -102,6 +113,16 @@ enum Command {
     ActivateBinding {
         session_id: String,
         response: SyncSender<Result<TrustedWorkerIngressBinding, StationDataPlaneError>>,
+    },
+    InstallAcquisitionSession {
+        acquisition_binding: AuthenticatedAcquisitionBinding,
+        control_binding: TrustedWorkerIngressBinding,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
+    RegisterAcquisitionTask {
+        task: AcquisitionTask,
+        point_bindings: Vec<AcquisitionPointBinding>,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
     },
     RevokeBinding {
         session_id: String,
@@ -183,6 +204,10 @@ pub struct StationRuntimeControlClient {
     sender: SyncSender<Command>,
     clock: StationMonotonicClock,
     accepting: Arc<Mutex<bool>>,
+    acquisition_ingress: AcquisitionRuntimeIngress,
+    acquisition_dispatch_receiver: Arc<Mutex<Receiver<AcquisitionDispatchRequest>>>,
+    acquisition_errors: Arc<Mutex<VecDeque<AcquisitionRuntimeOwnerError>>>,
+    dropped_acquisition_errors: Arc<AtomicU64>,
 }
 
 /// Adapter used by Rust Host provisioning. It exposes only bounded
@@ -299,6 +324,7 @@ pub enum StationDataPlaneError {
     BindingRevokeFailed,
     Ingress(WorkerIngressError),
     Binding(ControlSyncError),
+    AcquisitionOwner(AcquisitionRuntimeOwnerError),
 }
 
 fn map_owner_timeout(error: RecvTimeoutError) -> StationDataPlaneError {
@@ -521,6 +547,88 @@ impl StationRuntimeControlClient {
             response: tx,
         })?;
         rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
+    /// Install the AVAQ identity only after OS peer authentication and
+    /// obtain the matching active Station control binding from Runtime.
+    pub fn install_acquisition_session(
+        &self,
+        acquisition_binding: AuthenticatedAcquisitionBinding,
+        control_binding: TrustedWorkerIngressBinding,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        if timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::InstallAcquisitionSession {
+            acquisition_binding,
+            control_binding,
+            response: tx,
+        })?;
+        rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
+    /// Register only compiler/Artifact-derived acquisition tasks and their
+    /// exact decoder-to-Point bindings.
+    pub fn register_acquisition_task(
+        &self,
+        task: AcquisitionTask,
+        point_bindings: Vec<AcquisitionPointBinding>,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        if timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::RegisterAcquisitionTask {
+            task,
+            point_bindings,
+            response: tx,
+        })?;
+        rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
+    /// Authenticated transport adapters publish decoded AVAQ events without
+    /// blocking the Station Runtime owner. Queue saturation is returned intact.
+    pub fn publish_acquisition_event(
+        &self,
+        binding: &AuthenticatedAcquisitionBinding,
+        event: AcquisitionChannelEvent,
+    ) -> Result<(), AcquisitionRuntimePublishError> {
+        self.acquisition_ingress.try_publish(binding, event)
+    }
+
+    /// Bounded platform-dispatch handoff. A dedicated transport task consumes
+    /// these typed requests and performs UDS/Named Pipe I/O outside Runtime.
+    pub fn try_receive_acquisition_dispatch(
+        &self,
+    ) -> Result<Option<AcquisitionDispatchRequest>, StationDataPlaneError> {
+        let receiver = self
+            .acquisition_dispatch_receiver
+            .lock()
+            .map_err(|_| StationDataPlaneError::Stopped)?;
+        match receiver.try_recv() {
+            Ok(request) => Ok(Some(request)),
+            Err(mpsc::TryRecvError::Empty) => Ok(None),
+            Err(mpsc::TryRecvError::Disconnected) => Err(StationDataPlaneError::Stopped),
+        }
+    }
+
+    /// Read bounded owner-loop faults. The oldest entries are evicted only
+    /// after the fixed diagnostic queue fills; the dropped counter is exposed.
+    pub fn drain_acquisition_errors(
+        &self,
+    ) -> Result<Vec<AcquisitionRuntimeOwnerError>, StationDataPlaneError> {
+        let mut errors = self
+            .acquisition_errors
+            .lock()
+            .map_err(|_| StationDataPlaneError::Stopped)?;
+        Ok(errors.drain(..).collect())
+    }
+
+    pub fn dropped_acquisition_error_count(&self) -> u64 {
+        self.dropped_acquisition_errors.load(Ordering::Relaxed)
     }
 
     /// Return an opaque snapshot of the current live ACTIVE binding. The
@@ -882,17 +990,50 @@ impl StationRuntimeControlService {
         let ingress = WorkerIngressHub::new(DEFAULT_WORKER_INGRESS_LIMITS).map_err(|error| {
             io::Error::other(format!("Worker ingress initialization failed: {error:?}"))
         })?;
+        let (acquisition_ingress, acquisition_owner_queue) =
+            AcquisitionRuntimeIngress::bounded(4_096).map_err(|error| {
+                io::Error::other(format!("Acquisition ingress initialization failed: {error:?}"))
+            })?;
+        let acquisition_owner = AcquisitionRuntimeOwner::new(
+            runtime.station_id().to_owned(),
+            runtime.generation(),
+            acquisition_owner_queue,
+        )
+        .map_err(|error| {
+            io::Error::other(format!("Acquisition owner initialization failed: {error:?}"))
+        })?;
         let (sender, receiver) = mpsc::sync_channel(STATION_CONTROL_QUEUE_CAPACITY);
+        let (dispatch_sender, dispatch_receiver) = mpsc::sync_channel(1_024);
+        let acquisition_dispatch_receiver = Arc::new(Mutex::new(dispatch_receiver));
+        let acquisition_errors = Arc::new(Mutex::new(VecDeque::with_capacity(64)));
+        let dropped_acquisition_errors = Arc::new(AtomicU64::new(0));
         let thread_clock = clock.clone();
+        let thread_errors = acquisition_errors.clone();
+        let thread_dropped_errors = dropped_acquisition_errors.clone();
         let accepting = Arc::new(Mutex::new(true));
         let join = thread::Builder::new()
             .name("avic-station-runtime-control".to_owned())
-            .spawn(move || run_owner(runtime, ingress, receiver, thread_clock))?;
+            .spawn(move || {
+                run_owner(
+                    runtime,
+                    ingress,
+                    receiver,
+                    thread_clock,
+                    acquisition_owner,
+                    dispatch_sender,
+                    thread_errors,
+                    thread_dropped_errors,
+                )
+            })?;
         Ok(Self {
             client: StationRuntimeControlClient {
                 sender,
                 clock,
                 accepting,
+                acquisition_ingress,
+                acquisition_dispatch_receiver,
+                acquisition_errors,
+                dropped_acquisition_errors,
             },
             join: Some(join),
         })
@@ -973,6 +1114,10 @@ fn run_owner(
     mut ingress: WorkerIngressHub,
     receiver: Receiver<Command>,
     clock: StationMonotonicClock,
+    mut acquisition_owner: AcquisitionRuntimeOwner,
+    dispatch_sender: SyncSender<AcquisitionDispatchRequest>,
+    acquisition_errors: Arc<Mutex<VecDeque<AcquisitionRuntimeOwnerError>>>,
+    dropped_acquisition_errors: Arc<AtomicU64>,
 ) {
     loop {
         let wait = runtime
@@ -985,6 +1130,14 @@ fn run_owner(
             Ok(command) => command,
             Err(RecvTimeoutError::Timeout) => {
                 drain_automatic_telemetry(&mut ingress, &mut runtime, clock.now_ms());
+                run_acquisition_cycle(
+                    &mut acquisition_owner,
+                    &mut runtime,
+                    &dispatch_sender,
+                    &clock,
+                    &acquisition_errors,
+                    &dropped_acquisition_errors,
+                );
                 run_due_fbd_scan(&mut runtime);
                 continue;
             }
@@ -1057,6 +1210,31 @@ fn run_owner(
                             .worker_ready(&session_id, &process_identity)
                     })
                     .map_err(StationDataPlaneError::Binding);
+                let _ = response.send(result);
+            }
+            Command::InstallAcquisitionSession {
+                acquisition_binding,
+                control_binding,
+                response,
+            } => {
+                let result = acquisition_owner
+                    .install_worker_session(
+                        &mut runtime,
+                        acquisition_binding,
+                        control_binding,
+                        clock.now_ms(),
+                    )
+                    .map_err(StationDataPlaneError::AcquisitionOwner);
+                let _ = response.send(result);
+            }
+            Command::RegisterAcquisitionTask {
+                task,
+                point_bindings,
+                response,
+            } => {
+                let result = acquisition_owner
+                    .register_task(task, point_bindings)
+                    .map_err(StationDataPlaneError::AcquisitionOwner);
                 let _ = response.send(result);
             }
             Command::ActivateBinding {
@@ -1241,7 +1419,93 @@ fn run_owner(
             Command::Shutdown => break,
         }
         drain_automatic_telemetry(&mut ingress, &mut runtime, clock.now_ms());
+        run_acquisition_cycle(
+            &mut acquisition_owner,
+            &mut runtime,
+            &dispatch_sender,
+            &clock,
+            &acquisition_errors,
+            &dropped_acquisition_errors,
+        );
         run_due_fbd_scan(&mut runtime);
+    }
+}
+
+fn run_acquisition_cycle(
+    owner: &mut AcquisitionRuntimeOwner,
+    runtime: &mut StationRuntime,
+    dispatch_sender: &SyncSender<AcquisitionDispatchRequest>,
+    clock: &StationMonotonicClock,
+    errors: &Arc<Mutex<VecDeque<AcquisitionRuntimeOwnerError>>>,
+    dropped_errors: &AtomicU64,
+) {
+    let now = Instant::now();
+    let now_monotonic_ms = clock.now_ms();
+    let now_unix_ns = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|duration| u64::try_from(duration.as_nanos()).ok())
+        .unwrap_or(0);
+
+    if let Err(error) = owner.process_pending(runtime, now_monotonic_ms, now_unix_ns, 256) {
+        record_acquisition_error(errors, dropped_errors, error);
+    }
+    if let Err(error) =
+        owner.expire_overdue(runtime, now, now_monotonic_ms, now_unix_ns)
+    {
+        record_acquisition_error(errors, dropped_errors, error);
+    }
+    match owner.poll_dispatch(runtime, Instant::now(), now_monotonic_ms, clock.now_ns(), 128) {
+        Ok(dispatches) => {
+            for dispatch in dispatches {
+                match dispatch_sender.try_send(dispatch) {
+                    Ok(()) => {}
+                    Err(TrySendError::Full(dispatch)) => {
+                        let error = owner
+                            .cancel_dispatch(
+                                &dispatch.worker_id,
+                                &dispatch.task_id,
+                                dispatch.dispatch_sequence,
+                            )
+                            .err()
+                            .unwrap_or(AcquisitionRuntimeOwnerError::DispatchQueueFull);
+                        record_acquisition_error(errors, dropped_errors, error);
+                    }
+                    Err(TrySendError::Disconnected(dispatch)) => {
+                        let error = owner
+                            .cancel_dispatch(
+                                &dispatch.worker_id,
+                                &dispatch.task_id,
+                                dispatch.dispatch_sequence,
+                            )
+                            .err()
+                            .unwrap_or(AcquisitionRuntimeOwnerError::DispatchQueueClosed);
+                        record_acquisition_error(errors, dropped_errors, error);
+                    }
+                }
+            }
+        }
+        Err(error) => record_acquisition_error(errors, dropped_errors, error),
+    }
+}
+
+fn record_acquisition_error(
+    errors: &Arc<Mutex<VecDeque<AcquisitionRuntimeOwnerError>>>,
+    dropped_errors: &AtomicU64,
+    error: AcquisitionRuntimeOwnerError,
+) {
+    const MAX_RETAINED_ACQUISITION_ERRORS: usize = 64;
+    match errors.lock() {
+        Ok(mut queue) => {
+            if queue.len() >= MAX_RETAINED_ACQUISITION_ERRORS {
+                queue.pop_front();
+                dropped_errors.fetch_add(1, Ordering::Relaxed);
+            }
+            queue.push_back(error);
+        }
+        Err(_) => {
+            dropped_errors.fetch_add(1, Ordering::Relaxed);
+        }
     }
 }
 
