@@ -741,94 +741,156 @@ fn configured_timeout_ms(config: &Value) -> Option<u32> {
         return None;
     }
     let millis = (seconds * 1000.0).round();
-    u32::try_from(millis as u64).ok().filter(|value| *value > 0)
+    u32::try_from(millis as u64)
+        .ok()
+        .filter(|value| *value > 0)
 }
 
 fn worker_read_profile(
     record: &crate::host_instance_table::HostInstanceRecord,
     transport: AcquisitionTransport,
 ) -> Result<WorkerReadProfile, &'static str> {
-    let config = record.prepared.spec.initial_config.as_ref()
+    let config = record
+        .prepared
+        .spec
+        .initial_config
+        .as_ref()
         .ok_or("worker_initial_config_missing")?;
-    let object = config.as_object().ok_or("worker_initial_config_invalid")?;
+    let object = config
+        .as_object()
+        .ok_or("worker_initial_config_invalid")?;
+
     match transport {
         AcquisitionTransport::BacnetIp => {
             if object.get("protocol").and_then(Value::as_str) != Some("bacnet-ip") {
                 return Err("worker_protocol_profile_mismatch");
             }
-            let host = object.get("host").and_then(Value::as_str)
-                .ok_or("bacnet_worker_host_missing")?.to_owned();
-            let device_instance = object.get("device_instance").and_then(Value::as_u64)
+            let host = object
+                .get("host")
+                .and_then(Value::as_str)
+                .ok_or("bacnet_worker_host_missing")?
+                .to_owned();
+            let device_instance = object
+                .get("device_instance")
+                .and_then(Value::as_u64)
                 .and_then(|value| u32::try_from(value).ok())
                 .ok_or("bacnet_worker_device_instance_missing")?;
-            let timeout_ms = configured_timeout_ms(config)
-                .ok_or("bacnet_worker_timeout_invalid")?;
-            Ok(WorkerReadProfile::BacnetIp { host, device_instance, timeout_ms })
+            let timeout_ms =
+                configured_timeout_ms(config).ok_or("bacnet_worker_timeout_invalid")?;
+            Ok(WorkerReadProfile::BacnetIp {
+                host,
+                device_instance,
+                timeout_ms,
+            })
         }
         AcquisitionTransport::ModbusTcp => {
             if object.get("protocol").and_then(Value::as_str) != Some("modbus-tcp") {
                 return Err("worker_protocol_profile_mismatch");
             }
-            let host = object.get("host").and_then(Value::as_str)
-                .ok_or("modbus_tcp_worker_host_missing")?.to_owned();
-            let port = object.get("port").and_then(Value::as_u64)
+            let host = object
+                .get("host")
+                .and_then(Value::as_str)
+                .ok_or("modbus_tcp_worker_host_missing")?
+                .to_owned();
+            let port = object
+                .get("port")
+                .and_then(Value::as_u64)
                 .and_then(|value| u16::try_from(value).ok())
                 .filter(|value| *value > 0)
                 .ok_or("modbus_tcp_worker_port_invalid")?;
-            let configured_unit_id = object.get("unit_id").and_then(Value::as_u64)
+            let configured_unit_id = object
+                .get("unit_id")
+                .and_then(Value::as_u64)
                 .and_then(|value| u8::try_from(value).ok())
                 .filter(|value| (1..=247).contains(value))
                 .ok_or("modbus_tcp_worker_unit_id_invalid")?;
-            let timeout_ms = configured_timeout_ms(config)
-                .ok_or("modbus_tcp_worker_timeout_invalid")?;
-            Ok(WorkerReadProfile::ModbusTcp { host, port, configured_unit_id, timeout_ms })
+            let timeout_ms =
+                configured_timeout_ms(config).ok_or("modbus_tcp_worker_timeout_invalid")?;
+            Ok(WorkerReadProfile::ModbusTcp {
+                host,
+                port,
+                configured_unit_id,
+                timeout_ms,
+            })
         }
         AcquisitionTransport::ModbusRtu => {
             if object.get("protocol").and_then(Value::as_str) != Some("modbus-rtu") {
                 return Err("worker_protocol_profile_mismatch");
             }
-            let serial = record.provisioned_manifest.as_ref()
+            let serial = record
+                .provisioned_manifest
+                .as_ref()
                 .and_then(|manifest| manifest.serial_config.as_ref())
                 .and_then(Value::as_object)
                 .ok_or("modbus_rtu_serial_profile_missing")?;
-            let serial_port = serial.get("endpoint").and_then(Value::as_str)
-                .ok_or("modbus_rtu_serial_endpoint_missing")?.to_owned();
-            let baud_rate = serial.get("baud_rate").and_then(Value::as_u64)
+            let serial_port = serial
+                .get("endpoint")
+                .and_then(Value::as_str)
+                .ok_or("modbus_rtu_serial_endpoint_missing")?
+                .to_owned();
+            let baud_rate = serial
+                .get("baud_rate")
+                .and_then(Value::as_u64)
                 .and_then(|value| u32::try_from(value).ok())
                 .ok_or("modbus_rtu_baud_rate_invalid")?;
-            let parity_text = serial.get("parity").and_then(Value::as_str)
+            let parity_text = serial
+                .get("parity")
+                .and_then(Value::as_str)
                 .ok_or("modbus_rtu_parity_invalid")?;
             let mut parity_chars = parity_text.chars();
-            let parity = parity_chars.next().filter(|_| parity_chars.next().is_none())
+            let parity = parity_chars
+                .next()
+                .filter(|_| parity_chars.next().is_none())
                 .ok_or("modbus_rtu_parity_invalid")?;
-            let data_bits = serial.get("data_bits").and_then(Value::as_u64)
+            let data_bits = serial
+                .get("data_bits")
+                .and_then(Value::as_u64)
                 .and_then(|value| u8::try_from(value).ok())
                 .ok_or("modbus_rtu_data_bits_invalid")?;
-            let stop_bits = serial.get("stop_bits").and_then(Value::as_u64)
+            let stop_bits = serial
+                .get("stop_bits")
+                .and_then(Value::as_u64)
                 .and_then(|value| u8::try_from(value).ok())
                 .ok_or("modbus_rtu_stop_bits_invalid")?;
-            let rts_mode = serial.get("rts_mode").and_then(Value::as_str)
-                .ok_or("modbus_rtu_rts_mode_invalid")?.to_owned();
-            let configured_unit_ids = record.provisioned_manifest.as_ref()
+            let rts_mode = serial
+                .get("rts_mode")
+                .and_then(Value::as_str)
+                .ok_or("modbus_rtu_rts_mode_invalid")?
+                .to_owned();
+            let signed_point_bindings = record
+                .provisioned_manifest
+                .as_ref()
                 .and_then(|manifest| manifest.point_bindings.as_array())
-                .ok_or("modbus_rtu_signed_point_bindings_missing")?
+                .ok_or("modbus_rtu_signed_point_bindings_missing")?;
+            let mut configured_unit_ids = signed_point_bindings
                 .iter()
-                .map(|binding| binding.get("unit_id").and_then(Value::as_u64)
-                    .and_then(|value| u8::try_from(value).ok())
-                    .filter(|value| (1..=247).contains(value)))
+                .map(|binding| {
+                    binding
+                        .get("unit_id")
+                        .and_then(Value::as_u64)
+                        .and_then(|value| u8::try_from(value).ok())
+                        .filter(|value| (1..=247).contains(value))
+                })
                 .collect::<Option<Vec<_>>>()
                 .ok_or("modbus_rtu_signed_unit_ids_invalid")?;
-            let mut configured_unit_ids = configured_unit_ids;
             configured_unit_ids.sort_unstable();
             configured_unit_ids.dedup();
             let timeout_ms = configured_timeout_ms(&Value::Object(serial.clone()))
                 .ok_or("modbus_rtu_worker_timeout_invalid")?;
             Ok(WorkerReadProfile::ModbusRtu {
-                serial_port, baud_rate, parity, data_bits, stop_bits, rts_mode,
-                configured_unit_ids, timeout_ms,
+                serial_port,
+                baud_rate,
+                parity,
+                data_bits,
+                stop_bits,
+                rts_mode,
+                configured_unit_ids,
+                timeout_ms,
             })
         }
-        AcquisitionTransport::BacnetMstp => Err("bacnet_mstp_worker_transport_not_operational"),
+        AcquisitionTransport::BacnetMstp => {
+            Err("bacnet_mstp_worker_transport_not_operational")
+        }
     }
 }
 
@@ -854,9 +916,12 @@ fn pump_acquisition_dispatch(
             Ok(jobs) => {
                 for job in jobs {
                     let result = (|| {
-                        let record = table.get_by_worker_id(&job.worker_id)
+                        let record = table
+                            .get_by_worker_id(&job.worker_id)
                             .ok_or("acquisition_worker_not_registered")?;
-                        let active = record.active_session.as_ref()
+                        let active = record
+                            .active_session
+                            .as_ref()
                             .ok_or("acquisition_worker_session_not_active")?;
                         if record.state != HostInstanceState::Active
                             || active.epoch != job.epoch
@@ -877,20 +942,27 @@ fn pump_acquisition_dispatch(
                         }
                         let dispatch = AcquisitionDispatch::try_from(&job)
                             .map_err(|_| "acquisition_dispatch_validation_failed")?;
-                        let request_id = supervisor.send_acquisition_read(&dispatch, &profile)
+                        let request_id = supervisor
+                            .send_acquisition_read(&dispatch, &profile)
                             .map_err(|_| "supervisor_acquisition_handoff_rejected")?;
                         Ok((dispatch, request_id))
                     })();
+
                     match result {
                         Ok((dispatch, request_message_id)) => {
                             pending.insert(
                                 (job.worker_id.clone(), request_message_id.clone()),
-                                PendingAcquisitionRead { dispatch, request_message_id, deadline: job.deadline },
+                                PendingAcquisitionRead {
+                                    dispatch,
+                                    request_message_id,
+                                    deadline: job.deadline,
+                                },
                             );
                         }
                         Err(error) => {
                             let _ = deps.runtime_client.reject_acquisition_job(
-                                &job.task_id, job.dispatch_sequence,
+                                &job.task_id,
+                                job.dispatch_sequence,
                             );
                             eprintln!("AVIC acquisition dispatch rejected: {error}");
                         }
@@ -901,8 +973,10 @@ fn pump_acquisition_dispatch(
         }
     }
 
-    let workers: std::collections::BTreeSet<String> =
-        pending.keys().map(|(worker_id, _)| worker_id.clone()).collect();
+    let workers: std::collections::BTreeSet<String> = pending
+        .keys()
+        .map(|(worker_id, _)| worker_id.clone())
+        .collect();
     for worker_id in workers {
         loop {
             let body = match supervisor.receive_frame(&worker_id, Duration::ZERO) {
@@ -936,11 +1010,17 @@ fn pump_acquisition_dispatch(
             );
             match validated {
                 Ok(reply) => {
-                    if deps.runtime_client.complete_acquisition_job(
-                        &reply.dispatch.task_id,
-                        reply.dispatch.dispatch_sequence,
-                    ).is_err() {
-                        eprintln!("AVIC acquisition completion could not be committed to Station owner");
+                    if deps
+                        .runtime_client
+                        .complete_acquisition_job(
+                            &reply.dispatch.task_id,
+                            reply.dispatch.dispatch_sequence,
+                        )
+                        .is_err()
+                    {
+                        eprintln!(
+                            "AVIC acquisition completion could not be committed to Station owner"
+                        );
                     }
                     pending.remove(&key);
                 }
