@@ -16,7 +16,7 @@ use serde::Serialize;
 use std::sync::Arc;
 use axum::middleware;
 mod security;
-pub use security::{DenyAllSessions, SessionPrincipal, SessionVerifier};
+pub use security::{DenyAllSessions, SessionError, SessionPrincipal, SessionVerifier};
 use std::{
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
