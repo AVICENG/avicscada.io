@@ -103,6 +103,12 @@ enum Command {
         session_id: String,
         response: SyncSender<Result<TrustedWorkerIngressBinding, StationDataPlaneError>>,
     },
+    RegisterAcquisitionPlan {
+        plan: crate::acquisition_plan::StationAcquisitionPlanV1,
+        binding: TrustedWorkerIngressBinding,
+        bacnet_device_instance: Option<u32>,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
     RevokeBinding {
         session_id: String,
         response: SyncSender<Result<(), StationDataPlaneError>>,
@@ -475,6 +481,26 @@ impl StationRuntimeControlClient {
     }
 
     /// Mark the binding Revoking; confirmation of OS process reap is separate.
+    pub(crate) fn register_acquisition_plan(
+        &self,
+        plan: crate::acquisition_plan::StationAcquisitionPlanV1,
+        binding: TrustedWorkerIngressBinding,
+        bacnet_device_instance: Option<u32>,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        if timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::RegisterAcquisitionPlan {
+            plan,
+            binding,
+            bacnet_device_instance,
+            response: tx,
+        })?;
+        rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
     pub(crate) fn revoke_binding(
         &self,
         session_id: impl Into<String>,
@@ -1081,6 +1107,23 @@ fn run_owner(
                             .active_worker_ingress_binding(&worker_id, clock.now_ms())
                             .ok_or(StationDataPlaneError::NoActiveBinding)
                     });
+                let _ = response.send(result);
+            }
+            Command::RegisterAcquisitionPlan {
+                plan,
+                binding,
+                bacnet_device_instance,
+                response,
+            } => {
+                let result = runtime
+                    .register_acquisition_plan(
+                        &plan,
+                        &binding,
+                        bacnet_device_instance,
+                        clock.now_ms(),
+                        Instant::now(),
+                    )
+                    .map_err(|_| StationDataPlaneError::InvalidRequest);
                 let _ = response.send(result);
             }
             Command::RevokeBinding {
