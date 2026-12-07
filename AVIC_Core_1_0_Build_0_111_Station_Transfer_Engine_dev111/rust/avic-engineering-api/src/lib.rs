@@ -472,6 +472,17 @@ async fn runtime_points(
         Err(_elapsed) => return Err(ApiError::Unavailable),
     };
 
+    if snapshot.station_id != key.station_id
+        || snapshot.points.iter().any(|entry| {
+            entry
+                .value
+                .as_ref()
+                .is_some_and(|point| point.generation != snapshot.generation)
+        })
+    {
+        return Err(ApiError::Unavailable);
+    }
+
     let points = snapshot
         .points
         .into_iter()
