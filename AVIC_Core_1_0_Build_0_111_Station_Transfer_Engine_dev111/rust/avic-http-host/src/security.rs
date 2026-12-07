@@ -32,7 +32,7 @@ pub trait SessionVerifier: Send + Sync + 'static {
 
 pub struct DenyAllSessions;
 impl SessionVerifier for DenyAllSessions {
-    fn verify_session(&self, _opaque_token: &str) -> Result<SessionPrincipal, ()> {
+    fn verify_session(&self, _opaque_token: &str) -> Result<SessionPrincipal, SessionError> {
         Err(SessionError::Invalid)
     }
 }
@@ -44,11 +44,11 @@ fn cookie_token(request: &Request<Body>) -> Result<String, SessionError> {
         for pair in text.split(';') {
             let Some((name, value)) = pair.trim().split_once('=') else { continue };
             if name == "avic_session" {
-                if found.is_some() { return Err(()); }
+                if found.is_some() { return Err(SessionError::MalformedCookie); }
                 let token = value.trim();
                 if !(32..=512).contains(&token.len())
                     || !token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-                { return Err(()); }
+                { return Err(SessionError::MalformedCookie); }
                 found = Some(token.to_owned());
             }
         }
