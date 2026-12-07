@@ -67,6 +67,19 @@ static void test_bounded_backpressure_and_fifo(void) {
     assert(avic_bacnet_acquisition_queue_count(&q) == AVIC_BACNET_ACQUISITION_QUEUE_CAPACITY - 1u);
 }
 
+static void test_duplicate_and_unterminated_identity(void) {
+    avic_bacnet_acquisition_queue q;
+    avic_bacnet_avaq_read_request a = make_request(1u), out;
+    avic_bacnet_acquisition_queue_init(&q);
+    assert(avic_bacnet_acquisition_queue_push(&q, &a) == AVIC_BACNET_ACQ_QUEUE_OK);
+    assert(avic_bacnet_acquisition_queue_push(&q, &a) == AVIC_BACNET_ACQ_QUEUE_DUPLICATE);
+    assert(avic_bacnet_acquisition_queue_begin(&q, &out) == AVIC_BACNET_ACQ_QUEUE_OK);
+    assert(avic_bacnet_acquisition_queue_push(&q, &a) == AVIC_BACNET_ACQ_QUEUE_DUPLICATE);
+    assert(avic_bacnet_acquisition_queue_finish(&q, &a) == AVIC_BACNET_ACQ_QUEUE_OK);
+    memset(a.task_id, 'X', sizeof(a.task_id));
+    assert(avic_bacnet_acquisition_queue_push(&q, &a) == AVIC_BACNET_ACQ_QUEUE_INVALID);
+}
+
 static void test_invalid_request_and_empty_queue(void) {
     avic_bacnet_acquisition_queue q;
     avic_bacnet_avaq_read_request r = make_request(1u), out;
@@ -82,6 +95,7 @@ int main(void) {
     test_identity_fence_and_wrong_phase();
     test_bounded_backpressure_and_fifo();
     test_invalid_request_and_empty_queue();
+    test_duplicate_and_unterminated_identity();
     puts("BACnet AVAQ owner queue tests passed");
     return 0;
 }
