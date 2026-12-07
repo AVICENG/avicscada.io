@@ -44,7 +44,7 @@ Live Runtime Overlay — отдельное read-only представление
 
 - Pull snapshot, не WebSocket/SSE subscription.
 - Не более 4096 Point IDs за один запрос; paging большого Station должен быть добавлен отдельно.
-- Runtime clients должны быть зарегистрированы доверенным composition root явно; автоматическая регистрация из Supervisor пока не реализована. Registry не владеет жизненным циклом owner thread — он только публикует/снимает клиентский handle.
+- `RegisteredStationRuntimeNode` даёт lifecycle-safe composition primitive, но ещё не подключён к реальному Supervisor/Host Station activation/deactivation coordinator. Автоматическая регистрация из Supervisor пока не реализована. Для зарегистрированных Node API фиксирует ожидаемый Deployment Generation и отклоняет snapshot от другого поколения; legacy map-router остаётся без generation fence и предназначен только для совместимости/тестов.
 - Нет браузерного Workbench consumer и browser E2E.
 - Отсутствующий Runtime client или недоступный owner возвращает unavailable; несовпадение revisions — conflict.
 - Windows/Linux exact-head CI обязателен до acceptance.
