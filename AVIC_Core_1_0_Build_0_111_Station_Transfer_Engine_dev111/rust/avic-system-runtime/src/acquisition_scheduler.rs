@@ -829,11 +829,6 @@ mod tests {
             "session-worker-rebind-new",
         ).unwrap();
 
-        let jobs = scheduler.poll(now, 1).unwrap();
-        assert_eq!(jobs.len(), 1);
-        assert_eq!(jobs[0].epoch, 12);
-        assert_eq!(jobs[0].worker_session_id, "session-worker-rebind-new");
-
         assert_eq!(
             scheduler.activate_worker_session(
                 "worker-rebind",
@@ -842,6 +837,11 @@ mod tests {
             ),
             Err(AcquisitionSchedulerError::WorkerEpochNotAdvanced),
         );
+
+        let jobs = scheduler.poll(now, 1).unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].epoch, 12);
+        assert_eq!(jobs[0].worker_session_id, "session-worker-rebind-new");
     }
 
     #[test]
