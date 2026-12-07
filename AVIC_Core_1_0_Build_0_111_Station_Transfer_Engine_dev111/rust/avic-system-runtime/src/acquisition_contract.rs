@@ -641,6 +641,72 @@ pub(crate) mod tests {
         }
     }
 
+    pub(crate) fn dispatch_receipt(
+        request: &AcquisitionReadRequest,
+    ) -> AcquisitionDispatchReceipt {
+        AcquisitionDispatchReceipt {
+            contract: request.contract.clone(),
+            major_version: request.major_version,
+            minor_version: request.minor_version,
+            station_id: request.station_id.clone(),
+            artifact_id: request.artifact_id.clone(),
+            generation: request.generation,
+            worker_id: request.worker_id.clone(),
+            driver_instance_id: request.driver_instance_id.clone(),
+            worker_epoch: request.worker_epoch,
+            worker_session_id: request.worker_session_id.clone(),
+            task_id: request.task_id.clone(),
+            dispatch_sequence: request.dispatch_sequence,
+            correlation_id: request.correlation_id,
+            accepted_at_ns: 1_500_000_000,
+        }
+    }
+
+    pub(crate) fn protocol_response(
+        request: &AcquisitionReadRequest,
+    ) -> AcquisitionProtocolResponse {
+        AcquisitionProtocolResponse {
+            contract: request.contract.clone(),
+            major_version: request.major_version,
+            minor_version: request.minor_version,
+            station_id: request.station_id.clone(),
+            artifact_id: request.artifact_id.clone(),
+            generation: request.generation,
+            worker_id: request.worker_id.clone(),
+            driver_instance_id: request.driver_instance_id.clone(),
+            worker_epoch: request.worker_epoch,
+            worker_session_id: request.worker_session_id.clone(),
+            task_id: request.task_id.clone(),
+            dispatch_sequence: request.dispatch_sequence,
+            correlation_id: request.correlation_id,
+            status: AcquisitionProtocolStatus::ResponseReceived,
+            received_at_ns: 1_800_000_000,
+            protocol_error_code: None,
+        }
+    }
+
+    pub(crate) fn dispatch_nack(
+        request: &AcquisitionReadRequest,
+    ) -> AcquisitionDispatchNack {
+        AcquisitionDispatchNack {
+            contract: request.contract.clone(),
+            major_version: request.major_version,
+            minor_version: request.minor_version,
+            station_id: request.station_id.clone(),
+            artifact_id: request.artifact_id.clone(),
+            generation: request.generation,
+            worker_id: request.worker_id.clone(),
+            driver_instance_id: request.driver_instance_id.clone(),
+            worker_epoch: request.worker_epoch,
+            worker_session_id: request.worker_session_id.clone(),
+            task_id: request.task_id.clone(),
+            dispatch_sequence: request.dispatch_sequence,
+            correlation_id: request.correlation_id,
+            rejected_at_ns: 1_500_000_000,
+            reject_code: AcquisitionDispatchRejectCode::QueueFull,
+        }
+    }
+
     pub(crate) fn success_result(request: &AcquisitionReadRequest) -> AcquisitionReadResult {
         AcquisitionReadResult {
             contract: ACQUISITION_CONTRACT_ID.into(),
