@@ -2419,30 +2419,49 @@ impl WorkerSupervisor {
         dispatch: &acquisition_dispatch::AcquisitionDispatch,
         profile: &acquisition_dispatch::WorkerReadProfile,
     ) -> Result<String, SupervisorError> {
-        let worker = self.workers.get(&dispatch.worker_id)
+        let worker = self
+            .workers
+            .get(&dispatch.worker_id)
             .ok_or_else(|| SupervisorError::UnknownWorker(dispatch.worker_id.clone()))?;
-        let sequence = worker.outbound_sequence.checked_add(1)
+        let sequence = worker
+            .outbound_sequence
+            .checked_add(1)
             .ok_or_else(|| SupervisorError::Ipc("outbound IPC sequence overflow".to_owned()))?;
         let scope = worker.spec.expected_scope.clone();
         let seed = format!(
             "acquisition:{}:{}:{}:{}:{}",
-            dispatch.worker_id, dispatch.generation, dispatch.task_id,
+            dispatch.worker_id,
+            dispatch.generation,
+            dispatch.task_id,
             dispatch.dispatch_sequence,
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos()
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
         );
         let message_id = deterministic_uuid(&seed);
-        let frame = dispatch.encode_ipc_read_request(
-            &scope, profile, &message_id, sequence, &utc_rfc3339_now(),
-        ).map_err(|error| SupervisorError::Ipc(format!("acquisition request rejected: {error:?}")))?;
+        let frame = dispatch
+            .encode_ipc_read_request(
+                &scope,
+                profile,
+                &message_id,
+                sequence,
+                &utc_rfc3339_now(),
+            )
+            .map_err(|error| {
+                SupervisorError::Ipc(format!("acquisition request rejected: {error:?}"))
+            })?;
         // Scheduler and Supervisor must fence the same request deadline.
         // Host rejects plans whose configured C Worker IO timeout exceeds it.
         let response_timeout = dispatch.timeout;
         self.enqueue_frame_with_response_timeout(
-            &dispatch.worker_id, &frame, DEFAULT_SEND_TIMEOUT, response_timeout,
+            &dispatch.worker_id,
+            &frame,
+            DEFAULT_SEND_TIMEOUT,
+            response_timeout,
         )?;
         Ok(message_id)
     }
-
 
     /// Receive one framed worker message. None means the bounded wait expired.
     pub fn receive_frame(
