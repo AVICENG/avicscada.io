@@ -319,6 +319,48 @@ static void reject_handler(BACNET_ADDRESS *src,uint8_t invoke,uint8_t reason) {
     if(src && address_match(&read_target,src))
         (void)avic_bacnet_read_transaction_reject(&read_tx,invoke,(unsigned)reason);
 }
+
+/* One bounded BACnet stack-owner iteration. This function is called only by
+ * the Worker main thread; transport ingress must never call BACnet APIs. */
+static int bacnet_owner_step(uint64_t started_ms, uint64_t *previous_ms,
+                             uint64_t *maintenance_ms, uint32_t timeout_ms) {
+    uint64_t now_ms = 0;
+    if (!previous_ms || !maintenance_ms ||
+        !monotonic_milliseconds(&now_ms) || now_ms < started_ms ||
+        now_ms < *previous_ms) {
+        (void)avic_bacnet_read_transaction_fail(
+            &read_tx, AVIC_BACNET_READ_CLOCK_FAILURE);
+        return -1;
+    }
+    uint64_t elapsed = now_ms - started_ms;
+    if (elapsed >= (uint64_t)timeout_ms) return 0;
+    uint64_t remaining = (uint64_t)timeout_ms - elapsed;
+    uint16_t receive_timeout = (uint16_t)(remaining < 100u ? remaining : 100u);
+    BACNET_ADDRESS source = {0};
+    uint8_t rx[MAX_MPDU] = {0};
+    uint16_t received = datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+    if (received > 0) npdu_handler(&source, rx, received);
+
+    if (!monotonic_milliseconds(&now_ms) || now_ms < *previous_ms) {
+        (void)avic_bacnet_read_transaction_fail(
+            &read_tx, AVIC_BACNET_READ_CLOCK_FAILURE);
+        return -1;
+    }
+    uint64_t delta_ms = now_ms - *previous_ms;
+    tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+    *maintenance_ms += delta_ms;
+    while (*maintenance_ms >= 1000u) {
+        datalink_maintenance_timer(1u);
+        *maintenance_ms -= 1000u;
+    }
+    *previous_ms = now_ms;
+    if (read_tx.state == AVIC_BACNET_READ_PENDING &&
+        tsm_invoke_id_failed(read_tx.invoke_id)) {
+        (void)avic_bacnet_read_transaction_fail(
+            &read_tx, AVIC_BACNET_READ_TSM_TIMEOUT);
+    }
+    return read_tx.state == AVIC_BACNET_READ_PENDING ? 1 : 0;
+}
 static int start_stack(worker_t *w) {
     char local_port[16], broadcast_port[16];
     snprintf(local_port, sizeof(local_port), "%u", w->local_port);
@@ -487,37 +529,17 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
         if (!tsm_invoke_id_free(invoke_id)) tsm_free_invoke_id(invoke_id);
         *kind="read_error"; return error_payload("TRANSACTION_INIT_FAILED","Unable to initialize ReadProperty transaction state");
     }
-    uint64_t start_ms = 0, previous_ms = 0, now_ms = 0;
+    uint64_t start_ms = 0, previous_ms = 0;
     uint64_t maintenance_ms = 0;
     if (!monotonic_milliseconds(&start_ms)) {
-        (void)avic_bacnet_read_transaction_fail(&read_tx,AVIC_BACNET_READ_CLOCK_FAILURE);
+        (void)avic_bacnet_read_transaction_fail(
+            &read_tx, AVIC_BACNET_READ_CLOCK_FAILURE);
     } else {
         previous_ms = start_ms;
         while (read_tx.state == AVIC_BACNET_READ_PENDING) {
-            if (!monotonic_milliseconds(&now_ms) || now_ms < start_ms || now_ms < previous_ms) {
-                (void)avic_bacnet_read_transaction_fail(&read_tx,AVIC_BACNET_READ_CLOCK_FAILURE);
-                break;
-            }
-            uint64_t elapsed = now_ms - start_ms;
-            if (elapsed >= (uint64_t)timeout) break;
-            uint64_t remaining = (uint64_t)timeout - elapsed;
-            uint16_t receive_timeout = (uint16_t)(remaining < 100u ? remaining : 100u);
-            BACNET_ADDRESS source={0};uint8_t rx[MAX_MPDU]={0};
-            uint16_t n=datalink_receive(&source,rx,MAX_MPDU,receive_timeout);
-            if(n>0)npdu_handler(&source,rx,n);
-            if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
-                (void)avic_bacnet_read_transaction_fail(&read_tx,AVIC_BACNET_READ_CLOCK_FAILURE);
-                break;
-            }
-            uint64_t delta_ms = now_ms - previous_ms;
-            tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
-            maintenance_ms += delta_ms;
-            while (maintenance_ms >= 1000u) {
-                datalink_maintenance_timer(1u);
-                maintenance_ms -= 1000u;
-            }
-            previous_ms = now_ms;
-            if(tsm_invoke_id_failed(read_tx.invoke_id)&&read_tx.state == AVIC_BACNET_READ_PENDING)(void)avic_bacnet_read_transaction_fail(&read_tx,AVIC_BACNET_READ_TSM_TIMEOUT);
+            int step = bacnet_owner_step(start_ms, &previous_ms,
+                &maintenance_ms, (uint32_t)timeout);
+            if (step <= 0) break;
         }
     }
     if(read_tx.state == AVIC_BACNET_READ_SUCCESS){
