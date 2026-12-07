@@ -843,6 +843,27 @@ mod tests {
     }
 
     #[test]
+    fn database_key_rotation_reencrypts_all_mfa_rows_before_provider_switch() {
+        let (_dir, base) = store();
+        let (user_id, _) = base.bootstrap_admin("admin", "StrongPassword123").unwrap();
+        let old_store = SecretStore::from_key(&[10u8; 32]).unwrap();
+        let new_store = SecretStore::from_key(&[11u8; 32]).unwrap();
+        let mut store = base.with_secret_store(old_store.clone());
+        let secret = store.begin_totp_enrollment(&user_id).unwrap();
+        let db = store.connect().unwrap();
+        let before: String = db.query_row("SELECT mfa_secret FROM security_users WHERE user_id=?1",
+            params![user_id], |r| r.get(0)).unwrap();
+        assert_eq!(store.rotate_totp_encryption_key(new_store.clone()).unwrap(), 1);
+        let after: String = db.query_row("SELECT mfa_secret FROM security_users WHERE user_id=?1",
+            params![user_id], |r| r.get(0)).unwrap();
+        assert_ne!(before, after);
+        assert!(store.decode_mfa_secret(&user_id, &after).unwrap().1);
+        assert!(old_store.decrypt(before.trim_start_matches("avic-pending:v1:"), &format!("totp:{user_id}")).is_ok());
+        assert!(new_store.decrypt(after.trim_start_matches("avic-pending:v1:"), &format!("totp:{user_id}")).is_ok());
+        assert!(!secret.is_empty());
+    }
+
+    #[test]
     fn legacy_plaintext_totp_requires_explicit_migration() {
         let (dir, base) = store();
         let (user_id, _) = base.bootstrap_admin("admin", "StrongPassword123").unwrap();
