@@ -62,7 +62,6 @@ pub enum ChannelProtocol {
 pub enum ChannelSettings {
     BacnetIp {
         udp_port: u16,
-        device_instance: Option<u32>,
     },
     BacnetMstp {
         baud_rate: u32,
@@ -211,6 +210,7 @@ pub enum StationModelError {
     InvalidId(String),
     InvalidName(String),
     InvalidRevision,
+    UnsupportedSchemaVersion(u16),
     TooManyObjects,
     DuplicateId(String),
     InvalidNetworkTransport(String),
@@ -248,6 +248,18 @@ fn valid_serial_endpoint(value: &str) -> bool {
     #[cfg(not(any(unix, windows)))]
     {
         false
+    }
+}
+
+impl StationDocument {
+    /// Validate the versioned persistence envelope before loading a Station snapshot.
+    pub fn validate(&self) -> Result<(), StationModelError> {
+        if self.schema_version != STATION_MODEL_SCHEMA_VERSION {
+            return Err(StationModelError::UnsupportedSchemaVersion(
+                self.schema_version,
+            ));
+        }
+        self.station.validate()
     }
 }
 
@@ -351,11 +363,8 @@ fn insert_id(ids: &mut BTreeSet<String>, id: &str) -> Result<(), StationModelErr
 
 fn validate_settings(settings: &ChannelSettings) -> Result<(), ()> {
     match settings {
-        ChannelSettings::BacnetIp {
-            udp_port,
-            device_instance,
-        } => {
-            if *udp_port == 0 || device_instance.is_some_and(|v| v > 4_194_303) {
+        ChannelSettings::BacnetIp { udp_port } => {
+            if *udp_port == 0 {
                 return Err(());
             }
         }
@@ -495,7 +504,8 @@ pub fn project_engineering_tree(
             protocol: None,
         },
         EngineeringTreeNode {
-            id: format!("{}:networks", station.id),
+            // Virtual grouping node: '@' is excluded from canonical model IDs.
+            id: format!("@{}:networks", station.id),
             parent_id: Some(station.id.clone()),
             kind: EngineeringTreeNodeKind::Networks,
             label: "Networks".into(),
@@ -505,7 +515,7 @@ pub fn project_engineering_tree(
     for network in &station.networks {
         nodes.push(EngineeringTreeNode {
             id: network.id.clone(),
-            parent_id: Some(format!("{}:networks", station.id)),
+            parent_id: Some(format!("@{}:networks", station.id)),
             kind: EngineeringTreeNodeKind::Network,
             label: network.name.clone(),
             protocol: None,
@@ -576,7 +586,6 @@ mod tests {
                             name: "BACnet/IP".into(),
                             settings: ChannelSettings::BacnetIp {
                                 udp_port: DEFAULT_BACNET_IP_PORT,
-                                device_instance: None,
                             },
                             devices: vec![ProtocolDevice {
                                 id: "device-1001".into(),
