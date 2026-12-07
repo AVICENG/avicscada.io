@@ -39,6 +39,8 @@ pub enum AcquisitionRuntimeOwnerError {
     CorrelationIdExhausted,
     TimestampOverflow,
     InvalidTimeout,
+    DispatchQueueFull,
+    DispatchQueueClosed,
     Scheduler(AcquisitionSchedulerError),
     Queue(AcquisitionRuntimeQueueError),
     Point(PointPublishError),
