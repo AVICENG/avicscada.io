@@ -41,13 +41,12 @@ use windows_sys::Win32::Storage::FileSystem::{
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
-    ImpersonateNamedPipeClient, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
-    PIPE_WAIT,
+    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentThread, OpenThreadToken, RevertToSelf, SetEvent, WaitForSingleObject,
+    CreateEventW, OpenProcess, OpenProcessToken, SetEvent, WaitForSingleObject, PROCESS_QUERY_INFORMATION,
 };
-use windows_sys::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY};
+use windows_sys::Win32::Security::TOKEN_QUERY;
 
 const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
 const SDDL_REVISION_1: u32 = 1;
@@ -161,7 +160,7 @@ impl AcquisitionNamedPipeEndpoint {
         {
             return Err(AcquisitionNamedPipeError::PeerIdentityMismatch);
         }
-        let actual_sid = impersonated_client_sid(pipe)?;
+        let actual_sid = process_user_sid(actual_pid)?;
         if !actual_sid.eq_ignore_ascii_case(&self.config.worker_sid) {
             return Err(AcquisitionNamedPipeError::PeerIdentityMismatch);
         }
@@ -387,7 +386,8 @@ fn validate_config(config: &AcquisitionNamedPipeConfig) -> Result<(), Acquisitio
         && sid.len() <= 184
         && sid.is_ascii()
         && sid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
-    if suffix.is_empty()
+    if suffix != config.session_identity.worker_id
+        || suffix.is_empty()
         || suffix.len() > 96
         || !suffix.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_:.".contains(&b))
         || !valid_sid(&config.host_sid)
@@ -401,26 +401,31 @@ fn validate_config(config: &AcquisitionNamedPipeConfig) -> Result<(), Acquisitio
     {
         return Err(AcquisitionNamedPipeError::InvalidConfiguration);
     }
+    config.process_identity.validate()
+        .map_err(|_| AcquisitionNamedPipeError::InvalidConfiguration)?;
     Ok(())
 }
 
-fn impersonated_client_sid(pipe: HANDLE) -> Result<String, AcquisitionNamedPipeError> {
-    if unsafe { ImpersonateNamedPipeClient(pipe) } == 0 {
+fn process_user_sid(pid: u32) -> Result<String, AcquisitionNamedPipeError> {
+    // Query the token of the exact PID reported by the kernel Named Pipe API.
+    // The pinned process-start token is checked both before and after this
+    // query, preventing PID reuse from authorizing a replacement process.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_INFORMATION, 0, pid) };
+    if process.is_null() {
         return Err(io::Error::last_os_error().into());
     }
-    let result = (|| {
-        let mut token: HANDLE = ptr::null_mut();
-        if unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let sid = crate::worker_named_pipe::token_user_sid_string(token);
-        unsafe { windows_sys::Win32::Foundation::CloseHandle(token) };
-        sid
-    })();
-    if unsafe { RevertToSelf() } == 0 {
+    // SAFETY: OpenProcess returned a new owned process handle.
+    let process = unsafe { OwnedHandle::from_raw_handle(process as RawHandle) };
+    let mut token = ptr::null_mut();
+    if unsafe {
+        OpenProcessToken(process.as_raw_handle() as HANDLE, TOKEN_QUERY, &mut token)
+    } == 0 {
         return Err(io::Error::last_os_error().into());
     }
-    result.map_err(Into::into)
+    // SAFETY: OpenProcessToken returned a new owned token handle.
+    let token = unsafe { OwnedHandle::from_raw_handle(token as RawHandle) };
+    crate::worker_named_pipe::token_user_sid_string(token.as_raw_handle() as HANDLE)
+        .map_err(|error| AcquisitionNamedPipeError::Io(error.to_string()))
 }
 
 fn create_event() -> io::Result<OwnedHandle> {
