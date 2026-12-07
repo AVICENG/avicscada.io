@@ -134,3 +134,16 @@ Release нельзя объявлять Python-free, пока не подтве�
 - Новый crate считается IMPLEMENTED как изолированный HTTP/static-host slice; TESTED — только после зелёных Linux и Windows CI jobs; ACCEPTED как замена Workbench — NO.
 
 **Следующая обязательная последовательность:** Rust session/auth boundary → typed read-only Project/Station API на Rust Store → write API с CSRF/RBAC/audit → миграция доменных сервисов и UI workflows → переключение launcher/installer → clean Windows Python-free acceptance. AVAQ provisioning and C Worker migration continue as separate runtime integration work; HTTP Host must not become an AVWK/AVAQ telemetry proxy.
+
+## 9. Второй исполняемый slice: fail-closed browser security boundary
+
+В `rust/avic-http-host/src/security.rs` добавлен Host-side контракт `SessionVerifier` и middleware для `/api/v1/*`.
+
+- Идентичность пользователя и права берутся только из результата доверенного Host-side verifier, а не из JSON/body/заголовков с произвольными claims.
+- Default router использует `DenyAllSessions`: пока production session store/verifier не подключён, доступ к Engineering API закрыт.
+- Разделены `api:read` и `api:write`.
+- Для изменяющих методов обязательны точное same-origin сравнение Origin/Host и session-bound `X-Avic-CSRF`; сравнение CSRF выполняется constant-time.
+- Повторная/некорректная session cookie отклоняется.
+- За прохождением middleware пока следует только `501 engineering_api_not_migrated`; ни один инженерный write/command endpoint не открыт.
+
+Это **IMPLEMENTED security gate**, но не полноценная аутентификация и не production login: нет credential store/password verification, выпуска и ротации cookie, долговременного session store, expiry/revocation, role mapping и audit persistence. Поэтому не включать сетевой bind и не удалять существующий Workbench до реализации этих частей. Проверки должны быть подтверждены CI Linux + Windows; до зелёного результата статус TESTED не присваивать.
