@@ -171,7 +171,7 @@ Deployment: Stage → Verify → Activate. Нельзя активировать
 - Physical points размещаются под Device.
 - FBD pages содержат `block_ids` как presentation membership.
 - HTML5 PR #203 пока показывает read-only tree и Driver Interface; полноценные FBD editor, Graphics editor и cross-reference navigation отсутствуют.
-- В текущем Project model FBD graph/pages принадлежат Application, а не явно Station. Tree projection перемещает FBD под Station только когда у Application ровно одна Station. Это временный projection rule, а не приемлемый multi-station ownership contract.
+- В текущем Project model FBD graph/pages принадлежат Application, а не явно Station. В этом PR удалена эвристика reparenting при одной Station: FBD остаётся под Application, пока не появится persisted Station-scoped FBD resource. Это намеренное fail-safe поведение, а не финальная UX-структура.
 - В текущем Rust Station Point Model есть FbdDerived provenance, но не обнаружен законченный persisted typed contract для входных FBD point bindings.
 - DEV98 graphics binding specification использует стабильный Core Point ID, однако существующий graphics path не подключён к новому Rust Station/HTML5 Workbench API.
 - Текущий Rust HTML5 Tree consumer не имеет Cross-Reference API и не должен выводить FBD/Graphics links по догадке.
@@ -189,3 +189,10 @@ Deployment: Stage → Verify → Activate. Нельзя активировать
 7. **Online acceptance:** real Rust Station Runtime values → FBD inputs/outputs → Point Runtime → Graphics evaluator; GOOD/BAD/STALE/COMM_LOST; Generation restart/fencing; browser E2E on Windows/Linux.
 
 До прохождения этих gates функция не маркируется READY. Python не является частью целевой архитектуры, UI backend или runtime path.
+
+
+## 11. Первый кодовый guardrail (PR #204)
+
+В `station_tree_api.rs` удалён автоматический перенос Application-owned FBD folder под единственную Station. Тест `application_scoped_fbd_is_not_misrepresented_as_station_owned` теперь проверяет оба условия: FBD не появляется среди Station children и остаётся среди Application children. Это предотвращает ложную принадлежность FBD при текущей схеме данных. Изменение не реализует Station-scoped FBD и не закрывает cross-reference workflow; это корректировка дерева до миграции модели.
+
+Проверка: исходник и тест изменены в commit `de12f72faef2c9773d723e58e2ce5f991cb21c0e`. CI для этого commit на момент записи ещё не вернул runs; локальная сборка здесь не выполнялась. Не считать тест подтверждённо пройденным до CI.
