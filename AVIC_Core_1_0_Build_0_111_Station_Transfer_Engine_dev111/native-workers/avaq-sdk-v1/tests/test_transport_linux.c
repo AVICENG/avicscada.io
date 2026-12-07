@@ -29,7 +29,7 @@ static uint64_t current_start_token(void) {
         ++field;
         token = strtok_r(NULL, " ", &save);
     }
-    assert(!"process start token missing");
+    abort();
     return 0;
 }
 
@@ -113,12 +113,11 @@ int main(void) {
     assert(view.correlation_id == 42);
     avic_avaq_client_close(client);
     assert(pthread_join(thread, NULL) == 0);
+    config.expected_server_start_token++;
+    assert(avic_avaq_client_connect(&config, &client) == AVIC_AVAQ_IO_ERROR);
     close(listener);
     unlink(path);
     rmdir(directory);
-
-    config.expected_server_start_token++;
-    assert(avic_avaq_client_connect(&config, &client) == AVIC_AVAQ_IO_ERROR);
     puts("AVIC AVAQ Linux UDS transport tests passed");
     return 0;
 }
