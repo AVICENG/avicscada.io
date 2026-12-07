@@ -13,6 +13,11 @@ use crate::host_control::{
 use crate::host_generation_ledger::HostGenerationLedger;
 use crate::host_instance_table::HostInstanceTable;
 use crate::worker_registry::WorkerRegistry;
+use crate::acquisition_dispatch::{AcquisitionDispatch, WorkerReadProfile};
+use crate::acquisition_scheduler::{AcquisitionJob, AcquisitionTransport};
+use crate::host_control::HostInstanceState;
+use crate::ipc::IpcEnvelope;
+use serde_json::Value;
 use crate::WorkerSupervisor;
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -670,6 +675,222 @@ fn run_dispatcher_with_watchdog<F>(
         }
     }
     // Dropping Supervisor here stops all owned workers on its sole owner thread.
+}
+
+
+#[derive(Clone)]
+struct PendingAcquisitionRead {
+    dispatch: AcquisitionDispatch,
+    request_message_id: String,
+}
+
+fn configured_timeout_ms(config: &Value) -> Option<u32> {
+    if let Some(value) = config.get("timeout_ms").and_then(Value::as_u64) {
+        return u32::try_from(value).ok().filter(|value| *value > 0);
+    }
+    let seconds = config.get("timeout").and_then(Value::as_f64)?;
+    if !seconds.is_finite() || !(0.1..=60.0).contains(&seconds) {
+        return None;
+    }
+    let millis = (seconds * 1000.0).round();
+    u32::try_from(millis as u64).ok().filter(|value| *value > 0)
+}
+
+fn worker_read_profile(
+    record: &crate::host_instance_table::HostInstanceRecord,
+    transport: AcquisitionTransport,
+) -> Result<WorkerReadProfile, &'static str> {
+    let config = record.prepared.spec.initial_config.as_ref()
+        .ok_or("worker_initial_config_missing")?;
+    let object = config.as_object().ok_or("worker_initial_config_invalid")?;
+    match transport {
+        AcquisitionTransport::BacnetIp => {
+            if object.get("protocol").and_then(Value::as_str) != Some("bacnet-ip") {
+                return Err("worker_protocol_profile_mismatch");
+            }
+            let host = object.get("host").and_then(Value::as_str)
+                .ok_or("bacnet_worker_host_missing")?.to_owned();
+            let device_instance = object.get("device_instance").and_then(Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .ok_or("bacnet_worker_device_instance_missing")?;
+            let timeout_ms = configured_timeout_ms(config)
+                .ok_or("bacnet_worker_timeout_invalid")?;
+            Ok(WorkerReadProfile::BacnetIp { host, device_instance, timeout_ms })
+        }
+        AcquisitionTransport::ModbusTcp => {
+            if object.get("protocol").and_then(Value::as_str) != Some("modbus-tcp") {
+                return Err("worker_protocol_profile_mismatch");
+            }
+            let host = object.get("host").and_then(Value::as_str)
+                .ok_or("modbus_tcp_worker_host_missing")?.to_owned();
+            let port = object.get("port").and_then(Value::as_u64)
+                .and_then(|value| u16::try_from(value).ok())
+                .filter(|value| *value > 0)
+                .ok_or("modbus_tcp_worker_port_invalid")?;
+            let configured_unit_id = object.get("unit_id").and_then(Value::as_u64)
+                .and_then(|value| u8::try_from(value).ok())
+                .filter(|value| (1..=247).contains(value))
+                .ok_or("modbus_tcp_worker_unit_id_invalid")?;
+            let timeout_ms = configured_timeout_ms(config)
+                .ok_or("modbus_tcp_worker_timeout_invalid")?;
+            Ok(WorkerReadProfile::ModbusTcp { host, port, configured_unit_id, timeout_ms })
+        }
+        AcquisitionTransport::ModbusRtu => {
+            if object.get("protocol").and_then(Value::as_str) != Some("modbus-rtu") {
+                return Err("worker_protocol_profile_mismatch");
+            }
+            let serial = record.provisioned_manifest.as_ref()
+                .and_then(|manifest| manifest.serial_config.as_ref())
+                .and_then(Value::as_object)
+                .ok_or("modbus_rtu_serial_profile_missing")?;
+            let serial_port = serial.get("endpoint").and_then(Value::as_str)
+                .ok_or("modbus_rtu_serial_endpoint_missing")?.to_owned();
+            let baud_rate = serial.get("baud_rate").and_then(Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .ok_or("modbus_rtu_baud_rate_invalid")?;
+            let parity_text = serial.get("parity").and_then(Value::as_str)
+                .ok_or("modbus_rtu_parity_invalid")?;
+            let mut parity_chars = parity_text.chars();
+            let parity = parity_chars.next().filter(|_| parity_chars.next().is_none())
+                .ok_or("modbus_rtu_parity_invalid")?;
+            let data_bits = serial.get("data_bits").and_then(Value::as_u64)
+                .and_then(|value| u8::try_from(value).ok())
+                .ok_or("modbus_rtu_data_bits_invalid")?;
+            let stop_bits = serial.get("stop_bits").and_then(Value::as_u64)
+                .and_then(|value| u8::try_from(value).ok())
+                .ok_or("modbus_rtu_stop_bits_invalid")?;
+            let rts_mode = serial.get("rts_mode").and_then(Value::as_str)
+                .ok_or("modbus_rtu_rts_mode_invalid")?.to_owned();
+            let configured_unit_ids = object.get("unit_ids")
+                .and_then(Value::as_array)
+                .ok_or("modbus_rtu_unit_ids_missing")?
+                .iter()
+                .map(|value| value.as_u64().and_then(|value| u8::try_from(value).ok())
+                    .filter(|value| (1..=247).contains(value)))
+                .collect::<Option<Vec<_>>>()
+                .ok_or("modbus_rtu_unit_ids_invalid")?;
+            let timeout_ms = configured_timeout_ms(config)
+                .ok_or("modbus_rtu_worker_timeout_invalid")?;
+            Ok(WorkerReadProfile::ModbusRtu {
+                serial_port, baud_rate, parity, data_bits, stop_bits, rts_mode,
+                configured_unit_ids, timeout_ms,
+            })
+        }
+        AcquisitionTransport::BacnetMstp => Err("bacnet_mstp_worker_transport_not_operational"),
+    }
+}
+
+fn pump_acquisition_dispatch(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &crate::host_instance_table::HostInstanceTable,
+    deps: &HostControlProvisioningDeps,
+    pending: &mut BTreeMap<(String, String), PendingAcquisitionRead>,
+) {
+    if table.has_active_acquisition_plan() {
+        match deps.runtime_client.expire_acquisition_jobs() {
+            Ok(expired) => {
+                for item in expired {
+                    pending.retain(|_, entry| {
+                        !(entry.dispatch.task_id == item.task_id
+                            && entry.dispatch.dispatch_sequence == item.dispatch_sequence)
+                    });
+                }
+            }
+            Err(error) => eprintln!("AVIC acquisition expiry request failed: {error}"),
+        }
+        match deps.runtime_client.poll_acquisition_jobs(8) {
+            Ok(jobs) => {
+                for job in jobs {
+                    let result = (|| {
+                        let record = table.get_by_worker_id(&job.worker_id)
+                            .ok_or("acquisition_worker_not_registered")?;
+                        let active = record.active_session.as_ref()
+                            .ok_or("acquisition_worker_session_not_active")?;
+                        if record.state != HostInstanceState::Active
+                            || active.epoch != job.epoch
+                            || active.session_id != job.worker_session_id
+                            || active.runtime_generation != job.generation
+                            || record.prepared.artifact_generation != job.generation
+                        {
+                            return Err("acquisition_worker_session_fence_mismatch");
+                        }
+                        let profile = worker_read_profile(record, job.transport)?;
+                        let dispatch = AcquisitionDispatch::try_from(&job)
+                            .map_err(|_| "acquisition_dispatch_validation_failed")?;
+                        let request_id = supervisor.send_acquisition_read(&dispatch, &profile)
+                            .map_err(|_| "supervisor_acquisition_handoff_rejected")?;
+                        Ok((dispatch, request_id))
+                    })();
+                    match result {
+                        Ok((dispatch, request_message_id)) => {
+                            pending.insert(
+                                (job.worker_id.clone(), request_message_id.clone()),
+                                PendingAcquisitionRead { dispatch, request_message_id },
+                            );
+                        }
+                        Err(error) => {
+                            let _ = deps.runtime_client.reject_acquisition_job(
+                                &job.task_id, job.dispatch_sequence,
+                            );
+                            eprintln!("AVIC acquisition dispatch rejected: {error}");
+                        }
+                    }
+                }
+            }
+            Err(error) => eprintln!("AVIC acquisition poll request failed: {error}"),
+        }
+    }
+
+    let workers: std::collections::BTreeSet<String> =
+        pending.keys().map(|(worker_id, _)| worker_id.clone()).collect();
+    for worker_id in workers {
+        loop {
+            let previous_sequence = match supervisor.last_inbound_sequence(&worker_id) {
+                Ok(value) => value,
+                Err(_) => break,
+            };
+            let body = match supervisor.receive_frame(&worker_id, Duration::ZERO) {
+                Ok(Some(body)) => body,
+                Ok(None) | Err(_) => break,
+            };
+            let envelope = match IpcEnvelope::parse(&body) {
+                Ok(envelope) => envelope,
+                Err(_) => continue,
+            };
+            let Some(correlation_id) = envelope.correlation_id.as_deref() else {
+                continue;
+            };
+            let key = (worker_id.clone(), correlation_id.to_owned());
+            let Some(entry) = pending.get(&key).cloned() else {
+                continue;
+            };
+            let Some(record) = table.get_by_worker_id(&worker_id) else {
+                continue;
+            };
+            let validated = entry.dispatch.validate_read_reply(
+                &body,
+                &record.prepared.spec.expected_scope,
+                &entry.request_message_id,
+                entry.dispatch.generation,
+                previous_sequence,
+            );
+            match validated {
+                Ok(reply) => {
+                    if deps.runtime_client.complete_acquisition_job(
+                        &reply.dispatch.task_id,
+                        reply.dispatch.dispatch_sequence,
+                    ).is_err() {
+                        eprintln!("AVIC acquisition completion could not be committed to Station owner");
+                    }
+                    pending.remove(&key);
+                }
+                Err(_) => {
+                    eprintln!("AVIC acquisition reply failed typed correlation validation");
+                    // The Scheduler timeout path will quarantine this Worker session.
+                }
+            }
+        }
+    }
 }
 
 fn write_watchdog_event(
