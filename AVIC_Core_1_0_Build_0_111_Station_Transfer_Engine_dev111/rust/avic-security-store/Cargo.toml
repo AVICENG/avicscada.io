@@ -8,6 +8,10 @@ description = "Persistent Rust identity, password and browser-session store for 
 [dependencies]
 argon2 = "0.5"
 aes-gcm = "0.10"
+data-encoding = "2"
+hmac = "0.12"
+sha1 = "0.10"
+subtle = "2"
 base64 = "0.22"
 getrandom = "0.2"
 rusqlite = { version = "0.32", features = ["bundled"] }
