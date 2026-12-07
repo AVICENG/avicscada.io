@@ -50,6 +50,8 @@ int main(void) {
     assert(json_real_value(json_object_get(item,"value")) == 21.5);
     assert(json_is_null(json_object_get(item,"source_timestamp_ns")));
     json_decref(result);
+    assert(avic_bacnet_avaq_build_read_result(
+        &request, value, "GOOD", UINT64_MAX, NULL) == NULL);
     json_decref(value);
 
     char modified[sizeof(valid_request) + 32];
