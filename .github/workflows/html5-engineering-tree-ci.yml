@@ -36,3 +36,11 @@ jobs:
           ! grep -R -nE 'import[[:space:]].*python|/api/.*python|subprocess|uvicorn|fastapi' web/engineering-tree
           grep -q '/api/v1/projects/' web/engineering-tree/tree.js
           grep -q 'engineering.runtime.read' web/engineering-tree/README_RU.md
+          grep -q '/tree/search' web/engineering-tree/tree.js
+          grep -q '/tree/breadcrumbs' web/engineering-tree/tree.js
+          grep -q 'tree-context-menu' web/engineering-tree/index.html
+          grep -q 'Копировать Node ID' web/engineering-tree/tree.js
+          grep -q 'driver_instance' web/engineering-tree/tree.js
+          grep -q 'nav-collapsed' web/engineering-tree/tree.css
+          grep -q 'BACnet MS/TP' web/engineering-tree/README_RU.md
+          grep -q 'Modbus RTU' web/engineering-tree/README_RU.md
