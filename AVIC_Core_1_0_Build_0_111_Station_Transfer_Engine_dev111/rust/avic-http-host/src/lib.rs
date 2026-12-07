@@ -251,25 +251,34 @@ mod tests {
     #[tokio::test]
     async fn workbench_manifest_requires_a_valid_session() {
         let dir = tempfile::tempdir().unwrap();
-        let response = verified_test_router(dir.path()).oneshot(
-            Request::builder()
-                .uri("/api/v1/workbench/manifest")
-                .body(Body::empty())
-                .unwrap(),
-        ).await.unwrap();
+        let response = verified_test_router(dir.path())
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/workbench/manifest")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]
     async fn workbench_manifest_is_served_by_rust_after_session_validation() {
         let dir = tempfile::tempdir().unwrap();
-        let response = verified_test_router(dir.path()).oneshot(
-            Request::builder()
-                .uri("/api/v1/workbench/manifest")
-                .header(header::COOKIE, "avic_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
-                .body(Body::empty())
-                .unwrap(),
-        ).await.unwrap();
+        let response = verified_test_router(dir.path())
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/workbench/manifest")
+                    .header(
+                        header::COOKIE,
+                        "avic_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
         let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
