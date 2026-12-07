@@ -500,6 +500,9 @@ mod tests {
         assert_eq!(
             dispatch.encode_ipc_read_request(
                 &scope,
+                &WorkerReadProfile::ModbusTcp {
+                    host: "10.10.10.2".into(), port: 502, timeout_ms: 2000,
+                },
                 "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6",
                 1,
                 "2026-12-07T12:00:00Z",
