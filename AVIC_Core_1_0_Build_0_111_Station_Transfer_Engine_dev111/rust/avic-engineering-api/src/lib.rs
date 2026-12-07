@@ -25,7 +25,17 @@ use axum::{
     Extension, Json, Router,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+    sync::{Arc, RwLock},
+    time::Duration,
+};
+use avic_system_runtime::{
+    station_control_service::{StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
+    station_runtime::{PointQuality, StationRuntimeState},
+    station_runtime_node::StationRuntimeNode,
+};
 use tokio::{sync::Semaphore, task, time};
 
 const MAX_QUERY_TEXT_BYTES: usize = 256;
@@ -33,6 +43,9 @@ const MAX_NODE_ID_BYTES: usize = 512;
 const MAX_CONCURRENT_READS: usize = 64;
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const TREE_READ_SCOPE: &str = "engineering.tree.read";
+const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
+const MAX_RUNTIME_POINT_IDS: usize = MAX_POINT_SNAPSHOT_PAGE;
+const MAX_REGISTERED_RUNTIME_STATIONS: usize = 4_096;
 
 /// Trusted identity injected by the host's real user-authentication middleware.
 ///
@@ -64,10 +77,220 @@ impl EngineeringPrincipal {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RuntimeStationKey {
+    pub project_id: String,
+    pub application_id: String,
+    pub station_id: String,
+}
+
+#[derive(Clone)]
+struct RuntimeStationEntry {
+    client: StationRuntimeControlClient,
+    expected_generation: Option<u64>,
+}
+
+#[derive(Clone, Default)]
+pub struct RuntimeStationRegistry {
+    clients: Arc<RwLock<BTreeMap<RuntimeStationKey, RuntimeStationEntry>>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeRegistryError {
+    InvalidKey,
+    DuplicateStation,
+    CapacityExceeded,
+    Poisoned,
+}
+
+impl RuntimeStationRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register(
+        &self,
+        key: RuntimeStationKey,
+        expected_generation: u64,
+        client: StationRuntimeControlClient,
+    ) -> Result<(), RuntimeRegistryError> {
+        if [
+            key.project_id.as_str(),
+            key.application_id.as_str(),
+            key.station_id.as_str(),
+        ]
+        .iter()
+        .any(|value| {
+            value.trim().is_empty()
+                || value.len() > MAX_NODE_ID_BYTES
+                || value.bytes().any(|byte| byte.is_ascii_control())
+        }) {
+            return Err(RuntimeRegistryError::InvalidKey);
+        }
+        let mut clients = self
+            .clients
+            .write()
+            .map_err(|_| RuntimeRegistryError::Poisoned)?;
+        if clients.contains_key(&key) {
+            return Err(RuntimeRegistryError::DuplicateStation);
+        }
+        if clients.len() >= MAX_REGISTERED_RUNTIME_STATIONS {
+            return Err(RuntimeRegistryError::CapacityExceeded);
+        }
+        clients.insert(
+            key,
+            RuntimeStationEntry {
+                client,
+                expected_generation: Some(expected_generation),
+            },
+        );
+        Ok(())
+    }
+
+    pub fn unregister(
+        &self,
+        key: &RuntimeStationKey,
+    ) -> Result<bool, RuntimeRegistryError> {
+        let mut clients = self
+            .clients
+            .write()
+            .map_err(|_| RuntimeRegistryError::Poisoned)?;
+        Ok(clients.remove(key).is_some())
+    }
+
+    fn get(
+        &self,
+        key: &RuntimeStationKey,
+    ) -> Result<Option<RuntimeStationEntry>, RuntimeRegistryError> {
+        let clients = self
+            .clients
+            .read()
+            .map_err(|_| RuntimeRegistryError::Poisoned)?;
+        Ok(clients.get(key).cloned())
+    }
+
+    fn from_map(
+        clients: BTreeMap<RuntimeStationKey, StationRuntimeControlClient>,
+    ) -> Self {
+        Self {
+            clients: Arc::new(RwLock::new(
+                clients
+                    .into_iter()
+                    .map(|(key, client)| {
+                        (
+                            key,
+                            RuntimeStationEntry {
+                                client,
+                                expected_generation: None,
+                            },
+                        )
+                    })
+                    .collect(),
+            )),
+        }
+    }
+}
+
+/// Owns one started Station Runtime Node and its live-tree registration.
+/// Registration is published only after the Node is running. Shutdown and Drop
+/// remove the registry handle before stopping the Runtime owner.
+pub struct RegisteredStationRuntimeNode {
+    registry: RuntimeStationRegistry,
+    key: RuntimeStationKey,
+    node: Option<StationRuntimeNode>,
+}
+
+#[derive(Debug)]
+pub enum RuntimeNodeRegistrationError {
+    IdentityMismatch,
+    ClientUnavailable(io::Error),
+    Registry(RuntimeRegistryError),
+}
+
+impl RegisteredStationRuntimeNode {
+    pub fn register(
+        registry: RuntimeStationRegistry,
+        key: RuntimeStationKey,
+        node: StationRuntimeNode,
+    ) -> Result<Self, RuntimeNodeRegistrationError> {
+        let identity = node.deployment_identity();
+        if identity.project_id() != key.project_id || identity.station_id() != key.station_id {
+            return Err(RuntimeNodeRegistrationError::IdentityMismatch);
+        }
+        let client = node
+            .control_client()
+            .map_err(RuntimeNodeRegistrationError::ClientUnavailable)?;
+        registry
+            .register(key.clone(), identity.generation(), client)
+            .map_err(RuntimeNodeRegistrationError::Registry)?;
+        Ok(Self {
+            registry,
+            key,
+            node: Some(node),
+        })
+    }
+
+    pub fn shutdown(mut self) -> io::Result<()> {
+        let unregister = self.registry.unregister(&self.key);
+        let shutdown = self
+            .node
+            .take()
+            .map(StationRuntimeNode::shutdown)
+            .unwrap_or(Ok(()));
+        match (unregister, shutdown) {
+            (Err(_), _) => Err(io::Error::other(
+                "Runtime registry could not fence Station shutdown",
+            )),
+            (_, Err(error)) => Err(error),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Drop for RegisteredStationRuntimeNode {
+    fn drop(&mut self) {
+        // Even if the registry lock is poisoned, dropping the Node closes its
+        // owner client; stale cloned handles then fail closed.
+        let _ = self.registry.unregister(&self.key);
+        drop(self.node.take());
+    }
+}
+
 #[derive(Clone)]
 struct ApiState {
     tree: Arc<EngineeringTreeReadService>,
+    runtimes: RuntimeStationRegistry,
     read_slots: Arc<Semaphore>,
+}
+
+#[derive(Serialize)]
+struct RuntimePointValueDto {
+    value: serde_json::Value,
+    quality: &'static str,
+    source_timestamp_ns: Option<u64>,
+    receive_timestamp_ns: u64,
+    server_timestamp_ns: u64,
+    source_id: String,
+    generation: u64,
+    sequence: u64,
+    status_flags: u32,
+    schema_version: u16,
+}
+
+#[derive(Serialize)]
+struct RuntimePointDto {
+    point_id: String,
+    value: Option<RuntimePointValueDto>,
+}
+
+#[derive(Serialize)]
+struct RuntimePointSnapshotDto {
+    station_id: String,
+    application_revision: u64,
+    station_revision: u64,
+    generation: Option<u64>,
+    runtime_state: &'static str,
+    points: Vec<RuntimePointDto>,
 }
 
 #[derive(Debug)]
@@ -164,8 +387,29 @@ struct BreadcrumbQuery {
 /// extensions. This router rejects missing identities and identities without
 /// the explicit read scope. Mutation routes are intentionally absent.
 pub fn router(tree: EngineeringTreeReadService) -> Router {
+    router_with_runtime(tree, BTreeMap::new())
+}
+
+/// Build the Engineering Tree router with explicitly registered live Station
+/// Runtime clients. Each key is a canonical Project/Application/Station tuple;
+/// runtime values are never read from the persisted tree or Supervisor.
+pub fn router_with_runtime(
+    tree: EngineeringTreeReadService,
+    runtimes: BTreeMap<RuntimeStationKey, StationRuntimeControlClient>,
+) -> Router {
+    router_with_runtime_registry(tree, RuntimeStationRegistry::from_map(runtimes))
+}
+
+/// Build the Engineering Tree router with a lifecycle-managed Runtime registry.
+/// The trusted composition root registers a Station after its Runtime owner is
+/// ready and unregisters it before that owner is shut down or replaced.
+pub fn router_with_runtime_registry(
+    tree: EngineeringTreeReadService,
+    runtimes: RuntimeStationRegistry,
+) -> Router {
     let state = ApiState {
         tree: Arc::new(tree),
+        runtimes,
         read_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_READS)),
     };
 
@@ -175,6 +419,10 @@ pub fn router(tree: EngineeringTreeReadService) -> Router {
         .route(
             "/api/v1/projects/:project_id/tree/breadcrumbs",
             get(breadcrumbs),
+        )
+        .route(
+            "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/runtime/points",
+            get(runtime_points),
         )
         .with_state(state)
         .layer(middleware::from_fn(require_tree_read_scope))
@@ -342,13 +590,195 @@ async fn breadcrumbs(
     .map(Json)
 }
 
+async fn runtime_points(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, application_id, station_id)): Path<(String, String, String)>,
+) -> Result<Json<RuntimePointSnapshotDto>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    require_project_access(&principal, &project_id)?;
+    if !principal.scopes.contains(RUNTIME_READ_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+
+    let tree = state.tree.clone();
+    let catalog = run_read(state.clone(), {
+        let tree = tree.clone();
+        let project_id = project_id.clone();
+        let application_id = application_id.clone();
+        let station_id = station_id.clone();
+        move || {
+            tree.station_point_catalog(&project_id, &application_id, &station_id)
+                .and_then(|catalog| {
+                    catalog.ok_or_else(|| {
+                        EngineeringTreeReadError::Projection(TreeError::UnknownNode(
+                            format!("station/{}/{}", application_id, station_id),
+                        ))
+                    })
+                })
+        }
+    })
+    .await?;
+
+    if catalog.point_ids.len() > MAX_RUNTIME_POINT_IDS {
+        return Err(ApiError::BadRequest(
+            "Station has too many Points for one runtime snapshot; request paging",
+        ));
+    }
+    let application_revision = catalog.application_revision;
+    let station_revision = catalog.station_revision;
+    let point_ids = catalog.point_ids;
+    let key = RuntimeStationKey {
+        project_id,
+        application_id,
+        station_id,
+    };
+    if point_ids.is_empty() {
+        return Ok(Json(RuntimePointSnapshotDto {
+            station_id: key.station_id,
+            application_revision,
+            station_revision,
+            generation: None,
+            runtime_state: "empty",
+            points: Vec::new(),
+        }));
+    }
+    let runtime = state
+        .runtimes
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    let expected_generation = runtime.expected_generation;
+    let runtime = runtime.client;
+
+    let permit = state
+        .read_slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiError::Unavailable)?;
+    let task = task::spawn_blocking(move || {
+        let _permit = permit;
+        runtime
+            .point_snapshot_page(point_ids, Duration::from_secs(2))
+            .map_err(|_| ApiError::Unavailable)
+    });
+    let snapshot = match time::timeout(READ_TIMEOUT, task).await {
+        Ok(Ok(result)) => result?,
+        Ok(Err(_join_error)) => return Err(ApiError::Internal),
+        Err(_elapsed) => return Err(ApiError::Unavailable),
+    };
+
+    let tree = state.tree.clone();
+    let current_catalog = run_read(state.clone(), {
+        let tree = tree.clone();
+        let project_id = key.project_id.clone();
+        let application_id = key.application_id.clone();
+        let station_id = key.station_id.clone();
+        move || {
+            tree.station_point_catalog(&project_id, &application_id, &station_id)
+                .and_then(|catalog| {
+                    catalog.ok_or_else(|| {
+                        EngineeringTreeReadError::Projection(TreeError::UnknownNode(
+                            format!("station/{}/{}", application_id, station_id),
+                        ))
+                    })
+                })
+        }
+    })
+    .await?;
+    if current_catalog.application_revision != application_revision
+        || current_catalog.station_revision != station_revision
+    {
+        return Err(ApiError::Conflict);
+    }
+
+    if snapshot.station_id != key.station_id
+        || expected_generation.is_some_and(|generation| generation != snapshot.generation)
+        || snapshot.deployment_identity.as_ref().is_some_and(|identity| {
+            identity.project_id() != key.project_id
+                || identity.station_id() != key.station_id
+                || identity.generation() != snapshot.generation
+        })
+        || snapshot.points.iter().any(|entry| {
+            entry
+                .value
+                .as_ref()
+                .is_some_and(|point| point.generation != snapshot.generation)
+        })
+    {
+        return Err(ApiError::Unavailable);
+    }
+
+    // Fence a request that cloned the previous Runtime handle immediately
+    // before a Generation replacement/unregister operation.
+    let active_generation = state
+        .runtimes
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?
+        .expected_generation;
+    if active_generation != expected_generation {
+        return Err(ApiError::Conflict);
+    }
+
+    let points = snapshot
+        .points
+        .into_iter()
+        .map(|entry| RuntimePointDto {
+            point_id: entry.point_id,
+            value: entry.value.map(|point| RuntimePointValueDto {
+                value: point.value,
+                quality: match point.quality {
+                    PointQuality::Good => "good",
+                    PointQuality::Uncertain => "uncertain",
+                    PointQuality::Bad => "bad",
+                    PointQuality::CommLost => "comm_lost",
+                },
+                source_timestamp_ns: point.source_timestamp_ns,
+                receive_timestamp_ns: point.receive_timestamp_ns,
+                server_timestamp_ns: point.server_timestamp_ns,
+                source_id: point.source_id,
+                generation: point.generation,
+                sequence: point.sequence,
+                status_flags: point.status_flags,
+                schema_version: point.schema_version,
+            }),
+        })
+        .collect();
+    Ok(Json(RuntimePointSnapshotDto {
+        station_id: snapshot.station_id,
+        application_revision,
+        station_revision,
+        generation: Some(snapshot.generation),
+        runtime_state: match snapshot.runtime_state {
+            StationRuntimeState::Prepared => "prepared",
+            StationRuntimeState::Running => "running",
+            StationRuntimeState::Stopped => "stopped",
+            StationRuntimeState::Faulted => "faulted",
+        },
+        points,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use avic_engineering_core::{
         durable_project_store::DurableProjectStore,
-        engineering_tree_service::EngineeringTreeReadService, project_model::SystemProject,
+        engineering_tree_service::EngineeringTreeReadService,
+        project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
+        station_model::{
+            Point, PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
+            ScalarType, Station, StationDomainDocument, UnitDimension,
+            STATION_MODEL_SCHEMA_VERSION,
+        },
         standard_logic_block_registry,
+    };
+    use avic_system_runtime::{
+        station_control_service::{StationMonotonicClock, StationRuntimeControlService},
+        station_runtime::StationRuntime,
     };
     use axum::{body::to_bytes, http::Request as HttpRequest};
     use tempfile::{tempdir, TempDir};
@@ -361,10 +791,55 @@ mod tests {
             id: "site-a".into(),
             name: "Site A".into(),
             revision: 1,
-            applications: vec![],
+            applications: vec![Application {
+                id: "scada-app".into(),
+                name: "SCADA".into(),
+                kind: ApplicationKind::Scada,
+                target: ExecutionTarget::ScadaHost {
+                    host_id: "host-a".into(),
+                },
+                revision: 1,
+                graph: Default::default(),
+                pages: vec![],
+            }],
         };
         let store = DurableProjectStore::open(root.path()).unwrap();
         store.create(project, "test-engineer", &registry).unwrap();
+        store
+            .create_station_domain(
+                StationDomainDocument {
+                    schema_version: STATION_MODEL_SCHEMA_VERSION,
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    application_revision: 1,
+                    revision: 1,
+                    driver_catalog: vec![],
+                    stations: vec![Station {
+                        id: "station-a".into(),
+                        name: "Main Station".into(),
+                        revision: 1,
+                        networks: vec![],
+                        points: vec![Point {
+                            id: "space.temp".into(),
+                            name: "Space Temperature".into(),
+                            revision: 1,
+                            value_type: PointValueType {
+                                scalar: ScalarType::F64,
+                                dimension: UnitDimension::Temperature,
+                                unit_code: "degC".into(),
+                            },
+                            direction: PointDirection::Input,
+                            access: PointAccess::ReadOnly,
+                            owner: PointOwner::Virtual,
+                            quality_semantics: QualitySemantics::NotProvidedBySource,
+                        }],
+                    }],
+                    discovery_inbox: vec![],
+                },
+                "test-engineer",
+                &registry,
+            )
+            .unwrap();
         let service = EngineeringTreeReadService::new(store, registry);
         (router(service), root)
     }
@@ -451,6 +926,155 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn runtime_point_overlay_requires_its_own_explicit_scope() {
+        let (app, _root) = fixture_router();
+        let principal = EngineeringPrincipal::new(
+            "viewer",
+            [TREE_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/runtime/points")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn runtime_overlay_returns_generation_and_preserves_missing_point_value() {
+        let root = tempdir().unwrap();
+        let registry = standard_logic_block_registry().unwrap();
+        let project = SystemProject {
+            id: "site-a".into(),
+            name: "Site A".into(),
+            revision: 1,
+            applications: vec![Application {
+                id: "scada-app".into(),
+                name: "SCADA".into(),
+                kind: ApplicationKind::Scada,
+                target: ExecutionTarget::ScadaHost {
+                    host_id: "host-a".into(),
+                },
+                revision: 1,
+                graph: Default::default(),
+                pages: vec![],
+            }],
+        };
+        let store = DurableProjectStore::open(root.path()).unwrap();
+        store.create(project, "test-engineer", &registry).unwrap();
+        store
+            .create_station_domain(
+                StationDomainDocument {
+                    schema_version: STATION_MODEL_SCHEMA_VERSION,
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    application_revision: 1,
+                    revision: 1,
+                    driver_catalog: vec![],
+                    stations: vec![Station {
+                        id: "station-a".into(),
+                        name: "Main Station".into(),
+                        revision: 1,
+                        networks: vec![],
+                        points: vec![Point {
+                            id: "space.temp".into(),
+                            name: "Space Temperature".into(),
+                            revision: 1,
+                            value_type: PointValueType {
+                                scalar: ScalarType::F64,
+                                dimension: UnitDimension::Temperature,
+                                unit_code: "degC".into(),
+                            },
+                            direction: PointDirection::Input,
+                            access: PointAccess::ReadOnly,
+                            owner: PointOwner::Virtual,
+                            quality_semantics: QualitySemantics::NotProvidedBySource,
+                        }],
+                    }],
+                    discovery_inbox: vec![],
+                },
+                "test-engineer",
+                &registry,
+            )
+            .unwrap();
+        let tree = EngineeringTreeReadService::new(store, registry);
+        let runtime = StationRuntime::new("station-a", 7).unwrap();
+        let runtime = StationRuntimeControlService::start(
+            runtime,
+            StationMonotonicClock::new(),
+        )
+        .unwrap();
+        let client = runtime.client();
+        let key = RuntimeStationKey {
+            project_id: "site-a".into(),
+            application_id: "scada-app".into(),
+            station_id: "station-a".into(),
+        };
+        let runtimes = RuntimeStationRegistry::new();
+        runtimes.register(key.clone(), 7, client).unwrap();
+        assert_eq!(
+            runtimes.register(key.clone(), 7, runtime.client()),
+            Err(RuntimeRegistryError::DuplicateStation)
+        );
+        let app = router_with_runtime_registry(tree.clone(), runtimes.clone());
+        let principal = EngineeringPrincipal::new(
+            "test-engineer",
+            [TREE_READ_SCOPE.to_owned(), RUNTIME_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/runtime/points")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let snapshot: RuntimePointSnapshotDto = serde_json::from_slice(&body).unwrap();
+        assert_eq!(snapshot.station_id, "station-a");
+        assert_eq!(snapshot.application_revision, 1);
+        assert_eq!(snapshot.station_revision, 1);
+        assert_eq!(snapshot.generation, Some(7));
+        assert_eq!(snapshot.runtime_state, "prepared");
+        assert_eq!(snapshot.points.len(), 1);
+        assert_eq!(snapshot.points[0].point_id, "space.temp");
+        assert!(snapshot.points[0].value.is_none());
+
+        // A stale Runtime handle from a previous Deployment Generation must
+        // not be published as the current live overlay.
+        assert_eq!(runtimes.unregister(&key), Ok(true));
+        runtimes.register(key.clone(), 8, runtime.client()).unwrap();
+        let stale_response = router_with_runtime_registry(tree, runtimes.clone())
+            .layer(Extension(EngineeringPrincipal::new(
+                "test-engineer",
+                [TREE_READ_SCOPE.to_owned(), RUNTIME_READ_SCOPE.to_owned()],
+                ["site-a".to_owned()],
+            )))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/runtime/points")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stale_response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(runtimes.unregister(&key), Ok(true));
+        assert_eq!(runtimes.unregister(&key), Ok(false));
+        runtime.shutdown().unwrap();
     }
 
     #[tokio::test]

@@ -18,6 +18,16 @@ pub enum EngineeringTreeReadError {
     Projection(TreeError),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StationPointCatalog {
+    pub project_id: String,
+    pub application_id: String,
+    pub station_id: String,
+    pub application_revision: u64,
+    pub station_revision: u64,
+    pub point_ids: Vec<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct EngineeringTreeReadService {
     store: DurableProjectStore,
@@ -58,6 +68,52 @@ impl EngineeringTreeReadService {
             .map_err(EngineeringTreeReadError::Projection)
     }
 
+    /// Resolve the canonical configured Point catalog for one Station.
+    ///
+    /// The catalog carries both Application and Station revisions so a live
+    /// overlay can identify the configuration snapshot it was derived from.
+    /// This is the authorization boundary for runtime overlays: callers must
+    /// derive the requested Point set from persisted Station configuration,
+    /// never accept arbitrary client-supplied Point IDs. Because Runtime reads
+    /// occur on a separate owner queue, callers should re-read and compare
+    /// these revisions after the live snapshot to reject configuration races.
+    pub fn station_point_catalog(
+        &self,
+        project_id: &str,
+        application_id: &str,
+        station_id: &str,
+    ) -> Result<Option<StationPointCatalog>, EngineeringTreeReadError> {
+        let snapshot = self
+            .store
+            .load_project_station_snapshot(project_id, &self.registry)
+            .map_err(EngineeringTreeReadError::Store)?;
+        let document = snapshot.station_documents.iter().find(|document| {
+            document.project_id == project_id && document.application_id == application_id
+        });
+        let Some(document) = document else {
+            return Ok(None);
+        };
+        let Some(station) = document.stations.iter().find(|station| station.id == station_id)
+        else {
+            return Ok(None);
+        };
+        let mut point_ids: Vec<String> = station
+            .points
+            .iter()
+            .map(|point| point.id.clone())
+            .collect();
+        point_ids.sort();
+        point_ids.dedup();
+        Ok(Some(StationPointCatalog {
+            project_id: document.project_id.clone(),
+            application_id: document.application_id.clone(),
+            station_id: station.id.clone(),
+            application_revision: document.application_revision,
+            station_revision: station.revision,
+            point_ids,
+        }))
+    }
+
     /// Return root-first breadcrumbs from one persisted snapshot.
     pub fn breadcrumbs(
         &self,
@@ -80,7 +136,11 @@ mod tests {
         durable_project_store::DurableProjectStore,
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
         standard_logic_block_registry,
-        station_model::{Station, StationDomainDocument, STATION_MODEL_SCHEMA_VERSION},
+        station_model::{
+            Point, PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
+            ScalarType, Station, StationDomainDocument, UnitDimension,
+            STATION_MODEL_SCHEMA_VERSION,
+        },
         tree_api::{TreeNodeKind, DEFAULT_PAGE_SIZE},
         FbdGraph,
     };
@@ -129,7 +189,20 @@ mod tests {
                 name: "Main Station".into(),
                 revision: 1,
                 networks: vec![],
-                points: vec![],
+                points: vec![Point {
+                    id: "space.temp".into(),
+                    name: "Space Temperature".into(),
+                    revision: 1,
+                    value_type: PointValueType {
+                        scalar: ScalarType::F64,
+                        dimension: UnitDimension::Temperature,
+                        unit_code: "degC".into(),
+                    },
+                    direction: PointDirection::Input,
+                    access: PointAccess::ReadOnly,
+                    owner: PointOwner::Virtual,
+                    quality_semantics: QualitySemantics::NotProvidedBySource,
+                }],
             }],
             discovery_inbox: vec![],
         }
@@ -171,6 +244,36 @@ mod tests {
             breadcrumbs.last().unwrap().node_id,
             "application/scada-app/station/station-a"
         );
+        drop(service);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn station_point_ids_are_resolved_from_the_exact_persisted_station() {
+        let (registry, project, root) = fixture();
+        let store = DurableProjectStore::open(&root).unwrap();
+        store.create(project, "engineer-a", &registry).unwrap();
+        store
+            .create_station_domain(station_fixture(), "engineer-a", &registry)
+            .unwrap();
+        let service = EngineeringTreeReadService::new(store, registry);
+
+        let catalog = service
+            .station_point_catalog("site-a", "scada-app", "station-a")
+            .unwrap()
+            .unwrap();
+        assert_eq!(catalog.point_ids, vec!["space.temp"]);
+        assert_eq!(catalog.application_revision, 1);
+        assert_eq!(catalog.station_revision, 1);
+        assert!(service
+            .station_point_catalog("site-a", "other-app", "station-a")
+            .unwrap()
+            .is_none());
+        assert!(service
+            .station_point_catalog("site-a", "scada-app", "missing-station")
+            .unwrap()
+            .is_none());
+
         drop(service);
         std::fs::remove_dir_all(root).unwrap();
     }

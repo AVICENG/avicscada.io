@@ -5,7 +5,10 @@
 //! SecretStore, or claim that the Runtime Artifact/keys are production trusted.
 
 use crate::session_auth::SessionReplayGuard;
-use crate::station_control_service::{StationMonotonicClock, StationRuntimeControlService};
+use crate::station_control_service::{
+    StationMonotonicClock, StationRuntimeControlClient, StationRuntimeControlService,
+};
+use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::station_runtime::StationRuntime;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,6 +19,7 @@ pub struct StationRuntimeNode {
     shutdown: Arc<AtomicBool>,
     endpoint_join: Option<JoinHandle<io::Result<()>>>,
     service: Option<StationRuntimeControlService>,
+    deployment_identity: StationDeploymentIdentity,
     _replay_guard: Arc<Mutex<SessionReplayGuard>>,
 }
 
@@ -59,12 +63,12 @@ impl StationRuntimeNode {
             + Send
             + 'static,
     {
-        if runtime.deployment_identity().is_none() {
-            return Err(io::Error::new(
+        let deployment_identity = runtime.deployment_identity().cloned().ok_or_else(|| {
+            io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Station Runtime requires a sealed deployment identity before endpoint activation",
-            ));
-        }
+            )
+        })?;
         let service = StationRuntimeControlService::start(runtime, clock)?;
         let client = service.client();
         let replay_guard = Arc::new(Mutex::new(SessionReplayGuard::new(4096).map_err(|_| {
@@ -90,8 +94,25 @@ impl StationRuntimeNode {
             shutdown,
             endpoint_join: Some(endpoint_join),
             service: Some(service),
+            deployment_identity,
             _replay_guard: replay_guard,
         })
+    }
+
+    /// Clone the trusted in-process owner client for composition roots that
+    /// publish this exact Station Runtime to the Engineering API registry.
+    /// This is not an external transport client and must never cross a process
+    /// boundary or replace the authenticated UDS/Named Pipe endpoint.
+    pub fn control_client(&self) -> io::Result<StationRuntimeControlClient> {
+        self.service
+            .as_ref()
+            .map(StationRuntimeControlService::client)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "Station Runtime is stopped"))
+    }
+
+    /// Immutable deployment identity sealed before this Node became active.
+    pub fn deployment_identity(&self) -> &StationDeploymentIdentity {
+        &self.deployment_identity
     }
 
     pub fn shutdown(mut self) -> io::Result<()> {
