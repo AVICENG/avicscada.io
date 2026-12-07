@@ -5,6 +5,10 @@
 //! AES-GCM SecretStore and TOTP migration are provided by the secret_store module;
 //! MFA login remains fail-closed until the full step-up and recovery workflow is wired.
 
+use data_encoding::BASE32_NOPAD;
+use hmac::{Hmac, Mac};
+use sha1::Sha1;
+use subtle::ConstantTimeEq;
 use argon2::{
     password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Algorithm, Argon2, Params, Version,
@@ -113,6 +117,7 @@ pub struct SecurityStore {
     config: SecurityConfig,
     argon2: Argon2<'static>,
     dummy_hash: String,
+    secret_store: Option<SecretStore>,
 }
 
 impl SecurityStore {
@@ -131,6 +136,7 @@ impl SecurityStore {
             config,
             argon2,
             dummy_hash: String::new(),
+            secret_store: None,
         };
         if let Some(parent) = store.path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent).map_err(|_| SecurityStoreError::InvalidInput)?;
@@ -140,7 +146,7 @@ impl SecurityStore {
         Ok(store)
     }
 
-    fn connect(&self) -> Result<Connection, SecurityStoreError> {
+    pub fn with_secret_store(mut self, store: SecretStore) -> Self {\n        self.secret_store = Some(store);\n        self\n    }\n\n    fn connect(&self) -> Result<Connection, SecurityStoreError> {
         let db = Connection::open(&self.path)?;
         db.busy_timeout(std::time::Duration::from_secs(10))?;
         db.pragma_update(None, "foreign_keys", "ON")?;
@@ -301,8 +307,7 @@ impl SecurityStore {
         Ok(user_id)
     }
 
-    pub fn login(&self, username: &str, password: &str) -> Result<AuthenticatedSession, SecurityStoreError> {
-        let now = Self::now()?;
+    pub fn login(&self, username: &str, password: &str) -> Result<AuthenticatedSession, SecurityStoreError> {\n        self.login_with_totp(username, password, None)\n    }\n\n    pub fn login_with_totp(&self, username: &str, password: &str, totp_code: Option<&str>) -> Result<AuthenticatedSession, SecurityStoreError> {\n        let now = Self::now()?;
         let mut db = self.connect()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let row: Option<(String, String, String, i64, i64, Option<String>)> = tx.query_row(
@@ -336,21 +341,17 @@ impl SecurityStore {
             tx.commit()?;
             return Err(if lock_until > 0 { SecurityStoreError::AccountLocked } else { SecurityStoreError::AuthenticationFailed });
         }
-        if mfa_secret.is_some() {
-            // Do not bypass MFA while the Rust AES-GCM/TOTP migration is incomplete.
-            tx.commit()?;
-            return Err(SecurityStoreError::MfaMigrationRequired);
-        }
+        let mfa_verified = if let Some(stored) = mfa_secret.as_deref() {\n            let (secret, pending) = self.decode_mfa_secret(&user_id, stored)?;\n            if pending { return Err(SecurityStoreError::MfaMigrationRequired); }\n            let code = totp_code.ok_or(SecurityStoreError::AuthenticationFailed)?;\n            if !verify_totp(&secret, code, now) { return Err(SecurityStoreError::AuthenticationFailed); }\n            true\n        } else { false };
         let token = random_token()?;
         let csrf_token = random_token()?;
         let expires_at = now + self.config.session_ttl_seconds;
         tx.execute("UPDATE security_users SET failed_attempts=0,locked_until=0 WHERE user_id=?1", params![user_id])?;
         tx.execute("INSERT INTO security_sessions(token_hash,user_id,csrf_hash,created_at,expires_at,last_seen,mfa_verified)
-            VALUES(?1,?2,?3,?4,?5,?4,0)",
-            params![digest_hex(&token), user_id, digest_hex(&csrf_token), now, expires_at])?;
+            VALUES(?1,?2,?3,?4,?5,?4,?6)",
+            params![digest_hex(&token), user_id, digest_hex(&csrf_token), now, expires_at, mfa_verified as i64])?;
         tx.commit()?;
         Ok(AuthenticatedSession {
-            user_id, username: stored_username, token, csrf_token, expires_at, mfa_verified: false
+            user_id, username: stored_username, token, csrf_token, expires_at, mfa_verified
         })
     }
 
@@ -424,6 +425,126 @@ impl SecurityStore {
             permissions, installation_ids, project_ids, station_ids })
     }
 
+    fn decode_mfa_secret(&self, user_id: &str, stored: &str) -> Result<(String, bool), SecurityStoreError> {
+        let (envelope, pending) = if let Some(value) = stored.strip_prefix("avic:v1:") {
+            (value, false)
+        } else if let Some(value) = stored.strip_prefix("avic-pending:v1:") {
+            (value, true)
+        } else {
+            return Err(SecurityStoreError::MfaMigrationRequired);
+        };
+        let store = self.secret_store.as_ref().ok_or(SecurityStoreError::MfaMigrationRequired)?;
+        let plaintext = store.decrypt(envelope, &format!("totp:{user_id}"))
+            .map_err(|_| SecurityStoreError::MfaMigrationRequired)?;
+        let secret = String::from_utf8(plaintext).map_err(|_| SecurityStoreError::MfaMigrationRequired)?;
+        Ok((secret, pending))
+    }
+
+    pub fn begin_totp_enrollment(&self, user_id: &str) -> Result<String, SecurityStoreError> {
+        let store = self.secret_store.as_ref().ok_or(SecurityStoreError::MfaMigrationRequired)?;
+        let raw = random_bytes::<20>()?;
+        let secret = BASE32_NOPAD.encode(&raw);
+        let envelope = store.encrypt(secret.as_bytes(), &format!("totp:{user_id}"))
+            .map_err(|_| SecurityStoreError::MfaMigrationRequired)?;
+        let db = self.connect()?;
+        let changed = db.execute("UPDATE security_users SET mfa_secret=?1 WHERE user_id=?2",
+            params![format!("avic-pending:v1:{envelope}"), user_id])?;
+        if changed != 1 { return Err(SecurityStoreError::InvalidInput); }
+        Ok(secret)
+    }
+
+    pub fn confirm_totp_enrollment(&self, user_id: &str, code: &str) -> Result<(), SecurityStoreError> {
+        let mut db = self.connect()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let stored: Option<String> = tx.query_row(
+            "SELECT mfa_secret FROM security_users WHERE user_id=?1", params![user_id], |r| r.get(0)
+        ).optional()?.flatten();
+        let stored = stored.ok_or(SecurityStoreError::MfaMigrationRequired)?;
+        let (secret, pending) = self.decode_mfa_secret(user_id, &stored)?;
+        if !pending || !verify_totp(&secret, code, Self::now()?) {
+            return Err(SecurityStoreError::AuthenticationFailed);
+        }
+        let envelope = stored.strip_prefix("avic-pending:v1:")
+            .ok_or(SecurityStoreError::MfaMigrationRequired)?;
+        tx.execute("UPDATE security_users SET mfa_secret=?1 WHERE user_id=?2",
+            params![format!("avic:v1:{envelope}"), user_id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn disable_totp(&self, user_id: &str) -> Result<(), SecurityStoreError> {
+        let mut db = self.connect()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute("UPDATE security_users SET mfa_secret=NULL WHERE user_id=?1", params![user_id])?;
+        tx.execute("UPDATE security_sessions SET revoked=1 WHERE user_id=?1", params![user_id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Explicitly encrypt legacy plaintext/pending TOTP values in one DB transaction.
+    pub fn migrate_legacy_totp_secrets(&self) -> Result<usize, SecurityStoreError> {
+        let store = self.secret_store.as_ref().ok_or(SecurityStoreError::MfaMigrationRequired)?;
+        let mut db = self.connect()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let rows = {
+            let mut stmt = tx.prepare("SELECT user_id,mfa_secret FROM security_users WHERE mfa_secret IS NOT NULL")?;
+            let values = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            values.collect::<Result<Vec<_>, _>>()?
+        };
+        let mut migrated = 0;
+        for (user_id, stored) in rows {
+            if stored.starts_with("avic:v1:") || stored.starts_with("avic-pending:v1:") {
+                self.decode_mfa_secret(&user_id, &stored)?;
+                continue;
+            }
+            let (plaintext, pending) = if let Some(value) = stored.strip_prefix("pending:") {
+                (value, true)
+            } else {
+                (stored.as_str(), false)
+            };
+            let envelope = store.encrypt(plaintext.as_bytes(), &format!("totp:{user_id}"))
+                .map_err(|_| SecurityStoreError::MfaMigrationRequired)?;
+            let prefix = if pending { "avic-pending:v1:" } else { "avic:v1:" };
+            tx.execute("UPDATE security_users SET mfa_secret=?1 WHERE user_id=?2",
+                params![format!("{prefix}{envelope}"), user_id])?;
+            migrated += 1;
+        }
+        tx.commit()?;
+        Ok(migrated)
+    }
+
+    /// Re-encrypt all enrolled and pending MFA secrets atomically; caller must
+    /// persist/provision the new key before switching application configuration.
+    pub fn rotate_totp_encryption_key(&mut self, new_store: SecretStore) -> Result<usize, SecurityStoreError> {
+        let old_store = self.secret_store.as_ref().ok_or(SecurityStoreError::MfaMigrationRequired)?;
+        let mut db = self.connect()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let rows = {
+            let mut stmt = tx.prepare("SELECT user_id,mfa_secret FROM security_users WHERE mfa_secret IS NOT NULL")?;
+            let values = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            values.collect::<Result<Vec<_>, _>>()?
+        };
+        let mut replacements = Vec::with_capacity(rows.len());
+        for (user_id, stored) in rows {
+            let (prefix, envelope) = if let Some(value) = stored.strip_prefix("avic-pending:v1:") {
+                ("avic-pending:v1:", value)
+            } else if let Some(value) = stored.strip_prefix("avic:v1:") {
+                ("avic:v1:", value)
+            } else {
+                return Err(SecurityStoreError::MfaMigrationRequired);
+            };
+            let rotated = SecretStore::rotate_envelope(envelope, &format!("totp:{user_id}"), old_store, &new_store)
+                .map_err(|_| SecurityStoreError::MfaMigrationRequired)?;
+            replacements.push((format!("{prefix}{rotated}"), user_id));
+        }
+        for (stored, user_id) in &replacements {
+            tx.execute("UPDATE security_users SET mfa_secret=?1 WHERE user_id=?2", params![stored, user_id])?;
+        }
+        tx.commit()?;
+        self.secret_store = Some(new_store);
+        Ok(replacements.len())
+    }
+
     pub fn set_user_enabled(&self, user_id: &str, enabled: bool) -> Result<(), SecurityStoreError> {
         let mut db = self.connect()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -477,6 +598,26 @@ impl SecurityStore {
             VALUES(?1,?2,?3,?4,?5)", params![user_id,permission_id,installation_id,project_id,station_id])?;
         Ok(())
     }
+}
+
+fn verify_totp(secret: &str, code: &str, now: i64) -> bool {
+    if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) { return false; }
+    let Ok(key) = BASE32_NOPAD.decode(secret.trim_end_matches('=').to_ascii_uppercase().as_bytes()) else { return false; };
+    let counter = (now.max(0) as u64) / 30;
+    for offset in [-1i64, 0, 1] {
+        let step = if offset < 0 { counter.saturating_sub(1) } else { counter.saturating_add(offset as u64) };
+        let mut mac = <Hmac<Sha1> as Mac>::new_from_slice(&key).expect("HMAC accepts any key length");
+        mac.update(&step.to_be_bytes());
+        let digest = mac.finalize().into_bytes();
+        let index = (digest[19] & 0x0f) as usize;
+        let binary = (u32::from(digest[index] & 0x7f) << 24)
+            | (u32::from(digest[index + 1]) << 16)
+            | (u32::from(digest[index + 2]) << 8)
+            | u32::from(digest[index + 3]);
+        let candidate = format!("{:06}", binary % 1_000_000);
+        if bool::from(candidate.as_bytes().ct_eq(code.as_bytes())) { return true; }
+    }
+    false
 }
 
 fn random_bytes<const N: usize>() -> Result<[u8; N], SecurityStoreError> {
