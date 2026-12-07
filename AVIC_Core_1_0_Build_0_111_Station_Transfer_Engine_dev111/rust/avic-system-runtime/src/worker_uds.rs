@@ -2423,16 +2423,8 @@ mod tests {
         ready_payload.extend_from_slice(&client_pid.to_be_bytes());
         ready_payload.extend_from_slice(&start_token.to_be_bytes());
         ready_payload.extend_from_slice(&executable_digest);
-        let ready = control_frame(
-            ControlMessageType::WorkerReady,
-            2,
-            ready_payload,
-        );
-        let activate = control_frame(
-            ControlMessageType::ActivateBinding,
-            3,
-            Vec::new(),
-        );
+        let ready = control_frame(ControlMessageType::WorkerReady, 2, ready_payload);
+        let activate = control_frame(ControlMessageType::ActivateBinding, 3, Vec::new());
 
         let mut runtime = StationRuntime::new(&context.station_id, context.generation).unwrap();
         runtime
@@ -2501,14 +2493,7 @@ mod tests {
         writeln!(child.stdin.as_mut().unwrap(), "go").unwrap();
         drop(child.stdin.take());
         let (actual, header, _, count) = endpoint
-            .receive_and_enqueue_trusted(
-                &mut hub,
-                &mut runtime,
-                &binding,
-                103,
-                1_000,
-                1_001,
-            )
+            .receive_and_enqueue_trusted(&mut hub, &mut runtime, &binding, 103, 1_000, 1_001)
             .unwrap();
         let mut child_output = String::new();
         reader.read_to_string(&mut child_output).unwrap();
@@ -2542,5 +2527,4 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
         let _ = fs::remove_file(executable);
     }
-
 }
