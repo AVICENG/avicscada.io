@@ -5,15 +5,13 @@
 //! bounded AcquisitionRuntimeIngress. This owner is called only by the
 //! Station Runtime owner loop; it never waits for transport I/O.
 
-use crate::acquisition_binding::{
-    AcquisitionSessionIdentity, AuthenticatedAcquisitionBinding,
-};
+use crate::acquisition_binding::{AcquisitionSessionIdentity, AuthenticatedAcquisitionBinding};
 use crate::acquisition_channel::AcquisitionChannelEvent;
 use crate::acquisition_contract::{
     AcquisitionContractError, AcquisitionOperation as WireOperation, AcquisitionOutcome,
     AcquisitionPointBinding, AcquisitionQuality, AcquisitionReadRequest,
-    AcquisitionTransport as WireTransport,
-    ACQUISITION_CONTRACT_ID, ACQUISITION_CONTRACT_MAJOR, ACQUISITION_CONTRACT_MINOR,
+    AcquisitionTransport as WireTransport, ACQUISITION_CONTRACT_ID, ACQUISITION_CONTRACT_MAJOR,
+    ACQUISITION_CONTRACT_MINOR,
 };
 use crate::acquisition_runtime_queue::{
     AcquisitionRuntimeOwnerQueue, AcquisitionRuntimeQueueError,
@@ -203,16 +201,21 @@ impl AcquisitionRuntimeOwner {
         let invalid_encoding = point_bindings.iter().any(|binding| {
             binding.value_encoding.trim().is_empty()
                 || binding.value_encoding.len() > 128
-                || !binding.value_encoding.bytes().all(|byte| byte.is_ascii_graphic())
+                || !binding
+                    .value_encoding
+                    .bytes()
+                    .all(|byte| byte.is_ascii_graphic())
                 || !value_indices.insert(binding.value_index)
         });
         let invalid_index = match &task.operation {
-            AcquisitionOperation::ModbusRead { count, .. } => {
-                point_bindings.iter().any(|binding| binding.value_index >= *count)
-            }
+            AcquisitionOperation::ModbusRead { count, .. } => point_bindings
+                .iter()
+                .any(|binding| binding.value_index >= *count),
             AcquisitionOperation::BacnetReadProperty { .. } => {
                 point_bindings.len() != 1
-                    || point_bindings.iter().any(|binding| binding.value_index != 0)
+                    || point_bindings
+                        .iter()
+                        .any(|binding| binding.value_index != 0)
             }
         };
         if ids != expected || invalid_encoding || invalid_index {
@@ -220,7 +223,8 @@ impl AcquisitionRuntimeOwner {
         }
         let task_id = task.task_id.clone();
         self.scheduler.register(task)?;
-        self.tasks.insert(task_id, RegisteredAcquisitionTask { point_bindings });
+        self.tasks
+            .insert(task_id, RegisteredAcquisitionTask { point_bindings });
         Ok(())
     }
 
@@ -240,7 +244,8 @@ impl AcquisitionRuntimeOwner {
         let mut frames = Vec::with_capacity(jobs.len());
         for job in jobs {
             let correlation_id = self.next_correlation_id;
-            self.next_correlation_id = self.next_correlation_id
+            self.next_correlation_id = self
+                .next_correlation_id
                 .checked_add(1)
                 .ok_or(AcquisitionRuntimeOwnerError::CorrelationIdExhausted)?;
             let timeout_ns = u64::try_from(job.timeout.as_nanos())
@@ -253,9 +258,13 @@ impl AcquisitionRuntimeOwner {
             if timeout_ms == 0 {
                 return Err(AcquisitionRuntimeOwnerError::InvalidTimeout);
             }
-            let session = self.sessions.get(&job.worker_id)
+            let session = self
+                .sessions
+                .get(&job.worker_id)
                 .ok_or(AcquisitionRuntimeOwnerError::SessionNotInstalled)?;
-            let task = self.tasks.get(&job.task_id)
+            let task = self
+                .tasks
+                .get(&job.task_id)
                 .ok_or(AcquisitionRuntimeOwnerError::UnknownTask)?;
             let request = request_from_job(
                 &job,
@@ -267,16 +276,15 @@ impl AcquisitionRuntimeOwner {
                 task.point_bindings.clone(),
             );
             if let Err(error) = request.validate() {
-                self.scheduler.complete(&job.task_id, job.dispatch_sequence)?;
+                self.scheduler
+                    .complete(&job.task_id, job.dispatch_sequence)?;
                 return Err(AcquisitionRuntimeOwnerError::Contract(error));
             }
             if session.identity.worker_epoch != job.epoch
                 || session.identity.worker_session_id != job.worker_session_id
                 || session.identity.generation != job.generation
-                || !runtime.validate_worker_ingress_binding(
-                    &session.control_binding,
-                    now_monotonic_ms,
-                )
+                || !runtime
+                    .validate_worker_ingress_binding(&session.control_binding, now_monotonic_ms)
             {
                 self.scheduler.complete(&job.task_id, job.dispatch_sequence)?;
                 return Err(AcquisitionRuntimeOwnerError::ControlBindingRejected);
@@ -285,7 +293,8 @@ impl AcquisitionRuntimeOwner {
                 self.scheduler.complete(&job.task_id, job.dispatch_sequence)?;
                 return Err(AcquisitionRuntimeOwnerError::SessionIdentityMismatch);
             }
-            self.in_flight.insert(job.worker_id.clone(), request.clone());
+            self.in_flight
+                .insert(job.worker_id.clone(), request.clone());
             frames.push(AcquisitionDispatchRequest {
                 worker_id: job.worker_id,
                 task_id: job.task_id,
@@ -316,24 +325,27 @@ impl AcquisitionRuntimeOwner {
             let Some(queued) = self.queue.try_pop()? else {
                 break;
             };
-            let session = self.sessions.get(&queued.identity.worker_id)
+            let session = self
+                .sessions
+                .get(&queued.identity.worker_id)
                 .ok_or(AcquisitionRuntimeOwnerError::SessionNotInstalled)?;
             if session.identity != queued.identity
                 || session.identity.station_id != runtime.station_id()
                 || session.identity.generation != runtime.generation()
-                || !runtime.validate_worker_ingress_binding(
-                    &session.control_binding,
-                    now_monotonic_ms,
-                )
+                || !runtime
+                    .validate_worker_ingress_binding(&session.control_binding, now_monotonic_ms)
             {
                 return Err(AcquisitionRuntimeOwnerError::ControlBindingRejected);
             }
 
             match queued.event {
                 AcquisitionChannelEvent::DispatchAccepted(receipt) => {
-                    let request = self.in_flight.get(&queued.identity.worker_id)
+                    let request = self
+                        .in_flight
+                        .get(&queued.identity.worker_id)
                         .ok_or(AcquisitionRuntimeOwnerError::SessionIdentityMismatch)?;
-                    receipt.validate_for(request)
+                    receipt
+                        .validate_for(request)
                         .map_err(AcquisitionRuntimeOwnerError::Contract)?;
                     self.validate_event_fence(
                         &queued.identity,
@@ -352,7 +364,8 @@ impl AcquisitionRuntimeOwner {
                 AcquisitionChannelEvent::ProtocolResponse(response) => {
                     let request = self.in_flight.get(&queued.identity.worker_id)
                         .ok_or(AcquisitionRuntimeOwnerError::SessionIdentityMismatch)?;
-                    response.validate_for(request)
+                    response
+                        .validate_for(request)
                         .map_err(AcquisitionRuntimeOwnerError::Contract)?;
                     self.validate_event_fence(
                         &queued.identity,
@@ -386,13 +399,15 @@ impl AcquisitionRuntimeOwner {
                         nack.dispatch_sequence,
                         nack.correlation_id,
                     )?;
-                    self.scheduler.complete(&nack.task_id, nack.dispatch_sequence)?;
+                    self.scheduler
+                        .complete(&nack.task_id, nack.dispatch_sequence)?;
                     self.in_flight.remove(&queued.identity.worker_id);
                 }
                 AcquisitionChannelEvent::ReadResult(result) => {
                     let request = self.in_flight.get(&queued.identity.worker_id)
                         .ok_or(AcquisitionRuntimeOwnerError::SessionIdentityMismatch)?;
-                    result.validate_for(request)
+                    result
+                        .validate_for(request)
                         .map_err(AcquisitionRuntimeOwnerError::Contract)?;
                     self.validate_event_fence(
                         &queued.identity,
@@ -412,11 +427,20 @@ impl AcquisitionRuntimeOwner {
                     {
                         return Err(AcquisitionRuntimeOwnerError::SessionIdentityMismatch);
                     }
-                    let task = self.tasks.get(&result.task_id)
+                    let task = self
+                        .tasks
+                        .get(&result.task_id)
                         .ok_or(AcquisitionRuntimeOwnerError::UnknownTask)?;
-                    let expected: Vec<&str> = task.point_bindings.iter()
-                        .map(|binding| binding.point_id.as_str()).collect();
-                    if result.results.iter().any(|value| !expected.contains(&value.point_id.as_str())) {
+                    let expected: Vec<&str> = task
+                        .point_bindings
+                        .iter()
+                        .map(|binding| binding.point_id.as_str())
+                        .collect();
+                    if result
+                        .results
+                        .iter()
+                        .any(|value| !expected.contains(&value.point_id.as_str()))
+                    {
                         return Err(AcquisitionRuntimeOwnerError::InvalidPointBindings);
                     }
 
@@ -439,18 +463,23 @@ impl AcquisitionRuntimeOwner {
                                     status_flags: 0,
                                     schema_version: POINT_VALUE_SCHEMA_VERSION,
                                 };
-                                runtime.publish_point_from_binding(
-                                    session.control_binding.session_id(),
-                                    &queued.identity.worker_id,
-                                    queued.identity.worker_epoch,
-                                    now_monotonic_ms,
-                                    value.point_id.clone(),
-                                    point,
-                                ).map_err(AcquisitionRuntimeOwnerError::Point)?;
+                                runtime
+                                    .publish_point_from_binding(
+                                        session.control_binding.session_id(),
+                                        &queued.identity.worker_id,
+                                        queued.identity.worker_epoch,
+                                        now_monotonic_ms,
+                                        value.point_id.clone(),
+                                        point,
+                                    )
+                                    .map_err(AcquisitionRuntimeOwnerError::Point)?;
                             }
                             if result.outcome == AcquisitionOutcome::Partial {
-                                let present: Vec<&str> = result.results.iter()
-                                    .map(|value| value.point_id.as_str()).collect();
+                                let present: Vec<&str> = result
+                                    .results
+                                    .iter()
+                                    .map(|value| value.point_id.as_str())
+                                    .collect();
                                 for point_id in &expected {
                                     if !present.contains(point_id) {
                                         publish_quality_only(
@@ -468,24 +497,40 @@ impl AcquisitionRuntimeOwner {
                         }
                         AcquisitionOutcome::Timeout => {
                             publish_task_quality(
-                                runtime, session, &queued.identity, &expected,
-                                PointQuality::CommLost, now_monotonic_ms, now_unix_ns,
+                                runtime,
+                                session,
+                                &queued.identity,
+                                &expected,
+                                PointQuality::CommLost,
+                                now_monotonic_ms,
+                                now_unix_ns,
                             )?;
                         }
                         AcquisitionOutcome::ProtocolError | AcquisitionOutcome::Unsupported => {
                             publish_task_quality(
-                                runtime, session, &queued.identity, &expected,
-                                PointQuality::Bad, now_monotonic_ms, now_unix_ns,
+                                runtime,
+                                session,
+                                &queued.identity,
+                                &expected,
+                                PointQuality::Bad,
+                                now_monotonic_ms,
+                                now_unix_ns,
                             )?;
                         }
                         AcquisitionOutcome::Cancelled => {
                             publish_task_quality(
-                                runtime, session, &queued.identity, &expected,
-                                PointQuality::Uncertain, now_monotonic_ms, now_unix_ns,
+                                runtime,
+                                session,
+                                &queued.identity,
+                                &expected,
+                                PointQuality::Uncertain,
+                                now_monotonic_ms,
+                                now_unix_ns,
                             )?;
                         }
                     }
-                    self.scheduler.complete(&result.task_id, result.dispatch_sequence)?;
+                    self.scheduler
+                        .complete(&result.task_id, result.dispatch_sequence)?;
                     self.in_flight.remove(&queued.identity.worker_id);
                 }
             }
@@ -507,12 +552,12 @@ impl AcquisitionRuntimeOwner {
         let expired = self.scheduler.expire_overdue(now);
         let mut updated = 0usize;
         for item in expired {
-            let session = self.sessions.get(&item.worker_id)
+            let session = self
+                .sessions
+                .get(&item.worker_id)
                 .ok_or(AcquisitionRuntimeOwnerError::SessionNotInstalled)?;
-            if !runtime.validate_worker_ingress_binding(
-                &session.control_binding,
-                now_monotonic_ms,
-            ) {
+            if !runtime.validate_worker_ingress_binding(&session.control_binding, now_monotonic_ms)
+            {
                 return Err(AcquisitionRuntimeOwnerError::ControlBindingRejected);
             }
             self.in_flight.remove(&item.worker_id);
@@ -574,11 +619,10 @@ impl AcquisitionRuntimeOwner {
 
     /// Clone the pinned acquisition identity for the authenticated transport
     /// adapter. It is used only to stamp events entering the bounded queue.
-    pub fn acquisition_binding(
-        &self,
-        worker_id: &str,
-    ) -> Option<AuthenticatedAcquisitionBinding> {
-        self.sessions.get(worker_id).map(|session| session.acquisition_binding.clone())
+    pub fn acquisition_binding(&self, worker_id: &str) -> Option<AuthenticatedAcquisitionBinding> {
+        self.sessions
+            .get(worker_id)
+            .map(|session| session.acquisition_binding.clone())
     }
 
     pub fn scheduler(&self) -> &AcquisitionScheduler {
@@ -616,15 +660,23 @@ fn request_from_job(
             AcquisitionTransport::ModbusRtu => WireTransport::ModbusRtu,
         },
         operation: match &job.operation {
-            AcquisitionOperation::ModbusRead { unit_id, function, address, count } =>
-                WireOperation::ModbusRead {
+            AcquisitionOperation::ModbusRead {
+                unit_id,
+                function,
+                address,
+                count,
+            } => WireOperation::ModbusRead {
                     unit_id: *unit_id,
                     function: *function,
                     address: *address,
                     count: *count,
                 },
             AcquisitionOperation::BacnetReadProperty {
-                device_instance, object_type, object_instance, property_id, array_index,
+                device_instance,
+                object_type,
+                object_instance,
+                property_id,
+                array_index,
             } => WireOperation::BacnetReadProperty {
                 device_instance: *device_instance,
                 object_type: *object_type,
@@ -650,7 +702,8 @@ fn point_quality(quality: AcquisitionQuality) -> PointQuality {
 }
 
 fn next_point_sequence(runtime: &StationRuntime, point_id: &str) -> u64 {
-    runtime.point_snapshot(point_id)
+    runtime
+        .point_snapshot(point_id)
         .map(|point| point.sequence.saturating_add(1))
         .unwrap_or(1)
 }
@@ -665,27 +718,33 @@ fn publish_quality_only(
     now_unix_ns: u64,
 ) -> Result<(), AcquisitionRuntimeOwnerError> {
     let point = PointValue {
-        value: runtime.point_snapshot(point_id)
+        value: runtime
+            .point_snapshot(point_id)
             .map(|current| current.value)
             .unwrap_or(Value::Null),
         quality,
         source_timestamp_ns: None,
         receive_timestamp_ns: now_unix_ns,
         server_timestamp_ns: now_unix_ns,
-        source_id: format!("worker:{}:{}", identity.worker_id, identity.driver_instance_id),
+        source_id: format!(
+            "worker:{}:{}",
+            identity.worker_id, identity.driver_instance_id
+        ),
         generation: identity.generation,
         sequence: next_point_sequence(runtime, point_id),
         status_flags: 0,
         schema_version: POINT_VALUE_SCHEMA_VERSION,
     };
-    runtime.publish_point_from_binding(
-        session.control_binding.session_id(),
-        &identity.worker_id,
-        identity.worker_epoch,
-        now_monotonic_ms,
-        point_id.to_owned(),
-        point,
-    ).map_err(AcquisitionRuntimeOwnerError::Point)
+    runtime
+        .publish_point_from_binding(
+            session.control_binding.session_id(),
+            &identity.worker_id,
+            identity.worker_epoch,
+            now_monotonic_ms,
+            point_id.to_owned(),
+            point,
+        )
+        .map_err(AcquisitionRuntimeOwnerError::Point)
 }
 
 fn publish_task_quality(
@@ -699,8 +758,13 @@ fn publish_task_quality(
 ) -> Result<(), AcquisitionRuntimeOwnerError> {
     for point_id in point_ids {
         publish_quality_only(
-            runtime, session, identity, point_id, quality,
-            now_monotonic_ms, now_unix_ns,
+            runtime,
+            session,
+            identity,
+            point_id,
+            quality,
+            now_monotonic_ms,
+            now_unix_ns,
         )?;
     }
     Ok(())
@@ -723,7 +787,10 @@ mod tests {
             transport: AcquisitionTransport::ModbusTcp,
             point_ids: vec!["point-a".into()],
             operation: AcquisitionOperation::ModbusRead {
-                unit_id: 1, function: 3, address: 100, count: 1,
+                unit_id: 1,
+                function: 3,
+                address: 100,
+                count: 1,
             },
             dispatch_sequence: 12,
             timeout: std::time::Duration::from_secs(1),
@@ -750,14 +817,21 @@ mod tests {
     #[test]
     fn acquisition_quality_maps_without_promoting_bad_values() {
         assert_eq!(point_quality(AcquisitionQuality::Good), PointQuality::Good);
-        assert_eq!(point_quality(AcquisitionQuality::Uncertain), PointQuality::Uncertain);
+        assert_eq!(
+            point_quality(AcquisitionQuality::Uncertain),
+            PointQuality::Uncertain
+        );
         assert_eq!(point_quality(AcquisitionQuality::Bad), PointQuality::Bad);
-        assert_eq!(point_quality(AcquisitionQuality::CommLost), PointQuality::CommLost);
+        assert_eq!(
+            point_quality(AcquisitionQuality::CommLost),
+            PointQuality::CommLost
+        );
     }
 
     #[test]
     fn owner_event_fence_requires_exact_inflight_task_sequence_and_correlation() {
-        let (_ingress, queue) = crate::acquisition_runtime_queue::AcquisitionRuntimeIngress::bounded(1).unwrap();
+        let (_ingress, queue) =
+            crate::acquisition_runtime_queue::AcquisitionRuntimeIngress::bounded(1).unwrap();
         let mut owner = AcquisitionRuntimeOwner::new("station-a", 7, queue).unwrap();
         let identity = AcquisitionSessionIdentity {
             station_id: "station-a".into(),
@@ -799,14 +873,34 @@ mod tests {
             }],
         );
         owner.in_flight.insert("worker-a".into(), request);
-        assert!(owner.validate_event_fence(
-            &identity, "station-a", "worker-a", "driver-a", "artifact-a",
-            7, &3, "session-a", "task-a", 12, 99,
-        ).is_ok());
+        assert!(owner
+            .validate_event_fence(
+                &identity,
+                "station-a",
+                "worker-a",
+                "driver-a",
+                "artifact-a",
+                7,
+                &3,
+                "session-a",
+                "task-a",
+                12,
+                99,
+            )
+            .is_ok());
         assert_eq!(
             owner.validate_event_fence(
-                &identity, "station-a", "worker-a", "driver-a", "artifact-a",
-                7, &3, "session-a", "task-a", 12, 100,
+                &identity,
+                "station-a",
+                "worker-a",
+                "driver-a",
+                "artifact-a",
+                7,
+                &3,
+                "session-a",
+                "task-a",
+                12,
+                100,
             ),
             Err(AcquisitionRuntimeOwnerError::SessionIdentityMismatch),
         );
