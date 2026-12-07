@@ -421,7 +421,9 @@ mod platform {
 
 #[cfg(test)]
 mod platform_tests {
-    use super::*;
+    use crate::key_file::{KeyProviderError, ProtectedKeyFile};
+    use std::ffi::OsStr;
+    use std::path::Path;
 
     #[cfg(not(target_os = "linux"))]
     #[test]
