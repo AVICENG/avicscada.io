@@ -10,13 +10,13 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(here, "..");
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function node(projectId) {
+function node(projectId, hasChildren = false) {
   return {
     node_id: `application/${projectId}-app`,
     parent_id: `project/${projectId}`,
     kind: "application",
     display_name: projectId === "alpha" ? "Alpha Application" : "Beta Application",
-    has_children: false,
+    has_children: hasChildren,
     object_revision: 1,
     project_revision: 1,
     config_state: "valid",
@@ -24,7 +24,8 @@ function node(projectId) {
   };
 }
 
-test("switching Project prevents a delayed old tree response from replacing the current view", async () => {
+test("Workbench rejects stale Project/search responses and serializes lazy expansion", async () => {
+  const requests = { betaChildren: 0 };
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://127.0.0.1");
     if (url.pathname === "/engineering-tree/" || url.pathname === "/engineering-tree/index.html") {
@@ -42,15 +43,59 @@ test("switching Project prevents a delayed old tree response from replacing the 
       response.end(await readFile(path.join(webRoot, "tree.js")));
       return;
     }
+
     const match = url.pathname.match(/^\/api\/v1\/projects\/([^/]+)\/tree\/children$/);
-    if (match && url.searchParams.get("parent_id") === `project/${match[1]}`) {
+    if (match) {
       const projectId = match[1];
-      await delay(projectId === "alpha" ? 500 : 20);
+      const parentId = url.searchParams.get("parent_id");
+      let nodes;
+      if (parentId === `project/${projectId}`) {
+        await delay(projectId === "alpha" ? 500 : 20);
+        nodes = [node(projectId, projectId === "beta")];
+      } else if (projectId === "beta" && parentId === "application/beta-app") {
+        requests.betaChildren += 1;
+        await delay(60);
+        nodes = [{
+          node_id: "application/beta-app/station/station-1",
+          parent_id: "application/beta-app",
+          kind: "station",
+          display_name: "Beta Station",
+          has_children: false,
+          object_revision: 1,
+          project_revision: 1,
+          config_state: "valid",
+          capabilities: [],
+        }];
+      } else {
+        nodes = [];
+      }
       if (response.destroyed) return;
       response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-      response.end(JSON.stringify({ nodes: [node(projectId)], total: 1, offset: 0, limit: 100 }));
+      response.end(JSON.stringify({ nodes, total: nodes.length, offset: 0, limit: 100 }));
       return;
     }
+
+    const searchMatch = url.pathname.match(/^\/api\/v1\/projects\/([^/]+)\/tree\/search$/);
+    if (searchMatch) {
+      const query = url.searchParams.get("q");
+      await delay(query === "slow" ? 500 : 20);
+      if (response.destroyed) return;
+      const label = query === "slow" ? "Slow Search Result" : "Fast Search Result";
+      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      response.end(JSON.stringify([{
+        node_id: `search/${query}`,
+        parent_id: `project/${searchMatch[1]}`,
+        kind: "point",
+        display_name: label,
+        has_children: false,
+        object_revision: 1,
+        project_revision: 1,
+        config_state: "valid",
+        capabilities: [],
+      }]));
+      return;
+    }
+
     response.writeHead(404, { "content-type": "application/json" });
     response.end(JSON.stringify({ error: "not_found" }));
   });
@@ -62,15 +107,34 @@ test("switching Project prevents a delayed old tree response from replacing the 
     const page = await browser.newPage();
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
+
     await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=alpha`);
     await page.locator("#project-id").fill("beta");
     await page.locator("#project-form button[type=submit]").click();
     await page.waitForFunction(() => document.querySelector("#status-message")?.textContent.includes("Project beta"));
     await delay(650);
 
-    const visibleTree = await page.locator("#tree-root").innerText();
+    let visibleTree = await page.locator("#tree-root").innerText();
     assert.match(visibleTree, /Beta Application/);
     assert.doesNotMatch(visibleTree, /Alpha Application/);
+
+    const appRow = page.locator(".tree-row").filter({ hasText: "Beta Application" });
+    await appRow.click();
+    await appRow.click();
+    await page.waitForFunction(() => document.querySelector("#tree-root")?.textContent.includes("Beta Station"));
+    assert.equal(requests.betaChildren, 1, "double activation must not issue duplicate child-page requests");
+
+    const search = page.locator("#quick-search");
+    await search.fill("slow");
+    await search.press("Enter");
+    await search.fill("fast");
+    await search.press("Enter");
+    await page.waitForFunction(() => document.querySelector("#status-message")?.textContent.includes("Найдено объектов: 1"));
+    await delay(650);
+
+    visibleTree = await page.locator("#tree-root").innerText();
+    assert.match(visibleTree, /Fast Search Result/);
+    assert.doesNotMatch(visibleTree, /Slow Search Result/);
     assert.deepEqual(pageErrors, []);
   } finally {
     await browser.close();
