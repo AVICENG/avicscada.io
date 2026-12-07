@@ -138,6 +138,19 @@ impl SecretStore {
         Ok(SecretEnvelope(envelope))
     }
 
+    /// Re-encrypt one envelope under a destination store key. The caller
+    /// remains responsible for atomically persisting the returned envelope
+    /// and retaining the old key until the complete migration is verified.
+    pub fn reencrypt_to(
+        &self,
+        context: &str,
+        envelope: &SecretEnvelope,
+        destination: &SecretStore,
+    ) -> Result<SecretEnvelope, SecretStoreError> {
+        let plaintext = self.decrypt(context, envelope)?;
+        destination.encrypt(context, &plaintext)
+    }
+
     /// Decrypt only when the exact original purpose/context is supplied.
     pub fn decrypt(
         &self,
@@ -311,6 +324,35 @@ mod tests {
                 .encrypt(&"x".repeat(MAX_CONTEXT_BYTES + 1), b"seed")
                 .unwrap_err(),
             SecretStoreError::InvalidContext
+        );
+    }
+
+    #[test]
+    fn explicit_rotation_reencrypts_under_new_key_and_old_key_cannot_open_it() {
+        let old_store = store_with_key(21);
+        let new_store = store_with_key(22);
+        let original = old_store
+            .encrypt("totp:user-rotation", b"totp seed bytes")
+            .unwrap();
+
+        let rotated = old_store
+            .reencrypt_to("totp:user-rotation", &original, &new_store)
+            .unwrap();
+
+        assert_ne!(original.as_bytes(), rotated.as_bytes());
+        assert_eq!(
+            &new_store
+                .decrypt("totp:user-rotation", &rotated)
+                .unwrap()[..],
+            b"totp seed bytes"
+        );
+        assert_eq!(
+            old_store.decrypt("totp:user-rotation", &rotated),
+            Err(SecretStoreError::DecryptionFailed)
+        );
+        assert_eq!(
+            old_store.reencrypt_to("totp:wrong-user", &original, &new_store),
+            Err(SecretStoreError::DecryptionFailed)
         );
     }
 
