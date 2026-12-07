@@ -66,6 +66,53 @@ pub struct AcquisitionPlanTask {
     pub timeout: Duration,
 }
 
+impl AcquisitionPlanTask {
+    /// Materialize a scheduler task only from an authenticated active binding.
+    /// The BACnet device instance is supplied by Host from the trusted Worker
+    /// profile; it is deliberately absent from the signed plan.
+    pub(crate) fn to_scheduler_task(
+        &self,
+        binding: &crate::worker_ingress::TrustedWorkerIngressBinding,
+        bacnet_device_instance: Option<u32>,
+        now: std::time::Instant,
+    ) -> Result<crate::acquisition_scheduler::AcquisitionTask, AcquisitionPlanError> {
+        if binding.driver_instance_id() != self.driver_instance_id {
+            return Err(AcquisitionPlanError::ArtifactIdentityMismatch);
+        }
+        let operation = match &self.operation {
+            AcquisitionPlanOperation::ModbusRead { unit_id, function, address } => {
+                crate::acquisition_scheduler::AcquisitionOperation::ModbusRead {
+                    unit_id: *unit_id, function: *function, address: *address, count: 1,
+                }
+            }
+            AcquisitionPlanOperation::BacnetReadProperty {
+                object_type, object_instance, property_id, array_index,
+            } => crate::acquisition_scheduler::AcquisitionOperation::BacnetReadProperty {
+                device_instance: bacnet_device_instance
+                    .filter(|value| *value <= 4_194_303)
+                    .ok_or(AcquisitionPlanError::WorkerProfileMissing)?,
+                object_type: *object_type,
+                object_instance: *object_instance,
+                property_id: *property_id,
+                array_index: *array_index,
+            },
+        };
+        Ok(crate::acquisition_scheduler::AcquisitionTask {
+            task_id: self.task_id.clone(),
+            worker_id: binding.worker_id().to_owned(),
+            driver_instance_id: self.driver_instance_id.clone(),
+            worker_epoch: binding.epoch(),
+            worker_session_id: binding.session_id().to_owned(),
+            transport: self.transport,
+            point_ids: vec![self.point_id.clone()],
+            operation,
+            interval: self.interval,
+            timeout: self.timeout,
+            first_deadline: now + self.interval,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StationAcquisitionPlanV1 {
     pub artifact_id: String,
