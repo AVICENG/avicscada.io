@@ -14,7 +14,7 @@
 use crate::acquisition_uds::{AcquisitionUdsEndpoint, AcquisitionUdsError};
 use crate::station_control_service::{StationDataPlaneError, StationRuntimeControlClient};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -30,6 +30,7 @@ const RUNTIME_BINDING_TIMEOUT: Duration = Duration::from_secs(2);
 pub struct AcquisitionUdsDispatchTask {
     stop: Arc<AtomicBool>,
     join: Option<JoinHandle<Result<(), AcquisitionUdsError>>>,
+    ready: Receiver<Result<(), &'static str>>,
 }
 
 impl AcquisitionUdsDispatchTask {
@@ -56,6 +57,7 @@ impl AcquisitionUdsDispatchTask {
         let task_worker_id = worker_id.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let task_stop = Arc::clone(&stop);
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
 
         let join = match thread::Builder::new()
             .name(format!("avic-avaq-{}", worker_id))
@@ -67,7 +69,11 @@ impl AcquisitionUdsDispatchTask {
                     dispatches,
                     &ingress,
                     &task_stop,
+                    ready_tx.clone(),
                 );
+                if result.is_err() {
+                    let _ = ready_tx.send(Err("avaq_worker_session_install_failed"));
+                }
                 let _ = task_client.unregister_acquisition_dispatch_worker(&task_worker_id);
                 result
             })
@@ -82,7 +88,20 @@ impl AcquisitionUdsDispatchTask {
         Ok(Self {
             stop,
             join: Some(join),
+            ready: ready_rx,
         })
+    }
+
+    /// Wait until the authenticated Worker peer has been installed in Station Runtime.
+    pub fn wait_until_ready(&self, timeout: Duration) -> Result<(), &'static str> {
+        if timeout.is_zero() {
+            return Err("avaq_ready_timeout_invalid");
+        }
+        match self.ready.recv_timeout(timeout) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err("avaq_worker_session_ready_timeout"),
+        }
     }
 
     /// Whether the dedicated transport thread has already exited.
@@ -125,6 +144,7 @@ fn run_worker_transport(
     dispatches: Receiver<crate::acquisition_runtime_owner::AcquisitionDispatchRequest>,
     ingress: &crate::acquisition_runtime_queue::AcquisitionRuntimeIngress,
     stop: &AtomicBool,
+    ready: SyncSender<Result<(), &'static str>>,
 ) -> Result<(), AcquisitionUdsError> {
     let mut connection = endpoint.accept_authenticated()?;
     let acquisition_binding = connection.authenticated_binding().clone();
@@ -148,6 +168,7 @@ fn run_worker_transport(
             RUNTIME_BINDING_TIMEOUT,
         )
         .map_err(map_runtime_error)?;
+    let _ = ready.send(Ok(()));
 
     loop {
         if stop.load(Ordering::Acquire) {
