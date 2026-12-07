@@ -56,3 +56,32 @@ Manifest не открывает инженерные операции, не о�
 - IMPLEMENTED: защищённый read-only capability manifest в Rust HTTP Host.
 - TESTED: тесты добавлены; подтверждение CI для актуального HEAD ожидается.
 - ACCEPTED: NO.
+
+
+## Engineering Tree projection — следующий реализованный слой
+
+Добавлен модуль `avic-engineering-core::engineering_tree`.
+
+Он строит read-only DTO из канонических `SystemProject` и `StationModel`:
+- Project → Application и явно привязанные Station;
+- Station → Network → Protocol Channel → Device → Point;
+- type-qualified stable node IDs (например, `station/<id>`, `point/<id>`), исходный object ID и parent ID;
+- протокол, тип сети, тип значения и единицы — как конфигурационные атрибуты;
+- никакие live values, команды, статусы Worker или выдуманные manufacturer/model не попадают в конфигурационное дерево.
+
+Строгое поведение:
+- каждый Station должен быть связан с проектом через явный `ControllerStation` target;
+- неизвестная ссылка на Station, дублирующийся Station ID и непривязанный Station отклоняются;
+- каждый Station проходит `StationModel::validate()`;
+- лимит проекции — 500 000 узлов;
+- сортировка Station по ID делает результат детерминированным.
+
+Добавлены unit tests на полную иерархию, stable IDs, missing Station, unbound Station и duplicate Station.
+
+**Граница:** это Core projection и тесты, а не HTTP endpoint и не UI cutover. Durable Station Store, scoped read API, endpoint `GET /api/v1/projects/{project_id}/tree`, HTML loader и Windows/Linux CI для нового кода ещё не реализованы/не подтверждены.
+
+### Статус
+- SPECIFIED: DTO и правила принадлежности Station.
+- IMPLEMENTED: canonical tree projection + tests source.
+- TESTED: pending CI; локальная Cargo сборка в этой среде не подтверждена.
+- ACCEPTED: NO.
