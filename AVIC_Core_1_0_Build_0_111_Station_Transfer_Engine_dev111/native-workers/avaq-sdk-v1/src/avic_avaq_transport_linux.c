@@ -126,7 +126,8 @@ avic_avaq_status avic_avaq_client_connect(
     if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &peer_len) != 0
         || (uint32_t)peer.pid != cfg->expected_server_pid
         || (uint32_t)peer.uid != cfg->expected_server_uid
-        || (uint32_t)peer.gid != cfg->expected_server_gid\n        || !process_start_token_matches((uint32_t)peer.pid, cfg->expected_server_start_token)) {
+        || (uint32_t)peer.gid != cfg->expected_server_gid
+        || !process_start_token_matches((uint32_t)peer.pid, cfg->expected_server_start_token)) {
         close(fd); return AVIC_AVAQ_IO_ERROR;
     }
     struct avic_avaq_client *client = calloc(1, sizeof(*client));
