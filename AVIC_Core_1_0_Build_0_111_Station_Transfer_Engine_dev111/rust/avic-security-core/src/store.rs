@@ -1285,7 +1285,11 @@ mod tests {
                 vec![admin_role, viewer_role],
                 vec![admin_grant, viewer_grant],
                 1,
-                RbacAuditContext { timestamp_unix: 200, action: "role.assign".into(), target: "user-02".into() },
+                RbacAuditContext {
+                    timestamp_unix: 200,
+                    action: "role.assign".into(),
+                    target: "user-02".into()
+                },
             ),
             Ok(2)
         );
@@ -1323,7 +1327,11 @@ mod tests {
                 vec![seeded_admin_role()],
                 vec![seeded_admin_grant()],
                 1,
-                RbacAuditContext { timestamp_unix: 200, action: "role.update".into(), target: "security-admin".into() },
+                RbacAuditContext {
+                    timestamp_unix: 200,
+                    action: "role.update".into(),
+                    target: "security-admin".into()
+                },
             ),
             Err(SecurityStoreError::Unauthorized)
         );
@@ -1347,7 +1355,11 @@ mod tests {
                 Vec::new(),
                 Vec::new(),
                 0,
-                RbacAuditContext { timestamp_unix: 200, action: "role.assign".into(), target: "user-02".into() },
+                RbacAuditContext {
+                    timestamp_unix: 200,
+                    action: "role.assign".into(),
+                    target: "user-02".into()
+                },
             ),
             Err(SecurityStoreError::Unauthorized)
         );
@@ -1409,7 +1421,11 @@ mod tests {
                 viewer_roles,
                 grants,
                 1,
-                RbacAuditContext { timestamp_unix: 200, action: "role.assign".into(), target: "project-b".into() },
+                RbacAuditContext {
+                    timestamp_unix: 200,
+                    action: "role.assign".into(),
+                    target: "project-b".into()
+                },
             ),
             Err(SecurityStoreError::Unauthorized)
         );
@@ -1492,7 +1508,11 @@ mod tests {
                     new_project_grant
                 ],
                 1,
-                RbacAuditContext { timestamp_unix: 200, action: "role.assign".into(), target: "project-b".into() },
+                RbacAuditContext {
+                    timestamp_unix: 200,
+                    action: "role.assign".into(),
+                    target: "project-b".into()
+                },
             ),
             Err(SecurityStoreError::Unauthorized)
         );
@@ -1518,7 +1538,11 @@ mod tests {
                 Vec::new(),
                 Vec::new(),
                 1,
-                RbacAuditContext { timestamp_unix: 200, action: "role.revoke".into(), target: "last-admin".into() },
+                RbacAuditContext {
+                    timestamp_unix: 200,
+                    action: "role.revoke".into(),
+                    target: "last-admin".into()
+                },
             ),
             Err(SecurityStoreError::LastAdminRequired)
         );
