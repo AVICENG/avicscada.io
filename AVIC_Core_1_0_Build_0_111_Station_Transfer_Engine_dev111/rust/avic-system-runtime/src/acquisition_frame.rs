@@ -177,6 +177,121 @@ pub fn validate_acquisition_frame(
     })
 }
 
+fn encode_typed_payload<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, AcquisitionFrameError> {
+    serde_json::to_vec(value).map_err(|error| AcquisitionFrameError::Io(error.to_string()))
+}
+
+fn decode_typed_payload<T: serde::de::DeserializeOwned>(
+    payload: &[u8],
+) -> Result<T, AcquisitionFrameError> {
+    serde_json::from_slice(payload).map_err(|error| AcquisitionFrameError::Io(error.to_string()))
+}
+
+pub fn encode_dispatch_receipt_frame(
+    receipt: &crate::acquisition_contract::AcquisitionDispatchReceipt,
+    request: &crate::acquisition_contract::AcquisitionReadRequest,
+) -> Result<Vec<u8>, AcquisitionFrameError> {
+    receipt.validate_for(request)
+        .map_err(|error| AcquisitionFrameError::Io(format!("invalid dispatch receipt: {error:?}")))?;
+    encode_acquisition_frame(
+        AcquisitionFrameKind::DispatchAccepted,
+        receipt.dispatch_sequence,
+        receipt.correlation_id,
+        &encode_typed_payload(receipt)?,
+    )
+}
+
+pub fn decode_dispatch_receipt_frame(
+    frame: &[u8],
+    request: &crate::acquisition_contract::AcquisitionReadRequest,
+) -> Result<crate::acquisition_contract::AcquisitionDispatchReceipt, AcquisitionFrameError> {
+    let header = validate_acquisition_frame(frame)?;
+    if header.kind != AcquisitionFrameKind::DispatchAccepted {
+        return Err(AcquisitionFrameError::UnexpectedKind {
+            expected: AcquisitionFrameKind::DispatchAccepted,
+            actual: header.kind,
+        });
+    }
+    if header.sequence != request.dispatch_sequence || header.correlation_id != request.correlation_id {
+        return Err(AcquisitionFrameError::InvalidCorrelation);
+    }
+    let receipt: crate::acquisition_contract::AcquisitionDispatchReceipt =
+        decode_typed_payload(&frame[ACQUISITION_FRAME_HEADER_SIZE..])?;
+    receipt.validate_for(request)
+        .map_err(|error| AcquisitionFrameError::Io(format!("invalid dispatch receipt: {error:?}")))?;
+    Ok(receipt)
+}
+
+pub fn encode_protocol_response_frame(
+    response: &crate::acquisition_contract::AcquisitionProtocolResponse,
+    request: &crate::acquisition_contract::AcquisitionReadRequest,
+) -> Result<Vec<u8>, AcquisitionFrameError> {
+    response.validate_for(request)
+        .map_err(|error| AcquisitionFrameError::Io(format!("invalid protocol response: {error:?}")))?;
+    encode_acquisition_frame(
+        AcquisitionFrameKind::ProtocolResponse,
+        response.dispatch_sequence,
+        response.correlation_id,
+        &encode_typed_payload(response)?,
+    )
+}
+
+pub fn decode_protocol_response_frame(
+    frame: &[u8],
+    request: &crate::acquisition_contract::AcquisitionReadRequest,
+) -> Result<crate::acquisition_contract::AcquisitionProtocolResponse, AcquisitionFrameError> {
+    let header = validate_acquisition_frame(frame)?;
+    if header.kind != AcquisitionFrameKind::ProtocolResponse {
+        return Err(AcquisitionFrameError::UnexpectedKind {
+            expected: AcquisitionFrameKind::ProtocolResponse,
+            actual: header.kind,
+        });
+    }
+    if header.sequence != request.dispatch_sequence || header.correlation_id != request.correlation_id {
+        return Err(AcquisitionFrameError::InvalidCorrelation);
+    }
+    let response: crate::acquisition_contract::AcquisitionProtocolResponse =
+        decode_typed_payload(&frame[ACQUISITION_FRAME_HEADER_SIZE..])?;
+    response.validate_for(request)
+        .map_err(|error| AcquisitionFrameError::Io(format!("invalid protocol response: {error:?}")))?;
+    Ok(response)
+}
+
+pub fn encode_dispatch_nack_frame(
+    nack: &crate::acquisition_contract::AcquisitionDispatchNack,
+    request: &crate::acquisition_contract::AcquisitionReadRequest,
+) -> Result<Vec<u8>, AcquisitionFrameError> {
+    nack.validate_for(request)
+        .map_err(|error| AcquisitionFrameError::Io(format!("invalid dispatch NACK: {error:?}")))?;
+    encode_acquisition_frame(
+        AcquisitionFrameKind::Nack,
+        nack.dispatch_sequence,
+        nack.correlation_id,
+        &encode_typed_payload(nack)?,
+    )
+}
+
+pub fn decode_dispatch_nack_frame(
+    frame: &[u8],
+    request: &crate::acquisition_contract::AcquisitionReadRequest,
+) -> Result<crate::acquisition_contract::AcquisitionDispatchNack, AcquisitionFrameError> {
+    let header = validate_acquisition_frame(frame)?;
+    if header.kind != AcquisitionFrameKind::Nack {
+        return Err(AcquisitionFrameError::UnexpectedKind {
+            expected: AcquisitionFrameKind::Nack,
+            actual: header.kind,
+        });
+    }
+    if header.sequence != request.dispatch_sequence || header.correlation_id != request.correlation_id {
+        return Err(AcquisitionFrameError::InvalidCorrelation);
+    }
+    let nack: crate::acquisition_contract::AcquisitionDispatchNack =
+        decode_typed_payload(&frame[ACQUISITION_FRAME_HEADER_SIZE..])?;
+    nack.validate_for(request)
+        .map_err(|error| AcquisitionFrameError::Io(format!("invalid dispatch NACK: {error:?}")))?;
+    Ok(nack)
+}
+
 /// Encode a typed read request into the dedicated acquisition frame.
 pub fn encode_read_request_frame(
     request: &crate::acquisition_contract::AcquisitionReadRequest,
