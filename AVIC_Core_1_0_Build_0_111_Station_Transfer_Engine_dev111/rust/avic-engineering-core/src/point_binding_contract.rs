@@ -166,7 +166,7 @@ pub fn validate_point_binding(
 
     let point_type = point_value_type_to_port_type(&point.value_type)?;
     validate_fbd_derived_owner(point, application, registry, &point_type)?;
-    let is_fbd_derived = matches!(point.owner, PointOwner::FbdDerived { .. });
+    let is_fbd_derived = matches!(&point.owner, PointOwner::FbdDerived { .. });
 
     match &request.consumer {
         PointBindingConsumer::FbdInput {
