@@ -112,6 +112,20 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME bacnet-avaq-contract COMMAND avic-bacnet-avaq-contract-tests)
 
+  add_executable(avic-bacnet-acquisition-queue-tests
+    tests/test_acquisition_queue.c
+    src/bacnet_acquisition_queue_v1.c)
+  target_include_directories(avic-bacnet-acquisition-queue-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(avic-bacnet-acquisition-queue-tests PRIVATE ${JANSSON_TARGET})
+  if(MSVC)
+    target_compile_options(avic-bacnet-acquisition-queue-tests PRIVATE /W4 /WX)
+    target_compile_definitions(avic-bacnet-acquisition-queue-tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+  else()
+    target_compile_options(avic-bacnet-acquisition-queue-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME bacnet-acquisition-queue COMMAND avic-bacnet-acquisition-queue-tests)
+
   add_executable(avic-bacnet-value-codec-tests
     tests/test_value_codec.c
     src/value_codec.c)
