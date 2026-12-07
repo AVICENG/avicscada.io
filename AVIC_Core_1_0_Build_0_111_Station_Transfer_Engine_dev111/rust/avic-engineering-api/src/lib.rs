@@ -31,8 +31,11 @@ use std::{
     time::Duration,
 };
 use avic_system_runtime::{
-    station_control_service::{StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
-    station_runtime::{PointQuality, StationRuntimeState},
+    station_control_service::{
+        StationRuntimeControlClient, StationRuntimeControlService, MAX_POINT_SNAPSHOT_PAGE,
+    },
+    station_runtime::{PointQuality, StationRuntime, StationRuntimeState},
+    station_control_service::StationMonotonicClock,
 };
 use tokio::{sync::Semaphore, task, time};
 
@@ -577,10 +580,55 @@ mod tests {
             id: "site-a".into(),
             name: "Site A".into(),
             revision: 1,
-            applications: vec![],
+            applications: vec![Application {
+                id: "scada-app".into(),
+                name: "SCADA".into(),
+                kind: ApplicationKind::Scada,
+                target: ExecutionTarget::ScadaHost {
+                    host_id: "host-a".into(),
+                },
+                revision: 1,
+                graph: Default::default(),
+                pages: vec![],
+            }],
         };
         let store = DurableProjectStore::open(root.path()).unwrap();
         store.create(project, "test-engineer", &registry).unwrap();
+        store
+            .create_station_domain(
+                StationDomainDocument {
+                    schema_version: STATION_MODEL_SCHEMA_VERSION,
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    application_revision: 1,
+                    revision: 1,
+                    driver_catalog: vec![],
+                    stations: vec![Station {
+                        id: "station-a".into(),
+                        name: "Main Station".into(),
+                        revision: 1,
+                        networks: vec![],
+                        points: vec![Point {
+                            id: "space.temp".into(),
+                            name: "Space Temperature".into(),
+                            revision: 1,
+                            value_type: PointValueType {
+                                scalar: ScalarType::F64,
+                                dimension: UnitDimension::Temperature,
+                                unit_code: "degC".into(),
+                            },
+                            direction: PointDirection::Input,
+                            access: PointAccess::ReadOnly,
+                            owner: PointOwner::Virtual,
+                            quality_semantics: QualitySemantics::NotProvidedBySource,
+                        }],
+                    }],
+                    discovery_inbox: vec![],
+                },
+                "test-engineer",
+                &registry,
+            )
+            .unwrap();
         let service = EngineeringTreeReadService::new(store, registry);
         (router(service), root)
     }
@@ -688,6 +736,106 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn runtime_overlay_returns_generation_and_preserves_missing_point_value() {
+        let root = tempdir().unwrap();
+        let registry = standard_logic_block_registry().unwrap();
+        let project = SystemProject {
+            id: "site-a".into(),
+            name: "Site A".into(),
+            revision: 1,
+            applications: vec![Application {
+                id: "scada-app".into(),
+                name: "SCADA".into(),
+                kind: ApplicationKind::Scada,
+                target: ExecutionTarget::ScadaHost {
+                    host_id: "host-a".into(),
+                },
+                revision: 1,
+                graph: Default::default(),
+                pages: vec![],
+            }],
+        };
+        let store = DurableProjectStore::open(root.path()).unwrap();
+        store.create(project, "test-engineer", &registry).unwrap();
+        store
+            .create_station_domain(
+                StationDomainDocument {
+                    schema_version: STATION_MODEL_SCHEMA_VERSION,
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    application_revision: 1,
+                    revision: 1,
+                    driver_catalog: vec![],
+                    stations: vec![Station {
+                        id: "station-a".into(),
+                        name: "Main Station".into(),
+                        revision: 1,
+                        networks: vec![],
+                        points: vec![Point {
+                            id: "space.temp".into(),
+                            name: "Space Temperature".into(),
+                            revision: 1,
+                            value_type: PointValueType {
+                                scalar: ScalarType::F64,
+                                dimension: UnitDimension::Temperature,
+                                unit_code: "degC".into(),
+                            },
+                            direction: PointDirection::Input,
+                            access: PointAccess::ReadOnly,
+                            owner: PointOwner::Virtual,
+                            quality_semantics: QualitySemantics::NotProvidedBySource,
+                        }],
+                    }],
+                    discovery_inbox: vec![],
+                },
+                "test-engineer",
+                &registry,
+            )
+            .unwrap();
+        let tree = EngineeringTreeReadService::new(store, registry);
+        let runtime = StationRuntime::new("station-a", 7).unwrap();
+        let runtime = StationRuntimeControlService::start(
+            runtime,
+            StationMonotonicClock::new(),
+        )
+        .unwrap();
+        let client = runtime.client();
+        let key = RuntimeStationKey {
+            project_id: "site-a".into(),
+            application_id: "scada-app".into(),
+            station_id: "station-a".into(),
+        };
+        let app = router_with_runtime(tree, BTreeMap::from([(key, client)]));
+        let principal = EngineeringPrincipal::new(
+            "test-engineer",
+            [TREE_READ_SCOPE.to_owned(), RUNTIME_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/runtime/points")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let snapshot: RuntimePointSnapshotDto = serde_json::from_slice(&body).unwrap();
+        assert_eq!(snapshot.station_id, "station-a");
+        assert_eq!(snapshot.application_revision, 1);
+        assert_eq!(snapshot.station_revision, 1);
+        assert_eq!(snapshot.generation, Some(7));
+        assert_eq!(snapshot.runtime_state, "prepared");
+        assert_eq!(snapshot.points.len(), 1);
+        assert_eq!(snapshot.points[0].point_id, "space.temp");
+        assert!(snapshot.points[0].value.is_none());
+        runtime.shutdown().unwrap();
     }
 
     #[tokio::test]
