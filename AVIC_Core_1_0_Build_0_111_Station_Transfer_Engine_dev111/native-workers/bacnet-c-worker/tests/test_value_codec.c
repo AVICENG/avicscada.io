@@ -130,14 +130,19 @@ static int expect_ack_match(const char *name, uint32_t expected_object_type,
 int main(void)
 {
     int failures = 0;
+    fprintf(stderr, "[codec] failures += !expect_ack_match(\"ack_exact_tuple\", 0u, 42u, 85u, UINT32_MAX,\n");
     failures += !expect_ack_match("ack_exact_tuple", 0u, 42u, 85u, UINT32_MAX,
         0u, 42u, 85u, UINT32_MAX, 1);
+    fprintf(stderr, "[codec] failures += !expect_ack_match(\"ack_wrong_object_type\", 0u, 42u, 85u, UINT32_MAX,\n");
     failures += !expect_ack_match("ack_wrong_object_type", 0u, 42u, 85u, UINT32_MAX,
         1u, 42u, 85u, UINT32_MAX, 0);
+    fprintf(stderr, "[codec] failures += !expect_ack_match(\"ack_wrong_object_instance\", 0u, 42u, 85u, UINT32_MAX,\n");
     failures += !expect_ack_match("ack_wrong_object_instance", 0u, 42u, 85u, UINT32_MAX,
         0u, 43u, 85u, UINT32_MAX, 0);
+    fprintf(stderr, "[codec] failures += !expect_ack_match(\"ack_wrong_property\", 0u, 42u, 85u, UINT32_MAX,\n");
     failures += !expect_ack_match("ack_wrong_property", 0u, 42u, 85u, UINT32_MAX,
         0u, 42u, 111u, UINT32_MAX, 0);
+    fprintf(stderr, "[codec] failures += !expect_ack_match(\"ack_wrong_array_index\", 0u, 42u, 85u, UINT32_MAX,\n");
     failures += !expect_ack_match("ack_wrong_array_index", 0u, 42u, 85u, UINT32_MAX,
         0u, 42u, 85u, 0u, 0);
     const uint8_t null_value[] = { 0x00 };
@@ -158,23 +163,41 @@ int main(void)
     const uint8_t time_value[] = { 0xb4, 0x0e, 0x23, 0x30, 0x19 };
     const uint8_t object_id[] = { 0xc4, 0x00, 0x00, 0x00, 0x2a };
 
+    fprintf(stderr, "[codec] failures += !expect_type(\"null\", null_value, sizeof(null_value), \"null\")\n");
     failures += !expect_type("null", null_value, sizeof(null_value), "null");
+    fprintf(stderr, "[codec] failures += !expect_type(\"boolean\", boolean_true, sizeof(boolean_true), \"boolean\")\n");
     failures += !expect_type("boolean", boolean_true, sizeof(boolean_true), "boolean");
+    fprintf(stderr, "[codec] failures += !expect_boolean(\"boolean-value\", boolean_true, sizeof(boolean_true), 1)\n");
     failures += !expect_boolean("boolean-value", boolean_true, sizeof(boolean_true), 1);
+    fprintf(stderr, "[codec] failures += !expect_number(\"unsigned\", unsigned_42, sizeof(unsigned_42), \"unsigned\", 42.0)\n");
     failures += !expect_number("unsigned", unsigned_42, sizeof(unsigned_42), "unsigned", 42.0);
+    fprintf(stderr, "[codec] failures += !expect_number(\"signed\", signed_minus_one, sizeof(signed_minus_one), \"signed\", -1.0)\n");
     failures += !expect_number("signed", signed_minus_one, sizeof(signed_minus_one), "signed", -1.0);
+    fprintf(stderr, "[codec] failures += !expect_number(\"real\", real_23_5, sizeof(real_23_5), \"real\", 23.5)\n");
     failures += !expect_number("real", real_23_5, sizeof(real_23_5), "real", 23.5);
+    fprintf(stderr, "[codec] failures += !expect_number(\"double\", double_1_25, sizeof(double_1_25), \"double\", 1.25)\n");
     failures += !expect_number("double", double_1_25, sizeof(double_1_25), "double", 1.25);
+    fprintf(stderr, "[codec] failures += !expect_type(\"enumerated\", enumerated_7, sizeof(enumerated_7), \"enumerated\")\n");
     failures += !expect_type("enumerated", enumerated_7, sizeof(enumerated_7), "enumerated");
+    fprintf(stderr, "[codec] failures += !expect_type(\"character-string\", character_ok, sizeof(character_ok), \"character_strin\n");
     failures += !expect_type("character-string", character_ok, sizeof(character_ok), "character_string");
+    fprintf(stderr, "[codec] failures += !expect_text(\"character-string-content\", character_ok, sizeof(character_ok), \"OK\")\n");
     failures += !expect_text("character-string-content", character_ok, sizeof(character_ok), "OK");
+    fprintf(stderr, "[codec] failures += !expect_type(\"octet-string\", octets, sizeof(octets), \"octet_string\")\n");
     failures += !expect_type("octet-string", octets, sizeof(octets), "octet_string");
+    fprintf(stderr, "[codec] failures += !expect_text(\"octet-string-hex\", octets, sizeof(octets), \"aabb\")\n");
     failures += !expect_text("octet-string-hex", octets, sizeof(octets), "aabb");
+    fprintf(stderr, "[codec] failures += !expect_type(\"bit-string\", bit_string, sizeof(bit_string), \"bit_string\")\n");
     failures += !expect_type("bit-string", bit_string, sizeof(bit_string), "bit_string");
+    fprintf(stderr, "[codec] failures += !expect_invalid(\"truncated-real\", truncated_real, sizeof(truncated_real))\n");
     failures += !expect_invalid("truncated-real", truncated_real, sizeof(truncated_real));
+    fprintf(stderr, "[codec] failures += !expect_invalid(\"trailing-data\", trailing_data, sizeof(trailing_data))\n");
     failures += !expect_invalid("trailing-data", trailing_data, sizeof(trailing_data));
+    fprintf(stderr, "[codec] failures += !expect_date(date_value, sizeof(date_value))\n");
     failures += !expect_date(date_value, sizeof(date_value));
+    fprintf(stderr, "[codec] failures += !expect_time(time_value, sizeof(time_value))\n");
     failures += !expect_time(time_value, sizeof(time_value));
+    fprintf(stderr, "[codec] failures += !expect_object_id(object_id, sizeof(object_id))\n");
     failures += !expect_object_id(object_id, sizeof(object_id));
 
     if (failures) {
