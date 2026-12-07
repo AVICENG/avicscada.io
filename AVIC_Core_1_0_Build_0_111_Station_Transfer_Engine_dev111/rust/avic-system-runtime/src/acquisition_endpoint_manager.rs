@@ -1,0 +1,399 @@
+//! Host-owned lifecycle registry for authenticated AVAQ acquisition endpoints.
+//!
+//! Platform endpoint construction/authentication remains in acquisition_uds and
+//! acquisition_named_pipe. This manager owns the dispatch task and immutable
+//! configure descriptor for each Worker, rejects duplicate registrations, and
+//! joins the transport task before releasing the descriptor. It is deliberately
+//! separate from the AVWK telemetry endpoint managers.
+
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use crate::station_control_service::StationRuntimeControlClient;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcquisitionEndpointIdentity {
+    pub worker_id: String,
+    pub artifact_generation: u64,
+    pub runtime_generation: u64,
+    pub epoch: u64,
+    pub session_id: String,
+}
+
+impl AcquisitionEndpointIdentity {
+    fn validate(&self) -> Result<(), &'static str> {
+        for value in [&self.worker_id, &self.session_id] {
+            if value.trim().is_empty() || value.len() > 128 {
+                return Err("avaq_endpoint_identity_invalid");
+            }
+        }
+        if self.artifact_generation == 0
+            || self.runtime_generation == 0
+            || self.epoch == 0
+            || self.runtime_generation != self.epoch
+        {
+            return Err("avaq_endpoint_generation_invalid");
+        }
+        Ok(())
+    }
+}
+
+/// Validate the complete Host-generated descriptor before it is injected into
+/// the C Worker Configure payload. OS credentials are never caller-provided.
+pub fn validate_acquisition_descriptor(
+    descriptor: &Value,
+    identity: &AcquisitionEndpointIdentity,
+) -> Result<(), &'static str> {
+    identity.validate()?;
+    let object = descriptor
+        .as_object()
+        .ok_or("avaq_endpoint_descriptor_not_object")?;
+
+    let mut allowed = vec![
+        "endpoint",
+        "expected_server_pid",
+        "connect_timeout_ms",
+        "io_timeout_ms",
+        "worker_id",
+        "generation",
+        "runtime_generation",
+        "epoch",
+        "session_id",
+    ];
+    #[cfg(windows)]
+    allowed.push("expected_server_sid");
+    #[cfg(unix)]
+    {
+        allowed.push("expected_server_uid");
+        allowed.push("expected_server_gid");
+    }
+
+    if object.len() != allowed.len() || object.keys().any(|key| !allowed.contains(&key.as_str())) {
+        return Err("avaq_endpoint_descriptor_fields_invalid");
+    }
+    object
+        .get("endpoint")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty() && value.len() <= 240)
+        .ok_or("avaq_endpoint_path_invalid")?;
+    object
+        .get("expected_server_pid")
+        .and_then(Value::as_u64)
+        .filter(|value| *value > 0 && *value <= u32::MAX as u64)
+        .ok_or("avaq_endpoint_server_pid_invalid")?;
+    for key in ["connect_timeout_ms", "io_timeout_ms"] {
+        object
+            .get(key)
+            .and_then(Value::as_u64)
+            .filter(|value| (1..=60_000).contains(value))
+            .ok_or("avaq_endpoint_timeout_invalid")?;
+    }
+    #[cfg(unix)]
+    for key in ["expected_server_uid", "expected_server_gid"] {
+        object
+            .get(key)
+            .and_then(Value::as_u64)
+            .filter(|value| *value <= u32::MAX as u64)
+            .ok_or("avaq_endpoint_os_identity_invalid")?;
+    }
+    #[cfg(windows)]
+    object
+        .get("expected_server_sid")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty() && value.len() <= 183)
+        .ok_or("avaq_endpoint_os_identity_invalid")?;
+
+    if object.get("worker_id").and_then(Value::as_str) != Some(identity.worker_id.as_str())
+        || object.get("generation").and_then(Value::as_u64)
+            != Some(identity.artifact_generation)
+        || object.get("runtime_generation").and_then(Value::as_u64)
+            != Some(identity.runtime_generation)
+        || object.get("epoch").and_then(Value::as_u64) != Some(identity.epoch)
+        || object.get("session_id").and_then(Value::as_str) != Some(identity.session_id.as_str())
+    {
+        return Err("avaq_endpoint_descriptor_identity_mismatch");
+    }
+    Ok(())
+}
+
+enum RunningAcquisitionTask {
+    #[cfg(target_os = "linux")]
+    Uds(crate::acquisition_uds_dispatch::AcquisitionUdsDispatchTask),
+    #[cfg(windows)]
+    NamedPipe(crate::acquisition_named_pipe::AcquisitionNamedPipeDispatchTask),
+}
+
+impl RunningAcquisitionTask {
+    fn is_finished(&self) -> bool {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::Uds(task) => task.is_finished(),
+            #[cfg(windows)]
+            Self::NamedPipe(task) => task.is_finished(),
+        }
+    }
+
+    fn shutdown(self) -> Result<(), String> {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::Uds(task) => task.shutdown().map_err(|error| format!("{error:?}")),
+            #[cfg(windows)]
+            Self::NamedPipe(task) => task.shutdown().map_err(|error| format!("{error:?}")),
+        }
+    }
+}
+
+struct ManagedEndpoint {
+    identity: AcquisitionEndpointIdentity,
+    descriptor: Value,
+    task: RunningAcquisitionTask,
+}
+
+/// Owns AVAQ transport task lifetimes independently from AVWK telemetry.
+///
+/// The platform listener is created and bound before attach_* is called. The
+/// dispatch task takes ownership of that listener, authenticates the Worker,
+/// and installs the session with Station Runtime. A successful attach means
+/// only that the task was created; it does NOT mean the Worker has connected.
+/// The caller must still await the lifecycle AVAQ-session-ready acknowledgement
+/// before allowing Worker START.
+#[derive(Default)]
+pub struct AcquisitionEndpointManager {
+    endpoints: BTreeMap<String, ManagedEndpoint>,
+}
+
+impl AcquisitionEndpointManager {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn attach_uds(
+        &mut self,
+        identity: AcquisitionEndpointIdentity,
+        descriptor: Value,
+        endpoint: crate::acquisition_uds::AcquisitionUdsEndpoint,
+        runtime_client: StationRuntimeControlClient,
+    ) -> Result<(), &'static str> {
+        validate_acquisition_descriptor(&descriptor, &identity)?;
+        if self.endpoints.contains_key(&identity.worker_id) {
+            return Err("avaq_endpoint_worker_already_registered");
+        }
+        let task = crate::acquisition_uds_dispatch::AcquisitionUdsDispatchTask::spawn(
+            endpoint,
+            runtime_client,
+            identity.worker_id.clone(),
+        )
+        .map_err(|_| "avaq_endpoint_dispatch_task_start_failed")?;
+        self.endpoints.insert(
+            identity.worker_id.clone(),
+            ManagedEndpoint {
+                identity,
+                descriptor,
+                task: RunningAcquisitionTask::Uds(task),
+            },
+        );
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub fn attach_named_pipe(
+        &mut self,
+        identity: AcquisitionEndpointIdentity,
+        descriptor: Value,
+        endpoint: crate::acquisition_named_pipe::AcquisitionNamedPipeEndpoint,
+        runtime_client: StationRuntimeControlClient,
+    ) -> Result<(), &'static str> {
+        validate_acquisition_descriptor(&descriptor, &identity)?;
+        if self.endpoints.contains_key(&identity.worker_id) {
+            return Err("avaq_endpoint_worker_already_registered");
+        }
+        let task = crate::acquisition_named_pipe::AcquisitionNamedPipeDispatchTask::spawn(
+            endpoint,
+            runtime_client,
+            identity.worker_id.clone(),
+        )
+        .map_err(|_| "avaq_endpoint_dispatch_task_start_failed")?;
+        self.endpoints.insert(
+            identity.worker_id.clone(),
+            ManagedEndpoint {
+                identity,
+                descriptor,
+                task: RunningAcquisitionTask::NamedPipe(task),
+            },
+        );
+        Ok(())
+    }
+
+    pub fn descriptor(&self, worker_id: &str) -> Option<&Value> {
+        self.endpoints.get(worker_id).map(|entry| &entry.descriptor)
+    }
+
+    pub fn identity(&self, worker_id: &str) -> Option<&AcquisitionEndpointIdentity> {
+        self.endpoints.get(worker_id).map(|entry| &entry.identity)
+    }
+
+    /// Finished tasks remain registered until Supervisor explicitly reaps and
+    /// releases their Worker session; this method is diagnostic, not cleanup.
+    pub fn task_finished(&self, worker_id: &str) -> Option<bool> {
+        self.endpoints.get(worker_id).map(|entry| entry.task.is_finished())
+    }
+
+    /// Remove the endpoint descriptor only after its transport thread has been
+    /// joined. The caller must revoke the matching Runtime binding and reap the
+    /// Worker process as part of the surrounding Supervisor transaction.
+    pub fn stop_worker(&mut self, worker_id: &str) -> Result<bool, String> {
+        let Some(entry) = self.endpoints.remove(worker_id) else {
+            return Ok(false);
+        };
+        entry.task.shutdown()?;
+        Ok(true)
+    }
+
+    pub fn stop_all(&mut self) -> Vec<(String, Result<(), String>)> {
+        let endpoints = std::mem::take(&mut self.endpoints);
+        endpoints
+            .into_iter()
+            .map(|(worker_id, entry)| (worker_id, entry.task.shutdown()))
+            .collect()
+    }
+
+    pub fn registered_workers(&self) -> Vec<String> {
+        self.endpoints.keys().cloned().collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.endpoints.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.endpoints.is_empty()
+    }
+
+    /// Maximum transport join wait is bounded by the endpoint's configured
+    /// I/O deadline (1..=60 s); this is not a process-reap confirmation.
+    pub fn maximum_join_wait(io_timeout_ms: u64) -> Result<Duration, &'static str> {
+        if !(1..=60_000).contains(&io_timeout_ms) {
+            return Err("avaq_endpoint_timeout_invalid");
+        }
+        Ok(Duration::from_millis(io_timeout_ms))
+    }
+}
+
+impl Drop for AcquisitionEndpointManager {
+    fn drop(&mut self) {
+        let _ = self.stop_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn identity() -> AcquisitionEndpointIdentity {
+        AcquisitionEndpointIdentity {
+            worker_id: "worker-1".into(),
+            artifact_generation: 7,
+            runtime_generation: 12,
+            epoch: 12,
+            session_id: "session-12".into(),
+        }
+    }
+
+    fn descriptor() -> Value {
+        let mut value = serde_json::json!({
+            "endpoint": "/run/avic/avaq/worker-1.sock",
+            "expected_server_pid": 100,
+            "connect_timeout_ms": 1000,
+            "io_timeout_ms": 2000,
+            "worker_id": "worker-1",
+            "generation": 7,
+            "runtime_generation": 12,
+            "epoch": 12,
+            "session_id": "session-12"
+        });
+        #[cfg(unix)]
+        {
+            value["expected_server_uid"] = serde_json::json!(1000);
+            value["expected_server_gid"] = serde_json::json!(1000);
+        }
+        #[cfg(windows)]
+        {
+            value["expected_server_sid"] = serde_json::json!("S-1-5-21-100");
+        }
+        value
+    }
+
+    #[test]
+    fn accepts_exact_descriptor_for_active_worker_session() {
+        validate_acquisition_descriptor(&descriptor(), &identity()).unwrap();
+    }
+
+    #[test]
+    fn rejects_worker_generation_epoch_and_session_mismatch() {
+        let mut value = descriptor();
+        value["worker_id"] = serde_json::json!("worker-other");
+        assert_eq!(
+            validate_acquisition_descriptor(&value, &identity()),
+            Err("avaq_endpoint_descriptor_identity_mismatch")
+        );
+
+        let mut value = descriptor();
+        value["epoch"] = serde_json::json!(11);
+        assert_eq!(
+            validate_acquisition_descriptor(&value, &identity()),
+            Err("avaq_endpoint_descriptor_identity_mismatch")
+        );
+
+        let mut value = descriptor();
+        value["session_id"] = serde_json::json!("old-session");
+        assert_eq!(
+            validate_acquisition_descriptor(&value, &identity()),
+            Err("avaq_endpoint_descriptor_identity_mismatch")
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_fields_and_unbounded_timeouts() {
+        let mut value = descriptor();
+        value["caller_supplied_pid"] = serde_json::json!(100);
+        assert_eq!(
+            validate_acquisition_descriptor(&value, &identity()),
+            Err("avaq_endpoint_descriptor_fields_invalid")
+        );
+
+        let mut value = descriptor();
+        value["io_timeout_ms"] = serde_json::json!(60_001);
+        assert_eq!(
+            validate_acquisition_descriptor(&value, &identity()),
+            Err("avaq_endpoint_timeout_invalid")
+        );
+    }
+
+    #[test]
+    fn runtime_generation_must_equal_epoch() {
+        let mut value = identity();
+        value.runtime_generation = 13;
+        assert_eq!(
+            validate_acquisition_descriptor(&descriptor(), &value),
+            Err("avaq_endpoint_generation_invalid")
+        );
+    }
+
+    #[test]
+    fn join_deadline_is_bounded() {
+        assert_eq!(
+            AcquisitionEndpointManager::maximum_join_wait(60_000),
+            Ok(Duration::from_secs(60))
+        );
+        assert_eq!(
+            AcquisitionEndpointManager::maximum_join_wait(0),
+            Err("avaq_endpoint_timeout_invalid")
+        );
+        assert_eq!(
+            AcquisitionEndpointManager::maximum_join_wait(60_001),
+            Err("avaq_endpoint_timeout_invalid")
+        );
+    }
+}
