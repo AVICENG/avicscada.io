@@ -87,10 +87,19 @@ fn error(status: StatusCode, code: &'static str) -> Response {
 
 fn session_token(headers: &HeaderMap) -> Option<String> {
     let raw = headers.get(header::COOKIE)?.to_str().ok()?;
-    raw.split(';').find_map(|part| {
-        let (name, value) = part.trim().split_once('=')?;
-        (name == SESSION_COOKIE && !value.is_empty()).then(|| value.to_owned())
-    })
+    let mut found = None;
+    for part in raw.split(';') {
+        let Some((name, value)) = part.trim().split_once('=') else {
+            continue;
+        };
+        if name == SESSION_COOKIE {
+            if found.is_some() || value.is_empty() {
+                return None;
+            }
+            found = Some(value.to_owned());
+        }
+    }
+    found
 }
 
 fn same_origin(headers: &HeaderMap) -> bool {
