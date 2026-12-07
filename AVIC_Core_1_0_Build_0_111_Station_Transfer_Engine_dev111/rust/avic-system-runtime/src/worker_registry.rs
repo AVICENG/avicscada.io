@@ -373,6 +373,46 @@ impl PreparedWorkerInstance {
         config.insert("data_plane".to_owned(), descriptor);
         Ok(())
     }
+
+    /// Attach the AVAQ acquisition descriptor independently from the AVWK
+    /// telemetry data_plane descriptor. The descriptor is accepted only when
+    /// its Worker/Artifact/Runtime generation/Session tuple matches the
+    /// Supervisor-issued identity.
+    pub fn inject_acquisition_descriptor(
+        &mut self,
+        descriptor: serde_json::Value,
+        identity: crate::acquisition_endpoint_manager::AcquisitionEndpointIdentity,
+    ) -> io::Result<()> {
+        crate::acquisition_endpoint_manager::validate_acquisition_descriptor(
+            &descriptor,
+            &identity,
+        )
+        .map_err(invalid)?;
+
+        let config = self
+            .spec
+            .initial_config
+            .as_mut()
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or_else(|| invalid("prepared Worker config must be an object"))?;
+        let protocol = config
+            .get("protocol")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| invalid("prepared Worker protocol is missing"))?;
+        if !matches!(protocol, "bacnet-ip" | "modbus-tcp" | "modbus-rtu") {
+            return Err(invalid("AVAQ acquisition is unsupported for this protocol"));
+        }
+        if identity.worker_id != self.spec.expected_scope.worker_id
+            || identity.artifact_generation != self.artifact_generation
+        {
+            return Err(permission("AVAQ descriptor does not match prepared Worker instance"));
+        }
+        if config.contains_key("acquisition") {
+            return Err(permission("AVAQ acquisition descriptor is already attached"));
+        }
+        config.insert("acquisition".to_owned(), descriptor);
+        Ok(())
+    }
 }
 
 impl WorkerRegistry {
