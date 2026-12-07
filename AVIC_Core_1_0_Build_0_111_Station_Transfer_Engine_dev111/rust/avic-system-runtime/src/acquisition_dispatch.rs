@@ -11,6 +11,7 @@ use crate::acquisition_scheduler::{
 };
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 pub const MAX_ACQUISITION_DISPATCH_BYTES: usize = 64 * 1024;
 
@@ -85,6 +86,7 @@ pub struct AcquisitionDispatch {
     pub transport: AcquisitionTransport,
     pub point_ids: Vec<String>,
     pub operation: AcquisitionOperation,
+    pub timeout: Duration,
 }
 
 fn valid_id(value: &str) -> bool {
@@ -175,6 +177,7 @@ impl TryFrom<&AcquisitionJob> for AcquisitionDispatch {
             transport: job.transport,
             point_ids: job.point_ids.clone(),
             operation: job.operation.clone(),
+            timeout: job.timeout,
         };
         let encoded = serde_json::to_vec(&dispatch.to_payload())
             .map_err(|_| AcquisitionDispatchError::PayloadTooLarge)?;
@@ -258,7 +261,8 @@ impl AcquisitionDispatch {
                 WorkerReadProfile::BacnetIp { host, device_instance: configured_device, timeout_ms },
             ) => {
                 if !valid_id(host) || *configured_device != *device_instance
-                    || *timeout_ms < 100 || *timeout_ms > 30_000 {
+                    || *timeout_ms < 100 || *timeout_ms > 30_000
+                    || self.timeout < Duration::from_millis(u64::from(*timeout_ms)) {
                     return Err(AcquisitionDispatchError::WorkerProfileMismatch);
                 }
                 Ok(json!({
@@ -277,7 +281,8 @@ impl AcquisitionDispatch {
                 WorkerReadProfile::ModbusTcp { host, port, configured_unit_id, timeout_ms },
             ) => {
                 if !valid_id(host) || *port == 0 || *configured_unit_id != *unit_id
-                    || *timeout_ms < 100 || *timeout_ms > 10_000 {
+                    || *timeout_ms < 100 || *timeout_ms > 10_000
+                    || self.timeout < Duration::from_millis(u64::from(*timeout_ms)) {
                     return Err(AcquisitionDispatchError::WorkerProfileMismatch);
                 }
                 Ok(json!({
@@ -308,8 +313,10 @@ impl AcquisitionDispatch {
                     || configured_unit_ids.is_empty()
                     || configured_unit_ids.len() > 247
                     || configured_unit_ids.iter().any(|id| !(1..=247).contains(id))
+                    || configured_unit_ids.iter().copied().collect::<BTreeSet<_>>().len() != configured_unit_ids.len()
                     || configured_unit_ids.iter().filter(|id| **id == *unit_id).count() != 1
                     || *timeout_ms < 100 || *timeout_ms > 10_000
+                    || self.timeout < Duration::from_millis(u64::from(*timeout_ms))
                 {
                     return Err(AcquisitionDispatchError::WorkerProfileMismatch);
                 }
