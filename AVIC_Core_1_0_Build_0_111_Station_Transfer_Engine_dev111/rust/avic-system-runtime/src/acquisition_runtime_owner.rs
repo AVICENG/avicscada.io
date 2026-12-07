@@ -280,9 +280,16 @@ impl AcquisitionRuntimeOwner {
         now_unix_ns: u64,
         max_events: usize,
     ) -> Result<usize, AcquisitionRuntimeOwnerError> {
-        let events = self.queue.drain(max_events)?;
+        if max_events == 0 || max_events > 1_024 {
+            return Err(AcquisitionRuntimeOwnerError::Queue(
+                AcquisitionRuntimeQueueError::InvalidDrainBudget,
+            ));
+        }
         let mut processed = 0usize;
-        for queued in events {
+        while processed < max_events {
+            let Some(queued) = self.queue.try_pop()? else {
+                break;
+            };
             let session = self.sessions.get(&queued.identity.worker_id)
                 .ok_or(AcquisitionRuntimeOwnerError::SessionNotInstalled)?;
             if session.identity != queued.identity
@@ -470,13 +477,22 @@ fn request_from_job(
             AcquisitionTransport::ModbusTcp => WireTransport::ModbusTcp,
             AcquisitionTransport::ModbusRtu => WireTransport::ModbusRtu,
         },
-        operation: match job.operation {
+        operation: match &job.operation {
             AcquisitionOperation::ModbusRead { unit_id, function, address, count } =>
-                WireOperation::ModbusRead { unit_id, function, address, count },
+                WireOperation::ModbusRead {
+                    unit_id: *unit_id,
+                    function: *function,
+                    address: *address,
+                    count: *count,
+                },
             AcquisitionOperation::BacnetReadProperty {
                 device_instance, object_type, object_instance, property_id, array_index,
             } => WireOperation::BacnetReadProperty {
-                device_instance, object_type, object_instance, property_id, array_index,
+                device_instance: *device_instance,
+                object_type: *object_type,
+                object_instance: *object_instance,
+                property_id: *property_id,
+                array_index: *array_index,
             },
         },
         point_bindings,
