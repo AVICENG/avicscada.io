@@ -76,7 +76,7 @@ PR не считается готовым к merge, если:
 3. Текущий код без подтверждённого acceptance — не основание отменять архитектурное требование.
 4. При конфликте двух ADR или отсутствии решения — зарегистрировать конфликт и разрешить его отдельным архитектурным решением до реализации спорной части.
 
-Базовый обязательный документ: `docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md`.
+Базовые обязательные документы: `docs/architecture/ADR_CRITICAL_RUNTIME_DATA_PLANE_RU.md`, `docs/architecture/ADR_HTML5_RUST_PYTHON_RETIREMENT_RU.md` и применимые профильные ADR. Python не является целевой частью платформы; новые Python-компоненты, endpoints, subprocess launchers и fallback запрещены.
 
 **Принцип:** каждое изменение AVIC проходит архитектурную сверку до и после реализации. Ни одна новая функция не должна незаметно уводить проект от согласованной архитектуры.
 
@@ -96,3 +96,15 @@ PR не считается готовым к merge, если:
 ## Исполняемый контроль в CI
 
 .github/workflows/architecture-gate.yml проверяет наличие заполненных архитектурных секций и отмеченных обязательных пунктов в теле каждого PR. Этот CI check должен быть настроен как required status check в branch protection для main. Сам workflow не может заменить настройку branch protection на стороне GitHub. Любое исключение — только отдельное ADR с ограниченной областью и сроком.
+
+
+## Обязательный gate HTML5 / Rust / C и удаления Python
+
+Для каждого изменения проверить:
+- HTML/CSS/JavaScript остаётся клиентским Workbench и обращается к данным/командам только через Rust HTTP/Engineering API.
+- Rust владеет canonical engineering model, project store/compiler, Driver Registry, deployment coordination, Supervisor и Station Runtime в пределах закреплённого ownership.
+- C Workers выполняют только protocol I/O; их lifecycle принадлежит Rust Supervisor, а горячий data/command path не проксируется Supervisor.
+- Не добавлены Python backend, runtime, UI server, driver host, compiler, subprocess launcher или fallback.
+- Legacy Python, если затронут, явно помечен, имеет owner/plan удаления и не расширяет production behavior.
+- Удаление legacy подтверждено dependency/package/runtime-path search и регрессионными тестами; отсутствие файла само по себе не доказывает отсутствие зависимости.
+- Новый драйвер использует versioned Driver SDK manifest/capabilities/IPC и не требует протокольных ветвлений в общем Workbench/Core.
