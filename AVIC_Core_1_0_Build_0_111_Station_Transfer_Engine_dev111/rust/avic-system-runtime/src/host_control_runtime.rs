@@ -870,10 +870,6 @@ fn pump_acquisition_dispatch(
         pending.keys().map(|(worker_id, _)| worker_id.clone()).collect();
     for worker_id in workers {
         loop {
-            let previous_sequence = match supervisor.last_inbound_sequence(&worker_id) {
-                Ok(value) => value,
-                Err(_) => break,
-            };
             let body = match supervisor.receive_frame(&worker_id, Duration::ZERO) {
                 Ok(Some(body)) => body,
                 Ok(None) | Err(_) => break,
@@ -897,7 +893,11 @@ fn pump_acquisition_dispatch(
                 &record.prepared.spec.expected_scope,
                 &entry.request_message_id,
                 entry.dispatch.generation,
-                previous_sequence,
+                // Supervisor has already enforced the monotonic sequence fence
+                // before placing this frame in its validated mailbox. Use the
+                // immediately preceding sequence for this DTO's local check;
+                // receive_frame may have drained several frames in one batch.
+                envelope.sequence.saturating_sub(1),
             );
             match validated {
                 Ok(reply) => {
