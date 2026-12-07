@@ -55,6 +55,7 @@ pub enum AcquisitionFrameError {
     UnsupportedMinor(u16),
     InvalidHeaderSize(u16),
     UnknownKind(u16),
+    UnexpectedKind { expected: AcquisitionFrameKind, actual: AcquisitionFrameKind },
     UnsupportedFlags(u32),
     PayloadTooLarge(u32),
     InvalidSequence,
@@ -196,7 +197,7 @@ pub fn decode_read_request_frame(
 ) -> Result<crate::acquisition_contract::AcquisitionReadRequest, AcquisitionFrameError> {
     let header = validate_acquisition_frame(frame)?;
     if header.kind != AcquisitionFrameKind::ReadRequest {
-        return Err(AcquisitionFrameError::InvalidHeaderSize(0));
+        return Err(AcquisitionFrameError::UnexpectedKind { expected: AcquisitionFrameKind::ReadRequest, actual: header.kind });
     }
     let request = crate::acquisition_contract::decode_read_request(
         &frame[ACQUISITION_FRAME_HEADER_SIZE..],
@@ -232,7 +233,7 @@ pub fn decode_read_result_frame(
 ) -> Result<crate::acquisition_contract::AcquisitionReadResult, AcquisitionFrameError> {
     let header = validate_acquisition_frame(frame)?;
     if header.kind != AcquisitionFrameKind::ReadResult {
-        return Err(AcquisitionFrameError::InvalidHeaderSize(0));
+        return Err(AcquisitionFrameError::UnexpectedKind { expected: AcquisitionFrameKind::ReadResult, actual: header.kind });
     }
     if header.sequence != request.dispatch_sequence
         || header.correlation_id != request.correlation_id
@@ -322,6 +323,22 @@ mod tests {
         put_u64(&mut stale, 20, request.dispatch_sequence + 1);
         assert_eq!(
             decode_read_request_frame(&stale),
+            Err(AcquisitionFrameError::InvalidCorrelation)
+        );
+    }
+
+    #[test]
+    fn typed_result_frame_checks_request_fencing_and_round_trips() {
+        let request = crate::acquisition_contract::tests::request();
+        let result = crate::acquisition_contract::tests::success_result(&request);
+        let encoded = encode_read_result_frame(&result, &request).unwrap();
+        let decoded = decode_read_result_frame(&encoded, &request).unwrap();
+        assert_eq!(decoded, result);
+
+        let mut stale = encoded;
+        put_u64(&mut stale, 28, request.correlation_id + 1);
+        assert_eq!(
+            decode_read_result_frame(&stale, &request),
             Err(AcquisitionFrameError::InvalidCorrelation)
         );
     }
