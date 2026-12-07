@@ -27,12 +27,14 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io,
     sync::{Arc, RwLock},
     time::Duration,
 };
 use avic_system_runtime::{
     station_control_service::{StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
     station_runtime::{PointQuality, StationRuntimeState},
+    station_runtime_node::StationRuntimeNode,
 };
 use tokio::{sync::Semaphore, task, time};
 
@@ -82,9 +84,15 @@ pub struct RuntimeStationKey {
     pub station_id: String,
 }
 
+#[derive(Clone)]
+struct RuntimeStationEntry {
+    client: StationRuntimeControlClient,
+    expected_generation: Option<u64>,
+}
+
 #[derive(Clone, Default)]
 pub struct RuntimeStationRegistry {
-    clients: Arc<RwLock<BTreeMap<RuntimeStationKey, StationRuntimeControlClient>>>,
+    clients: Arc<RwLock<BTreeMap<RuntimeStationKey, RuntimeStationEntry>>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +111,7 @@ impl RuntimeStationRegistry {
     pub fn register(
         &self,
         key: RuntimeStationKey,
+        expected_generation: u64,
         client: StationRuntimeControlClient,
     ) -> Result<(), RuntimeRegistryError> {
         if [
@@ -128,7 +137,13 @@ impl RuntimeStationRegistry {
         if clients.len() >= MAX_REGISTERED_RUNTIME_STATIONS {
             return Err(RuntimeRegistryError::CapacityExceeded);
         }
-        clients.insert(key, client);
+        clients.insert(
+            key,
+            RuntimeStationEntry {
+                client,
+                expected_generation: Some(expected_generation),
+            },
+        );
         Ok(())
     }
 
@@ -146,7 +161,7 @@ impl RuntimeStationRegistry {
     fn get(
         &self,
         key: &RuntimeStationKey,
-    ) -> Result<Option<StationRuntimeControlClient>, RuntimeRegistryError> {
+    ) -> Result<Option<RuntimeStationEntry>, RuntimeRegistryError> {
         let clients = self
             .clients
             .read()
@@ -158,8 +173,84 @@ impl RuntimeStationRegistry {
         clients: BTreeMap<RuntimeStationKey, StationRuntimeControlClient>,
     ) -> Self {
         Self {
-            clients: Arc::new(RwLock::new(clients)),
+            clients: Arc::new(RwLock::new(
+                clients
+                    .into_iter()
+                    .map(|(key, client)| {
+                        (
+                            key,
+                            RuntimeStationEntry {
+                                client,
+                                expected_generation: None,
+                            },
+                        )
+                    })
+                    .collect(),
+            )),
         }
+    }
+}
+
+/// Owns one started Station Runtime Node and its live-tree registration.
+/// Registration is published only after the Node is running. Shutdown and Drop
+/// remove the registry handle before stopping the Runtime owner.
+pub struct RegisteredStationRuntimeNode {
+    registry: RuntimeStationRegistry,
+    key: RuntimeStationKey,
+    node: Option<StationRuntimeNode>,
+}
+
+#[derive(Debug)]
+pub enum RuntimeNodeRegistrationError {
+    IdentityMismatch,
+    ClientUnavailable(io::Error),
+    Registry(RuntimeRegistryError),
+}
+
+impl RegisteredStationRuntimeNode {
+    pub fn register(
+        registry: RuntimeStationRegistry,
+        key: RuntimeStationKey,
+        node: StationRuntimeNode,
+    ) -> Result<Self, RuntimeNodeRegistrationError> {
+        let identity = node.deployment_identity();
+        if identity.project_id() != key.project_id || identity.station_id() != key.station_id {
+            return Err(RuntimeNodeRegistrationError::IdentityMismatch);
+        }
+        let client = node
+            .control_client()
+            .map_err(RuntimeNodeRegistrationError::ClientUnavailable)?;
+        registry
+            .register(key.clone(), identity.generation(), client)
+            .map_err(RuntimeNodeRegistrationError::Registry)?;
+        Ok(Self {
+            registry,
+            key,
+            node: Some(node),
+        })
+    }
+
+    pub fn shutdown(mut self) -> io::Result<()> {
+        let unregister = self.registry.unregister(&self.key);
+        let shutdown = self
+            .node
+            .take()
+            .map(StationRuntimeNode::shutdown)
+            .unwrap_or(Ok(()));
+        match (unregister, shutdown) {
+            (Err(_), _) => Err(io::Error::other("Runtime registry could not fence Station shutdown")),
+            (_, Err(error)) => Err(error),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Drop for RegisteredStationRuntimeNode {
+    fn drop(&mut self) {
+        // Even if the registry lock is poisoned, dropping the Node closes its
+        // owner client; stale cloned handles then fail closed.
+        let _ = self.registry.unregister(&self.key);
+        self.node.take();
     }
 }
 
@@ -557,6 +648,8 @@ async fn runtime_points(
         .get(&key)
         .map_err(|_| ApiError::Unavailable)?
         .ok_or(ApiError::Unavailable)?;
+    let expected_generation = runtime.expected_generation;
+    let runtime = runtime.client;
 
     let permit = state
         .read_slots
@@ -600,6 +693,7 @@ async fn runtime_points(
     }
 
     if snapshot.station_id != key.station_id
+        || expected_generation.is_some_and(|generation| generation != snapshot.generation)
         || snapshot.deployment_identity.as_ref().is_some_and(|identity| {
             identity.project_id() != key.project_id
                 || identity.station_id() != key.station_id
@@ -912,9 +1006,9 @@ mod tests {
             station_id: "station-a".into(),
         };
         let runtimes = RuntimeStationRegistry::new();
-        runtimes.register(key.clone(), client).unwrap();
+        runtimes.register(key.clone(), 7, client).unwrap();
         assert_eq!(
-            runtimes.register(key.clone(), runtime.client()),
+            runtimes.register(key.clone(), 7, runtime.client()),
             Err(RuntimeRegistryError::DuplicateStation)
         );
         let app = router_with_runtime_registry(tree, runtimes.clone());
