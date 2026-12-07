@@ -50,6 +50,7 @@ pub struct AcquisitionTask {
     pub worker_id: String,
     pub driver_instance_id: String,
     /// Epoch and session are issued by the active Station binding for this Worker.
+    pub worker_epoch: u64,
     pub worker_session_id: String,
     pub transport: AcquisitionTransport,
     /// Canonical Station Point IDs covered by this read operation.
@@ -93,7 +94,6 @@ pub struct AcquisitionJob {
     pub task_id: String,
     pub worker_id: String,
     pub driver_instance_id: String,
-    pub worker_epoch: u64,
     pub worker_session_id: String,
     pub transport: AcquisitionTransport,
     pub point_ids: Vec<String>,
@@ -540,7 +540,7 @@ mod tests {
     #[test]
     fn expires_timed_out_request_and_rejects_late_completion() {
         let now = Instant::now();
-        let mut scheduler = AcquisitionScheduler::new("station-1", 1, 1).unwrap();
+        let mut scheduler = AcquisitionScheduler::new("station-1", 1).unwrap();
         let mut task = modbus_task("a", "worker-a", now, Duration::from_secs(1));
         task.timeout = Duration::from_millis(100);
         scheduler.register(task).unwrap();
