@@ -448,6 +448,36 @@ fn run_dispatcher_with_watchdog<F>(
                 }
             }
         }
+        if let Some(deps) = provisioning_deps.as_ref() {
+            let failed_workers: std::collections::BTreeSet<String> = watchdog_events
+                .iter()
+                .filter(|event| {
+                    event.action != crate::WatchdogAction::HeartbeatSent
+                        && event.action != crate::WatchdogAction::ProcessSpawned
+                        && !pending_starts.contains_key(&event.worker_id)
+                })
+                .map(|event| event.worker_id.clone())
+                .collect();
+            for worker_id in failed_workers {
+                let now = Instant::now();
+                let cancellable: Vec<(String, String)> = pending_acquisition_reads
+                    .iter()
+                    .filter(|((pending_worker, _), entry)| {
+                        pending_worker == &worker_id && now < entry.deadline
+                    })
+                    .map(|(key, _)| key.clone())
+                    .collect();
+                for key in cancellable {
+                    if let Some(entry) = pending_acquisition_reads.remove(&key) {
+                        let _ = deps.runtime_client.reject_acquisition_job(
+                            &entry.dispatch.task_id,
+                            entry.dispatch.dispatch_sequence,
+                        );
+                    }
+                }
+            }
+        }
+
         if let Some((worker_id, error)) = endpoint_fence_failure.as_ref() {
             watchdog_events.push(crate::WatchdogEvent {
                 worker_id: worker_id.clone(),
@@ -699,6 +729,7 @@ fn run_dispatcher_with_watchdog<F>(
 struct PendingAcquisitionRead {
     dispatch: AcquisitionDispatch,
     request_message_id: String,
+    deadline: Instant,
 }
 
 fn configured_timeout_ms(config: &Value) -> Option<u32> {
@@ -854,7 +885,7 @@ fn pump_acquisition_dispatch(
                         Ok((dispatch, request_message_id)) => {
                             pending.insert(
                                 (job.worker_id.clone(), request_message_id.clone()),
-                                PendingAcquisitionRead { dispatch, request_message_id },
+                                PendingAcquisitionRead { dispatch, request_message_id, deadline: job.deadline },
                             );
                         }
                         Err(error) => {
