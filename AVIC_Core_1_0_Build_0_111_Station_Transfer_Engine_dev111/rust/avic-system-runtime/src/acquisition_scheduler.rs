@@ -1,0 +1,581 @@
+//! Station-owned, protocol-neutral cyclic acquisition scheduler.
+//!
+//! This module plans bounded read work. It does not perform I/O, own Worker
+//! processes, or route telemetry. The caller dispatches returned jobs through
+//! the Rust Supervisor and accepts results only through the authenticated
+//! Station Runtime Data Plane.
+//!
+//! One in-flight request per Worker preserves the sequential avic.driver.ipc
+//! contract and prevents a slow serial device from creating an unbounded queue.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
+
+pub const MAX_ACQUISITION_TASKS: usize = 65_536;
+pub const MAX_POINTS_PER_TASK: usize = 4_096;
+pub const MAX_JOBS_PER_POLL: usize = 1_024;
+pub const MIN_ACQUISITION_INTERVAL: Duration = Duration::from_millis(50);
+pub const MAX_ACQUISITION_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+pub const MIN_ACQUISITION_TIMEOUT: Duration = Duration::from_millis(10);
+pub const MAX_ACQUISITION_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AcquisitionTransport {
+    BacnetIp,
+    BacnetMstp,
+    ModbusTcp,
+    ModbusRtu,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AcquisitionOperation {
+    ModbusRead {
+        unit_id: u8,
+        function: u8,
+        address: u16,
+        count: u16,
+    },
+    BacnetReadProperty {
+        device_instance: u32,
+        object_type: u16,
+        object_instance: u32,
+        property_id: u32,
+        array_index: Option<u32>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcquisitionTask {
+    pub task_id: String,
+    pub worker_id: String,
+    pub driver_instance_id: String,
+    pub transport: AcquisitionTransport,
+    /// Canonical Station Point IDs covered by this read operation.
+    pub point_ids: Vec<String>,
+    pub operation: AcquisitionOperation,
+    pub interval: Duration,
+    pub timeout: Duration,
+    pub first_deadline: Instant,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AcquisitionSchedulerError {
+    InvalidStationIdentity,
+    InvalidGeneration,
+    InvalidEpoch,
+    InvalidTaskId,
+    InvalidWorkerId,
+    InvalidDriverInstanceId,
+    InvalidPointBindings,
+    DuplicatePointBinding,
+    InvalidInterval,
+    InvalidTimeout,
+    OperationTransportMismatch,
+    InvalidModbusRead,
+    InvalidBacnetRead,
+    TaskCapacityReached,
+    DuplicateTask,
+    UnknownTask,
+    TaskInFlight,
+    DispatchSequenceOverflow,
+    InvalidPollBudget,
+    StaleCompletion,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcquisitionJob {
+    pub station_id: String,
+    pub generation: u64,
+    pub epoch: u64,
+    pub task_id: String,
+    pub worker_id: String,
+    pub driver_instance_id: String,
+    pub transport: AcquisitionTransport,
+    pub point_ids: Vec<String>,
+    pub operation: AcquisitionOperation,
+    pub dispatch_sequence: u64,
+    pub timeout: Duration,
+    pub deadline: Instant,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpiredAcquisition {
+    pub task_id: String,
+    pub worker_id: String,
+    pub dispatch_sequence: u64,
+    pub point_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AcquisitionSchedulerStats {
+    pub dispatched: u64,
+    pub expired: u64,
+    pub skipped_periods: u64,
+    pub busy_worker_skips: u64,
+}
+
+#[derive(Clone, Debug)]
+struct InFlight {
+    sequence: u64,
+    deadline: Instant,
+}
+
+#[derive(Clone, Debug)]
+struct ScheduledTask {
+    descriptor: AcquisitionTask,
+    next_deadline: Instant,
+    next_sequence: u64,
+    in_flight: Option<InFlight>,
+}
+
+#[derive(Clone, Debug)]
+pub struct AcquisitionScheduler {
+    station_id: String,
+    generation: u64,
+    epoch: u64,
+    tasks: BTreeMap<String, ScheduledTask>,
+    worker_in_flight: BTreeMap<String, String>,
+    round_robin_cursor: usize,
+    stats: AcquisitionSchedulerStats,
+}
+
+fn valid_identifier(value: &str) -> bool {
+    !value.trim().is_empty()
+        && value.len() <= 128
+        && value.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+impl AcquisitionTask {
+    pub fn validate(&self) -> Result<(), AcquisitionSchedulerError> {
+        if !valid_identifier(&self.task_id) {
+            return Err(AcquisitionSchedulerError::InvalidTaskId);
+        }
+        if !valid_identifier(&self.worker_id) {
+            return Err(AcquisitionSchedulerError::InvalidWorkerId);
+        }
+        if !valid_identifier(&self.driver_instance_id) {
+            return Err(AcquisitionSchedulerError::InvalidDriverInstanceId);
+        }
+        if self.point_ids.is_empty() || self.point_ids.len() > MAX_POINTS_PER_TASK {
+            return Err(AcquisitionSchedulerError::InvalidPointBindings);
+        }
+        let mut points = BTreeSet::new();
+        for point_id in &self.point_ids {
+            if !valid_identifier(point_id) {
+                return Err(AcquisitionSchedulerError::InvalidPointBindings);
+            }
+            if !points.insert(point_id) {
+                return Err(AcquisitionSchedulerError::DuplicatePointBinding);
+            }
+        }
+        if self.interval < MIN_ACQUISITION_INTERVAL
+            || self.interval > MAX_ACQUISITION_INTERVAL
+        {
+            return Err(AcquisitionSchedulerError::InvalidInterval);
+        }
+        if self.timeout < MIN_ACQUISITION_TIMEOUT
+            || self.timeout > MAX_ACQUISITION_TIMEOUT
+            || self.timeout > self.interval
+        {
+            return Err(AcquisitionSchedulerError::InvalidTimeout);
+        }
+        match (&self.transport, &self.operation) {
+            (
+                AcquisitionTransport::ModbusTcp | AcquisitionTransport::ModbusRtu,
+                AcquisitionOperation::ModbusRead {
+                    unit_id,
+                    function,
+                    address,
+                    count,
+                },
+            ) => {
+                if !(1..=247).contains(unit_id)
+                    || !(1..=4).contains(function)
+                    || *count == 0
+                    || (*function <= 2 && *count > 2_000)
+                    || (*function >= 3 && *count > 125)
+                    || u32::from(*address) + u32::from(*count) > 65_536
+                {
+                    return Err(AcquisitionSchedulerError::InvalidModbusRead);
+                }
+            }
+            (
+                AcquisitionTransport::BacnetIp | AcquisitionTransport::BacnetMstp,
+                AcquisitionOperation::BacnetReadProperty {
+                    device_instance,
+                    object_type,
+                    object_instance,
+                    property_id: _,
+                    array_index: _,
+                },
+            ) => {
+                if *device_instance > 4_194_303
+                    || *object_type > 1_023
+                    || *object_instance > 4_194_303
+                {
+                    return Err(AcquisitionSchedulerError::InvalidBacnetRead);
+                }
+            }
+            _ => return Err(AcquisitionSchedulerError::OperationTransportMismatch),
+        }
+        Ok(())
+    }
+}
+
+impl AcquisitionScheduler {
+    pub fn new(
+        station_id: impl Into<String>,
+        generation: u64,
+        epoch: u64,
+    ) -> Result<Self, AcquisitionSchedulerError> {
+        let station_id = station_id.into();
+        if !valid_identifier(&station_id) {
+            return Err(AcquisitionSchedulerError::InvalidStationIdentity);
+        }
+        if generation == 0 {
+            return Err(AcquisitionSchedulerError::InvalidGeneration);
+        }
+        if epoch == 0 {
+            return Err(AcquisitionSchedulerError::InvalidEpoch);
+        }
+        Ok(Self {
+            station_id,
+            generation,
+            epoch,
+            tasks: BTreeMap::new(),
+            worker_in_flight: BTreeMap::new(),
+            round_robin_cursor: 0,
+            stats: AcquisitionSchedulerStats::default(),
+        })
+    }
+
+    pub fn register(&mut self, task: AcquisitionTask) -> Result<(), AcquisitionSchedulerError> {
+        task.validate()?;
+        if self.tasks.contains_key(&task.task_id) {
+            return Err(AcquisitionSchedulerError::DuplicateTask);
+        }
+        if self.tasks.len() >= MAX_ACQUISITION_TASKS {
+            return Err(AcquisitionSchedulerError::TaskCapacityReached);
+        }
+        let task_id = task.task_id.clone();
+        let first_deadline = task.first_deadline;
+        self.tasks.insert(
+            task_id,
+            ScheduledTask {
+                descriptor: task,
+                next_deadline: first_deadline,
+                next_sequence: 1,
+                in_flight: None,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn remove(&mut self, task_id: &str) -> Result<(), AcquisitionSchedulerError> {
+        let task = self
+            .tasks
+            .get(task_id)
+            .ok_or(AcquisitionSchedulerError::UnknownTask)?;
+        if task.in_flight.is_some() {
+            return Err(AcquisitionSchedulerError::TaskInFlight);
+        }
+        let worker_id = task.descriptor.worker_id.clone();
+        self.tasks.remove(task_id);
+        if self.worker_in_flight.get(&worker_id).map(String::as_str) == Some(task_id) {
+            self.worker_in_flight.remove(&worker_id);
+        }
+        Ok(())
+    }
+
+    /// Dispatch due jobs fairly. A late task is coalesced to its next future
+    /// deadline; missed scans are counted, never replayed as a catch-up burst.
+    /// A Worker already executing a request is skipped without queueing work.
+    pub fn poll(
+        &mut self,
+        now: Instant,
+        max_jobs: usize,
+    ) -> Result<Vec<AcquisitionJob>, AcquisitionSchedulerError> {
+        if max_jobs == 0 || max_jobs > MAX_JOBS_PER_POLL {
+            return Err(AcquisitionSchedulerError::InvalidPollBudget);
+        }
+        if self.tasks.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let task_ids: Vec<String> = self.tasks.keys().cloned().collect();
+        let len = task_ids.len();
+        let start = self.round_robin_cursor % len;
+        let mut jobs = Vec::with_capacity(max_jobs.min(len));
+        let mut inspected = 0usize;
+
+        while inspected < len && jobs.len() < max_jobs {
+            let index = (start + inspected) % len;
+            inspected += 1;
+            let task_id = &task_ids[index];
+
+            let Some(task) = self.tasks.get_mut(task_id) else {
+                continue;
+            };
+            if now < task.next_deadline {
+                continue;
+            }
+
+            let late = now.duration_since(task.next_deadline);
+            let skipped_u128 = late.as_nanos() / task.descriptor.interval.as_nanos();
+            let skipped = u64::try_from(skipped_u128)
+                .map_err(|_| AcquisitionSchedulerError::InvalidInterval)?;
+            let periods = skipped
+                .checked_add(1)
+                .ok_or(AcquisitionSchedulerError::InvalidInterval)?;
+            let advance = task
+                .descriptor
+                .interval
+                .checked_mul(u32::try_from(periods).unwrap_or(u32::MAX))
+                .ok_or(AcquisitionSchedulerError::InvalidInterval)?;
+            task.next_deadline = task
+                .next_deadline
+                .checked_add(advance)
+                .ok_or(AcquisitionSchedulerError::InvalidInterval)?;
+            self.stats.skipped_periods = self.stats.skipped_periods.saturating_add(skipped);
+
+            if task.in_flight.is_some()
+                || self.worker_in_flight.contains_key(&task.descriptor.worker_id)
+            {
+                self.stats.busy_worker_skips = self.stats.busy_worker_skips.saturating_add(1);
+                continue;
+            }
+
+            let sequence = task.next_sequence;
+            task.next_sequence = task
+                .next_sequence
+                .checked_add(1)
+                .ok_or(AcquisitionSchedulerError::DispatchSequenceOverflow)?;
+            let deadline = now
+                .checked_add(task.descriptor.timeout)
+                .ok_or(AcquisitionSchedulerError::InvalidTimeout)?;
+            task.in_flight = Some(InFlight { sequence, deadline });
+            self.worker_in_flight
+                .insert(task.descriptor.worker_id.clone(), task_id.clone());
+            jobs.push(AcquisitionJob {
+                station_id: self.station_id.clone(),
+                generation: self.generation,
+                epoch: self.epoch,
+                task_id: task_id.clone(),
+                worker_id: task.descriptor.worker_id.clone(),
+                driver_instance_id: task.descriptor.driver_instance_id.clone(),
+                transport: task.descriptor.transport,
+                point_ids: task.descriptor.point_ids.clone(),
+                operation: task.descriptor.operation.clone(),
+                dispatch_sequence: sequence,
+                timeout: task.descriptor.timeout,
+                deadline,
+            });
+            self.stats.dispatched = self.stats.dispatched.saturating_add(1);
+        }
+
+        self.round_robin_cursor = (start + inspected) % len;
+        Ok(jobs)
+    }
+
+    /// Release timed-out Worker slots. A late completion for the expired
+    /// dispatch is rejected by complete() because its in-flight token changed.
+    pub fn expire_overdue(&mut self, now: Instant) -> Vec<ExpiredAcquisition> {
+        let expired_ids: Vec<String> = self
+            .tasks
+            .iter()
+            .filter_map(|(task_id, task)| {
+                task.in_flight
+                    .as_ref()
+                    .filter(|flight| now >= flight.deadline)
+                    .map(|_| task_id.clone())
+            })
+            .collect();
+        let mut expired = Vec::with_capacity(expired_ids.len());
+        for task_id in expired_ids {
+            if let Some(task) = self.tasks.get_mut(&task_id) {
+                if let Some(flight) = task.in_flight.take() {
+                    let worker_id = task.descriptor.worker_id.clone();
+                    if self.worker_in_flight.get(&worker_id).map(String::as_str)
+                        == Some(task_id.as_str())
+                    {
+                        self.worker_in_flight.remove(&worker_id);
+                    }
+                    expired.push(ExpiredAcquisition {
+                        task_id,
+                        worker_id,
+                        dispatch_sequence: flight.sequence,
+                        point_ids: task.descriptor.point_ids.clone(),
+                    });
+                    self.stats.expired = self.stats.expired.saturating_add(1);
+                }
+            }
+        }
+        expired
+    }
+
+    pub fn complete(
+        &mut self,
+        task_id: &str,
+        dispatch_sequence: u64,
+    ) -> Result<(), AcquisitionSchedulerError> {
+        let task = self
+            .tasks
+            .get_mut(task_id)
+            .ok_or(AcquisitionSchedulerError::UnknownTask)?;
+        let flight = task
+            .in_flight
+            .as_ref()
+            .ok_or(AcquisitionSchedulerError::StaleCompletion)?;
+        if flight.sequence != dispatch_sequence {
+            return Err(AcquisitionSchedulerError::StaleCompletion);
+        }
+        let worker_id = task.descriptor.worker_id.clone();
+        task.in_flight = None;
+        if self.worker_in_flight.get(&worker_id).map(String::as_str) == Some(task_id) {
+            self.worker_in_flight.remove(&worker_id);
+        }
+        Ok(())
+    }
+
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.tasks.values().map(|task| task.next_deadline).min()
+    }
+
+    pub fn stats(&self) -> &AcquisitionSchedulerStats {
+        &self.stats
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn modbus_task(
+        task_id: &str,
+        worker_id: &str,
+        first_deadline: Instant,
+        interval: Duration,
+    ) -> AcquisitionTask {
+        AcquisitionTask {
+            task_id: task_id.into(),
+            worker_id: worker_id.into(),
+            driver_instance_id: format!("driver-{worker_id}"),
+            transport: AcquisitionTransport::ModbusTcp,
+            point_ids: vec![format!("point-{task_id}")],
+            operation: AcquisitionOperation::ModbusRead {
+                unit_id: 1,
+                function: 3,
+                address: 0,
+                count: 1,
+            },
+            interval,
+            timeout: Duration::from_millis(500).min(interval),
+            first_deadline,
+        }
+    }
+
+    #[test]
+    fn dispatches_only_due_work_and_carries_station_fences() {
+        let now = Instant::now();
+        let mut scheduler = AcquisitionScheduler::new("station-1", 7, 11).unwrap();
+        scheduler
+            .register(modbus_task("task-1", "worker-1", now, Duration::from_secs(1)))
+            .unwrap();
+        assert!(scheduler.poll(now - Duration::from_millis(1), 8).unwrap().is_empty());
+        let jobs = scheduler.poll(now, 8).unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].generation, 7);
+        assert_eq!(jobs[0].epoch, 11);
+        assert_eq!(jobs[0].dispatch_sequence, 1);
+    }
+
+    #[test]
+    fn enforces_one_in_flight_job_per_worker_and_resumes_after_completion() {
+        let now = Instant::now();
+        let mut scheduler = AcquisitionScheduler::new("station-1", 1, 1).unwrap();
+        scheduler.register(modbus_task("a", "shared-worker", now, Duration::from_millis(100))).unwrap();
+        scheduler.register(modbus_task("b", "shared-worker", now, Duration::from_millis(100))).unwrap();
+        let first = scheduler.poll(now, 8).unwrap();
+        assert_eq!(first.len(), 1);
+        assert!(scheduler.poll(now + Duration::from_millis(100), 8).unwrap().is_empty());
+        scheduler.complete(&first[0].task_id, first[0].dispatch_sequence).unwrap();
+        let next = scheduler.poll(now + Duration::from_millis(101), 8).unwrap();
+        assert_eq!(next.len(), 1);
+        assert_ne!(first[0].task_id, next[0].task_id);
+    }
+
+    #[test]
+    fn coalesces_missed_periods_instead_of_catch_up_burst() {
+        let now = Instant::now();
+        let mut scheduler = AcquisitionScheduler::new("station-1", 1, 1).unwrap();
+        scheduler.register(modbus_task("a", "worker-a", now, Duration::from_millis(100))).unwrap();
+        let jobs = scheduler.poll(now + Duration::from_millis(550), 8).unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(scheduler.stats().skipped_periods, 5);
+        assert!(scheduler.next_deadline().unwrap() > now + Duration::from_millis(550));
+    }
+
+    #[test]
+    fn expires_timed_out_request_and_rejects_late_completion() {
+        let now = Instant::now();
+        let mut scheduler = AcquisitionScheduler::new("station-1", 1, 1).unwrap();
+        let mut task = modbus_task("a", "worker-a", now, Duration::from_secs(1));
+        task.timeout = Duration::from_millis(100);
+        scheduler.register(task).unwrap();
+        let job = scheduler.poll(now, 1).unwrap().remove(0);
+        let expired = scheduler.expire_overdue(now + Duration::from_millis(100));
+        assert_eq!(expired.len(), 1);
+        assert_eq!(expired[0].dispatch_sequence, job.dispatch_sequence);
+        assert_eq!(
+            scheduler.complete("a", job.dispatch_sequence),
+            Err(AcquisitionSchedulerError::StaleCompletion)
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_transport_operation_and_modbus_ranges() {
+        let now = Instant::now();
+        let mut task = modbus_task("a", "worker-a", now, Duration::from_secs(1));
+        task.transport = AcquisitionTransport::BacnetIp;
+        assert_eq!(
+            task.validate(),
+            Err(AcquisitionSchedulerError::OperationTransportMismatch)
+        );
+        let mut task = modbus_task("b", "worker-b", now, Duration::from_secs(1));
+        task.operation = AcquisitionOperation::ModbusRead {
+            unit_id: 1,
+            function: 3,
+            address: 65_535,
+            count: 2,
+        };
+        assert_eq!(
+            task.validate(),
+            Err(AcquisitionSchedulerError::InvalidModbusRead)
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_point_bindings_and_timeout_larger_than_interval() {
+        let now = Instant::now();
+        let mut task = modbus_task("a", "worker-a", now, Duration::from_millis(100));
+        task.point_ids = vec!["same".into(), "same".into()];
+        assert_eq!(
+            task.validate(),
+            Err(AcquisitionSchedulerError::DuplicatePointBinding)
+        );
+        task.point_ids = vec!["point-a".into()];
+        task.timeout = Duration::from_millis(101);
+        assert_eq!(
+            task.validate(),
+            Err(AcquisitionSchedulerError::InvalidTimeout)
+        );
+    }
+}
