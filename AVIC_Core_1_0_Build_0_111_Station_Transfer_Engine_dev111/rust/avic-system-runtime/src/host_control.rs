@@ -451,6 +451,14 @@ pub trait StationRuntimeControlClient: Send + Sync {
         &self,
         session_id: &str,
     ) -> Result<TrustedWorkerIngressBinding, &'static str>;
+    fn register_acquisition_plan(
+        &self,
+        _plan: crate::acquisition_plan::StationAcquisitionPlanV1,
+        _binding: TrustedWorkerIngressBinding,
+        _bacnet_device_instance: Option<u32>,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_acquisition_plan_registration_not_implemented")
+    }
     fn revoke_binding(&self, session_id: &str) -> Result<(), &'static str>;
 
     /// Read the Station Runtime owner's monotonic clock used for lease deadlines.
