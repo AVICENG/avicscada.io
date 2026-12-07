@@ -222,7 +222,9 @@ pub struct RbacSnapshot {
 pub struct SessionAuthorizationSnapshot {
     pub session: SessionRecord,
     pub user: UserRecord,
-    pub rbac: RbacSnapshot,
+    pub rbac_revision: u64,
+    pub roles: Vec<RoleDefinition>,
+    pub grants: Vec<RoleGrant>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -640,13 +642,16 @@ impl UserSessionStore {
             }
             session.last_seen_at_unix = now_unix;
             let session = session.clone();
-            let rbac = RbacSnapshot {
-                revision: database.rbac_revision,
-                roles: database.roles.values().cloned().collect(),
-                grants: database.grants.values().cloned().collect(),
-                audit: database.audit.clone(),
-            };
-            Ok(SessionAuthorizationSnapshot { session, user, rbac })
+            let rbac_revision = database.rbac_revision;
+            let roles = database.roles.values().cloned().collect();
+            let grants = database.grants.values().cloned().collect();
+            Ok(SessionAuthorizationSnapshot {
+                session,
+                user,
+                rbac_revision,
+                roles,
+                grants,
+            })
         })
     }
 
