@@ -55,7 +55,7 @@ else()
   set(JANSSON_TARGET PkgConfig::JANSSON)
 endif()
 
-add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/telemetry_batch.c src/telemetry_publisher.c src/avic_bacnet_avaq_contract_v1.c)
+add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/telemetry_batch.c src/telemetry_publisher.c src/avic_bacnet_avaq_contract_v1.c src/bacnet_read_transaction_v1.c)
 target_link_libraries(avic-bacnet-c-worker PRIVATE
   bacnet-stack
   ${JANSSON_TARGET}
@@ -125,6 +125,18 @@ if(BUILD_TESTING)
     target_compile_options(avic-bacnet-acquisition-queue-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
   endif()
   add_test(NAME bacnet-acquisition-queue COMMAND avic-bacnet-acquisition-queue-tests)
+
+  add_executable(avic-bacnet-read-transaction-tests
+    tests/test_read_transaction.c
+    src/bacnet_read_transaction_v1.c)
+  target_include_directories(avic-bacnet-read-transaction-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  if(MSVC)
+    target_compile_options(avic-bacnet-read-transaction-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-read-transaction-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME bacnet-read-transaction COMMAND avic-bacnet-read-transaction-tests)
 
   add_executable(avic-bacnet-value-codec-tests
     tests/test_value_codec.c
