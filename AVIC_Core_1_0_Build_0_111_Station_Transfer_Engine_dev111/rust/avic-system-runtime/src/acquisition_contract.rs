@@ -402,10 +402,10 @@ impl AcquisitionReadResult {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn request() -> AcquisitionReadRequest {
+    pub(crate) fn request() -> AcquisitionReadRequest {
         AcquisitionReadRequest {
             contract: ACQUISITION_CONTRACT_ID.into(),
             major_version: 1,
@@ -445,7 +445,7 @@ mod tests {
         }
     }
 
-    fn success_result(request: &AcquisitionReadRequest) -> AcquisitionReadResult {
+    pub(crate) fn success_result(request: &AcquisitionReadRequest) -> AcquisitionReadResult {
         AcquisitionReadResult {
             contract: ACQUISITION_CONTRACT_ID.into(),
             major_version: 1,
