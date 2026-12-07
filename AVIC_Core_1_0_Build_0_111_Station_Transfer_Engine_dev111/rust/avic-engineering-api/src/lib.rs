@@ -1011,7 +1011,7 @@ mod tests {
             runtimes.register(key.clone(), 7, runtime.client()),
             Err(RuntimeRegistryError::DuplicateStation)
         );
-        let app = router_with_runtime_registry(tree, runtimes.clone());
+        let app = router_with_runtime_registry(tree.clone(), runtimes.clone());
         let principal = EngineeringPrincipal::new(
             "test-engineer",
             [TREE_READ_SCOPE.to_owned(), RUNTIME_READ_SCOPE.to_owned()],
