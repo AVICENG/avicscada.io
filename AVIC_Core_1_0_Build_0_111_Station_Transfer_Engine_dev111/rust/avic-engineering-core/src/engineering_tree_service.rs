@@ -68,8 +68,10 @@ impl EngineeringTreeReadService {
             .map_err(EngineeringTreeReadError::Projection)
     }
 
-    /// Resolve the canonical configured Point IDs for one Station.
+    /// Resolve the canonical configured Point catalog for one Station.
     ///
+    /// The catalog carries both Application and Station revisions so a live
+    /// overlay can identify the configuration snapshot it was derived from.
     /// This is the authorization boundary for runtime overlays: callers must
     /// derive the requested Point set from persisted Station configuration,
     /// never accept arbitrary client-supplied Point IDs.
