@@ -418,6 +418,7 @@ impl UserSessionStore {
     /// Provision the first-admin challenge from the trusted local installer.
     /// The challenge token is never persisted; only its domain-separated digest is.
     /// The caller must display the secret once through a protected local channel.
+    #[allow(dead_code)] // Called by the pending OS-privileged setup CLI.
     pub(crate) fn provision_bootstrap_challenge(
         &self,
         challenge: &SecretToken,
@@ -461,6 +462,7 @@ impl UserSessionStore {
     /// Re-issue is deliberately crate-private and must only be called by the
     /// local setup CLI after OS-level privileged confirmation. It is never an
     /// HTTP or Workbench operation. An active challenge cannot be replaced.
+    #[allow(dead_code)] // Called by the pending OS-privileged setup CLI.
     pub(crate) fn reissue_bootstrap_challenge(
         &self,
         challenge: &SecretToken,
@@ -523,6 +525,7 @@ impl UserSessionStore {
     /// canonical installation-scoped system.admin grant, and appends the
     /// bootstrap audit record. Wrong/expired attempts are persisted before the
     /// error is returned so attempt limits survive process restarts.
+    #[allow(dead_code)] // Called by the pending OS-privileged setup CLI.
     pub(crate) fn bootstrap_first_admin(
         &self,
         challenge_token: &str,
@@ -712,6 +715,7 @@ impl UserSessionStore {
         result
     }
 
+    #[allow(dead_code)] // Reserved for the trusted Rust user-management service.
     pub(crate) fn create_user(&self, user: UserRecord) -> Result<(), SecurityStoreError> {
         validate_user(&user)?;
         self.with_database(true, |database| {
@@ -736,6 +740,7 @@ impl UserSessionStore {
         })
     }
 
+    #[allow(dead_code)] // Reserved for the trusted Rust user-management service.
     pub(crate) fn user_by_id(&self, user_id: &str) -> Result<UserRecord, SecurityStoreError> {
         self.with_database(false, |database| {
             database
@@ -762,6 +767,7 @@ impl UserSessionStore {
     }
 
     /// Optimistic update. Immutable identity/creation fields cannot be changed.
+    #[allow(dead_code)] // Reserved for the trusted Rust user-management service.
     pub(crate) fn replace_user(
         &self,
         proposed: UserRecord,
@@ -918,6 +924,7 @@ impl UserSessionStore {
         })
     }
 
+    #[allow(dead_code)] // Reserved for the trusted Rust session authentication service.
     pub(crate) fn session_by_token(
         &self,
         token: &str,
@@ -947,6 +954,7 @@ impl UserSessionStore {
 
     /// Touches an active session under the same cross-process lock used for
     /// revocation, so a revoked session cannot be resurrected by a stale reader.
+    #[allow(dead_code)] // Reserved for the trusted Rust session authentication service.
     pub(crate) fn touch_session(
         &self,
         token: &str,
@@ -979,6 +987,7 @@ impl UserSessionStore {
         })
     }
 
+    #[allow(dead_code)] // Reserved for the trusted Rust session lifecycle service.
     pub(crate) fn revoke_session(
         &self,
         token: &str,
@@ -1001,6 +1010,7 @@ impl UserSessionStore {
         })
     }
 
+    #[allow(dead_code)] // Reserved for the trusted Rust session lifecycle service.
     pub(crate) fn revoke_all_user_sessions(
         &self,
         user_id: &str,
@@ -1039,6 +1049,7 @@ impl UserSessionStore {
     }
 
     /// Read the current RBAC state and its audit trail as one consistent snapshot.
+    #[allow(dead_code)] // Reserved for the trusted Rust authorization adapter.
     pub(crate) fn rbac_snapshot(&self) -> Result<RbacSnapshot, SecurityStoreError> {
         self.with_database(false, |database| {
             Ok(RbacSnapshot {
@@ -1056,6 +1067,7 @@ impl UserSessionStore {
     /// audit record is appended in the same durable transaction; if validation,
     /// audit construction, serialization or persistence fails, neither change
     /// becomes visible.
+    #[allow(dead_code)] // Reserved for the trusted Rust authorization adapter.
     pub(crate) fn replace_rbac_state_authorized(
         &self,
         principal: &AuthenticatedPrincipal,
@@ -1232,6 +1244,7 @@ impl UserSessionStore {
     }
 }
 
+#[allow(dead_code)] // Used by the pending trusted local bootstrap adapter.
 fn append_bootstrap_attempt(
     database: &mut SecurityDatabase,
     attempted_at_unix: u64,
