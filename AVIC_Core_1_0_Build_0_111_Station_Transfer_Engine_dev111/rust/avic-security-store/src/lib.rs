@@ -561,6 +561,55 @@ impl SecurityStore {
         Ok(replacements.len())
     }
 
+    /// Issue one-time recovery codes only after an active MFA session and
+    /// password + current TOTP re-authentication.
+    pub fn issue_recovery_codes(
+        &self, session_token: &str, password: &str, totp_code: &str, count: usize,
+    ) -> Result<Vec<String>, SecurityStoreError> {
+        if !(4..=16).contains(&count) { return Err(SecurityStoreError::InvalidInput); }
+        let principal = self.verify_session(session_token)?;
+        if !principal.mfa_verified { return Err(SecurityStoreError::AuthenticationFailed); }
+        let mut db = self.connect()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let row: Option<(String, Option<String>, i64)> = tx.query_row(
+            "SELECT password_hash,mfa_secret,enabled FROM security_users WHERE user_id=?1",
+            params![principal.user_id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))
+        ).optional()?;
+        let Some((password_hash, mfa_secret, enabled)) = row else {
+            return Err(SecurityStoreError::AuthenticationFailed);
+        };
+        if enabled == 0 || !self.verify_password(&password_hash, password) {
+            return Err(SecurityStoreError::AuthenticationFailed);
+        }
+        let stored = mfa_secret.ok_or(SecurityStoreError::AuthenticationFailed)?;
+        let (secret, pending) = self.decode_mfa_secret(&principal.user_id, &stored)?;
+        if pending || !verify_totp(&secret, totp_code, Self::now()?) {
+            return Err(SecurityStoreError::AuthenticationFailed);
+        }
+        let now = Self::now()?;
+        tx.execute("DELETE FROM security_recovery WHERE user_id=?1", params![principal.user_id])?;
+        let mut codes = Vec::with_capacity(count);
+        for _ in 0..count {
+            let code = random_token()?;
+            tx.execute("INSERT INTO security_recovery(recovery_hash,user_id,created_at,used_at) VALUES(?1,?2,?3,NULL)",
+                params![digest_hex(&code), principal.user_id, now])?;
+            codes.push(code);
+        }
+        tx.commit()?;
+        Ok(codes)
+    }
+
+    /// Atomically consume one recovery code. A successful code cannot be replayed.
+    pub fn use_recovery_code(&self, user_id: &str, code: &str) -> Result<bool, SecurityStoreError> {
+        if !(12..=128).contains(&code.len()) { return Ok(false); }
+        let db = self.connect()?;
+        let changed = db.execute(
+            "UPDATE security_recovery SET used_at=?1 WHERE recovery_hash=?2 AND user_id=?3 AND used_at IS NULL",
+            params![Self::now()?, digest_hex(code), user_id]
+        )?;
+        Ok(changed == 1)
+    }
+
     pub fn set_user_enabled(&self, user_id: &str, enabled: bool) -> Result<(), SecurityStoreError> {
         let mut db = self.connect()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -772,6 +821,25 @@ mod tests {
         let session = store.login_with_totp("admin", "StrongPassword123", Some(&code)).unwrap();
         assert!(session.mfa_verified);
         assert!(store.verify_session(&session.token).unwrap().mfa_verified);
+    }
+
+    #[test]
+    fn recovery_codes_require_mfa_reauth_and_are_one_time() {
+        let (_dir, base) = store();
+        let (user_id, _) = base.bootstrap_admin("admin", "StrongPassword123").unwrap();
+        let store = base.with_secret_store(SecretStore::from_key(&[6u8; 32]).unwrap());
+        let secret = store.begin_totp_enrollment(&user_id).unwrap();
+        let code = totp_for_test(&secret, SecurityStore::now().unwrap());
+        store.confirm_totp_enrollment(&user_id, &code).unwrap();
+        let session = store.login_with_totp("admin", "StrongPassword123", Some(&code)).unwrap();
+        let codes = store.issue_recovery_codes(&session.token, "StrongPassword123", &code, 4).unwrap();
+        assert_eq!(codes.len(), 4);
+        assert!(store.use_recovery_code(&user_id, &codes[0]).unwrap());
+        assert!(!store.use_recovery_code(&user_id, &codes[0]).unwrap());
+        let db = store.connect().unwrap();
+        let stored: String = db.query_row("SELECT recovery_hash FROM security_recovery WHERE user_id=?1",
+            params![user_id], |r| r.get(0)).unwrap();
+        assert_ne!(stored, codes[1]);
     }
 
     #[test]
