@@ -108,7 +108,7 @@ const INBOUND_DISPATCH_BATCH: usize = 64;
 pub const MAX_IPC_FRAME_BYTES: usize = 1024 * 1024;
 
 /// Read one length-prefixed IPC body. The four-byte prefix is unsigned
-/// big-endian; the body is UTF-8 JSON validated by the Python Core contract.
+/// big-endian; the body is UTF-8 JSON validated by the versioned Rust IPC contract.
 pub fn read_ipc_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
     let mut header = [0u8; 4];
     let mut received = 0usize;
