@@ -534,13 +534,17 @@ impl AcquisitionScheduler {
                     task.descriptor.worker_epoch,
                     task.descriptor.worker_session_id.clone(),
                 );
-                if current.as_ref().is_some_and(|existing| existing != &candidate) {
+                if current
+                    .as_ref()
+                    .is_some_and(|existing| existing != &candidate)
+                {
                     return Err(AcquisitionSchedulerError::WorkerSessionMismatch);
                 }
                 current = Some(candidate);
             }
         }
-        let (old_epoch, old_session) = current.ok_or(AcquisitionSchedulerError::WorkerNotRegistered)?;
+        let (old_epoch, old_session) =
+            current.ok_or(AcquisitionSchedulerError::WorkerNotRegistered)?;
         if old_epoch == new_epoch && old_session == new_session_id {
             return Ok(());
         }
@@ -809,25 +813,23 @@ mod tests {
     fn active_session_rebind_is_idempotent_and_fences_old_epoch() {
         let now = Instant::now();
         let mut scheduler = AcquisitionScheduler::new("station-1", 7).unwrap();
-        scheduler.register(modbus_task(
-            "task-rebind",
-            "worker-rebind",
-            now,
-            Duration::from_secs(2),
-        )).unwrap();
+        scheduler
+            .register(modbus_task(
+                "task-rebind",
+                "worker-rebind",
+                now,
+                Duration::from_secs(2),
+            ))
+            .unwrap();
 
         assert!(scheduler.contains_task("task-rebind"));
-        scheduler.activate_worker_session(
-            "worker-rebind",
-            11,
-            "session-worker-rebind",
-        ).unwrap();
+        scheduler
+            .activate_worker_session("worker-rebind", 11, "session-worker-rebind")
+            .unwrap();
 
-        scheduler.activate_worker_session(
-            "worker-rebind",
-            12,
-            "session-worker-rebind-new",
-        ).unwrap();
+        scheduler
+            .activate_worker_session("worker-rebind", 12, "session-worker-rebind-new")
+            .unwrap();
 
         assert_eq!(
             scheduler.activate_worker_session(
