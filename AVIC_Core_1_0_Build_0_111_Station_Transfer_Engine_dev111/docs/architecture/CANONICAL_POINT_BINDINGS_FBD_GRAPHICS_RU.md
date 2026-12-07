@@ -78,6 +78,33 @@ rust/avic-engineering-core/src/point_binding_contract.rs:
 
 Сверяем пользовательский инженерный цикл и функциональные категории Workbench: Nav tree, Property Sheet, Wiresheet, PX/Graphics, palette, point references, cross-navigation, validation, dependency awareness и runtime value presentation. Не копируем закрытую реализацию Tridium и не утверждаем, что знаем внутренние механизмы Niagara 5, которые не опубликованы.
 
+## Niagara Workbench parity checklist для взаимодействия редакторов
+
+Публичные материалы Tridium подтверждают следующие инженерные workflow и элементы интерфейса; это reference по наблюдаемому поведению, не утверждение о закрытых внутренних механизмах Niagara 5:
+
+- Nav Tree ↔ Wire Sheet: Sync Tree / Show on Wire Sheet, чтобы переходить от выбранного объекта к его представлению и подсвечивать контекст.
+- Search Sidebar ↔ Wire Sheet: поиск точек/объектов и drag-to-link; направление входящей/исходящей связи определяется точкой подключения, затем инженер подтверждает типизированную связь.
+- Group linking: множественный выбор в Nav/Search/Wire Sheet для нескольких data/relation links.
+- Graphics/PX: Bound Ords, Widget Tree и Px Properties должны быть отдельными согласованными панелями; выбор виджета показывает его bindings и свойства.
+- Graphics binding: отображаемый объект ссылается на реальный Station object/Point, а не на локальную копию его значения.
+
+Для AVIC дополнительно обязательны:
+- двойной переход Point → все FBD consumers и Point → все Graphics consumers;
+- FBD input port → исходный Point и его Property Sheet;
+- Graphics element → тот же Point, его FBD consumers и physical owner;
+- поиск по Point ID, label, equipment path и consumer;
+- multi-link wizard проверяет типы и ревизии до сохранения;
+- Preview зависимостей перед удалением/переносом Point;
+- изменение/удаление Point блокируется, пока ссылки не удалены или не перепривязаны;
+- template-relative bindings должны разрешаться через явный template instance context, без угадывания по имени.
+
+Публичные reference:
+- Tridium Niagara 5 feature overview: https://www.tridium.com/us/en/Learn/about-us/niagara-timeline
+- Tridium Engineering Tips & Tricks (NS2024), Wire Sheet tools, Search Sidebar Linking, Sync Tree and multi-link workflow: https://www.tridium.com/content/dam/tridium/en/documents/events/ns24/PW2-EngineeringTipsAndTricks.pdf
+- Tridium NF25, Effective Modeling, Graphics related data / Bound Label binding examples: https://www.tridium.com/content/dam/tridium/en/documents/niagara-forum-2025/technical/tri-NF25_Technical_Understanding_the_Benefits_of_Effective_Modelling.pdf
+
+Tridium currently publicly lists for Niagara 5 a modernized Java 25 foundation, Workbench UI/UX enhancements including Dark Mode, signed software modules/program code, remote Niagara access through Workbench and remote software management. These are the explicit Niagara 5 platform-level comparison points; the detailed cross-editor workflows above are taken from public Tridium Workbench engineering materials and must not be mislabeled as newly introduced Niagara 5 internals.
+
 ## Статус
 
 | Уровень | Статус |
