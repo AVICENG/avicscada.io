@@ -531,6 +531,9 @@ mod tests {
         let request = request();
         let result = success_result(&request);
         result.validate_for(&request).unwrap();
+        let encoded = encode_read_result(&result, &request).unwrap();
+        let decoded = decode_read_result(&encoded, &request).unwrap();
+        assert_eq!(decoded, result);
 
         let mut stale = success_result(&request);
         stale.generation += 1;
