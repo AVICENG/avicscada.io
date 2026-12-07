@@ -4,7 +4,7 @@
 //! carries network endpoints, serial settings, Worker credentials, or runtime
 //! session identity; those remain Host/Supervisor-owned configuration.
 
-use crate::acquisition_scheduler::{AcquisitionOperation, AcquisitionTransport};
+use crate::acquisition_scheduler::AcquisitionTransport;
 use crate::driver_admission::DriverProtocol;
 use crate::host_control::ResolvedPointManifest;
 use serde_json::{Map, Value};
@@ -64,52 +64,6 @@ pub struct AcquisitionPlanTask {
     pub operation: AcquisitionPlanOperation,
     pub interval: Duration,
     pub timeout: Duration,
-}
-
-impl AcquisitionPlanTask {
-    /// Add only the Worker-session values supplied by the active authenticated
-    /// Station binding. BACnet device instance is intentionally not in the plan.
-    pub fn bind_worker_session(
-        &self,
-        worker_id: String,
-        worker_epoch: u64,
-        worker_session_id: String,
-        first_deadline: std::time::Instant,
-        bacnet_device_instance: Option<u32>,
-    ) -> Result<crate::acquisition_scheduler::AcquisitionTask, AcquisitionPlanError> {
-        let operation = match &self.operation {
-            AcquisitionPlanOperation::ModbusRead { unit_id, function, address } => {
-                AcquisitionOperation::ModbusRead {
-                    unit_id: *unit_id,
-                    function: *function,
-                    address: *address,
-                    count: 1,
-                }
-            }
-            AcquisitionPlanOperation::BacnetReadProperty {
-                object_type, object_instance, property_id, array_index,
-            } => AcquisitionOperation::BacnetReadProperty {
-                device_instance: bacnet_device_instance.ok_or(AcquisitionPlanError::WorkerProfileMissing)?,
-                object_type: *object_type,
-                object_instance: *object_instance,
-                property_id: *property_id,
-                array_index: *array_index,
-            },
-        };
-        Ok(crate::acquisition_scheduler::AcquisitionTask {
-            task_id: self.task_id.clone(),
-            worker_id,
-            driver_instance_id: self.driver_instance_id.clone(),
-            worker_epoch,
-            worker_session_id,
-            transport: self.transport,
-            point_ids: vec![self.point_id.clone()],
-            operation,
-            interval: self.interval,
-            timeout: self.timeout,
-            first_deadline,
-        })
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -378,8 +332,7 @@ mod tests {
         }));
         let parsed = parse_station_acquisition_plan_v1(&raw, "artifact-7", 7, &"a".repeat(64), &manifest).unwrap();
         assert!(matches!(parsed.tasks[0].operation, AcquisitionPlanOperation::BacnetReadProperty { .. }));
-        let task = parsed.tasks[0].bind_worker_session("worker-a".into(), 3, "session-a".into(), std::time::Instant::now(), Some(1001)).unwrap();
-        assert!(matches!(task.operation, AcquisitionOperation::BacnetReadProperty { device_instance: 1001, .. }));
+        // Device instance and Worker session are intentionally absent from the plan.
     }
 
     #[test]
