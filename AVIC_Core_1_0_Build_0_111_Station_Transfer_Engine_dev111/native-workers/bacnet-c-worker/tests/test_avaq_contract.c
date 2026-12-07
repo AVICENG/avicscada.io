@@ -36,7 +36,7 @@ int main(void) {
     json_t *value = json_real(21.5);
     assert(value);
     json_t *result = avic_bacnet_avaq_build_read_result(
-        &request, value, "GOOD", 2000000000u, NULL);
+        &request, value, "good", 2000000000u, NULL);
     assert(result);
     assert(strcmp(json_string_value(json_object_get(result,"contract")),
                   "avic.worker.acquisition") == 0);
@@ -46,7 +46,7 @@ int main(void) {
     json_t *item = json_array_get(results,0);
     assert(strcmp(json_string_value(json_object_get(item,"point_id")),
                   "point-supply-temp") == 0);
-    assert(strcmp(json_string_value(json_object_get(item,"quality")),"GOOD") == 0);
+    assert(strcmp(json_string_value(json_object_get(item,"quality")),"good") == 0);
     assert(json_real_value(json_object_get(item,"value")) == 21.5);
     assert(json_is_null(json_object_get(item,"source_timestamp_ns")));
     json_decref(result);
@@ -66,7 +66,7 @@ int main(void) {
     char unknown[sizeof(valid_request) + 32];
     strcpy(unknown, valid_request);
     size_t unknown_length = strlen(unknown);
-    unknown[unknown_length - 1] = '\\0';
+    unknown[unknown_length - 1] = '\0';
     strcat(unknown, ",\"unexpected\":true}");
     assert(!avic_bacnet_avaq_decode_read_request(
         (const uint8_t *)unknown, strlen(unknown), &request));
