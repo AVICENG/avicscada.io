@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 
 /// Maximum interval between autonomous Supervisor watchdog cycles.
 pub const SUPERVISOR_WATCHDOG_INTERVAL: Duration = Duration::from_millis(100);
+const HOST_ACQUISITION_PUMP_INTERVAL: Duration = Duration::from_millis(10);
 
 pub const HOST_CONTROL_QUEUE_CAPACITY: usize = 128;
 
@@ -526,7 +527,12 @@ fn run_dispatcher_with_watchdog<F>(
             break 'dispatcher;
         }
 
-        match receiver.recv_timeout(SUPERVISOR_WATCHDOG_INTERVAL) {
+        let dispatcher_wait = if instance_table.has_active_acquisition_plan() {
+            HOST_ACQUISITION_PUMP_INTERVAL.min(SUPERVISOR_WATCHDOG_INTERVAL)
+        } else {
+            SUPERVISOR_WATCHDOG_INTERVAL
+        };
+        match receiver.recv_timeout(dispatcher_wait) {
             Ok(Command::Request { body, response }) => {
                 match HostControlRequest::parse(&body) {
                     Err(error) => {
