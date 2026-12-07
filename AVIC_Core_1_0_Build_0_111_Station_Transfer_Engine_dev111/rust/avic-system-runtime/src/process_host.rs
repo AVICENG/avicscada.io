@@ -833,6 +833,36 @@ fn windows_spawn(
     ))
 }
 
+/// Capture the current Host process identity using its kernel creation token
+/// and measured executable image. Used when a peer must pin the Runtime Host,
+/// not the Worker, as the authenticated server process.
+pub(crate) fn current_process_identity() -> io::Result<ProcessIdentity> {
+    let pid = std::process::id();
+    #[cfg(target_os = "linux")]
+    let start_token = linux_process_start_token(pid)?;
+    #[cfg(windows)]
+    let start_token = {
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+        let mut creation: FILETIME = unsafe { std::mem::zeroed() };
+        let mut exit: FILETIME = unsafe { std::mem::zeroed() };
+        let mut kernel: FILETIME = unsafe { std::mem::zeroed() };
+        let mut user: FILETIME = unsafe { std::mem::zeroed() };
+        if unsafe { GetProcessTimes(GetCurrentProcess(), &mut creation, &mut exit, &mut kernel, &mut user) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        ((creation.dwHighDateTime as u64) << 32) | creation.dwLowDateTime as u64
+    };
+    #[cfg(all(unix, not(target_os = "linux")))]
+    let start_token = {
+        return Err(io::Error::new(io::ErrorKind::Unsupported, "Host process identity is unsupported on this Unix target"));
+    };
+    let executable_sha256 = sha256_file(&std::env::current_exe()?)?;
+    let identity = ProcessIdentity { pid, start_token, executable_sha256 };
+    identity.validate().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid current Host process identity"))?;
+    Ok(identity)
+}
+
 /// Verify a supplied identity against the current kernel process record and
 /// the executable image currently mapped by that process. A PID match alone is
 /// deliberately insufficient because the PID may have been reused.
