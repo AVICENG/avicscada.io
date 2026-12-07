@@ -159,6 +159,56 @@ pub enum AcquisitionContractError {
     InvalidEncoding,
 }
 
+pub fn encode_read_request(
+    request: &AcquisitionReadRequest,
+) -> Result<Vec<u8>, AcquisitionContractError> {
+    request.validate()?;
+    let bytes =
+        serde_json::to_vec(request).map_err(|_| AcquisitionContractError::InvalidEncoding)?;
+    if bytes.len() > ACQUISITION_MAX_MESSAGE_BYTES {
+        return Err(AcquisitionContractError::MessageTooLarge);
+    }
+    Ok(bytes)
+}
+
+pub fn decode_read_request(
+    bytes: &[u8],
+) -> Result<AcquisitionReadRequest, AcquisitionContractError> {
+    if bytes.len() > ACQUISITION_MAX_MESSAGE_BYTES {
+        return Err(AcquisitionContractError::MessageTooLarge);
+    }
+    let request: AcquisitionReadRequest =
+        serde_json::from_slice(bytes).map_err(|_| AcquisitionContractError::InvalidEncoding)?;
+    request.validate()?;
+    Ok(request)
+}
+
+pub fn encode_read_result(
+    result: &AcquisitionReadResult,
+    request: &AcquisitionReadRequest,
+) -> Result<Vec<u8>, AcquisitionContractError> {
+    result.validate_for(request)?;
+    let bytes =
+        serde_json::to_vec(result).map_err(|_| AcquisitionContractError::InvalidEncoding)?;
+    if bytes.len() > ACQUISITION_MAX_MESSAGE_BYTES {
+        return Err(AcquisitionContractError::MessageTooLarge);
+    }
+    Ok(bytes)
+}
+
+pub fn decode_read_result(
+    bytes: &[u8],
+    request: &AcquisitionReadRequest,
+) -> Result<AcquisitionReadResult, AcquisitionContractError> {
+    if bytes.len() > ACQUISITION_MAX_MESSAGE_BYTES {
+        return Err(AcquisitionContractError::MessageTooLarge);
+    }
+    let result: AcquisitionReadResult =
+        serde_json::from_slice(bytes).map_err(|_| AcquisitionContractError::InvalidEncoding)?;
+    result.validate_for(request)?;
+    Ok(result)
+}
+
 impl AcquisitionReadRequest {
     pub fn validate(&self) -> Result<(), AcquisitionContractError> {
         if self.contract != ACQUISITION_CONTRACT_ID {
@@ -245,11 +295,14 @@ impl AcquisitionReadRequest {
             return Err(AcquisitionContractError::TooManyBindings);
         }
         let mut point_ids = BTreeSet::new();
+        let mut value_indices = BTreeSet::new();
         for binding in &self.point_bindings {
             if !valid_id(&binding.point_id) || !valid_id(&binding.value_encoding) {
                 return Err(AcquisitionContractError::InvalidBindings);
             }
-            if !point_ids.insert(binding.point_id.as_str()) {
+            if !point_ids.insert(binding.point_id.as_str())
+                || !value_indices.insert(binding.value_index)
+            {
                 return Err(AcquisitionContractError::DuplicateBinding);
             }
         }
@@ -433,9 +486,13 @@ mod tests {
     fn request_round_trips_and_validates_strictly() {
         let request = request();
         request.validate().unwrap();
-        let encoded = serde_json::to_vec(&request).unwrap();
-        let decoded: AcquisitionReadRequest = serde_json::from_slice(&encoded).unwrap();
+        let encoded = encode_read_request(&request).unwrap();
+        let decoded = decode_read_request(&encoded).unwrap();
         assert_eq!(decoded, request);
+        assert_eq!(
+            decode_read_request(&vec![b' '; ACQUISITION_MAX_MESSAGE_BYTES + 1]),
+            Err(AcquisitionContractError::MessageTooLarge)
+        );
     }
 
     #[test]
