@@ -5,6 +5,18 @@
 //! User creation is intentionally not exposed here; the Rust first-admin setup
 //! CLI from issue #188 must provision the initial administrator.
 
+use avic_engineering_api::{self, EngineeringPrincipal};
+use avic_engineering_core::{
+    durable_project_store::DurableProjectStore,
+    engineering_tree_service::EngineeringTreeReadService, standard_logic_block_registry,
+};
+use avic_security_core::{
+    hash_password,
+    login::{LoginError, LoginPolicy, LoginService},
+    rbac::{AuthorizationScope, PermissionId},
+    session_authorization::authorize_session_scope,
+    store::UserSessionStore,
+};
 use axum::{
     body::Body,
     extract::{DefaultBodyLimit, State},
@@ -13,19 +25,6 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
     Extension, Json, Router,
-};
-use avic_engineering_api::{self, EngineeringPrincipal};
-use avic_engineering_core::{
-    durable_project_store::DurableProjectStore,
-    engineering_tree_service::EngineeringTreeReadService,
-    standard_logic_block_registry,
-};
-use avic_security_core::{
-    login::{LoginError, LoginPolicy, LoginService},
-    rbac::{AuthorizationScope, PermissionId},
-    session_authorization::authorize_session_scope,
-    store::UserSessionStore,
-    hash_password,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -124,9 +123,7 @@ fn set_cookie(token: &str, max_age: u64) -> String {
 }
 
 fn clear_cookie() -> String {
-    format!(
-        "{SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0"
-    )
+    format!("{SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0")
 }
 
 async fn login(
@@ -149,14 +146,18 @@ async fn login(
     let username = input.username;
     let password = input.password;
     let now = now_unix();
-    let result = tokio::task::spawn_blocking(move || service.login(&username, &password, now)).await;
+    let result =
+        tokio::task::spawn_blocking(move || service.login(&username, &password, now)).await;
     let session = match result {
         Ok(Ok(session)) => session,
         Ok(Err(LoginError::InvalidCredentials)) => {
             return error(StatusCode::UNAUTHORIZED, "invalid_credentials")
         }
         Ok(Err(LoginError::InvalidConfiguration | LoginError::Unavailable)) | Err(_) => {
-            return error(StatusCode::SERVICE_UNAVAILABLE, "authentication_unavailable")
+            return error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "authentication_unavailable",
+            )
         }
     };
 
@@ -216,23 +217,29 @@ async fn logout(State(state): State<HostState>, headers: HeaderMap) -> Response 
         let mut response = StatusCode::NO_CONTENT.into_response();
         response.headers_mut().insert(
             header::SET_COOKIE,
-            HeaderValue::from_static("avic_workbench_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0"),
+            HeaderValue::from_static(
+                "avic_workbench_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0",
+            ),
         );
         return response;
     };
     let Some(csrf) = headers.get("x-csrf-token").and_then(|v| v.to_str().ok()) else {
         return error(StatusCode::FORBIDDEN, "csrf_rejected");
     };
-    let authorization = match session_probe(&state.store, &token, now_unix()) {
-        Ok(value) => value,
-        Err(()) => {
-            let mut response = StatusCode::NO_CONTENT.into_response();
-            response.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_static(
-                "avic_workbench_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0"
-            ));
-            return response;
-        }
-    };
+    let authorization =
+        match session_probe(&state.store, &token, now_unix()) {
+            Ok(value) => value,
+            Err(()) => {
+                let mut response = StatusCode::NO_CONTENT.into_response();
+                response.headers_mut().insert(
+                    header::SET_COOKIE,
+                    HeaderValue::from_static(
+                        "avic_workbench_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0",
+                    ),
+                );
+                return response;
+            }
+        };
     if !authorization.verify_csrf(csrf) {
         return error(StatusCode::FORBIDDEN, "csrf_rejected");
     }
@@ -261,22 +268,22 @@ async fn authorize_tree_request(
     };
     let permission = match PermissionId::new("engineering", "tree", "read", 1) {
         Ok(value) => value,
-        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "security_configuration_error"),
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "security_configuration_error",
+            )
+        }
     };
     let scope = match AuthorizationScope::project((*project_id).to_owned()) {
         Ok(value) => value,
         Err(_) => return error(StatusCode::FORBIDDEN, "forbidden"),
     };
-    let authorization = match authorize_session_scope(
-        &store,
-        &token,
-        &permission,
-        &scope,
-        now_unix(),
-    ) {
-        Ok(value) => value,
-        Err(_) => return error(StatusCode::UNAUTHORIZED, "authentication_required"),
-    };
+    let authorization =
+        match authorize_session_scope(&store, &token, &permission, &scope, now_unix()) {
+            Ok(value) => value,
+            Err(_) => return error(StatusCode::UNAUTHORIZED, "authentication_required"),
+        };
     if !authorization.is_allowed() {
         return error(StatusCode::FORBIDDEN, "forbidden");
     }
@@ -296,7 +303,10 @@ async fn health_live() -> Response {
 async fn health_ready(State(state): State<HostState>) -> Response {
     match state.store.rbac_snapshot() {
         Ok(_) => Json(serde_json::json!({"status":"ready"})).into_response(),
-        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE, "security_store_unavailable"),
+        Err(_) => error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "security_store_unavailable",
+        ),
     }
 }
 
@@ -374,7 +384,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|_| "127.0.0.1:8080".to_owned())
         .parse()?;
     if !address.ip().is_loopback() {
-        return Err("AVIC HTTP host currently requires a loopback listener behind a TLS reverse proxy".into());
+        return Err(
+            "AVIC HTTP host currently requires a loopback listener behind a TLS reverse proxy"
+                .into(),
+        );
     }
     let listener = TcpListener::bind(address).await?;
     eprintln!("AVIC Rust HTTP host listening on {address}");
@@ -393,7 +406,10 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(header::HOST, HeaderValue::from_static("avic.local"));
         assert!(!same_origin(&headers));
-        headers.insert(header::ORIGIN, HeaderValue::from_static("https://evil.local"));
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://evil.local"),
+        );
         assert!(!same_origin(&headers));
     }
 
@@ -401,7 +417,10 @@ mod tests {
     fn accepts_exact_same_origin_and_default_https_port() {
         let mut headers = HeaderMap::new();
         headers.insert(header::HOST, HeaderValue::from_static("avic.local"));
-        headers.insert(header::ORIGIN, HeaderValue::from_static("https://avic.local"));
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://avic.local"),
+        );
         assert!(same_origin(&headers));
         headers.insert(header::HOST, HeaderValue::from_static("avic.local:443"));
         assert!(same_origin(&headers));
