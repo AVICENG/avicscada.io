@@ -18,8 +18,8 @@ pub const MAX_ACQUISITION_DISPATCH_BYTES: usize = 64 * 1024;
 /// configuration in the active Station Artifact. It contains no credentials.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkerReadProfile {
-    BacnetIp { host: String, timeout_ms: u32 },
-    ModbusTcp { host: String, port: u16, timeout_ms: u32 },
+    BacnetIp { host: String, device_instance: u32, timeout_ms: u32 },
+    ModbusTcp { host: String, port: u16, configured_unit_id: u8, timeout_ms: u32 },
     ModbusRtu {
         serial_port: String,
         baud_rate: u32,
@@ -27,6 +27,7 @@ pub enum WorkerReadProfile {
         data_bits: u8,
         stop_bits: u8,
         rts_mode: String,
+        configured_unit_ids: Vec<u8>,
         timeout_ms: u32,
     },
 }
@@ -254,9 +255,10 @@ impl AcquisitionDispatch {
                 AcquisitionOperation::BacnetReadProperty {
                     device_instance, object_type, object_instance, property_id, array_index
                 },
-                WorkerReadProfile::BacnetIp { host, timeout_ms },
+                WorkerReadProfile::BacnetIp { host, device_instance: configured_device, timeout_ms },
             ) => {
-                if !valid_id(host) || *timeout_ms < 100 || *timeout_ms > 30_000 {
+                if !valid_id(host) || *configured_device != *device_instance
+                    || *timeout_ms < 100 || *timeout_ms > 30_000 {
                     return Err(AcquisitionDispatchError::WorkerProfileMismatch);
                 }
                 Ok(json!({
@@ -272,9 +274,10 @@ impl AcquisitionDispatch {
             (
                 AcquisitionTransport::ModbusTcp,
                 AcquisitionOperation::ModbusRead { unit_id, function, address, count },
-                WorkerReadProfile::ModbusTcp { host, port, timeout_ms },
+                WorkerReadProfile::ModbusTcp { host, port, configured_unit_id, timeout_ms },
             ) => {
-                if !valid_id(host) || *port == 0 || *timeout_ms < 100 || *timeout_ms > 10_000 {
+                if !valid_id(host) || *port == 0 || *configured_unit_id != *unit_id
+                    || *timeout_ms < 100 || *timeout_ms > 10_000 {
                     return Err(AcquisitionDispatchError::WorkerProfileMismatch);
                 }
                 Ok(json!({
@@ -292,7 +295,8 @@ impl AcquisitionDispatch {
                 AcquisitionTransport::ModbusRtu,
                 AcquisitionOperation::ModbusRead { unit_id, function, address, count },
                 WorkerReadProfile::ModbusRtu {
-                    serial_port, baud_rate, parity, data_bits, stop_bits, rts_mode, timeout_ms
+                    serial_port, baud_rate, parity, data_bits, stop_bits, rts_mode,
+                    configured_unit_ids, timeout_ms
                 },
             ) => {
                 if !valid_id(serial_port)
@@ -301,6 +305,10 @@ impl AcquisitionDispatch {
                     || !(5..=8).contains(data_bits)
                     || !matches!(*stop_bits, 1 | 2)
                     || !matches!(rts_mode.as_str(), "none" | "up" | "down")
+                    || configured_unit_ids.is_empty()
+                    || configured_unit_ids.len() > 247
+                    || configured_unit_ids.iter().any(|id| !(1..=247).contains(id))
+                    || configured_unit_ids.iter().filter(|id| **id == *unit_id).count() != 1
                     || *timeout_ms < 100 || *timeout_ms > 10_000
                 {
                     return Err(AcquisitionDispatchError::WorkerProfileMismatch);
@@ -522,7 +530,7 @@ mod tests {
         let bytes = dispatch.encode_ipc_read_request(
             &scope,
             &WorkerReadProfile::ModbusTcp {
-                host: "10.10.10.2".into(), port: 502, timeout_ms: 2000,
+                host: "10.10.10.2".into(), port: 502, configured_unit_id: 1, timeout_ms: 2000,
             },
             "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6",
             2,
@@ -553,6 +561,7 @@ mod tests {
             data_bits: 8,
             stop_bits: 1,
             rts_mode: "none".into(),
+            configured_unit_ids: vec![7, 8],
             timeout_ms: 1500,
         }).unwrap();
         assert_eq!(payload["protocol"], "modbus-rtu");
@@ -577,6 +586,7 @@ mod tests {
         let dispatch = AcquisitionDispatch::try_from(&job).unwrap();
         let payload = dispatch.worker_read_payload(&WorkerReadProfile::BacnetIp {
             host: "10.10.10.2".into(),
+            device_instance: 1001,
             timeout_ms: 2000,
         }).unwrap();
         assert_eq!(payload["host"], "10.10.10.2");
@@ -599,7 +609,8 @@ mod tests {
         assert_eq!(
             dispatch.worker_read_payload(&WorkerReadProfile::ModbusRtu {
                 serial_port: "COM4".into(), baud_rate: 9600, parity: 'N',
-                data_bits: 8, stop_bits: 1, rts_mode: "none".into(), timeout_ms: 2000,
+                data_bits: 8, stop_bits: 1, rts_mode: "none".into(),
+                configured_unit_ids: vec![1], timeout_ms: 2000,
             }),
             Err(AcquisitionDispatchError::UnsupportedWorkerTransport)
         );
@@ -613,7 +624,7 @@ mod tests {
         let dispatch = AcquisitionDispatch::try_from(&mstp).unwrap();
         assert_eq!(
             dispatch.worker_read_payload(&WorkerReadProfile::BacnetIp {
-                host: "10.10.10.2".into(), timeout_ms: 2000,
+                host: "10.10.10.2".into(), device_instance: 1001, timeout_ms: 2000,
             }),
             Err(AcquisitionDispatchError::UnsupportedWorkerTransport)
         );
@@ -714,7 +725,7 @@ mod tests {
             dispatch.encode_ipc_read_request(
                 &scope,
                 &WorkerReadProfile::ModbusTcp {
-                    host: "10.10.10.2".into(), port: 502, timeout_ms: 2000,
+                    host: "10.10.10.2".into(), port: 502, configured_unit_id: 1, timeout_ms: 2000,
                 },
                 "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6",
                 2,
