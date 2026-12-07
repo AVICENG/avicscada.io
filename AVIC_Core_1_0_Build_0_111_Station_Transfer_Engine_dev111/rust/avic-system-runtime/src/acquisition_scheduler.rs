@@ -89,6 +89,7 @@ pub enum AcquisitionSchedulerError {
     DispatchSequenceOverflow,
     InvalidPollBudget,
     StaleCompletion,
+    StaleDispatchRejection,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,6 +124,8 @@ pub struct AcquisitionSchedulerStats {
     pub skipped_periods: u64,
     pub busy_worker_skips: u64,
     pub blocked_worker_skips: u64,
+    /// Jobs returned by poll but rejected by the bounded Supervisor handoff.
+    pub dispatch_rejected: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -457,6 +460,36 @@ impl AcquisitionScheduler {
         expired
     }
 
+    /// Roll back the in-flight reservation when the bounded Supervisor
+    /// handoff explicitly rejects a job (for example, queue full or Worker
+    /// unavailable). The periodic deadline remains coalesced in the future;
+    /// the task becomes eligible on its next scheduled cycle. This is not a
+    /// timeout and therefore must not quarantine the Worker.
+    pub fn reject_dispatch(
+        &mut self,
+        task_id: &str,
+        dispatch_sequence: u64,
+    ) -> Result<(), AcquisitionSchedulerError> {
+        let task = self
+            .tasks
+            .get_mut(task_id)
+            .ok_or(AcquisitionSchedulerError::UnknownTask)?;
+        let flight = task
+            .in_flight
+            .as_ref()
+            .ok_or(AcquisitionSchedulerError::StaleDispatchRejection)?;
+        if flight.sequence != dispatch_sequence {
+            return Err(AcquisitionSchedulerError::StaleDispatchRejection);
+        }
+        let worker_id = task.descriptor.worker_id.clone();
+        task.in_flight = None;
+        if self.worker_in_flight.get(&worker_id).map(String::as_str) == Some(task_id) {
+            self.worker_in_flight.remove(&worker_id);
+        }
+        self.stats.dispatch_rejected = self.stats.dispatch_rejected.saturating_add(1);
+        Ok(())
+    }
+
     pub fn complete(
         &mut self,
         task_id: &str,
@@ -631,6 +664,42 @@ mod tests {
         let next = scheduler.poll(now + Duration::from_millis(100), 8).unwrap();
         assert_eq!(next.len(), 1);
         assert_ne!(first[0].task_id, next[0].task_id);
+    }
+
+    #[test]
+    fn rejected_bounded_handoff_releases_reservation_without_quarantining_worker() {
+        let now = Instant::now();
+        let mut scheduler = AcquisitionScheduler::new("station-1", 1).unwrap();
+        scheduler
+            .register(modbus_task(
+                "a",
+                "worker-a",
+                now,
+                Duration::from_millis(100),
+            ))
+            .unwrap();
+        let rejected = scheduler.poll(now, 1).unwrap().remove(0);
+        assert_eq!(
+            scheduler.reject_dispatch("a", rejected.dispatch_sequence),
+            Ok(())
+        );
+        assert_eq!(scheduler.stats().dispatch_rejected, 1);
+        assert_eq!(
+            scheduler.reject_dispatch("a", rejected.dispatch_sequence),
+            Err(AcquisitionSchedulerError::StaleDispatchRejection)
+        );
+        assert!(scheduler
+            .poll(now + Duration::from_millis(99), 1)
+            .unwrap()
+            .is_empty());
+        let retry = scheduler
+            .poll(now + Duration::from_millis(100), 1)
+            .unwrap()
+            .remove(0);
+        assert_eq!(retry.dispatch_sequence, 2);
+        assert_eq!(retry.epoch, rejected.epoch);
+        assert_eq!(retry.worker_session_id, rejected.worker_session_id);
+        assert_eq!(scheduler.stats().expired, 0);
     }
 
     #[test]
