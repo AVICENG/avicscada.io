@@ -104,6 +104,89 @@ pub enum AcquisitionQuality {
     CommLost,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AcquisitionProtocolStatus {
+    ResponseReceived,
+    ProtocolError,
+    Timeout,
+    Abort,
+    Reject,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AcquisitionDispatchRejectCode {
+    WorkerNotReady,
+    StaleGeneration,
+    StaleSession,
+    QueueFull,
+    UnsupportedOperation,
+    DeadlineExpired,
+    InvalidBinding,
+    Internal,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct AcquisitionDispatchReceipt {
+    pub contract: String,
+    pub major_version: u16,
+    pub minor_version: u16,
+    pub station_id: String,
+    pub artifact_id: String,
+    pub generation: u64,
+    pub worker_id: String,
+    pub driver_instance_id: String,
+    pub worker_epoch: u64,
+    pub worker_session_id: String,
+    pub task_id: String,
+    pub dispatch_sequence: u64,
+    pub correlation_id: u64,
+    pub accepted_at_ns: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct AcquisitionProtocolResponse {
+    pub contract: String,
+    pub major_version: u16,
+    pub minor_version: u16,
+    pub station_id: String,
+    pub artifact_id: String,
+    pub generation: u64,
+    pub worker_id: String,
+    pub driver_instance_id: String,
+    pub worker_epoch: u64,
+    pub worker_session_id: String,
+    pub task_id: String,
+    pub dispatch_sequence: u64,
+    pub correlation_id: u64,
+    pub status: AcquisitionProtocolStatus,
+    pub received_at_ns: u64,
+    pub protocol_error_code: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct AcquisitionDispatchNack {
+    pub contract: String,
+    pub major_version: u16,
+    pub minor_version: u16,
+    pub station_id: String,
+    pub artifact_id: String,
+    pub generation: u64,
+    pub worker_id: String,
+    pub driver_instance_id: String,
+    pub worker_epoch: u64,
+    pub worker_session_id: String,
+    pub task_id: String,
+    pub dispatch_sequence: u64,
+    pub correlation_id: u64,
+    pub rejected_at_ns: u64,
+    pub reject_code: AcquisitionDispatchRejectCode,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct AcquisitionPointResult {
@@ -310,6 +393,119 @@ impl AcquisitionReadRequest {
             serde_json::to_vec(self).map_err(|_| AcquisitionContractError::InvalidEncoding)?;
         if encoded.len() > ACQUISITION_MAX_MESSAGE_BYTES {
             return Err(AcquisitionContractError::MessageTooLarge);
+        }
+        Ok(())
+    }
+}
+
+fn validate_common_identity(
+    contract: &str,
+    major_version: u16,
+    minor_version: u16,
+    station_id: &str,
+    artifact_id: &str,
+    generation: u64,
+    worker_id: &str,
+    driver_instance_id: &str,
+    worker_epoch: u64,
+    worker_session_id: &str,
+    task_id: &str,
+    dispatch_sequence: u64,
+    correlation_id: u64,
+    request: &AcquisitionReadRequest,
+) -> Result<(), AcquisitionContractError> {
+    if contract != ACQUISITION_CONTRACT_ID
+        || major_version != ACQUISITION_CONTRACT_MAJOR
+        || minor_version > ACQUISITION_CONTRACT_MINOR
+    {
+        return Err(AcquisitionContractError::UnsupportedVersion);
+    }
+    if station_id != request.station_id
+        || artifact_id != request.artifact_id
+        || generation != request.generation
+        || worker_id != request.worker_id
+        || driver_instance_id != request.driver_instance_id
+        || worker_epoch != request.worker_epoch
+        || worker_session_id != request.worker_session_id
+        || task_id != request.task_id
+        || dispatch_sequence != request.dispatch_sequence
+        || correlation_id != request.correlation_id
+    {
+        return Err(AcquisitionContractError::ResultIdentityMismatch);
+    }
+    Ok(())
+}
+
+impl AcquisitionDispatchReceipt {
+    pub fn validate_for(
+        &self,
+        request: &AcquisitionReadRequest,
+    ) -> Result<(), AcquisitionContractError> {
+        request.validate()?;
+        validate_common_identity(
+            &self.contract, self.major_version, self.minor_version,
+            &self.station_id, &self.artifact_id, self.generation,
+            &self.worker_id, &self.driver_instance_id, self.worker_epoch,
+            &self.worker_session_id, &self.task_id, self.dispatch_sequence,
+            self.correlation_id, request,
+        )?;
+        if self.accepted_at_ns == 0 || self.accepted_at_ns > request.deadline_ns {
+            return Err(AcquisitionContractError::InvalidTimestamp);
+        }
+        Ok(())
+    }
+}
+
+impl AcquisitionProtocolResponse {
+    pub fn validate_for(
+        &self,
+        request: &AcquisitionReadRequest,
+    ) -> Result<(), AcquisitionContractError> {
+        request.validate()?;
+        validate_common_identity(
+            &self.contract, self.major_version, self.minor_version,
+            &self.station_id, &self.artifact_id, self.generation,
+            &self.worker_id, &self.driver_instance_id, self.worker_epoch,
+            &self.worker_session_id, &self.task_id, self.dispatch_sequence,
+            self.correlation_id, request,
+        )?;
+        if self.received_at_ns == 0 || self.received_at_ns > request.deadline_ns {
+            return Err(AcquisitionContractError::InvalidTimestamp);
+        }
+        let has_error = self.protocol_error_code.as_deref().is_some_and(valid_id);
+        if self.protocol_error_code.is_some() && !has_error {
+            return Err(AcquisitionContractError::InvalidResult);
+        }
+        match self.status {
+            AcquisitionProtocolStatus::ResponseReceived if self.protocol_error_code.is_none() => Ok(()),
+            AcquisitionProtocolStatus::ResponseReceived => Err(AcquisitionContractError::InvalidResult),
+            AcquisitionProtocolStatus::ProtocolError
+            | AcquisitionProtocolStatus::Abort
+            | AcquisitionProtocolStatus::Reject if has_error => Ok(()),
+            AcquisitionProtocolStatus::ProtocolError
+            | AcquisitionProtocolStatus::Abort
+            | AcquisitionProtocolStatus::Reject => Err(AcquisitionContractError::InvalidResult),
+            AcquisitionProtocolStatus::Timeout if self.protocol_error_code.is_none() => Ok(()),
+            AcquisitionProtocolStatus::Timeout => Err(AcquisitionContractError::InvalidResult),
+        }
+    }
+}
+
+impl AcquisitionDispatchNack {
+    pub fn validate_for(
+        &self,
+        request: &AcquisitionReadRequest,
+    ) -> Result<(), AcquisitionContractError> {
+        request.validate()?;
+        validate_common_identity(
+            &self.contract, self.major_version, self.minor_version,
+            &self.station_id, &self.artifact_id, self.generation,
+            &self.worker_id, &self.driver_instance_id, self.worker_epoch,
+            &self.worker_session_id, &self.task_id, self.dispatch_sequence,
+            self.correlation_id, request,
+        )?;
+        if self.rejected_at_ns == 0 || self.rejected_at_ns > request.deadline_ns {
+            return Err(AcquisitionContractError::InvalidTimestamp);
         }
         Ok(())
     }
