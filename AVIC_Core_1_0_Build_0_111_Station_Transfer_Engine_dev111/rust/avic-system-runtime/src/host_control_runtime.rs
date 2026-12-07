@@ -778,15 +778,19 @@ fn worker_read_profile(
                 .ok_or("modbus_rtu_stop_bits_invalid")?;
             let rts_mode = serial.get("rts_mode").and_then(Value::as_str)
                 .ok_or("modbus_rtu_rts_mode_invalid")?.to_owned();
-            let configured_unit_ids = object.get("unit_ids")
-                .and_then(Value::as_array)
-                .ok_or("modbus_rtu_unit_ids_missing")?
+            let configured_unit_ids = record.provisioned_manifest.as_ref()
+                .and_then(|manifest| manifest.point_bindings.as_array())
+                .ok_or("modbus_rtu_signed_point_bindings_missing")?
                 .iter()
-                .map(|value| value.as_u64().and_then(|value| u8::try_from(value).ok())
+                .map(|binding| binding.get("unit_id").and_then(Value::as_u64)
+                    .and_then(|value| u8::try_from(value).ok())
                     .filter(|value| (1..=247).contains(value)))
                 .collect::<Option<Vec<_>>>()
-                .ok_or("modbus_rtu_unit_ids_invalid")?;
-            let timeout_ms = configured_timeout_ms(config)
+                .ok_or("modbus_rtu_signed_unit_ids_invalid")?;
+            let mut configured_unit_ids = configured_unit_ids;
+            configured_unit_ids.sort_unstable();
+            configured_unit_ids.dedup();
+            let timeout_ms = configured_timeout_ms(&Value::Object(serial.clone()))
                 .ok_or("modbus_rtu_worker_timeout_invalid")?;
             Ok(WorkerReadProfile::ModbusRtu {
                 serial_port, baud_rate, parity, data_bits, stop_bits, rts_mode,
