@@ -14,7 +14,7 @@
 use crate::acquisition_uds::{AcquisitionUdsEndpoint, AcquisitionUdsError};
 use crate::station_control_service::{StationDataPlaneError, StationRuntimeControlClient};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
