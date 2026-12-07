@@ -223,7 +223,6 @@ impl From<AcquisitionSchedulerError> for StationAcquisitionError {
     }
 }
 
-
 /// Single-writer Point/Signal state owned by one Station Runtime instance.
 /// Mutation requires &mut self; readers obtain consistent cloned snapshots.
 #[derive(Debug)]
