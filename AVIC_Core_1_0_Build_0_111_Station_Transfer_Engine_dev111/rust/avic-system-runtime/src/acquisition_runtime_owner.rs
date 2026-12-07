@@ -61,7 +61,7 @@ impl From<AcquisitionRuntimeQueueError> for AcquisitionRuntimeOwnerError {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AcquisitionDispatchRequest {
+pub(crate) struct AcquisitionDispatchRequest {
     pub worker_id: String,
     pub task_id: String,
     pub dispatch_sequence: u64,
@@ -84,7 +84,7 @@ struct WorkerAcquisitionSession {
 /// One Station Runtime's acquisition owner. It owns the scheduler, task
 /// bindings, authenticated session identities and bounded event receiver.
 /// Construct and call it on the same single-writer owner thread as StationRuntime.
-pub struct AcquisitionRuntimeOwner {
+pub(crate) struct AcquisitionRuntimeOwner {
     station_id: String,
     generation: u64,
     scheduler: AcquisitionScheduler,
@@ -96,7 +96,7 @@ pub struct AcquisitionRuntimeOwner {
 }
 
 impl AcquisitionRuntimeOwner {
-    pub fn new(
+    pub(crate) fn new(
         station_id: impl Into<String>,
         generation: u64,
         queue: AcquisitionRuntimeOwnerQueue,
@@ -124,7 +124,7 @@ impl AcquisitionRuntimeOwner {
 
     /// Install a Worker session only after the platform transport authenticated the
     /// OS peer and Station Runtime issued a live control-plane binding.
-    pub fn install_worker_session(
+    pub(crate) fn install_worker_session(
         &mut self,
         runtime: &mut StationRuntime,
         acquisition_binding: AuthenticatedAcquisitionBinding,
@@ -175,7 +175,7 @@ impl AcquisitionRuntimeOwner {
     /// Register scheduler work together with the exact decoder-to-Point
     /// mapping compiled from the signed Station Artifact. No decoder IDs or
     /// Point IDs are inferred from protocol responses.
-    pub fn register_task(
+    pub(crate) fn register_task(
         &mut self,
         task: AcquisitionTask,
         point_bindings: Vec<AcquisitionPointBinding>,
@@ -235,7 +235,7 @@ impl AcquisitionRuntimeOwner {
     /// request to the matching authenticated platform connection, which owns
     /// frame sequencing and bounded socket/pipe I/O. issued_at_ns must use the
     /// same monotonic clock domain as the Worker-side deadline validation.
-    pub fn poll_dispatch(
+    pub(crate) fn poll_dispatch(
         &mut self,
         runtime: &mut StationRuntime,
         now: Instant,
@@ -312,7 +312,7 @@ impl AcquisitionRuntimeOwner {
     /// Cancel a dispatch that could not enter the bounded platform
     /// transport queue. The scheduler slot is released so the task can retry
     /// on its next due interval; this is not a Worker protocol response.
-    pub fn cancel_dispatch(
+    pub(crate) fn cancel_dispatch(
         &mut self,
         worker_id: &str,
         task_id: &str,
@@ -332,7 +332,7 @@ impl AcquisitionRuntimeOwner {
 
     /// Drain and apply at most max_events. ReadResult is the only event that
     /// updates Point values; receipts and protocol-layer responses are metadata.
-    pub fn process_pending(
+    pub(crate) fn process_pending(
         &mut self,
         runtime: &mut StationRuntime,
         now_monotonic_ms: u64,
@@ -568,7 +568,7 @@ impl AcquisitionRuntimeOwner {
     /// Convert scheduler deadline expiry into explicit CommLost quality while
     /// the old control lease remains valid. Scheduler quarantines the Worker
     /// until a newer authenticated Epoch and Session ID are installed.
-    pub fn expire_overdue(
+    pub(crate) fn expire_overdue(
         &mut self,
         runtime: &mut StationRuntime,
         now: Instant,
@@ -645,13 +645,13 @@ impl AcquisitionRuntimeOwner {
 
     /// Clone the pinned acquisition identity for the authenticated transport
     /// adapter. It is used only to stamp events entering the bounded queue.
-    pub fn acquisition_binding(&self, worker_id: &str) -> Option<AuthenticatedAcquisitionBinding> {
+    pub(crate) fn acquisition_binding(&self, worker_id: &str) -> Option<AuthenticatedAcquisitionBinding> {
         self.sessions
             .get(worker_id)
             .map(|session| session.acquisition_binding.clone())
     }
 
-    pub fn scheduler(&self) -> &AcquisitionScheduler {
+    pub(crate) fn scheduler(&self) -> &AcquisitionScheduler {
         &self.scheduler
     }
 }
