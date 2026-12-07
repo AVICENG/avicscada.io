@@ -295,6 +295,112 @@ pub fn decode_dispatch_nack_frame(
     Ok(nack)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AcquisitionFrameSequenceError {
+    ReplayOrOutOfOrder { last_accepted: u64, received: u64 },
+    CorrelationPayloadMismatch,
+    StalePreview,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcquisitionFrameSequenceAcceptance {
+    pub gap: Option<(u64, u64)>,
+    pub duplicate: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct AcquisitionFrameSequenceToken {
+    expected_last_sequence: u64,
+    header: AcquisitionFrameHeader,
+    payload_digest: [u8; 32],
+    acceptance: AcquisitionFrameSequenceAcceptance,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct AcquisitionFrameSequenceGuard {
+    last_sequence: u64,
+    last_kind: Option<AcquisitionFrameKind>,
+    last_correlation_id: Option<u64>,
+    last_payload_digest: Option<[u8; 32]>,
+}
+
+impl AcquisitionFrameSequenceGuard {
+    /// Preview without mutation so callers can validate and enqueue before commit.
+    pub fn preview(
+        &self,
+        header: &AcquisitionFrameHeader,
+        payload: &[u8],
+    ) -> Result<AcquisitionFrameSequenceToken, AcquisitionFrameSequenceError> {
+        use sha2::{Digest, Sha256};
+        let digest: [u8; 32] = Sha256::digest(payload).into();
+        if header.sequence == self.last_sequence && self.last_sequence != 0 {
+            if self.last_kind == Some(header.kind)
+                && self.last_correlation_id == Some(header.correlation_id)
+                && self.last_payload_digest == Some(digest)
+            {
+                return Ok(AcquisitionFrameSequenceToken {
+                    expected_last_sequence: self.last_sequence,
+                    header: header.clone(),
+                    payload_digest: digest,
+                    acceptance: AcquisitionFrameSequenceAcceptance {
+                        gap: None,
+                        duplicate: true,
+                    },
+                });
+            }
+            return Err(AcquisitionFrameSequenceError::CorrelationPayloadMismatch);
+        }
+        if header.sequence <= self.last_sequence {
+            return Err(AcquisitionFrameSequenceError::ReplayOrOutOfOrder {
+                last_accepted: self.last_sequence,
+                received: header.sequence,
+            });
+        }
+        let expected = self.last_sequence.saturating_add(1);
+        let gap = (header.sequence > expected).then_some((expected, header.sequence - 1));
+        Ok(AcquisitionFrameSequenceToken {
+            expected_last_sequence: self.last_sequence,
+            header: header.clone(),
+            payload_digest: digest,
+            acceptance: AcquisitionFrameSequenceAcceptance {
+                gap,
+                duplicate: false,
+            },
+        })
+    }
+
+    /// Commit only after the receiving Runtime owner has accepted the message.
+    pub fn commit(
+        &mut self,
+        token: AcquisitionFrameSequenceToken,
+    ) -> Result<AcquisitionFrameSequenceAcceptance, AcquisitionFrameSequenceError> {
+        if token.acceptance.duplicate {
+            if token.expected_last_sequence != self.last_sequence
+                || self.last_kind != Some(token.header.kind)
+                || self.last_correlation_id != Some(token.header.correlation_id)
+                || self.last_payload_digest != Some(token.payload_digest)
+            {
+                return Err(AcquisitionFrameSequenceError::StalePreview);
+            }
+            return Ok(token.acceptance);
+        }
+        if token.expected_last_sequence != self.last_sequence
+            || token.header.sequence <= self.last_sequence
+        {
+            return Err(AcquisitionFrameSequenceError::StalePreview);
+        }
+        self.last_sequence = token.header.sequence;
+        self.last_kind = Some(token.header.kind);
+        self.last_correlation_id = Some(token.header.correlation_id);
+        self.last_payload_digest = Some(token.payload_digest);
+        Ok(token.acceptance)
+    }
+
+    pub fn last_sequence(&self) -> u64 {
+        self.last_sequence
+    }
+}
+
 /// Encode a typed read request into the dedicated acquisition frame.
 pub fn encode_read_request_frame(
     request: &crate::acquisition_contract::AcquisitionReadRequest,
@@ -509,6 +615,69 @@ mod tests {
         assert!(matches!(
             decode_dispatch_receipt_frame(&stale, &request),
             Err(AcquisitionFrameError::InvalidCorrelation)
+        ));
+    }
+
+    #[test]
+    fn sequence_guard_allows_exact_retry_and_rejects_replay_or_payload_change() {
+        let first = encode_acquisition_frame(
+            AcquisitionFrameKind::DispatchAccepted,
+            1,
+            100,
+            b"accepted",
+        )
+        .unwrap();
+        let (header, payload) = read_acquisition_frame(&mut Cursor::new(first.clone())).unwrap();
+        let mut guard = AcquisitionFrameSequenceGuard::default();
+        let token = guard.preview(&header, &payload).unwrap();
+        let accepted = guard.commit(token).unwrap();
+        assert!(!accepted.duplicate);
+        assert_eq!(guard.last_sequence(), 1);
+
+        let (duplicate_header, duplicate_payload) =
+            read_acquisition_frame(&mut Cursor::new(first)).unwrap();
+        let duplicate = guard.preview(&duplicate_header, &duplicate_payload).unwrap();
+        assert!(guard.commit(duplicate).unwrap().duplicate);
+
+        let changed = encode_acquisition_frame(
+            AcquisitionFrameKind::DispatchAccepted,
+            1,
+            100,
+            b"changed",
+        )
+        .unwrap();
+        let (changed_header, changed_payload) =
+            read_acquisition_frame(&mut Cursor::new(changed)).unwrap();
+        assert_eq!(
+            guard.preview(&changed_header, &changed_payload),
+            Err(AcquisitionFrameSequenceError::CorrelationPayloadMismatch)
+        );
+
+        let third = encode_acquisition_frame(
+            AcquisitionFrameKind::ReadResult,
+            3,
+            101,
+            b"result",
+        )
+        .unwrap();
+        let (third_header, third_payload) =
+            read_acquisition_frame(&mut Cursor::new(third)).unwrap();
+        let token = guard.preview(&third_header, &third_payload).unwrap();
+        assert_eq!(token.acceptance.gap, Some((2, 2)));
+        guard.commit(token).unwrap();
+
+        let second = encode_acquisition_frame(
+            AcquisitionFrameKind::ProtocolResponse,
+            2,
+            100,
+            b"late",
+        )
+        .unwrap();
+        let (second_header, second_payload) =
+            read_acquisition_frame(&mut Cursor::new(second)).unwrap();
+        assert!(matches!(
+            guard.preview(&second_header, &second_payload),
+            Err(AcquisitionFrameSequenceError::ReplayOrOutOfOrder { .. })
         ));
     }
 
