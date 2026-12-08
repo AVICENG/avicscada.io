@@ -2207,14 +2207,19 @@ impl HostControlRequest {
                     supervisor
                         .list_statuses()
                         .map(|statuses| {
-                            Value::Array(statuses.iter().map(worker_status_value).collect())
+                            Value::Array(
+                                statuses
+                                    .iter()
+                                    .map(|status| worker_inventory_value(status, registry))
+                                    .collect(),
+                            )
                         })
                         .map_err(|_| "supervisor_error")
                 }
             }
             HostControlOperation::WorkerStatus { worker_id } => supervisor
                 .status(&worker_id)
-                .map(|status| worker_status_value(&status))
+                .map(|status| worker_inventory_value(&status, registry))
                 .map_err(|error| match error {
                     crate::SupervisorError::UnknownWorker(_) => "worker_not_found",
                     _ => "supervisor_error",
@@ -2452,6 +2457,41 @@ fn host_control_error_response(request_id: &str, version: u64, code: &str) -> Va
         "ok": false,
         "error": {"code": code}
     })
+}
+
+/// Supervisor-owned inventory view. Lifecycle state comes from the live
+/// WorkerSupervisor; package identity/capabilities come only from the immutable
+/// Host-loaded WorkerRegistry. Missing registry metadata is explicit and never
+/// reconstructed from a caller-provided request.
+fn worker_inventory_value(
+    status: &crate::WorkerStatus,
+    registry: Option<&WorkerRegistry>,
+) -> Value {
+    let mut value = worker_status_value(status);
+    if let Some(registered) = registry.and_then(|catalog| catalog.get(&status.id)) {
+        let identity = &registered.spec.expected_identity;
+        let object = value.as_object_mut().expect("worker status is always an object");
+        object.insert("registered".to_owned(), Value::Bool(true));
+        object.insert("driver_id".to_owned(), Value::String(identity.driver_id.clone()));
+        object.insert("package_version".to_owned(), Value::String(identity.package_version.clone()));
+        object.insert("package_sha256".to_owned(), Value::String(identity.package_sha256.clone()));
+        object.insert("ipc_contract_version".to_owned(), Value::String(identity.ipc_contract_version.clone()));
+        object.insert(
+            "capabilities".to_owned(),
+            Value::Array(identity.capabilities.iter().cloned().map(Value::String).collect()),
+        );
+        object.insert(
+            "runtime_profile".to_owned(),
+            Value::String(match registered.runtime_profile {
+                crate::worker_registry::WorkerRuntimeProfile::NativeC => "native-c".to_owned(),
+            }),
+        );
+        object.insert("critical".to_owned(), Value::Bool(registered.critical));
+    } else {
+        value.as_object_mut().expect("worker status is always an object")
+            .insert("registered".to_owned(), Value::Bool(false));
+    }
+    value
 }
 
 fn worker_status_value(status: &crate::WorkerStatus) -> Value {
