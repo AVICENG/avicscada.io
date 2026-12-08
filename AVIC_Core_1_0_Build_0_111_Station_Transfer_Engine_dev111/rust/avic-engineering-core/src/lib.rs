@@ -328,7 +328,26 @@ impl BlockTypeRegistry {
         self.descriptors.get(&(type_id.to_owned(), version))
     }
 
+    /// Validate an executable FBD graph, including required input completeness.
     pub fn validate_graph(&self, graph: &FbdGraph) -> Result<(), GraphValidationError> {
+        self.validate_graph_with_input_completeness(graph, true)
+    }
+
+    /// Validate a graph while it is being engineered. Required inputs may be
+    /// supplied later by Station Point bindings; compiler/activation validation
+    /// must still call validate_graph or the aggregate binding-aware validator.
+    pub fn validate_graph_structure(
+        &self,
+        graph: &FbdGraph,
+    ) -> Result<(), GraphValidationError> {
+        self.validate_graph_with_input_completeness(graph, false)
+    }
+
+    fn validate_graph_with_input_completeness(
+        &self,
+        graph: &FbdGraph,
+        require_required_inputs: bool,
+    ) -> Result<(), GraphValidationError> {
         if graph.blocks.len() > MAX_GRAPH_BLOCKS {
             return Err(GraphValidationError::TooManyBlocks);
         }
@@ -441,7 +460,8 @@ impl BlockTypeRegistry {
         for block in &graph.blocks {
             let descriptor = descriptors[block.id.as_str()];
             for port in &descriptor.ports {
-                if port.direction == PortDirection::Input
+                if require_required_inputs
+                    && port.direction == PortDirection::Input
                     && port.cardinality == Some(InputCardinality::RequiredSingle)
                     && !occupied_inputs.contains(&(block.id.as_str(), port.id.as_str()))
                 {
