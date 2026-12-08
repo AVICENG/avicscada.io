@@ -535,14 +535,14 @@ mod windows_trust_io {
                 .split('.')
                 .next()
                 .unwrap_or_default()
-                .trim_end_matches([' ', '.'])
+                .trim_end_matches(|ch| ch == ' ' || ch == '.')
                 .to_ascii_uppercase();
             let reserved_device = matches!(device_stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-                || (["COM", "LPT"].iter().any(|prefix| {
-                    device_stem.strip_prefix(prefix).is_some_and(|suffix| {
+                || ["COM", "LPT"].iter().any(|prefix| {
+                    device_stem.strip_prefix(*prefix).is_some_and(|suffix| {
                         matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
                     })
-                }));
+                });
             if component.is_empty()
                 || component == "."
                 || component == ".."
