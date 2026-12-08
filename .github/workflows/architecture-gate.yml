@@ -25,39 +25,49 @@ jobs:
             echo "Manual dispatch: no PR body to validate."
             exit 0
           fi
-          python - <<'PY'
-          import os
-          import sys
 
-          body = os.environ.get("PR_BODY", "")
-          required_sections = [
-              "## Архитектурная сверка",
-              "**Затронутые ADR / разделы:**",
-              "**Почему изменение соответствует архитектуре:**",
-              "**Отклонения / legacy / временные обходы:**",
-              "**Результаты тестов и ограничения:**",
-              "**Статус готовности:**",
-          ]
-          required_checks = [
-              "До изменения сверены действующие ADR",
-              "Указаны затронутые компоненты",
-              "После изменения фактический diff повторно сверён",
-              "Для команд: OWN, Authority/Lease",
-              "Для deployment: Release ID/Artifact ID/Generation",
-          ]
-          missing = [s for s in required_sections if s not in body]
-          unchecked = []
-          for phrase in required_checks:
-              lines = [line.strip() for line in body.splitlines() if phrase in line]
-              if not lines or not any(line.startswith("- [x]") or line.startswith("- [X]") for line in lines):
-                  unchecked.append(phrase)
-          if missing or unchecked:
-              if missing:
-                  print("Missing required PR sections:")
-                  print("\\n".join(f"- {item}" for item in missing))
-              if unchecked:
-                  print("Required architecture checks must be checked [x]:")
-                  print("\\n".join(f"- {item}" for item in unchecked))
-              sys.exit(1)
-          print("Architecture Gate passed: required architecture review is present.")
-          PY
+          required_sections=(
+            "## Архитектурная сверка"
+            "**Затронутые ADR / разделы:**"
+            "**Почему изменение соответствует архитектуре:**"
+            "**Отклонения / legacy / временные обходы:**"
+            "**Результаты тестов и ограничения:**"
+            "**Статус готовности:**"
+          )
+
+          required_checks=(
+            "До изменения сверены действующие ADR"
+            "Указаны затронутые компоненты"
+            "После изменения фактический diff повторно сверён"
+            "Для команд: OWN, Authority/Lease"
+            "Для deployment: Release ID/Artifact ID/Generation"
+          )
+
+          missing=()
+          unchecked=()
+
+          for section in "${required_sections[@]}"; do
+            if ! grep -Fq -- "$section" <<< "$PR_BODY"; then
+              missing+=("$section")
+            fi
+          done
+
+          for phrase in "${required_checks[@]}"; do
+            if ! grep -F -- "$phrase" <<< "$PR_BODY" | grep -Eiq '^[[:space:]]*-[[:space:]]*\[[xX]\]'; then
+              unchecked+=("$phrase")
+            fi
+          done
+
+          if (( ${#missing[@]} > 0 || ${#unchecked[@]} > 0 )); then
+            if (( ${#missing[@]} > 0 )); then
+              echo "Missing required PR sections:"
+              printf ' - %s\n' "${missing[@]}"
+            fi
+            if (( ${#unchecked[@]} > 0 )); then
+              echo "Required architecture checks must be checked [x]:"
+              printf ' - %s\n' "${unchecked[@]}"
+            fi
+            exit 1
+          fi
+
+          echo "Architecture Gate passed: required architecture review is present."
