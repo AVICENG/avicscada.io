@@ -296,6 +296,10 @@ pub enum GraphValidationError {
         block_id: String,
         port_id: String,
     },
+    ExternalInputNotInput {
+        block_id: String,
+        port_id: String,
+    },
     RequiredInputUnconnected {
         block_id: String,
         port_id: String,
@@ -382,8 +386,14 @@ impl BlockTypeRegistry {
                     block_id: block_id.clone(),
                     port_id: port_id.clone(),
                 })?;
-            if port.direction != PortDirection::Input || !occupied.insert((block_id.clone(), port_id.clone())) {
-                return Err(GraphValidationError::RequiredInputUnconnected {
+            if port.direction != PortDirection::Input {
+                return Err(GraphValidationError::ExternalInputNotInput {
+                    block_id: block_id.clone(),
+                    port_id: port_id.clone(),
+                });
+            }
+            if !occupied.insert((block_id.clone(), port_id.clone())) {
+                return Err(GraphValidationError::InputAlreadyConnected {
                     block_id: block_id.clone(),
                     port_id: port_id.clone(),
                 });
@@ -1213,6 +1223,9 @@ mod tests {
         // An unfinished engineering graph may receive this input later from
         // a Station Point binding; structural persistence must allow the draft.
         assert_eq!(registry.validate_graph_structure(&missing_wire), Ok(()));
+        let external_inputs = BTreeSet::from([("logic".to_owned(), "in".to_owned())]);
+        assert!(compile_graph(&registry, &missing_wire).is_err());
+        assert!(compile_graph_with_external_inputs(&registry, &missing_wire, &external_inputs).is_ok());
         let dangling = FbdGraph {
             blocks: vec![block("logic", "avic.test.logic")],
             connections: vec![wire("wire-1", "absent", "logic")],
