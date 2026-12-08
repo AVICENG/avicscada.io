@@ -59,25 +59,68 @@ const MAX_REGISTERED_RUNTIME_STATIONS: usize = 4_096;
 pub struct EngineeringPrincipal {
     pub subject: String,
     pub scopes: BTreeSet<String>,
+    /// Installation-level grants; `*` is reserved for an explicit global administrator.
+    pub installation_ids: BTreeSet<String>,
     /// Project-level grants; `*` is reserved for an explicitly granted global administrator.
     pub project_ids: BTreeSet<String>,
+    /// Exact (Project ID, Station ID) grants. Station IDs are never global by themselves.
+    pub station_grants: BTreeSet<(String, String)>,
 }
 
 impl EngineeringPrincipal {
+    /// Backward-compatible constructor for project-scoped principals.
     pub fn new(
         subject: impl Into<String>,
         scopes: impl IntoIterator<Item = String>,
         project_ids: impl IntoIterator<Item = String>,
     ) -> Self {
+        Self::new_scoped(subject, scopes, Vec::<String>::new(), project_ids, Vec::new())
+    }
+
+    pub fn new_scoped(
+        subject: impl Into<String>,
+        scopes: impl IntoIterator<Item = String>,
+        installation_ids: impl IntoIterator<Item = String>,
+        project_ids: impl IntoIterator<Item = String>,
+        station_grants: impl IntoIterator<Item = (String, String)>,
+    ) -> Self {
         Self {
             subject: subject.into(),
             scopes: scopes.into_iter().collect(),
+            installation_ids: installation_ids.into_iter().collect(),
             project_ids: project_ids.into_iter().collect(),
+            station_grants: station_grants.into_iter().collect(),
         }
+    }
+
+    /// Convert only a trusted Security Core principal. HTTP input must never
+    /// be used to construct either principal.
+    pub fn from_security_principal(
+        subject: impl Into<String>,
+        scopes: impl IntoIterator<Item = String>,
+        principal: &avic_security_core::rbac::Principal,
+    ) -> Self {
+        Self::new_scoped(
+            subject,
+            scopes,
+            principal.installation_ids.iter().cloned(),
+            principal.project_ids.iter().cloned(),
+            principal.station_grants.iter().cloned(),
+        )
     }
 
     fn can_read_project(&self, project_id: &str) -> bool {
         self.project_ids.contains("*") || self.project_ids.contains(project_id)
+    }
+
+    fn can_read_station(&self, project_id: &str, station_id: &str) -> bool {
+        self.can_read_project(project_id)
+            || self
+                .station_grants
+                .contains(&(project_id.to_owned(), station_id.to_owned()))
+            || self
+                .station_grants
+                .contains(&("*".to_owned(), "*".to_owned()))
     }
 }
 
@@ -559,6 +602,18 @@ fn require_project_access(
     }
 }
 
+fn require_project_or_station_access(
+    principal: &EngineeringPrincipal,
+    project_id: &str,
+    station_id: &str,
+) -> Result<(), ApiError> {
+    if principal.can_read_station(project_id, station_id) {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden)
+    }
+}
+
 fn validate_id(value: &str) -> Result<(), ApiError> {
     if value.trim().is_empty() || value.len() > MAX_NODE_ID_BYTES {
         return Err(ApiError::BadRequest(
@@ -656,7 +711,7 @@ async fn driver_interface(
     ] {
         validate_id(id)?;
     }
-    require_project_access(&principal, &project_id)?;
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
     if !principal.scopes.contains(DRIVER_READ_SCOPE) {
         return Err(ApiError::Forbidden);
     }
@@ -696,7 +751,7 @@ async fn runtime_points(
     validate_id(&project_id)?;
     validate_id(&application_id)?;
     validate_id(&station_id)?;
-    require_project_access(&principal, &project_id)?;
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
     if !principal.scopes.contains(RUNTIME_READ_SCOPE) {
         return Err(ApiError::Forbidden);
     }
