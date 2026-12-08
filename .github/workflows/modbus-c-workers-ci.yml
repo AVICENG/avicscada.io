@@ -58,6 +58,15 @@ jobs:
             mingw-w64-ucrt-x86_64-jansson
             mingw-w64-ucrt-x86_64-libmodbus
 
+      - name: Configure Modbus worker build (Linux)
+        if: runner.os == 'Linux'
+        run: cmake -S native-workers/c-worker -B build/modbus-workers -DCMAKE_BUILD_TYPE=Release
+
+      - name: Configure Modbus worker build (Windows UCRT64)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: cmake -S native-workers/c-worker -B build/modbus-workers -G Ninja -DCMAKE_BUILD_TYPE=Release
+
       - name: Build both dedicated Modbus executables (Linux)
         if: runner.os == 'Linux'
         run: cmake --build build/modbus-workers --parallel 2

@@ -142,20 +142,4 @@ if(BUILD_TESTING)
 endif()
 
 
-# Optional compiled-worker acceptance through the Rust Host lifecycle test.
-# Enabled only in release/acceptance CI; native C builds stay Python-free.
-option(AVIC_ENABLE_PYTHON_ACCEPTANCE_TESTS
-  "Register compiled Modbus Worker Python acceptance suite with CTest" OFF)
-if(BUILD_TESTING AND AVIC_ENABLE_PYTHON_ACCEPTANCE_TESTS)
-  find_package(Python3 COMPONENTS Interpreter REQUIRED)
-  add_test(
-    NAME modbus-c-worker-compiled-acceptance
-    COMMAND ${Python3_EXECUTABLE} -m pytest -q
-      tests/test_c_modbus_worker_dev223.py
-  )
-  set_tests_properties(modbus-c-worker-compiled-acceptance PROPERTIES
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.."
-    ENVIRONMENT
-      "AVIC_C_MODBUS_WORKER=$<TARGET_FILE:avic-modbus-tcp-c-worker>;AVIC_C_MODBUS_RTU_WORKER=$<TARGET_FILE:avic-modbus-rtu-c-worker>"
-  )
-endif()
+# Compiled-worker lifecycle acceptance is exercised by Rust Host tests.
