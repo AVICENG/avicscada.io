@@ -1177,7 +1177,7 @@ mod tests {
         assert_eq!(snapshot["application_revision"], 1);
         assert_eq!(snapshot["station_revision"], 1);
         assert_eq!(snapshot["generation"], 7);
-        assert_eq!(snapshot["runtime_state"], "prepared");
+        assert_eq!(snapshot["runtime_state"], "running");
         assert_eq!(snapshot["points"].as_array().unwrap().len(), 1);
         assert_eq!(snapshot["points"][0]["point_id"], "space.temp");
         assert!(snapshot["points"][0]["value"].is_null());
