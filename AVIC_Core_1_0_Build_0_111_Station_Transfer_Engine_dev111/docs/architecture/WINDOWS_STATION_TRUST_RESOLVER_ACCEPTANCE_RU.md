@@ -265,3 +265,12 @@ Resolver отвечает за подлинность и целостность 
 - Это связывает package inventory с конкретной Station и DriverInstance, но ещё не подтверждает, что целевой Station Runtime той же Generation активен и совместим по Runtime/API. Наличие attached session отражает Host table state; не является самостоятельным свежим health/readiness attestation. Preflight обязан отдельно запросить authenticated Runtime health/capability evidence.
 - Niagara comparison: это AVIC-эквивалент более точного dependency inventory внутри Station Transfer Dependency Check. В отличие от одного списка установленных модулей, AVIC привязывает каждый Worker к DriverInstance, Station, Artifact Generation и подписанному/проверенному manifest.
 
+
+
+### Station Runtime Identity Snapshot (2026-12-08)
+
+- Владелец Station Runtime теперь выдаёт `StationRuntimeIdentitySnapshot` через bounded owner queue: schema version, фактический Cargo package version Runtime, отдельный Runtime API major, отдельную версию Worker Control Protocol, Station ID, Generation, lifecycle state и sealed `StationDeploymentIdentity` (если Runtime был запущен с проверенным deployment manifest set).
+- Snapshot также объявляет только уже существующие control capabilities: `station-control.v1` и `point-snapshot.v1`.
+- Поле `readiness` намеренно возвращает `NotEvaluated`. Состояние `Running` и успешный ответ owner queue не означают, что все Station dependencies готовы к эксплуатации. Readiness должна рассчитываться отдельно по dependency policy / Startup Grace и подтверждаться для текущего Artifact ID + Generation.
+- Runtime API major не выводится из `CONTROL_PROTOCOL_VERSION`: это разные контракты. Runtime version берётся из версии самого Cargo package, а не от Host или Workbench.
+- На этом этапе Snapshot доступен через in-process `StationRuntimeControlClient` композиционного корня. Это не готовый межпроцессный ответ Supervisor и не замена аутентифицированному UDS/Named Pipe каналу. Следующий шаг — отдельный Supervisor↔Runtime identity query поверх существующей mutual-authenticated session с replay/deadline/generation fencing; до этого Preflight не должен считать in-process Snapshot удалённой аттестацией целевого узла.
