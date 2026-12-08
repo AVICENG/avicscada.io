@@ -93,11 +93,11 @@ impl EngineeringTreeReadService {
                 .load_project_station_snapshot(project_id, &self.registry)
                 .map_err(EngineeringTreeReadError::Store),
             EngineeringTreeStore::Transactional(store) => {
-                let current = store
-                    .load_current(&self.registry)
-                    .map_err(|error: EngineeringSnapshotStoreError| {
+                let current = store.load_current(&self.registry).map_err(
+                    |error: EngineeringSnapshotStoreError| {
                         EngineeringTreeReadError::Transactional(format!("{error:?}"))
-                    })?;
+                    },
+                )?;
                 let Some((_transaction_id, snapshot, _actor)) = current else {
                     return Err(EngineeringTreeReadError::Store(
                         DurableProjectStoreError::NotFound(project_id.to_owned()),
@@ -267,13 +267,13 @@ mod tests {
         durable_project_store::DurableProjectStore,
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
         standard_logic_block_registry,
-        transactional_engineering_store::EngineeringConfigurationSnapshot,
         station_model::{
             Device, DriverInstance, DriverManifest, Network, NetworkKind, Point, PointAccess,
             PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics, ScalarType,
             Station, StationDomainDocument, TransportBinding, TransportKind, UnitDimension,
             STATION_MODEL_SCHEMA_VERSION,
         },
+        transactional_engineering_store::EngineeringConfigurationSnapshot,
         tree_api::{TreeNodeKind, DEFAULT_PAGE_SIZE},
         FbdGraph,
     };
@@ -374,7 +374,10 @@ mod tests {
             .nodes
             .iter()
             .any(|node| node.kind == TreeNodeKind::Station));
-        assert_eq!(service.search("site-a", "Main Station", 20).unwrap().len(), 1);
+        assert_eq!(
+            service.search("site-a", "Main Station", 20).unwrap().len(),
+            1
+        );
         assert_eq!(
             service
                 .station_point_catalog("site-a", "scada-app", "station-a")
