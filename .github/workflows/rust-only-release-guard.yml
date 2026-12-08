@@ -1,0 +1,57 @@
+name: Rust-only Release Guard
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust-only-release-guard:
+    name: rust-only-release-guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate release guard syntax
+        shell: bash
+        run: bash -n scripts/check_rust_only_release.sh
+
+      - name: Accept a clean Rust release staging directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          trap 'rm -rf "$stage"' EXIT
+          mkdir -p "$stage/bin"
+          printf 'rust binary placeholder\n' > "$stage/bin/avic-engineering-host"
+          bash scripts/check_rust_only_release.sh "$stage"
+
+      - name: Reject Python source and packaging metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          trap 'rm -rf "$stage"' EXIT
+          mkdir -p "$stage/bin"
+          printf 'python source\n' > "$stage/legacy.py"
+          printf '[project]\n' > "$stage/pyproject.toml"
+          if bash scripts/check_rust_only_release.sh "$stage"; then
+            echo "Guard incorrectly accepted Python artifacts."
+            exit 1
+          fi
+
+      - name: Reject Python package directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          trap 'rm -rf "$stage"' EXIT
+          mkdir -p "$stage/avic_core"
+          if bash scripts/check_rust_only_release.sh "$stage"; then
+            echo "Guard incorrectly accepted the Python application package."
+            exit 1
+          fi
