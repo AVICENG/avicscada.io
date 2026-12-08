@@ -1,23 +1,22 @@
-# AVIC Core 1.0 — DEV111
+# AVIC Core — переход на Rust platform
 
-DEV111 добавляет первый отдельный инженерный Station Transfer Engine.
+**Статус:** миграция архитектуры. DEV111 Station Transfer — историческая спецификация, не активный исполнительный модуль.
 
-## Главное
+## Целевая схема
 
-- Новый сервис `CoreApplication.station_transfer`.
-- Формат пакета `.avicstation` для одной Station.
-- Сохранение ID объектов и перепривязка к Project на целевой установке.
-- Перенос явного набора station-scoped SQLite configuration records.
-- Сброс сетевых адресов, NTP endpoints, device time permissions, runtime state и текущих значений точек.
-- Preview, staged import, commit с проверками ID/reference collisions.
-- Audit/Event записи успешных export/import.
+- HTML/CSS/JavaScript Workbench обращается к защищённому API Rust Engineering Core.
+- Rust Engineering Core владеет канонической инженерной моделью, validation, FBD compiler и созданием Station Artifact.
+- Rust Supervisor — единственный владелец процессов C Protocol Workers.
+- Rust Station Runtime исполняет FBD, Point/Signal Runtime и Command Ownership.
+- C Workers выполняют только протокольный ввод/вывод и подтверждённое discovery.
 
-## Документация
+## Station Transfer
 
-- `docs/STATION_TRANSFER_DEV111_RU.md` — назначение, workflow, состав, безопасность и ограничения.
-- `BUILD_TEST_LOG_DEV111_RU.md` — проверенные тесты и результаты сборки.
-- `CHANGELOG_DEV111_RU.md` — изменения DEV111.
+Целевой workflow, состав пакета, site binding, fail-safe поведение и требования acceptance описаны в docs/STATION_TRANSFER_DEV111_RU.md. Документ является спецификацией, а не подтверждением работающего сервиса.
 
-## Важно
+## Ограничения
 
-DEV111 не активирует Station, не запускает драйверы, не выполняет физические команды, не подписывает пакеты и не выполняет миграцию между версиями Core. Полная Windows acceptance должна быть выполнена на целевой машине заказчика.
+- Не использовать прежние DEV111 команды запуска или установочные инструкции.
+- Не возвращать старый runtime/API в качестве временной зависимости.
+- Не объявлять сервис реализованным без исходного кода, persistence, authorization, tests и Windows/Linux acceptance.
+- Не активировать драйверы и физические команды при импорте Station.
