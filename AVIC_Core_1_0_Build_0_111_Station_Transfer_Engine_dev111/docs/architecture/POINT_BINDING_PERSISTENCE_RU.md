@@ -1,6 +1,6 @@
 # Персистентность связей Point ↔ FBD
 
-Статус: **PERSISTENCE DESIGN SPECIFIED / STORE IMPLEMENTATION NOT YET IMPLEMENTED**.
+Статус: **FBD BINDING SIDE-CAR STORE IMPLEMENTED / CI AND FULL ACCEPTANCE PENDING**.
 
 ## Решение
 
@@ -28,13 +28,13 @@
 - `point_id`;
 - `block_id`;
 - `port_id`;
-- `created_by` и `updated_by` — actor metadata в revision record, а не доверенные поля браузера.
+- Actor хранится в immutable `StationBindingRevisionRecord`, а не принимается из полей binding/browser payload.
 
 Состав Point, его физический адрес, протокольный объект, тип и live value сюда не копируются. Тип всегда разрешается из канонического Station Point и точной версии BlockTypeRegistry.
 
 ## Хранение и атомарность
 
-Ресурс хранится в отдельном current-файле и immutable revision-файлах, с теми же правилами локального DurableProjectStore:
+Ресурс реализован в `point_binding_store.rs` как `DurablePointBindingStore`. Он использует тот же `.avic-project-store.lock` и те же hex-encoded ключи Project/Station, что и `DurableProjectStore`. Ресурс хранится в отдельном current-файле и immutable revision-файлах:
 1. общий cross-process store lock;
 2. проверка текущего Project + Application + Station snapshot;
 3. проверка всех expected revisions;
@@ -67,7 +67,7 @@
 - read API возвращает Point backlinks и typed consumer descriptor;
 - HTML Workbench не пишет файлы и не обращается к C Workers напрямую.
 
-## Обязательные тесты до статуса IMPLEMENTED
+## Проверки и незакрытые тесты
 
 1. create/load/history round-trip;
 2. process restart persistence;
@@ -93,4 +93,4 @@
 5. Add Rust HTTP API with RBAC/audit.
 6. Add HTML Nav/Sync Tree, Search Sidebar multi-link and Point backlinks.
 
-До выполнения пунктов 1–3 ресурс не считается persistent/implemented. До API и RBAC/audit он не доступен инженерному UI.
+Текущий статус: типы, sidecar current/revision storage, shared OS lock, CAS save и базовые тесты реализованы в коде. Нет подтверждённого CI. Нет полноценного положительного round-trip теста с реальным FBD block/port + Station Point, конкурентного CAS теста, fault-injection для неудачного replace, Windows/Linux CI, dependency guard, HTTP API, RBAC/audit и HTML UI. До закрытия этих пунктов ресурс не считается готовым к промышленной эксплуатации и не доступен инженерному UI.
