@@ -267,7 +267,7 @@ fn append_host_audit(
         .as_nanos();
     let sequence = EVENT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     audit.append(AuditEvent {
-        event_id: format!("host-{timestamp:032x}-{sequence:016x}"),
+        event_id: format!("host-{:08x}-{timestamp:032x}-{sequence:016x}", std::process::id()),
         occurred_at: timestamp.to_string(),
         actor_id: actor_id.to_owned(),
         action: action.to_owned(),
