@@ -695,6 +695,7 @@ mod tests {
     use super::*;
     use crate::driver_admission::DriverProtocol;
     use crate::host_control::VerifiedStationArtifactIdentity;
+    use crate::host_control::ResolvedPointManifest;
     use crate::station_manifest_set::StationDeploymentScope;
     use avic_engineering_core::point_binding_store::FbdPointBinding;
     use avic_engineering_core::transactional_engineering_store::CompiledStationApplication;
