@@ -51,7 +51,7 @@
 ## Ограничения
 
 - Это read-only Engineering Tree + live snapshot consumer, не полноценная Niagara-подобная инженерная станция.
-- Нет browser E2E и подтверждения совместимости с реальным auth middleware.
+- Есть Chromium browser regression на mock API, включая защиту от гонок, RU/EN и изменение размеров панелей. Реальная интеграция с Rust Host и auth middleware пока не подтверждена.
 - Нет WebSocket/SSE подписки; обновление Runtime выполняется вручную.
 - API v1 ограничивает один Runtime snapshot размером до 4096 точек; paging Runtime snapshot ещё не реализован.
 - Нет команд записи, discovery, настройки драйверов, редактирования Station/FBD, alarms/history. Контекстное меню намеренно не показывает New/Edit/Delete/Copy/Paste, пока Rust command API не реализует и не авторизует эти операции.
