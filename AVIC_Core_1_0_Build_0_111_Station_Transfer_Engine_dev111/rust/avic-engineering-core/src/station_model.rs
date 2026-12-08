@@ -505,10 +505,16 @@ pub fn validate_station_document(
             if !valid_id(&point.value_type.unit_code) {
                 return Err(StationModelError::InvalidPointType(point.id.clone()));
             }
-            let access_valid = match point.direction {
-                PointDirection::Input => point.access != PointAccess::WriteOnly,
-                PointDirection::Output => point.access != PointAccess::ReadOnly,
-                PointDirection::Bidirectional => point.access == PointAccess::ReadWrite,
+            // FBD-derived Outputs are calculated internally and exposed
+            // as read-only values. Physical/Virtual Outputs still require a
+            // writable access mode because they represent command targets.
+            let access_valid = match (&point.owner, point.direction) {
+                (PointOwner::FbdDerived { .. }, PointDirection::Output) => {
+                    point.access == PointAccess::ReadOnly
+                }
+                (_, PointDirection::Input) => point.access != PointAccess::WriteOnly,
+                (_, PointDirection::Output) => point.access != PointAccess::ReadOnly,
+                (_, PointDirection::Bidirectional) => point.access == PointAccess::ReadWrite,
             };
             if !access_valid {
                 return Err(StationModelError::InvalidPointAccess(point.id.clone()));
