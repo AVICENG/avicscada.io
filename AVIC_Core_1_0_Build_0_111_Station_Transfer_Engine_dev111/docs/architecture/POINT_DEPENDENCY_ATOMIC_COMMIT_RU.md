@@ -88,3 +88,25 @@ Project Store и Point Binding Store используют общий OS lock, н
 Добавлены typed-store тесты: commit/reopen всего набора Project+Station+Binding, stale binding не публикуется, stale parent не перезаписывает поколение.
 
 **Граница миграции:** `TransactionalEngineeringStore` теперь интегрирует typed engineering documents с новым manifest store, но существующие публичные методы `DurableProjectStore` и `DurablePointBindingStore` пока продолжают обслуживать legacy current-файлы. Они ещё не делегируют чтение/запись новому store. Поэтому нельзя заявлять, что все существующие Workbench/API операции уже используют транзакционный формат. Следующий шаг — read-only legacy importer и контролируемая миграция Project/Station/Binding в manifest, затем переключение сервисов на новый store с rollback plan.
+
+## Процедура одноразового импорта legacy snapshot
+
+В TransactionalEngineeringStore добавлен метод import_legacy_snapshot(transaction_id, snapshot, actor, registry).
+
+Это **не автоматический сбор** из нескольких *.current.json: метод принимает уже собранный оператором/миграционным координатором согласованный EngineeringConfigurationSnapshot. Он разрешён только при отсутствии текущего Commit Pointer; публикация выполняется с expected_parent=None, поэтому конкурирующий первый commit не может быть молча перезаписан.
+
+Обязательный cutover runbook:
+
+1. Перевести Engineering API/Workbench в режим обслуживания; запретить Project, Station и Binding writes, deployment и destructive операции.
+2. Убедиться, что все legacy writers остановлены; не ограничиваться скрытием кнопок UI.
+3. Считать Project и все его Station documents; проверить соответствие Application revisions.
+4. Считать Binding documents для каждой пары Project/Application/Station; проверить identity и все preconditions.
+5. Собрать один EngineeringConfigurationSnapshot; не смешивать снимки из разных моментов времени.
+6. Вызвать import_legacy_snapshot с уникальным Transaction ID и операторским Actor.
+7. Повторно открыть store и выполнить verify() + load_current(registry); сверить количества и ревизии Project, Applications, Stations, Points и Bindings с исходным manifest отчётом.
+8. Только после проверки переключить все read paths на TransactionalEngineeringStore; затем включить writes через новый transaction coordinator.
+9. Сохранить legacy файлы и резервную копию неизменными до завершения rollback window и приёмочных тестов.
+
+При любой ошибке до подтверждения переключения оставить систему в maintenance/read-only, не пытаться автоматически продолжить частичную миграцию. Повторный импорт поверх уже созданного Commit Pointer запрещён; исправление выполняется отдельной новой транзакцией с правильным parent либо документированным rollback.
+
+**Не реализовано:** общий maintenance/fencing механизм для всех legacy writers; единая блокировка, удерживаемая от legacy read до commit; автоматическое перечисление всех binding-файлов; backup/restore orchestration; атомарное переключение HTTP/API read-write services; проверка реального проекта на копии production data. Поэтому этот метод — guarded import primitive, а не готовая production migration command.
