@@ -3172,7 +3172,7 @@ mod crypto_tests {
     #[cfg(any(unix, windows))]
     use sha2::{Digest, Sha256};
 
-    #[cfg(any(unix, windows))]
+    #[cfg(unix)]
     fn config(trusted: bool) -> (TrustStoreConfig, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt;
         let root = std::env::current_dir().unwrap().join(format!(
@@ -3211,7 +3211,7 @@ mod crypto_tests {
         (TrustStoreConfig::new(&root, ids).unwrap(), root)
     }
 
-    #[allow(dead_code)] // Used by Unix-only resolver tests; keep the shared fixture available to Windows builds.
+    #[allow(dead_code)] // Shared WorkerScope fixture for cross-platform crypto tests.
     fn scope() -> WorkerScope {
         WorkerScope {
             installation_id: "install-a".into(),
