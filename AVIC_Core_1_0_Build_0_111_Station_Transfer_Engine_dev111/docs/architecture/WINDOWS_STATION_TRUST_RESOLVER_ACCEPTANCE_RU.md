@@ -65,11 +65,12 @@ Trust root задаётся только конфигурацией процес
 - первый HANDLE доверенного корня открывается native-вызовом по абсолютному NT path;
 - каждый следующий сегмент — ровно один проверенный компонент имени, открываемый относительно HANDLE родителя через `OBJECT_ATTRIBUTES.RootDirectory`;
 - `RootDirectory` должен ссылаться на directory HANDLE, полученный предыдущим native open; не заменять его повторным открытием строкового Win32 path;
-- использовать `FILE_OPEN` (без create/overwrite), directory/non-directory create option по ожидаемому типу, `FILE_OPEN_REPARSE_POINT` и запрет reparse через object attributes, если поддерживается целевой Windows SDK;
-- после открытия всё равно проверять `FILE_ATTRIBUTE_TAG_INFO` и отвергать `FILE_ATTRIBUTE_REPARSE_POINT`; флаги открытия не заменяют проверку фактического объекта;
-- проверять directory/file type по информации открытого HANDLE, а не по расширению или имени.
+- использовать `FILE_OPEN` (без create/overwrite), один компонент имени за вызов и `OBJECT_ATTRIBUTES.RootDirectory`; UNC/device namespace и неоднозначные компоненты пути отклоняются до native open;
+- не комбинировать `FILE_DIRECTORY_FILE` с `FILE_OPEN_REPARSE_POINT`: опубликованный контракт `NtCreateFile` не включает эту комбинацию в список совместимых CreateOptions;
+- для каждого компонента использовать type-neutral open с `FILE_OPEN_REPARSE_POINT`, затем по открытому HANDLE запросить `FILE_ATTRIBUTE_TAG_INFO`; отвергать любой `FILE_ATTRIBUTE_REPARSE_POINT` и проверять ожидаемый directory/file type по метаданным HANDLE;
+- если файловая система/версия Windows не предоставляет требуемые semantics или query — отказ, без перехода на строковый path fallback.
 
-Для файла использовать exclusive share mode на время проверки и чтения, минимальные read/query access rights, синхронное чтение с верхним лимитом. Не открывать manifest/key/signature с правами записи или удаления.
+Для файла использовать exclusive share mode на время проверки и чтения, минимальные read/query access rights, синхронное чтение с верхним лимитом. Не открывать manifest/key/signature с правами записи или удаления. Не использовать generic read при открытии, если он добавляет нежелательный доступ к данным; запрашивать конкретные права.
 
 Microsoft документирует, что ненулевой `RootDirectory` заставляет интерпретировать `ObjectName` относительно directory HANDLE, а `FILE_OPEN_REPARSE_POINT` открывает сам reparse object вместо перехода по нему. Поэтому итоговая защита обязана сочетать relative open, reparse-point open semantics и проверку tag/metadata уже полученного HANDLE. Если целевая версия Windows/filesystem не поддерживает обязательный query — отказ, без path-based fallback.
 
