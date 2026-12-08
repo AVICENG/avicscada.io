@@ -20,7 +20,16 @@ HTML5/CSS/JavaScript отвечает только за клиентский Wor
 | Rust Engineering Host | `rust/avic-engineering-host/src/lib.rs` | Есть библиотечный Host composition; `src/main.rs` на проверенном пути отсутствует |
 | CI tooling | `.github/workflows/architecture-gate.yml` | Внутри workflow есть inline `python` heredoc для проверки архитектурных условий |
 
-Это не полный список Python-файлов: до удаления требуется получить полный tree inventory и проверить все launchers, packaging, tests, scripts, build images и release workflows. Не считать Python удалённым, пока любой такой путь остаётся частью конечной сборки.
+Полный recursive Git tree inventory проверенного HEAD выполнен: **1 349 файлов проекта**, из них **384 Python-related файлов/артефактов**:
+- 129 файлов в исходном `avic_core/`;
+- 139 Python-файлов тестов в `tests/`;
+- 12 Python-инструментов в `tools/`;
+- 103 Python-файла в дублирующем build output `build/lib/avic_core/`;
+- 1 корневой `pyproject.toml`.
+
+Подсчёт включает Python source/bytecode и Python packaging metadata. Каталог `build/lib` — уже собранная копия Python package, а не самостоятельная Rust-реализация. Дополнительно workflow `.github/workflows/architecture-gate.yml` содержит inline Python validator. Следовательно, удаление одной UI-папки или одного launcher не решает задачу.
+
+Этот inventory относится к точному исходному HEAD выше. Перед фактическим удалением нужно повторить recursive tree scan на актуальном cutover HEAD, потому что состав ветки может измениться. Не считать Python удалённым, пока любой Python runtime/package/build path остаётся в конечной сборке.
 
 ## Порядок удаления — с блокирующими критериями
 
