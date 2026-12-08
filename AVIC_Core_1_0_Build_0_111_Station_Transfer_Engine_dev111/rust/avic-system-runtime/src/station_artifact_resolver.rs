@@ -1079,7 +1079,7 @@ mod windows_trust_io {
         // Ancestors may be owned by the service, LocalSystem, or Administrators,
         // but their DACL must still reject write/delete grants to all other SIDs.
         verify_ancestor_handle_security(current.raw())?;
-        for component in value[3..].split(|ch| ch == '\\\\' || ch == '/') {
+        for component in value[3..].split(|ch| ch == '\\' || ch == '/') {
             if component.is_empty() {
                 continue;
             }
