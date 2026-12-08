@@ -1551,6 +1551,11 @@ pub(crate) fn host_control_success_response_bytes(
 pub enum HostControlOperation {
     Ping,
     ListWorkers,
+    StationWorkerInventory {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+    },
     WorkerStatus {
         worker_id: String,
     },
@@ -1662,6 +1667,32 @@ impl HostControlRequest {
                     HostControlOperation::Ping
                 } else {
                     HostControlOperation::ListWorkers
+                }
+            }
+            "station_worker_inventory"
+                if (version == HOST_CONTROL_VERSION
+                    || version == HOST_CONTROL_MUTATION_VERSION)
+                    && payload.len() == 3
+                    && ["installation_id", "project_id", "station_id"]
+                        .iter()
+                        .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                HostControlOperation::StationWorkerInventory {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
                 }
             }
             "worker_status"
@@ -2217,6 +2248,17 @@ impl HostControlRequest {
                         .map_err(|_| "supervisor_error")
                 }
             }
+            HostControlOperation::StationWorkerInventory {
+                installation_id,
+                project_id,
+                station_id,
+            } => match instance_state.as_ref() {
+                Some((table, _)) => table
+                    .station_instance_inventory(&installation_id, &project_id, &station_id)
+                    .map(|inventory| Value::Array(inventory))
+                    .map_err(|code| code),
+                None => Err("durable_instance_state_unavailable"),
+            },
             HostControlOperation::WorkerStatus { worker_id } => supervisor
                 .status(&worker_id)
                 .map(|status| worker_inventory_value(&status, registry))
