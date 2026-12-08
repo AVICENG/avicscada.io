@@ -10,7 +10,7 @@ use crate::point_binding_store::{FbdPointBinding, StationBindingDocument};
 use crate::project_model::SystemProject;
 use crate::station_model::{PointOwner, StationDomainDocument};
 use crate::{BlockTypeRegistry, InputCardinality, PortDirection};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PointDependencyConsumer {
@@ -277,6 +277,21 @@ impl PointDependencyIndex {
         if let Some(key) = block_key {
             self.by_fbd_block.entry(key).or_default().push(dependency);
         }
+    }
+
+    /// Return the exact external FBD input ports backed by Station Points.
+    /// The index is scoped to one application/station snapshot.
+    pub fn external_input_ports(&self) -> BTreeSet<(String, String)> {
+        self.by_fbd_block
+            .values()
+            .flatten()
+            .filter_map(|dependency| match &dependency.consumer {
+                PointDependencyConsumer::FbdInput {
+                    block_id, port_id, ..
+                } => Some((block_id.clone(), port_id.clone())),
+                PointDependencyConsumer::FbdDerivedOutput { .. } => None,
+            })
+            .collect()
     }
 
     pub fn dependencies_for_point(&self, point_id: &str) -> &[PointDependency] {
