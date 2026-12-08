@@ -47,6 +47,7 @@ pub enum PasswordHashError {
     HashingFailed,
     MalformedHash,
     UnsupportedAlgorithm,
+    UnsafeParameters,
 }
 
 impl fmt::Display for PasswordHashError {
@@ -56,6 +57,7 @@ impl fmt::Display for PasswordHashError {
             Self::HashingFailed => f.write_str("password hashing failed"),
             Self::MalformedHash => f.write_str("stored password hash is malformed"),
             Self::UnsupportedAlgorithm => f.write_str("stored password hash is not Argon2id v19"),
+            Self::UnsafeParameters => f.write_str("stored Argon2id parameters exceed the AVIC verification budget"),
         }
     }
 }
@@ -74,6 +76,18 @@ impl PasswordHashRecord {
         let parsed = PasswordHash::new(&encoded).map_err(|_| PasswordHashError::MalformedHash)?;
         if parsed.algorithm.as_str() != "argon2id" || parsed.version != Some(19) {
             return Err(PasswordHashError::UnsupportedAlgorithm);
+        }
+        let memory = parsed.params.get_decimal("m").ok_or(PasswordHashError::MalformedHash)?;
+        let time = parsed.params.get_decimal("t").ok_or(PasswordHashError::MalformedHash)?;
+        let parallelism = parsed.params.get_decimal("p").ok_or(PasswordHashError::MalformedHash)?;
+        if memory < 8 * parallelism
+            || time == 0
+            || parallelism == 0
+            || memory > ARGON2_MEMORY_KIB
+            || time > ARGON2_TIME_COST
+            || parallelism > ARGON2_PARALLELISM
+        {
+            return Err(PasswordHashError::UnsafeParameters);
         }
         Ok(Self { encoded })
     }
@@ -120,7 +134,7 @@ pub fn validate_password_policy(password: &str) -> Result<(), PasswordPolicyErro
     if !password.chars().any(char::is_uppercase) {
         return Err(PasswordPolicyError::MissingUppercase);
     }
-    if !password.chars().any(|character| character.to_digit(10).is_some()) {
+    if !password.chars().any(char::is_numeric) {
         return Err(PasswordPolicyError::MissingDigit);
     }
     Ok(())
@@ -188,6 +202,16 @@ mod tests {
         assert_eq!(
             PasswordHashRecord::from_encoded(argon2i),
             Err(PasswordHashError::UnsupportedAlgorithm)
+        );
+    }
+
+    #[test]
+    fn rejects_argon2_parameters_above_verification_budget() {
+        let excessive_memory =
+            "$argon2id$v=19$m=131072,t=3,p=2$c2FsdHNhbHQ$YWJj";
+        assert_eq!(
+            PasswordHashRecord::from_encoded(excessive_memory),
+            Err(PasswordHashError::UnsafeParameters)
         );
     }
 
