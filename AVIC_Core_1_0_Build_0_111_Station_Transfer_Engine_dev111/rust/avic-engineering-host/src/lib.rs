@@ -329,6 +329,7 @@ async fn shutdown_signal() {
 mod tests {
     use super::*;
     use axum::{routing::get, Extension};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use tower::ServiceExt;
 
     struct RejectAll;
@@ -421,6 +422,42 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let verified = audit.verify().unwrap();
         assert_eq!(verified.records, 2);
+    }
+
+    #[tokio::test]
+    async fn audit_corruption_blocks_request_before_route_execution() {
+        let directory = tempfile::tempdir().unwrap();
+        let audit_path = directory.path().join("audit.jsonl");
+        let audit = Arc::new(AuditChain::open(&audit_path).unwrap());
+        std::fs::write(&audit_path, b"not-json\\n").unwrap();
+
+        let reached = Arc::new(AtomicBool::new(false));
+        let route_reached = reached.clone();
+        let app = Router::new()
+            .route(
+                "/",
+                get(move || {
+                    let reached = route_reached.clone();
+                    async move {
+                        reached.store(true, Ordering::SeqCst);
+                        StatusCode::OK
+                    }
+                }),
+            )
+            .layer(middleware::from_fn_with_state(
+                HostMiddlewareState {
+                    authenticator: Arc::new(AllowTreeRead),
+                    audit,
+                },
+                inject_authenticated_principal,
+            ));
+
+        let response = app
+            .oneshot(Request::new(Body::empty()))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(!reached.load(Ordering::SeqCst));
     }
 
     #[tokio::test]
