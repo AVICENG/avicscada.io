@@ -400,8 +400,17 @@ fn read_limited(path: &Path, max: usize) -> Result<Vec<u8>, PointBindingStoreErr
         PointBindingStoreError::NotFound(path.display().to_string())
     } else { io_error(e) })?;
     if metadata.len() > max as u64 { return Err(PointBindingStoreError::CorruptStore("document exceeds size limit".into())); }
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    File::open(path).map_err(io_error)?.read_to_end(&mut bytes).map_err(io_error)?;
+    let mut bytes = Vec::with_capacity(metadata.len().min(max as u64) as usize);
+    File::open(path)
+        .map_err(io_error)?
+        .take(max as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io_error)?;
+    if bytes.len() > max {
+        return Err(PointBindingStoreError::CorruptStore(
+            "document exceeds size limit".into(),
+        ));
+    }
     Ok(bytes)
 }
 fn io_error(error: std::io::Error) -> PointBindingStoreError { PointBindingStoreError::Io(error.to_string()) }
