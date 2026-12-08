@@ -87,6 +87,8 @@ Windows unit tests для lexical gate должны покрывать лока�
 - `manifest.sig`, `manifest.json` и `keys/*.pub` читаются HANDLE-relative, с exclusive share mode, ограничением размера, запретом hard links, проверкой file ID и metadata до/после чтения;
 - Windows `TrustedManifestResolver::resolve()` подключён к той же digest/Ed25519/schema/scope проверке, что и Unix resolver.
 
+Добавлены Windows integration tests для отклонения symlink как конечного trust-root каталога и как промежуточного компонента пути. Добавлен тест, который создаёт hard link на файл артефакта и проверяет отказ чтения по обоим именам: файловый HANDLE должен иметь `NumberOfLinks == 1`. Эти тесты написаны, но результат Windows CI ещё должен подтвердить их выполнение.
+
 Во время handle-relative обхода каталогов каждый открытый HANDLE предка теперь сохраняется до завершения проверки trust root. Для volume root и промежуточных каталогов используется share mode `FILE_SHARE_READ` (без разрешения параллельного открытия на запись/удаление), чтобы затруднить rename/replacement во время проверки. Это консервативная политика: если каталог занят несовместимым дескриптором, resolver должен отказать; совместимость такого режима с антивирусами, индексаторами и службами Windows требует acceptance-тестов на поддерживаемых конфигурациях.
 
 Добавлены отдельные Windows unit tests политики владельца внешних каталогов: разрешены AVIC service identity, LocalSystem и Builtin Administrators; BUILTIN\\Users отклоняется. Это проверяет именно allowlist owner SID, но не заменяет тестирование реальных ACL файловой системы и не доказывает приемлемость TrustedInstaller.
