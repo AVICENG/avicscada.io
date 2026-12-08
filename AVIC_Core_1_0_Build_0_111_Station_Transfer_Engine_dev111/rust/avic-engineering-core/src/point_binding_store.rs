@@ -578,4 +578,40 @@ mod tests {
         assert!(matches!(store.create(document, "test", &registry), Err(PointBindingStoreError::DuplicateConsumer { .. })));
         fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn history_remains_readable_after_station_revision_advances() {
+        let (registry, root) = fixture();
+        let bindings = DurablePointBindingStore::open(&root).unwrap();
+        bindings.create(empty_document(), "engineer", &registry).unwrap();
+
+        let project_store = DurableProjectStore::open(&root).unwrap();
+        let mut station = project_store.load_station_domain("p", "a", &registry).unwrap();
+        station.revision = 2;
+        station.stations[0].revision = 2;
+        project_store.save_station_domain(
+            station,
+            &crate::station_model::StationWritePrecondition {
+                project_id: "p".into(),
+                application_id: "a".into(),
+                station_id: "s".into(),
+                expected_application_revision: 1,
+                expected_document_revision: 1,
+                expected_station_revision: 1,
+            },
+            "engineer",
+            &registry,
+        ).unwrap();
+
+        // Current bindings are stale and must not be loaded as executable config,
+        // but immutable history must remain available for audit/recovery.
+        assert!(matches!(
+            bindings.load("p", "a", "s", &registry),
+            Err(PointBindingStoreError::StaleStationDocument { .. })
+        ));
+        let history = bindings.history("p", "a", "s", &registry).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].revision, 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
 }
