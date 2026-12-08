@@ -290,6 +290,132 @@ fn decode_signature_hex(value: &str) -> Option<[u8; 64]> {
     Some(output)
 }
 
+
+/// Explicit deployment transaction state. This is a deterministic state
+/// machine; durable journaling and transport orchestration belong to the
+/// Deployment Manager host and are not implied by this in-memory type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StationDeploymentPhase {
+    Staged,
+    Activated,
+    Confirmed,
+    RolledBack,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StationDeploymentRecord {
+    pub installation_id: String,
+    pub project_id: String,
+    pub station_id: String,
+    pub generation: u64,
+    pub envelope_id: String,
+    pub phase: StationDeploymentPhase,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StationDeploymentTransitionError {
+    Signature(DeploymentSignatureError),
+    TargetMismatch,
+    StaleGeneration,
+    GenerationNotIncreasing,
+    NoStagedGeneration,
+    AlreadyStaged,
+    InvalidTransition,
+}
+
+impl From<DeploymentSignatureError> for StationDeploymentTransitionError {
+    fn from(value: DeploymentSignatureError) -> Self {
+        Self::Signature(value)
+    }
+}
+
+/// Single-Station fencing ledger. A production host must persist this ledger
+/// atomically before acknowledging transitions and replicate its epoch for HA.
+#[derive(Clone, Debug, Default)]
+pub struct StationDeploymentLedger {
+    active: Option<StationDeploymentRecord>,
+    previous_confirmed: Option<StationDeploymentRecord>,
+    staged: Option<StationDeploymentRecord>,
+}
+
+impl StationDeploymentLedger {
+    pub fn active(&self) -> Option<&StationDeploymentRecord> { self.active.as_ref() }
+    pub fn staged(&self) -> Option<&StationDeploymentRecord> { self.staged.as_ref() }
+
+    pub fn stage(
+        &mut self,
+        signed: &SignedStationDeploymentEnvelope,
+        trusted_keys: &std::collections::BTreeMap<String, ed25519_dalek::VerifyingKey>,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+    ) -> Result<&StationDeploymentRecord, StationDeploymentTransitionError> {
+        signed.verify(trusted_keys)?;
+        let payload = &signed.envelope.payload;
+        if payload.installation_id != installation_id
+            || payload.project_id != project_id
+            || payload.station_id != station_id {
+            return Err(StationDeploymentTransitionError::TargetMismatch);
+        }
+        if self.staged.is_some() {
+            return Err(StationDeploymentTransitionError::AlreadyStaged);
+        }
+        if self.active.as_ref().is_some_and(|active| payload.generation <= active.generation) {
+            return Err(StationDeploymentTransitionError::StaleGeneration);
+        }
+        self.staged = Some(StationDeploymentRecord {
+            installation_id: payload.installation_id.clone(),
+            project_id: payload.project_id.clone(),
+            station_id: payload.station_id.clone(),
+            generation: payload.generation,
+            envelope_id: signed.envelope.envelope_id.clone(),
+            phase: StationDeploymentPhase::Staged,
+        });
+        Ok(self.staged.as_ref().expect("staged record was just inserted"))
+    }
+
+    /// Switch the active generation only after staging. The caller must
+    /// perform runtime readiness checks before invoking this transition.
+    pub fn activate(&mut self) -> Result<&StationDeploymentRecord, StationDeploymentTransitionError> {
+        let mut next = self.staged.take().ok_or(StationDeploymentTransitionError::NoStagedGeneration)?;
+        if self.active.as_ref().is_some_and(|active| next.generation <= active.generation) {
+            self.staged = Some(next);
+            return Err(StationDeploymentTransitionError::StaleGeneration);
+        }
+        if let Some(active) = self.active.take() {
+            self.previous_confirmed = Some(active);
+        }
+        next.phase = StationDeploymentPhase::Activated;
+        self.active = Some(next);
+        Ok(self.active.as_ref().expect("active record was just inserted"))
+    }
+
+    pub fn confirm(&mut self) -> Result<&StationDeploymentRecord, StationDeploymentTransitionError> {
+        let active = self.active.as_mut().ok_or(StationDeploymentTransitionError::InvalidTransition)?;
+        if active.phase != StationDeploymentPhase::Activated {
+            return Err(StationDeploymentTransitionError::InvalidTransition);
+        }
+        active.phase = StationDeploymentPhase::Confirmed;
+        self.previous_confirmed = None;
+        Ok(self.active.as_ref().expect("active record remains present"))
+    }
+
+    pub fn rollback(&mut self) -> Result<&StationDeploymentRecord, StationDeploymentTransitionError> {
+        let active = self.active.as_mut().ok_or(StationDeploymentTransitionError::InvalidTransition)?;
+        if active.phase != StationDeploymentPhase::Activated {
+            return Err(StationDeploymentTransitionError::InvalidTransition);
+        }
+        active.phase = StationDeploymentPhase::RolledBack;
+        let previous = self.previous_confirmed.take()
+            .ok_or(StationDeploymentTransitionError::InvalidTransition)?;
+        self.active = Some(StationDeploymentRecord {
+            phase: StationDeploymentPhase::Confirmed,
+            ..previous
+        });
+        Ok(self.active.as_ref().expect("previous active record was restored"))
+    }
+}
+
 #[cfg(test)]
 mod signature_tests {
     use super::*;
@@ -366,6 +492,35 @@ mod signature_tests {
         set.register_verified_manifest(&resolved).unwrap();
         set.seal_deployment_identity().unwrap();
         set
+    }
+
+
+    #[test]
+    fn deployment_ledger_enforces_stage_activate_confirm_and_stale_fencing() {
+        let key = SigningKey::from_bytes(&[7u8; 32]);
+        let mut trusted = BTreeMap::new();
+        trusted.insert("deployment-key-1".to_owned(), key.verifying_key());
+        let signed = SignedStationDeploymentEnvelope::sign(
+            StationDeploymentEnvelope::from_verified_manifest_set(
+                "install-a", &fixture_artifact(), &fixture_manifest_set()
+            ).unwrap(),
+            "deployment-key-1", &key
+        ).unwrap();
+
+        let mut ledger = StationDeploymentLedger::default();
+        assert_eq!(ledger.activate(), Err(StationDeploymentTransitionError::NoStagedGeneration));
+        assert_eq!(
+            ledger.stage(&signed, &trusted, "wrong-install", "project-a", "station-a"),
+            Err(StationDeploymentTransitionError::TargetMismatch)
+        );
+        assert_eq!(ledger.stage(&signed, &trusted, "install-a", "project-a", "station-a").unwrap().phase,
+            StationDeploymentPhase::Staged);
+        assert_eq!(ledger.activate().unwrap().phase, StationDeploymentPhase::Activated);
+        assert_eq!(ledger.confirm().unwrap().phase, StationDeploymentPhase::Confirmed);
+        assert_eq!(
+            ledger.stage(&signed, &trusted, "install-a", "project-a", "station-a"),
+            Err(StationDeploymentTransitionError::StaleGeneration)
+        );
     }
 
     #[test]
