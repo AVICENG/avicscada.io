@@ -97,9 +97,24 @@ impl EngineeringPrincipal {
     /// be used to construct either principal.
     pub fn from_security_principal(
         subject: impl Into<String>,
-        scopes: impl IntoIterator<Item = String>,
         principal: &avic_security_core::rbac::Principal,
     ) -> Self {
+        let mut scopes = BTreeSet::new();
+        if principal.permissions.contains("project.read")
+            || principal.permissions.contains("station.read")
+            || principal.permissions.contains("*")
+        {
+            scopes.insert(TREE_READ_SCOPE.to_owned());
+        }
+        if principal.permissions.contains("point.read") || principal.permissions.contains("*") {
+            scopes.insert(RUNTIME_READ_SCOPE.to_owned());
+        }
+        if principal.permissions.contains("driver.configure")
+            || principal.permissions.contains("driver.install")
+            || principal.permissions.contains("*")
+        {
+            scopes.insert(DRIVER_READ_SCOPE.to_owned());
+        }
         Self::new_scoped(
             subject,
             scopes,
@@ -513,18 +528,24 @@ pub fn router_with_runtime_registry(
             get(runtime_points),
         )
         .with_state(state)
-        .layer(middleware::from_fn(require_tree_read_scope))
+        .layer(middleware::from_fn(require_authenticated_principal))
 }
 
-async fn require_tree_read_scope(request: Request<Body>, next: Next) -> Response {
-    let principal = match request.extensions().get::<EngineeringPrincipal>() {
-        Some(principal) if !principal.subject.trim().is_empty() => principal,
-        _ => return secured(ApiError::Unauthorized.into_response()),
-    };
-    if !principal.scopes.contains(TREE_READ_SCOPE) {
-        return secured(ApiError::Forbidden.into_response());
+async fn require_authenticated_principal(request: Request<Body>, next: Next) -> Response {
+    match request.extensions().get::<EngineeringPrincipal>() {
+        Some(principal) if !principal.subject.trim().is_empty() => {
+            secured(next.run(request).await)
+        }
+        _ => secured(ApiError::Unauthorized.into_response()),
     }
-    secured(next.run(request).await)
+}
+
+fn require_tree_scope(principal: &EngineeringPrincipal) -> Result<(), ApiError> {
+    if principal.scopes.contains(TREE_READ_SCOPE) {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden)
+    }
 }
 
 fn secured(mut response: Response) -> Response {
@@ -638,6 +659,7 @@ async fn children(
 ) -> Result<Json<TreePage>, ApiError> {
     validate_id(&project_id)?;
     require_project_access(&principal, &project_id)?;
+    require_tree_scope(&principal)?;
     validate_id(&query.parent_id)?;
     let limit = query.limit.unwrap_or(DEFAULT_PAGE_SIZE);
     validate_limit(limit)?;
@@ -661,6 +683,7 @@ async fn search(
 ) -> Result<Json<Vec<TreeNode>>, ApiError> {
     validate_id(&project_id)?;
     require_project_access(&principal, &project_id)?;
+    require_tree_scope(&principal)?;
     if query.q.trim().is_empty() || query.q.len() > MAX_QUERY_TEXT_BYTES {
         return Err(ApiError::BadRequest(
             "Search text must contain 1 to 256 bytes",
@@ -683,6 +706,7 @@ async fn breadcrumbs(
 ) -> Result<Json<Vec<TreeNode>>, ApiError> {
     validate_id(&project_id)?;
     require_project_access(&principal, &project_id)?;
+    require_tree_scope(&principal)?;
     validate_id(&query.node_id)?;
     run_read(state.clone(), move || {
         state.tree.breadcrumbs(&project_id, &query.node_id)
@@ -1107,7 +1131,6 @@ mod tests {
         .unwrap();
         let principal = EngineeringPrincipal::from_security_principal(
             "station-operator",
-            [TREE_READ_SCOPE.to_owned(), RUNTIME_READ_SCOPE.to_owned()],
             &security_principal,
         );
         assert!(!principal.can_read_project("site-a"));
@@ -1263,7 +1286,7 @@ mod tests {
         let app = router_with_runtime_registry(tree.clone(), runtimes.clone());
         let principal = EngineeringPrincipal::new_scoped(
             "test-engineer",
-            [TREE_READ_SCOPE.to_owned(), RUNTIME_READ_SCOPE.to_owned()],
+            [RUNTIME_READ_SCOPE.to_owned()],
             Vec::<String>::new(),
             Vec::<String>::new(),
             [("site-a".to_owned(), "station-a".to_owned())],
@@ -1294,7 +1317,7 @@ mod tests {
         let neighbor_response = router_with_runtime_registry(tree.clone(), runtimes.clone())
             .layer(Extension(EngineeringPrincipal::new_scoped(
                 "station-operator",
-                [TREE_READ_SCOPE.to_owned(), RUNTIME_READ_SCOPE.to_owned()],
+                [RUNTIME_READ_SCOPE.to_owned()],
                 Vec::<String>::new(),
                 Vec::<String>::new(),
                 [("site-a".to_owned(), "station-a".to_owned())],
