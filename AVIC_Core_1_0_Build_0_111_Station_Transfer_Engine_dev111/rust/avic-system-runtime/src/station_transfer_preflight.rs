@@ -18,7 +18,11 @@ pub struct RuntimeVersion {
 
 impl RuntimeVersion {
     pub const fn new(major: u16, minor: u16, patch: u16) -> Self {
-        Self { major, minor, patch }
+        Self {
+            major,
+            minor,
+            patch,
+        }
     }
 }
 
@@ -90,15 +94,22 @@ pub struct StationTransferPreflightReport {
 
 impl StationTransferPreflightReport {
     pub fn is_compatible(&self) -> bool {
-        !self.findings.iter().any(|finding| finding.severity == PreflightSeverity::Blocker)
+        !self
+            .findings
+            .iter()
+            .any(|finding| finding.severity == PreflightSeverity::Blocker)
     }
 
     pub fn blockers(&self) -> impl Iterator<Item = &PreflightFinding> {
-        self.findings.iter().filter(|finding| finding.severity == PreflightSeverity::Blocker)
+        self.findings
+            .iter()
+            .filter(|finding| finding.severity == PreflightSeverity::Blocker)
     }
 
     pub fn warnings(&self) -> impl Iterator<Item = &PreflightFinding> {
-        self.findings.iter().filter(|finding| finding.severity == PreflightSeverity::Warning)
+        self.findings
+            .iter()
+            .filter(|finding| finding.severity == PreflightSeverity::Warning)
     }
 }
 
@@ -110,66 +121,85 @@ pub fn evaluate_station_transfer_preflight(
 ) -> StationTransferPreflightReport {
     let mut findings = Vec::new();
     let mut required_ids = BTreeSet::new();
-    
 
     if requirements.station_id.trim().is_empty() {
         findings.push(finding(
-            "station_id_missing", PreflightSeverity::Blocker, "station",
+            "station_id_missing",
+            PreflightSeverity::Blocker,
+            "station",
             "The transfer package has no stable Station ID.",
         ));
     }
     if requirements.supported_platforms.is_empty() {
         findings.push(finding(
-            "supported_platforms_missing", PreflightSeverity::Blocker, "platform",
+            "supported_platforms_missing",
+            PreflightSeverity::Blocker,
+            "platform",
             "The authenticated package does not declare supported target platforms.",
         ));
     } else if !requirements.supported_platforms.contains(&target.platform) {
         findings.push(finding(
-            "target_platform_unsupported", PreflightSeverity::Blocker, "platform",
+            "target_platform_unsupported",
+            PreflightSeverity::Blocker,
+            "platform",
             "The target operating system is not supported by this Station package.",
         ));
     }
     if requirements.workers.is_empty() {
         findings.push(finding(
-            "worker_requirements_missing", PreflightSeverity::Blocker, "workers",
+            "worker_requirements_missing",
+            PreflightSeverity::Blocker,
+            "workers",
             "No authenticated Worker dependency inventory is available.",
         ));
     }
 
     match target.station_runtime {
         None => findings.push(finding(
-            "station_runtime_missing", PreflightSeverity::Blocker, "station-runtime",
+            "station_runtime_missing",
+            PreflightSeverity::Blocker,
+            "station-runtime",
             "The target has no reported Station Runtime version.",
         )),
-        Some(installed) if installed < requirements.minimum_station_runtime =>
+        Some(installed) if installed < requirements.minimum_station_runtime => {
             findings.push(finding(
-                "station_runtime_too_old", PreflightSeverity::Blocker, "station-runtime",
+                "station_runtime_too_old",
+                PreflightSeverity::Blocker,
+                "station-runtime",
                 "The installed Station Runtime is below the package minimum.",
-            )),
+            ))
+        }
         _ => {}
     }
     match target.runtime_api_major {
         None => findings.push(finding(
-            "runtime_api_unknown", PreflightSeverity::Blocker, "runtime-api",
+            "runtime_api_unknown",
+            PreflightSeverity::Blocker,
+            "runtime-api",
             "The target Runtime API/contract version is unknown.",
         )),
-        Some(major) if major != requirements.required_runtime_api_major =>
-            findings.push(finding(
-                "runtime_api_incompatible", PreflightSeverity::Blocker, "runtime-api",
-                "The target Runtime API major does not match the package requirement.",
-            )),
+        Some(major) if major != requirements.required_runtime_api_major => findings.push(finding(
+            "runtime_api_incompatible",
+            PreflightSeverity::Blocker,
+            "runtime-api",
+            "The target Runtime API major does not match the package requirement.",
+        )),
         _ => {}
     }
 
     if !target.supports_atomic_generation_switch {
         findings.push(finding(
-            "atomic_generation_switch_unsupported", PreflightSeverity::Blocker, "deployment",
+            "atomic_generation_switch_unsupported",
+            PreflightSeverity::Blocker,
+            "deployment",
             "The target cannot atomically activate a generation-fenced Station artifact.",
         ));
     }
     if !target.supports_worker_readiness_attestation {
         findings.push(finding(
-            "worker_readiness_attestation_unsupported", PreflightSeverity::Blocker, "deployment",
+            "worker_readiness_attestation_unsupported",
+            PreflightSeverity::Blocker,
+            "deployment",
             "The target cannot attest Worker readiness before activation confirmation.",
         ));
     }
@@ -180,38 +210,47 @@ pub fn evaluate_station_transfer_preflight(
             || !required_ids.insert(requirement.driver_instance_id.as_str())
         {
             findings.push(finding(
-                "worker_requirement_invalid", PreflightSeverity::Blocker,
+                "worker_requirement_invalid",
+                PreflightSeverity::Blocker,
                 &requirement.driver_instance_id,
                 "Worker dependency identity is empty or duplicated.",
             ));
             continue;
         }
-        let matches: Vec<_> = target.worker_capabilities.iter()
-            .filter(|capability| capability.protocol == requirement.protocol
-                && capability.profile_id == requirement.profile_id)
+        let matches: Vec<_> = target
+            .worker_capabilities
+            .iter()
+            .filter(|capability| {
+                capability.protocol == requirement.protocol
+                    && capability.profile_id == requirement.profile_id
+            })
             .collect();
         match matches.as_slice() {
             [] => findings.push(finding(
-                "worker_profile_missing", PreflightSeverity::Blocker,
+                "worker_profile_missing",
+                PreflightSeverity::Blocker,
                 &requirement.driver_instance_id,
                 "The target does not provide the required protocol Worker profile.",
             )),
             [_first, _second, ..] => findings.push(finding(
-                "worker_profile_ambiguous", PreflightSeverity::Blocker,
+                "worker_profile_ambiguous",
+                PreflightSeverity::Blocker,
                 &requirement.driver_instance_id,
                 "The target reports duplicate capabilities for the required Worker profile.",
             )),
             [installed] => {
                 if installed.installed_version < requirement.minimum_version {
                     findings.push(finding(
-                        "worker_version_too_old", PreflightSeverity::Blocker,
+                        "worker_version_too_old",
+                        PreflightSeverity::Blocker,
                         &requirement.driver_instance_id,
                         "The installed Worker version is below the package minimum.",
                     ));
                 }
                 if installed.ipc_abi_major != requirement.ipc_abi_major {
                     findings.push(finding(
-                        "worker_ipc_abi_incompatible", PreflightSeverity::Blocker,
+                        "worker_ipc_abi_incompatible",
+                        PreflightSeverity::Blocker,
                         &requirement.driver_instance_id,
                         "The installed Worker IPC ABI major does not match the package.",
                     ));
@@ -220,7 +259,10 @@ pub fn evaluate_station_transfer_preflight(
         }
     }
 
-    StationTransferPreflightReport { station_id: requirements.station_id.clone(), findings }
+    StationTransferPreflightReport {
+        station_id: requirements.station_id.clone(),
+        findings,
+    }
 }
 
 fn finding(
@@ -229,7 +271,12 @@ fn finding(
     subject: &str,
     detail: &str,
 ) -> PreflightFinding {
-    PreflightFinding { code, severity, subject: subject.to_owned(), detail: detail.to_owned() }
+    PreflightFinding {
+        code,
+        severity,
+        subject: subject.to_owned(),
+        detail: detail.to_owned(),
+    }
 }
 
 #[cfg(test)]
@@ -302,9 +349,13 @@ mod tests {
     #[test]
     fn duplicate_target_profile_is_ambiguous_and_fails_closed() {
         let mut target = target();
-        target.worker_capabilities.push(target.worker_capabilities[0].clone());
+        target
+            .worker_capabilities
+            .push(target.worker_capabilities[0].clone());
         let report = evaluate_station_transfer_preflight(&requirements(), &target);
-        assert!(report.blockers().any(|finding| finding.code == "worker_profile_ambiguous"));
+        assert!(report
+            .blockers()
+            .any(|finding| finding.code == "worker_profile_ambiguous"));
     }
 
     #[test]
@@ -312,7 +363,9 @@ mod tests {
         let mut requirements = requirements();
         requirements.supported_platforms = vec![StationPlatform::Linux];
         let report = evaluate_station_transfer_preflight(&requirements, &target());
-        assert!(report.blockers().any(|finding| finding.code == "target_platform_unsupported"));
+        assert!(report
+            .blockers()
+            .any(|finding| finding.code == "target_platform_unsupported"));
     }
 
     #[test]
