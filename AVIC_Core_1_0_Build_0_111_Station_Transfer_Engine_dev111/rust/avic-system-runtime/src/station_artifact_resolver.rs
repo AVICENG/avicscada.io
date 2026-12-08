@@ -2988,13 +2988,73 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
 impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestResolver {
     fn resolve(
         &self,
-        _scope: &WorkerScope,
-        _profile_id: &str,
-        _manifest_id: &str,
-        _manifest_sha256: &str,
+        scope: &WorkerScope,
+        profile_id: &str,
+        manifest_id: &str,
+        manifest_sha256: &str,
     ) -> Result<ResolvedPointManifest, &'static str> {
-        // Deliberately fail closed until the HANDLE/reparse/DACL reader exists.
-        Err("windows_trust_root_handle_validation_pending")
+        self.config.validate_trust_root().map_err(|error| error.as_code())?;
+        validate_artifact_identifier(profile_id, "invalid_profile_id")
+            .map_err(|error| error.as_code())?;
+        let directory = windows_trust_io::open_manifest_directory(
+            &self.config,
+            scope,
+            manifest_id,
+        )
+        .map_err(|error| error.as_code())?;
+        let signature_bytes =
+            windows_trust_io::read_trusted_file_at(directory.raw(), "manifest.sig", 4 * 1024)
+                .map_err(|error| error.as_code())?;
+        let envelope = DetachedSignatureEnvelope::parse(&signature_bytes)
+            .map_err(|_| "station_manifest_signature_envelope_invalid")?;
+        validate_artifact_identifier(&envelope.key_id, "invalid_signature_key_id")
+            .map_err(|error| error.as_code())?;
+        if !self.config.is_key_trusted(&envelope.key_id) {
+            return Err("station_manifest_untrusted_signing_key");
+        }
+
+        let keys = windows_trust_io::open_keys_directory(&self.config)
+            .map_err(|error| error.as_code())?;
+        let key_name = format!("{}.pub", envelope.key_id);
+        let public_key_hex =
+            windows_trust_io::read_trusted_file_at(keys.raw(), &key_name, 64)
+                .map_err(|error| error.as_code())?;
+        if public_key_hex.len() != 64 || !public_key_hex.is_ascii() {
+            return Err("station_manifest_public_key_invalid");
+        }
+        let public_key_hex = std::str::from_utf8(&public_key_hex)
+            .map_err(|_| "station_manifest_public_key_invalid")?;
+        if public_key_hex.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            return Err("station_manifest_public_key_invalid");
+        }
+        let public_key = decode_fixed_hex::<32>(public_key_hex)
+            .map_err(|_| "station_manifest_public_key_invalid")?;
+        let manifest_bytes = windows_trust_io::read_trusted_file_at(
+            directory.raw(),
+            "manifest.json",
+            MAX_STATION_MANIFEST_BYTES,
+        )
+        .map_err(|error| error.as_code())?;
+        let mut resolved = authenticate_and_parse_station_manifest_v1(
+            &manifest_bytes,
+            &signature_bytes,
+            manifest_sha256,
+            &self.config,
+            &public_key,
+            scope,
+            profile_id,
+            0,
+        )
+        .map_err(|error| error.as_code())?;
+        resolved.identity = Some(crate::host_control::VerifiedStationArtifactIdentity {
+            installation_id: scope.installation_id.clone(),
+            project_id: scope.project_id.clone(),
+            station_id: scope.station_id.clone(),
+            driver_instance_id: scope.driver_instance_id.clone(),
+            artifact_id: manifest_id.to_owned(),
+            generation: resolved.artifact_generation,
+        });
+        Ok(resolved)
     }
 }
 
