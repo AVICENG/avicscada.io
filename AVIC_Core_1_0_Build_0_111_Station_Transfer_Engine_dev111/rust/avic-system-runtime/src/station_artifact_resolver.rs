@@ -3699,7 +3699,7 @@ mod windows_resolver_integration_tests {
         assert_eq!(
             resolver.resolve(&scope, "modbus-profile-v1", "manifest-41", &wrong_digest)
                 .unwrap_err(),
-            "station_manifest_digest_mismatch"
+            "station_manifest_sha256_mismatch"
         );
 
         drop(resolver);
