@@ -634,7 +634,7 @@ mod windows_trust_io {
 
         let remainder = &value[3..];
         let components = remainder
-            .split(|ch| ch == '\\' || ch == '/')
+            .split(['\\', '/'])
             .filter(|component| !component.is_empty())
             .collect::<Vec<_>>();
         if components.is_empty() {
@@ -649,7 +649,7 @@ mod windows_trust_io {
                 .split('.')
                 .next()
                 .unwrap_or_default()
-                .trim_end_matches(|ch| ch == ' ' || ch == '.')
+                .trim_end_matches([' ', '.'])
                 .to_ascii_uppercase();
             let reserved_device = matches!(device_stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
                 || ["COM", "LPT"].iter().any(|prefix| {
@@ -1080,7 +1080,7 @@ mod windows_trust_io {
         // Ancestors may be owned by the service, LocalSystem, or Administrators,
         // but their DACL must still reject write/delete grants to all other SIDs.
         verify_ancestor_handle_security(current.raw())?;
-        for component in value[3..].split(|ch| ch == '\\' || ch == '/') {
+        for component in value[3..].split(['\\', '/']) {
             if component.is_empty() {
                 continue;
             }
