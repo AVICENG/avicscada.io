@@ -11,10 +11,10 @@ use crate::station_control_service::{
     StationDataPlaneError, StationPointSnapshotBatch, StationRuntimeControlClient,
     MAX_POINT_SNAPSHOT_PAGE,
 };
-use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::station_deployment_envelope::SignedStationDeploymentEnvelope;
-use ed25519_dalek::VerifyingKey;
+use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::station_runtime::{PointValue, StationRuntimeState};
+use ed25519_dalek::VerifyingKey;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -300,12 +300,14 @@ impl VerifiedStationManifestSet {
             || payload.project_id != self.scope.project_id
             || payload.station_id != self.scope.station_id
             || payload.generation != self.scope.artifact_generation
-            || payload.worker_manifest_set_sha256 != hex_lower(worker_identity.manifest_set_sha256())
+            || payload.worker_manifest_set_sha256
+                != hex_lower(worker_identity.manifest_set_sha256())
             || payload.worker_manifest_count != worker_identity.manifest_count()
             || payload.worker_point_count != worker_identity.point_count()
             || payload.artifact_id != payload.station_artifact.artifact_id
             || payload.artifact_payload_sha256 != payload.station_artifact.payload_sha256
-            || payload.station_artifact.payload.deployment_generation != self.scope.artifact_generation
+            || payload.station_artifact.payload.deployment_generation
+                != self.scope.artifact_generation
             || payload.station_artifact.payload.project_id != self.scope.project_id
             || payload.station_artifact.payload.station_id != self.scope.station_id
         {
@@ -316,7 +318,10 @@ impl VerifiedStationManifestSet {
             .with_verified_station_artifact_id(&payload.artifact_id)
             .ok_or(StationManifestSetError::StationArtifactIdInvalid)?;
         self.deployment_identity = Some(bound);
-        Ok(self.deployment_identity.as_ref().expect("identity was bound above"))
+        Ok(self
+            .deployment_identity
+            .as_ref()
+            .expect("identity was bound above"))
     }
 
     pub fn deployment_identity(&self) -> Option<&StationDeploymentIdentity> {
