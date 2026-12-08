@@ -6,9 +6,9 @@
 //! It is transport-neutral: HTTP callers must enforce user authentication,
 //! RBAC and request policy before invoking this read-only service.
 
-use crate::durable_project_store::{DurableProjectStoreError, ProjectStationSnapshot};
 #[cfg(test)]
 use crate::durable_project_store::DurableProjectStore;
+use crate::durable_project_store::{DurableProjectStoreError, ProjectStationSnapshot};
 use crate::transactional_engineering_store::{
     EngineeringSnapshotStoreError, TransactionalEngineeringStore,
 };
