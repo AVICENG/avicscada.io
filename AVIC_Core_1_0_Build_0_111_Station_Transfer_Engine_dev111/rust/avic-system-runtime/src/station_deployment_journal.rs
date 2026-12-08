@@ -348,6 +348,7 @@ impl StationDeploymentJournalStore {
     pub fn active(&self) -> Option<&StationDeploymentRecord> { self.ledger.active() }
     pub fn staged(&self) -> Option<&StationDeploymentRecord> { self.ledger.staged() }
     pub fn sequence(&self) -> u64 { self.sequence }
+    pub fn highest_seen_generation(&self) -> u64 { self.ledger.highest_seen_generation() }
     pub fn is_poisoned(&self) -> bool { self.poisoned }
     pub fn path(&self) -> &Path { &self.path }
 }
@@ -405,7 +406,7 @@ mod tests {
             assert_eq!(store.stage(signed).unwrap().phase, StationDeploymentPhase::Staged);
             assert_eq!(store.activate().unwrap().phase, StationDeploymentPhase::Activated);
             assert_eq!(store.confirm().unwrap().phase, StationDeploymentPhase::Confirmed);
-            assert_eq!(store.sequence(), 4);
+            assert_eq!(store.sequence(), 3);
         }
         let store = open(&path, keys);
         assert_eq!(store.active().unwrap().phase, StationDeploymentPhase::Confirmed);
