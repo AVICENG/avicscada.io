@@ -4,8 +4,8 @@
 //! before it is acknowledged. A restart replays the exact signed envelope and
 //! leaves an unconfirmed activation unconfirmed; it never auto-confirms it.
 use crate::station_deployment_envelope::{
-    SignedStationDeploymentEnvelope, StationDeploymentLedger,
-    StationDeploymentPhase, StationDeploymentRecord, StationDeploymentTransitionError,
+    SignedStationDeploymentEnvelope, StationDeploymentLedger, StationDeploymentRecord,
+    StationDeploymentTransitionError,
 };
 use crate::station_transfer_preflight::{
     evaluate_station_transfer_preflight, StationTransferPreflightReport, StationTransferTarget,
@@ -351,7 +351,7 @@ impl StationDeploymentJournalStore {
         if !report.is_compatible() {
             return Err(StationDeploymentJournalError::PreflightBlocked(blockers));
         }
-        self.commit(JournalOperation::Stage { signed })?;
+        self.commit(JournalOperation::Stage { signed_envelope: signed })?;
         self.ledger.staged().cloned()
             .ok_or(StationDeploymentJournalError::CorruptRecord)
     }
@@ -361,7 +361,7 @@ impl StationDeploymentJournalStore {
         &mut self,
         signed: SignedStationDeploymentEnvelope,
     ) -> Result<StationDeploymentRecord, StationDeploymentJournalError> {
-        self.commit(JournalOperation::Stage { signed })?;
+        self.commit(JournalOperation::Stage { signed_envelope: signed })?;
         self.ledger.staged().cloned()
             .ok_or(StationDeploymentJournalError::CorruptRecord)
     }
