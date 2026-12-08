@@ -229,6 +229,8 @@ async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::{routing::get, Extension};
+    use tower::ServiceExt;
 
     struct RejectAll;
 
@@ -273,5 +275,64 @@ mod tests {
             result,
             Err(EngineeringHostError::NoCommittedSnapshot)
         ));
+    }
+
+    struct AllowTreeRead;
+
+    impl EngineeringAuthenticator for AllowTreeRead {
+        fn authenticate(
+            &self,
+            _headers: &HeaderMap,
+        ) -> Result<EngineeringPrincipal, AuthenticationFailure> {
+            Ok(EngineeringPrincipal::new(
+                "trusted-engineer",
+                ["engineering.tree.read".to_owned()],
+                ["project-a".to_owned()],
+            ))
+        }
+    }
+
+    async fn principal_route(
+        Extension(principal): Extension<EngineeringPrincipal>,
+    ) -> StatusCode {
+        if principal.subject == "trusted-engineer" {
+            StatusCode::OK
+        } else {
+            StatusCode::FORBIDDEN
+        }
+    }
+
+    #[tokio::test]
+    async fn authenticator_injects_trusted_principal_before_routes() {
+        let app = Router::new()
+            .route("/", get(principal_route))
+            .layer(middleware::from_fn_with_state(
+                Arc::new(AllowTreeRead) as Arc<dyn EngineeringAuthenticator>,
+                inject_authenticated_principal,
+            ));
+        let response = app
+            .oneshot(Request::new(Body::empty()))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn unauthenticated_request_is_rejected_before_routes() {
+        let app = Router::new()
+            .route("/", get(|| async { StatusCode::OK }))
+            .layer(middleware::from_fn_with_state(
+                Arc::new(RejectAll) as Arc<dyn EngineeringAuthenticator>,
+                inject_authenticated_principal,
+            ));
+        let response = app
+            .oneshot(Request::new(Body::empty()))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            response.headers().get(axum::http::header::CACHE_CONTROL),
+            Some(&HeaderValue::from_static("no-store"))
+        );
     }
 }
