@@ -16,6 +16,11 @@ use avic_engineering_core::{
     station_model::{DriverInstance, DriverManifest, NetworkKind, Point},
     tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
 };
+use avic_system_runtime::{
+    station_control_service::{StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
+    station_runtime::{PointQuality, StationRuntimeState},
+    station_runtime_node::StationRuntimeNode,
+};
 use axum::{
     body::Body,
     extract::{Path, Query, Request, State},
@@ -31,11 +36,6 @@ use std::{
     io,
     sync::{Arc, RwLock},
     time::Duration,
-};
-use avic_system_runtime::{
-    station_control_service::{StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
-    station_runtime::{PointQuality, StationRuntimeState},
-    station_runtime_node::StationRuntimeNode,
 };
 use tokio::{sync::Semaphore, task, time};
 
@@ -149,10 +149,7 @@ impl RuntimeStationRegistry {
         Ok(())
     }
 
-    pub fn unregister(
-        &self,
-        key: &RuntimeStationKey,
-    ) -> Result<bool, RuntimeRegistryError> {
+    pub fn unregister(&self, key: &RuntimeStationKey) -> Result<bool, RuntimeRegistryError> {
         let mut clients = self
             .clients
             .write()
@@ -171,9 +168,7 @@ impl RuntimeStationRegistry {
         Ok(clients.get(key).cloned())
     }
 
-    fn from_map(
-        clients: BTreeMap<RuntimeStationKey, StationRuntimeControlClient>,
-    ) -> Self {
+    fn from_map(clients: BTreeMap<RuntimeStationKey, StationRuntimeControlClient>) -> Self {
         Self {
             clients: Arc::new(RwLock::new(
                 clients
@@ -615,9 +610,21 @@ async fn breadcrumbs(
 async fn driver_interface(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
-    Path((project_id, application_id, station_id, network_id, driver_id)): Path<(String, String, String, String, String)>,
+    Path((project_id, application_id, station_id, network_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+        String,
+    )>,
 ) -> Result<Json<DriverInterfaceDto>, ApiError> {
-    for id in [&project_id, &application_id, &station_id, &network_id, &driver_id] {
+    for id in [
+        &project_id,
+        &application_id,
+        &station_id,
+        &network_id,
+        &driver_id,
+    ] {
         validate_id(id)?;
     }
     require_project_access(&principal, &project_id)?;
@@ -675,9 +682,10 @@ async fn runtime_points(
             tree.station_point_catalog(&project_id, &application_id, &station_id)
                 .and_then(|catalog| {
                     catalog.ok_or_else(|| {
-                        EngineeringTreeReadError::Projection(TreeError::UnknownNode(
-                            format!("station/{}/{}", application_id, station_id),
-                        ))
+                        EngineeringTreeReadError::Projection(TreeError::UnknownNode(format!(
+                            "station/{}/{}",
+                            application_id, station_id
+                        )))
                     })
                 })
         }
@@ -758,11 +766,14 @@ async fn runtime_points(
 
     if snapshot.station_id != key.station_id
         || expected_generation.is_some_and(|generation| generation != snapshot.generation)
-        || snapshot.deployment_identity.as_ref().is_some_and(|identity| {
-            identity.project_id() != key.project_id
-                || identity.station_id() != key.station_id
-                || identity.generation() != snapshot.generation
-        })
+        || snapshot
+            .deployment_identity
+            .as_ref()
+            .is_some_and(|identity| {
+                identity.project_id() != key.project_id
+                    || identity.station_id() != key.station_id
+                    || identity.generation() != snapshot.generation
+            })
         || snapshot.points.iter().any(|entry| {
             entry
                 .value
@@ -831,12 +842,12 @@ mod tests {
         durable_project_store::DurableProjectStore,
         engineering_tree_service::EngineeringTreeReadService,
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
+        standard_logic_block_registry,
         station_model::{
             Point, PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
             ScalarType, Station, StationDomainDocument, UnitDimension,
             STATION_MODEL_SCHEMA_VERSION,
         },
-        standard_logic_block_registry,
     };
     use avic_system_runtime::{
         station_control_service::{StationMonotonicClock, StationRuntimeControlService},
@@ -1091,11 +1102,8 @@ mod tests {
             .unwrap();
         let tree = EngineeringTreeReadService::new(store, registry);
         let runtime = StationRuntime::new("station-a", 7).unwrap();
-        let runtime = StationRuntimeControlService::start(
-            runtime,
-            StationMonotonicClock::new(),
-        )
-        .unwrap();
+        let runtime =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
         let client = runtime.client();
         let key = RuntimeStationKey {
             project_id: "site-a".into(),
