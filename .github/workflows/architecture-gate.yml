@@ -69,12 +69,12 @@ jobs:
 
           if (( ${#missing[@]} > 0 )); then
             echo "Missing required PR sections:"
-            printf ' - %s\\n' "${missing[@]}"
+            printf ' - %s\n' "${missing[@]}"
           fi
 
           if (( ${#unchecked[@]} > 0 )); then
             echo "Required architecture checks must be checked [x]:"
-            printf ' - %s\\n' "${unchecked[@]}"
+            printf ' - %s\n' "${unchecked[@]}"
           fi
 
           if (( ${#missing[@]} > 0 || ${#unchecked[@]} > 0 )); then
