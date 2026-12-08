@@ -13,6 +13,8 @@
 use avic_engineering_core::{
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
+    transactional_engineering_store::TransactionalEngineeringStore,
+    BlockTypeRegistry,
     station_model::{DriverInstance, DriverManifest, NetworkKind, Point},
     tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
 };
@@ -401,6 +403,16 @@ struct BreadcrumbQuery {
 /// the explicit read scope. Mutation routes are intentionally absent.
 pub fn router(tree: EngineeringTreeReadService) -> Router {
     router_with_runtime(tree, BTreeMap::new())
+}
+
+/// Build the Workbench read router directly from the authoritative committed
+/// Project + Station + Binding snapshot store. New host composition roots
+/// should use this constructor instead of opening the legacy project store.
+pub fn router_with_transactional_store(
+    store: TransactionalEngineeringStore,
+    registry: BlockTypeRegistry,
+) -> Router {
+    router(EngineeringTreeReadService::new_transactional(store, registry))
 }
 
 /// Build the Engineering Tree router with explicitly registered live Station
