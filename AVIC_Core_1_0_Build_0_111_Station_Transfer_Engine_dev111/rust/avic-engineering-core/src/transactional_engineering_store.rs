@@ -72,15 +72,11 @@ impl TransactionalEngineeringStore {
             return Err(EngineeringSnapshotStoreError::InvalidActor);
         }
         let resources = encode_snapshot(snapshot, actor, registry)?;
-        let pointer = self.inner
+        self.inner
             .commit(transaction_id, expected_parent, resources)
             .map_err(EngineeringSnapshotStoreError::Transaction)?;
-        self.inner.load_current()
-            .map_err(EngineeringSnapshotStoreError::Transaction)?
-            .filter(|manifest| manifest.transaction_id == pointer.transaction_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::CorruptSnapshot(
-                "commit pointer did not resolve to the just-published generation".into()
-            ))
+        self.inner.load_transaction(transaction_id)
+            .map_err(EngineeringSnapshotStoreError::Transaction)
     }
 
     pub fn load_current(
