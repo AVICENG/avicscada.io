@@ -192,8 +192,7 @@ fn encode_snapshot(
 
     // Rebuild reverse dependencies from the exact documents that will be
     // committed. This is the gate that prevents publishing stale references.
-    for (key, station_document) in station_by_key {
-        let station_bindings = bindings_by_station.get(&key).cloned().unwrap_or_default();
+    for (_application_key, station_document) in station_by_key {
         let mut station_ids = BTreeSet::new();
         for station in &station_document.stations {
             if !station_ids.insert(station.id.as_str()) {
@@ -201,6 +200,12 @@ fn encode_snapshot(
                     format!("duplicate Station id {}", station.id)
                 ));
             }
+            let station_key = binding_resource_id(
+                &station_document.project_id,
+                &station_document.application_id,
+                &station.id,
+            );
+            let station_bindings = bindings_by_station.get(&station_key).cloned().unwrap_or_default();
             PointDependencyIndex::build(
                 &snapshot.project,
                 station_document,
