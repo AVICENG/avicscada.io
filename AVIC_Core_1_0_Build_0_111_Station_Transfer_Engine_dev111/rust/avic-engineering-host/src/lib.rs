@@ -28,7 +28,7 @@ use axum::{
 use std::{
     error::Error,
     fmt,
-    net::{IpAddr, SocketAddr, TcpListener as StdTcpListener},
+    net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::Arc,
 };
