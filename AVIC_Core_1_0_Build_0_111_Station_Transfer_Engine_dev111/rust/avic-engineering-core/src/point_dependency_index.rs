@@ -1,0 +1,298 @@
+//! Reverse dependency index for canonical Station Points.
+//!
+//! The index is derived from persisted engineering documents. It is not a
+//! second source of truth and never stores live values or quality. This first
+//! slice indexes persisted FBD Point bindings and FBD-derived Point ownership;
+//! Graphics, alarm, history and schedule consumers are added only when their
+//! canonical persisted models exist.
+use crate::point_binding_store::{FbdPointBinding, StationBindingDocument};
+use crate::project_model::SystemProject;
+use crate::station_model::{PointOwner, StationDomainDocument};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PointDependencyConsumer {
+    FbdInput {
+        application_id: String,
+        block_id: String,
+        port_id: String,
+    },
+    FbdDerivedOutput {
+        application_id: String,
+        block_id: String,
+        port_id: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PointDependency {
+    pub point_id: String,
+    pub consumer: PointDependencyConsumer,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PointDependencyIndexError {
+    ProjectStationMismatch,
+    ApplicationNotFound,
+    StaleStationDocument,
+    StationNotFound,
+    DuplicatePointId(String),
+    BindingDocumentMismatch,
+    StaleBindingDocument,
+    PointNotFound(String),
+    DuplicateConsumer { block_id: String, port_id: String },
+    InvalidReference(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct PointDependencyIndex {
+    by_point: BTreeMap<String, Vec<PointDependency>>,
+    by_fbd_block: BTreeMap<(String, String), Vec<PointDependency>>,
+}
+
+impl PointDependencyIndex {
+    /// Build a deterministic reverse index from one consistent Project +
+    /// Station snapshot and its already-loaded binding documents.
+    pub fn build(
+        project: &SystemProject,
+        station_document: &StationDomainDocument,
+        station_id: &str,
+        binding_documents: &[StationBindingDocument],
+    ) -> Result<Self, PointDependencyIndexError> {
+        if project.id != station_document.project_id {
+            return Err(PointDependencyIndexError::ProjectStationMismatch);
+        }
+        let application = project.applications.iter()
+            .find(|app| app.id == station_document.application_id)
+            .ok_or(PointDependencyIndexError::ApplicationNotFound)?;
+        if application.revision != station_document.application_revision {
+            return Err(PointDependencyIndexError::StaleStationDocument);
+        }
+        let station = station_document.stations.iter()
+            .find(|station| station.id == station_id)
+            .ok_or(PointDependencyIndexError::StationNotFound)?;
+
+        let mut index = Self::default();
+        for point in &station.points {
+            if index.by_point.contains_key(&point.id) {
+                return Err(PointDependencyIndexError::DuplicatePointId(point.id.clone()));
+            }
+            index.by_point.insert(point.id.clone(), Vec::new());
+            if let PointOwner::FbdDerived { application_id, block_id, port_id } = &point.owner {
+                if application_id != &application.id || point.id.trim().is_empty()
+                    || block_id.trim().is_empty() || port_id.trim().is_empty() {
+                    return Err(PointDependencyIndexError::InvalidReference(point.id.clone()));
+                }
+                let dependency = PointDependency {
+                    point_id: point.id.clone(),
+                    consumer: PointDependencyConsumer::FbdDerivedOutput {
+                        application_id: application_id.clone(),
+                        block_id: block_id.clone(),
+                        port_id: port_id.clone(),
+                    },
+                };
+                index.add(dependency);
+            }
+        }
+
+        let mut seen_consumers = std::collections::BTreeSet::new();
+        for document in binding_documents {
+            if document.project_id != project.id
+                || document.application_id != application.id
+                || document.station_id != station_id {
+                return Err(PointDependencyIndexError::BindingDocumentMismatch);
+            }
+            if document.project_revision != project.revision
+                || document.application_revision != application.revision
+                || document.station_document_revision != station_document.revision
+                || document.station_revision != station.revision {
+                return Err(PointDependencyIndexError::StaleBindingDocument);
+            }
+            for binding in &document.bindings {
+                if !seen_consumers.insert((binding.block_id.as_str(), binding.port_id.as_str())) {
+                    return Err(PointDependencyIndexError::DuplicateConsumer {
+                        block_id: binding.block_id.clone(),
+                        port_id: binding.port_id.clone(),
+                    });
+                }
+                if !application.graph.blocks.iter().any(|block| block.id == binding.block_id) {
+                    return Err(PointDependencyIndexError::InvalidReference(binding.block_id.clone()));
+                }
+                if !index.by_point.contains_key(&binding.point_id) {
+                    return Err(PointDependencyIndexError::PointNotFound(binding.point_id.clone()));
+                }
+                let dependency = PointDependency {
+                    point_id: binding.point_id.clone(),
+                    consumer: PointDependencyConsumer::FbdInput {
+                        application_id: application.id.clone(),
+                        block_id: binding.block_id.clone(),
+                        port_id: binding.port_id.clone(),
+                    },
+                };
+                index.add(dependency);
+            }
+        }
+        for dependencies in index.by_point.values_mut() {
+            dependencies.sort();
+            dependencies.dedup();
+        }
+        for dependencies in index.by_fbd_block.values_mut() {
+            dependencies.sort();
+            dependencies.dedup();
+        }
+        Ok(index)
+    }
+
+    fn add(&mut self, dependency: PointDependency) {
+        let block_key = match &dependency.consumer {
+            PointDependencyConsumer::FbdInput { application_id, block_id, .. }
+            | PointDependencyConsumer::FbdDerivedOutput { application_id, block_id, .. } =>
+                Some((application_id.clone(), block_id.clone())),
+        };
+        self.by_point.entry(dependency.point_id.clone()).or_default().push(dependency.clone());
+        if let Some(key) = block_key {
+            self.by_fbd_block.entry(key).or_default().push(dependency);
+        }
+    }
+
+    pub fn dependencies_for_point(&self, point_id: &str) -> &[PointDependency] {
+        self.by_point.get(point_id).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    pub fn dependencies_for_fbd_block(&self, application_id: &str, block_id: &str) -> &[PointDependency] {
+        self.by_fbd_block.get(&(application_id.to_owned(), block_id.to_owned()))
+            .map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    pub fn ensure_point_has_no_consumers(&self, point_id: &str) -> Result<(), Vec<PointDependency>> {
+        let dependencies = self.dependencies_for_point(point_id);
+        if dependencies.is_empty() { Ok(()) } else { Err(dependencies.to_vec()) }
+    }
+
+    pub fn ensure_fbd_block_has_no_point_dependencies(
+        &self, application_id: &str, block_id: &str
+    ) -> Result<(), Vec<PointDependency>> {
+        let dependencies = self.dependencies_for_fbd_block(application_id, block_id);
+        if dependencies.is_empty() { Ok(()) } else { Err(dependencies.to_vec()) }
+    }
+
+    /// Convenience helper for tests and consumers that need to inspect a
+    /// persisted binding without changing the canonical binding document.
+    pub fn contains_binding(&self, binding: &FbdPointBinding) -> bool {
+        self.dependencies_for_point(&binding.point_id).iter().any(|dependency| {
+            matches!(&dependency.consumer,
+                PointDependencyConsumer::FbdInput { block_id, port_id, .. }
+                if block_id == &binding.block_id && port_id == &binding.port_id)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::point_binding_store::FbdPointBinding;
+    use crate::project_model::{Application, ApplicationKind, ExecutionTarget};
+    use crate::station_model::{
+        Point, PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
+        ScalarType as StationScalar, Station, StationDomainDocument, UnitDimension,
+        STATION_MODEL_SCHEMA_VERSION,
+    };
+    use crate::{standard_logic_block_registry, BlockTypeDescriptor, PortDescriptor, PortDirection,
+        PortType, ScalarType, Unit, InputCardinality, FbdGraph, GraphBlock};
+
+    fn fixture() -> (SystemProject, StationDomainDocument) {
+        let mut registry = standard_logic_block_registry().unwrap();
+        registry.register(BlockTypeDescriptor {
+            type_id: "avic.test.point_sink".into(), version: 1, stateful: false,
+            ports: vec![PortDescriptor {
+                id: "IN".into(), direction: PortDirection::Input,
+                value_type: PortType { scalar: ScalarType::F64, unit: Unit::Celsius },
+                cardinality: Some(InputCardinality::RequiredSingle),
+            }],
+        }).unwrap();
+        let _ = registry;
+        let project = SystemProject {
+            id: "p".into(), name: "Project".into(), revision: 1,
+            applications: vec![Application {
+                id: "a".into(), name: "App".into(), kind: ApplicationKind::Scada,
+                target: ExecutionTarget::ScadaHost { host_id: "host".into() }, revision: 1,
+                graph: FbdGraph { blocks: vec![GraphBlock {
+                    id: "sink".into(), type_id: "avic.test.point_sink".into(), type_version: 1,
+                }], connections: vec![] },
+                pages: vec![],
+            }],
+        };
+        let point = Point {
+            id: "space.temp".into(), name: "Space Temperature".into(), revision: 1,
+            value_type: PointValueType { scalar: StationScalar::F64,
+                dimension: UnitDimension::Temperature, unit_code: "degC".into() },
+            direction: PointDirection::Input, access: PointAccess::ReadOnly,
+            owner: PointOwner::Virtual, quality_semantics: QualitySemantics::NotProvidedBySource,
+        };
+        let derived = Point {
+            id: "calc.temp".into(), name: "Calculated Temperature".into(), revision: 1,
+            value_type: PointValueType { scalar: StationScalar::F64,
+                dimension: UnitDimension::Temperature, unit_code: "degC".into() },
+            direction: PointDirection::Output, access: PointAccess::ReadOnly,
+            owner: PointOwner::FbdDerived { application_id: "a".into(), block_id: "sink".into(), port_id: "OUT".into() },
+            quality_semantics: QualitySemantics::NotProvidedBySource,
+        };
+        let station = StationDomainDocument {
+            schema_version: STATION_MODEL_SCHEMA_VERSION, project_id: "p".into(),
+            application_id: "a".into(), application_revision: 1, revision: 1,
+            driver_catalog: vec![], stations: vec![Station {
+                id: "s".into(), name: "Station".into(), revision: 1, networks: vec![],
+                points: vec![point, derived],
+            }], discovery_inbox: vec![],
+        };
+        (project, station)
+    }
+
+    fn bindings() -> StationBindingDocument {
+        StationBindingDocument {
+            schema_version: 1, project_id: "p".into(), application_id: "a".into(),
+            station_id: "s".into(), revision: 1, project_revision: 1,
+            application_revision: 1, station_document_revision: 1, station_revision: 1,
+            bindings: vec![FbdPointBinding {
+                binding_id: "b1".into(), point_id: "space.temp".into(), point_revision: 1,
+                block_id: "sink".into(), port_id: "IN".into(),
+            }],
+        }
+    }
+
+    #[test]
+    fn indexes_fbd_consumers_and_derived_point_owners() {
+        let (project, station) = fixture();
+        let index = PointDependencyIndex::build(&project, &station, "s", &[bindings()]).unwrap();
+        assert_eq!(index.dependencies_for_point("space.temp").len(), 1);
+        assert_eq!(index.dependencies_for_point("calc.temp").len(), 1);
+        assert_eq!(index.dependencies_for_fbd_block("a", "sink").len(), 2);
+    }
+
+    #[test]
+    fn point_delete_is_blocked_while_fbd_input_binding_exists() {
+        let (project, station) = fixture();
+        let index = PointDependencyIndex::build(&project, &station, "s", &[bindings()]).unwrap();
+        let dependencies = index.ensure_point_has_no_consumers("space.temp").unwrap_err();
+        assert!(matches!(dependencies[0].consumer, PointDependencyConsumer::FbdInput { .. }));
+    }
+
+    #[test]
+    fn fbd_block_delete_is_blocked_while_point_references_its_output() {
+        let (project, station) = fixture();
+        let index = PointDependencyIndex::build(&project, &station, "s", &[]).unwrap();
+        let dependencies = index.ensure_fbd_block_has_no_point_dependencies("a", "sink").unwrap_err();
+        assert!(matches!(dependencies[0].consumer, PointDependencyConsumer::FbdDerivedOutput { .. }));
+    }
+
+    #[test]
+    fn stale_binding_snapshot_fails_closed() {
+        let (project, station) = fixture();
+        let mut document = bindings();
+        document.station_document_revision = 0;
+        assert!(matches!(
+            PointDependencyIndex::build(&project, &station, "s", &[document]),
+            Err(PointDependencyIndexError::StaleBindingDocument)
+        ));
+    }
+}
