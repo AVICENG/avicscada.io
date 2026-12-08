@@ -750,9 +750,10 @@ async fn runtime_points(
             tree.station_point_catalog(&project_id, &application_id, &station_id)
                 .and_then(|catalog| {
                     catalog.ok_or_else(|| {
-                        EngineeringTreeReadError::Projection(TreeError::UnknownNode(
-                            format!("station/{}/{}", application_id, station_id),
-                        ))
+                        EngineeringTreeReadError::Projection(TreeError::UnknownNode(format!(
+                            "station/{}/{}",
+                            application_id, station_id
+                        )))
                     })
                 })
         }
