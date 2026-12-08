@@ -134,10 +134,7 @@ impl EngineeringTreeReadService {
         text: &str,
         limit: usize,
     ) -> Result<Vec<TreeNode>, EngineeringTreeReadError> {
-        let snapshot = self
-            .store
-            .load_project_station_snapshot(project_id, &self.registry)
-            .map_err(EngineeringTreeReadError::Store)?;
+        let snapshot = self.load_snapshot(project_id)?;
         search_with_station_resources(&snapshot.project, &snapshot.station_documents, text, limit)
             .map_err(EngineeringTreeReadError::Projection)
     }
@@ -157,10 +154,7 @@ impl EngineeringTreeReadService {
         application_id: &str,
         station_id: &str,
     ) -> Result<Option<StationPointCatalog>, EngineeringTreeReadError> {
-        let snapshot = self
-            .store
-            .load_project_station_snapshot(project_id, &self.registry)
-            .map_err(EngineeringTreeReadError::Store)?;
+        let snapshot = self.load_snapshot(project_id)?;
         let document = snapshot.station_documents.iter().find(|document| {
             document.project_id == project_id && document.application_id == application_id
         });
@@ -201,10 +195,7 @@ impl EngineeringTreeReadService {
         network_id: &str,
         driver_id: &str,
     ) -> Result<Option<StationDriverDetails>, EngineeringTreeReadError> {
-        let snapshot = self
-            .store
-            .load_project_station_snapshot(project_id, &self.registry)
-            .map_err(EngineeringTreeReadError::Store)?;
+        let snapshot = self.load_snapshot(project_id)?;
         let Some(document) = snapshot.station_documents.iter().find(|document| {
             document.project_id == project_id && document.application_id == application_id
         }) else {
@@ -263,10 +254,7 @@ impl EngineeringTreeReadService {
         project_id: &str,
         node_id: &str,
     ) -> Result<Vec<TreeNode>, EngineeringTreeReadError> {
-        let snapshot = self
-            .store
-            .load_project_station_snapshot(project_id, &self.registry)
-            .map_err(EngineeringTreeReadError::Store)?;
+        let snapshot = self.load_snapshot(project_id)?;
         breadcrumbs_with_station_resources(&snapshot.project, &snapshot.station_documents, node_id)
             .map_err(EngineeringTreeReadError::Projection)
     }
