@@ -3689,8 +3689,10 @@ mod windows_resolver_integration_tests {
         };
 
         assert_eq!(
-            resolver.resolve(&scope, "modbus-profile-v1", "manifest-24", &digest),
-            Err("station_manifest_scope_mismatch")
+            resolver
+                .resolve(&scope, "modbus-profile-v1", "manifest-24", &digest)
+                .unwrap_err(),
+            "station_manifest_scope_mismatch"
         );
         drop(resolver);
         std::fs::remove_dir_all(root).unwrap();
