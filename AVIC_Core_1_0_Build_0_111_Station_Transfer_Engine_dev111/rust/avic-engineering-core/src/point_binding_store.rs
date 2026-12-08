@@ -247,40 +247,91 @@ impl DurablePointBindingStore {
         Ok(record)
     }
 
-    pub fn history(&self, project_id: &str, application_id: &str, station_id: &str, registry: &BlockTypeRegistry)
+    /// Return immutable binding history even when the current Project/Station
+    /// has advanced and the current binding document is now stale. History is
+    /// an audit/recovery record, not a claim that old references are executable.
+    pub fn history(&self, project_id: &str, application_id: &str, station_id: &str, _registry: &BlockTypeRegistry)
         -> Result<Vec<StationBindingRevisionRecord>, PointBindingStoreError>
     {
         let _lock = SharedStoreLock::acquire(&self.root)?;
-        let (project, station) = self.load_snapshot(project_id, application_id, station_id, registry)?;
-        let current_bytes = read_limited(&self.binding_current(project_id, application_id, station_id), MAX_BINDING_DOCUMENT_BYTES)?;
+        let current_bytes = read_limited(
+            &self.binding_current(project_id, application_id, station_id),
+            MAX_BINDING_DOCUMENT_BYTES,
+        )?;
         let current: StationBindingDocument = serde_json::from_slice(&current_bytes)
             .map_err(|e| PointBindingStoreError::CorruptStore(e.to_string()))?;
-        validate_document(&current, &project, &station, station_id, registry)?;
-        let prefix = format!("{}.{}.{}.bindings.rev-", Self::key(project_id), Self::key(application_id), Self::key(station_id));
+        if current.schema_version != SCHEMA_VERSION
+            || current.project_id != project_id
+            || current.application_id != application_id
+            || current.station_id != station_id
+            || current.revision == 0
+        {
+            return Err(PointBindingStoreError::CorruptStore(
+                "current binding document identity/revision mismatch".into(),
+            ));
+        }
+
+        let prefix = format!(
+            "{}.{}.{}.bindings.rev-",
+            Self::key(project_id),
+            Self::key(application_id),
+            Self::key(station_id)
+        );
         let mut records = Vec::new();
         for entry in fs::read_dir(&self.root).map_err(io_error)? {
             let entry = entry.map_err(io_error)?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            if !name.starts_with(&prefix) || !name.ends_with(".json") { continue; }
-            let rev_text = &name[prefix.len()..name.len()-5];
+            if !name.starts_with(&prefix) || !name.ends_with(".json") {
+                continue;
+            }
+            let rev_text = &name[prefix.len()..name.len() - 5];
             let Ok(revision) = rev_text.parse::<u64>() else { continue; };
-            if revision > current.revision { continue; }
+            if revision > current.revision {
+                continue;
+            }
+
             let bytes = read_limited(&entry.path(), MAX_BINDING_DOCUMENT_BYTES + 1024 * 1024)?;
             let envelope: BindingEnvelope = serde_json::from_slice(&bytes)
                 .map_err(|e| PointBindingStoreError::CorruptStore(e.to_string()))?;
+            let expected_parent = revision.checked_sub(1);
             if envelope.schema_version != SCHEMA_VERSION
                 || envelope.record.project_id != project_id
                 || envelope.record.application_id != application_id
                 || envelope.record.station_id != station_id
-                || envelope.record.revision != revision {
+                || envelope.record.revision != revision
+                || envelope.record.parent_revision != expected_parent
+                || envelope.record.actor.trim().is_empty()
+                || envelope.record.document_bytes != envelope.document.len()
+                || envelope.document.len() > MAX_BINDING_DOCUMENT_BYTES
+            {
                 return Err(PointBindingStoreError::CorruptStore(name));
             }
+
             let snapshot: StationBindingDocument = serde_json::from_slice(&envelope.document)
                 .map_err(|e| PointBindingStoreError::CorruptStore(e.to_string()))?;
-            validate_document(&snapshot, &project, &station, station_id, registry)?;
+            if snapshot.schema_version != SCHEMA_VERSION
+                || snapshot.project_id != project_id
+                || snapshot.application_id != application_id
+                || snapshot.station_id != station_id
+                || snapshot.revision != revision
+            {
+                return Err(PointBindingStoreError::CorruptStore(name));
+            }
+            if revision == current.revision && snapshot != current {
+                return Err(PointBindingStoreError::CorruptStore(
+                    "current binding document differs from its immutable revision".into(),
+                ));
+            }
             records.push(envelope.record);
         }
-        records.sort_by_key(|r| r.revision);
+        records.sort_by_key(|record| record.revision);
+        if records.len() as u64 != current.revision
+            || records.iter().enumerate().any(|(index, record)| record.revision != index as u64 + 1)
+        {
+            return Err(PointBindingStoreError::CorruptStore(
+                "binding revision history is incomplete".into(),
+            ));
+        }
         Ok(records)
     }
 }
