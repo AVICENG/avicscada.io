@@ -679,12 +679,16 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(compiled.len(), 2);
-        assert!(compiled.iter().all(|item| item.snapshot_generation == "generation-1"));
+        assert!(compiled
+            .iter()
+            .all(|item| item.snapshot_generation == "generation-1"));
         assert_eq!(
             compiled.iter().map(|item| item.station_id.as_str()).collect::<Vec<_>>(),
             vec!["s", "s2"]
         );
-        assert!(compiled.iter().all(|item| item.ir.combinational_order == vec!["sink"]));
+        assert!(compiled
+            .iter()
+            .all(|item| item.ir.combinational_order == vec!["sink".to_owned()]));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -701,7 +705,7 @@ mod tests {
         second_binding.station_id = "s2".into();
         second_binding.bindings[0].binding_id = "b2".into();
         second_binding.bindings[0].point_id = "space.temp".into();
-        snapshot.bindings.push(second_binding.clone());
+        snapshot.bindings.push(second_binding);
 
         let store = TransactionalEngineeringStore::open(&root).unwrap();
         store
