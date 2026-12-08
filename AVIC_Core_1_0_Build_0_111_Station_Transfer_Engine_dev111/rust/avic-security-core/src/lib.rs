@@ -5,4 +5,5 @@
 //! identity, authorization, audit and policy primitives.
 
 pub mod audit;
+pub mod identity;
 pub mod rbac;
