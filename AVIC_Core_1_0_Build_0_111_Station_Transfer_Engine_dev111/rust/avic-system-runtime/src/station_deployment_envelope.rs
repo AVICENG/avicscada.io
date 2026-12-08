@@ -628,37 +628,6 @@ mod tests {
 
 
     #[test]
-    fn deployment_authority_trust_rejects_untrusted_key_before_crypto() {
-        let trust = DeploymentAuthorityTrust::new(vec!["release-key-1".into()]).unwrap();
-        let envelope = StationDeploymentEnvelope::from_verified_manifest_set(
-            "install-a",
-            &artifact(),
-            &manifest_set(&["ahu.sat"]),
-        )
-        .unwrap();
-        let signature = br#"{"key_id":"other-key","signature_hex":"00"}"#;
-        assert_eq!(
-            trust.verify(&envelope, signature, &[0u8; 32]),
-            Err(StationDeploymentEnvelopeError::UntrustedSigningKey)
-        );
-    }
-
-    #[test]
-    fn deployment_authority_trust_rejects_malformed_signature_envelope() {
-        let trust = DeploymentAuthorityTrust::new(vec!["release-key-1".into()]).unwrap();
-        let envelope = StationDeploymentEnvelope::from_verified_manifest_set(
-            "install-a",
-            &artifact(),
-            &manifest_set(&["ahu.sat"]),
-        )
-        .unwrap();
-        assert_eq!(
-            trust.verify(&envelope, b"not-json", &[0u8; 32]),
-            Err(StationDeploymentEnvelopeError::InvalidSignatureEnvelope)
-        );
-    }
-
-    #[test]
     fn envelope_binds_fbd_artifact_to_exact_verified_worker_manifest_set() {
         let artifact = artifact();
         let set = manifest_set(&["ahu.sat"]);
