@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["avic-security-core"]
+
+[workspace.package]
+edition = "2021"
+license = "LicenseRef-AVIC-Proprietary"
+rust-version = "1.75"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
