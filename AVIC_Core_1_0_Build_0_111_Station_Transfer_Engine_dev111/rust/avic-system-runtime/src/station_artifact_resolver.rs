@@ -1671,6 +1671,57 @@ mod windows_trust_io {
         }
 
         #[test]
+        fn bounded_reader_rejects_hard_linked_artifact_file() {
+            let root = temporary_trust_root("hard-link");
+            let original = root.join("manifest.sig");
+            let alias = root.join("manifest-alias.sig");
+            std::fs::write(&original, b"trusted").unwrap();
+            std::fs::hard_link(&original, &alias).unwrap();
+
+            let root_handle = open_trust_root_directory(&root).unwrap();
+            assert!(read_trusted_file_at(root_handle.raw(), "manifest.sig", 4096).is_err());
+            assert!(read_trusted_file_at(root_handle.raw(), "manifest-alias.sig", 4096).is_err());
+
+            drop(root_handle);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn trust_root_rejects_final_directory_symlink() {
+            use std::os::windows::fs::symlink_dir;
+
+            let root = temporary_trust_root("final-symlink");
+            let target = root.join("target");
+            let link = root.join("link");
+            std::fs::create_dir(&target).unwrap();
+            symlink_dir(&target, &link).unwrap();
+
+            assert!(open_trust_root_directory(&link).is_err());
+
+            std::fs::remove_dir(&link).unwrap();
+            std::fs::remove_dir(&target).unwrap();
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn trust_root_rejects_symlink_in_ancestor_component() {
+            use std::os::windows::fs::symlink_dir;
+
+            let root = temporary_trust_root("ancestor-symlink");
+            let target = root.join("target");
+            let link = root.join("link");
+            std::fs::create_dir(&target).unwrap();
+            std::fs::create_dir(target.join("trust")).unwrap();
+            symlink_dir(&target, &link).unwrap();
+
+            assert!(open_trust_root_directory(&link.join("trust")).is_err());
+
+            std::fs::remove_dir(&link).unwrap();
+            std::fs::remove_dir_all(target).unwrap();
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
         fn native_volume_root_path_uses_single_nt_namespace_prefix() {
             assert_eq!(volume_root_nt_path('C'), r"\??\C:\");
         }
