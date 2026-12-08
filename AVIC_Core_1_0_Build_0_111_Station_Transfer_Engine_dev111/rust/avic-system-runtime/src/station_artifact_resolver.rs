@@ -882,7 +882,7 @@ mod windows_trust_io {
         Ok(file)
     }
 
-    fn read_trusted_file_at(
+    pub(super) fn read_trusted_file_at(
         parent: Handle,
         name: &str,
         max_bytes: usize,
@@ -973,7 +973,7 @@ mod windows_trust_io {
         Ok(bytes)
     }
 
-    fn open_manifest_directory(
+    pub(super) fn open_manifest_directory(
         config: &super::TrustStoreConfig,
         scope: &super::WorkerScope,
         manifest_id: &str,
@@ -995,7 +995,7 @@ mod windows_trust_io {
         open_trusted_child_directory(station.raw(), manifest_id)
     }
 
-    fn open_keys_directory(
+    pub(super) fn open_keys_directory(
         config: &super::TrustStoreConfig,
     ) -> Result<OwnedNtHandle, ArtifactResolveError> {
         let root = open_trust_root_directory(config.trust_root())?;
@@ -1006,7 +1006,7 @@ mod windows_trust_io {
         format!("\\??\\{}:\\", drive)
     }
 
-    fn open_trust_root_directory(path: &Path) -> Result<OwnedNtHandle, ArtifactResolveError> {
+    pub(super) fn open_trust_root_directory(path: &Path) -> Result<OwnedNtHandle, ArtifactResolveError> {
         validate_trust_root_path_shape(path)?;
         let value = path.to_str().ok_or(ArtifactResolveError::InvalidTrustConfig(
             "windows_trust_root_path_not_unicode",
