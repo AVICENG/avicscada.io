@@ -89,18 +89,20 @@ impl Principal {
                 continue;
             }
             principal.permissions.insert(grant.permission_id);
-            if let Some(id) = grant.installation_id.filter(|value| !value.trim().is_empty()) {
-                principal.installation_ids.insert(id);
-            }
-            match (grant.project_id, grant.station_id) {
-                (Some(project_id), Some(station_id))
+            match (grant.installation_id, grant.project_id, grant.station_id) {
+                (_, Some(project_id), Some(station_id))
                     if !project_id.trim().is_empty() && !station_id.trim().is_empty() =>
                 {
-                    // A station grant is deliberately not promoted to a project grant.
+                    // A station grant is not promoted to Project or Installation scope.
                     principal.station_grants.insert((project_id, station_id));
                 }
-                (Some(project_id), None) if !project_id.trim().is_empty() => {
+                (_, Some(project_id), None) if !project_id.trim().is_empty() => {
                     principal.project_ids.insert(project_id);
+                }
+                (Some(installation_id), None, None)
+                    if !installation_id.trim().is_empty() =>
+                {
+                    principal.installation_ids.insert(installation_id);
                 }
                 _ => {}
             }
@@ -351,6 +353,24 @@ mod tests {
             ),
             Err(AccessDenied { reason: AccessDeniedReason::StationScopeDenied })
         );
+    }
+
+    #[test]
+    fn station_grant_is_not_promoted_to_project_or_installation_scope() {
+        let principal = Principal::from_roles_and_grants(
+            "station-operator",
+            Vec::<String>::new(),
+            [Grant {
+                permission_id: "point.read".to_owned(),
+                installation_id: Some("install-A".to_owned()),
+                project_id: Some("project-A".to_owned()),
+                station_id: Some("station-A".to_owned()),
+            }],
+        )
+        .unwrap();
+        assert!(principal.station_grants.contains(&("project-A".to_owned(), "station-A".to_owned())));
+        assert!(principal.project_ids.is_empty());
+        assert!(principal.installation_ids.is_empty());
     }
 
     #[test]
