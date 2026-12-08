@@ -8,7 +8,7 @@ use crate::point_binding_contract::{
 };
 use crate::project_model::decode_project_document;
 use crate::station_model::decode_station_document;
-use crate::{BlockTypeRegistry, PortType};
+use crate::BlockTypeRegistry;
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -417,23 +417,49 @@ mod tests {
     use crate::durable_project_store::DurableProjectStore;
     use crate::project_model::{Application, ApplicationKind, ExecutionTarget};
     use crate::station_model::{Station, StationDomainDocument, STATION_MODEL_SCHEMA_VERSION};
-    use crate::{standard_logic_block_registry, FbdGraph};
+    use crate::{standard_logic_block_registry, BlockTypeDescriptor, PortDescriptor, PortDirection, PortType, ScalarType, Unit, InputCardinality, FbdGraph, GraphBlock};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn fixture() -> (BlockTypeRegistry, PathBuf) {
-        let registry = standard_logic_block_registry().unwrap();
+        let mut registry = standard_logic_block_registry().unwrap();
+        registry.register(BlockTypeDescriptor {
+            type_id: "avic.test.point_sink".into(),
+            version: 1,
+            stateful: false,
+            ports: vec![PortDescriptor {
+                id: "IN".into(),
+                direction: PortDirection::Input,
+                value_type: PortType { scalar: ScalarType::F64, unit: Unit::Celsius },
+                cardinality: Some(InputCardinality::RequiredSingle),
+            }],
+        }).unwrap();
         let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let root = std::env::temp_dir().join(format!("avic-point-bindings-{}-{unique}", std::process::id()));
         let project = crate::project_model::SystemProject {
             id: "p".into(), name: "Project".into(), revision: 1,
             applications: vec![Application { id: "a".into(), name: "App".into(),
                 kind: ApplicationKind::Scada, target: ExecutionTarget::ScadaHost { host_id: "host".into() },
-                revision: 1, graph: FbdGraph::default(), pages: vec![] }],
+                revision: 1,
+                graph: FbdGraph { blocks: vec![GraphBlock { id: "sink".into(), type_id: "avic.test.point_sink".into(), type_version: 1 }], connections: vec![] },
+                pages: vec![crate::project_model::FbdPage { id: "page".into(), label: "Page".into(), order: 0, block_ids: vec!["sink".into()] }] }],
         };
         let station = StationDomainDocument {
             schema_version: STATION_MODEL_SCHEMA_VERSION, project_id: "p".into(), application_id: "a".into(),
             application_revision: 1, revision: 1, driver_catalog: vec![],
-            stations: vec![Station { id: "s".into(), name: "Station".into(), revision: 1, networks: vec![], points: vec![] }],
+            stations: vec![Station { id: "s".into(), name: "Station".into(), revision: 1, networks: vec![], points: vec![
+                crate::station_model::Point {
+                    id: "space.temp".into(), name: "Space Temperature".into(), revision: 1,
+                    value_type: crate::station_model::PointValueType {
+                        scalar: crate::station_model::ScalarType::F64,
+                        dimension: crate::station_model::UnitDimension::Temperature,
+                        unit_code: "degC".into(),
+                    },
+                    direction: crate::station_model::PointDirection::Input,
+                    access: crate::station_model::PointAccess::ReadOnly,
+                    owner: crate::station_model::PointOwner::Virtual,
+                    quality_semantics: crate::station_model::QualitySemantics::NotProvidedBySource,
+                }
+            ] }],
             discovery_inbox: vec![],
         };
         let base = DurableProjectStore::open(&root).unwrap();
@@ -457,6 +483,25 @@ mod tests {
         let reopened = DurablePointBindingStore::open(&root).unwrap();
         assert_eq!(reopened.load("p", "a", "s", &registry).unwrap(), empty_document());
         assert_eq!(reopened.history("p", "a", "s", &registry).unwrap().len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+
+    #[test]
+    fn real_station_point_binding_round_trips_against_registered_fbd_input() {
+        let (registry, root) = fixture();
+        let store = DurablePointBindingStore::open(&root).unwrap();
+        let mut document = empty_document();
+        document.bindings.push(FbdPointBinding {
+            binding_id: "bind-space-temp".into(),
+            point_id: "space.temp".into(),
+            point_revision: 1,
+            block_id: "sink".into(),
+            port_id: "IN".into(),
+        });
+        store.create(document.clone(), "engineer", &registry).unwrap();
+        assert_eq!(store.load("p", "a", "s", &registry).unwrap(), document);
+        assert_eq!(store.history("p", "a", "s", &registry).unwrap().len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
 
