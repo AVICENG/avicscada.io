@@ -6,8 +6,8 @@ HTML5/CSS/JavaScript отвечает только за клиентский Wor
 
 ## Зафиксированная исходная точка
 
-Проверенная ветка: `feat/canonical-point-bindings-fbd-graphics-v1`  
-Проверенный HEAD: `94954c449c7a7d88269d2bdd118041e71e5aace7`
+Исходная база миграции: `feat/canonical-point-bindings-fbd-graphics-v1` (`94954c449c7a7d88269d2bdd118041e71e5aace7`).  
+Актуальный cutover HEAD после первых удалений: `a921764e04c6099712ea2a7abe0be165381a93cc`.
 
 Фактически обнаружено:
 
@@ -20,14 +20,15 @@ HTML5/CSS/JavaScript отвечает только за клиентский Wor
 | Rust Engineering Host | `rust/avic-engineering-host/src/lib.rs` | Есть библиотечный Host composition; `src/main.rs` на проверенном пути отсутствует |
 | CI tooling | `.github/workflows/architecture-gate.yml` | Внутри workflow есть inline `python` heredoc для проверки архитектурных условий |
 
-Полный recursive Git tree inventory проверенного HEAD выполнен: **1 349 файлов проекта**, из них **384 Python-related файлов/артефактов**:
+Повторный recursive Git tree inventory актуального cutover HEAD выполнен: **1 204 файла проекта**, из них **281 Python-related файл/артефакт**. По сравнению с исходной веткой удалено 174 файла из дублирующей папки `build/lib/avic_core/` (включая повторные копии Python-модулей и связанных UI-ресурсов).
 - 129 файлов в исходном `avic_core/`;
 - 139 Python-файлов тестов в `tests/`;
 - 12 Python-инструментов в `tools/`;
-- 103 Python-файла в дублирующем build output `build/lib/avic_core/`;
 - 1 корневой `pyproject.toml`.
 
-Подсчёт включает Python source/bytecode и Python packaging metadata. Каталог `build/lib` — уже собранная копия Python package, а не самостоятельная Rust-реализация. Дополнительно workflow `.github/workflows/architecture-gate.yml` содержит inline Python validator. Следовательно, удаление одной UI-папки или одного launcher не решает задачу.
+В актуальном дереве `build/lib/avic_core/` отсутствует. Python-файлы исходного приложения, тестов и инструментов пока сохранены, поскольку ещё не заменены и не имеют Rust acceptance parity.
+
+Подсчёт включает Python source/bytecode и Python packaging metadata. Каталог `build/lib` — уже собранная копия Python package, а не самостоятельная Rust-реализация. Workflow `.github/workflows/architecture-gate.yml` уже переведён с inline Python validator на Bash. В двух Rust CI workflow парсинг `cargo metadata` переведён с Python на `jq`. Однако остальные CI jobs всё ещё вызывают Python harness/scripts; это зафиксированные блокеры, а не разрешение поставлять Python в конечный продукт.
 
 Этот inventory относится к точному исходному HEAD выше. Перед фактическим удалением нужно повторить recursive tree scan на актуальном cutover HEAD, потому что состав ветки может измениться. Не считать Python удалённым, пока любой Python runtime/package/build path остаётся в конечной сборке.
 
@@ -50,9 +51,11 @@ HTML5/CSS/JavaScript отвечает только за клиентский Wor
 - Python source tree не удалён.
 - `pyproject.toml` не удалён.
 - FastAPI/Uvicorn Workbench launcher не удалён.
-- Inline Python из Architecture Gate не переписан.
+- Inline Python из Architecture Gate переписан на Bash.
+- Парсинг `cargo metadata` в двух Rust CI workflow переведён на `jq`.
 - Rust Host пока не подтверждён как самостоятельный исполняемый production binary.
 - Release checker пока не подключён к release workflow и не запускался на реальном release staging directory.
-- Полный tree inventory и exact-HEAD CI acceptance ещё требуются.
+- Полный tree inventory повторён на `a921764e04c6099712ea2a7abe0be165381a93cc`; CI acceptance именно этого HEAD ещё требуется.
+- В `avic-core-ci.yml`, BACnet/KNX/Modbus/SNMP acceptance jobs ещё остались Python-based harness и/или Python test runner; их нужно заменить нативными Rust/C tests прежде, чем удалять соответствующие тесты и tools.
 
 **Запрет на ложную готовность:** наличие Rust crates не означает, что Python уже заменён. Полное удаление фиксируется только после успешной Rust-only сборки, запуска и acceptance на Windows и Linux без установленного Python.
