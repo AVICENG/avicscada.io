@@ -1068,6 +1068,46 @@ mod windows_trust_io {
         }
 
         #[test]
+        fn rejects_write_grant_to_arbitrary_custom_sid() {
+            let process_sid = current_process_user_sid().unwrap();
+            let mut system = well_known_sid(22).unwrap();
+            let mut admins = well_known_sid(26).unwrap();
+            let mut users = well_known_sid(27).unwrap();
+            let mut world = well_known_sid(1).unwrap();
+
+            // A syntactically valid custom SID (S-1-5-21), not one of the
+            // explicitly trusted write principals.
+            let mut custom_sid = AlignedBuffer::new(12);
+            let sid_bytes = [1u8, 1, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0];
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    sid_bytes.as_ptr(),
+                    custom_sid.as_mut_ptr(),
+                    sid_bytes.len(),
+                );
+            }
+            let custom_sid_ptr = custom_sid.as_mut_ptr().cast::<c_void>();
+            assert_ne!(unsafe { IsValidSid(custom_sid_ptr) }, 0);
+
+            let mut acl_storage = AlignedBuffer::new(1024);
+            let acl = acl_storage.as_mut_ptr().cast::<Acl>();
+            assert_ne!(unsafe { InitializeAcl(acl, 1024, 2) }, 0);
+            assert_ne!(
+                unsafe { AddAccessAllowedAce(acl, 2, GENERIC_WRITE, custom_sid_ptr) },
+                0
+            );
+
+            assert!(validate_dacl(
+                acl,
+                process_sid.as_ptr(),
+                system.as_mut_ptr().cast(),
+                admins.as_mut_ptr().cast(),
+                users.as_mut_ptr().cast(),
+                world.as_mut_ptr().cast(),
+            ).is_err());
+        }
+
+        #[test]
         fn sid_parser_checks_full_subauthority_extent_before_native_validation() {
             let valid = [1u8, 2, 0, 0, 0, 0, 0, 5, 1, 0, 0, 0, 2, 0, 0, 0];
             assert_eq!(validate_sid_bytes(&valid).unwrap(), valid.len());
