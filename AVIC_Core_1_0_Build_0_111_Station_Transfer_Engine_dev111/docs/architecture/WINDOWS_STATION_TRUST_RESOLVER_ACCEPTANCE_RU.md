@@ -63,6 +63,7 @@ Trust root задаётся только конфигурацией процес
 Базовый механизм обхода — `NtCreateFile` из user mode через `windows-sys`/NT API:
 
 - первый HANDLE доверенного корня открывается native-вызовом по абсолютному NT path;
+- текущий предварительный path gate принимает только локальный абсолютный drive path (`X:\\...`), отклоняет UNC/device namespace, drive-relative пути, `.`/`..`, ADS (`:` внутри компонента), trailing dot/space, reserved DOS device names и компоненты длиннее 255 UTF-16 code units; это только lexical gate, не доказательство доверия к объектам;
 - каждый следующий сегмент — ровно один проверенный компонент имени, открываемый относительно HANDLE родителя через `OBJECT_ATTRIBUTES.RootDirectory`;
 - `RootDirectory` должен ссылаться на directory HANDLE, полученный предыдущим native open; не заменять его повторным открытием строкового Win32 path;
 - использовать `FILE_OPEN` (без create/overwrite), один компонент имени за вызов и `OBJECT_ATTRIBUTES.RootDirectory`; UNC/device namespace и неоднозначные компоненты пути отклоняются до native open;
@@ -73,6 +74,8 @@ Trust root задаётся только конфигурацией процес
 Для файла использовать exclusive share mode на время проверки и чтения, минимальные read/query access rights, синхронное чтение с верхним лимитом. Не открывать manifest/key/signature с правами записи или удаления. Не использовать generic read при открытии, если он добавляет нежелательный доступ к данным; запрашивать конкретные права.
 
 Microsoft документирует, что ненулевой `RootDirectory` заставляет интерпретировать `ObjectName` относительно directory HANDLE, а `FILE_OPEN_REPARSE_POINT` открывает сам reparse object вместо перехода по нему. Поэтому итоговая защита обязана сочетать relative open, reparse-point open semantics и проверку tag/metadata уже полученного HANDLE. Если целевая версия Windows/filesystem не поддерживает обязательный query — отказ, без path-based fallback.
+
+Windows unit tests для lexical gate должны покрывать локальные drive paths, UNC/device namespace, drive-relative/relative paths, traversal, ADS, reserved device names, trailing dot/space и предельную длину компонента. Эти тесты не заменяют интеграционные race/reparse tests на Windows.
 
 ## 4. Owner и DACL
 
