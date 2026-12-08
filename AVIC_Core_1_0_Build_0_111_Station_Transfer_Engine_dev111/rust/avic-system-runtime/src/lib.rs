@@ -50,6 +50,7 @@ pub mod station_control_service;
 pub mod station_control_uds;
 pub mod station_deployment_identity;
 pub mod station_deployment_envelope;
+pub mod station_deployment_journal;
 pub mod station_ingress;
 pub mod station_manifest_set;
 pub mod station_runtime;
