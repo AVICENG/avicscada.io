@@ -6,7 +6,7 @@
 //! A successful report is necessary, but not sufficient, for deployment.
 
 use crate::driver_admission::DriverProtocol;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RuntimeVersion {
@@ -104,8 +104,7 @@ pub fn evaluate_station_transfer_preflight(
 ) -> StationTransferPreflightReport {
     let mut findings = Vec::new();
     let mut required_ids = BTreeSet::new();
-    let mut target_profiles: BTreeMap<(&DriverProtocol, &str), Vec<&WorkerTargetCapability>> =
-        BTreeMap::new();
+    
 
     if requirements.station_id.trim().is_empty() {
         findings.push(finding(
@@ -158,11 +157,6 @@ pub fn evaluate_station_transfer_preflight(
         ));
     }
 
-    for capability in &target.worker_capabilities {
-        target_profiles.entry((&capability.protocol, capability.profile_id.as_str()))
-            .or_default().push(capability);
-    }
-
     for requirement in &requirements.workers {
         if requirement.driver_instance_id.trim().is_empty()
             || requirement.profile_id.trim().is_empty()
@@ -175,20 +169,22 @@ pub fn evaluate_station_transfer_preflight(
             ));
             continue;
         }
-        let candidates = target_profiles.get(&(&requirement.protocol, requirement.profile_id.as_str()));
-        match candidates {
-            None | Some([]) => findings.push(finding(
+        let matches: Vec<_> = target.worker_capabilities.iter()
+            .filter(|capability| capability.protocol == requirement.protocol
+                && capability.profile_id == requirement.profile_id)
+            .collect();
+        match matches.as_slice() {
+            [] => findings.push(finding(
                 "worker_profile_missing", PreflightSeverity::Blocker,
                 &requirement.driver_instance_id,
                 "The target does not provide the required protocol Worker profile.",
             )),
-            Some(matches) if matches.len() != 1 => findings.push(finding(
+            [_first, _second, ..] => findings.push(finding(
                 "worker_profile_ambiguous", PreflightSeverity::Blocker,
                 &requirement.driver_instance_id,
                 "The target reports duplicate capabilities for the required Worker profile.",
             )),
-            Some(matches) => {
-                let installed = matches[0];
+            [installed] => {
                 if installed.installed_version < requirement.minimum_version {
                     findings.push(finding(
                         "worker_version_too_old", PreflightSeverity::Blocker,
