@@ -135,6 +135,22 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     visibleTree = await page.locator("#tree-root").innerText();
     assert.match(visibleTree, /Fast Search Result/);
     assert.doesNotMatch(visibleTree, /Slow Search Result/);
+
+    await page.locator("#language-toggle").click();
+    assert.equal(await page.locator("html").getAttribute("lang"), "en");
+    assert.equal(await page.locator('label[for="project-id"]').innerText(), "Project ID");
+    await page.locator("#language-toggle").click();
+    assert.equal(await page.locator("html").getAttribute("lang"), "ru");
+
+    const navWidthBefore = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--nav-width").trim());
+    const splitter = await page.locator("#nav-resize-handle").boundingBox();
+    await page.mouse.move(splitter.x + splitter.width / 2, splitter.y + splitter.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(splitter.x + splitter.width / 2 + 48, splitter.y + splitter.height / 2, { steps: 4 });
+    await page.mouse.up();
+    const navWidthAfter = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--nav-width").trim());
+    assert.notEqual(navWidthAfter, navWidthBefore, "navigation splitter must resize the tree dock");
+
     assert.deepEqual(pageErrors, []);
   } finally {
     await browser.close();
