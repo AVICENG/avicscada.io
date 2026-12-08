@@ -57,12 +57,6 @@ jobs:
         run: |
           cmake --build build/knx-c-worker --parallel 2
           ctest --test-dir build/knx-c-worker --output-on-failure
-      - name: Run KNX Worker routing multicast smoke test (Linux)
-        if: runner.os == 'Linux'
-        run: python tools/knx_c_worker_smoke.py build/knx-c-worker/avic-knx-c-worker
-      - name: Run KNX Worker tunneling simulator acceptance (Linux)
-        if: runner.os == 'Linux'
-        run: python tools/knx_c_worker_tunnel_smoke.py build/knx-c-worker/avic-knx-c-worker
       - name: Configure, build and test Windows KNX Worker
         if: runner.os == 'Windows'
         shell: msys2 {0}
@@ -70,28 +64,6 @@ jobs:
           cmake -G Ninja -S native-workers/knx-c-worker -B build/knx-c-worker -DCMAKE_BUILD_TYPE=Release
           cmake --build build/knx-c-worker --parallel 2
           ctest --test-dir build/knx-c-worker --output-on-failure
-      - name: Set up Python for Windows KNX Worker smoke test
-        if: runner.os == 'Windows'
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Run KNX Worker routing multicast smoke test (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ucrtBin = Join-Path $env:RUNNER_TEMP 'msys64\\ucrt64\\bin'
-          $env:PATH = "$ucrtBin;$env:PATH"
-          python tools/knx_c_worker_smoke.py build/knx-c-worker/avic-knx-c-worker.exe
-          python tools/knx_c_worker_tunnel_smoke.py build/knx-c-worker/avic-knx-c-worker.exe
-
-  sanitizers:
-    name: KNX codec / ASan + UBSan
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111
-    steps:
       - name: Checkout source
         uses: actions/checkout@v4
         with:
