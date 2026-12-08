@@ -210,6 +210,14 @@ impl TransactionManifestStore {
         Ok(pointer)
     }
 
+    /// Read one immutable manifest by its explicit transaction identity.
+    /// This is useful to return the result of a successful commit even if a
+    /// subsequent writer advances CURRENT before the caller reads it.
+    pub fn load_transaction(&self, transaction_id: &str) -> Result<TransactionManifest, TransactionStoreError> {
+        let _lock = StoreLock::acquire(&self.root)?;
+        self.read_manifest_unlocked(transaction_id)
+    }
+
     /// Resolve exactly the committed generation. Never scans for the newest file.
     pub fn load_current(&self) -> Result<Option<TransactionManifest>, TransactionStoreError> {
         let _lock = StoreLock::acquire(&self.root)?;
