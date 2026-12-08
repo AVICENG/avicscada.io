@@ -3165,14 +3165,14 @@ mod unix_reader_tests {
 #[cfg(test)]
 mod crypto_tests {
     use super::*;
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     use ed25519_dalek::{Signer, SigningKey};
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     use serde_json::json;
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     use sha2::{Digest, Sha256};
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn config(trusted: bool) -> (TrustStoreConfig, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt;
         let root = std::env::current_dir().unwrap().join(format!(
@@ -3192,6 +3192,25 @@ mod crypto_tests {
         };
         (TrustStoreConfig::new(&root, ids).unwrap(), root)
     }
+    #[cfg(windows)]
+    fn config(trusted: bool) -> (TrustStoreConfig, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "avic-crypto-trust-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let ids = if trusted {
+            vec!["release-key-1".to_owned()]
+        } else {
+            vec!["other-key".to_owned()]
+        };
+        (TrustStoreConfig::new(&root, ids).unwrap(), root)
+    }
+
     #[allow(dead_code)] // Used by Unix-only resolver tests; keep the shared fixture available to Windows builds.
     fn scope() -> WorkerScope {
         WorkerScope {
@@ -3202,7 +3221,7 @@ mod crypto_tests {
             worker_id: "00000000-0000-4000-8000-000000000001".into(),
         }
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn signed_fixture() -> (Vec<u8>, Vec<u8>, [u8; 32], [u8; 32]) {
         let manifest = json!({"manifest_version":1,"installation_id":"install-a","project_id":"project-a",
             "station_id":"station-a","driver_instance_id":"driver-a","profile_id":"profile-a","protocol":"modbus-tcp",
@@ -3214,12 +3233,12 @@ mod crypto_tests {
         let digest: [u8; 32] = Sha256::digest(&manifest).into();
         (manifest, envelope, digest, key.verifying_key().to_bytes())
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn crypto_accepts_exact_signed_manifest_and_digest() {
         let (cfg, root) = config(true);
@@ -3238,7 +3257,7 @@ mod crypto_tests {
         assert_eq!(parsed.artifact_generation, 7);
         std::fs::remove_dir_all(root).unwrap();
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn crypto_rejects_modified_manifest_before_json_parse() {
         let (cfg, root) = config(true);
@@ -3260,7 +3279,7 @@ mod crypto_tests {
         );
         std::fs::remove_dir_all(root).unwrap();
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn crypto_rejects_untrusted_key_id() {
         let (cfg, root) = config(false);
@@ -3281,7 +3300,7 @@ mod crypto_tests {
         );
         std::fs::remove_dir_all(root).unwrap();
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn crypto_rejects_wrong_expected_digest() {
         let (cfg, root) = config(true);
@@ -3302,7 +3321,7 @@ mod crypto_tests {
         );
         std::fs::remove_dir_all(root).unwrap();
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn crypto_rejects_modified_manifest_when_digest_is_recomputed_but_signature_is_stale() {
         let (cfg, root) = config(true);
@@ -3326,7 +3345,7 @@ mod crypto_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn crypto_rejects_bad_signature_and_public_key_lengths() {
         let (cfg, root) = config(true);
