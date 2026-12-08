@@ -1,28 +1,31 @@
 # Windows Station Trust Resolver — критерии реализации и приёмки
 
-Статус: **частичное усиление DACL выполнено; Windows resolver всё ещё fail-closed и не готов к deployment**.
+Статус: **Windows HANDLE-based resolver реализован и подключён к `TrustedManifestResolver`; промышленная приёмка не завершена.** PR #211 остаётся Draft. На последней проверке GitHub Windows и остальные CI jobs находились в очереди; успешное выполнение тестов ещё не подтверждено.
 
 ## 1. Текущее состояние в PR #211
 
-В `rust/avic-system-runtime/src/station_artifact_resolver.rs` уже есть Windows-заготовка проверки SID/DACL через native API. Однако:
+В `rust/avic-system-runtime/src/station_artifact_resolver.rs` Windows-путь уже не является fail-closed stub:
 
-- `validate_trust_root_metadata()` на Windows намеренно возвращает `windows_trust_root_handle_validation_pending`;
-- `FsStationArtifactManifestResolver::resolve()` на Windows намеренно возвращает отказ;
-- Windows-путь обхода каталогов относительно доверенного HANDLE и bounded file reader отсутствует;
-- существующие проверки DACL не должны считаться завершённой политикой доступа: запрещение записи только для Builtin Users/Everyone недостаточно, если ACL выдаёт запись произвольному постороннему SID.
+- `validate_trust_root_metadata()` открывает и проверяет trust root через Windows HANDLE backend;
+- `FsStationArtifactManifestResolver::resolve()` использует HANDLE-relative открытие каталогов и файлов;
+- `manifest.sig`, `manifest.json` и `keys/*.pub` читаются через bounded reader; path-based fallback отсутствует;
+- после чтения применяются общие digest, trusted-key ID, Ed25519 `verify_strict`, строгая схема, WorkerScope, profile и generation проверки;
+- доверенная identity создаётся только после успешной аутентификации manifest.
 
-Fail-closed поведение сохраняется до завершения всех пунктов ниже. Нельзя включать Windows resolver простым удалением отказа.
+Реализация кода не равна подтверждённой поддержке всех Windows ACL/filesystem конфигураций. До прохождения Windows CI и отдельной приёмки на поддерживаемых Windows 10/11 и Windows Server deployment trust остаётся **не сертифицированным для промышленной эксплуатации**.
 
-## 1.1. Выполненное усиление ACL (не означает готовность resolver)
+## 1.1. Выполненная реализация и проверки
 
-В текущей ветке дополнена проверка DACL:
+В текущей ветке реализованы:
 
-- теперь write/delete rights отклоняются для **любого SID вне явного allowlist** (текущий service SID, LocalSystem, Builtin Administrators), а не только для Everyone и Builtin Users;
-- generic rights отображаются через file generic mapping до проверки;
-- добавлен Windows unit test с валидным custom SID `S-1-5-21`, которому выданы `GENERIC_WRITE`: ACL должен быть отклонён.
-- добавлены проверки полного набора мутирующих прав: `FILE_WRITE_DATA`, `FILE_APPEND_DATA`, `FILE_WRITE_EA`, `FILE_WRITE_ATTRIBUTES`, `FILE_DELETE_CHILD`, `DELETE`, `WRITE_DAC`, `WRITE_OWNER`, а также отображения `GENERIC_ALL`.
+- HANDLE-relative traversal от volume root с удержанием HANDLE всех ancestors до проверки trust root;
+- reparse-point rejection для symlink/junction и других reparse объектов;
+- проверка owner/DACL на открытых HANDLE, включая allowlist для service SID, LocalSystem, Administrators и TrustedInstaller в соответствующих уровнях политики;
+- bounded file reader с exclusive share mode, проверкой file ID, размера, hard-link count и metadata до/после чтения;
+- Windows tests для SID/DACL policy, мутирующих file rights, symlink, junction, hard link и блокировки параллельной записи/переименования;
+- дополнительные интеграционные тесты, которые назначают BUILTIN\\Users реальное NTFS право Modify через `icacls.exe` для каталога и artifact-файла и требуют отказа.
 
-Ограничение: эти тесты пока не подтверждены запуском на Windows runner. Кроме того, ACE/ACL validation сама по себе не закрывает HANDLE-relative traversal, reparse points, race-free reads и полную проверку security descriptor. Поэтому оба Windows fail-closed stub остаются обязательными.
+Пока не подтверждено: фактический результат исполнения всего набора на Windows runner; совместимость консервативной ACL-политики с чистыми установками Windows, антивирусами и индексаторами; поддержка всех целевых файловых систем и Windows Server вариантов.
 
 ## 2. Требуемая модель доверия
 
@@ -103,7 +106,8 @@ Windows unit tests для lexical gate должны покрывать лока�
 
 Проверка выполняется для trust root, всех каталогов-потомков, файлов манифеста, подписи и публичного ключа.
 
-- Owner каждого объекта должен совпадать с SID учётной записи, под которой работает AVIC Host. Если будет поддержан отдельный service SID, это должно быть явным отдельным режимом и тестом.
+- Для внешних ancestors применяется отдельная owner policy: допускаются AVIC service identity, LocalSystem, Builtin Administrators и TrustedInstaller; DACL каждого такого объекта всё равно проходит строгую проверку write/delete principals.
+- Для настроенного trust root и его descendants применяется более строгая owner policy, реализованная в `verify_handle_security()`; перечень разрешённых владельцев должен оставаться синхронизирован с кодом и тестами.
 - Null DACL и некорректный/нечитаемый security descriptor запрещены.
 - ACE разбираются с проверкой границ, типов, флагов и canonical order; для стандартных DACL ACE допускаются только флаги наследования (`0x1f`), неизвестные/audit-флаги отклоняются.
 - Запись, удаление, изменение DACL и смена владельца разрешены только доверенной service identity и явно разрешённым системным административным principals согласно зафиксированной политике.
@@ -131,7 +135,7 @@ Windows unit tests для lexical gate должны покрывать лока�
 
 ## 6. Публичный контракт
 
-Windows реализация должна использовать тот же внешний контракт:
+Windows реализация использует тот же внешний контракт:
 
 `TrustStoreConfig::new()` → `FsStationArtifactManifestResolver::new()` → `TrustedManifestResolver::resolve()`.
 
