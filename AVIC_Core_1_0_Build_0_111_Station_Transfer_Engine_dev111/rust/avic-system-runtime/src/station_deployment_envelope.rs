@@ -336,11 +336,15 @@ pub struct StationDeploymentLedger {
     active: Option<StationDeploymentRecord>,
     previous_confirmed: Option<StationDeploymentRecord>,
     staged: Option<StationDeploymentRecord>,
+    /// Monotonic generation high-water mark. Rollback restores service state,
+    /// never rewinds deployment identity or permits reuse of a failed generation.
+    highest_seen_generation: u64,
 }
 
 impl StationDeploymentLedger {
     pub fn active(&self) -> Option<&StationDeploymentRecord> { self.active.as_ref() }
     pub fn staged(&self) -> Option<&StationDeploymentRecord> { self.staged.as_ref() }
+    pub fn highest_seen_generation(&self) -> u64 { self.highest_seen_generation }
 
     pub fn stage(
         &mut self,
@@ -369,9 +373,12 @@ impl StationDeploymentLedger {
         }) {
             return Err(StationDeploymentTransitionError::InvalidTransition);
         }
-        if self.active.as_ref().is_some_and(|active| payload.generation <= active.generation) {
+        if payload.generation <= self.highest_seen_generation
+            || self.active.as_ref().is_some_and(|active| payload.generation <= active.generation)
+        {
             return Err(StationDeploymentTransitionError::StaleGeneration);
         }
+        self.highest_seen_generation = payload.generation;
         self.staged = Some(StationDeploymentRecord {
             installation_id: payload.installation_id.clone(),
             project_id: payload.project_id.clone(),
