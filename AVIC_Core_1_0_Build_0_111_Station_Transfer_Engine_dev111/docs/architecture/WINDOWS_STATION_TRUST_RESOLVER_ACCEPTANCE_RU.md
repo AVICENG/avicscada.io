@@ -172,3 +172,38 @@ Windows deployment trust считается реализованным толь�
 - тесты PR #211 зелёные.
 
 До этого Windows является обязательной целевой платформой AVIC, но именно этот путь проверки артефактов остаётся **не готовым к промышленному deployment**.
+
+## 9. Сверка с Niagara Platform Guide и статус сквозных тестов
+
+Сверка выполнена по разделу Station Copier / Station Transfer Wizard Niagara Platform Guide (редакция документа от 12 марта 2025 года):
+
+- Niagara проверяет зависимости модулей на целевой платформе до переноса; если требуется commissioning/core upgrade, обычный перенос останавливается и предлагается Commissioning Wizard. AVIC должен делать аналогичный dependency/preflight gate для версий Station Runtime, C Worker profiles, ABI/IPC contract и platform capabilities. Подпись манифеста подтверждает происхождение артефакта, но сама по себе не доказывает совместимость целевой платформы.
+- Niagara показывает состав переноса, missing modules/versions, итоговый review, прогресс и итоговые статусы операций; после переноса предлагает открыть Application Director и изучить station log. В AVIC этому должны соответствовать Transfer Preflight, неизменяемый deployment plan, Stage/Activate progress, per-worker readiness/health и post-activation журнал.
+- Niagara различает backup и install: при backup работающая станция сохраняется перед копированием; при install может требоваться остановка станции, перенос файлов и последующий запуск. В AVIC Station Deployment Package нельзя смешивать со Station Backup Archive и Platform Recovery Bundle.
+- Niagara предупреждает, что rename уже интегрированной станции может нарушить связи NiagaraNetwork и proxy points. AVIC должен аналогично считать Station ID стабильной идентичностью, а rename выполнять как отдельную контролируемую операцию с проверкой ссылок, а не как простое переименование каталога.
+
+Ссылки на первичные разделы руководства: Station Copier dependencies check и Transfer Wizard review/progress (Niagara Platform Guide, страницы 138–148).
+
+### Обновлённая матрица сквозного resolver
+
+Windows integration tests в windows_resolver_integration_tests теперь реально вызывают FsStationArtifactManifestResolver::resolve() и покрывают:
+
+1. корректный подписанный manifest — принимает и создаёт VerifiedStationArtifactIdentity;
+2. изменённую detached signature — отклоняет;
+3. installation/project/station scope mismatch — отклоняет;
+4. manifest ID path traversal — отклоняет до открытия;
+5. подписанный manifest с чужим driver instance — отклоняет;
+6. правильные manifest и подпись при неправильном ожидаемом SHA-256 — отклоняет с station_manifest_sha256_mismatch.
+
+Отдельные Windows filesystem tests покрывают ACL, symlink/junction/reparse points, hard links и конкурирующее открытие файла. Наличие теста в исходнике не означает, что он уже успешно выполнен: окончательное подтверждение даёт только зелёный Windows CI.
+
+### Что ещё не закрыто относительно Niagara и промышленной эксплуатации
+
+- preflight совместимости целевой платформы и зависимостей runtime/worker;
+- пользовательский transfer wizard с review, progress, cancel semantics и итоговым логом;
+- управление остановкой/сохранением станции и безопасным запуском после transfer;
+- проверка Worker readiness до подтверждения deployment;
+- полноценная интеграция resolver с Rust Supervisor и реальным deployment lifecycle.
+
+Resolver отвечает за подлинность и целостность Worker manifest. Он не заменяет перечисленные этапы Station Transfer.
+
