@@ -514,6 +514,23 @@ pub(crate) mod signature_tests {
                 &fixture_artifact(),
                 &fixture_manifest_set(),
             )
+            .unwrap()
+            .with_transfer_requirements(crate::station_transfer_preflight::StationTransferRequirements {
+                station_id: "station-a".into(),
+                minimum_station_runtime: crate::station_transfer_preflight::RuntimeVersion::new(1, 0, 0),
+                required_runtime_api_major: 1,
+                supported_platforms: vec![
+                    crate::station_transfer_preflight::StationPlatform::Windows,
+                    crate::station_transfer_preflight::StationPlatform::Linux,
+                ],
+                workers: vec![crate::station_transfer_preflight::WorkerRequirement {
+                    driver_instance_id: "bacnet-1".into(),
+                    protocol: crate::driver_admission::DriverProtocol::BacnetIp,
+                    profile_id: "bacnet-ip-v1".into(),
+                    minimum_version: crate::station_transfer_preflight::RuntimeVersion::new(1, 0, 0),
+                    ipc_abi_major: 1,
+                }],
+            })
             .unwrap(),
             "deployment-key-1",
             &key,
