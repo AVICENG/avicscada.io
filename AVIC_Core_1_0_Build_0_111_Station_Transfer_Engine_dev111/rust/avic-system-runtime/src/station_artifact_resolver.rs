@@ -1756,6 +1756,58 @@ mod windows_trust_io {
             std::fs::remove_dir_all(root).unwrap();
         }
 
+        fn create_directory_junction(link: &std::path::Path, target: &std::path::Path) {
+            use std::process::Command;
+
+            // Junction creation does not require SeCreateSymbolicLinkPrivilege,
+            // so this exercises reparse-point rejection on standard Windows CI.
+            let command = format!(
+                "mklink /J \"{}\" \"{}\"",
+                link.display(),
+                target.display()
+            );
+            let output = Command::new("cmd.exe")
+                .args(["/C", &command])
+                .output()
+                .expect("cmd.exe must be available on the Windows test runner");
+            assert!(
+                output.status.success(),
+                "could not create test junction: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+
+        #[test]
+        fn trust_root_rejects_junction_at_final_component() {
+            let root = temporary_trust_root("final-junction");
+            let target = root.join("target");
+            let link = root.join("link");
+            std::fs::create_dir(&target).unwrap();
+            create_directory_junction(&link, &target);
+
+            assert!(open_trust_root_directory(&link).is_err());
+
+            std::fs::remove_dir(&link).unwrap();
+            std::fs::remove_dir(&target).unwrap();
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn trust_root_rejects_junction_in_ancestor_component() {
+            let root = temporary_trust_root("ancestor-junction");
+            let target = root.join("target");
+            let link = root.join("link");
+            std::fs::create_dir(&target).unwrap();
+            std::fs::create_dir(target.join("trust")).unwrap();
+            create_directory_junction(&link, &target);
+
+            assert!(open_trust_root_directory(&link.join("trust")).is_err());
+
+            std::fs::remove_dir(&link).unwrap();
+            std::fs::remove_dir_all(target).unwrap();
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
         #[test]
         fn trust_root_rejects_final_directory_symlink() {
             use std::os::windows::fs::symlink_dir;
