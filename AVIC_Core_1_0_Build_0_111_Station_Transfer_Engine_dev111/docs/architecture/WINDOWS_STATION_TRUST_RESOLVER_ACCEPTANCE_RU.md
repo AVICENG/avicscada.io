@@ -184,6 +184,20 @@ Windows deployment trust считается реализованным толь�
 
 Ссылки на первичные разделы руководства: Station Copier dependencies check и Transfer Wizard review/progress (Niagara Platform Guide, страницы 138–148).
 
+### Реализация первого слоя Station Transfer Preflight
+
+В Rust System Runtime добавлен отдельный read-only evaluator `station_transfer_preflight`:
+
+- сверяет минимальную версию Station Runtime и major Runtime API;
+- проверяет, объявлена ли целевая ОС в списке поддерживаемых платформ пакета (Windows/Linux);
+- для каждого Worker проверяет наличие ровно одного требуемого protocol/profile, минимальную версию и IPC ABI major;
+- блокирует перенос, если target не поддерживает атомарное переключение generation или не может подтвердить готовность Worker;
+- возвращает структурированный отчёт с кодами Blocker/Warning; несовместимость не маскируется предупреждением.
+
+Добавлены тесты совместимого target, отсутствующих зависимостей, несовпадения API/version/ABI, неоднозначного Worker profile, неподдерживаемой ОС и отсутствия generation switch/readiness attestation.
+
+**Ограничение текущего шага:** evaluator пока не подключён к `StationDeploymentJournalStore::stage()` и не извлекает requirements автоматически из подписанного Station Deployment Package. Его входные структуры должны заполняться только доверенным package verifier и target platform agent; пока эта связка не реализована, отчёт нельзя считать production deployment gate. Следующий шаг — включить compatibility requirements в подписанный envelope, получить target facts от Supervisor и сделать preflight обязательным перед Stage. Это сохраняет Niagara-подобный порядок: dependency check → review → transfer, а не Stage на основании одного лишь факта валидной подписи.
+
 ### Обновлённая матрица сквозного resolver
 
 Windows integration tests в windows_resolver_integration_tests теперь реально вызывают FsStationArtifactManifestResolver::resolve() и покрывают:
