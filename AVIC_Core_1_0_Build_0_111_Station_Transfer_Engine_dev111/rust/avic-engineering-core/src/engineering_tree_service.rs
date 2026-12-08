@@ -10,7 +10,10 @@ use crate::tree_api::{
     breadcrumbs_with_station_resources, children_with_station_resources,
     search_with_station_resources, TreeError, TreeNode, TreePage, TreeQuery,
 };
-use crate::{station_model::{DriverInstance, DriverManifest, Network, Point, PointOwner}, BlockTypeRegistry};
+use crate::{
+    station_model::{DriverInstance, DriverManifest, Network, Point, PointOwner},
+    BlockTypeRegistry,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineeringTreeReadError {
@@ -106,7 +109,10 @@ impl EngineeringTreeReadService {
         let Some(document) = document else {
             return Ok(None);
         };
-        let Some(station) = document.stations.iter().find(|station| station.id == station_id)
+        let Some(station) = document
+            .stations
+            .iter()
+            .find(|station| station.id == station_id)
         else {
             return Ok(None);
         };
@@ -127,7 +133,6 @@ impl EngineeringTreeReadService {
         }))
     }
 
-
     /// Resolve one configured Driver and its exact manifest from one persisted
     /// Project/Station snapshot. No Worker runtime state is inferred here.
     pub fn station_driver_details(
@@ -147,16 +152,21 @@ impl EngineeringTreeReadService {
         }) else {
             return Ok(None);
         };
-        let Some(station) = document.stations.iter().find(|station| station.id == station_id)
+        let Some(station) = document
+            .stations
+            .iter()
+            .find(|station| station.id == station_id)
         else {
             return Ok(None);
         };
-        let Some(network) = station.networks.iter().find(|network| network.id == network_id)
+        let Some(network) = station
+            .networks
+            .iter()
+            .find(|network| network.id == network_id)
         else {
             return Ok(None);
         };
-        let Some(driver) = network.drivers.iter().find(|driver| driver.id == driver_id)
-        else {
+        let Some(driver) = network.drivers.iter().find(|driver| driver.id == driver_id) else {
             return Ok(None);
         };
         let manifest = document.driver_catalog.iter().find(|manifest| {
@@ -171,16 +181,21 @@ impl EngineeringTreeReadService {
             network: network.clone(),
             driver: driver.clone(),
             manifest: manifest.cloned(),
-            points: station.points.iter().filter(|point| {
-                matches!(
-                    &point.owner,
-                    PointOwner::Physical {
-                        network_id: owner_network,
-                        driver_id: owner_driver,
-                        ..
-                    } if owner_network == network_id && owner_driver == driver_id
-                )
-            }).cloned().collect(),
+            points: station
+                .points
+                .iter()
+                .filter(|point| {
+                    matches!(
+                        &point.owner,
+                        PointOwner::Physical {
+                            network_id: owner_network,
+                            driver_id: owner_driver,
+                            ..
+                        } if owner_network == network_id && owner_driver == driver_id
+                    )
+                })
+                .cloned()
+                .collect(),
         }))
     }
 
@@ -428,26 +443,53 @@ mod tests {
             },
             quality_semantics: QualitySemantics::ReportedBySource,
         });
-        store.create_station_domain(document, "engineer-a", &registry).unwrap();
+        store
+            .create_station_domain(document, "engineer-a", &registry)
+            .unwrap();
         let service = EngineeringTreeReadService::new(store, registry);
-        let details = service.station_driver_details(
-            "site-a", "scada-app", "station-a", "building-lan", "bacnet-main",
-        ).unwrap().unwrap();
-        assert_eq!(details.manifest.unwrap().protocol, ProtocolId("bacnet".into()));
-        assert_eq!(details.driver.transport, TransportBinding::Ip {
-            host: "10.10.10.2".into(), port: 47808,
-        });
+        let details = service
+            .station_driver_details(
+                "site-a",
+                "scada-app",
+                "station-a",
+                "building-lan",
+                "bacnet-main",
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            details.manifest.unwrap().protocol,
+            ProtocolId("bacnet".into())
+        );
+        assert_eq!(
+            details.driver.transport,
+            TransportBinding::Ip {
+                host: "10.10.10.2".into(),
+                port: 47808,
+            }
+        );
         assert_eq!(details.driver.devices[0].protocol_address, "device:1001");
         assert_eq!(details.points.len(), 1);
-        assert_eq!(details.points[0].owner, PointOwner::Physical {
-            network_id: "building-lan".into(), driver_id: "bacnet-main".into(),
-            device_id: "ahu-1".into(), source_binding: "analog-input,1/present-value".into(),
-        });
-        assert!(service.station_driver_details(
-            "site-a", "scada-app", "station-a", "wrong-network", "bacnet-main",
-        ).unwrap().is_none());
+        assert_eq!(
+            details.points[0].owner,
+            PointOwner::Physical {
+                network_id: "building-lan".into(),
+                driver_id: "bacnet-main".into(),
+                device_id: "ahu-1".into(),
+                source_binding: "analog-input,1/present-value".into(),
+            }
+        );
+        assert!(service
+            .station_driver_details(
+                "site-a",
+                "scada-app",
+                "station-a",
+                "wrong-network",
+                "bacnet-main",
+            )
+            .unwrap()
+            .is_none());
         drop(service);
         std::fs::remove_dir_all(root).unwrap();
     }
-
 }
