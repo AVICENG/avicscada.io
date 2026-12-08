@@ -6,9 +6,10 @@
 //! A successful report is necessary, but not sufficient, for deployment.
 
 use crate::driver_admission::DriverProtocol;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct RuntimeVersion {
     pub major: u16,
     pub minor: u16,
@@ -21,13 +22,14 @@ impl RuntimeVersion {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StationPlatform {
     Windows,
     Linux,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorkerRequirement {
     pub driver_instance_id: String,
     pub protocol: DriverProtocol,
@@ -36,7 +38,8 @@ pub struct WorkerRequirement {
     pub ipc_abi_major: u16,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorkerTargetCapability {
     pub protocol: DriverProtocol,
     pub profile_id: String,
@@ -44,7 +47,8 @@ pub struct WorkerTargetCapability {
     pub ipc_abi_major: u16,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StationTransferRequirements {
     pub station_id: String,
     pub minimum_station_runtime: RuntimeVersion,
@@ -53,7 +57,8 @@ pub struct StationTransferRequirements {
     pub workers: Vec<WorkerRequirement>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StationTransferTarget {
     pub platform: StationPlatform,
     pub station_runtime: Option<RuntimeVersion>,
