@@ -37,7 +37,7 @@ struct JournalHeader {
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 enum JournalOperation {
     Stage {
-        signed_envelope: SignedStationDeploymentEnvelope,
+        signed_envelope: Box<SignedStationDeploymentEnvelope>,
     },
     Activate,
     Confirm,
@@ -381,6 +381,7 @@ impl StationDeploymentJournalStore {
     /// not a public crate API: an HTTP/Workbench caller must never supply target
     /// capabilities. The future Supervisor composition root must obtain these
     /// facts from its authenticated platform/Worker inventory before calling.
+    #[allow(dead_code, reason = "reserved for the authenticated Supervisor deployment composition root")]
     pub(crate) fn stage_after_preflight(
         &mut self,
         signed: SignedStationDeploymentEnvelope,
@@ -412,7 +413,7 @@ impl StationDeploymentJournalStore {
             return Err(StationDeploymentJournalError::PreflightBlocked(blockers));
         }
         self.commit(JournalOperation::Stage {
-            signed_envelope: signed,
+            signed_envelope: Box::new(signed),
         })?;
         self.ledger
             .staged()
