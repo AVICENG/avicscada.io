@@ -2596,7 +2596,7 @@ mod dispatch_tests {
 
     #[test]
     fn station_worker_inventory_requires_exact_scope_and_host_owned_instance_state() {
-        let request = request(
+        let inventory_request = request(
             "station_worker_inventory",
             serde_json::json!({
                 "installation_id": "install-a",
@@ -2608,7 +2608,7 @@ mod dispatch_tests {
         let registry = WorkerRegistry::empty();
         let mut table = HostInstanceTable::new();
         let response: Value = serde_json::from_slice(
-            &request.dispatch_with_instance_state(
+            &inventory_request.dispatch_with_instance_state(
                 &mut supervisor,
                 &registry,
                 &mut table,
