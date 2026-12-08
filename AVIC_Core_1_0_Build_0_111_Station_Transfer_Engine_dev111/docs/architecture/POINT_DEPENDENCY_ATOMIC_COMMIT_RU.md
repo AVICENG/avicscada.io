@@ -72,3 +72,19 @@ Project Store и Point Binding Store используют общий OS lock, н
 - тесты на полный набор ресурсов, CAS, orphan manifest, дубликаты/лимиты, конкурирующие commit, отсутствующий committed manifest и повреждённый pointer.
 
 **Граница реализации:** этот транзакционный примитив пока не подключён к `DurableProjectStore`, `DurablePointBindingStore` и их существующим `*.current.json` readers/writers. Это ещё не миграция канонического хранения и не гарантия атомарности действующих Project/Station/Binding операций. До миграции readers/writers destructive API запрещены. Следующий этап — единый `TransactionalEngineeringStore`, миграция существующих данных и переключение всех чтений через committed manifest.
+## Typed TransactionalEngineeringStore (следующий интеграционный слой)
+
+Добавлен `rust/avic-engineering-core/src/transactional_engineering_store.rs`, экспортирован из `lib.rs`.
+
+Реализован typed aggregate `EngineeringConfigurationSnapshot`: canonical Project + все Station documents + FBD binding documents. Перед публикацией:
+- Project и Station проходят штатные `encode_*_document` validators;
+- проверяется принадлежность Station документу Project и совпадение Application revision;
+- проверяется уникальность Station document и binding resource;
+- каждый Binding обязан ссылаться на существующий Project/Application/Station;
+- `PointDependencyIndex` строится для каждой Station по её собственному binding snapshot, проверяя Point revision, port direction/type/unit и все сохранённые ссылки;
+- все ресурсы записываются одним `TransactionManifestStore` commit pointer;
+- чтение повторно декодирует и валидирует весь агрегат, включая revision/resource identity.
+
+Добавлены typed-store тесты: commit/reopen всего набора Project+Station+Binding, stale binding не публикуется, stale parent не перезаписывает поколение.
+
+**Граница миграции:** `TransactionalEngineeringStore` теперь интегрирует typed engineering documents с новым manifest store, но существующие публичные методы `DurableProjectStore` и `DurablePointBindingStore` пока продолжают обслуживать legacy current-файлы. Они ещё не делегируют чтение/запись новому store. Поэтому нельзя заявлять, что все существующие Workbench/API операции уже используют транзакционный формат. Следующий шаг — read-only legacy importer и контролируемая миграция Project/Station/Binding в manifest, затем переключение сервисов на новый store с rollback plan.
