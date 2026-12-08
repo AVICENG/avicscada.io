@@ -324,4 +324,26 @@ mod tests {
             Err(PointDependencyIndexError::StaleBindingDocument)
         ));
     }
+    #[test]
+    fn rejects_binding_to_missing_or_non_input_port() {
+        let (project, station, registry) = fixture();
+        let mut document = bindings();
+        document.bindings[0].port_id = "MISSING".into();
+        assert!(matches!(
+            PointDependencyIndex::build(&project, &station, "s", &[document], &registry),
+            Err(PointDependencyIndexError::InvalidReference(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_stale_point_revision_in_binding_snapshot() {
+        let (project, station, registry) = fixture();
+        let mut document = bindings();
+        document.bindings[0].point_revision = 0;
+        assert!(matches!(
+            PointDependencyIndex::build(&project, &station, "s", &[document], &registry),
+            Err(PointDependencyIndexError::InvalidReference(_))
+        ));
+    }
+
 }
