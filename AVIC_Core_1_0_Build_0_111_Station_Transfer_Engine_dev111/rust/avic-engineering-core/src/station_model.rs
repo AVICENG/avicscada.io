@@ -500,8 +500,12 @@ pub fn validate_station_document(
             }
         }
 
+        // Point IDs are scoped to their owning Station. The canonical
+        // reference is (station_id, point_id), so independent Stations may
+        // legitimately reuse a local Point ID.
+        let mut point_ids = BTreeSet::new();
         for point in &station.points {
-            validate_identity(&mut ids, &point.id, &point.name, point.revision)?;
+            validate_identity(&mut point_ids, &point.id, &point.name, point.revision)?;
             if !valid_id(&point.value_type.unit_code) {
                 return Err(StationModelError::InvalidPointType(point.id.clone()));
             }
@@ -854,7 +858,7 @@ mod tests {
                             unit_code: "degC".into(),
                         },
                         direction: PointDirection::Output,
-                        access: PointAccess::ReadWrite,
+                        access: PointAccess::ReadOnly,
                         owner: PointOwner::FbdDerived {
                             application_id: "application-a".into(),
                             block_id: "setpoint".into(),
