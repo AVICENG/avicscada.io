@@ -1,29 +1,46 @@
-# DEV50 — обязательная программа продолжения
+# AVIC — обязательная программа следующего этапа
 
-DEV49 — не завершённая IQVISION-копия. Это первый платформенный прирост: добавлены несколько реально работающих служб и интерфейсов, а весь оставшийся функциональный охват внесён в Parity Register.
+**Статус:** целевая программа разработки. Исторические номера сборок и прежние тестовые отчёты не являются критерием текущей готовности.
 
-## Приоритет 1 — завершить вертикальные инженерные цепочки
-1. Канонические связи Point ↔ Graphics ↔ Logic ↔ Alarm ↔ History ↔ Analytics ↔ Schedule.
-2. Автоматическая регистрация зависимостей при создании/изменении привязок.
-3. Полный Point Database Manager: usage selectors (graphics, links, alarm extensions, history, favorites, analytics, linked plots), label criteria, saved criteria, backup-before-delete, audit log and restore path.
-4. Подключить Runtime acquisition к History и Event Manager с quality transitions.
+## Приоритет 1 — промышленное Rust-ядро
 
-## Приоритет 2 — интерфейсы IQVISION parity
-1. Graphics/PX Editor: page size/background, static text/image, dynamic value, animated image, slider/buttons, page link, history graph, schedule widget, dashboard widgets.
-2. Palettes: symbol folders, custom palette builder, import/version compatibility, relative bindings.
-3. Scheduler: master schedules, calendar schedules, export/import special events, execution time, occupation calendars, timezone/DST acceptance.
-4. Alarm Manager: alarm classes, priority policy, ordered modification filters, recipients, email transport adapter, warning configuration and multi-station portal.
-5. Analytics: dictionaries, hierarchy editor, KNN missing-data strategy, algorithm/block library, smart alerts and reports/charts.
+1. Rust Supervisor: единоличное владение жизненным циклом C Workers, Windows/Linux process control, watchdog, heartbeat, stop acknowledgement, fencing и recovery.
+2. Worker Data/Control IPC: единый двунаправленный контракт телеметрии, команд, ACK/NACK, readback и generation.
+3. Rust Station Runtime: циклическое исполнение Canonical FBD IR, Point/Signal Runtime, quality, timestamps, state migration и безопасное поведение при отказах.
+4. Rust Command Ownership: Authority/Lease, Priority Arbitration/Fencing, Generation, Quality, Interlock, ограниченные очереди, idempotency и отдельный readback.
+5. Station Artifact: manifest, schema version, digest/signature, dependency manifest и staged activation.
 
-## Приоритет 3 — платформа и безопасность
-- Electronic Signature: reason sets, secured zones/points, single/dual approval, signer identity and immutable signed records.
-- Users/Categories/Roles, session management and server-side object RBAC.
-- Backup/Restore workflow, backup verification, station copy and recovery acceptance.
-- Driver/Module Manager: module metadata, runtime/workbench/UX/docs separation, dependencies and signature policy.
-- Time Manager: NTP monitoring and explicit BACnet time-sync action after separate authorization.
+## Приоритет 2 — единая инженерная модель
+
+1. Канонические связи Project / Station / Network / Driver / Controller / Point / Graphics / FBD / Alarm / History / Schedule.
+2. Автоматическая регистрация и проверка зависимостей при создании/изменении bindings.
+3. Point Database Manager: selectors использования, критерии, сохранённые запросы, backup-before-delete, audit и restore.
+4. Runtime acquisition → History/Event streams с каноническими quality transitions.
+5. Единая модель прав и свойств для всех инженерных редакторов.
+
+## Приоритет 3 — HTML/JavaScript Workbench в стиле Niagara 5
+
+1. Общая оболочка: верхнее меню, расширяемое левое дерево, одна рабочая область, вкладки и нижний inspector.
+2. RU/EN, изменение размеров панелей мышью, сохранение layout и доступная навигация.
+3. Контекстное меню для каждого узла дерева и все действия с проверяемыми результатами.
+4. Graphics/PX Editor: размеры и фон страницы, статический текст/изображения, динамические значения, анимация, slider/buttons, page links, history graph, scheduler widgets.
+5. FBD/Wiresheet Editor: типизированные блоки, связи, валидация, compiler diagnostics и bindings.
+6. Сервисы Workbench: Users/Security, Networks, Drivers, Point Manager, Scheduler, Alarm/Event Console, History/Trends, Notifications, Time Manager, Web Pages и SVG Library.
+
+## Приоритет 4 — эксплуатация и безопасность
+
+- Electronic Signature: reason sets, secured zones/points, single/dual approval и неизменяемые signed records.
+- Users/Categories/Roles, session management и server-side object RBAC.
+- Backup/Restore, backup verification, Station Transfer и crash recovery.
+- Driver/Module Manager: metadata, dependencies, signature policy и разделение runtime/workbench/docs.
+- Time Manager: NTP monitoring и явная авторизация BACnet time-sync.
+- Наблюдаемость: метрики задержек, потерь, очередей, generation, watchdog и причин деградации.
 
 ## Критерии готовности
-- No workspace may be labeled implemented unless a real service/API, persistence, authorization, documentation and acceptance test exist.
-- Every page in the unified Workbench uses the same object IDs and shared property/binding model.
-- No field command may bypass Command Manager and equipment interlocks.
-- Windows acceptance must cover all visible editors and service screens, not just pytest.
+
+- Компонент не получает статус implemented без кода, persistence (если нужна), authorization, документации и acceptance tests.
+- Все области Workbench используют единые object IDs и общую модель properties/bindings.
+- Ни одна команда не обходит Rust Command Ownership и equipment interlocks.
+- Проверяются Windows и Linux там, где заявлена кроссплатформенность.
+- Acceptance покрывает реальные пользовательские сценарии каждого видимого редактора и сервиса.
+- Результаты сборки и тестов публикуются с точными командами, результатами и ограничениями; непроверенное обозначается partial или planned.
