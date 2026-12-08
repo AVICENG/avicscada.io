@@ -612,9 +612,11 @@ mod windows_trust_io {
     /// of single-component HANDLE-relative opens. This is lexical validation
     /// only; it does not establish filesystem trust or replace handle checks.
     pub(super) fn validate_trust_root_path_shape(path: &Path) -> Result<(), ArtifactResolveError> {
-        let value = path.to_str().ok_or(ArtifactResolveError::InvalidTrustConfig(
-            "windows_trust_root_path_not_unicode",
-        ))?;
+        let value = path
+            .to_str()
+            .ok_or(ArtifactResolveError::InvalidTrustConfig(
+                "windows_trust_root_path_not_unicode",
+            ))?;
         let bytes = value.as_bytes();
         if bytes.len() < 3
             || !bytes[0].is_ascii_alphabetic()
@@ -888,10 +890,8 @@ mod windows_trust_io {
         max_bytes: usize,
     ) -> Result<Vec<u8>, ArtifactResolveError> {
         let file = open_trusted_file_handle(parent, name)?;
-        let before: FileStandardInfo =
-            query_handle_info(file.raw(), FILE_STANDARD_INFO_CLASS)?;
-        let basic_before: FileBasicInfo =
-            query_handle_info(file.raw(), FILE_BASIC_INFO_CLASS)?;
+        let before: FileStandardInfo = query_handle_info(file.raw(), FILE_STANDARD_INFO_CLASS)?;
+        let basic_before: FileBasicInfo = query_handle_info(file.raw(), FILE_BASIC_INFO_CLASS)?;
         let id_before: FileIdInfo = query_handle_info(file.raw(), FILE_ID_INFO_CLASS)?;
         if before.delete_pending != 0
             || before.directory != 0
@@ -954,10 +954,8 @@ mod windows_trust_io {
             return Err(ArtifactResolveError::ManifestTooLarge);
         }
 
-        let after: FileStandardInfo =
-            query_handle_info(file.raw(), FILE_STANDARD_INFO_CLASS)?;
-        let basic_after: FileBasicInfo =
-            query_handle_info(file.raw(), FILE_BASIC_INFO_CLASS)?;
+        let after: FileStandardInfo = query_handle_info(file.raw(), FILE_STANDARD_INFO_CLASS)?;
+        let basic_after: FileBasicInfo = query_handle_info(file.raw(), FILE_BASIC_INFO_CLASS)?;
         let id_after: FileIdInfo = query_handle_info(file.raw(), FILE_ID_INFO_CLASS)?;
         if before != after
             || id_before != id_after
@@ -988,8 +986,7 @@ mod windows_trust_io {
         }
         let root = open_trust_root_directory(config.trust_root())?;
         let artifacts = open_trusted_child_directory(root.raw(), "station-artifacts")?;
-        let installation =
-            open_trusted_child_directory(artifacts.raw(), &scope.installation_id)?;
+        let installation = open_trusted_child_directory(artifacts.raw(), &scope.installation_id)?;
         let project = open_trusted_child_directory(installation.raw(), &scope.project_id)?;
         let station = open_trusted_child_directory(project.raw(), &scope.station_id)?;
         open_trusted_child_directory(station.raw(), manifest_id)
@@ -1006,11 +1003,15 @@ mod windows_trust_io {
         format!("\\??\\{}:\\", drive)
     }
 
-    pub(super) fn open_trust_root_directory(path: &Path) -> Result<OwnedNtHandle, ArtifactResolveError> {
+    pub(super) fn open_trust_root_directory(
+        path: &Path,
+    ) -> Result<OwnedNtHandle, ArtifactResolveError> {
         validate_trust_root_path_shape(path)?;
-        let value = path.to_str().ok_or(ArtifactResolveError::InvalidTrustConfig(
-            "windows_trust_root_path_not_unicode",
-        ))?;
+        let value = path
+            .to_str()
+            .ok_or(ArtifactResolveError::InvalidTrustConfig(
+                "windows_trust_root_path_not_unicode",
+            ))?;
         let drive = value.as_bytes()[0] as char;
         let volume_root = volume_root_nt_path(drive);
         let root_utf16 = volume_root.encode_utf16().collect::<Vec<_>>();
@@ -1303,10 +1304,8 @@ mod windows_trust_io {
     fn trusted_installer_sid() -> Result<AlignedBuffer, ArtifactResolveError> {
         // NT SERVICE\\TrustedInstaller (S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464).
         let bytes: [u8; 28] = [
-            1, 5, 0, 0, 0, 0, 0, 5,
-            0xb5, 0x89, 0xfb, 0x38, 0x19, 0x84, 0xc2, 0xcb,
-            0x5c, 0x6c, 0x23, 0x6d, 0x57, 0x00, 0x77, 0x6e,
-            0xc0, 0x02, 0x64, 0x87,
+            1, 5, 0, 0, 0, 0, 0, 5, 0xb5, 0x89, 0xfb, 0x38, 0x19, 0x84, 0xc2, 0xcb, 0x5c, 0x6c,
+            0x23, 0x6d, 0x57, 0x00, 0x77, 0x6e, 0xc0, 0x02, 0x64, 0x87,
         ];
         let mut buffer = AlignedBuffer::new(bytes.len());
         unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), buffer.as_mut_ptr(), bytes.len()) };
@@ -1514,8 +1513,7 @@ mod windows_trust_io {
             }
             if header.ace_type == ACCESS_ALLOWED_ACE_TYPE {
                 let mapped_mask = map_file_rights(mask);
-                let grants_write_or_delete =
-                    (mapped_mask & FORBIDDEN_WRITE_OR_DELETE_MASK) != 0;
+                let grants_write_or_delete = (mapped_mask & FORBIDDEN_WRITE_OR_DELETE_MASK) != 0;
                 let trusted_write_principal = sid_equal_bounded(sid_ptr, process_sid)
                     || sid_equal_bounded(sid_ptr, system_sid)
                     || sid_equal_bounded(sid_ptr, admins_sid)
@@ -1803,11 +1801,7 @@ mod windows_trust_io {
 
             // Junction creation does not require SeCreateSymbolicLinkPrivilege,
             // so this exercises reparse-point rejection on standard Windows CI.
-            let command = format!(
-                "mklink /J \"{}\" \"{}\"",
-                link.display(),
-                target.display()
-            );
+            let command = format!("mklink /J \"{}\" \"{}\"", link.display(), target.display());
             let output = Command::new("cmd.exe")
                 .args(["/C", &command])
                 .output()
@@ -1892,7 +1886,9 @@ mod windows_trust_io {
 
         #[test]
         fn trust_root_path_shape_accepts_local_drive_absolute_path() {
-            assert!(validate_trust_root_path_shape(Path::new(r"C:\ProgramData\AVIC\trust")).is_ok());
+            assert!(
+                validate_trust_root_path_shape(Path::new(r"C:\ProgramData\AVIC\trust")).is_ok()
+            );
             assert!(validate_trust_root_path_shape(Path::new(r"D:/AVIC/trust-root")).is_ok());
         }
 
@@ -1969,26 +1965,19 @@ mod windows_trust_io {
                 16,
                 16,
                 &mut rank,
-            ).is_err());
-            assert!(validate_ace_bounds_and_order(
-                ACCESS_DENIED_ACE_TYPE,
-                0x80,
-                16,
-                16,
-                &mut rank,
-            ).is_err());
+            )
+            .is_err());
+            assert!(
+                validate_ace_bounds_and_order(ACCESS_DENIED_ACE_TYPE, 0x80, 16, 16, &mut rank,)
+                    .is_err()
+            );
         }
 
         #[test]
         fn accepts_supported_inheritance_flags() {
             let mut rank = None;
-            validate_ace_bounds_and_order(
-                ACCESS_ALLOWED_ACE_TYPE,
-                0x03,
-                16,
-                16,
-                &mut rank,
-            ).unwrap();
+            validate_ace_bounds_and_order(ACCESS_ALLOWED_ACE_TYPE, 0x03, 16, 16, &mut rank)
+                .unwrap();
         }
 
         #[test]
@@ -2022,7 +2011,10 @@ mod windows_trust_io {
         #[test]
         fn generic_all_maps_to_mutating_file_rights() {
             let mapped = map_file_rights(GENERIC_ALL);
-            assert_eq!(mapped & FORBIDDEN_WRITE_OR_DELETE_MASK, FORBIDDEN_WRITE_OR_DELETE_MASK);
+            assert_eq!(
+                mapped & FORBIDDEN_WRITE_OR_DELETE_MASK,
+                FORBIDDEN_WRITE_OR_DELETE_MASK
+            );
         }
 
         #[test]
@@ -2039,10 +2031,8 @@ mod windows_trust_io {
         fn trusted_installer_sid_matches_documented_service_sid() {
             let sid = trusted_installer_sid().unwrap();
             let expected = [
-                1u8, 5, 0, 0, 0, 0, 0, 5,
-                0xb5, 0x89, 0xfb, 0x38, 0x19, 0x84, 0xc2, 0xcb,
-                0x5c, 0x6c, 0x23, 0x6d, 0x57, 0x00, 0x77, 0x6e,
-                0xc0, 0x02, 0x64, 0x87,
+                1u8, 5, 0, 0, 0, 0, 0, 5, 0xb5, 0x89, 0xfb, 0x38, 0x19, 0x84, 0xc2, 0xcb, 0x5c,
+                0x6c, 0x23, 0x6d, 0x57, 0x00, 0x77, 0x6e, 0xc0, 0x02, 0x64, 0x87,
             ];
             assert_eq!(
                 unsafe { std::slice::from_raw_parts(sid.as_ptr(), sid.byte_len) },
@@ -2169,12 +2159,7 @@ mod windows_trust_io {
             assert_ne!(unsafe { InitializeAcl(acl, 1024, 2) }, 0);
             assert_ne!(
                 unsafe {
-                    AddAccessAllowedAce(
-                        acl,
-                        2,
-                        GENERIC_ALL,
-                        trusted_installer.as_mut_ptr().cast(),
-                    )
+                    AddAccessAllowedAce(acl, 2, GENERIC_ALL, trusted_installer.as_mut_ptr().cast())
                 },
                 0
             );
@@ -2229,7 +2214,8 @@ mod windows_trust_io {
                 users.as_mut_ptr().cast(),
                 world.as_mut_ptr().cast(),
                 trusted_installer.as_mut_ptr().cast(),
-            ).is_err());
+            )
+            .is_err());
         }
 
         #[test]
@@ -3479,15 +3465,13 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
         manifest_id: &str,
         manifest_sha256: &str,
     ) -> Result<ResolvedPointManifest, &'static str> {
-        self.config.validate_trust_root().map_err(|error| error.as_code())?;
+        self.config
+            .validate_trust_root()
+            .map_err(|error| error.as_code())?;
         validate_artifact_identifier(profile_id, "invalid_profile_id")
             .map_err(|error| error.as_code())?;
-        let directory = windows_trust_io::open_manifest_directory(
-            &self.config,
-            scope,
-            manifest_id,
-        )
-        .map_err(|error| error.as_code())?;
+        let directory = windows_trust_io::open_manifest_directory(&self.config, scope, manifest_id)
+            .map_err(|error| error.as_code())?;
         let signature_bytes =
             windows_trust_io::read_trusted_file_at(directory.raw(), "manifest.sig", 4 * 1024)
                 .map_err(|error| error.as_code())?;
@@ -3499,12 +3483,11 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
             return Err("station_manifest_untrusted_signing_key");
         }
 
-        let keys = windows_trust_io::open_keys_directory(&self.config)
-            .map_err(|error| error.as_code())?;
+        let keys =
+            windows_trust_io::open_keys_directory(&self.config).map_err(|error| error.as_code())?;
         let key_name = format!("{}.pub", envelope.key_id);
-        let public_key_hex =
-            windows_trust_io::read_trusted_file_at(keys.raw(), &key_name, 64)
-                .map_err(|error| error.as_code())?;
+        let public_key_hex = windows_trust_io::read_trusted_file_at(keys.raw(), &key_name, 64)
+            .map_err(|error| error.as_code())?;
         if public_key_hex.len() != 64 || !public_key_hex.is_ascii() {
             return Err("station_manifest_public_key_invalid");
         }
@@ -3543,7 +3526,6 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
         Ok(resolved)
     }
 }
-
 
 #[cfg(all(test, windows))]
 mod windows_resolver_integration_tests {
@@ -3590,21 +3572,32 @@ mod windows_resolver_integration_tests {
                 "address": 40001,
                 "point_id": "supply_temp"
             }]
-        }).to_string().into_bytes();
+        })
+        .to_string()
+        .into_bytes();
         let signature = key.sign(&manifest);
         let signature_envelope = json!({
             "key_id": "release-key-1",
             "signature_hex": hex(&signature.to_bytes())
-        }).to_string().into_bytes();
+        })
+        .to_string()
+        .into_bytes();
         let digest = hex(&Sha256::digest(&manifest));
 
-        let artifact_dir = root.join("station-artifacts")
-            .join("install-a").join("project-a").join("station-a").join("manifest-23");
+        let artifact_dir = root
+            .join("station-artifacts")
+            .join("install-a")
+            .join("project-a")
+            .join("station-a")
+            .join("manifest-23");
         let keys_dir = root.join("keys");
         std::fs::create_dir_all(&artifact_dir).unwrap();
         std::fs::create_dir_all(&keys_dir).unwrap();
-        std::fs::write(keys_dir.join("release-key-1.pub"), hex(&key.verifying_key().to_bytes()))
-            .unwrap();
+        std::fs::write(
+            keys_dir.join("release-key-1.pub"),
+            hex(&key.verifying_key().to_bytes()),
+        )
+        .unwrap();
         std::fs::write(artifact_dir.join("manifest.json"), &manifest).unwrap();
         std::fs::write(artifact_dir.join("manifest.sig"), &signature_envelope).unwrap();
 
@@ -3618,17 +3611,19 @@ mod windows_resolver_integration_tests {
             worker_id: "00000000-0000-4000-8000-000000000001".into(),
         };
 
-        let resolved = resolver.resolve(
-            &scope,
-            "modbus-profile-v1",
-            "manifest-23",
-            &digest,
-        ).unwrap();
+        let resolved = resolver
+            .resolve(&scope, "modbus-profile-v1", "manifest-23", &digest)
+            .unwrap();
 
         assert_eq!(resolved.artifact_generation, 23);
         assert_eq!(resolved.point_ids, vec!["supply_temp"]);
-        assert_eq!(resolved.verified_manifest_sha256.as_deref(), Some(digest.as_str()));
-        let identity = resolved.identity.expect("identity only after filesystem verification");
+        assert_eq!(
+            resolved.verified_manifest_sha256.as_deref(),
+            Some(digest.as_str())
+        );
+        let identity = resolved
+            .identity
+            .expect("identity only after filesystem verification");
         assert_eq!(identity.installation_id, "install-a");
         assert_eq!(identity.project_id, "project-a");
         assert_eq!(identity.station_id, "station-a");
@@ -3639,9 +3634,6 @@ mod windows_resolver_integration_tests {
         drop(resolver);
         std::fs::remove_dir_all(root).unwrap();
     }
-
-
-
 
     #[test]
     fn filesystem_resolver_rejects_expected_digest_mismatch_before_identity_minting() {
@@ -3663,22 +3655,31 @@ mod windows_resolver_integration_tests {
                 "address": 40001,
                 "point_id": "supply_temp"
             }]
-        }).to_string().into_bytes();
+        })
+        .to_string()
+        .into_bytes();
         let signature = key.sign(&manifest);
         let signature_envelope = json!({
             "key_id": "release-key-1",
             "signature_hex": hex(&signature.to_bytes())
-        }).to_string().into_bytes();
+        })
+        .to_string()
+        .into_bytes();
 
-        let artifact_dir = root.join("station-artifacts")
-            .join("install-a").join("project-a").join("station-a").join("manifest-41");
+        let artifact_dir = root
+            .join("station-artifacts")
+            .join("install-a")
+            .join("project-a")
+            .join("station-a")
+            .join("manifest-41");
         let keys_dir = root.join("keys");
         std::fs::create_dir_all(&artifact_dir).unwrap();
         std::fs::create_dir_all(&keys_dir).unwrap();
         std::fs::write(
             keys_dir.join("release-key-1.pub"),
             hex(&key.verifying_key().to_bytes()),
-        ).unwrap();
+        )
+        .unwrap();
         std::fs::write(artifact_dir.join("manifest.json"), &manifest).unwrap();
         std::fs::write(artifact_dir.join("manifest.sig"), &signature_envelope).unwrap();
 
@@ -3697,7 +3698,8 @@ mod windows_resolver_integration_tests {
         // identity may be minted from this request.
         let wrong_digest = "00".repeat(32);
         assert_eq!(
-            resolver.resolve(&scope, "modbus-profile-v1", "manifest-41", &wrong_digest)
+            resolver
+                .resolve(&scope, "modbus-profile-v1", "manifest-41", &wrong_digest)
                 .unwrap_err(),
             "station_manifest_sha256_mismatch"
         );
@@ -3726,25 +3728,34 @@ mod windows_resolver_integration_tests {
                 "address": 40001,
                 "point_id": "supply_temp"
             }]
-        }).to_string().into_bytes();
+        })
+        .to_string()
+        .into_bytes();
         let signature = key.sign(&manifest);
         let mut signature_bytes = signature.to_bytes();
         signature_bytes[0] ^= 0x01;
         let signature_envelope = json!({
             "key_id": "release-key-1",
             "signature_hex": hex(&signature_bytes)
-        }).to_string().into_bytes();
+        })
+        .to_string()
+        .into_bytes();
         let digest = hex(&Sha256::digest(&manifest));
 
-        let artifact_dir = root.join("station-artifacts")
-            .join("install-a").join("project-a").join("station-a").join("manifest-37");
+        let artifact_dir = root
+            .join("station-artifacts")
+            .join("install-a")
+            .join("project-a")
+            .join("station-a")
+            .join("manifest-37");
         let keys_dir = root.join("keys");
         std::fs::create_dir_all(&artifact_dir).unwrap();
         std::fs::create_dir_all(&keys_dir).unwrap();
         std::fs::write(
             keys_dir.join("release-key-1.pub"),
             hex(&key.verifying_key().to_bytes()),
-        ).unwrap();
+        )
+        .unwrap();
         std::fs::write(artifact_dir.join("manifest.json"), &manifest).unwrap();
         std::fs::write(artifact_dir.join("manifest.sig"), &signature_envelope).unwrap();
 
@@ -3777,7 +3788,8 @@ mod windows_resolver_integration_tests {
         std::fs::write(
             keys_dir.join("release-key-1.pub"),
             hex(&key.verifying_key().to_bytes()),
-        ).unwrap();
+        )
+        .unwrap();
 
         let config = TrustStoreConfig::new(&root, vec!["release-key-1".to_owned()]).unwrap();
         let resolver = FsStationArtifactManifestResolver::new(config).unwrap();
@@ -3790,9 +3802,27 @@ mod windows_resolver_integration_tests {
         };
 
         let cases = [
-            ("install-b", "project-a", "station-a", 31u64, "manifest-install"),
-            ("install-a", "project-b", "station-a", 32u64, "manifest-project"),
-            ("install-a", "project-a", "station-b", 33u64, "manifest-station"),
+            (
+                "install-b",
+                "project-a",
+                "station-a",
+                31u64,
+                "manifest-install",
+            ),
+            (
+                "install-a",
+                "project-b",
+                "station-a",
+                32u64,
+                "manifest-project",
+            ),
+            (
+                "install-a",
+                "project-a",
+                "station-b",
+                33u64,
+                "manifest-station",
+            ),
         ];
 
         for (installation_id, project_id, station_id, generation, manifest_id) in cases {
@@ -3812,21 +3842,31 @@ mod windows_resolver_integration_tests {
                     "address": 40001,
                     "point_id": "supply_temp"
                 }]
-            }).to_string().into_bytes();
+            })
+            .to_string()
+            .into_bytes();
             let signature = key.sign(&manifest);
             let signature_envelope = json!({
                 "key_id": "release-key-1",
                 "signature_hex": hex(&signature.to_bytes())
-            }).to_string().into_bytes();
+            })
+            .to_string()
+            .into_bytes();
             let digest = hex(&Sha256::digest(&manifest));
-            let artifact_dir = root.join("station-artifacts")
-                .join("install-a").join("project-a").join("station-a").join(manifest_id);
+            let artifact_dir = root
+                .join("station-artifacts")
+                .join("install-a")
+                .join("project-a")
+                .join("station-a")
+                .join(manifest_id);
             std::fs::create_dir_all(&artifact_dir).unwrap();
             std::fs::write(artifact_dir.join("manifest.json"), &manifest).unwrap();
             std::fs::write(artifact_dir.join("manifest.sig"), &signature_envelope).unwrap();
 
             assert_eq!(
-                resolver.resolve(&scope, "modbus-profile-v1", manifest_id, &digest).unwrap_err(),
+                resolver
+                    .resolve(&scope, "modbus-profile-v1", manifest_id, &digest)
+                    .unwrap_err(),
                 "station_manifest_scope_mismatch",
                 "scope mismatch must be rejected for manifest {manifest_id}"
             );
@@ -3879,21 +3919,32 @@ mod windows_resolver_integration_tests {
                 "address": 40001,
                 "point_id": "supply_temp"
             }]
-        }).to_string().into_bytes();
+        })
+        .to_string()
+        .into_bytes();
         let signature = key.sign(&manifest);
         let signature_envelope = json!({
             "key_id": "release-key-1",
             "signature_hex": hex(&signature.to_bytes())
-        }).to_string().into_bytes();
+        })
+        .to_string()
+        .into_bytes();
         let digest = hex(&Sha256::digest(&manifest));
 
-        let artifact_dir = root.join("station-artifacts")
-            .join("install-a").join("project-a").join("station-a").join("manifest-24");
+        let artifact_dir = root
+            .join("station-artifacts")
+            .join("install-a")
+            .join("project-a")
+            .join("station-a")
+            .join("manifest-24");
         let keys_dir = root.join("keys");
         std::fs::create_dir_all(&artifact_dir).unwrap();
         std::fs::create_dir_all(&keys_dir).unwrap();
-        std::fs::write(keys_dir.join("release-key-1.pub"), hex(&key.verifying_key().to_bytes()))
-            .unwrap();
+        std::fs::write(
+            keys_dir.join("release-key-1.pub"),
+            hex(&key.verifying_key().to_bytes()),
+        )
+        .unwrap();
         std::fs::write(artifact_dir.join("manifest.json"), &manifest).unwrap();
         std::fs::write(artifact_dir.join("manifest.sig"), &signature_envelope).unwrap();
 
