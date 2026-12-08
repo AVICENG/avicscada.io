@@ -489,11 +489,42 @@ mod windows_trust_io {
         reparse_tag: u32,
     }
 
+    #[repr(C)]
+    #[derive(Default, Clone, Copy, PartialEq, Eq)]
+    struct FileStandardInfo {
+        allocation_size: i64,
+        end_of_file: i64,
+        number_of_links: u32,
+        delete_pending: u8,
+        directory: u8,
+    }
+
+    #[repr(C)]
+    #[derive(Default, Clone, Copy, PartialEq, Eq)]
+    struct FileBasicInfo {
+        creation_time: i64,
+        last_access_time: i64,
+        last_write_time: i64,
+        change_time: i64,
+        file_attributes: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default, Clone, Copy, PartialEq, Eq)]
+    struct FileIdInfo {
+        volume_serial_number: u64,
+        file_id: [u8; 16],
+    }
+
     const OBJ_CASE_INSENSITIVE: u32 = 0x0000_0040;
     const FILE_OPEN: u32 = 1;
     const FILE_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
     const FILE_SYNCHRONOUS_IO_NONALERT: u32 = 0x0000_0020;
     const FILE_READ_ATTRIBUTES_RIGHT: u32 = 0x0000_0080;
+    const FILE_READ_DATA_RIGHT: u32 = 0x0000_0001;
+    const FILE_BASIC_INFO_CLASS: u32 = 0;
+    const FILE_STANDARD_INFO_CLASS: u32 = 1;
+    const FILE_ID_INFO_CLASS: u32 = 18;
     const FILE_ATTRIBUTE_TAG_INFO_CLASS: u32 = 9;
     const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
@@ -526,6 +557,13 @@ mod windows_trust_io {
             information_class: u32,
             information: *mut c_void,
             buffer_size: u32,
+        ) -> i32;
+        fn ReadFile(
+            file: Handle,
+            buffer: *mut u8,
+            bytes_to_read: u32,
+            bytes_read: *mut u32,
+            overlapped: *mut c_void,
         ) -> i32;
     }
 
@@ -737,6 +775,218 @@ mod windows_trust_io {
             ));
         }
         Ok(handle)
+    }
+
+    fn open_trusted_child_directory(
+        parent: Handle,
+        name: &str,
+    ) -> Result<OwnedNtHandle, ArtifactResolveError> {
+        let encoded = name.encode_utf16().collect::<Vec<_>>();
+        let child = native_open_component(parent, &encoded)?;
+        verify_handle_security(child.raw())?;
+        Ok(child)
+    }
+
+    fn query_handle_info<T: Default>(
+        handle: Handle,
+        information_class: u32,
+    ) -> Result<T, ArtifactResolveError> {
+        let mut info = T::default();
+        if unsafe {
+            GetFileInformationByHandleEx(
+                handle,
+                information_class,
+                (&mut info as *mut T).cast(),
+                std::mem::size_of::<T>() as u32,
+            )
+        } == 0
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_file_metadata_query_failed",
+            ));
+        }
+        Ok(info)
+    }
+
+    fn read_trusted_file_at(
+        parent: Handle,
+        name: &str,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, ArtifactResolveError> {
+        if name.is_empty()
+            || name.contains(['\\', '/', ':'])
+            || name == "."
+            || name == ".."
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_artifact_filename_invalid",
+            ));
+        }
+        let encoded = name.encode_utf16().collect::<Vec<_>>();
+        let byte_len = encoded
+            .len()
+            .checked_mul(std::mem::size_of::<u16>())
+            .filter(|length| *length <= u16::MAX as usize)
+            .ok_or(ArtifactResolveError::InvalidTrustConfig(
+                "windows_artifact_filename_too_long",
+            ))?;
+        let name_string = UnicodeString {
+            length: byte_len as u16,
+            maximum_length: byte_len as u16,
+            buffer: encoded.as_ptr() as *mut u16,
+        };
+        let attributes = ObjectAttributes {
+            length: std::mem::size_of::<ObjectAttributes>() as u32,
+            root_directory: parent,
+            object_name: &name_string,
+            attributes: OBJ_CASE_INSENSITIVE,
+            security_descriptor: ptr::null(),
+            security_quality_of_service: ptr::null(),
+        };
+        let mut io_status: IoStatusBlock = unsafe { std::mem::zeroed() };
+        let mut raw_handle: Handle = ptr::null_mut();
+        let status = unsafe {
+            NtCreateFile(
+                &mut raw_handle,
+                FILE_READ_DATA_RIGHT | FILE_READ_ATTRIBUTES_RIGHT | READ_CONTROL | SYNCHRONIZE,
+                &attributes,
+                &mut io_status,
+                ptr::null(),
+                0,
+                0,
+                FILE_OPEN,
+                FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+                ptr::null(),
+                0,
+            )
+        };
+        if status < 0 {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_artifact_file_open_failed",
+            ));
+        }
+        let file = OwnedNtHandle::from_raw(raw_handle)?;
+        let tag: FileAttributeTagInfo =
+            query_handle_info(file.raw(), FILE_ATTRIBUTE_TAG_INFO_CLASS)?;
+        if (tag.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+            || (tag.file_attributes & FILE_ATTRIBUTE_DIRECTORY) != 0
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_artifact_file_type_invalid",
+            ));
+        }
+        let before: FileStandardInfo =
+            query_handle_info(file.raw(), FILE_STANDARD_INFO_CLASS)?;
+        let basic_before: FileBasicInfo =
+            query_handle_info(file.raw(), FILE_BASIC_INFO_CLASS)?;
+        let id_before: FileIdInfo = query_handle_info(file.raw(), FILE_ID_INFO_CLASS)?;
+        if before.delete_pending != 0
+            || before.directory != 0
+            || before.number_of_links != 1
+            || before.end_of_file < 0
+            || before.end_of_file as u128 > max_bytes as u128
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_artifact_file_metadata_invalid",
+            ));
+        }
+        verify_handle_security(file.raw())?;
+
+        let expected = before.end_of_file as usize;
+        let mut bytes = vec![0u8; expected];
+        let mut offset = 0usize;
+        while offset < expected {
+            let remaining = expected - offset;
+            let request = remaining.min(u32::MAX as usize) as u32;
+            let mut received = 0u32;
+            if unsafe {
+                ReadFile(
+                    file.raw(),
+                    bytes.as_mut_ptr().add(offset),
+                    request,
+                    &mut received,
+                    ptr::null_mut(),
+                )
+            } == 0
+                || received == 0
+                || received > request
+            {
+                return Err(ArtifactResolveError::InvalidTrustConfig(
+                    "windows_artifact_file_read_failed",
+                ));
+            }
+            offset = offset.checked_add(received as usize).ok_or(
+                ArtifactResolveError::InvalidTrustConfig(
+                    "windows_artifact_file_read_length_overflow",
+                ),
+            )?;
+        }
+        let mut extra = [0u8; 1];
+        let mut extra_read = 0u32;
+        if unsafe {
+            ReadFile(
+                file.raw(),
+                extra.as_mut_ptr(),
+                1,
+                &mut extra_read,
+                ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_artifact_file_read_failed",
+            ));
+        }
+        if extra_read != 0 {
+            return Err(ArtifactResolveError::ManifestTooLarge);
+        }
+
+        let after: FileStandardInfo =
+            query_handle_info(file.raw(), FILE_STANDARD_INFO_CLASS)?;
+        let basic_after: FileBasicInfo =
+            query_handle_info(file.raw(), FILE_BASIC_INFO_CLASS)?;
+        let id_after: FileIdInfo = query_handle_info(file.raw(), FILE_ID_INFO_CLASS)?;
+        if before != after
+            || id_before != id_after
+            || basic_before.creation_time != basic_after.creation_time
+            || basic_before.last_write_time != basic_after.last_write_time
+            || basic_before.change_time != basic_after.change_time
+            || basic_before.file_attributes != basic_after.file_attributes
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_artifact_file_changed_during_read",
+            ));
+        }
+        Ok(bytes)
+    }
+
+    fn open_manifest_directory(
+        config: &super::TrustStoreConfig,
+        scope: &super::WorkerScope,
+        manifest_id: &str,
+    ) -> Result<OwnedNtHandle, ArtifactResolveError> {
+        for (value, code) in [
+            (scope.installation_id.as_str(), "invalid_installation_id"),
+            (scope.project_id.as_str(), "invalid_project_id"),
+            (scope.station_id.as_str(), "invalid_station_id"),
+            (manifest_id, "invalid_manifest_id"),
+        ] {
+            super::validate_artifact_identifier(value, code)?;
+        }
+        let root = open_trust_root_directory(config.trust_root())?;
+        let artifacts = open_trusted_child_directory(root.raw(), "station-artifacts")?;
+        let installation =
+            open_trusted_child_directory(artifacts.raw(), &scope.installation_id)?;
+        let project = open_trusted_child_directory(installation.raw(), &scope.project_id)?;
+        let station = open_trusted_child_directory(project.raw(), &scope.station_id)?;
+        open_trusted_child_directory(station.raw(), manifest_id)
+    }
+
+    fn open_keys_directory(
+        config: &super::TrustStoreConfig,
+    ) -> Result<OwnedNtHandle, ArtifactResolveError> {
+        let root = open_trust_root_directory(config.trust_root())?;
+        open_trusted_child_directory(root.raw(), "keys")
     }
 
     fn volume_root_nt_path(drive: char) -> String {
