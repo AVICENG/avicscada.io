@@ -8,7 +8,7 @@
 
 DEV348E добавляет чистую, детерминированную функцию валидации Point Class и вычисления freshness по монотонным временным отметкам.
 
-Владелец production policy — только Rust Station Runtime. Python Workbench в будущем создаёт/валидирует descriptor и помещает его в подписанный Station Manifest. C Worker передаёт source samples и protocol/session evidence, но не назначает Point Class и не вычисляет EffectiveQuality. Rust Supervisor продолжает владеть только process lifecycle/watchdog.
+Владелец production policy — только Rust Station Runtime. HTML/JavaScript Workbench передаёт изменения descriptor в Rust Engineering Core; только Rust Core валидирует descriptor и включает его в подписанный Station Manifest. C Worker передаёт source samples и protocol/session evidence, но не назначает Point Class и не вычисляет EffectiveQuality. Rust Supervisor продолжает владеть только process lifecycle/watchdog.
 
 Этот increment не:
 - меняет текущий PointValue v1 publish path;
