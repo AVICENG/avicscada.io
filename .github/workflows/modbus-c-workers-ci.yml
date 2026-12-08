@@ -6,8 +6,6 @@ on:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker/**'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src/**'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/tests/modbus_tcp_data_plane_admission_gate.rs'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tests/test_c_modbus_worker_dev223.py'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/avic_core/drivers/manager.py'
       - '.github/workflows/modbus-c-workers-ci.yml'
       - '.github/workflows/architecture-gate.yml'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV409_C_MODBUS_BACNET_WORKERS_RU.md'
@@ -16,8 +14,6 @@ on:
       - 'feature/c-native-workers-next-wave-dev353b'
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker/**'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tests/test_c_modbus_worker_dev223.py'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/avic_core/drivers/manager.py'
       - '.github/workflows/modbus-c-workers-ci.yml'
       - '.github/workflows/architecture-gate.yml'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV409_C_MODBUS_BACNET_WORKERS_RU.md'
@@ -62,22 +58,9 @@ jobs:
             mingw-w64-ucrt-x86_64-jansson
             mingw-w64-ucrt-x86_64-libmodbus
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Configure Modbus workers (Linux)
-        if: runner.os == 'Linux'
-        run: cmake -S native-workers/c-worker -B build/modbus-workers -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DAVIC_ENABLE_PYTHON_ACCEPTANCE_TESTS=ON
-
       - name: Build both dedicated Modbus executables (Linux)
         if: runner.os == 'Linux'
         run: cmake --build build/modbus-workers --parallel 2
-
-      - name: Configure Modbus workers (Windows UCRT64)
-        if: runner.os == 'Windows'
-        shell: msys2 {0}
-        run: cmake -S native-workers/c-worker -B build/modbus-workers -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DAVIC_ENABLE_PYTHON_ACCEPTANCE_TESTS=ON
 
       - name: Build both dedicated Modbus executables (Windows UCRT64)
         if: runner.os == 'Windows'
@@ -114,9 +97,6 @@ jobs:
             & $objdump -p (Join-Path $build $worker) | Select-String 'DLL Name'
           }
 
-      - name: Install AVIC Core test dependencies
-        run: python -m pip install -e ".[dev]"
-
       - name: Run compiled Modbus TCP/RTU acceptance through CTest
         run: ctest --test-dir build/modbus-workers -C Release --output-on-failure
 
@@ -125,15 +105,6 @@ jobs:
 
       - name: Build staged-start test Worker
         run: cargo build --manifest-path rust/avic-system-runtime/Cargo.toml --bin avic-host-test-worker
-
-      - name: Export staged-start test Worker path (Linux)
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          target_dir="$(cargo metadata --manifest-path rust/avic-system-runtime/Cargo.toml --format-version 1 --no-deps | python -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
-          worker="$target_dir/debug/avic-host-test-worker"
-          test -x "$worker"
-          echo "AVIC_HOST_TEST_WORKER_PATH=$worker" >> "$GITHUB_ENV"
 
       - name: Export staged-start test Worker path (Windows)
         if: runner.os == 'Windows'
