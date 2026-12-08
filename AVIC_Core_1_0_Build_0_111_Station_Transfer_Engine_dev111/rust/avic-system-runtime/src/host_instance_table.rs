@@ -709,6 +709,76 @@ impl HostInstanceTable {
             .is_some_and(|record| record.provisioned_manifest.is_some())
     }
 
+    /// Return the Host-owned DriverInstance inventory for one exact
+    /// Installation/Project/Station scope. The caller cannot broaden the
+    /// scope with a wildcard; package identity comes from prepared trusted
+    /// registry records and deployment identity from the attached manifest.
+    pub fn station_instance_inventory(
+        &self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+    ) -> Result<Vec<serde_json::Value>, &'static str> {
+        if installation_id.trim().is_empty()
+            || project_id.trim().is_empty()
+            || station_id.trim().is_empty()
+        {
+            return Err("invalid_station_scope");
+        }
+        let mut inventory = Vec::new();
+        for (key, record) in &self.current {
+            if key.installation_id != installation_id
+                || key.project_id != project_id
+                || key.station_id != station_id
+            {
+                continue;
+            }
+            if inventory.len() >= 512 {
+                return Err("station_inventory_limit_exceeded");
+            }
+            let identity = &record.prepared.spec.expected_identity;
+            let (manifest_id, manifest_sha256, point_count) =
+                match record.provisioned_manifest.as_ref() {
+                    Some(manifest) => (
+                        Some(manifest.manifest_id.clone()),
+                        Some(manifest.manifest_sha256.clone()),
+                        Some(manifest.point_ids.len()),
+                    ),
+                    None => (None, None, None),
+                };
+            inventory.push(serde_json::json!({
+                "installation_id": key.installation_id,
+                "project_id": key.project_id,
+                "station_id": key.station_id,
+                "driver_instance_id": key.driver_instance_id,
+                "worker_id": record.prepared.spec.id,
+                "profile_id": record.prepared.profile_id,
+                "artifact_generation": record.prepared.artifact_generation,
+                "instance_state": match record.state {
+                    HostInstanceState::Prepared => "prepared",
+                    HostInstanceState::Active => "active",
+                    HostInstanceState::Stopped => "stopped",
+                    HostInstanceState::Quarantined => "quarantined"
+                },
+                "driver_id": identity.driver_id,
+                "package_version": identity.package_version,
+                "package_sha256": identity.package_sha256,
+                "ipc_contract_version": identity.ipc_contract_version,
+                "capabilities": identity.capabilities,
+                "manifest_id": manifest_id,
+                "manifest_sha256": manifest_sha256,
+                "point_count": point_count,
+                "runtime_session_attached": record.active_session.is_some()
+            }));
+        }
+        inventory.sort_by(|a, b| {
+            a.get("driver_instance_id")
+                .and_then(serde_json::Value::as_str)
+                .cmp(&b.get("driver_instance_id").and_then(serde_json::Value::as_str))
+        });
+        Ok(inventory)
+    }
+
     pub fn get(
         &self,
         installation_id: &str,
