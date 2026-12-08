@@ -305,7 +305,7 @@ fn decode_signature_hex(value: &str) -> Option<[u8; 64]> {
         return None;
     }
     let mut output = [0u8; 64];
-    for (index, pair) in value.as_bytes().chunks_exact(2).enumerate() {
+    for (index, pair) in value.as_bytes().chunks(2).enumerate() {
         let digit = |byte: u8| match byte {
             b'0'..=b'9' => Some(byte - b'0'),
             b'a'..=b'f' => Some(byte - b'a' + 10),
@@ -906,9 +906,7 @@ mod tests {
 
     #[test]
     fn envelope_rejects_generation_mismatch() {
-        let mut compiled = match artifact().payload {
-            payload => payload,
-        };
+        let mut compiled = artifact().payload;
         compiled.deployment_generation = 13;
         let draft_bytes = serde_json::to_vec(&compiled).unwrap();
         let digest = hex_lower(&Sha256::digest(&draft_bytes));
