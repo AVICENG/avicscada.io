@@ -92,7 +92,11 @@ impl Principal {
             if let Some(id) = grant.installation_id.filter(|value| !value.trim().is_empty()) {
                 principal.installation_ids.insert(id);
             }
-            if let Some(id) = grant.project_id.filter(|value| !value.trim().is_empty()) {
+            if let Some(id) = grant
+                .project_id
+                .clone()
+                .filter(|value| !value.trim().is_empty())
+            {
                 principal.project_ids.insert(id);
             }
             if let (Some(project_id), Some(station_id)) = (
