@@ -16,7 +16,7 @@ permissions:
 jobs:
   html5-engineering-tree:
     name: HTML5 Engineering Tree / Node syntax and contract
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
