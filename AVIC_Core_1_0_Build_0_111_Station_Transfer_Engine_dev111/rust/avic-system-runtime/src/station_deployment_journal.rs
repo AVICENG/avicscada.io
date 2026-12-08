@@ -323,10 +323,11 @@ impl StationDeploymentJournalStore {
         Ok(())
     }
 
-    /// Mandatory target-side compatibility gate. The requirements are part of
-    /// the signed envelope; target facts must come from the trusted Supervisor
-    /// platform agent, never directly from Workbench/UI input.
-    pub fn stage_after_preflight(
+    /// Mandatory in-crate target-side compatibility gate. This is deliberately
+    /// not a public crate API: an HTTP/Workbench caller must never supply target
+    /// capabilities. The future Supervisor composition root must obtain these
+    /// facts from its authenticated platform/Worker inventory before calling.
+    pub(crate) fn stage_after_preflight(
         &mut self,
         signed: SignedStationDeploymentEnvelope,
         target: &StationTransferTarget,
