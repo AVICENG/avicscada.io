@@ -631,6 +631,38 @@ pub(crate) mod signature_tests {
     }
 
     #[test]
+    fn signed_envelope_binds_exact_station_artifact_id_into_runtime_identity() {
+        let (signed, trusted) = fixture_signed_envelope();
+        let mut manifests = fixture_manifest_set();
+        let identity = manifests
+            .seal_deployment_identity_for_signed_envelope(&signed, &trusted)
+            .unwrap();
+        assert_eq!(
+            identity.station_artifact_id(),
+            Some(signed.envelope.payload.artifact_id.as_str())
+        );
+        assert_eq!(
+            identity.generation(),
+            signed.envelope.payload.generation
+        );
+    }
+
+    #[test]
+    fn runtime_identity_rejects_tampered_signed_station_artifact() {
+        let (mut signed, trusted) = fixture_signed_envelope();
+        signed.envelope.payload.artifact_id = format!("sta-{}", "b".repeat(64));
+        let mut manifests = fixture_manifest_set();
+        assert_eq!(
+            manifests.seal_deployment_identity_for_signed_envelope(&signed, &trusted),
+            Err(crate::station_manifest_set::StationManifestSetError::DeploymentSignatureInvalid)
+        );
+        assert_eq!(
+            manifests.deployment_identity().unwrap().station_artifact_id(),
+            None
+        );
+    }
+
+    #[test]
     fn rejects_unknown_key_and_wrong_public_key() {
         let signing_key = SigningKey::from_bytes(&[7u8; 32]);
         let envelope = StationDeploymentEnvelope::from_verified_manifest_set(
