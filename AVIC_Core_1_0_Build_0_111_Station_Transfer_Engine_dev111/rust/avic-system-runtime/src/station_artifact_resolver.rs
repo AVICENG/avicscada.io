@@ -759,7 +759,10 @@ mod windows_trust_io {
             length: std::mem::size_of::<ObjectAttributes>() as u32,
             root_directory: ptr::null_mut(),
             object_name: &root_name,
-            attributes: OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE,
+            // The initial DOS drive mapping (`\\??\\C:`) is a system symbolic link;
+            // resolve that one trusted namespace hop, then reject reparse points
+            // on the opened volume-root HANDLE and every HANDLE-relative child.
+            attributes: OBJ_CASE_INSENSITIVE,
             security_descriptor: ptr::null(),
             security_quality_of_service: ptr::null(),
         };
