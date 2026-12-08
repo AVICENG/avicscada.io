@@ -360,6 +360,15 @@ impl StationDeploymentLedger {
         if self.staged.is_some() {
             return Err(StationDeploymentTransitionError::AlreadyStaged);
         }
+        // Do not allow another generation to be staged while the current
+        // activation is awaiting confirmation or rollback. Otherwise a
+        // second activation could overwrite the only confirmed rollback
+        // target with an unconfirmed generation.
+        if self.active.as_ref().is_some_and(|active| {
+            active.phase != StationDeploymentPhase::Confirmed
+        }) {
+            return Err(StationDeploymentTransitionError::InvalidTransition);
+        }
         if self.active.as_ref().is_some_and(|active| payload.generation <= active.generation) {
             return Err(StationDeploymentTransitionError::StaleGeneration);
         }
@@ -519,6 +528,12 @@ mod signature_tests {
         assert_eq!(ledger.stage(&signed, &trusted, "install-a", "project-a", "station-a").unwrap().phase,
             StationDeploymentPhase::Staged);
         assert_eq!(ledger.activate().unwrap().phase, StationDeploymentPhase::Activated);
+        // A second stage is forbidden until this generation is confirmed or
+        // rolled back; the previous confirmed generation must remain intact.
+        assert_eq!(
+            ledger.stage(&signed, &trusted, "install-a", "project-a", "station-a"),
+            Err(StationDeploymentTransitionError::InvalidTransition)
+        );
         assert_eq!(ledger.confirm().unwrap().phase, StationDeploymentPhase::Confirmed);
         assert_eq!(
             ledger.stage(&signed, &trusted, "install-a", "project-a", "station-a"),
