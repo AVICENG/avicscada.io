@@ -2255,8 +2255,7 @@ impl HostControlRequest {
             } => match instance_state.as_ref() {
                 Some((table, _)) => table
                     .station_instance_inventory(&installation_id, &project_id, &station_id)
-                    .map(|inventory| Value::Array(inventory))
-                    .map_err(|code| code),
+                    .map(Value::Array),
                 None => Err("durable_instance_state_unavailable"),
             },
             HostControlOperation::WorkerStatus { worker_id } => supervisor
