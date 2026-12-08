@@ -2512,15 +2512,36 @@ fn worker_inventory_value(
     let mut value = worker_status_value(status);
     if let Some(registered) = registry.and_then(|catalog| catalog.get(&status.id)) {
         let identity = &registered.spec.expected_identity;
-        let object = value.as_object_mut().expect("worker status is always an object");
+        let object = value
+            .as_object_mut()
+            .expect("worker status is always an object");
         object.insert("registered".to_owned(), Value::Bool(true));
-        object.insert("driver_id".to_owned(), Value::String(identity.driver_id.clone()));
-        object.insert("package_version".to_owned(), Value::String(identity.package_version.clone()));
-        object.insert("package_sha256".to_owned(), Value::String(identity.package_sha256.clone()));
-        object.insert("ipc_contract_version".to_owned(), Value::String(identity.ipc_contract_version.clone()));
+        object.insert(
+            "driver_id".to_owned(),
+            Value::String(identity.driver_id.clone()),
+        );
+        object.insert(
+            "package_version".to_owned(),
+            Value::String(identity.package_version.clone()),
+        );
+        object.insert(
+            "package_sha256".to_owned(),
+            Value::String(identity.package_sha256.clone()),
+        );
+        object.insert(
+            "ipc_contract_version".to_owned(),
+            Value::String(identity.ipc_contract_version.clone()),
+        );
         object.insert(
             "capabilities".to_owned(),
-            Value::Array(identity.capabilities.iter().cloned().map(Value::String).collect()),
+            Value::Array(
+                identity
+                    .capabilities
+                    .iter()
+                    .cloned()
+                    .map(Value::String)
+                    .collect(),
+            ),
         );
         object.insert(
             "runtime_profile".to_owned(),
@@ -2530,7 +2551,9 @@ fn worker_inventory_value(
         );
         object.insert("critical".to_owned(), Value::Bool(registered.critical));
     } else {
-        value.as_object_mut().expect("worker status is always an object")
+        value
+            .as_object_mut()
+            .expect("worker status is always an object")
             .insert("registered".to_owned(), Value::Bool(false));
     }
     value
@@ -2607,25 +2630,29 @@ mod dispatch_tests {
         let mut supervisor = crate::WorkerSupervisor::new();
         let registry = WorkerRegistry::empty();
         let mut table = HostInstanceTable::new();
-        let response: Value = serde_json::from_slice(
-            &inventory_request.dispatch_with_instance_state(
+        let response: Value =
+            serde_json::from_slice(&inventory_request.dispatch_with_instance_state(
                 &mut supervisor,
                 &registry,
                 &mut table,
                 None,
-            ),
-        )
-        .unwrap();
+            ))
+            .unwrap();
         assert_eq!(response["ok"], true);
         assert_eq!(response["result"], serde_json::json!([]));
 
         let missing_table_response: Value = serde_json::from_slice(
-            &request("station_worker_inventory", serde_json::json!({
-                "installation_id": "install-a",
-                "project_id": "project-a",
-                "station_id": "station-a"
-            })).dispatch(&mut supervisor),
-        ).unwrap();
+            &request(
+                "station_worker_inventory",
+                serde_json::json!({
+                    "installation_id": "install-a",
+                    "project_id": "project-a",
+                    "station_id": "station-a"
+                }),
+            )
+            .dispatch(&mut supervisor),
+        )
+        .unwrap();
         assert_eq!(
             missing_table_response["error"]["code"],
             "durable_instance_state_unavailable"
