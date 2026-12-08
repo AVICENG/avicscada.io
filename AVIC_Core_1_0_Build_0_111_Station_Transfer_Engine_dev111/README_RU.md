@@ -15,10 +15,11 @@
 
 - docs/ARCHITECTURE_RU.md — архитектура, границы ответственности и владение.
 - docs/BUILD_NEXT_RU.md — очередность реализации и критерии приёмки.
+- docs/MASTER_NIAGARA5_COMPLIANCE_MATRIX_RU.md — единая доказательная матрица Niagara 5 с readiness по 15 областям.
 - docs/ENGINEERING_WORKBENCH_RU.md — требования к HTML/JS Workbench.
 - docs/STATION_TRANSFER_DEV111_RU.md — целевая семантика переноса Station.
 - docs/DEPLOYMENT_MANAGER_DEV110_RU.md — целевая семантика deployment.
 
 ## Сборка
 
-Сборка и acceptance выполняются из Rust workspace. Поддержка Windows обязательна; Linux проверяется отдельно. До успешного прохождения CI на обеих ОС код не получает статус accepted.
+В текущем main Cargo workspace ещё не обнаружен. До его появления и успешного прохождения Rust CI на Windows и Linux Rust-код не считается собранным или accepted.
