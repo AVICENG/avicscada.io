@@ -683,7 +683,10 @@ mod tests {
             .iter()
             .all(|item| item.snapshot_generation == "generation-1"));
         assert_eq!(
-            compiled.iter().map(|item| item.station_id.as_str()).collect::<Vec<_>>(),
+            compiled
+                .iter()
+                .map(|item| item.station_id.as_str())
+                .collect::<Vec<_>>(),
             vec!["s", "s2"]
         );
         assert!(compiled
