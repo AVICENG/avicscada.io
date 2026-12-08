@@ -3641,6 +3641,75 @@ mod windows_resolver_integration_tests {
     }
 
 
+
+    #[test]
+    fn filesystem_resolver_rejects_installation_project_and_station_scope_mismatches() {
+        let root = temp_trust_root();
+        let key = SigningKey::from_bytes(&[31u8; 32]);
+        let keys_dir = root.join("keys");
+        std::fs::create_dir_all(&keys_dir).unwrap();
+        std::fs::write(
+            keys_dir.join("release-key-1.pub"),
+            hex(&key.verifying_key().to_bytes()),
+        ).unwrap();
+
+        let config = TrustStoreConfig::new(&root, vec!["release-key-1".to_owned()]).unwrap();
+        let resolver = FsStationArtifactManifestResolver::new(config).unwrap();
+        let scope = WorkerScope {
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            driver_instance_id: "driver-a".into(),
+            worker_id: "00000000-0000-4000-8000-000000000001".into(),
+        };
+
+        let cases = [
+            ("install-b", "project-a", "station-a", 31u64, "manifest-install"),
+            ("install-a", "project-b", "station-a", 32u64, "manifest-project"),
+            ("install-a", "project-a", "station-b", 33u64, "manifest-station"),
+        ];
+
+        for (installation_id, project_id, station_id, generation, manifest_id) in cases {
+            let manifest = json!({
+                "manifest_version": 1,
+                "installation_id": installation_id,
+                "project_id": project_id,
+                "station_id": station_id,
+                "driver_instance_id": "driver-a",
+                "profile_id": "modbus-profile-v1",
+                "protocol": "modbus-tcp",
+                "artifact_generation": generation,
+                "source_id": "source-a",
+                "point_bindings": [{
+                    "unit_id": 1,
+                    "function": 3,
+                    "address": 40001,
+                    "point_id": "supply_temp"
+                }]
+            }).to_string().into_bytes();
+            let signature = key.sign(&manifest);
+            let signature_envelope = json!({
+                "key_id": "release-key-1",
+                "signature_hex": hex(&signature.to_bytes())
+            }).to_string().into_bytes();
+            let digest = hex(&Sha256::digest(&manifest));
+            let artifact_dir = root.join("station-artifacts")
+                .join("install-a").join("project-a").join("station-a").join(manifest_id);
+            std::fs::create_dir_all(&artifact_dir).unwrap();
+            std::fs::write(artifact_dir.join("manifest.json"), &manifest).unwrap();
+            std::fs::write(artifact_dir.join("manifest.sig"), &signature_envelope).unwrap();
+
+            assert_eq!(
+                resolver.resolve(&scope, "modbus-profile-v1", manifest_id, &digest).unwrap_err(),
+                "station_manifest_scope_mismatch",
+                "scope mismatch must be rejected for manifest {manifest_id}"
+            );
+        }
+
+        drop(resolver);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn filesystem_resolver_rejects_manifest_id_path_traversal_before_open() {
         let root = temp_trust_root();
