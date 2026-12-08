@@ -5,7 +5,12 @@
 //! It is transport-neutral: HTTP callers must enforce user authentication,
 //! RBAC and request policy before invoking this read-only service.
 
-use crate::durable_project_store::{DurableProjectStore, DurableProjectStoreError};
+use crate::durable_project_store::{
+    DurableProjectStore, DurableProjectStoreError, ProjectStationSnapshot,
+};
+use crate::transactional_engineering_store::{
+    EngineeringConfigurationSnapshot, EngineeringSnapshotStoreError, TransactionalEngineeringStore,
+};
 use crate::tree_api::{
     breadcrumbs_with_station_resources, children_with_station_resources,
     search_with_station_resources, TreeError, TreeNode, TreePage, TreeQuery,
@@ -18,6 +23,7 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineeringTreeReadError {
     Store(DurableProjectStoreError),
+    Transactional(String),
     Projection(TreeError),
 }
 
@@ -45,14 +51,69 @@ pub struct StationDriverDetails {
 }
 
 #[derive(Clone, Debug)]
+enum EngineeringTreeStore {
+    Legacy(DurableProjectStore),
+    Transactional(TransactionalEngineeringStore),
+}
+
+#[derive(Clone, Debug)]
 pub struct EngineeringTreeReadService {
-    store: DurableProjectStore,
+    store: EngineeringTreeStore,
     registry: BlockTypeRegistry,
 }
 
 impl EngineeringTreeReadService {
+    /// Transitional constructor for existing legacy project stores.
+    /// New Workbench compositions should use new_transactional.
     pub fn new(store: DurableProjectStore, registry: BlockTypeRegistry) -> Self {
-        Self { store, registry }
+        Self {
+            store: EngineeringTreeStore::Legacy(store),
+            registry,
+        }
+    }
+
+    /// Read the canonical Project + Station snapshot from one committed
+    /// transaction manifest. No legacy current-file fallback is permitted.
+    pub fn new_transactional(
+        store: TransactionalEngineeringStore,
+        registry: BlockTypeRegistry,
+    ) -> Self {
+        Self {
+            store: EngineeringTreeStore::Transactional(store),
+            registry,
+        }
+    }
+
+    fn load_snapshot(
+        &self,
+        project_id: &str,
+    ) -> Result<ProjectStationSnapshot, EngineeringTreeReadError> {
+        match &self.store {
+            EngineeringTreeStore::Legacy(store) => store
+                .load_project_station_snapshot(project_id, &self.registry)
+                .map_err(EngineeringTreeReadError::Store),
+            EngineeringTreeStore::Transactional(store) => {
+                let current = store
+                    .load_current(&self.registry)
+                    .map_err(|error: EngineeringSnapshotStoreError| {
+                        EngineeringTreeReadError::Transactional(format!("{error:?}"))
+                    })?;
+                let Some((_transaction_id, snapshot, _actor)) = current else {
+                    return Err(EngineeringTreeReadError::Store(
+                        DurableProjectStoreError::NotFound(project_id.to_owned()),
+                    ));
+                };
+                if snapshot.project.id != project_id {
+                    return Err(EngineeringTreeReadError::Store(
+                        DurableProjectStoreError::NotFound(project_id.to_owned()),
+                    ));
+                }
+                Ok(ProjectStationSnapshot {
+                    project: snapshot.project,
+                    station_documents: snapshot.stations,
+                })
+            }
+        }
     }
 
     /// Return a bounded page of direct children from one persisted snapshot.
@@ -61,10 +122,7 @@ impl EngineeringTreeReadService {
         project_id: &str,
         query: &TreeQuery,
     ) -> Result<TreePage, EngineeringTreeReadError> {
-        let snapshot = self
-            .store
-            .load_project_station_snapshot(project_id, &self.registry)
-            .map_err(EngineeringTreeReadError::Store)?;
+        let snapshot = self.load_snapshot(project_id)?;
         children_with_station_resources(&snapshot.project, &snapshot.station_documents, query)
             .map_err(EngineeringTreeReadError::Projection)
     }
@@ -292,6 +350,52 @@ mod tests {
             }],
             discovery_inbox: vec![],
         }
+    }
+
+    #[test]
+    fn read_service_projects_committed_transactional_snapshot() {
+        let (registry, project, root) = fixture();
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit(
+                "transaction-1",
+                None,
+                &EngineeringConfigurationSnapshot {
+                    project,
+                    stations: vec![station_fixture()],
+                    bindings: vec![],
+                },
+                "engineer-a",
+                &registry,
+            )
+            .unwrap();
+        let service = EngineeringTreeReadService::new_transactional(store, registry);
+
+        let page = service
+            .children(
+                "site-a",
+                &TreeQuery {
+                    parent_id: "application/scada-app".into(),
+                    offset: 0,
+                    limit: DEFAULT_PAGE_SIZE,
+                },
+            )
+            .unwrap();
+        assert!(page
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::Station));
+        assert_eq!(service.search("site-a", "Main Station", 20).unwrap().len(), 1);
+        assert_eq!(
+            service
+                .station_point_catalog("site-a", "scada-app", "station-a")
+                .unwrap()
+                .unwrap()
+                .point_ids,
+            vec!["space.temp"]
+        );
+        drop(service);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
