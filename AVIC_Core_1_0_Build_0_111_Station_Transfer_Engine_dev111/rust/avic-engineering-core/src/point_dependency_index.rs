@@ -6,6 +6,8 @@
 //! Graphics, alarm, history and schedule consumers are added only when their
 //! canonical persisted models exist.
 use crate::point_binding_store::{FbdPointBinding, StationBindingDocument};
+use crate::point_binding_contract::point_value_type_to_port_type;
+use crate::{BlockTypeRegistry, PortDirection};
 use crate::project_model::SystemProject;
 use crate::station_model::{PointOwner, StationDomainDocument};
 use std::collections::BTreeMap;
@@ -58,6 +60,7 @@ impl PointDependencyIndex {
         station_document: &StationDomainDocument,
         station_id: &str,
         binding_documents: &[StationBindingDocument],
+        registry: &BlockTypeRegistry,
     ) -> Result<Self, PointDependencyIndexError> {
         if project.id != station_document.project_id {
             return Err(PointDependencyIndexError::ProjectStationMismatch);
@@ -81,6 +84,18 @@ impl PointDependencyIndex {
             if let PointOwner::FbdDerived { application_id, block_id, port_id } = &point.owner {
                 if application_id != &application.id || point.id.trim().is_empty()
                     || block_id.trim().is_empty() || port_id.trim().is_empty() {
+                    return Err(PointDependencyIndexError::InvalidReference(point.id.clone()));
+                }
+                let block = application.graph.blocks.iter()
+                    .find(|block| block.id == *block_id)
+                    .ok_or_else(|| PointDependencyIndexError::InvalidReference(block_id.clone()))?;
+                let descriptor = registry.get(&block.type_id, block.type_version)
+                    .ok_or_else(|| PointDependencyIndexError::InvalidReference(block_id.clone()))?;
+                let port = descriptor.ports.iter().find(|port| port.id == *port_id)
+                    .ok_or_else(|| PointDependencyIndexError::InvalidReference(port_id.clone()))?;
+                let point_type = point_value_type_to_port_type(&point.value_type)
+                    .map_err(|_| PointDependencyIndexError::InvalidReference(point.id.clone()))?;
+                if port.direction != PortDirection::Output || port.value_type != point_type {
                     return Err(PointDependencyIndexError::InvalidReference(point.id.clone()));
                 }
                 let dependency = PointDependency {
@@ -115,11 +130,21 @@ impl PointDependencyIndex {
                         port_id: binding.port_id.clone(),
                     });
                 }
-                if !application.graph.blocks.iter().any(|block| block.id == binding.block_id) {
-                    return Err(PointDependencyIndexError::InvalidReference(binding.block_id.clone()));
+                let block = application.graph.blocks.iter()
+                    .find(|block| block.id == binding.block_id)
+                    .ok_or_else(|| PointDependencyIndexError::InvalidReference(binding.block_id.clone()))?;
+                let descriptor = registry.get(&block.type_id, block.type_version)
+                    .ok_or_else(|| PointDependencyIndexError::InvalidReference(binding.block_id.clone()))?;
+                let port = descriptor.ports.iter().find(|port| port.id == binding.port_id)
+                    .ok_or_else(|| PointDependencyIndexError::InvalidReference(binding.port_id.clone()))?;
+                if port.direction != PortDirection::Input {
+                    return Err(PointDependencyIndexError::InvalidReference(binding.port_id.clone()));
                 }
-                if !index.by_point.contains_key(&binding.point_id) {
-                    return Err(PointDependencyIndexError::PointNotFound(binding.point_id.clone()));
+                let point = station.points.iter().find(|point| point.id == binding.point_id)
+                    .ok_or_else(|| PointDependencyIndexError::PointNotFound(binding.point_id.clone()))?;
+                if point.revision != binding.point_revision
+                    || point_value_type_to_port_type(&point.value_type).map_or(true, |point_type| point_type != port.value_type) {
+                    return Err(PointDependencyIndexError::InvalidReference(binding.point_id.clone()));
                 }
                 let dependency = PointDependency {
                     point_id: binding.point_id.clone(),
@@ -200,7 +225,7 @@ mod tests {
     use crate::{standard_logic_block_registry, BlockTypeDescriptor, PortDescriptor, PortDirection,
         PortType, ScalarType, Unit, InputCardinality, FbdGraph, GraphBlock};
 
-    fn fixture() -> (SystemProject, StationDomainDocument) {
+    fn fixture() -> (SystemProject, StationDomainDocument, BlockTypeRegistry) {
         let mut registry = standard_logic_block_registry().unwrap();
         registry.register(BlockTypeDescriptor {
             type_id: "avic.test.point_sink".into(), version: 1, stateful: false,
@@ -210,7 +235,7 @@ mod tests {
                 cardinality: Some(InputCardinality::RequiredSingle),
             }],
         }).unwrap();
-        let _ = registry;
+
         let project = SystemProject {
             id: "p".into(), name: "Project".into(), revision: 1,
             applications: vec![Application {
@@ -245,7 +270,7 @@ mod tests {
                 points: vec![point, derived],
             }], discovery_inbox: vec![],
         };
-        (project, station)
+        (project, station, registry)
     }
 
     fn bindings() -> StationBindingDocument {
@@ -262,8 +287,8 @@ mod tests {
 
     #[test]
     fn indexes_fbd_consumers_and_derived_point_owners() {
-        let (project, station) = fixture();
-        let index = PointDependencyIndex::build(&project, &station, "s", &[bindings()]).unwrap();
+        let (project, station, registry) = fixture();
+        let index = PointDependencyIndex::build(&project, &station, "s", &[bindings()], &registry).unwrap();
         assert_eq!(index.dependencies_for_point("space.temp").len(), 1);
         assert_eq!(index.dependencies_for_point("calc.temp").len(), 1);
         assert_eq!(index.dependencies_for_fbd_block("a", "sink").len(), 2);
@@ -274,24 +299,24 @@ mod tests {
         let (project, station) = fixture();
         let index = PointDependencyIndex::build(&project, &station, "s", &[bindings()]).unwrap();
         let dependencies = index.ensure_point_has_no_consumers("space.temp").unwrap_err();
-        assert!(matches!(dependencies[0].consumer, PointDependencyConsumer::FbdInput { .. }));
+        assert!(matches!(&dependencies[0].consumer, PointDependencyConsumer::FbdInput { .. }));
     }
 
     #[test]
     fn fbd_block_delete_is_blocked_while_point_references_its_output() {
-        let (project, station) = fixture();
-        let index = PointDependencyIndex::build(&project, &station, "s", &[]).unwrap();
+        let (project, station, registry) = fixture();
+        let index = PointDependencyIndex::build(&project, &station, "s", &[], &registry).unwrap();
         let dependencies = index.ensure_fbd_block_has_no_point_dependencies("a", "sink").unwrap_err();
         assert!(matches!(dependencies[0].consumer, PointDependencyConsumer::FbdDerivedOutput { .. }));
     }
 
     #[test]
     fn stale_binding_snapshot_fails_closed() {
-        let (project, station) = fixture();
+        let (project, station, registry) = fixture();
         let mut document = bindings();
         document.station_document_revision = 0;
         assert!(matches!(
-            PointDependencyIndex::build(&project, &station, "s", &[document]),
+            PointDependencyIndex::build(&project, &station, "s", &[document], &registry),
             Err(PointDependencyIndexError::StaleBindingDocument)
         ));
     }
