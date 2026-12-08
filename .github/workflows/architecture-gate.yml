@@ -1843,6 +1843,7 @@ jobs:
           grep -Fq 'ee5fc750d16e0efed541029c61904046d51b6d084fe277bdc05cfe692f5efbf2' "$audit"
           grep -Fq 'modified_record_fails_verification_and_open_fails_closed' "$audit"
           grep -Fq 'reordered_records_fail_verification' "$audit"
+          grep -Fq 'missing_terminal_newline_fails_closed' "$audit"
           grep -Fq 'trusted_head_detects_valid_tail_truncation' "$audit"
           grep -Fq 'concurrent_appends_are_serialized_and_remain_verifiable' "$audit"
           api="$root/avic-engineering-api/src/lib.rs"
