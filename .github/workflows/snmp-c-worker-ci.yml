@@ -1,35 +1,109 @@
 name: AVIC SNMP C Worker CI
+
 on:
   pull_request:
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker/**'
       - '.github/workflows/snmp-c-worker-ci.yml'
       - '.github/workflows/architecture-gate.yml'
+  push:
+    branches:
+      - main
+      - feat/rust-only-python-removal-v1
+    paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker/**'
       - '.github/workflows/snmp-c-worker-ci.yml'
-      - uses: actions/checkout@v4
-      - name: Install Linux Jansson dependency
+      - '.github/workflows/architecture-gate.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avic-snmp-c-worker-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: SNMP C Worker / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Linux native dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libjansson-dev
-      - name: Install Windows Jansson dependency
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libjansson-dev
+
+      - name: Install Windows UCRT64 native dependencies
         if: runner.os == 'Windows'
-        run: vcpkg install jansson:x64-windows
-      - name: Configure Linux
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-jansson
+
+      - name: Configure SNMP Worker (Linux)
         if: runner.os == 'Linux'
-        run: cmake -S AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker -B build/snmp-c-worker -DBUILD_TESTING=ON
-      - name: Configure Windows
+        run: cmake -S native-workers/snmp-c-worker -B build/snmp-c-worker -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+
+      - name: Build and test SNMP Worker (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cmake --build build/snmp-c-worker --parallel 2
+          ctest --test-dir build/snmp-c-worker --output-on-failure
+
+      - name: Configure, build and test SNMP Worker (Windows UCRT64)
         if: runner.os == 'Windows'
-        run: cmake -S AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker -B build/snmp-c-worker -DBUILD_TESTING=ON -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
-      - name: Build
-        run: cmake --build build/snmp-c-worker --config Release --parallel 2
-      - name: Test
-        run: ctest --test-dir build/snmp-c-worker -C Release --output-on-failure
-      - uses: actions/checkout@v4
-      - name: Install Jansson dependency
-        run: sudo apt-get update && sudo apt-get install -y libjansson-dev
-      - name: Configure ASan/UBSan
-        run: cmake -S AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/snmp-c-worker -B build/snmp-sanitized -DBUILD_TESTING=ON -DCMAKE_C_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer'
-      - name: Build
-        run: cmake --build build/snmp-sanitized --parallel 2
-      - name: Test
-        run: ctest --test-dir build/snmp-sanitized --output-on-failure
+        shell: msys2 {0}
+        run: |
+          cmake -G Ninja -S native-workers/snmp-c-worker -B build/snmp-c-worker -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          cmake --build build/snmp-c-worker --parallel 2
+          ctest --test-dir build/snmp-c-worker --output-on-failure
+
+  sanitizer:
+    name: SNMP C Worker / ASan + UBSan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libjansson-dev
+
+      - name: Configure with sanitizers
+        run: cmake -S native-workers/snmp-c-worker -B build/snmp-c-worker-sanitized -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DAVIC_ENABLE_SANITIZERS=ON
+
+      - name: Build sanitized targets
+        run: cmake --build build/snmp-c-worker-sanitized --parallel 2
+
+      - name: Run ASan + UBSan tests
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: ctest --test-dir build/snmp-c-worker-sanitized --output-on-failure
