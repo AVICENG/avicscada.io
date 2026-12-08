@@ -1092,6 +1092,53 @@ mod tests {
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 
+    #[test]
+    fn security_core_station_grants_are_preserved_without_project_expansion() {
+        let security_principal = avic_security_core::rbac::Principal::from_roles_and_grants(
+            "station-operator",
+            Vec::<String>::new(),
+            [avic_security_core::rbac::Grant {
+                permission_id: "point.read".to_owned(),
+                installation_id: None,
+                project_id: Some("site-a".to_owned()),
+                station_id: Some("station-a".to_owned()),
+            }],
+        )
+        .unwrap();
+        let principal = EngineeringPrincipal::from_security_principal(
+            "station-operator",
+            [TREE_READ_SCOPE.to_owned(), RUNTIME_READ_SCOPE.to_owned()],
+            &security_principal,
+        );
+        assert!(!principal.can_read_project("site-a"));
+        assert!(principal.can_read_station("site-a", "station-a"));
+        assert!(!principal.can_read_station("site-a", "station-b"));
+        assert!(!principal.can_read_station("site-b", "station-a"));
+    }
+
+    #[tokio::test]
+    async fn station_only_grant_cannot_browse_project_tree() {
+        let (app, _root) = fixture_router();
+        let principal = EngineeringPrincipal::new_scoped(
+            "station-operator",
+            [TREE_READ_SCOPE.to_owned()],
+            Vec::<String>::new(),
+            Vec::<String>::new(),
+            [("site-a".to_owned(), "station-a".to_owned())],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/tree/children?parent_id=project%2Fsite-a")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
     #[tokio::test]
     async fn runtime_point_overlay_requires_its_own_explicit_scope() {
         let (app, _root) = fixture_router();
