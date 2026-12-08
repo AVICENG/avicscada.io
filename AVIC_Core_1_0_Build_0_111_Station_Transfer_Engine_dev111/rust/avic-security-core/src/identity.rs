@@ -57,7 +57,9 @@ impl fmt::Display for PasswordHashError {
             Self::HashingFailed => f.write_str("password hashing failed"),
             Self::MalformedHash => f.write_str("stored password hash is malformed"),
             Self::UnsupportedAlgorithm => f.write_str("stored password hash is not Argon2id v19"),
-            Self::UnsafeParameters => f.write_str("stored Argon2id parameters exceed the AVIC verification budget"),
+            Self::UnsafeParameters => {
+                f.write_str("stored Argon2id parameters exceed the AVIC verification budget")
+            }
         }
     }
 }
@@ -77,9 +79,18 @@ impl PasswordHashRecord {
         if parsed.algorithm.as_str() != "argon2id" || parsed.version != Some(19) {
             return Err(PasswordHashError::UnsupportedAlgorithm);
         }
-        let memory = parsed.params.get_decimal("m").ok_or(PasswordHashError::MalformedHash)?;
-        let time = parsed.params.get_decimal("t").ok_or(PasswordHashError::MalformedHash)?;
-        let parallelism = parsed.params.get_decimal("p").ok_or(PasswordHashError::MalformedHash)?;
+        let memory = parsed
+            .params
+            .get_decimal("m")
+            .ok_or(PasswordHashError::MalformedHash)?;
+        let time = parsed
+            .params
+            .get_decimal("t")
+            .ok_or(PasswordHashError::MalformedHash)?;
+        let parallelism = parsed
+            .params
+            .get_decimal("p")
+            .ok_or(PasswordHashError::MalformedHash)?;
         if memory < 8 * parallelism
             || time == 0
             || parallelism == 0
@@ -169,7 +180,9 @@ mod tests {
     fn hashes_with_avic_argon2id_profile_and_verifies_password() {
         let password = "IndustrialAVIC2026";
         let record = hash_password(password).unwrap();
-        assert!(record.as_encoded().starts_with("$argon2id$v=19$m=65536,t=3,p=2$"));
+        assert!(record
+            .as_encoded()
+            .starts_with("$argon2id$v=19$m=65536,t=3,p=2$"));
         assert!(!record.needs_rehash());
         assert!(record.verify(password));
         assert!(!record.verify("IndustrialAVIC2027"));
@@ -207,8 +220,7 @@ mod tests {
 
     #[test]
     fn rejects_argon2_parameters_above_verification_budget() {
-        let excessive_memory =
-            "$argon2id$v=19$m=131072,t=3,p=2$c2FsdHNhbHQ$YWJj";
+        let excessive_memory = "$argon2id$v=19$m=131072,t=3,p=2$c2FsdHNhbHQ$YWJj";
         assert!(matches!(
             PasswordHashRecord::from_encoded(excessive_memory),
             Err(PasswordHashError::UnsafeParameters)

@@ -74,7 +74,13 @@ impl EngineeringPrincipal {
         scopes: impl IntoIterator<Item = String>,
         project_ids: impl IntoIterator<Item = String>,
     ) -> Self {
-        Self::new_scoped(subject, scopes, Vec::<String>::new(), project_ids, Vec::new())
+        Self::new_scoped(
+            subject,
+            scopes,
+            Vec::<String>::new(),
+            project_ids,
+            Vec::new(),
+        )
     }
 
     pub fn new_scoped(
@@ -533,9 +539,7 @@ pub fn router_with_runtime_registry(
 
 async fn require_authenticated_principal(request: Request<Body>, next: Next) -> Response {
     match request.extensions().get::<EngineeringPrincipal>() {
-        Some(principal) if !principal.subject.trim().is_empty() => {
-            secured(next.run(request).await)
-        }
+        Some(principal) if !principal.subject.trim().is_empty() => secured(next.run(request).await),
         _ => secured(ApiError::Unauthorized.into_response()),
     }
 }
@@ -1129,10 +1133,8 @@ mod tests {
             }],
         )
         .unwrap();
-        let principal = EngineeringPrincipal::from_security_principal(
-            "station-operator",
-            &security_principal,
-        );
+        let principal =
+            EngineeringPrincipal::from_security_principal("station-operator", &security_principal);
         assert!(!principal.scopes.contains(TREE_READ_SCOPE));
         assert!(principal.scopes.contains(RUNTIME_READ_SCOPE));
         assert!(!principal.can_read_project("site-a"));

@@ -77,14 +77,19 @@ impl Principal {
         };
 
         for role in &roles {
-            principal
-                .permissions
-                .extend(role_permissions(role).iter().map(|permission| (*permission).to_owned()));
+            principal.permissions.extend(
+                role_permissions(role)
+                    .iter()
+                    .map(|permission| (*permission).to_owned()),
+            );
         }
 
         for grant in grants {
             if grant.permission_id.trim().is_empty()
-                || grant.permission_id.bytes().any(|byte| byte.is_ascii_whitespace())
+                || grant
+                    .permission_id
+                    .bytes()
+                    .any(|byte| byte.is_ascii_whitespace())
             {
                 continue;
             }
@@ -99,9 +104,7 @@ impl Principal {
                 (_, Some(project_id), None) if !project_id.trim().is_empty() => {
                     principal.project_ids.insert(project_id);
                 }
-                (Some(installation_id), None, None)
-                    if !installation_id.trim().is_empty() =>
-                {
+                (Some(installation_id), None, None) if !installation_id.trim().is_empty() => {
                     principal.installation_ids.insert(installation_id);
                 }
                 _ => {}
@@ -125,56 +128,140 @@ impl Principal {
 pub fn role_permissions(role_id: &str) -> &'static [&'static str] {
     match role_id {
         "customer_administrator" => &[
-            "project.read", "station.read", "point.read", "point.write",
-            "alarm.read", "alarm.acknowledge", "trend.read", "report.read",
-            "report.export", "schedule.configure", "user.manage", "backup.create",
+            "project.read",
+            "station.read",
+            "point.read",
+            "point.write",
+            "alarm.read",
+            "alarm.acknowledge",
+            "trend.read",
+            "report.read",
+            "report.export",
+            "schedule.configure",
+            "user.manage",
+            "backup.create",
         ],
         "system_administrator" => &["*"],
         "project_administrator" => &[
-            "project.read", "project.configure", "station.read", "station.start",
-            "station.stop", "point.read", "point.create", "point.delete", "point.write",
-            "logic.read", "logic.edit", "logic.deploy", "driver.install", "driver.configure",
-            "alarm.read", "alarm.acknowledge", "audit.read",
+            "project.read",
+            "project.configure",
+            "station.read",
+            "station.start",
+            "station.stop",
+            "point.read",
+            "point.create",
+            "point.delete",
+            "point.write",
+            "logic.read",
+            "logic.edit",
+            "logic.deploy",
+            "driver.install",
+            "driver.configure",
+            "alarm.read",
+            "alarm.acknowledge",
+            "audit.read",
         ],
         "engineer" => &[
-            "project.read", "station.read", "station.start", "station.stop",
-            "point.read", "point.create", "point.write", "logic.read", "logic.edit",
-            "logic.deploy", "driver.configure", "alarm.read", "alarm.acknowledge",
+            "project.read",
+            "station.read",
+            "station.start",
+            "station.stop",
+            "point.read",
+            "point.create",
+            "point.write",
+            "logic.read",
+            "logic.edit",
+            "logic.deploy",
+            "driver.configure",
+            "alarm.read",
+            "alarm.acknowledge",
         ],
         "operator" => &[
-            "project.read", "station.read", "point.read", "point.write",
-            "alarm.read", "alarm.acknowledge",
+            "project.read",
+            "station.read",
+            "point.read",
+            "point.write",
+            "alarm.read",
+            "alarm.acknowledge",
         ],
         "dispatcher" => &[
-            "project.read", "station.read", "point.read", "alarm.read", "alarm.acknowledge",
+            "project.read",
+            "station.read",
+            "point.read",
+            "alarm.read",
+            "alarm.acknowledge",
         ],
         "viewer" => &["project.read", "station.read", "point.read", "alarm.read"],
         "avic_viewer" => &[
-            "project.read", "station.read", "point.read", "graphics.read",
-            "alarm.read", "trend.read", "event.read",
+            "project.read",
+            "station.read",
+            "point.read",
+            "graphics.read",
+            "alarm.read",
+            "trend.read",
+            "event.read",
         ],
         "avic_operator" => &[
-            "project.read", "station.read", "point.read", "graphics.read", "alarm.read",
-            "alarm.acknowledge", "event.read", "trend.read",
-            "equipment.command.start", "equipment.command.stop",
+            "project.read",
+            "station.read",
+            "point.read",
+            "graphics.read",
+            "alarm.read",
+            "alarm.acknowledge",
+            "event.read",
+            "trend.read",
+            "equipment.command.start",
+            "equipment.command.stop",
         ],
         "avic_senior_operator" => &[
-            "project.read", "station.read", "point.read", "graphics.read", "alarm.read",
-            "alarm.acknowledge", "event.read", "trend.read",
-            "equipment.command.start", "equipment.command.stop", "setpoint.write",
-            "schedule.configure", "equipment.manual_mode",
+            "project.read",
+            "station.read",
+            "point.read",
+            "graphics.read",
+            "alarm.read",
+            "alarm.acknowledge",
+            "event.read",
+            "trend.read",
+            "equipment.command.start",
+            "equipment.command.stop",
+            "setpoint.write",
+            "schedule.configure",
+            "equipment.manual_mode",
         ],
         "avic_engineer" => &[
-            "project.read", "project.configure", "station.read", "station.start",
-            "station.stop", "point.read", "point.create", "point.write", "graphics.read",
-            "graphics.configure", "graphics.binding.configure", "graphics.publish",
-            "alarm.read", "alarm.acknowledge", "event.read", "trend.read",
-            "schedule.configure", "logic.read", "logic.edit", "logic.deploy",
-            "driver.configure", "network.discovery",
+            "project.read",
+            "project.configure",
+            "station.read",
+            "station.start",
+            "station.stop",
+            "point.read",
+            "point.create",
+            "point.write",
+            "graphics.read",
+            "graphics.configure",
+            "graphics.binding.configure",
+            "graphics.publish",
+            "alarm.read",
+            "alarm.acknowledge",
+            "event.read",
+            "trend.read",
+            "schedule.configure",
+            "logic.read",
+            "logic.edit",
+            "logic.deploy",
+            "driver.configure",
+            "network.discovery",
         ],
         "avic_security_admin" => &[
-            "project.read", "station.read", "point.read", "graphics.read",
-            "alarm.read", "event.read", "audit.read", "user.manage", "role.assign",
+            "project.read",
+            "station.read",
+            "point.read",
+            "graphics.read",
+            "alarm.read",
+            "event.read",
+            "audit.read",
+            "user.manage",
+            "role.assign",
             "security.configure",
         ],
         _ => &[],
@@ -194,24 +281,28 @@ impl AuthorizationService {
         project_id: Option<&str>,
         station_id: Option<&str>,
     ) -> Result<(), AccessDenied> {
-        if !principal.permissions.contains(permission_id)
-            && !principal.permissions.contains("*")
-        {
+        if !principal.permissions.contains(permission_id) && !principal.permissions.contains("*") {
             return Err(AccessDenied {
                 reason: AccessDeniedReason::MissingPermission,
             });
         }
 
         let allowed = match scope {
-            Scope::Installation => installation_id
-                .is_some_and(|id| principal.installation_ids.contains(id) || principal.installation_ids.contains("*")),
-            Scope::Project => project_id
-                .is_some_and(|id| principal.project_ids.contains(id) || principal.project_ids.contains("*")),
+            Scope::Installation => installation_id.is_some_and(|id| {
+                principal.installation_ids.contains(id) || principal.installation_ids.contains("*")
+            }),
+            Scope::Project => project_id.is_some_and(|id| {
+                principal.project_ids.contains(id) || principal.project_ids.contains("*")
+            }),
             Scope::Station => project_id
                 .zip(station_id)
                 .is_some_and(|(project, station)| {
-                    principal.station_grants.contains(&(project.to_owned(), station.to_owned()))
-                        || principal.station_grants.contains(&("*".to_owned(), "*".to_owned()))
+                    principal
+                        .station_grants
+                        .contains(&(project.to_owned(), station.to_owned()))
+                        || principal
+                            .station_grants
+                            .contains(&("*".to_owned(), "*".to_owned()))
                 }),
         };
         if allowed {
@@ -250,11 +341,27 @@ mod tests {
         .unwrap();
         let authorization = AuthorizationService;
         assert!(authorization
-            .require(&principal, "station.read", Scope::Station, None, None, Some("station-A"))
+            .require(
+                &principal,
+                "station.read",
+                Scope::Station,
+                None,
+                None,
+                Some("station-A")
+            )
             .is_ok());
         assert_eq!(
-            authorization.require(&principal, "station.read", Scope::Station, None, None, Some("station-B")),
-            Err(AccessDenied { reason: AccessDeniedReason::StationScopeDenied })
+            authorization.require(
+                &principal,
+                "station.read",
+                Scope::Station,
+                None,
+                None,
+                Some("station-B")
+            ),
+            Err(AccessDenied {
+                reason: AccessDeniedReason::StationScopeDenied
+            })
         );
     }
 
@@ -267,7 +374,14 @@ mod tests {
         )
         .unwrap();
         assert!(AuthorizationService
-            .require(&principal, "license.manage", Scope::Installation, Some("install-1"), None, None)
+            .require(
+                &principal,
+                "license.manage",
+                Scope::Installation,
+                Some("install-1"),
+                None,
+                None
+            )
             .is_ok());
     }
 
@@ -288,8 +402,17 @@ mod tests {
         assert!(!principal.permissions.contains("user.manage"));
         assert!(!principal.project_ids.contains("*"));
         assert_eq!(
-            AuthorizationService.require(&principal, "user.manage", Scope::Project, None, Some("project-A"), None),
-            Err(AccessDenied { reason: AccessDeniedReason::MissingPermission })
+            AuthorizationService.require(
+                &principal,
+                "user.manage",
+                Scope::Project,
+                None,
+                Some("project-A"),
+                None
+            ),
+            Err(AccessDenied {
+                reason: AccessDeniedReason::MissingPermission
+            })
         );
     }
 
@@ -316,7 +439,10 @@ mod tests {
         let principal = Principal::from_roles_and_grants(
             "viewer-1",
             ["unknown-role".to_owned()],
-            [grant("  ", "station-A"), grant("invalid permission", "station-A")],
+            [
+                grant("  ", "station-A"),
+                grant("invalid permission", "station-A"),
+            ],
         )
         .unwrap();
         assert!(principal.permissions.is_empty());
@@ -351,7 +477,9 @@ mod tests {
                 Some("project-B"),
                 Some("station-A"),
             ),
-            Err(AccessDenied { reason: AccessDeniedReason::StationScopeDenied })
+            Err(AccessDenied {
+                reason: AccessDeniedReason::StationScopeDenied
+            })
         );
     }
 
@@ -368,7 +496,9 @@ mod tests {
             }],
         )
         .unwrap();
-        assert!(principal.station_grants.contains(&("project-A".to_owned(), "station-A".to_owned())));
+        assert!(principal
+            .station_grants
+            .contains(&("project-A".to_owned(), "station-A".to_owned())));
         assert!(principal.project_ids.is_empty());
         assert!(principal.installation_ids.is_empty());
     }
@@ -395,11 +525,27 @@ mod tests {
         )
         .unwrap();
         assert!(AuthorizationService
-            .require(&principal, "project.read", Scope::Project, None, Some("project-A"), None)
+            .require(
+                &principal,
+                "project.read",
+                Scope::Project,
+                None,
+                Some("project-A"),
+                None
+            )
             .is_ok());
         assert_eq!(
-            AuthorizationService.require(&principal, "project.read", Scope::Project, None, Some("project-B"), None),
-            Err(AccessDenied { reason: AccessDeniedReason::ProjectScopeDenied })
+            AuthorizationService.require(
+                &principal,
+                "project.read",
+                Scope::Project,
+                None,
+                Some("project-B"),
+                None
+            ),
+            Err(AccessDenied {
+                reason: AccessDeniedReason::ProjectScopeDenied
+            })
         );
     }
 
@@ -417,11 +563,27 @@ mod tests {
         )
         .unwrap();
         assert!(AuthorizationService
-            .require(&principal, "license.manage", Scope::Installation, Some("install-A"), None, None)
+            .require(
+                &principal,
+                "license.manage",
+                Scope::Installation,
+                Some("install-A"),
+                None,
+                None
+            )
             .is_ok());
         assert_eq!(
-            AuthorizationService.require(&principal, "license.manage", Scope::Installation, Some("install-B"), None, None),
-            Err(AccessDenied { reason: AccessDeniedReason::InstallationScopeDenied })
+            AuthorizationService.require(
+                &principal,
+                "license.manage",
+                Scope::Installation,
+                Some("install-B"),
+                None,
+                None
+            ),
+            Err(AccessDenied {
+                reason: AccessDeniedReason::InstallationScopeDenied
+            })
         );
     }
 }

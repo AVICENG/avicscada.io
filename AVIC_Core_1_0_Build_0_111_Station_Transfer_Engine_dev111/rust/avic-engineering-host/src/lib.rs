@@ -14,7 +14,9 @@ use avic_engineering_api::{
     RuntimeStationRegistry,
 };
 use avic_engineering_core::{
-    transactional_engineering_store::{EngineeringSnapshotStoreError, TransactionalEngineeringStore},
+    transactional_engineering_store::{
+        EngineeringSnapshotStoreError, TransactionalEngineeringStore,
+    },
     BlockTypeRegistry,
 };
 use avic_security_core::audit::{AuditChain, AuditError, AuditEvent};
@@ -75,15 +77,24 @@ impl fmt::Display for EngineeringHostError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NonLoopbackBindAddress(address) => {
-                write!(formatter, "Engineering Host bind address must be loopback: {address}")
+                write!(
+                    formatter,
+                    "Engineering Host bind address must be loopback: {address}"
+                )
             }
-            Self::Store(error) => write!(formatter, "Transactional Store initialization failed: {error:?}"),
-            Self::NoCommittedSnapshot => {
-                formatter.write_str("Engineering Host refuses to start without a committed configuration snapshot")
-            }
+            Self::Store(error) => write!(
+                formatter,
+                "Transactional Store initialization failed: {error:?}"
+            ),
+            Self::NoCommittedSnapshot => formatter.write_str(
+                "Engineering Host refuses to start without a committed configuration snapshot",
+            ),
             Self::Listener(error) => write!(formatter, "Engineering Host listener failed: {error}"),
             Self::Serve(error) => write!(formatter, "Engineering Host server failed: {error}"),
-            Self::Audit(error) => write!(formatter, "Engineering Host audit initialization failed: {error}"),
+            Self::Audit(error) => write!(
+                formatter,
+                "Engineering Host audit initialization failed: {error}"
+            ),
         }
     }
 }
@@ -115,7 +126,10 @@ impl EngineeringHost {
             ));
         }
 
-        let audit_path = config.store_root.join("audit").join("engineering-host.jsonl");
+        let audit_path = config
+            .store_root
+            .join("audit")
+            .join("engineering-host.jsonl");
         let audit = Arc::new(AuditChain::open(audit_path).map_err(EngineeringHostError::Audit)?);
         audit.verify().map_err(EngineeringHostError::Audit)?;
 
@@ -309,7 +323,10 @@ fn append_host_audit(
         .as_nanos();
     let sequence = EVENT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     audit.append(AuditEvent {
-        event_id: format!("host-{:08x}-{timestamp:032x}-{sequence:016x}", std::process::id()),
+        event_id: format!(
+            "host-{:08x}-{timestamp:032x}-{sequence:016x}",
+            std::process::id()
+        ),
         occurred_at: timestamp.to_string(),
         actor_id: actor_id.to_owned(),
         action: action.to_owned(),
@@ -434,9 +451,7 @@ mod tests {
         }
     }
 
-    async fn principal_route(
-        Extension(principal): Extension<EngineeringPrincipal>,
-    ) -> StatusCode {
+    async fn principal_route(Extension(principal): Extension<EngineeringPrincipal>) -> StatusCode {
         if principal.subject == "trusted-engineer" {
             StatusCode::OK
         } else {
@@ -448,19 +463,17 @@ mod tests {
     async fn authenticator_injects_trusted_principal_before_routes() {
         let directory = tempfile::tempdir().unwrap();
         let audit = Arc::new(AuditChain::open(directory.path().join("audit.jsonl")).unwrap());
-        let app = Router::new()
-            .route("/", get(principal_route))
-            .layer(middleware::from_fn_with_state(
-                HostMiddlewareState {
-                    authenticator: Arc::new(AllowTreeRead),
-                    audit: audit.clone(),
-                },
-                inject_authenticated_principal,
-            ));
-        let response = app
-            .oneshot(Request::new(Body::empty()))
-            .await
-            .unwrap();
+        let app =
+            Router::new()
+                .route("/", get(principal_route))
+                .layer(middleware::from_fn_with_state(
+                    HostMiddlewareState {
+                        authenticator: Arc::new(AllowTreeRead),
+                        audit: audit.clone(),
+                    },
+                    inject_authenticated_principal,
+                ));
+        let response = app.oneshot(Request::new(Body::empty())).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let verified = audit.verify().unwrap();
         assert_eq!(verified.records, 2);
@@ -494,10 +507,7 @@ mod tests {
                 inject_authenticated_principal,
             ));
 
-        let response = app
-            .oneshot(Request::new(Body::empty()))
-            .await
-            .unwrap();
+        let response = app.oneshot(Request::new(Body::empty())).await.unwrap();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert!(!reached.load(Ordering::SeqCst));
     }
@@ -524,23 +534,48 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(html.status(), StatusCode::OK);
-        assert_eq!(html.headers().get(axum::http::header::CONTENT_TYPE).unwrap(), "text/html; charset=utf-8");
+        assert_eq!(
+            html.headers()
+                .get(axum::http::header::CONTENT_TYPE)
+                .unwrap(),
+            "text/html; charset=utf-8"
+        );
         assert_eq!(html.headers().get("content-security-policy").unwrap(), "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
-        let html_body = axum::body::to_bytes(html.into_body(), 1_000_000).await.unwrap();
-        assert!(std::str::from_utf8(&html_body).unwrap().contains("AVIC Engineering Workbench"));
+        let html_body = axum::body::to_bytes(html.into_body(), 1_000_000)
+            .await
+            .unwrap();
+        assert!(std::str::from_utf8(&html_body)
+            .unwrap()
+            .contains("AVIC Engineering Workbench"));
 
         let css = app
             .clone()
-            .oneshot(Request::builder().uri("/tree.css").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri("/tree.css")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
-        assert_eq!(css.headers().get(axum::http::header::CONTENT_TYPE).unwrap(), "text/css; charset=utf-8");
+        assert_eq!(
+            css.headers().get(axum::http::header::CONTENT_TYPE).unwrap(),
+            "text/css; charset=utf-8"
+        );
 
         let js = app
-            .oneshot(Request::builder().uri("/tree.js").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri("/tree.js")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
-        assert_eq!(js.headers().get(axum::http::header::CONTENT_TYPE).unwrap(), "text/javascript; charset=utf-8");
+        assert_eq!(
+            js.headers().get(axum::http::header::CONTENT_TYPE).unwrap(),
+            "text/javascript; charset=utf-8"
+        );
         assert_eq!(audit.verify().unwrap().records, 6);
     }
 
@@ -548,15 +583,16 @@ mod tests {
     async fn unauthenticated_workbench_asset_request_is_rejected() {
         let directory = tempfile::tempdir().unwrap();
         let audit = Arc::new(AuditChain::open(directory.path().join("audit.jsonl")).unwrap());
-        let app = Router::new()
-            .route("/", get(workbench_index))
-            .layer(middleware::from_fn_with_state(
-                HostMiddlewareState {
-                    authenticator: Arc::new(RejectAll),
-                    audit: audit.clone(),
-                },
-                inject_authenticated_principal,
-            ));
+        let app =
+            Router::new()
+                .route("/", get(workbench_index))
+                .layer(middleware::from_fn_with_state(
+                    HostMiddlewareState {
+                        authenticator: Arc::new(RejectAll),
+                        audit: audit.clone(),
+                    },
+                    inject_authenticated_principal,
+                ));
         let response = app
             .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
             .await
@@ -578,10 +614,7 @@ mod tests {
                 },
                 inject_authenticated_principal,
             ));
-        let response = app
-            .oneshot(Request::new(Body::empty()))
-            .await
-            .unwrap();
+        let response = app.oneshot(Request::new(Body::empty())).await.unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(
             response.headers().get(axum::http::header::CACHE_CONTROL),

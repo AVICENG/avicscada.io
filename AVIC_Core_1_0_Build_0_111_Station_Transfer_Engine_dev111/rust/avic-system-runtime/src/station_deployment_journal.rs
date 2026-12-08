@@ -381,7 +381,10 @@ impl StationDeploymentJournalStore {
     /// not a public crate API: an HTTP/Workbench caller must never supply target
     /// capabilities. The future Supervisor composition root must obtain these
     /// facts from its authenticated platform/Worker inventory before calling.
-    #[allow(dead_code, reason = "reserved for the authenticated Supervisor deployment composition root")]
+    #[allow(
+        dead_code,
+        reason = "reserved for the authenticated Supervisor deployment composition root"
+    )]
     pub(crate) fn stage_after_preflight(
         &mut self,
         signed: SignedStationDeploymentEnvelope,
