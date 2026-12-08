@@ -453,11 +453,81 @@ mod windows_trust_io {
         generic_all: FILE_ALL_ACCESS,
     };
 
+    #[repr(C)]
+    struct UnicodeString {
+        length: u16,
+        maximum_length: u16,
+        buffer: *mut u16,
+    }
+
+    #[repr(C)]
+    struct ObjectAttributes {
+        length: u32,
+        root_directory: Handle,
+        object_name: *const UnicodeString,
+        attributes: u32,
+        security_descriptor: *const c_void,
+        security_quality_of_service: *const c_void,
+    }
+
+    #[repr(C)]
+    union IoStatusBlockStatus {
+        status: i32,
+        pointer: *mut c_void,
+    }
+
+    #[repr(C)]
+    struct IoStatusBlock {
+        status: IoStatusBlockStatus,
+        information: usize,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileAttributeTagInfo {
+        file_attributes: u32,
+        reparse_tag: u32,
+    }
+
+    const OBJ_CASE_INSENSITIVE: u32 = 0x0000_0040;
+    const OBJ_DONT_REPARSE: u32 = 0x0000_1000;
+    const FILE_OPEN: u32 = 1;
+    const FILE_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_SYNCHRONOUS_IO_NONALERT: u32 = 0x0000_0020;
+    const FILE_READ_ATTRIBUTES_RIGHT: u32 = 0x0000_0080;
+    const FILE_ATTRIBUTE_TAG_INFO_CLASS: u32 = 9;
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+    const FILE_SHARE_ALL: u32 = 0x0000_0007;
+
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtCreateFile(
+            file_handle: *mut Handle,
+            desired_access: u32,
+            object_attributes: *const ObjectAttributes,
+            io_status_block: *mut IoStatusBlock,
+            allocation_size: *const i64,
+            file_attributes: u32,
+            share_access: u32,
+            create_disposition: u32,
+            create_options: u32,
+            ea_buffer: *const c_void,
+            ea_length: u32,
+        ) -> i32;
+    }
+
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn CloseHandle(handle: Handle) -> i32;
         fn GetCurrentProcess() -> Handle;
         fn LocalFree(memory: Handle) -> Handle;
+        fn GetFileInformationByHandleEx(
+            file: Handle,
+            information_class: u32,
+            information: *mut c_void,
+            buffer_size: u32,
+        ) -> i32;
     }
 
     #[link(name = "advapi32")]
@@ -585,6 +655,159 @@ mod windows_trust_io {
                 }
             }
         }
+    }
+
+    fn native_open_component(
+        parent: Handle,
+        name: &[u16],
+    ) -> Result<OwnedNtHandle, ArtifactResolveError> {
+        let byte_len = name
+            .len()
+            .checked_mul(std::mem::size_of::<u16>())
+            .filter(|length| *length <= u16::MAX as usize)
+            .ok_or(ArtifactResolveError::InvalidTrustConfig(
+                "windows_native_path_component_too_long",
+            ))?;
+        if name.is_empty() || name.contains(&0) {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_native_path_component_invalid",
+            ));
+        }
+
+        let name_string = UnicodeString {
+            length: byte_len as u16,
+            maximum_length: byte_len as u16,
+            buffer: name.as_ptr() as *mut u16,
+        };
+        let attributes = ObjectAttributes {
+            length: std::mem::size_of::<ObjectAttributes>() as u32,
+            root_directory: parent,
+            object_name: &name_string,
+            attributes: OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE,
+            security_descriptor: ptr::null(),
+            security_quality_of_service: ptr::null(),
+        };
+        let mut io_status: IoStatusBlock = unsafe { std::mem::zeroed() };
+        let mut raw_handle: Handle = ptr::null_mut();
+        let status = unsafe {
+            NtCreateFile(
+                &mut raw_handle,
+                FILE_READ_ATTRIBUTES_RIGHT | READ_CONTROL | SYNCHRONIZE,
+                &attributes,
+                &mut io_status,
+                ptr::null(),
+                0,
+                FILE_SHARE_ALL,
+                FILE_OPEN,
+                FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+                ptr::null(),
+                0,
+            )
+        };
+        if status < 0 {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_handle_relative_open_failed",
+            ));
+        }
+        let handle = OwnedNtHandle::from_raw(raw_handle)?;
+        let mut tag_info = FileAttributeTagInfo::default();
+        if unsafe {
+            GetFileInformationByHandleEx(
+                handle.raw(),
+                FILE_ATTRIBUTE_TAG_INFO_CLASS,
+                (&mut tag_info as *mut FileAttributeTagInfo).cast(),
+                std::mem::size_of::<FileAttributeTagInfo>() as u32,
+            )
+        } == 0
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_handle_attribute_query_failed",
+            ));
+        }
+        if (tag_info.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_reparse_point_rejected",
+            ));
+        }
+        if (tag_info.file_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0 {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_trust_path_component_not_directory",
+            ));
+        }
+        Ok(handle)
+    }
+
+    fn open_trust_root_directory(path: &Path) -> Result<OwnedNtHandle, ArtifactResolveError> {
+        validate_trust_root_path_shape(path)?;
+        let value = path.to_str().ok_or(ArtifactResolveError::InvalidTrustConfig(
+            "windows_trust_root_path_not_unicode",
+        ))?;
+        let drive = value.as_bytes()[0] as char;
+        let volume_root = format!("\\\\??\\{}:\\", drive);
+        let root_utf16 = volume_root.encode_utf16().collect::<Vec<_>>();
+        let byte_len = root_utf16.len() * std::mem::size_of::<u16>();
+        let root_name = UnicodeString {
+            length: byte_len as u16,
+            maximum_length: byte_len as u16,
+            buffer: root_utf16.as_ptr() as *mut u16,
+        };
+        let attributes = ObjectAttributes {
+            length: std::mem::size_of::<ObjectAttributes>() as u32,
+            root_directory: ptr::null_mut(),
+            object_name: &root_name,
+            attributes: OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE,
+            security_descriptor: ptr::null(),
+            security_quality_of_service: ptr::null(),
+        };
+        let mut io_status: IoStatusBlock = unsafe { std::mem::zeroed() };
+        let mut raw_handle: Handle = ptr::null_mut();
+        let status = unsafe {
+            NtCreateFile(
+                &mut raw_handle,
+                FILE_READ_ATTRIBUTES_RIGHT | READ_CONTROL | SYNCHRONIZE,
+                &attributes,
+                &mut io_status,
+                ptr::null(),
+                0,
+                FILE_SHARE_ALL,
+                FILE_OPEN,
+                FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+                ptr::null(),
+                0,
+            )
+        };
+        if status < 0 {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_volume_root_open_failed",
+            ));
+        }
+        let mut current = OwnedNtHandle::from_raw(raw_handle)?;
+        let mut root_info = FileAttributeTagInfo::default();
+        if unsafe {
+            GetFileInformationByHandleEx(
+                current.raw(),
+                FILE_ATTRIBUTE_TAG_INFO_CLASS,
+                (&mut root_info as *mut FileAttributeTagInfo).cast(),
+                std::mem::size_of::<FileAttributeTagInfo>() as u32,
+            )
+        } == 0
+            || (root_info.file_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0
+            || (root_info.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_volume_root_metadata_invalid",
+            ));
+        }
+
+        for component in value[3..].split(|ch| ch == '\\\\' || ch == '/') {
+            if component.is_empty() {
+                continue;
+            }
+            let name = component.encode_utf16().collect::<Vec<_>>();
+            current = native_open_component(current.raw(), &name)?;
+        }
+        verify_handle_security(current.raw())?;
+        Ok(current)
     }
 
     struct OwnedWin32Handle(Handle);
@@ -1291,12 +1514,8 @@ mod windows_trust_io {
 
 #[cfg(windows)]
 fn validate_trust_root_metadata(path: &Path) -> Result<(), ArtifactResolveError> {
-    windows_trust_io::validate_trust_root_path_shape(path)?;
-    // Lexical validation is not filesystem validation. Keep the resolver
-    // fail-closed until HANDLE-relative traversal and bounded reads are live.
-    Err(ArtifactResolveError::InvalidTrustConfig(
-        "windows_trust_root_handle_validation_pending",
-    ))
+    let _root = windows_trust_io::open_trust_root_directory(path)?;
+    Ok(())
 }
 
 #[cfg(not(any(unix, windows)))]
