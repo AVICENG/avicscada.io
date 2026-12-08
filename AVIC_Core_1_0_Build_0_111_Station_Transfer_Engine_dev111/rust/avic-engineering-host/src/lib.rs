@@ -24,6 +24,7 @@ use axum::{
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
+    routing::get,
     Router,
 };
 use std::{
@@ -151,6 +152,9 @@ impl EngineeringHost {
             self.registry.clone(),
             self.runtimes.clone(),
         )
+        .route("/", get(workbench_index))
+        .route("/tree.css", get(workbench_stylesheet))
+        .route("/tree.js", get(workbench_script))
         .layer(middleware::from_fn_with_state(
             HostMiddlewareState {
                 authenticator: self.authenticator.clone(),
@@ -171,6 +175,44 @@ impl EngineeringHost {
             .await
             .map_err(EngineeringHostError::Serve)
     }
+}
+
+const WORKBENCH_HTML: &str = include_str!("../../../../web/engineering-tree/index.html");
+const WORKBENCH_CSS: &str = include_str!("../../../../web/engineering-tree/tree.css");
+const WORKBENCH_JS: &str = include_str!("../../../../web/engineering-tree/tree.js");
+
+async fn workbench_index() -> Response {
+    workbench_asset(WORKBENCH_HTML, "text/html; charset=utf-8")
+}
+
+async fn workbench_stylesheet() -> Response {
+    workbench_asset(WORKBENCH_CSS, "text/css; charset=utf-8")
+}
+
+async fn workbench_script() -> Response {
+    workbench_asset(WORKBENCH_JS, "text/javascript; charset=utf-8")
+}
+
+fn workbench_asset(content: &'static str, content_type: &'static str) -> Response {
+    let mut response = Response::new(Body::from(content));
+    let headers = response.headers_mut();
+    headers.insert(
+        axum::http::header::CONTENT_TYPE,
+        HeaderValue::from_static(content_type),
+    );
+    headers.insert(
+        axum::http::header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache"),
+    );
+    headers.insert(
+        HeaderName::from_static("x-content-type-options"),
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        HeaderName::from_static("content-security-policy"),
+        HeaderValue::from_static("default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"),
+    );
+    response
 }
 
 #[derive(Clone)]
