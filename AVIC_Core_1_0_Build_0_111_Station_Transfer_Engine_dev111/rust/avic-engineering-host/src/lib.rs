@@ -429,7 +429,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let audit_path = directory.path().join("audit.jsonl");
         let audit = Arc::new(AuditChain::open(&audit_path).unwrap());
-        std::fs::write(&audit_path, b"not-json\\n").unwrap();
+        std::fs::write(&audit_path, b"not-json\n").unwrap();
 
         let reached = Arc::new(AtomicBool::new(false));
         let route_reached = reached.clone();
