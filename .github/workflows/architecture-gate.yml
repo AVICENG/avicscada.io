@@ -1822,4 +1822,14 @@ jobs:
             echo "Production Engineering Host must not use Legacy DurableProjectStore"
             exit 1
           fi
-          echo "Engineering Host gate passed: transactional startup, fail-closed store, loopback bind and injected authentication are required."
+          security="$root/avic-security-core/src/rbac.rs"
+          test -f "$root/avic-security-core/Cargo.toml"
+          test -f "$security"
+          grep -Fq '"avic-security-core"' "$root/Cargo.toml"
+          grep -Fq 'pub fn from_roles_and_grants' "$security"
+          grep -Fq 'pub fn role_permissions' "$security"
+          grep -Fq 'pub enum Scope' "$security"
+          grep -Fq 'pub enum AccessDeniedReason' "$security"
+          grep -Fq 'station_grants_are_exactly_scoped' "$security"
+          grep -Fq 'system_administrator_has_explicit_global_scope_and_permission' "$security"
+          echo "Engineering Host and Security Core gates passed: transactional startup, fail-closed store, loopback bind, injected authentication and scoped RBAC are required."
