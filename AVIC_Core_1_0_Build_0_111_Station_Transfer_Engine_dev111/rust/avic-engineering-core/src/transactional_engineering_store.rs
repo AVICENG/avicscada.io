@@ -444,6 +444,23 @@ mod tests {
     }
 
     #[test]
+    fn legacy_import_is_one_time_and_never_overwrites_a_committed_generation() {
+        let root = root();
+        let (snapshot, registry) = fixture();
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        let imported = store.import_legacy_snapshot(
+            "legacy-import-1", &snapshot, "migration-operator", &registry,
+        ).unwrap();
+        assert_eq!(imported.transaction_id, "legacy-import-1");
+        let rejected = store.import_legacy_snapshot(
+            "legacy-import-2", &snapshot, "migration-operator", &registry,
+        );
+        assert!(matches!(rejected, Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))));
+        assert_eq!(store.load_current(&registry).unwrap().unwrap().0, "legacy-import-1");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn stale_parent_cannot_overwrite_committed_engineering_generation() {
         let root = root();
         let (snapshot, registry) = fixture();
