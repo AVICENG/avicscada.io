@@ -314,4 +314,48 @@ mod tests {
             Err(PrincipalBuildError::InvalidUserId)
         );
     }
+
+    #[test]
+    fn project_grants_do_not_expand_to_neighbor_projects() {
+        let principal = Principal::from_roles_and_grants(
+            "project-viewer",
+            Vec::<String>::new(),
+            [Grant {
+                permission_id: "project.read".to_owned(),
+                installation_id: None,
+                project_id: Some("project-A".to_owned()),
+                station_id: None,
+            }],
+        )
+        .unwrap();
+        assert!(AuthorizationService
+            .require(&principal, "project.read", Scope::Project, None, Some("project-A"), None)
+            .is_ok());
+        assert_eq!(
+            AuthorizationService.require(&principal, "project.read", Scope::Project, None, Some("project-B"), None),
+            Err(AccessDenied { reason: AccessDeniedReason::ProjectScopeDenied })
+        );
+    }
+
+    #[test]
+    fn installation_grants_do_not_expand_to_other_installations() {
+        let principal = Principal::from_roles_and_grants(
+            "license-admin",
+            Vec::<String>::new(),
+            [Grant {
+                permission_id: "license.manage".to_owned(),
+                installation_id: Some("install-A".to_owned()),
+                project_id: None,
+                station_id: None,
+            }],
+        )
+        .unwrap();
+        assert!(AuthorizationService
+            .require(&principal, "license.manage", Scope::Installation, Some("install-A"), None, None)
+            .is_ok());
+        assert_eq!(
+            AuthorizationService.require(&principal, "license.manage", Scope::Installation, Some("install-B"), None, None),
+            Err(AccessDenied { reason: AccessDeniedReason::InstallationScopeDenied })
+        );
+    }
 }
