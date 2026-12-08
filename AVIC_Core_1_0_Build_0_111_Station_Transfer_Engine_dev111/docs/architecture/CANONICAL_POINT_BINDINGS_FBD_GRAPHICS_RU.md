@@ -74,7 +74,7 @@ rust/avic-engineering-core/src/point_binding_contract.rs:
 7. HTML Workbench: открыть Point из дерева → FBD page/port; из FBD port → canonical Point; из Graphics element → тот же Point; backlinks и breadcrumbs.
 8. Один общий Point Property Sheet; live value/quality показываются отдельным Runtime overlay и не записываются в конфигурацию.
 9. Runtime rendering Graphics читает Point Runtime snapshot/subscription. Command widgets обращаются к Command API, никогда к Worker.
-10. Тесты persistence/restart, concurrent edit, stale revisions, broken references, type/unit mismatch, unauthorized user, deleted Point in use, generation replacement, FBD/Graphics round-trip и cross-station duplicate consumer.
+10. Тесты persistence/restart, concurrent edit, stale revisions, broken references, type/unit mismatch, unauthorized user, deleted Point in use, generation replacement, FBD/Graphics round-trip, duplicate consumer внутри одной Station и независимую компиляцию одинакового Application input для разных Station.
 
 ## Niagara 5 ориентир и границы сравнения
 
