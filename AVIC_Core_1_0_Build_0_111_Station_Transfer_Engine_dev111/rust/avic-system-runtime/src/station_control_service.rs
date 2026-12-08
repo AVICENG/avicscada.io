@@ -7,8 +7,8 @@
 //! bounded decoded telemetry events through this owner's client.
 
 use crate::control_protocol::{
-    read_control_stream_frame, write_control_stream_frame, ControlEnvelope, CONTROL_PROTOCOL_VERSION,
-    MAX_CONTROL_FRAME_BYTES,
+    read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
+    CONTROL_PROTOCOL_VERSION, MAX_CONTROL_FRAME_BYTES,
 };
 use crate::control_sync::{BindingDescriptor, ControlSyncError, ProcessIdentity};
 use crate::driver_admission::DriverAdmissionApproval;
@@ -771,7 +771,9 @@ impl StationRuntimeControlClient {
             return Err(StationDataPlaneError::InvalidRequest);
         }
         let (response_tx, response_rx) = mpsc::sync_channel(1);
-        self.enqueue_command(Command::RuntimeIdentity { response: response_tx })?;
+        self.enqueue_command(Command::RuntimeIdentity {
+            response: response_tx,
+        })?;
         response_rx.recv_timeout(timeout).map_err(map_owner_timeout)
     }
 
@@ -2279,11 +2281,10 @@ mod tests {
     fn runtime_identity_snapshot_is_owner_consistent_and_does_not_infer_readiness() {
         let mut runtime = StationRuntime::new("station-identity-test", 17).unwrap();
         runtime.start().unwrap();
-        let service = StationRuntimeControlService::start(
-            runtime,
-            StationMonotonicClock::new(),
-        ).unwrap();
-        let snapshot = service.client()
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+        let snapshot = service
+            .client()
             .runtime_identity(Duration::from_secs(2))
             .unwrap();
         assert_eq!(snapshot.schema_version, STATION_RUNTIME_IDENTITY_SCHEMA);
@@ -2295,7 +2296,10 @@ mod tests {
         assert_eq!(snapshot.runtime_state, StationRuntimeState::Running);
         assert!(snapshot.deployment_identity.is_none());
         assert_eq!(snapshot.readiness, RuntimeReadinessEvidence::NotEvaluated);
-        assert!(snapshot.capabilities.iter().any(|value| value == "station-control.v1"));
+        assert!(snapshot
+            .capabilities
+            .iter()
+            .any(|value| value == "station-control.v1"));
         service.shutdown().unwrap();
     }
 
