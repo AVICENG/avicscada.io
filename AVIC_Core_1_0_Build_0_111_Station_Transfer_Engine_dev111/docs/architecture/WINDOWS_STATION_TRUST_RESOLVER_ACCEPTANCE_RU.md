@@ -237,3 +237,12 @@ Windows integration tests в windows_resolver_integration_tests теперь р�
 
 Resolver отвечает за подлинность и целостность Worker manifest. Он не заменяет перечисленные этапы Station Transfer.
 
+
+### Уточнение trust boundary Supervisor → Preflight (2026-12-08)
+
+- `StationDeploymentJournalStore::stage_after_preflight` теперь имеет видимость `pub(crate)`, а не публичного API crate. Внешний HTTP/Workbench-код не может вызвать этот метод, передав произвольный `StationTransferTarget` через публичную поверхность Rust crate.
+- Это ограничение видимости — дополнительная защита, но **не завершённая аутентификация target facts**: внутри crate вызов всё ещё должен быть сделан только из доверенной Supervisor composition root.
+- В текущем Supervisor-коде уже существуют доверенный `WorkerRegistry`, `PreparedWorkerInstance`, process identity verification и взаимно аутентифицированная Supervisor ↔ Station Runtime session. Реестр содержит Worker package version, IPC contract version и capabilities. Однако это само по себе ещё не доказывает версию Station Runtime/API, фактическую готовность атомарного переключения поколения или readiness всех Workers для конкретного transfer.
+- Следующий обязательный шаг — сформировать target evidence из Supervisor-owned inventory и authenticated Runtime/build metadata; отсутствующие или неоднозначные поля должны блокировать Stage. Нельзя выводить эти значения из UI, неподписанного HTTP body или простого наличия Worker в registry.
+- Сверка с Niagara Station Transfer Wizard: Dependency Check должен завершаться до Review/Stage; AVIC дополнительно проверяет Worker package/IPC ABI и generation/readiness guarantees. Текущая реализация остаётся **PRE-DEPLOYMENT FOUNDATION / NOT PRODUCTION ACCEPTED**.
+
