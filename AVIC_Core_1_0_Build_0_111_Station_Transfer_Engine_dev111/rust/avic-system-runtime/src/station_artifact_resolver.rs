@@ -3544,6 +3544,159 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
     }
 }
 
+
+#[cfg(all(test, windows))]
+mod windows_resolver_integration_tests {
+    use super::*;
+    use crate::host_control::TrustedManifestResolver;
+    use ed25519_dalek::{Signer, SigningKey};
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_ROOT: AtomicU64 = AtomicU64::new(1);
+
+    fn temp_trust_root() -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "avic-windows-resolver-e2e-{}-{}",
+            std::process::id(),
+            NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&root).unwrap();
+        root
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    #[test]
+    fn filesystem_resolver_authenticates_manifest_and_mints_worker_identity() {
+        let root = temp_trust_root();
+        let key = SigningKey::from_bytes(&[19u8; 32]);
+        let manifest = json!({
+            "manifest_version": 1,
+            "installation_id": "install-a",
+            "project_id": "project-a",
+            "station_id": "station-a",
+            "driver_instance_id": "driver-a",
+            "profile_id": "modbus-profile-v1",
+            "protocol": "modbus-tcp",
+            "artifact_generation": 23,
+            "source_id": "source-a",
+            "point_bindings": [{
+                "unit_id": 1,
+                "function": 3,
+                "address": 40001,
+                "point_id": "supply_temp"
+            }]
+        }).to_string().into_bytes();
+        let signature = key.sign(&manifest);
+        let signature_envelope = json!({
+            "key_id": "release-key-1",
+            "signature_hex": hex(&signature.to_bytes())
+        }).to_string().into_bytes();
+        let digest = hex(&Sha256::digest(&manifest));
+
+        let artifact_dir = root.join("station-artifacts")
+            .join("install-a").join("project-a").join("station-a").join("manifest-23");
+        let keys_dir = root.join("keys");
+        std::fs::create_dir_all(&artifact_dir).unwrap();
+        std::fs::create_dir_all(&keys_dir).unwrap();
+        std::fs::write(keys_dir.join("release-key-1.pub"), hex(&key.verifying_key().to_bytes()))
+            .unwrap();
+        std::fs::write(artifact_dir.join("manifest.json"), &manifest).unwrap();
+        std::fs::write(artifact_dir.join("manifest.sig"), &signature_envelope).unwrap();
+
+        let config = TrustStoreConfig::new(&root, vec!["release-key-1".to_owned()]).unwrap();
+        let resolver = FsStationArtifactManifestResolver::new(config).unwrap();
+        let scope = WorkerScope {
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            driver_instance_id: "driver-a".into(),
+            worker_id: "00000000-0000-4000-8000-000000000001".into(),
+        };
+
+        let resolved = resolver.resolve(
+            &scope,
+            "modbus-profile-v1",
+            "manifest-23",
+            &digest,
+        ).unwrap();
+
+        assert_eq!(resolved.artifact_generation, 23);
+        assert_eq!(resolved.point_ids, vec!["supply_temp"]);
+        assert_eq!(resolved.verified_manifest_sha256.as_deref(), Some(digest.as_str()));
+        let identity = resolved.identity.expect("identity only after filesystem verification");
+        assert_eq!(identity.installation_id, "install-a");
+        assert_eq!(identity.project_id, "project-a");
+        assert_eq!(identity.station_id, "station-a");
+        assert_eq!(identity.driver_instance_id, "driver-a");
+        assert_eq!(identity.artifact_id, "manifest-23");
+        assert_eq!(identity.generation, 23);
+
+        drop(resolver);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn filesystem_resolver_rejects_signed_manifest_outside_requested_worker_scope() {
+        let root = temp_trust_root();
+        let key = SigningKey::from_bytes(&[21u8; 32]);
+        let manifest = json!({
+            "manifest_version": 1,
+            "installation_id": "install-a",
+            "project_id": "project-a",
+            "station_id": "station-a",
+            "driver_instance_id": "another-driver",
+            "profile_id": "modbus-profile-v1",
+            "protocol": "modbus-tcp",
+            "artifact_generation": 24,
+            "source_id": "source-a",
+            "point_bindings": [{
+                "unit_id": 1,
+                "function": 3,
+                "address": 40001,
+                "point_id": "supply_temp"
+            }]
+        }).to_string().into_bytes();
+        let signature = key.sign(&manifest);
+        let signature_envelope = json!({
+            "key_id": "release-key-1",
+            "signature_hex": hex(&signature.to_bytes())
+        }).to_string().into_bytes();
+        let digest = hex(&Sha256::digest(&manifest));
+
+        let artifact_dir = root.join("station-artifacts")
+            .join("install-a").join("project-a").join("station-a").join("manifest-24");
+        let keys_dir = root.join("keys");
+        std::fs::create_dir_all(&artifact_dir).unwrap();
+        std::fs::create_dir_all(&keys_dir).unwrap();
+        std::fs::write(keys_dir.join("release-key-1.pub"), hex(&key.verifying_key().to_bytes()))
+            .unwrap();
+        std::fs::write(artifact_dir.join("manifest.json"), &manifest).unwrap();
+        std::fs::write(artifact_dir.join("manifest.sig"), &signature_envelope).unwrap();
+
+        let config = TrustStoreConfig::new(&root, vec!["release-key-1".to_owned()]).unwrap();
+        let resolver = FsStationArtifactManifestResolver::new(config).unwrap();
+        let scope = WorkerScope {
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            driver_instance_id: "driver-a".into(),
+            worker_id: "00000000-0000-4000-8000-000000000001".into(),
+        };
+
+        assert_eq!(
+            resolver.resolve(&scope, "modbus-profile-v1", "manifest-24", &digest),
+            Err("station_manifest_scope_mismatch")
+        );
+        drop(resolver);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
 #[cfg(not(any(unix, windows)))]
 impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestResolver {
     fn resolve(
