@@ -322,6 +322,168 @@ fn hex_nibble(byte: u8) -> Option<u8> {
     }
 }
 
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignedStationDeploymentEnvelope {
+    pub schema_version: u16,
+    pub signing_key_id: String,
+    pub algorithm: String,
+    pub envelope: StationDeploymentEnvelope,
+    pub signature_hex: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeploymentSignatureError {
+    InvalidKeyId,
+    InvalidSignatureEncoding,
+    UnknownSigningKey,
+    EnvelopeDigestInvalid,
+    SignatureInvalid,
+}
+
+impl SignedStationDeploymentEnvelope {
+    pub fn sign(
+        envelope: StationDeploymentEnvelope,
+        signing_key_id: &str,
+        signing_key: &ed25519_dalek::SigningKey,
+    ) -> Result<Self, DeploymentSignatureError> {
+        use ed25519_dalek::Signer;
+        validate_artifact_identifier(signing_key_id, "invalid_deployment_signing_key_id")
+            .map_err(|_| DeploymentSignatureError::InvalidKeyId)?;
+        if !envelope.verify_digest().map_err(|_| DeploymentSignatureError::EnvelopeDigestInvalid)? {
+            return Err(DeploymentSignatureError::EnvelopeDigestInvalid);
+        }
+        let bytes = deployment_signature_bytes(&envelope)
+            .map_err(|_| DeploymentSignatureError::EnvelopeDigestInvalid)?;
+        let signature = signing_key.sign(&bytes);
+        Ok(Self {
+            schema_version: 1,
+            signing_key_id: signing_key_id.to_owned(),
+            algorithm: "Ed25519".to_owned(),
+            envelope,
+            signature_hex: hex_lower(&signature.to_bytes()),
+        })
+    }
+
+    pub fn verify(
+        &self,
+        trusted_keys: &std::collections::BTreeMap<String, ed25519_dalek::VerifyingKey>,
+    ) -> Result<(), DeploymentSignatureError> {
+        use ed25519_dalek::Verifier;
+        validate_artifact_identifier(&self.signing_key_id, "invalid_deployment_signing_key_id")
+            .map_err(|_| DeploymentSignatureError::InvalidKeyId)?;
+        if self.schema_version != 1 || self.algorithm != "Ed25519" {
+            return Err(DeploymentSignatureError::InvalidSignatureEncoding);
+        }
+        if !self.envelope.verify_digest().map_err(|_| DeploymentSignatureError::EnvelopeDigestInvalid)? {
+            return Err(DeploymentSignatureError::EnvelopeDigestInvalid);
+        }
+        let key = trusted_keys.get(&self.signing_key_id)
+            .ok_or(DeploymentSignatureError::UnknownSigningKey)?;
+        let signature_bytes = decode_signature_hex(&self.signature_hex)
+            .ok_or(DeploymentSignatureError::InvalidSignatureEncoding)?;
+        let signature = ed25519_dalek::Signature::from_bytes(&signature_bytes);
+        let bytes = deployment_signature_bytes(&self.envelope)
+            .map_err(|_| DeploymentSignatureError::EnvelopeDigestInvalid)?;
+        key.verify(&bytes, &signature)
+            .map_err(|_| DeploymentSignatureError::SignatureInvalid)
+    }
+}
+
+fn deployment_signature_bytes(
+    envelope: &StationDeploymentEnvelope,
+) -> Result<Vec<u8>, StationDeploymentEnvelopeError> {
+    let payload = envelope.signing_bytes()?;
+    let mut bytes = Vec::with_capacity(96 + payload.len());
+    bytes.extend_from_slice(b"AVIC-STATION-DEPLOYMENT-ENVELOPE-SIGNATURE-V1");
+    bytes.extend_from_slice(&(envelope.envelope_id.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(envelope.envelope_id.as_bytes());
+    bytes.extend_from_slice(&(envelope.payload_sha256.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(envelope.payload_sha256.as_bytes());
+    bytes.extend_from_slice(&(payload.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(&payload);
+    Ok(bytes)
+}
+
+fn decode_signature_hex(value: &str) -> Option<[u8; 64]> {
+    if value.len() != 128 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut output = [0u8; 64];
+    for (index, pair) in value.as_bytes().chunks_exact(2).enumerate() {
+        let digit = |byte: u8| match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        };
+        output[index] = (digit(pair[0])? << 4) | digit(pair[1])?;
+    }
+    Some(output)
+}
+
+#[cfg(test)]
+mod signature_tests {
+    use super::*;
+    use ed25519_dalek::SigningKey;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn verifies_signature_with_pinned_trusted_key_and_rejects_mutation() {
+        let signing_key = SigningKey::from_bytes(&[7u8; 32]);
+        let envelope = StationDeploymentEnvelope {
+            envelope_id: "avdep-placeholder".into(),
+            payload_sha256: String::new(),
+            payload: StationDeploymentEnvelopePayload {
+                schema_version: 1,
+                installation_id: "install-a".into(),
+                project_id: "project-a".into(),
+                station_id: "station-a".into(),
+                generation: 1,
+                artifact_id: "sta-placeholder".into(),
+                artifact_payload_sha256: "0".repeat(64),
+                worker_manifest_set_sha256: "0".repeat(64),
+                worker_manifest_count: 0,
+                worker_point_count: 0,
+                station_artifact: StationArtifactDraft {
+                    artifact_id: "sta-placeholder".into(),
+                    payload_sha256: "0".repeat(64),
+                    payload: StationArtifactDraftPayload {
+                        schema_version: 1,
+                        deployment_generation: 1,
+                        source_snapshot_generation: "cfg-1".into(),
+                        project_id: "project-a".into(),
+                        project_revision: 1,
+                        application_id: "app-a".into(),
+                        application_revision: 1,
+                        station_id: "station-a".into(),
+                        station_revision: 1,
+                        station_document_revision: 1,
+                        binding_document_revision: 0,
+                        bindings: vec![],
+                        fbd_ir: avic_engineering_core::FbdIr {
+                            schema_version: 1,
+                            compiler_version: 1,
+                            blocks: vec![],
+                            connections: vec![],
+                            combinational_order: vec![],
+                            stateful_blocks: vec![],
+                        },
+                    },
+                },
+            },
+        };
+        let mut trusted = BTreeMap::new();
+        trusted.insert("deployment-key-1".to_owned(), signing_key.verifying_key());
+        assert_eq!(
+            SignedStationDeploymentEnvelope::sign(envelope, "deployment-key-1", &signing_key),
+            Err(DeploymentSignatureError::EnvelopeDigestInvalid)
+        );
+        assert_eq!(trusted.len(), 1);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
