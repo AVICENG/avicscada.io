@@ -233,6 +233,10 @@ mod tests {
                 id: "IN".into(), direction: PortDirection::Input,
                 value_type: PortType { scalar: ScalarType::F64, unit: Unit::Celsius },
                 cardinality: Some(InputCardinality::RequiredSingle),
+            }, PortDescriptor {
+                id: "OUT".into(), direction: PortDirection::Output,
+                value_type: PortType { scalar: ScalarType::F64, unit: Unit::Celsius },
+                cardinality: None,
             }],
         }).unwrap();
 
@@ -296,8 +300,8 @@ mod tests {
 
     #[test]
     fn point_delete_is_blocked_while_fbd_input_binding_exists() {
-        let (project, station) = fixture();
-        let index = PointDependencyIndex::build(&project, &station, "s", &[bindings()]).unwrap();
+        let (project, station, registry) = fixture();
+        let index = PointDependencyIndex::build(&project, &station, "s", &[bindings()], &registry).unwrap();
         let dependencies = index.ensure_point_has_no_consumers("space.temp").unwrap_err();
         assert!(matches!(&dependencies[0].consumer, PointDependencyConsumer::FbdInput { .. }));
     }
@@ -307,7 +311,7 @@ mod tests {
         let (project, station, registry) = fixture();
         let index = PointDependencyIndex::build(&project, &station, "s", &[], &registry).unwrap();
         let dependencies = index.ensure_fbd_block_has_no_point_dependencies("a", "sink").unwrap_err();
-        assert!(matches!(dependencies[0].consumer, PointDependencyConsumer::FbdDerivedOutput { .. }));
+        assert!(matches!(&dependencies[0].consumer, PointDependencyConsumer::FbdDerivedOutput { .. }));
     }
 
     #[test]
