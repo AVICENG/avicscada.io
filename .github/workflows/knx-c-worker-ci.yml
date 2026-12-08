@@ -64,17 +64,14 @@ jobs:
           cmake -G Ninja -S native-workers/knx-c-worker -B build/knx-c-worker -DCMAKE_BUILD_TYPE=Release
           cmake --build build/knx-c-worker --parallel 2
           ctest --test-dir build/knx-c-worker --output-on-failure
-      - name: Checkout source
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Install native dependencies
-        run: sudo apt-get update && sudo apt-get install -y build-essential cmake pkg-config libjansson-dev uuid-dev
       - name: Configure sanitized KNX Worker
+        if: runner.os == 'Linux'
         run: cmake -S native-workers/knx-c-worker -B build/knx-c-worker-sanitized -DCMAKE_BUILD_TYPE=Debug -DAVIC_ENABLE_SANITIZERS=ON
       - name: Build sanitized KNX Worker
+        if: runner.os == 'Linux'
         run: cmake --build build/knx-c-worker-sanitized --parallel 2
       - name: Run codec tests under ASan and UBSan
+        if: runner.os == 'Linux'
         env:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
