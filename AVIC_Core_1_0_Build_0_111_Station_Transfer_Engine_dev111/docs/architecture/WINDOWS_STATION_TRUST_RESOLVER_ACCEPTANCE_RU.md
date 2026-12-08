@@ -62,7 +62,7 @@ Trust root задаётся только конфигурацией процес
 
 Базовый механизм обхода — `NtCreateFile` из user mode через `windows-sys`/NT API:
 
-- первый HANDLE доверенного корня открывается native-вызовом по абсолютному NT path;
+- первый HANDLE открывается на локальный volume root через absolute NT path вида `\\??\\C:\\`; далее каждый компонент заданного trust root открывается отдельным native-вызовом;
 - текущий предварительный path gate принимает только локальный абсолютный drive path (`X:\\...`), отклоняет UNC/device namespace, drive-relative пути, `.`/`..`, ADS (`:` внутри компонента), trailing dot/space, reserved DOS device names и компоненты длиннее 255 UTF-16 code units; это только lexical gate, не доказательство доверия к объектам;
 - каждый следующий сегмент — ровно один проверенный компонент имени, открываемый относительно HANDLE родителя через `OBJECT_ATTRIBUTES.RootDirectory`;
 - `RootDirectory` должен ссылаться на directory HANDLE, полученный предыдущим native open; не заменять его повторным открытием строкового Win32 path;
@@ -76,6 +76,12 @@ Trust root задаётся только конфигурацией процес
 Microsoft документирует, что ненулевой `RootDirectory` заставляет интерпретировать `ObjectName` относительно directory HANDLE, а `FILE_OPEN_REPARSE_POINT` открывает сам reparse object вместо перехода по нему. Поэтому итоговая защита обязана сочетать relative open, reparse-point open semantics и проверку tag/metadata уже полученного HANDLE. Если целевая версия Windows/filesystem не поддерживает обязательный query — отказ, без path-based fallback.
 
 Windows unit tests для lexical gate должны покрывать локальные drive paths, UNC/device namespace, drive-relative/relative paths, traversal, ADS, reserved device names, trailing dot/space и предельную длину компонента. Эти тесты не заменяют интеграционные race/reparse tests на Windows.
+
+### 3.2. Текущий частичный backend
+
+В PR добавлен native directory traversal для Windows: открытие volume root и последовательное открытие каждого компонента относительно предыдущего HANDLE; используются `NtCreateFile`, `OBJ_DONT_REPARSE`, `FILE_OPEN_REPARSE_POINT`, запрос `FILE_ATTRIBUTE_TAG_INFO`, отказ для reparse point и объектов, не являющихся каталогами. На конечном trust root выполняется существующая проверка owner/DACL через тот же открытый HANDLE.
+
+Это пока **не полноценный resolver**: ACL/owner промежуточных каталогов не проверяются; HANDLE-relative чтение `manifest.sig`, `manifest.json` и `keys/*.pub` ещё не реализовано; metadata/file-ID до и после чтения отсутствует. Поэтому production `TrustedManifestResolver::resolve()` на Windows намеренно остаётся fail-closed. Нельзя считать, что добавленный traversal уже разрешает Windows deployment.
 
 ## 4. Owner и DACL
 
@@ -135,8 +141,8 @@ Windows реализация должна использовать тот же �
 Windows deployment trust считается реализованным только когда:
 
 - все перечисленные тесты реально исполняются и проходят на Windows runner;
-- отсутствует fail-closed stub в `validate_trust_root_metadata()` и `TrustedManifestResolver::resolve()`;
-- нет path-based fallback и незащищённого повторного открытия;
+- `TrustedManifestResolver::resolve()` больше не содержит fail-closed stub и реально читает все trust files через проверенные HANDLE;
+- все компоненты пути, включая ancestors, проходят owner/DACL и reparse validation; отсутствует path-based fallback и незащищённое повторное открытие;
 - Architecture Gate подтверждает одинаковый контракт доверия для Unix и Windows;
 - тесты PR #211 зелёные.
 
