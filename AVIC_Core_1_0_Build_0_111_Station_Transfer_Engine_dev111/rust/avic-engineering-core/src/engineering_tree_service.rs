@@ -9,7 +9,7 @@ use crate::durable_project_store::{
     DurableProjectStore, DurableProjectStoreError, ProjectStationSnapshot,
 };
 use crate::transactional_engineering_store::{
-    EngineeringConfigurationSnapshot, EngineeringSnapshotStoreError, TransactionalEngineeringStore,
+    EngineeringSnapshotStoreError, TransactionalEngineeringStore,
 };
 use crate::tree_api::{
     breadcrumbs_with_station_resources, children_with_station_resources,
@@ -279,6 +279,7 @@ mod tests {
         durable_project_store::DurableProjectStore,
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
         standard_logic_block_registry,
+        transactional_engineering_store::EngineeringConfigurationSnapshot,
         station_model::{
             Device, DriverInstance, DriverManifest, Network, NetworkKind, Point, PointAccess,
             PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics, ScalarType,
