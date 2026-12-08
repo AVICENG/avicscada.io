@@ -23,6 +23,7 @@
 - проверка owner/DACL на открытых HANDLE, включая allowlist для service SID, LocalSystem, Administrators и TrustedInstaller в соответствующих уровнях политики;
 - bounded file reader с exclusive share mode, проверкой file ID, размера, hard-link count и metadata до/после чтения;
 - Windows tests для SID/DACL policy, мутирующих file rights, symlink, junction, hard link и блокировки параллельной записи/переименования;
+- шесть тестов криптографической границы (валидная подпись, изменённый manifest, неизвестный key ID, неверный digest, stale signature, неверные signature/public-key lengths) теперь исполняются и на Windows, а не только на Unix;
 - дополнительные интеграционные тесты, которые назначают BUILTIN\\Users реальное NTFS право Modify через `icacls.exe` для каталога и artifact-файла и требуют отказа.
 
 Пока не подтверждено: фактический результат исполнения всего набора на Windows runner; совместимость консервативной ACL-политики с чистыми установками Windows, антивирусами и индексаторами; поддержка всех целевых файловых систем и Windows Server вариантов.
