@@ -738,7 +738,7 @@ mod windows_trust_io {
     }
 
     fn volume_root_nt_path(drive: char) -> String {
-        format!("\\\\??\\{}:\\", drive)
+        format!("\\??\\{}:\\", drive)
     }
 
     fn open_trust_root_directory(path: &Path) -> Result<OwnedNtHandle, ArtifactResolveError> {
