@@ -403,10 +403,15 @@ mod tests {
 
     #[tokio::test]
     async fn authenticator_injects_trusted_principal_before_routes() {
+        let directory = tempfile::tempdir().unwrap();
+        let audit = Arc::new(AuditChain::open(directory.path().join("audit.jsonl")).unwrap());
         let app = Router::new()
             .route("/", get(principal_route))
             .layer(middleware::from_fn_with_state(
-                Arc::new(AllowTreeRead) as Arc<dyn EngineeringAuthenticator>,
+                HostMiddlewareState {
+                    authenticator: Arc::new(AllowTreeRead),
+                    audit: audit.clone(),
+                },
                 inject_authenticated_principal,
             ));
         let response = app
@@ -414,14 +419,21 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+        let verified = audit.verify().unwrap();
+        assert_eq!(verified.records, 2);
     }
 
     #[tokio::test]
     async fn unauthenticated_request_is_rejected_before_routes() {
+        let directory = tempfile::tempdir().unwrap();
+        let audit = Arc::new(AuditChain::open(directory.path().join("audit.jsonl")).unwrap());
         let app = Router::new()
             .route("/", get(|| async { StatusCode::OK }))
             .layer(middleware::from_fn_with_state(
-                Arc::new(RejectAll) as Arc<dyn EngineeringAuthenticator>,
+                HostMiddlewareState {
+                    authenticator: Arc::new(RejectAll),
+                    audit: audit.clone(),
+                },
                 inject_authenticated_principal,
             ));
         let response = app
@@ -433,5 +445,6 @@ mod tests {
             response.headers().get(axum::http::header::CACHE_CONTROL),
             Some(&HeaderValue::from_static("no-store"))
         );
+        assert_eq!(audit.verify().unwrap().records, 1);
     }
 }
