@@ -528,7 +528,12 @@ mod tests {
                     }],
                     connections: vec![],
                 },
-                pages: vec![],
+                pages: vec![crate::project_model::FbdPage {
+                    id: "page".into(),
+                    label: "Page".into(),
+                    order: 0,
+                    block_ids: vec!["sink".into()],
+                }],
             }],
         };
         let point = Point {
