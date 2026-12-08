@@ -1,8 +1,9 @@
 //! Strict Station Artifact parsing, cryptographic authentication and filesystem trust.
 //!
-//! Unix resolution uses descriptor-relative, no-follow opens and bounded reads.
-//! Windows deliberately remains fail-closed until equivalent HANDLE/DACL checks
-//! are implemented; this module must not be treated as cross-platform-ready yet.
+//! Unix and Windows resolution use platform-native, handle-relative/no-follow
+//! opens, bounded reads, security-descriptor validation and the same signature
+//! and WorkerScope checks. Windows production acceptance still requires CI and
+//! supported-OS filesystem validation; implementation alone is not certification.
 
 use crate::driver_admission::DriverProtocol;
 use crate::host_control::ResolvedPointManifest;
@@ -341,6 +342,7 @@ fn unix_open_manifest_directory(
 mod windows_trust_io {
     use super::ArtifactResolveError;
     use std::ffi::c_void;
+    use std::path::Path;
     use std::ptr;
 
     type Handle = *mut c_void;
@@ -357,6 +359,7 @@ mod windows_trust_io {
     const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
     const ACCESS_DENIED_ACE_TYPE: u8 = 1;
     const INHERITED_ACE: u8 = 0x10;
+    const SUPPORTED_DACL_ACE_FLAGS: u8 = 0x1f;
     const MIN_SID_HEADER_BYTES: usize = 8;
     const MAX_SID_SUB_AUTHORITIES: usize = 15;
     const SID_REVISION: u8 = 1;
@@ -451,11 +454,122 @@ mod windows_trust_io {
         generic_all: FILE_ALL_ACCESS,
     };
 
+    #[repr(C)]
+    struct UnicodeString {
+        length: u16,
+        maximum_length: u16,
+        buffer: *mut u16,
+    }
+
+    #[repr(C)]
+    struct ObjectAttributes {
+        length: u32,
+        root_directory: Handle,
+        object_name: *const UnicodeString,
+        attributes: u32,
+        security_descriptor: *const c_void,
+        security_quality_of_service: *const c_void,
+    }
+
+    #[repr(C)]
+    union IoStatusBlockStatus {
+        status: i32,
+        pointer: *mut c_void,
+    }
+
+    #[repr(C)]
+    struct IoStatusBlock {
+        status: IoStatusBlockStatus,
+        information: usize,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileAttributeTagInfo {
+        file_attributes: u32,
+        reparse_tag: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default, Clone, Copy, PartialEq, Eq)]
+    struct FileStandardInfo {
+        allocation_size: i64,
+        end_of_file: i64,
+        number_of_links: u32,
+        delete_pending: u8,
+        directory: u8,
+    }
+
+    #[repr(C)]
+    #[derive(Default, Clone, Copy, PartialEq, Eq)]
+    struct FileBasicInfo {
+        creation_time: i64,
+        last_access_time: i64,
+        last_write_time: i64,
+        change_time: i64,
+        file_attributes: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default, Clone, Copy, PartialEq, Eq)]
+    struct FileIdInfo {
+        volume_serial_number: u64,
+        file_id: [u8; 16],
+    }
+
+    const OBJ_CASE_INSENSITIVE: u32 = 0x0000_0040;
+    const FILE_OPEN: u32 = 1;
+    const FILE_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_SYNCHRONOUS_IO_NONALERT: u32 = 0x0000_0020;
+    const FILE_READ_ATTRIBUTES_RIGHT: u32 = 0x0000_0080;
+    const FILE_READ_DATA_RIGHT: u32 = 0x0000_0001;
+    const FILE_BASIC_INFO_CLASS: u32 = 0;
+    const FILE_STANDARD_INFO_CLASS: u32 = 1;
+    const FILE_ID_INFO_CLASS: u32 = 18;
+    const FILE_ATTRIBUTE_TAG_INFO_CLASS: u32 = 9;
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+    // Directory handles used during trust-root traversal deny concurrent
+    // write/delete opens while still permitting readers. This pins each
+    // validated ancestor against rename/replacement until traversal completes.
+    const FILE_SHARE_READ: u32 = 0x0000_0001;
+    const FILE_SHARE_ALL: u32 = 0x0000_0007;
+
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtCreateFile(
+            file_handle: *mut Handle,
+            desired_access: u32,
+            object_attributes: *const ObjectAttributes,
+            io_status_block: *mut IoStatusBlock,
+            allocation_size: *const i64,
+            file_attributes: u32,
+            share_access: u32,
+            create_disposition: u32,
+            create_options: u32,
+            ea_buffer: *const c_void,
+            ea_length: u32,
+        ) -> i32;
+    }
+
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn CloseHandle(handle: Handle) -> i32;
         fn GetCurrentProcess() -> Handle;
         fn LocalFree(memory: Handle) -> Handle;
+        fn GetFileInformationByHandleEx(
+            file: Handle,
+            information_class: u32,
+            information: *mut c_void,
+            buffer_size: u32,
+        ) -> i32;
+        fn ReadFile(
+            file: Handle,
+            buffer: *mut u8,
+            bytes_to_read: u32,
+            bytes_read: *mut u32,
+            overlapped: *mut c_void,
+        ) -> i32;
     }
 
     #[link(name = "advapi32")]
@@ -494,6 +608,72 @@ mod windows_trust_io {
         fn AddAccessAllowedAce(acl: AclPtr, acl_revision: u32, access_mask: u32, sid: Sid) -> i32;
     }
 
+    /// Validate the raw configured path before translating it into a sequence
+    /// of single-component HANDLE-relative opens. This is lexical validation
+    /// only; it does not establish filesystem trust or replace handle checks.
+    pub(super) fn validate_trust_root_path_shape(path: &Path) -> Result<(), ArtifactResolveError> {
+        let value = path
+            .to_str()
+            .ok_or(ArtifactResolveError::InvalidTrustConfig(
+                "windows_trust_root_path_not_unicode",
+            ))?;
+        let bytes = value.as_bytes();
+        if bytes.len() < 3
+            || !bytes[0].is_ascii_alphabetic()
+            || bytes[1] != b':'
+            || !matches!(bytes[2], b'\\' | b'/')
+            || value.starts_with("\\\\")
+            || value.contains("\\\\?\\")
+            || value.contains("\\\\.\\")
+            || value.chars().any(char::is_control)
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_trust_root_path_form_unsupported",
+            ));
+        }
+
+        let remainder = &value[3..];
+        let components = remainder
+            .split(|ch| ch == '\\' || ch == '/')
+            .filter(|component| !component.is_empty())
+            .collect::<Vec<_>>();
+        if components.is_empty() {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_trust_root_is_volume_root",
+            ));
+        }
+
+        for component in components {
+            let utf16_len = component.encode_utf16().count();
+            let device_stem = component
+                .split('.')
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches(|ch| ch == ' ' || ch == '.')
+                .to_ascii_uppercase();
+            let reserved_device = matches!(device_stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+                || ["COM", "LPT"].iter().any(|prefix| {
+                    device_stem.strip_prefix(*prefix).is_some_and(|suffix| {
+                        matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
+                    })
+                });
+            if component.is_empty()
+                || component == "."
+                || component == ".."
+                || component.contains(':')
+                || component.ends_with(' ')
+                || component.ends_with('.')
+                || utf16_len > 255
+                || reserved_device
+            {
+                return Err(ArtifactResolveError::InvalidTrustConfig(
+                    "windows_trust_root_component_invalid",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) struct OwnedNtHandle(Handle);
 
     impl OwnedNtHandle {
@@ -519,6 +699,402 @@ mod windows_trust_io {
                 }
             }
         }
+    }
+
+    fn native_open_component(
+        parent: Handle,
+        name: &[u16],
+    ) -> Result<OwnedNtHandle, ArtifactResolveError> {
+        let byte_len = name
+            .len()
+            .checked_mul(std::mem::size_of::<u16>())
+            .filter(|length| *length <= u16::MAX as usize)
+            .ok_or(ArtifactResolveError::InvalidTrustConfig(
+                "windows_native_path_component_too_long",
+            ))?;
+        if name.is_empty() || name.contains(&0) {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_native_path_component_invalid",
+            ));
+        }
+
+        let name_string = UnicodeString {
+            length: byte_len as u16,
+            maximum_length: byte_len as u16,
+            buffer: name.as_ptr() as *mut u16,
+        };
+        let attributes = ObjectAttributes {
+            length: std::mem::size_of::<ObjectAttributes>() as u32,
+            root_directory: parent,
+            object_name: &name_string,
+            // ObjectName is exactly one validated component, so there are no
+            // intermediate path segments; FILE_OPEN_REPARSE_POINT opens the
+            // final reparse object itself for the explicit tag rejection below.
+            attributes: OBJ_CASE_INSENSITIVE,
+            security_descriptor: ptr::null(),
+            security_quality_of_service: ptr::null(),
+        };
+        let mut io_status: IoStatusBlock = unsafe { std::mem::zeroed() };
+        let mut raw_handle: Handle = ptr::null_mut();
+        let status = unsafe {
+            NtCreateFile(
+                &mut raw_handle,
+                FILE_READ_ATTRIBUTES_RIGHT | READ_CONTROL | SYNCHRONIZE,
+                &attributes,
+                &mut io_status,
+                ptr::null(),
+                0,
+                FILE_SHARE_READ,
+                FILE_OPEN,
+                FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+                ptr::null(),
+                0,
+            )
+        };
+        if status < 0 {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_handle_relative_open_failed",
+            ));
+        }
+        let handle = OwnedNtHandle::from_raw(raw_handle)?;
+        let mut tag_info = FileAttributeTagInfo::default();
+        if unsafe {
+            GetFileInformationByHandleEx(
+                handle.raw(),
+                FILE_ATTRIBUTE_TAG_INFO_CLASS,
+                (&mut tag_info as *mut FileAttributeTagInfo).cast(),
+                std::mem::size_of::<FileAttributeTagInfo>() as u32,
+            )
+        } == 0
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_handle_attribute_query_failed",
+            ));
+        }
+        if (tag_info.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_reparse_point_rejected",
+            ));
+        }
+        if (tag_info.file_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0 {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_trust_path_component_not_directory",
+            ));
+        }
+        Ok(handle)
+    }
+
+    fn open_trusted_child_directory(
+        parent: Handle,
+        name: &str,
+    ) -> Result<OwnedNtHandle, ArtifactResolveError> {
+        let encoded = name.encode_utf16().collect::<Vec<_>>();
+        let child = native_open_component(parent, &encoded)?;
+        verify_handle_security(child.raw())?;
+        Ok(child)
+    }
+
+    fn query_handle_info<T: Default>(
+        handle: Handle,
+        information_class: u32,
+    ) -> Result<T, ArtifactResolveError> {
+        let mut info = T::default();
+        if unsafe {
+            GetFileInformationByHandleEx(
+                handle,
+                information_class,
+                (&mut info as *mut T).cast(),
+                std::mem::size_of::<T>() as u32,
+            )
+        } == 0
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_file_metadata_query_failed",
+            ));
+        }
+        Ok(info)
+    }
+
+    fn open_trusted_file_handle(
+        parent: Handle,
+        name: &str,
+    ) -> Result<OwnedNtHandle, ArtifactResolveError> {
+        if name.is_empty()
+            || name.chars().any(|ch| matches!(ch, '\\' | '/' | ':'))
+            || name == "."
+            || name == ".."
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_artifact_filename_invalid",
+            ));
+        }
+        let encoded = name.encode_utf16().collect::<Vec<_>>();
+        let byte_len = encoded
+            .len()
+            .checked_mul(std::mem::size_of::<u16>())
+            .filter(|length| *length <= u16::MAX as usize)
+            .ok_or(ArtifactResolveError::InvalidTrustConfig(
+                "windows_artifact_filename_too_long",
+            ))?;
+        let name_string = UnicodeString {
+            length: byte_len as u16,
+            maximum_length: byte_len as u16,
+            buffer: encoded.as_ptr() as *mut u16,
+        };
+        let attributes = ObjectAttributes {
+            length: std::mem::size_of::<ObjectAttributes>() as u32,
+            root_directory: parent,
+            object_name: &name_string,
+            attributes: OBJ_CASE_INSENSITIVE,
+            security_descriptor: ptr::null(),
+            security_quality_of_service: ptr::null(),
+        };
+        let mut io_status: IoStatusBlock = unsafe { std::mem::zeroed() };
+        let mut raw_handle: Handle = ptr::null_mut();
+        let status = unsafe {
+            NtCreateFile(
+                &mut raw_handle,
+                FILE_READ_DATA_RIGHT | FILE_READ_ATTRIBUTES_RIGHT | READ_CONTROL | SYNCHRONIZE,
+                &attributes,
+                &mut io_status,
+                ptr::null(),
+                0,
+                0,
+                FILE_OPEN,
+                FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+                ptr::null(),
+                0,
+            )
+        };
+        if status < 0 {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_artifact_file_open_failed",
+            ));
+        }
+        let file = OwnedNtHandle::from_raw(raw_handle)?;
+        let tag: FileAttributeTagInfo =
+            query_handle_info(file.raw(), FILE_ATTRIBUTE_TAG_INFO_CLASS)?;
+        if (tag.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+            || (tag.file_attributes & FILE_ATTRIBUTE_DIRECTORY) != 0
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_artifact_file_type_invalid",
+            ));
+        }
+        Ok(file)
+    }
+
+    pub(super) fn read_trusted_file_at(
+        parent: Handle,
+        name: &str,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, ArtifactResolveError> {
+        let file = open_trusted_file_handle(parent, name)?;
+        let before: FileStandardInfo = query_handle_info(file.raw(), FILE_STANDARD_INFO_CLASS)?;
+        let basic_before: FileBasicInfo = query_handle_info(file.raw(), FILE_BASIC_INFO_CLASS)?;
+        let id_before: FileIdInfo = query_handle_info(file.raw(), FILE_ID_INFO_CLASS)?;
+        if before.delete_pending != 0
+            || before.directory != 0
+            || before.number_of_links != 1
+            || before.end_of_file < 0
+            || before.end_of_file as u128 > max_bytes as u128
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_artifact_file_metadata_invalid",
+            ));
+        }
+        verify_handle_security(file.raw())?;
+
+        let expected = before.end_of_file as usize;
+        let mut bytes = vec![0u8; expected];
+        let mut offset = 0usize;
+        while offset < expected {
+            let remaining = expected - offset;
+            let request = remaining.min(u32::MAX as usize) as u32;
+            let mut received = 0u32;
+            if unsafe {
+                ReadFile(
+                    file.raw(),
+                    bytes.as_mut_ptr().add(offset),
+                    request,
+                    &mut received,
+                    ptr::null_mut(),
+                )
+            } == 0
+                || received == 0
+                || received > request
+            {
+                return Err(ArtifactResolveError::InvalidTrustConfig(
+                    "windows_artifact_file_read_failed",
+                ));
+            }
+            offset = offset.checked_add(received as usize).ok_or(
+                ArtifactResolveError::InvalidTrustConfig(
+                    "windows_artifact_file_read_length_overflow",
+                ),
+            )?;
+        }
+        let mut extra = [0u8; 1];
+        let mut extra_read = 0u32;
+        if unsafe {
+            ReadFile(
+                file.raw(),
+                extra.as_mut_ptr(),
+                1,
+                &mut extra_read,
+                ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_artifact_file_read_failed",
+            ));
+        }
+        if extra_read != 0 {
+            return Err(ArtifactResolveError::ManifestTooLarge);
+        }
+
+        let after: FileStandardInfo = query_handle_info(file.raw(), FILE_STANDARD_INFO_CLASS)?;
+        let basic_after: FileBasicInfo = query_handle_info(file.raw(), FILE_BASIC_INFO_CLASS)?;
+        let id_after: FileIdInfo = query_handle_info(file.raw(), FILE_ID_INFO_CLASS)?;
+        if before != after
+            || id_before != id_after
+            || basic_before.creation_time != basic_after.creation_time
+            || basic_before.last_write_time != basic_after.last_write_time
+            || basic_before.change_time != basic_after.change_time
+            || basic_before.file_attributes != basic_after.file_attributes
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_artifact_file_changed_during_read",
+            ));
+        }
+        Ok(bytes)
+    }
+
+    pub(super) fn open_manifest_directory(
+        config: &super::TrustStoreConfig,
+        scope: &super::WorkerScope,
+        manifest_id: &str,
+    ) -> Result<OwnedNtHandle, ArtifactResolveError> {
+        for (value, code) in [
+            (scope.installation_id.as_str(), "invalid_installation_id"),
+            (scope.project_id.as_str(), "invalid_project_id"),
+            (scope.station_id.as_str(), "invalid_station_id"),
+            (manifest_id, "invalid_manifest_id"),
+        ] {
+            super::validate_artifact_identifier(value, code)?;
+        }
+        let root = open_trust_root_directory(config.trust_root())?;
+        let artifacts = open_trusted_child_directory(root.raw(), "station-artifacts")?;
+        let installation = open_trusted_child_directory(artifacts.raw(), &scope.installation_id)?;
+        let project = open_trusted_child_directory(installation.raw(), &scope.project_id)?;
+        let station = open_trusted_child_directory(project.raw(), &scope.station_id)?;
+        open_trusted_child_directory(station.raw(), manifest_id)
+    }
+
+    pub(super) fn open_keys_directory(
+        config: &super::TrustStoreConfig,
+    ) -> Result<OwnedNtHandle, ArtifactResolveError> {
+        let root = open_trust_root_directory(config.trust_root())?;
+        open_trusted_child_directory(root.raw(), "keys")
+    }
+
+    fn volume_root_nt_path(drive: char) -> String {
+        format!("\\??\\{}:\\", drive)
+    }
+
+    pub(super) fn open_trust_root_directory(
+        path: &Path,
+    ) -> Result<OwnedNtHandle, ArtifactResolveError> {
+        validate_trust_root_path_shape(path)?;
+        let value = path
+            .to_str()
+            .ok_or(ArtifactResolveError::InvalidTrustConfig(
+                "windows_trust_root_path_not_unicode",
+            ))?;
+        let drive = value.as_bytes()[0] as char;
+        let volume_root = volume_root_nt_path(drive);
+        let root_utf16 = volume_root.encode_utf16().collect::<Vec<_>>();
+        let byte_len = root_utf16.len() * std::mem::size_of::<u16>();
+        let root_name = UnicodeString {
+            length: byte_len as u16,
+            maximum_length: byte_len as u16,
+            buffer: root_utf16.as_ptr() as *mut u16,
+        };
+        let attributes = ObjectAttributes {
+            length: std::mem::size_of::<ObjectAttributes>() as u32,
+            root_directory: ptr::null_mut(),
+            object_name: &root_name,
+            // The initial DOS drive mapping (`\\??\\C:`) is a system symbolic link;
+            // resolve that one trusted namespace hop, then reject reparse points
+            // on the opened volume-root HANDLE and every HANDLE-relative child.
+            attributes: OBJ_CASE_INSENSITIVE,
+            security_descriptor: ptr::null(),
+            security_quality_of_service: ptr::null(),
+        };
+        let mut io_status: IoStatusBlock = unsafe { std::mem::zeroed() };
+        let mut raw_handle: Handle = ptr::null_mut();
+        let status = unsafe {
+            NtCreateFile(
+                &mut raw_handle,
+                FILE_READ_ATTRIBUTES_RIGHT | READ_CONTROL | SYNCHRONIZE,
+                &attributes,
+                &mut io_status,
+                ptr::null(),
+                0,
+                FILE_SHARE_READ,
+                FILE_OPEN,
+                FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+                ptr::null(),
+                0,
+            )
+        };
+        if status < 0 {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_volume_root_open_failed",
+            ));
+        }
+        let mut current = OwnedNtHandle::from_raw(raw_handle)?;
+        // Keep every ancestor HANDLE alive until the final trust-root HANDLE
+        // has been opened and validated. Releasing a parent early would allow
+        // a concurrent rename/replacement of that ancestor during traversal.
+        let mut ancestor_handles: Vec<OwnedNtHandle> = Vec::new();
+        let mut root_info = FileAttributeTagInfo::default();
+        if unsafe {
+            GetFileInformationByHandleEx(
+                current.raw(),
+                FILE_ATTRIBUTE_TAG_INFO_CLASS,
+                (&mut root_info as *mut FileAttributeTagInfo).cast(),
+                std::mem::size_of::<FileAttributeTagInfo>() as u32,
+            )
+        } == 0
+            || (root_info.file_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0
+            || (root_info.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_volume_root_metadata_invalid",
+            ));
+        }
+
+        // Validate the volume root and every ancestor on the configured path.
+        // Ancestors may be owned by the service, LocalSystem, or Administrators,
+        // but their DACL must still reject write/delete grants to all other SIDs.
+        verify_ancestor_handle_security(current.raw())?;
+        for component in value[3..].split(|ch| ch == '\\' || ch == '/') {
+            if component.is_empty() {
+                continue;
+            }
+            let name = component.encode_utf16().collect::<Vec<_>>();
+            let child = native_open_component(current.raw(), &name)?;
+            verify_ancestor_handle_security(child.raw())?;
+            ancestor_handles.push(current);
+            current = child;
+        }
+        // The configured trust root itself has the stricter service-owner policy.
+        verify_handle_security(current.raw())?;
+        // Drop ancestors only after the final root has passed all checks.
+        drop(ancestor_handles);
+        Ok(current)
     }
 
     struct OwnedWin32Handle(Handle);
@@ -725,6 +1301,26 @@ mod windows_trust_io {
         Ok(buffer)
     }
 
+    fn trusted_installer_sid() -> Result<AlignedBuffer, ArtifactResolveError> {
+        // NT SERVICE\\TrustedInstaller (S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464).
+        let bytes: [u8; 28] = [
+            1, 5, 0, 0, 0, 0, 0, 5, 0xb5, 0x89, 0xfb, 0x38, 0x19, 0x84, 0xc2, 0xcb, 0x5c, 0x6c,
+            0x23, 0x6d, 0x57, 0x00, 0x77, 0x6e, 0xc0, 0x02, 0x64, 0x87,
+        ];
+        let mut buffer = AlignedBuffer::new(bytes.len());
+        unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), buffer.as_mut_ptr(), bytes.len()) };
+        buffer.byte_len = bytes.len();
+        if validate_sid_bytes(&bytes)? != bytes.len()
+            || unsafe { IsValidSid(buffer.as_mut_ptr().cast()) } == 0
+            || unsafe { GetLengthSid(buffer.as_mut_ptr().cast()) } as usize != bytes.len()
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_trusted_installer_sid_invalid",
+            ));
+        }
+        Ok(buffer)
+    }
+
     fn validate_owner_sid(owner: Sid, expected: Sid) -> Result<(), ArtifactResolveError> {
         if owner.is_null() || expected.is_null() {
             return Err(ArtifactResolveError::InvalidTrustConfig(
@@ -778,6 +1374,13 @@ mod windows_trust_io {
     }
 
     fn ace_rank(ace_type: u8, ace_flags: u8) -> Result<u8, ArtifactResolveError> {
+        // Standard DACL ACEs support only inheritance flags. Audit and
+        // unknown flag bits are not meaningful here and fail closed.
+        if ace_flags & !SUPPORTED_DACL_ACE_FLAGS != 0 {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_acl_ace_flags_unsupported",
+            ));
+        }
         let inherited = ace_flags & INHERITED_ACE != 0;
         match (inherited, ace_type) {
             (false, ACCESS_DENIED_ACE_TYPE) => Ok(0),
@@ -823,6 +1426,7 @@ mod windows_trust_io {
         admins_sid: Sid,
         users_sid: Sid,
         world_sid: Sid,
+        trusted_installer_sid: Sid,
     ) -> Result<(), ArtifactResolveError> {
         if dacl.is_null() {
             return Err(ArtifactResolveError::InvalidTrustConfig(
@@ -908,6 +1512,25 @@ mod windows_trust_io {
                 ));
             }
             if header.ace_type == ACCESS_ALLOWED_ACE_TYPE {
+                let mapped_mask = map_file_rights(mask);
+                let grants_write_or_delete = (mapped_mask & FORBIDDEN_WRITE_OR_DELETE_MASK) != 0;
+                let trusted_write_principal = sid_equal_bounded(sid_ptr, process_sid)
+                    || sid_equal_bounded(sid_ptr, system_sid)
+                    || sid_equal_bounded(sid_ptr, admins_sid)
+                    || sid_equal_bounded(sid_ptr, trusted_installer_sid);
+
+                // Do not blacklist only Everyone/BUILTIN\\Users: a custom SID
+                // (including a local or domain account) can receive the same
+                // write/delete rights. Any principal outside the explicit
+                // service/System/Administrators allowlist must be read-only.
+                if grants_write_or_delete && !trusted_write_principal {
+                    return Err(ArtifactResolveError::InvalidTrustConfig(
+                        "windows_acl_untrusted_principal_write_access",
+                    ));
+                }
+
+                // Keep explicit broad-principal detection as a stable,
+                // more-specific diagnostic for the common insecure ACL case.
                 let broad =
                     sid_equal_bounded(sid_ptr, users_sid) || sid_equal_bounded(sid_ptr, world_sid);
                 if is_forbidden_broad_principal(mask, broad) {
@@ -915,11 +1538,6 @@ mod windows_trust_io {
                         "windows_acl_broad_principal_write_access",
                     ));
                 }
-                // Retain explicit service/system administrators in the
-                // allowlist; other read-only principals are harmless.
-                let _trusted_service_principal = sid_equal_bounded(sid_ptr, process_sid)
-                    || sid_equal_bounded(sid_ptr, system_sid)
-                    || sid_equal_bounded(sid_ptr, admins_sid);
             }
         }
         Ok(())
@@ -933,11 +1551,12 @@ mod windows_trust_io {
         }
         let process_sid = current_process_user_sid()?;
         // WELL_KNOWN_SID_TYPE: LocalSystem=22, BuiltinAdministrators=26,
-        // BuiltinUsers=27, World=1.
+        // BuiltinUsers=27, World=1. TrustedInstaller is a fixed service SID.
         let mut system = well_known_sid(22)?;
         let mut admins = well_known_sid(26)?;
         let mut users = well_known_sid(27)?;
         let mut world = well_known_sid(1)?;
+        let mut trusted_installer = trusted_installer_sid()?;
 
         let mut owner: Sid = ptr::null_mut();
         let mut dacl: AclPtr = ptr::null_mut();
@@ -960,7 +1579,13 @@ mod windows_trust_io {
             ));
         }
         let _descriptor = OwnedSecurityDescriptor(descriptor);
-        validate_owner_sid(owner, process_sid.as_ptr())?;
+        if validate_owner_sid(owner, process_sid.as_ptr()).is_err()
+            && validate_owner_sid(owner, trusted_installer.as_mut_ptr().cast()).is_err()
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_trust_object_owner_mismatch",
+            ));
+        }
         validate_dacl(
             dacl,
             process_sid.as_ptr(),
@@ -968,12 +1593,339 @@ mod windows_trust_io {
             admins.as_mut_ptr().cast(),
             users.as_mut_ptr().cast(),
             world.as_mut_ptr().cast(),
+            trusted_installer.as_mut_ptr().cast(),
+        )
+    }
+
+    fn validate_ancestor_owner_sid(
+        owner: Sid,
+        process_sid: Sid,
+        system_sid: Sid,
+        admins_sid: Sid,
+        trusted_installer_sid: Sid,
+    ) -> Result<(), ArtifactResolveError> {
+        if owner.is_null()
+            || (validate_owner_sid(owner, process_sid).is_err()
+                && validate_owner_sid(owner, system_sid).is_err()
+                && validate_owner_sid(owner, admins_sid).is_err()
+                && validate_owner_sid(owner, trusted_installer_sid).is_err())
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_trust_ancestor_owner_invalid",
+            ));
+        }
+        Ok(())
+    }
+
+    fn verify_ancestor_handle_security(handle: Handle) -> Result<(), ArtifactResolveError> {
+        if handle.is_null() || handle as isize == -1 {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_invalid_security_handle",
+            ));
+        }
+        let process_sid = current_process_user_sid()?;
+        // Ancestors on a standard Windows installation may be owned by
+        // LocalSystem, Builtin Administrators, or TrustedInstaller rather than
+        // the AVIC service. These owners never relax the DACL write-access checks.
+        let mut system = well_known_sid(22)?;
+        let mut admins = well_known_sid(26)?;
+        let mut users = well_known_sid(27)?;
+        let mut world = well_known_sid(1)?;
+        let mut trusted_installer = trusted_installer_sid()?;
+
+        let mut owner: Sid = ptr::null_mut();
+        let mut dacl: AclPtr = ptr::null_mut();
+        let mut descriptor: SecurityDescriptor = ptr::null_mut();
+        let status = unsafe {
+            GetSecurityInfo(
+                handle,
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &mut owner,
+                ptr::null_mut(),
+                &mut dacl,
+                ptr::null_mut(),
+                &mut descriptor,
+            )
+        };
+        if status != 0 || descriptor.is_null() {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_get_security_info_failed",
+            ));
+        }
+        let _descriptor = OwnedSecurityDescriptor(descriptor);
+        validate_ancestor_owner_sid(
+            owner,
+            process_sid.as_ptr(),
+            system.as_mut_ptr().cast(),
+            admins.as_mut_ptr().cast(),
+            trusted_installer.as_mut_ptr().cast(),
+        )?;
+        validate_dacl(
+            dacl,
+            process_sid.as_ptr(),
+            system.as_mut_ptr().cast(),
+            admins.as_mut_ptr().cast(),
+            users.as_mut_ptr().cast(),
+            world.as_mut_ptr().cast(),
+            trusted_installer.as_mut_ptr().cast(),
         )
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        fn temporary_trust_root(label: &str) -> std::path::PathBuf {
+            let path = std::env::temp_dir().join(format!(
+                "avic-windows-trust-{}-{}-{}",
+                label,
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir(&path).unwrap();
+            path
+        }
+
+        #[test]
+        fn bounded_reader_reads_owned_file_and_rejects_oversized_file() {
+            let root = temporary_trust_root("reader");
+            std::fs::write(root.join("manifest.sig"), b"abc").unwrap();
+            let root_handle = open_trust_root_directory(&root).unwrap();
+            assert_eq!(
+                read_trusted_file_at(root_handle.raw(), "manifest.sig", 3).unwrap(),
+                b"abc"
+            );
+            assert!(read_trusted_file_at(root_handle.raw(), "manifest.sig", 2).is_err());
+            drop(root_handle);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn trusted_file_handle_denies_concurrent_reopen_for_write_or_delete() {
+            use std::fs::OpenOptions;
+
+            let root = temporary_trust_root("exclusive-file-handle");
+            let path = root.join("manifest.sig");
+            std::fs::write(&path, b"immutable").unwrap();
+            let root_handle = open_trust_root_directory(&root).unwrap();
+            let file_handle = open_trusted_file_handle(root_handle.raw(), "manifest.sig").unwrap();
+
+            assert!(
+                OpenOptions::new().write(true).open(&path).is_err(),
+                "exclusive trust handle must deny a concurrent writable open"
+            );
+            let renamed = root.join("manifest-renamed.sig");
+            assert!(
+                std::fs::rename(&path, &renamed).is_err(),
+                "exclusive trust handle must deny rename while pinned"
+            );
+
+            drop(file_handle);
+            drop(root_handle);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn bounded_reader_rejects_directory_as_artifact_file() {
+            let root = temporary_trust_root("directory-as-file");
+            std::fs::create_dir(root.join("manifest.sig")).unwrap();
+            let root_handle = open_trust_root_directory(&root).unwrap();
+            assert!(read_trusted_file_at(root_handle.raw(), "manifest.sig", 4096).is_err());
+            drop(root_handle);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn bounded_reader_rejects_hard_linked_artifact_file() {
+            let root = temporary_trust_root("hard-link");
+            let original = root.join("manifest.sig");
+            let alias = root.join("manifest-alias.sig");
+            std::fs::write(&original, b"trusted").unwrap();
+            std::fs::hard_link(&original, &alias).unwrap();
+
+            let root_handle = open_trust_root_directory(&root).unwrap();
+            assert!(read_trusted_file_at(root_handle.raw(), "manifest.sig", 4096).is_err());
+            assert!(read_trusted_file_at(root_handle.raw(), "manifest-alias.sig", 4096).is_err());
+
+            drop(root_handle);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        fn grant_modify_to_builtin_users(path: &std::path::Path) {
+            use std::process::Command;
+
+            // Modify is intentionally granted to BUILTIN\\Users (S-1-5-32-545).
+            // The resolver must reject this real NTFS ACL, not only synthetic ACE buffers.
+            let output = Command::new("icacls.exe")
+                .arg(path)
+                .args(["/grant", "*S-1-5-32-545:(M)"])
+                .output()
+                .expect("icacls.exe must be available on the Windows test runner");
+            assert!(
+                output.status.success(),
+                "could not set test ACL: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+
+        #[test]
+        fn trust_root_rejects_real_ntfs_users_modify_ace() {
+            let root = temporary_trust_root("users-modify-root");
+            grant_modify_to_builtin_users(&root);
+
+            assert!(open_trust_root_directory(&root).is_err());
+
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn artifact_reader_rejects_real_ntfs_users_modify_ace() {
+            let root = temporary_trust_root("users-modify-file");
+            let artifact = root.join("manifest.sig");
+            std::fs::write(&artifact, b"signed").unwrap();
+            grant_modify_to_builtin_users(&artifact);
+
+            let root_handle = open_trust_root_directory(&root).unwrap();
+            assert!(read_trusted_file_at(root_handle.raw(), "manifest.sig", 4096).is_err());
+
+            drop(root_handle);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        fn create_directory_junction(link: &std::path::Path, target: &std::path::Path) {
+            use std::process::Command;
+
+            // Junction creation does not require SeCreateSymbolicLinkPrivilege,
+            // so this exercises reparse-point rejection on standard Windows CI.
+            let command = format!("mklink /J \"{}\" \"{}\"", link.display(), target.display());
+            let output = Command::new("cmd.exe")
+                .args(["/C", &command])
+                .output()
+                .expect("cmd.exe must be available on the Windows test runner");
+            assert!(
+                output.status.success(),
+                "could not create test junction: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+
+        #[test]
+        fn trust_root_rejects_junction_at_final_component() {
+            let root = temporary_trust_root("final-junction");
+            let target = root.join("target");
+            let link = root.join("link");
+            std::fs::create_dir(&target).unwrap();
+            create_directory_junction(&link, &target);
+
+            assert!(open_trust_root_directory(&link).is_err());
+
+            std::fs::remove_dir(&link).unwrap();
+            std::fs::remove_dir(&target).unwrap();
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn trust_root_rejects_junction_in_ancestor_component() {
+            let root = temporary_trust_root("ancestor-junction");
+            let target = root.join("target");
+            let link = root.join("link");
+            std::fs::create_dir(&target).unwrap();
+            std::fs::create_dir(target.join("trust")).unwrap();
+            create_directory_junction(&link, &target);
+
+            assert!(open_trust_root_directory(&link.join("trust")).is_err());
+
+            std::fs::remove_dir(&link).unwrap();
+            std::fs::remove_dir_all(target).unwrap();
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn trust_root_rejects_final_directory_symlink() {
+            use std::os::windows::fs::symlink_dir;
+
+            let root = temporary_trust_root("final-symlink");
+            let target = root.join("target");
+            let link = root.join("link");
+            std::fs::create_dir(&target).unwrap();
+            symlink_dir(&target, &link).unwrap();
+
+            assert!(open_trust_root_directory(&link).is_err());
+
+            std::fs::remove_dir(&link).unwrap();
+            std::fs::remove_dir(&target).unwrap();
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn trust_root_rejects_symlink_in_ancestor_component() {
+            use std::os::windows::fs::symlink_dir;
+
+            let root = temporary_trust_root("ancestor-symlink");
+            let target = root.join("target");
+            let link = root.join("link");
+            std::fs::create_dir(&target).unwrap();
+            std::fs::create_dir(target.join("trust")).unwrap();
+            symlink_dir(&target, &link).unwrap();
+
+            assert!(open_trust_root_directory(&link.join("trust")).is_err());
+
+            std::fs::remove_dir(&link).unwrap();
+            std::fs::remove_dir_all(target).unwrap();
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn native_volume_root_path_uses_single_nt_namespace_prefix() {
+            assert_eq!(volume_root_nt_path('C'), r"\??\C:\");
+        }
+
+        #[test]
+        fn trust_root_path_shape_accepts_local_drive_absolute_path() {
+            assert!(
+                validate_trust_root_path_shape(Path::new(r"C:\ProgramData\AVIC\trust")).is_ok()
+            );
+            assert!(validate_trust_root_path_shape(Path::new(r"D:/AVIC/trust-root")).is_ok());
+        }
+
+        #[test]
+        fn trust_root_path_shape_rejects_unc_device_and_relative_paths() {
+            for path in [
+                r"\\server\share\AVIC",
+                r"\\?\C:\AVIC",
+                r"\\.\C:\AVIC",
+                r"C:AVIC\trust",
+                r"relative\trust",
+                r"C:\",
+            ] {
+                assert!(
+                    validate_trust_root_path_shape(Path::new(path)).is_err(),
+                    "path must be rejected: {path}",
+                );
+            }
+        }
+
+        #[test]
+        fn trust_root_path_shape_rejects_ambiguous_components() {
+            for path in [
+                r"C:\AVIC\..\outside",
+                r"C:\AVIC\.\trust",
+                r"C:\AVIC\folder. ",
+                r"C:\AVIC\folder ",
+                r"C:\AVIC\NUL",
+                r"C:\AVIC\COM1",
+                r"C:\AVIC\stream:secret",
+            ] {
+                assert!(
+                    validate_trust_root_path_shape(Path::new(path)).is_err(),
+                    "component must be rejected: {path}",
+                );
+            }
+        }
 
         #[test]
         fn rejects_noncanonical_deny_after_allow() {
@@ -1005,11 +1957,154 @@ mod windows_trust_io {
         }
 
         #[test]
+        fn rejects_unsupported_dacl_ace_flags() {
+            let mut rank = None;
+            assert!(validate_ace_bounds_and_order(
+                ACCESS_ALLOWED_ACE_TYPE,
+                0x20,
+                16,
+                16,
+                &mut rank,
+            )
+            .is_err());
+            assert!(
+                validate_ace_bounds_and_order(ACCESS_DENIED_ACE_TYPE, 0x80, 16, 16, &mut rank,)
+                    .is_err()
+            );
+        }
+
+        #[test]
+        fn accepts_supported_inheritance_flags() {
+            let mut rank = None;
+            validate_ace_bounds_and_order(ACCESS_ALLOWED_ACE_TYPE, 0x03, 16, 16, &mut rank)
+                .unwrap();
+        }
+
+        #[test]
         fn generic_write_for_broad_principal_is_rejected() {
             assert!(is_forbidden_broad_principal(GENERIC_WRITE, true));
             assert!(is_forbidden_broad_principal(GENERIC_ALL, true));
             assert!(!is_forbidden_broad_principal(GENERIC_READ, true));
             assert!(!is_forbidden_broad_principal(GENERIC_WRITE, false));
+        }
+
+        #[test]
+        fn every_mutating_file_right_is_in_the_forbidden_mask() {
+            for right in [
+                FILE_WRITE_DATA,
+                FILE_APPEND_DATA,
+                FILE_WRITE_EA,
+                FILE_WRITE_ATTRIBUTES,
+                FILE_DELETE_CHILD,
+                DELETE_RIGHT,
+                WRITE_DAC_RIGHT,
+                WRITE_OWNER_RIGHT,
+            ] {
+                assert_ne!(
+                    map_file_rights(right) & FORBIDDEN_WRITE_OR_DELETE_MASK,
+                    0,
+                    "mutating right {right:#x} must be rejected for untrusted SIDs",
+                );
+            }
+        }
+
+        #[test]
+        fn generic_all_maps_to_mutating_file_rights() {
+            let mapped = map_file_rights(GENERIC_ALL);
+            assert_eq!(
+                mapped & FORBIDDEN_WRITE_OR_DELETE_MASK,
+                FORBIDDEN_WRITE_OR_DELETE_MASK
+            );
+        }
+
+        #[test]
+        fn arbitrary_non_allowlisted_sid_cannot_receive_write_or_delete_rights() {
+            let write_mask = map_file_rights(GENERIC_WRITE);
+            let delete_mask = map_file_rights(DELETE_RIGHT);
+            assert_ne!(write_mask & FORBIDDEN_WRITE_OR_DELETE_MASK, 0);
+            assert_ne!(delete_mask & FORBIDDEN_WRITE_OR_DELETE_MASK, 0);
+            // The allowlist is identity-based, not a short list of broad
+            // built-in groups; every other SID is rejected by validate_dacl.
+        }
+
+        #[test]
+        fn trusted_installer_sid_matches_documented_service_sid() {
+            let sid = trusted_installer_sid().unwrap();
+            let expected = [
+                1u8, 5, 0, 0, 0, 0, 0, 5, 0xb5, 0x89, 0xfb, 0x38, 0x19, 0x84, 0xc2, 0xcb, 0x5c,
+                0x6c, 0x23, 0x6d, 0x57, 0x00, 0x77, 0x6e, 0xc0, 0x02, 0x64, 0x87,
+            ];
+            assert_eq!(
+                unsafe { std::slice::from_raw_parts(sid.as_ptr(), sid.byte_len) },
+                expected
+            );
+        }
+
+        #[test]
+        fn ancestor_owner_policy_accepts_service_system_administrators_and_trusted_installer() {
+            let service = current_process_user_sid().unwrap();
+            let mut system = well_known_sid(22).unwrap();
+            let mut admins = well_known_sid(26).unwrap();
+            let mut trusted_installer = trusted_installer_sid().unwrap();
+            for sid in [
+                service.as_ptr(),
+                system.as_mut_ptr().cast(),
+                admins.as_mut_ptr().cast(),
+                trusted_installer.as_mut_ptr().cast(),
+            ] {
+                validate_ancestor_owner_sid(
+                    sid,
+                    service.as_ptr(),
+                    system.as_mut_ptr().cast(),
+                    admins.as_mut_ptr().cast(),
+                    trusted_installer.as_mut_ptr().cast(),
+                )
+                .unwrap();
+            }
+        }
+
+        #[test]
+        fn ancestor_owner_policy_rejects_arbitrary_custom_account_sid() {
+            let service = current_process_user_sid().unwrap();
+            let mut system = well_known_sid(22).unwrap();
+            let mut admins = well_known_sid(26).unwrap();
+            let mut trusted_installer = trusted_installer_sid().unwrap();
+            // Valid account SID S-1-5-21-42 must not become a trusted owner.
+            let mut custom = AlignedBuffer::new(12);
+            let custom_bytes = [1u8, 1, 0, 0, 0, 0, 0, 5, 42, 0, 0, 0];
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    custom_bytes.as_ptr(),
+                    custom.as_mut_ptr(),
+                    custom_bytes.len(),
+                );
+            }
+            assert_ne!(unsafe { IsValidSid(custom.as_mut_ptr().cast()) }, 0);
+            assert!(validate_ancestor_owner_sid(
+                custom.as_mut_ptr().cast(),
+                service.as_ptr(),
+                system.as_mut_ptr().cast(),
+                admins.as_mut_ptr().cast(),
+                trusted_installer.as_mut_ptr().cast(),
+            )
+            .is_err());
+        }
+
+        #[test]
+        fn ancestor_owner_policy_rejects_builtin_users() {
+            let service = current_process_user_sid().unwrap();
+            let mut system = well_known_sid(22).unwrap();
+            let mut admins = well_known_sid(26).unwrap();
+            let mut users = well_known_sid(27).unwrap();
+            let mut trusted_installer = trusted_installer_sid().unwrap();
+            assert!(validate_ancestor_owner_sid(
+                users.as_mut_ptr().cast(),
+                service.as_ptr(),
+                system.as_mut_ptr().cast(),
+                admins.as_mut_ptr().cast(),
+                trusted_installer.as_mut_ptr().cast(),
+            )
+            .is_err());
         }
 
         #[test]
@@ -1025,6 +2120,7 @@ mod windows_trust_io {
             let mut admins = well_known_sid(26).unwrap();
             let mut users = well_known_sid(27).unwrap();
             let mut world = well_known_sid(1).unwrap();
+            let mut trusted_installer = trusted_installer_sid().unwrap();
             let mut acl_storage = AlignedBuffer::new(1024);
             let acl = acl_storage.as_mut_ptr().cast::<Acl>();
             assert_ne!(unsafe { InitializeAcl(acl, 1024, 2) }, 0);
@@ -1039,8 +2135,87 @@ mod windows_trust_io {
                 admins.as_mut_ptr().cast(),
                 users.as_mut_ptr().cast(),
                 world.as_mut_ptr().cast(),
+                trusted_installer.as_mut_ptr().cast(),
             )
             .unwrap();
+        }
+
+        #[test]
+        fn trusted_installer_may_own_and_write_protected_installation_objects() {
+            let mut trusted_installer = trusted_installer_sid().unwrap();
+            validate_owner_sid(
+                trusted_installer.as_mut_ptr().cast(),
+                trusted_installer.as_mut_ptr().cast(),
+            )
+            .unwrap();
+
+            let process_sid = current_process_user_sid().unwrap();
+            let mut system = well_known_sid(22).unwrap();
+            let mut admins = well_known_sid(26).unwrap();
+            let mut users = well_known_sid(27).unwrap();
+            let mut world = well_known_sid(1).unwrap();
+            let mut acl_storage = AlignedBuffer::new(1024);
+            let acl = acl_storage.as_mut_ptr().cast::<Acl>();
+            assert_ne!(unsafe { InitializeAcl(acl, 1024, 2) }, 0);
+            assert_ne!(
+                unsafe {
+                    AddAccessAllowedAce(acl, 2, GENERIC_ALL, trusted_installer.as_mut_ptr().cast())
+                },
+                0
+            );
+            validate_dacl(
+                acl,
+                process_sid.as_ptr(),
+                system.as_mut_ptr().cast(),
+                admins.as_mut_ptr().cast(),
+                users.as_mut_ptr().cast(),
+                world.as_mut_ptr().cast(),
+                trusted_installer.as_mut_ptr().cast(),
+            )
+            .unwrap();
+        }
+
+        #[test]
+        fn rejects_write_grant_to_arbitrary_custom_sid() {
+            let process_sid = current_process_user_sid().unwrap();
+            let mut system = well_known_sid(22).unwrap();
+            let mut admins = well_known_sid(26).unwrap();
+            let mut users = well_known_sid(27).unwrap();
+            let mut world = well_known_sid(1).unwrap();
+            let mut trusted_installer = trusted_installer_sid().unwrap();
+
+            // A syntactically valid custom SID (S-1-5-21), not one of the
+            // explicitly trusted write principals.
+            let mut custom_sid = AlignedBuffer::new(12);
+            let sid_bytes = [1u8, 1, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0];
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    sid_bytes.as_ptr(),
+                    custom_sid.as_mut_ptr(),
+                    sid_bytes.len(),
+                );
+            }
+            let custom_sid_ptr = custom_sid.as_mut_ptr().cast::<c_void>();
+            assert_ne!(unsafe { IsValidSid(custom_sid_ptr) }, 0);
+
+            let mut acl_storage = AlignedBuffer::new(1024);
+            let acl = acl_storage.as_mut_ptr().cast::<Acl>();
+            assert_ne!(unsafe { InitializeAcl(acl, 1024, 2) }, 0);
+            assert_ne!(
+                unsafe { AddAccessAllowedAce(acl, 2, GENERIC_WRITE, custom_sid_ptr) },
+                0
+            );
+
+            assert!(validate_dacl(
+                acl,
+                process_sid.as_ptr(),
+                system.as_mut_ptr().cast(),
+                admins.as_mut_ptr().cast(),
+                users.as_mut_ptr().cast(),
+                world.as_mut_ptr().cast(),
+                trusted_installer.as_mut_ptr().cast(),
+            )
+            .is_err());
         }
 
         #[test]
@@ -1055,12 +2230,9 @@ mod windows_trust_io {
 }
 
 #[cfg(windows)]
-fn validate_trust_root_metadata(_path: &Path) -> Result<(), ArtifactResolveError> {
-    // Step 1 only: the path resolver remains fail-closed until Step 2 adds
-    // handle-relative traversal and bounded file reads.
-    Err(ArtifactResolveError::InvalidTrustConfig(
-        "windows_trust_root_handle_validation_pending",
-    ))
+fn validate_trust_root_metadata(path: &Path) -> Result<(), ArtifactResolveError> {
+    let _root = windows_trust_io::open_trust_root_directory(path)?;
+    Ok(())
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -1979,11 +3151,11 @@ mod unix_reader_tests {
 #[cfg(test)]
 mod crypto_tests {
     use super::*;
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     use ed25519_dalek::{Signer, SigningKey};
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     use serde_json::json;
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     use sha2::{Digest, Sha256};
 
     #[cfg(unix)]
@@ -2006,7 +3178,26 @@ mod crypto_tests {
         };
         (TrustStoreConfig::new(&root, ids).unwrap(), root)
     }
-    #[allow(dead_code)] // Used by Unix-only resolver tests; keep the shared fixture available to Windows builds.
+    #[cfg(windows)]
+    fn config(trusted: bool) -> (TrustStoreConfig, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "avic-crypto-trust-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let ids = if trusted {
+            vec!["release-key-1".to_owned()]
+        } else {
+            vec!["other-key".to_owned()]
+        };
+        (TrustStoreConfig::new(&root, ids).unwrap(), root)
+    }
+
+    #[allow(dead_code)] // Shared WorkerScope fixture for cross-platform crypto tests.
     fn scope() -> WorkerScope {
         WorkerScope {
             installation_id: "install-a".into(),
@@ -2016,7 +3207,7 @@ mod crypto_tests {
             worker_id: "00000000-0000-4000-8000-000000000001".into(),
         }
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn signed_fixture() -> (Vec<u8>, Vec<u8>, [u8; 32], [u8; 32]) {
         let manifest = json!({"manifest_version":1,"installation_id":"install-a","project_id":"project-a",
             "station_id":"station-a","driver_instance_id":"driver-a","profile_id":"profile-a","protocol":"modbus-tcp",
@@ -2028,12 +3219,12 @@ mod crypto_tests {
         let digest: [u8; 32] = Sha256::digest(&manifest).into();
         (manifest, envelope, digest, key.verifying_key().to_bytes())
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn crypto_accepts_exact_signed_manifest_and_digest() {
         let (cfg, root) = config(true);
@@ -2052,7 +3243,7 @@ mod crypto_tests {
         assert_eq!(parsed.artifact_generation, 7);
         std::fs::remove_dir_all(root).unwrap();
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn crypto_rejects_modified_manifest_before_json_parse() {
         let (cfg, root) = config(true);
@@ -2074,7 +3265,7 @@ mod crypto_tests {
         );
         std::fs::remove_dir_all(root).unwrap();
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn crypto_rejects_untrusted_key_id() {
         let (cfg, root) = config(false);
@@ -2095,7 +3286,7 @@ mod crypto_tests {
         );
         std::fs::remove_dir_all(root).unwrap();
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn crypto_rejects_wrong_expected_digest() {
         let (cfg, root) = config(true);
@@ -2116,7 +3307,7 @@ mod crypto_tests {
         );
         std::fs::remove_dir_all(root).unwrap();
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn crypto_rejects_modified_manifest_when_digest_is_recomputed_but_signature_is_stale() {
         let (cfg, root) = config(true);
@@ -2140,7 +3331,7 @@ mod crypto_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn crypto_rejects_bad_signature_and_public_key_lengths() {
         let (cfg, root) = config(true);
@@ -2269,13 +3460,512 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
 impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestResolver {
     fn resolve(
         &self,
-        _scope: &WorkerScope,
-        _profile_id: &str,
-        _manifest_id: &str,
-        _manifest_sha256: &str,
+        scope: &WorkerScope,
+        profile_id: &str,
+        manifest_id: &str,
+        manifest_sha256: &str,
     ) -> Result<ResolvedPointManifest, &'static str> {
-        // Deliberately fail closed until the HANDLE/reparse/DACL reader exists.
-        Err("windows_trust_root_handle_validation_pending")
+        self.config
+            .validate_trust_root()
+            .map_err(|error| error.as_code())?;
+        validate_artifact_identifier(profile_id, "invalid_profile_id")
+            .map_err(|error| error.as_code())?;
+        let directory = windows_trust_io::open_manifest_directory(&self.config, scope, manifest_id)
+            .map_err(|error| error.as_code())?;
+        let signature_bytes =
+            windows_trust_io::read_trusted_file_at(directory.raw(), "manifest.sig", 4 * 1024)
+                .map_err(|error| error.as_code())?;
+        let envelope = DetachedSignatureEnvelope::parse(&signature_bytes)
+            .map_err(|_| "station_manifest_signature_envelope_invalid")?;
+        validate_artifact_identifier(&envelope.key_id, "invalid_signature_key_id")
+            .map_err(|error| error.as_code())?;
+        if !self.config.is_key_trusted(&envelope.key_id) {
+            return Err("station_manifest_untrusted_signing_key");
+        }
+
+        let keys =
+            windows_trust_io::open_keys_directory(&self.config).map_err(|error| error.as_code())?;
+        let key_name = format!("{}.pub", envelope.key_id);
+        let public_key_hex = windows_trust_io::read_trusted_file_at(keys.raw(), &key_name, 64)
+            .map_err(|error| error.as_code())?;
+        if public_key_hex.len() != 64 || !public_key_hex.is_ascii() {
+            return Err("station_manifest_public_key_invalid");
+        }
+        let public_key_hex = std::str::from_utf8(&public_key_hex)
+            .map_err(|_| "station_manifest_public_key_invalid")?;
+        if public_key_hex.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            return Err("station_manifest_public_key_invalid");
+        }
+        let public_key = decode_fixed_hex::<32>(public_key_hex)
+            .map_err(|_| "station_manifest_public_key_invalid")?;
+        let manifest_bytes = windows_trust_io::read_trusted_file_at(
+            directory.raw(),
+            "manifest.json",
+            MAX_STATION_MANIFEST_BYTES,
+        )
+        .map_err(|error| error.as_code())?;
+        let mut resolved = authenticate_and_parse_station_manifest_v1(
+            &manifest_bytes,
+            &signature_bytes,
+            manifest_sha256,
+            &self.config,
+            &public_key,
+            scope,
+            profile_id,
+            0,
+        )
+        .map_err(|error| error.as_code())?;
+        resolved.identity = Some(crate::host_control::VerifiedStationArtifactIdentity {
+            installation_id: scope.installation_id.clone(),
+            project_id: scope.project_id.clone(),
+            station_id: scope.station_id.clone(),
+            driver_instance_id: scope.driver_instance_id.clone(),
+            artifact_id: manifest_id.to_owned(),
+            generation: resolved.artifact_generation,
+        });
+        Ok(resolved)
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_resolver_integration_tests {
+    use super::*;
+    use crate::host_control::TrustedManifestResolver;
+    use ed25519_dalek::{Signer, SigningKey};
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_ROOT: AtomicU64 = AtomicU64::new(1);
+
+    fn temp_trust_root() -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "avic-windows-resolver-e2e-{}-{}",
+            std::process::id(),
+            NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&root).unwrap();
+        root
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    #[test]
+    fn filesystem_resolver_authenticates_manifest_and_mints_worker_identity() {
+        let root = temp_trust_root();
+        let key = SigningKey::from_bytes(&[19u8; 32]);
+        let manifest = json!({
+            "manifest_version": 1,
+            "installation_id": "install-a",
+            "project_id": "project-a",
+            "station_id": "station-a",
+            "driver_instance_id": "driver-a",
+            "profile_id": "modbus-profile-v1",
+            "protocol": "modbus-tcp",
+            "artifact_generation": 23,
+            "source_id": "source-a",
+            "point_bindings": [{
+                "unit_id": 1,
+                "function": 3,
+                "address": 40001,
+                "point_id": "supply_temp"
+            }]
+        })
+        .to_string()
+        .into_bytes();
+        let signature = key.sign(&manifest);
+        let signature_envelope = json!({
+            "key_id": "release-key-1",
+            "signature_hex": hex(&signature.to_bytes())
+        })
+        .to_string()
+        .into_bytes();
+        let digest = hex(&Sha256::digest(&manifest));
+
+        let artifact_dir = root
+            .join("station-artifacts")
+            .join("install-a")
+            .join("project-a")
+            .join("station-a")
+            .join("manifest-23");
+        let keys_dir = root.join("keys");
+        std::fs::create_dir_all(&artifact_dir).unwrap();
+        std::fs::create_dir_all(&keys_dir).unwrap();
+        std::fs::write(
+            keys_dir.join("release-key-1.pub"),
+            hex(&key.verifying_key().to_bytes()),
+        )
+        .unwrap();
+        std::fs::write(artifact_dir.join("manifest.json"), &manifest).unwrap();
+        std::fs::write(artifact_dir.join("manifest.sig"), &signature_envelope).unwrap();
+
+        let config = TrustStoreConfig::new(&root, vec!["release-key-1".to_owned()]).unwrap();
+        let resolver = FsStationArtifactManifestResolver::new(config).unwrap();
+        let scope = WorkerScope {
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            driver_instance_id: "driver-a".into(),
+            worker_id: "00000000-0000-4000-8000-000000000001".into(),
+        };
+
+        let resolved = resolver
+            .resolve(&scope, "modbus-profile-v1", "manifest-23", &digest)
+            .unwrap();
+
+        assert_eq!(resolved.artifact_generation, 23);
+        assert_eq!(resolved.point_ids, vec!["supply_temp"]);
+        assert_eq!(
+            resolved.verified_manifest_sha256.as_deref(),
+            Some(digest.as_str())
+        );
+        let identity = resolved
+            .identity
+            .expect("identity only after filesystem verification");
+        assert_eq!(identity.installation_id, "install-a");
+        assert_eq!(identity.project_id, "project-a");
+        assert_eq!(identity.station_id, "station-a");
+        assert_eq!(identity.driver_instance_id, "driver-a");
+        assert_eq!(identity.artifact_id, "manifest-23");
+        assert_eq!(identity.generation, 23);
+
+        drop(resolver);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn filesystem_resolver_rejects_expected_digest_mismatch_before_identity_minting() {
+        let root = temp_trust_root();
+        let key = SigningKey::from_bytes(&[41u8; 32]);
+        let manifest = json!({
+            "manifest_version": 1,
+            "installation_id": "install-a",
+            "project_id": "project-a",
+            "station_id": "station-a",
+            "driver_instance_id": "driver-a",
+            "profile_id": "modbus-profile-v1",
+            "protocol": "modbus-tcp",
+            "artifact_generation": 41,
+            "source_id": "source-a",
+            "point_bindings": [{
+                "unit_id": 1,
+                "function": 3,
+                "address": 40001,
+                "point_id": "supply_temp"
+            }]
+        })
+        .to_string()
+        .into_bytes();
+        let signature = key.sign(&manifest);
+        let signature_envelope = json!({
+            "key_id": "release-key-1",
+            "signature_hex": hex(&signature.to_bytes())
+        })
+        .to_string()
+        .into_bytes();
+
+        let artifact_dir = root
+            .join("station-artifacts")
+            .join("install-a")
+            .join("project-a")
+            .join("station-a")
+            .join("manifest-41");
+        let keys_dir = root.join("keys");
+        std::fs::create_dir_all(&artifact_dir).unwrap();
+        std::fs::create_dir_all(&keys_dir).unwrap();
+        std::fs::write(
+            keys_dir.join("release-key-1.pub"),
+            hex(&key.verifying_key().to_bytes()),
+        )
+        .unwrap();
+        std::fs::write(artifact_dir.join("manifest.json"), &manifest).unwrap();
+        std::fs::write(artifact_dir.join("manifest.sig"), &signature_envelope).unwrap();
+
+        let config = TrustStoreConfig::new(&root, vec!["release-key-1".to_owned()]).unwrap();
+        let resolver = FsStationArtifactManifestResolver::new(config).unwrap();
+        let scope = WorkerScope {
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            driver_instance_id: "driver-a".into(),
+            worker_id: "00000000-0000-4000-8000-000000000001".into(),
+        };
+
+        // The manifest and detached signature are valid, but the caller's
+        // expected content address is deliberately wrong. No verified worker
+        // identity may be minted from this request.
+        let wrong_digest = "00".repeat(32);
+        assert_eq!(
+            resolver
+                .resolve(&scope, "modbus-profile-v1", "manifest-41", &wrong_digest)
+                .unwrap_err(),
+            "station_manifest_sha256_mismatch"
+        );
+
+        drop(resolver);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn filesystem_resolver_rejects_modified_detached_signature() {
+        let root = temp_trust_root();
+        let key = SigningKey::from_bytes(&[37u8; 32]);
+        let manifest = json!({
+            "manifest_version": 1,
+            "installation_id": "install-a",
+            "project_id": "project-a",
+            "station_id": "station-a",
+            "driver_instance_id": "driver-a",
+            "profile_id": "modbus-profile-v1",
+            "protocol": "modbus-tcp",
+            "artifact_generation": 37,
+            "source_id": "source-a",
+            "point_bindings": [{
+                "unit_id": 1,
+                "function": 3,
+                "address": 40001,
+                "point_id": "supply_temp"
+            }]
+        })
+        .to_string()
+        .into_bytes();
+        let signature = key.sign(&manifest);
+        let mut signature_bytes = signature.to_bytes();
+        signature_bytes[0] ^= 0x01;
+        let signature_envelope = json!({
+            "key_id": "release-key-1",
+            "signature_hex": hex(&signature_bytes)
+        })
+        .to_string()
+        .into_bytes();
+        let digest = hex(&Sha256::digest(&manifest));
+
+        let artifact_dir = root
+            .join("station-artifacts")
+            .join("install-a")
+            .join("project-a")
+            .join("station-a")
+            .join("manifest-37");
+        let keys_dir = root.join("keys");
+        std::fs::create_dir_all(&artifact_dir).unwrap();
+        std::fs::create_dir_all(&keys_dir).unwrap();
+        std::fs::write(
+            keys_dir.join("release-key-1.pub"),
+            hex(&key.verifying_key().to_bytes()),
+        )
+        .unwrap();
+        std::fs::write(artifact_dir.join("manifest.json"), &manifest).unwrap();
+        std::fs::write(artifact_dir.join("manifest.sig"), &signature_envelope).unwrap();
+
+        let config = TrustStoreConfig::new(&root, vec!["release-key-1".to_owned()]).unwrap();
+        let resolver = FsStationArtifactManifestResolver::new(config).unwrap();
+        let scope = WorkerScope {
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            driver_instance_id: "driver-a".into(),
+            worker_id: "00000000-0000-4000-8000-000000000001".into(),
+        };
+
+        assert_eq!(
+            resolver
+                .resolve(&scope, "modbus-profile-v1", "manifest-37", &digest)
+                .unwrap_err(),
+            "station_manifest_signature_invalid"
+        );
+        drop(resolver);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn filesystem_resolver_rejects_installation_project_and_station_scope_mismatches() {
+        let root = temp_trust_root();
+        let key = SigningKey::from_bytes(&[31u8; 32]);
+        let keys_dir = root.join("keys");
+        std::fs::create_dir_all(&keys_dir).unwrap();
+        std::fs::write(
+            keys_dir.join("release-key-1.pub"),
+            hex(&key.verifying_key().to_bytes()),
+        )
+        .unwrap();
+
+        let config = TrustStoreConfig::new(&root, vec!["release-key-1".to_owned()]).unwrap();
+        let resolver = FsStationArtifactManifestResolver::new(config).unwrap();
+        let scope = WorkerScope {
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            driver_instance_id: "driver-a".into(),
+            worker_id: "00000000-0000-4000-8000-000000000001".into(),
+        };
+
+        let cases = [
+            (
+                "install-b",
+                "project-a",
+                "station-a",
+                31u64,
+                "manifest-install",
+            ),
+            (
+                "install-a",
+                "project-b",
+                "station-a",
+                32u64,
+                "manifest-project",
+            ),
+            (
+                "install-a",
+                "project-a",
+                "station-b",
+                33u64,
+                "manifest-station",
+            ),
+        ];
+
+        for (installation_id, project_id, station_id, generation, manifest_id) in cases {
+            let manifest = json!({
+                "manifest_version": 1,
+                "installation_id": installation_id,
+                "project_id": project_id,
+                "station_id": station_id,
+                "driver_instance_id": "driver-a",
+                "profile_id": "modbus-profile-v1",
+                "protocol": "modbus-tcp",
+                "artifact_generation": generation,
+                "source_id": "source-a",
+                "point_bindings": [{
+                    "unit_id": 1,
+                    "function": 3,
+                    "address": 40001,
+                    "point_id": "supply_temp"
+                }]
+            })
+            .to_string()
+            .into_bytes();
+            let signature = key.sign(&manifest);
+            let signature_envelope = json!({
+                "key_id": "release-key-1",
+                "signature_hex": hex(&signature.to_bytes())
+            })
+            .to_string()
+            .into_bytes();
+            let digest = hex(&Sha256::digest(&manifest));
+            let artifact_dir = root
+                .join("station-artifacts")
+                .join("install-a")
+                .join("project-a")
+                .join("station-a")
+                .join(manifest_id);
+            std::fs::create_dir_all(&artifact_dir).unwrap();
+            std::fs::write(artifact_dir.join("manifest.json"), &manifest).unwrap();
+            std::fs::write(artifact_dir.join("manifest.sig"), &signature_envelope).unwrap();
+
+            assert_eq!(
+                resolver
+                    .resolve(&scope, "modbus-profile-v1", manifest_id, &digest)
+                    .unwrap_err(),
+                "station_manifest_scope_mismatch",
+                "scope mismatch must be rejected for manifest {manifest_id}"
+            );
+        }
+
+        drop(resolver);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn filesystem_resolver_rejects_manifest_id_path_traversal_before_open() {
+        let root = temp_trust_root();
+        let config = TrustStoreConfig::new(&root, vec!["release-key-1".to_owned()]).unwrap();
+        let resolver = FsStationArtifactManifestResolver::new(config).unwrap();
+        let scope = WorkerScope {
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            driver_instance_id: "driver-a".into(),
+            worker_id: "00000000-0000-4000-8000-000000000001".into(),
+        };
+
+        assert_eq!(
+            resolver
+                .resolve(&scope, "modbus-profile-v1", "../outside", &"0".repeat(64))
+                .unwrap_err(),
+            "invalid_manifest_id"
+        );
+        drop(resolver);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn filesystem_resolver_rejects_signed_manifest_outside_requested_worker_scope() {
+        let root = temp_trust_root();
+        let key = SigningKey::from_bytes(&[21u8; 32]);
+        let manifest = json!({
+            "manifest_version": 1,
+            "installation_id": "install-a",
+            "project_id": "project-a",
+            "station_id": "station-a",
+            "driver_instance_id": "another-driver",
+            "profile_id": "modbus-profile-v1",
+            "protocol": "modbus-tcp",
+            "artifact_generation": 24,
+            "source_id": "source-a",
+            "point_bindings": [{
+                "unit_id": 1,
+                "function": 3,
+                "address": 40001,
+                "point_id": "supply_temp"
+            }]
+        })
+        .to_string()
+        .into_bytes();
+        let signature = key.sign(&manifest);
+        let signature_envelope = json!({
+            "key_id": "release-key-1",
+            "signature_hex": hex(&signature.to_bytes())
+        })
+        .to_string()
+        .into_bytes();
+        let digest = hex(&Sha256::digest(&manifest));
+
+        let artifact_dir = root
+            .join("station-artifacts")
+            .join("install-a")
+            .join("project-a")
+            .join("station-a")
+            .join("manifest-24");
+        let keys_dir = root.join("keys");
+        std::fs::create_dir_all(&artifact_dir).unwrap();
+        std::fs::create_dir_all(&keys_dir).unwrap();
+        std::fs::write(
+            keys_dir.join("release-key-1.pub"),
+            hex(&key.verifying_key().to_bytes()),
+        )
+        .unwrap();
+        std::fs::write(artifact_dir.join("manifest.json"), &manifest).unwrap();
+        std::fs::write(artifact_dir.join("manifest.sig"), &signature_envelope).unwrap();
+
+        let config = TrustStoreConfig::new(&root, vec!["release-key-1".to_owned()]).unwrap();
+        let resolver = FsStationArtifactManifestResolver::new(config).unwrap();
+        let scope = WorkerScope {
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            driver_instance_id: "driver-a".into(),
+            worker_id: "00000000-0000-4000-8000-000000000001".into(),
+        };
+
+        assert_eq!(
+            resolver
+                .resolve(&scope, "modbus-profile-v1", "manifest-24", &digest)
+                .unwrap_err(),
+            "station_manifest_scope_mismatch"
+        );
+        drop(resolver);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
 

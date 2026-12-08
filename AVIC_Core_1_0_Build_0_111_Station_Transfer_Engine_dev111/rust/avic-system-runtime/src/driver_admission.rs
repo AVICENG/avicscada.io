@@ -3,7 +3,8 @@
 //! Approval is scoped to one concrete Worker instance and protocol profile.
 //! A protocol-family pass never approves another Worker or driver instance.
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum DriverProtocol {
     BacnetIp,
     ModbusTcp,

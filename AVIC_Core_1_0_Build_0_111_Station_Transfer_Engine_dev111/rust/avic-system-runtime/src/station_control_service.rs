@@ -7,7 +7,8 @@
 //! bounded decoded telemetry events through this owner's client.
 
 use crate::control_protocol::{
-    read_control_stream_frame, write_control_stream_frame, ControlEnvelope, MAX_CONTROL_FRAME_BYTES,
+    read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
+    CONTROL_PROTOCOL_VERSION, MAX_CONTROL_FRAME_BYTES,
 };
 use crate::control_sync::{BindingDescriptor, ControlSyncError, ProcessIdentity};
 use crate::driver_admission::DriverAdmissionApproval;
@@ -39,6 +40,9 @@ const AUTOMATIC_TELEMETRY_DRAIN_BATCH: usize = 256;
 const TELEMETRY_PUMP_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Default bounded per-Station Worker ingress budget.
+pub const STATION_RUNTIME_API_MAJOR: u16 = 1;
+pub const STATION_RUNTIME_IDENTITY_SCHEMA: u16 = 1;
+
 pub const DEFAULT_WORKER_INGRESS_LIMITS: WorkerIngressLimits = WorkerIngressLimits {
     max_workers: 64,
     per_worker: crate::worker_ingress::WorkerLaneLimits {
@@ -141,6 +145,9 @@ enum Command {
         point_ids: Vec<String>,
         response: SyncSender<StationPointSnapshotBatch>,
     },
+    RuntimeIdentity {
+        response: SyncSender<StationRuntimeIdentitySnapshot>,
+    },
     #[cfg(test)]
     HoldOwnerForTest {
         entered: SyncSender<()>,
@@ -176,6 +183,29 @@ pub struct StationPointSnapshotBatch {
     pub runtime_state: StationRuntimeState,
     pub deployment_identity: Option<StationDeploymentIdentity>,
     pub points: Vec<PointSnapshotEntry>,
+}
+
+/// Snapshot read atomically by the Station Runtime owner. The control protocol
+/// version is deliberately separate from the Station Runtime API major.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StationRuntimeIdentitySnapshot {
+    pub schema_version: u16,
+    pub runtime_version: String,
+    pub runtime_api_major: u16,
+    pub control_protocol_version: u16,
+    pub station_id: String,
+    pub generation: u64,
+    pub runtime_state: StationRuntimeState,
+    pub deployment_identity: Option<StationDeploymentIdentity>,
+    pub capabilities: Vec<String>,
+    /// Runtime state is observable here; dependency readiness is evaluated
+    /// separately and is never inferred from Running alone.
+    pub readiness: RuntimeReadinessEvidence,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeReadinessEvidence {
+    NotEvaluated,
 }
 
 #[derive(Clone)]
@@ -731,6 +761,22 @@ impl StationRuntimeControlClient {
         combined.ok_or(StationDataPlaneError::InvalidRequest)
     }
 
+    /// Read the immutable deployment identity and current lifecycle state
+    /// through the single Station Runtime owner queue.
+    pub fn runtime_identity(
+        &self,
+        timeout: Duration,
+    ) -> Result<StationRuntimeIdentitySnapshot, StationDataPlaneError> {
+        if timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::RuntimeIdentity {
+            response: response_tx,
+        })?;
+        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)
+    }
+
     pub fn ingress_stats(
         &self,
         timeout: Duration,
@@ -1208,6 +1254,24 @@ fn run_owner(
                     deployment_identity: runtime.deployment_identity().cloned(),
                     points,
                 });
+            }
+            Command::RuntimeIdentity { response } => {
+                let snapshot = StationRuntimeIdentitySnapshot {
+                    schema_version: STATION_RUNTIME_IDENTITY_SCHEMA,
+                    runtime_version: env!("CARGO_PKG_VERSION").to_owned(),
+                    runtime_api_major: STATION_RUNTIME_API_MAJOR,
+                    control_protocol_version: CONTROL_PROTOCOL_VERSION,
+                    station_id: runtime.station_id().to_owned(),
+                    generation: runtime.generation(),
+                    runtime_state: runtime.state(),
+                    deployment_identity: runtime.deployment_identity().cloned(),
+                    capabilities: vec![
+                        "station-control.v1".to_owned(),
+                        "point-snapshot.v1".to_owned(),
+                    ],
+                    readiness: RuntimeReadinessEvidence::NotEvaluated,
+                };
+                let _ = response.send(snapshot);
             }
             Command::RegisterSession {
                 key,
@@ -2210,6 +2274,32 @@ mod tests {
             ),
             Err(StationDataPlaneError::NoActiveBinding)
         );
+        service.shutdown().unwrap();
+    }
+
+    #[test]
+    fn runtime_identity_snapshot_is_owner_consistent_and_does_not_infer_readiness() {
+        let mut runtime = StationRuntime::new("station-identity-test", 17).unwrap();
+        runtime.start().unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+        let snapshot = service
+            .client()
+            .runtime_identity(Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(snapshot.schema_version, STATION_RUNTIME_IDENTITY_SCHEMA);
+        assert_eq!(snapshot.runtime_version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(snapshot.runtime_api_major, STATION_RUNTIME_API_MAJOR);
+        assert_eq!(snapshot.control_protocol_version, CONTROL_PROTOCOL_VERSION);
+        assert_eq!(snapshot.station_id, "station-identity-test");
+        assert_eq!(snapshot.generation, 17);
+        assert_eq!(snapshot.runtime_state, StationRuntimeState::Running);
+        assert!(snapshot.deployment_identity.is_none());
+        assert_eq!(snapshot.readiness, RuntimeReadinessEvidence::NotEvaluated);
+        assert!(snapshot
+            .capabilities
+            .iter()
+            .any(|value| value == "station-control.v1"));
         service.shutdown().unwrap();
     }
 

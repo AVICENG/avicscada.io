@@ -427,7 +427,7 @@ pub fn validate_system_project(
         }
 
         registry
-            .validate_graph(&application.graph)
+            .validate_graph_structure(&application.graph)
             .map_err(|reason| ProjectModelError::Graph {
                 application_id: application.id.clone(),
                 reason,

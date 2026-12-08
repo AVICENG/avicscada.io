@@ -1,20 +1,30 @@
 //! Store-backed read service for the canonical Engineering Tree.
 //!
-//! The service obtains Project and Station resources through one consistent
-//! DurableProjectStore snapshot, then delegates projection to the pure tree API.
+//! The service obtains Project, Station and binding resources through one
+//! committed TransactionalEngineeringStore manifest, then delegates projection
+//! to the pure tree API. Legacy DurableProjectStore access exists only in tests.
 //! It is transport-neutral: HTTP callers must enforce user authentication,
 //! RBAC and request policy before invoking this read-only service.
 
-use crate::durable_project_store::{DurableProjectStore, DurableProjectStoreError};
+#[cfg(test)]
+use crate::durable_project_store::DurableProjectStore;
+use crate::durable_project_store::{DurableProjectStoreError, ProjectStationSnapshot};
+use crate::transactional_engineering_store::{
+    EngineeringSnapshotStoreError, TransactionalEngineeringStore,
+};
 use crate::tree_api::{
     breadcrumbs_with_station_resources, children_with_station_resources,
     search_with_station_resources, TreeError, TreeNode, TreePage, TreeQuery,
 };
-use crate::{station_model::{DriverInstance, DriverManifest, Network, Point, PointOwner}, BlockTypeRegistry};
+use crate::{
+    station_model::{DriverInstance, DriverManifest, Network, Point, PointOwner},
+    BlockTypeRegistry,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineeringTreeReadError {
     Store(DurableProjectStoreError),
+    Transactional(String),
     Projection(TreeError),
 }
 
@@ -42,14 +52,72 @@ pub struct StationDriverDetails {
 }
 
 #[derive(Clone, Debug)]
+enum EngineeringTreeStore {
+    #[cfg(test)]
+    Legacy(DurableProjectStore),
+    Transactional(TransactionalEngineeringStore),
+}
+
+#[derive(Clone, Debug)]
 pub struct EngineeringTreeReadService {
-    store: DurableProjectStore,
+    store: EngineeringTreeStore,
     registry: BlockTypeRegistry,
 }
 
 impl EngineeringTreeReadService {
+    /// Test-only adapter for exercising legacy import/read compatibility.
+    /// Production builds cannot construct a Legacy Engineering Tree service.
+    #[cfg(test)]
     pub fn new(store: DurableProjectStore, registry: BlockTypeRegistry) -> Self {
-        Self { store, registry }
+        Self {
+            store: EngineeringTreeStore::Legacy(store),
+            registry,
+        }
+    }
+
+    /// Read the canonical Project + Station snapshot from one committed
+    /// transaction manifest. No legacy current-file fallback is permitted.
+    pub fn new_transactional(
+        store: TransactionalEngineeringStore,
+        registry: BlockTypeRegistry,
+    ) -> Self {
+        Self {
+            store: EngineeringTreeStore::Transactional(store),
+            registry,
+        }
+    }
+
+    fn load_snapshot(
+        &self,
+        project_id: &str,
+    ) -> Result<ProjectStationSnapshot, EngineeringTreeReadError> {
+        match &self.store {
+            #[cfg(test)]
+            EngineeringTreeStore::Legacy(store) => store
+                .load_project_station_snapshot(project_id, &self.registry)
+                .map_err(EngineeringTreeReadError::Store),
+            EngineeringTreeStore::Transactional(store) => {
+                let current = store.load_current(&self.registry).map_err(
+                    |error: EngineeringSnapshotStoreError| {
+                        EngineeringTreeReadError::Transactional(format!("{error:?}"))
+                    },
+                )?;
+                let Some((_transaction_id, snapshot, _actor)) = current else {
+                    return Err(EngineeringTreeReadError::Store(
+                        DurableProjectStoreError::NotFound(project_id.to_owned()),
+                    ));
+                };
+                if snapshot.project.id != project_id {
+                    return Err(EngineeringTreeReadError::Store(
+                        DurableProjectStoreError::NotFound(project_id.to_owned()),
+                    ));
+                }
+                Ok(ProjectStationSnapshot {
+                    project: snapshot.project,
+                    station_documents: snapshot.stations,
+                })
+            }
+        }
     }
 
     /// Return a bounded page of direct children from one persisted snapshot.
@@ -58,10 +126,7 @@ impl EngineeringTreeReadService {
         project_id: &str,
         query: &TreeQuery,
     ) -> Result<TreePage, EngineeringTreeReadError> {
-        let snapshot = self
-            .store
-            .load_project_station_snapshot(project_id, &self.registry)
-            .map_err(EngineeringTreeReadError::Store)?;
+        let snapshot = self.load_snapshot(project_id)?;
         children_with_station_resources(&snapshot.project, &snapshot.station_documents, query)
             .map_err(EngineeringTreeReadError::Projection)
     }
@@ -73,10 +138,7 @@ impl EngineeringTreeReadService {
         text: &str,
         limit: usize,
     ) -> Result<Vec<TreeNode>, EngineeringTreeReadError> {
-        let snapshot = self
-            .store
-            .load_project_station_snapshot(project_id, &self.registry)
-            .map_err(EngineeringTreeReadError::Store)?;
+        let snapshot = self.load_snapshot(project_id)?;
         search_with_station_resources(&snapshot.project, &snapshot.station_documents, text, limit)
             .map_err(EngineeringTreeReadError::Projection)
     }
@@ -96,17 +158,17 @@ impl EngineeringTreeReadService {
         application_id: &str,
         station_id: &str,
     ) -> Result<Option<StationPointCatalog>, EngineeringTreeReadError> {
-        let snapshot = self
-            .store
-            .load_project_station_snapshot(project_id, &self.registry)
-            .map_err(EngineeringTreeReadError::Store)?;
+        let snapshot = self.load_snapshot(project_id)?;
         let document = snapshot.station_documents.iter().find(|document| {
             document.project_id == project_id && document.application_id == application_id
         });
         let Some(document) = document else {
             return Ok(None);
         };
-        let Some(station) = document.stations.iter().find(|station| station.id == station_id)
+        let Some(station) = document
+            .stations
+            .iter()
+            .find(|station| station.id == station_id)
         else {
             return Ok(None);
         };
@@ -127,7 +189,6 @@ impl EngineeringTreeReadService {
         }))
     }
 
-
     /// Resolve one configured Driver and its exact manifest from one persisted
     /// Project/Station snapshot. No Worker runtime state is inferred here.
     pub fn station_driver_details(
@@ -138,25 +199,27 @@ impl EngineeringTreeReadService {
         network_id: &str,
         driver_id: &str,
     ) -> Result<Option<StationDriverDetails>, EngineeringTreeReadError> {
-        let snapshot = self
-            .store
-            .load_project_station_snapshot(project_id, &self.registry)
-            .map_err(EngineeringTreeReadError::Store)?;
+        let snapshot = self.load_snapshot(project_id)?;
         let Some(document) = snapshot.station_documents.iter().find(|document| {
             document.project_id == project_id && document.application_id == application_id
         }) else {
             return Ok(None);
         };
-        let Some(station) = document.stations.iter().find(|station| station.id == station_id)
+        let Some(station) = document
+            .stations
+            .iter()
+            .find(|station| station.id == station_id)
         else {
             return Ok(None);
         };
-        let Some(network) = station.networks.iter().find(|network| network.id == network_id)
+        let Some(network) = station
+            .networks
+            .iter()
+            .find(|network| network.id == network_id)
         else {
             return Ok(None);
         };
-        let Some(driver) = network.drivers.iter().find(|driver| driver.id == driver_id)
-        else {
+        let Some(driver) = network.drivers.iter().find(|driver| driver.id == driver_id) else {
             return Ok(None);
         };
         let manifest = document.driver_catalog.iter().find(|manifest| {
@@ -171,16 +234,21 @@ impl EngineeringTreeReadService {
             network: network.clone(),
             driver: driver.clone(),
             manifest: manifest.cloned(),
-            points: station.points.iter().filter(|point| {
-                matches!(
-                    &point.owner,
-                    PointOwner::Physical {
-                        network_id: owner_network,
-                        driver_id: owner_driver,
-                        ..
-                    } if owner_network == network_id && owner_driver == driver_id
-                )
-            }).cloned().collect(),
+            points: station
+                .points
+                .iter()
+                .filter(|point| {
+                    matches!(
+                        &point.owner,
+                        PointOwner::Physical {
+                            network_id: owner_network,
+                            driver_id: owner_driver,
+                            ..
+                        } if owner_network == network_id && owner_driver == driver_id
+                    )
+                })
+                .cloned()
+                .collect(),
         }))
     }
 
@@ -190,10 +258,7 @@ impl EngineeringTreeReadService {
         project_id: &str,
         node_id: &str,
     ) -> Result<Vec<TreeNode>, EngineeringTreeReadError> {
-        let snapshot = self
-            .store
-            .load_project_station_snapshot(project_id, &self.registry)
-            .map_err(EngineeringTreeReadError::Store)?;
+        let snapshot = self.load_snapshot(project_id)?;
         breadcrumbs_with_station_resources(&snapshot.project, &snapshot.station_documents, node_id)
             .map_err(EngineeringTreeReadError::Projection)
     }
@@ -212,6 +277,7 @@ mod tests {
             Station, StationDomainDocument, TransportBinding, TransportKind, UnitDimension,
             STATION_MODEL_SCHEMA_VERSION,
         },
+        transactional_engineering_store::EngineeringConfigurationSnapshot,
         tree_api::{TreeNodeKind, DEFAULT_PAGE_SIZE},
         FbdGraph,
     };
@@ -277,6 +343,55 @@ mod tests {
             }],
             discovery_inbox: vec![],
         }
+    }
+
+    #[test]
+    fn read_service_projects_committed_transactional_snapshot() {
+        let (registry, project, root) = fixture();
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit(
+                "transaction-1",
+                None,
+                &EngineeringConfigurationSnapshot {
+                    project,
+                    stations: vec![station_fixture()],
+                    bindings: vec![],
+                },
+                "engineer-a",
+                &registry,
+            )
+            .unwrap();
+        let service = EngineeringTreeReadService::new_transactional(store, registry);
+
+        let page = service
+            .children(
+                "site-a",
+                &TreeQuery {
+                    parent_id: "application/scada-app".into(),
+                    offset: 0,
+                    limit: DEFAULT_PAGE_SIZE,
+                },
+            )
+            .unwrap();
+        assert!(page
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::Station));
+        assert_eq!(
+            service.search("site-a", "Main Station", 20).unwrap().len(),
+            1
+        );
+        assert_eq!(
+            service
+                .station_point_catalog("site-a", "scada-app", "station-a")
+                .unwrap()
+                .unwrap()
+                .point_ids,
+            vec!["space.temp"]
+        );
+        drop(service);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -428,26 +543,53 @@ mod tests {
             },
             quality_semantics: QualitySemantics::ReportedBySource,
         });
-        store.create_station_domain(document, "engineer-a", &registry).unwrap();
+        store
+            .create_station_domain(document, "engineer-a", &registry)
+            .unwrap();
         let service = EngineeringTreeReadService::new(store, registry);
-        let details = service.station_driver_details(
-            "site-a", "scada-app", "station-a", "building-lan", "bacnet-main",
-        ).unwrap().unwrap();
-        assert_eq!(details.manifest.unwrap().protocol, ProtocolId("bacnet".into()));
-        assert_eq!(details.driver.transport, TransportBinding::Ip {
-            host: "10.10.10.2".into(), port: 47808,
-        });
+        let details = service
+            .station_driver_details(
+                "site-a",
+                "scada-app",
+                "station-a",
+                "building-lan",
+                "bacnet-main",
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            details.manifest.unwrap().protocol,
+            ProtocolId("bacnet".into())
+        );
+        assert_eq!(
+            details.driver.transport,
+            TransportBinding::Ip {
+                host: "10.10.10.2".into(),
+                port: 47808,
+            }
+        );
         assert_eq!(details.driver.devices[0].protocol_address, "device:1001");
         assert_eq!(details.points.len(), 1);
-        assert_eq!(details.points[0].owner, PointOwner::Physical {
-            network_id: "building-lan".into(), driver_id: "bacnet-main".into(),
-            device_id: "ahu-1".into(), source_binding: "analog-input,1/present-value".into(),
-        });
-        assert!(service.station_driver_details(
-            "site-a", "scada-app", "station-a", "wrong-network", "bacnet-main",
-        ).unwrap().is_none());
+        assert_eq!(
+            details.points[0].owner,
+            PointOwner::Physical {
+                network_id: "building-lan".into(),
+                driver_id: "bacnet-main".into(),
+                device_id: "ahu-1".into(),
+                source_binding: "analog-input,1/present-value".into(),
+            }
+        );
+        assert!(service
+            .station_driver_details(
+                "site-a",
+                "scada-app",
+                "station-a",
+                "wrong-network",
+                "bacnet-main",
+            )
+            .unwrap()
+            .is_none());
         drop(service);
         std::fs::remove_dir_all(root).unwrap();
     }
-
 }

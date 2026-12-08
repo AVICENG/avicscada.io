@@ -646,6 +646,7 @@ pub fn provision_driver_instance_transaction(
     }
 
     let manifest = crate::host_instance_table::ProvisionedManifestState {
+        verified_identity: identity.clone(),
         manifest_id: manifest_id.to_owned(),
         manifest_sha256: manifest_sha256.to_owned(),
         source_id: resolved.source_id,
@@ -916,11 +917,13 @@ impl StagedStartDriverInstance {
             }
             None
         };
-        let start_result = if let Some(serial_endpoint) = serial_endpoint.as_deref() {
-            supervisor.start_deferred_with_serial_endpoint(prepared.spec.clone(), serial_endpoint)
-        } else {
-            supervisor.start_deferred(prepared.spec.clone())
-        };
+        let start_result = supervisor.start_deferred_for_verified_artifact(
+            &manifest.verified_identity,
+            &manifest.manifest_id,
+            prepared.artifact_generation,
+            prepared.spec.clone(),
+            serial_endpoint.as_deref(),
+        );
         if start_result.is_err() {
             let reaped = match supervisor.lifecycle_state(&prepared.spec.id) {
                 Err(crate::SupervisorError::UnknownWorker(_)) => true,
@@ -1548,6 +1551,11 @@ pub(crate) fn host_control_success_response_bytes(
 pub enum HostControlOperation {
     Ping,
     ListWorkers,
+    StationWorkerInventory {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+    },
     WorkerStatus {
         worker_id: String,
     },
@@ -1659,6 +1667,32 @@ impl HostControlRequest {
                     HostControlOperation::Ping
                 } else {
                     HostControlOperation::ListWorkers
+                }
+            }
+            "station_worker_inventory"
+                if (version == HOST_CONTROL_VERSION
+                    || version == HOST_CONTROL_MUTATION_VERSION)
+                    && payload.len() == 3
+                    && ["installation_id", "project_id", "station_id"]
+                        .iter()
+                        .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                HostControlOperation::StationWorkerInventory {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
                 }
             }
             "worker_status"
@@ -2204,14 +2238,29 @@ impl HostControlRequest {
                     supervisor
                         .list_statuses()
                         .map(|statuses| {
-                            Value::Array(statuses.iter().map(worker_status_value).collect())
+                            Value::Array(
+                                statuses
+                                    .iter()
+                                    .map(|status| worker_inventory_value(status, registry))
+                                    .collect(),
+                            )
                         })
                         .map_err(|_| "supervisor_error")
                 }
             }
+            HostControlOperation::StationWorkerInventory {
+                installation_id,
+                project_id,
+                station_id,
+            } => match instance_state.as_ref() {
+                Some((table, _)) => table
+                    .station_instance_inventory(&installation_id, &project_id, &station_id)
+                    .map(Value::Array),
+                None => Err("durable_instance_state_unavailable"),
+            },
             HostControlOperation::WorkerStatus { worker_id } => supervisor
                 .status(&worker_id)
-                .map(|status| worker_status_value(&status))
+                .map(|status| worker_inventory_value(&status, registry))
                 .map_err(|error| match error {
                     crate::SupervisorError::UnknownWorker(_) => "worker_not_found",
                     _ => "supervisor_error",
@@ -2451,6 +2500,64 @@ fn host_control_error_response(request_id: &str, version: u64, code: &str) -> Va
     })
 }
 
+/// Supervisor-owned inventory view. Lifecycle state comes from the live
+/// WorkerSupervisor; package identity/capabilities come only from the immutable
+/// Host-loaded WorkerRegistry. Missing registry metadata is explicit and never
+/// reconstructed from a caller-provided request.
+fn worker_inventory_value(
+    status: &crate::WorkerStatus,
+    registry: Option<&WorkerRegistry>,
+) -> Value {
+    let mut value = worker_status_value(status);
+    if let Some(registered) = registry.and_then(|catalog| catalog.get(&status.id)) {
+        let identity = &registered.spec.expected_identity;
+        let object = value
+            .as_object_mut()
+            .expect("worker status is always an object");
+        object.insert("registered".to_owned(), Value::Bool(true));
+        object.insert(
+            "driver_id".to_owned(),
+            Value::String(identity.driver_id.clone()),
+        );
+        object.insert(
+            "package_version".to_owned(),
+            Value::String(identity.package_version.clone()),
+        );
+        object.insert(
+            "package_sha256".to_owned(),
+            Value::String(identity.package_sha256.clone()),
+        );
+        object.insert(
+            "ipc_contract_version".to_owned(),
+            Value::String(identity.ipc_contract_version.clone()),
+        );
+        object.insert(
+            "capabilities".to_owned(),
+            Value::Array(
+                identity
+                    .capabilities
+                    .iter()
+                    .cloned()
+                    .map(Value::String)
+                    .collect(),
+            ),
+        );
+        object.insert(
+            "runtime_profile".to_owned(),
+            Value::String(match registered.runtime_profile {
+                crate::worker_registry::WorkerRuntimeProfile::NativeC => "native-c".to_owned(),
+            }),
+        );
+        object.insert("critical".to_owned(), Value::Bool(registered.critical));
+    } else {
+        value
+            .as_object_mut()
+            .expect("worker status is always an object")
+            .insert("registered".to_owned(), Value::Bool(false));
+    }
+    value
+}
+
 fn worker_status_value(status: &crate::WorkerStatus) -> Value {
     let state = match status.state {
         crate::WorkerState::Starting => "starting",
@@ -2507,6 +2614,48 @@ mod dispatch_tests {
         let inventory: Value = serde_json::from_slice(&inventory_bytes).unwrap();
         assert_eq!(inventory["ok"], true);
         assert_eq!(inventory["result"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn station_worker_inventory_requires_exact_scope_and_host_owned_instance_state() {
+        let inventory_request = request(
+            "station_worker_inventory",
+            serde_json::json!({
+                "installation_id": "install-a",
+                "project_id": "project-a",
+                "station_id": "station-a"
+            }),
+        );
+        let mut supervisor = crate::WorkerSupervisor::new();
+        let registry = WorkerRegistry::empty();
+        let mut table = HostInstanceTable::new();
+        let response: Value =
+            serde_json::from_slice(&inventory_request.dispatch_with_instance_state(
+                &mut supervisor,
+                &registry,
+                &mut table,
+                None,
+            ))
+            .unwrap();
+        assert_eq!(response["ok"], true);
+        assert_eq!(response["result"], serde_json::json!([]));
+
+        let missing_table_response: Value = serde_json::from_slice(
+            &request(
+                "station_worker_inventory",
+                serde_json::json!({
+                    "installation_id": "install-a",
+                    "project_id": "project-a",
+                    "station_id": "station-a"
+                }),
+            )
+            .dispatch(&mut supervisor),
+        )
+        .unwrap();
+        assert_eq!(
+            missing_table_response["error"]["code"],
+            "durable_instance_state_unavailable"
+        );
     }
 
     #[test]

@@ -8,6 +8,7 @@ pub struct StationDeploymentIdentity {
     project_id: String,
     station_id: String,
     generation: u64,
+    station_artifact_id: Option<String>,
     manifest_set_sha256: [u8; 32],
     manifest_count: usize,
     point_count: usize,
@@ -48,6 +49,7 @@ impl StationDeploymentIdentity {
             project_id: project_id.to_owned(),
             station_id: station_id.to_owned(),
             generation,
+            station_artifact_id: None,
             manifest_set_sha256: hasher.finalize().into(),
             manifest_count,
             point_count,
@@ -66,6 +68,32 @@ impl StationDeploymentIdentity {
     pub fn generation(&self) -> u64 {
         self.generation
     }
+    /// Exact FBD Station Artifact ID authenticated by the signed deployment envelope.
+    /// None means this identity only fingerprints the verified Worker manifest set.
+    pub fn station_artifact_id(&self) -> Option<&str> {
+        self.station_artifact_id.as_deref()
+    }
+
+    /// Bind an Artifact ID only after the caller has verified the signed envelope
+    /// and matched its Worker-manifest fingerprint to this exact identity.
+    pub(crate) fn with_verified_station_artifact_id(&self, artifact_id: &str) -> Option<Self> {
+        if !artifact_id.starts_with("sta-")
+            || artifact_id.len() != 68
+            || !artifact_id[4..]
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            || self
+                .station_artifact_id
+                .as_deref()
+                .is_some_and(|current| current != artifact_id)
+        {
+            return None;
+        }
+        let mut identity = self.clone();
+        identity.station_artifact_id = Some(artifact_id.to_owned());
+        Some(identity)
+    }
+
     pub fn manifest_set_sha256(&self) -> &[u8; 32] {
         &self.manifest_set_sha256
     }

@@ -7,6 +7,7 @@ description = "Authenticated HTTP router for the AVIC Rust Engineering Core"
 
 [dependencies]
 avic-engineering-core = { path = "../avic-engineering-core" }
+avic-security-core = { path = "../avic-security-core" }
 avic-system-runtime = { path = "../avic-system-runtime" }
 axum = { version = "0.7", features = ["query", "json"] }
 serde = { version = "1", features = ["derive"] }

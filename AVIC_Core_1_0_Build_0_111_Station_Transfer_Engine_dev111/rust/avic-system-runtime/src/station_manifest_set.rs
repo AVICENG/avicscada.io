@@ -11,8 +11,10 @@ use crate::station_control_service::{
     StationDataPlaneError, StationPointSnapshotBatch, StationRuntimeControlClient,
     MAX_POINT_SNAPSHOT_PAGE,
 };
+use crate::station_deployment_envelope::SignedStationDeploymentEnvelope;
 use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::station_runtime::{PointValue, StationRuntimeState};
+use ed25519_dalek::VerifyingKey;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -62,6 +64,9 @@ pub enum StationManifestSetError {
     NotSealed,
     StationWorkerLimitExceeded,
     StationPointLimitExceeded,
+    DeploymentSignatureInvalid,
+    DeploymentEnvelopeMismatch,
+    StationArtifactIdInvalid,
 }
 
 #[derive(Clone, Debug)]
@@ -277,6 +282,48 @@ impl VerifiedStationManifestSet {
             .expect("identity was initialized above"))
     }
 
+    /// Seal the Runtime identity to the exact Station Artifact from a signed
+    /// deployment envelope. Signature verification and Worker-manifest-set
+    /// fingerprint matching happen before the Artifact ID enters Runtime state.
+    pub fn seal_deployment_identity_for_signed_envelope(
+        &mut self,
+        signed: &SignedStationDeploymentEnvelope,
+        trusted_deployment_keys: &BTreeMap<String, VerifyingKey>,
+    ) -> Result<&StationDeploymentIdentity, StationManifestSetError> {
+        signed
+            .verify(trusted_deployment_keys)
+            .map_err(|_| StationManifestSetError::DeploymentSignatureInvalid)?;
+
+        let worker_identity = self.seal_deployment_identity()?.clone();
+        let payload = &signed.envelope.payload;
+        if payload.installation_id != self.scope.installation_id
+            || payload.project_id != self.scope.project_id
+            || payload.station_id != self.scope.station_id
+            || payload.generation != self.scope.artifact_generation
+            || payload.worker_manifest_set_sha256
+                != hex_lower(worker_identity.manifest_set_sha256())
+            || payload.worker_manifest_count != worker_identity.manifest_count()
+            || payload.worker_point_count != worker_identity.point_count()
+            || payload.artifact_id != payload.station_artifact.artifact_id
+            || payload.artifact_payload_sha256 != payload.station_artifact.payload_sha256
+            || payload.station_artifact.payload.deployment_generation
+                != self.scope.artifact_generation
+            || payload.station_artifact.payload.project_id != self.scope.project_id
+            || payload.station_artifact.payload.station_id != self.scope.station_id
+        {
+            return Err(StationManifestSetError::DeploymentEnvelopeMismatch);
+        }
+
+        let bound = worker_identity
+            .with_verified_station_artifact_id(&payload.artifact_id)
+            .ok_or(StationManifestSetError::StationArtifactIdInvalid)?;
+        self.deployment_identity = Some(bound);
+        Ok(self
+            .deployment_identity
+            .as_ref()
+            .expect("identity was bound above"))
+    }
+
     pub fn deployment_identity(&self) -> Option<&StationDeploymentIdentity> {
         self.deployment_identity.as_ref()
     }
@@ -391,6 +438,16 @@ impl VerifiedStationManifestSet {
     pub fn manifests(&self) -> impl Iterator<Item = &StationManifestRecord> {
         self.manifests.values()
     }
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    output
 }
 
 #[cfg(test)]

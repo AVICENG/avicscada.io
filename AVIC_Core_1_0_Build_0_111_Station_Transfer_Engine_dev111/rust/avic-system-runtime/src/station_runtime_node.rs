@@ -69,6 +69,12 @@ impl StationRuntimeNode {
                 "Station Runtime requires a sealed deployment identity before endpoint activation",
             )
         })?;
+        if deployment_identity.station_artifact_id().is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Station Runtime endpoint requires an Artifact ID verified from a signed deployment envelope",
+            ));
+        }
         let service = StationRuntimeControlService::start(runtime, clock)?;
         let client = service.client();
         let replay_guard = Arc::new(Mutex::new(SessionReplayGuard::new(4096).map_err(|_| {
@@ -107,7 +113,9 @@ impl StationRuntimeNode {
         self.service
             .as_ref()
             .map(StationRuntimeControlService::client)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "Station Runtime is stopped"))
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotConnected, "Station Runtime is stopped")
+            })
     }
 
     /// Immutable deployment identity sealed before this Node became active.
@@ -176,6 +184,9 @@ mod linux_tests {
             1,
             1,
         );
+        let identity = identity
+            .with_verified_station_artifact_id(&format!("sta-{}", "a".repeat(64)))
+            .unwrap();
         let mut runtime = StationRuntime::new_with_deployment_identity(identity).unwrap();
         runtime.start().unwrap();
         runtime
@@ -275,6 +286,9 @@ mod windows_tests {
             1,
             1,
         );
+        let identity = identity
+            .with_verified_station_artifact_id(&format!("sta-{}", "a".repeat(64)))
+            .unwrap();
         let mut runtime = StationRuntime::new_with_deployment_identity(identity).unwrap();
         runtime.start().unwrap();
         runtime
