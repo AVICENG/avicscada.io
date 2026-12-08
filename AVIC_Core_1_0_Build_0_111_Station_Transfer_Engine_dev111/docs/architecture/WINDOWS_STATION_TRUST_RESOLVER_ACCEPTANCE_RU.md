@@ -87,7 +87,7 @@ Windows unit tests для lexical gate должны покрывать лока�
 - `manifest.sig`, `manifest.json` и `keys/*.pub` читаются HANDLE-relative, с exclusive share mode, ограничением размера, запретом hard links, проверкой file ID и metadata до/после чтения;
 - Windows `TrustedManifestResolver::resolve()` подключён к той же digest/Ed25519/schema/scope проверке, что и Unix resolver.
 
-Оставшееся ограничение: owner/DACL каталогов от volume root до настроенного trust root (его внешних ancestors) ещё не проверяются; проверяется сам trust root и все descendants внутри него. Полная матрица Windows reparse/ACL/race acceptance tests пока не выполнена на Windows runner. Поэтому кодовая реализация reader уже подключена, но считать Windows deployment trust промышленно подтверждённым нельзя до Windows CI и проверки внешних ancestors.
+Оставшееся ограничение: owner/DACL каталогов от volume root до настроенного trust root (его внешних ancestors) ещё не проверяются; проверяется сам trust root и все descendants внутри него. Добавлены Windows unit tests для path gate, bounded reader (чтение файла, отказ при превышении лимита, отказ для каталога вместо файла), но их выполнение ещё не подтверждено. Полная матрица Windows reparse/ACL/race acceptance tests пока не выполнена на Windows runner. Поэтому кодовая реализация reader уже подключена, но считать Windows deployment trust промышленно подтверждённым нельзя до Windows CI и проверки внешних ancestors.
 
 ## 4. Owner и DACL
 
