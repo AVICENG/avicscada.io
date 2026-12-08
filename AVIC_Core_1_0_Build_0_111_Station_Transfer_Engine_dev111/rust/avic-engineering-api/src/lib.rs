@@ -1214,10 +1214,12 @@ mod tests {
             Err(RuntimeRegistryError::DuplicateStation)
         );
         let app = router_with_runtime_registry(tree.clone(), runtimes.clone());
-        let principal = EngineeringPrincipal::new(
+        let principal = EngineeringPrincipal::new_scoped(
             "test-engineer",
             [TREE_READ_SCOPE.to_owned(), RUNTIME_READ_SCOPE.to_owned()],
-            ["site-a".to_owned()],
+            Vec::<String>::new(),
+            Vec::<String>::new(),
+            [("site-a".to_owned(), "station-a".to_owned())],
         );
         let response = app
             .layer(Extension(principal))
@@ -1240,6 +1242,25 @@ mod tests {
         assert_eq!(snapshot["points"].as_array().unwrap().len(), 1);
         assert_eq!(snapshot["points"][0]["point_id"], "space.temp");
         assert!(snapshot["points"][0]["value"].is_null());
+
+        // A station-only grant cannot read a neighboring station in the same project.
+        let neighbor_response = router_with_runtime_registry(tree.clone(), runtimes.clone())
+            .layer(Extension(EngineeringPrincipal::new_scoped(
+                "station-operator",
+                [TREE_READ_SCOPE.to_owned(), RUNTIME_READ_SCOPE.to_owned()],
+                Vec::<String>::new(),
+                Vec::<String>::new(),
+                [("site-a".to_owned(), "station-a".to_owned())],
+            )))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-b/runtime/points")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(neighbor_response.status(), StatusCode::FORBIDDEN);
 
         // A stale Runtime handle from a previous Deployment Generation must
         // not be published as the current live overlay.
