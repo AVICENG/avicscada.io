@@ -83,9 +83,9 @@ pub fn compile_station_application(
         .applications
         .iter()
         .find(|application| application.id == station_document.application_id)
-        .ok_or_else(|| {
-            StationFbdCompileError::Dependency(PointDependencyIndexError::ApplicationNotFound)
-        })?;
+        .ok_or(StationFbdCompileError::Dependency(
+            PointDependencyIndexError::ApplicationNotFound,
+        ))?;
     crate::compile_graph_with_external_inputs(
         registry,
         &application.graph,
