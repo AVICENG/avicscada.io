@@ -173,6 +173,32 @@ pub fn write_ipc_frame<W: Write>(writer: &mut W, body: &[u8]) -> io::Result<()> 
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// Pure identity check shared by the Supervisor launch path and its tests.
+fn validate_staged_worker_admission(
+    staged: &crate::station_deployment_envelope::StationDeploymentRecord,
+    identity: &crate::host_control::VerifiedStationArtifactIdentity,
+    spec: &WorkerSpec,
+) -> Result<(), &'static str> {
+    if staged.phase != crate::station_deployment_envelope::StationDeploymentPhase::Staged {
+        return Err("deployment_not_staged");
+    }
+    if staged.installation_id != identity.installation_id
+        || staged.project_id != identity.project_id
+        || staged.station_id != identity.station_id
+        || staged.generation != identity.generation
+    {
+        return Err("verified_identity_does_not_match_staged_generation");
+    }
+    if spec.expected_scope.installation_id != identity.installation_id
+        || spec.expected_scope.project_id != identity.project_id
+        || spec.expected_scope.station_id != identity.station_id
+        || spec.expected_scope.driver_instance_id != identity.driver_instance_id
+    {
+        return Err("worker_scope_does_not_match_verified_identity");
+    }
+    Ok(())
+}
+
 pub struct WorkerSpec {
     pub id: String,
     pub executable: PathBuf,
@@ -1673,23 +1699,8 @@ impl WorkerSupervisor {
         let staged = journal.staged().ok_or(
             SupervisorError::DeploymentAdmissionRejected("no_staged_deployment"),
         )?;
-        if staged.phase != crate::station_deployment_envelope::StationDeploymentPhase::Staged {
-            return Err(SupervisorError::DeploymentAdmissionRejected("deployment_not_staged"));
-        }
-        if staged.installation_id != identity.installation_id
-            || staged.project_id != identity.project_id
-            || staged.station_id != identity.station_id
-            || staged.generation != identity.generation
-        {
-            return Err(SupervisorError::DeploymentAdmissionRejected("verified_identity_does_not_match_staged_generation"));
-        }
-        if spec.expected_scope.installation_id != identity.installation_id
-            || spec.expected_scope.project_id != identity.project_id
-            || spec.expected_scope.station_id != identity.station_id
-            || spec.expected_scope.driver_instance_id != identity.driver_instance_id
-        {
-            return Err(SupervisorError::DeploymentAdmissionRejected("worker_scope_does_not_match_verified_identity"));
-        }
+        validate_staged_worker_admission(staged, identity, &spec)
+            .map_err(SupervisorError::DeploymentAdmissionRejected)?;
         self.start_deferred(spec)
     }
 
@@ -4200,6 +4211,53 @@ mod tests {
             .stop()
             .unwrap();
     }
+    #[test]
+    fn deployment_worker_admission_requires_exact_staged_identity_and_scope() {
+        let mut spec = fixture_spec("admission-worker", true);
+        spec.expected_scope.installation_id = "install-a".into();
+        spec.expected_scope.project_id = "project-a".into();
+        spec.expected_scope.station_id = "station-a".into();
+        spec.expected_scope.driver_instance_id = "driver-a".into();
+        let identity = crate::host_control::VerifiedStationArtifactIdentity {
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            driver_instance_id: "driver-a".into(),
+            artifact_id: "manifest-a".into(),
+            generation: 12,
+        };
+        let staged = crate::station_deployment_envelope::StationDeploymentRecord {
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            generation: 12,
+            envelope_id: "avdep-test".into(),
+            phase: crate::station_deployment_envelope::StationDeploymentPhase::Staged,
+        };
+        assert_eq!(validate_staged_worker_admission(&staged, &identity, &spec), Ok(()));
+
+        let mut stale_identity = identity.clone();
+        stale_identity.generation = 11;
+        assert_eq!(
+            validate_staged_worker_admission(&staged, &stale_identity, &spec),
+            Err("verified_identity_does_not_match_staged_generation")
+        );
+
+        let mut wrong_worker = spec.clone();
+        wrong_worker.expected_scope.driver_instance_id = "other-driver".into();
+        assert_eq!(
+            validate_staged_worker_admission(&staged, &identity, &wrong_worker),
+            Err("worker_scope_does_not_match_verified_identity")
+        );
+
+        let mut activated = staged.clone();
+        activated.phase = crate::station_deployment_envelope::StationDeploymentPhase::Activated;
+        assert_eq!(
+            validate_staged_worker_admission(&activated, &identity, &spec),
+            Err("deployment_not_staged")
+        );
+    }
+
     #[test]
     fn deferred_start_holds_authenticated_ready_until_runtime_provisioning() {
         let mut supervisor = WorkerSupervisor::new();
