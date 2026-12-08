@@ -3644,6 +3644,69 @@ mod windows_resolver_integration_tests {
 
 
     #[test]
+    fn filesystem_resolver_rejects_expected_digest_mismatch_before_identity_minting() {
+        let root = temp_trust_root();
+        let key = SigningKey::from_bytes(&[41u8; 32]);
+        let manifest = json!({
+            "manifest_version": 1,
+            "installation_id": "install-a",
+            "project_id": "project-a",
+            "station_id": "station-a",
+            "driver_instance_id": "driver-a",
+            "profile_id": "modbus-profile-v1",
+            "protocol": "modbus-tcp",
+            "artifact_generation": 41,
+            "source_id": "source-a",
+            "point_bindings": [{
+                "unit_id": 1,
+                "function": 3,
+                "address": 40001,
+                "point_id": "supply_temp"
+            }]
+        }).to_string().into_bytes();
+        let signature = key.sign(&manifest);
+        let signature_envelope = json!({
+            "key_id": "release-key-1",
+            "signature_hex": hex(&signature.to_bytes())
+        }).to_string().into_bytes();
+
+        let artifact_dir = root.join("station-artifacts")
+            .join("install-a").join("project-a").join("station-a").join("manifest-41");
+        let keys_dir = root.join("keys");
+        std::fs::create_dir_all(&artifact_dir).unwrap();
+        std::fs::create_dir_all(&keys_dir).unwrap();
+        std::fs::write(
+            keys_dir.join("release-key-1.pub"),
+            hex(&key.verifying_key().to_bytes()),
+        ).unwrap();
+        std::fs::write(artifact_dir.join("manifest.json"), &manifest).unwrap();
+        std::fs::write(artifact_dir.join("manifest.sig"), &signature_envelope).unwrap();
+
+        let config = TrustStoreConfig::new(&root, vec!["release-key-1".to_owned()]).unwrap();
+        let resolver = FsStationArtifactManifestResolver::new(config).unwrap();
+        let scope = WorkerScope {
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            driver_instance_id: "driver-a".into(),
+            worker_id: "00000000-0000-4000-8000-000000000001".into(),
+        };
+
+        // The manifest and detached signature are valid, but the caller's
+        // expected content address is deliberately wrong. No verified worker
+        // identity may be minted from this request.
+        let wrong_digest = "00".repeat(32);
+        assert_eq!(
+            resolver.resolve(&scope, "modbus-profile-v1", "manifest-41", &wrong_digest)
+                .unwrap_err(),
+            "station_manifest_digest_mismatch"
+        );
+
+        drop(resolver);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn filesystem_resolver_rejects_modified_detached_signature() {
         let root = temp_trust_root();
         let key = SigningKey::from_bytes(&[37u8; 32]);
