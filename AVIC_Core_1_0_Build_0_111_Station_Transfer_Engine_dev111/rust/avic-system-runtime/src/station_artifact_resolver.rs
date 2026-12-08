@@ -812,11 +812,19 @@ mod windows_trust_io {
         Ok(info)
     }
 
+    fn open_trusted_file_handle(
+        parent: Handle,
+        name: &str,
+    ) -> Result<OwnedNtHandle, ArtifactResolveError> {
+        Ok(file)
+    }
+
     fn read_trusted_file_at(
         parent: Handle,
         name: &str,
         max_bytes: usize,
     ) -> Result<Vec<u8>, ArtifactResolveError> {
+        let file = open_trusted_file_handle(parent, name)?;
         if name.is_empty()
             || name.chars().any(|ch| matches!(ch, '\\' | '/' | ':'))
             || name == "."
@@ -1656,6 +1664,31 @@ mod windows_trust_io {
                 b"abc"
             );
             assert!(read_trusted_file_at(root_handle.raw(), "manifest.sig", 2).is_err());
+            drop(root_handle);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn trusted_file_handle_denies_concurrent_reopen_for_write_or_delete() {
+            use std::fs::OpenOptions;
+
+            let root = temporary_trust_root("exclusive-file-handle");
+            let path = root.join("manifest.sig");
+            std::fs::write(&path, b"immutable").unwrap();
+            let root_handle = open_trust_root_directory(&root).unwrap();
+            let file_handle = open_trusted_file_handle(root_handle.raw(), "manifest.sig").unwrap();
+
+            assert!(
+                OpenOptions::new().write(true).open(&path).is_err(),
+                "exclusive trust handle must deny a concurrent writable open"
+            );
+            let renamed = root.join("manifest-renamed.sig");
+            assert!(
+                std::fs::rename(&path, &renamed).is_err(),
+                "exclusive trust handle must deny rename while pinned"
+            );
+
+            drop(file_handle);
             drop(root_handle);
             std::fs::remove_dir_all(root).unwrap();
         }
