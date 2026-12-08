@@ -107,7 +107,9 @@ impl StationRuntimeNode {
         self.service
             .as_ref()
             .map(StationRuntimeControlService::client)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "Station Runtime is stopped"))
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotConnected, "Station Runtime is stopped")
+            })
     }
 
     /// Immutable deployment identity sealed before this Node became active.
