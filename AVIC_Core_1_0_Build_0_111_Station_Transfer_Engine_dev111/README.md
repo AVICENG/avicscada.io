@@ -2,14 +2,13 @@
 
 The active platform direction is **Rust Engineering Core + Rust Supervisor + Rust Station Runtime + C protocol workers + HTML/CSS/JavaScript Engineering Workbench**.
 
-The former DEV-generation implementation and its installation instructions are historical records, not the current runtime or build procedure.
+Historical DEV-generation builds are not the current runtime or build procedure.
 
 ## Current repository facts
 
-- The current main tree contains no Python source, bytecode, wheel packages, or Python package manifests.
-- The previous generated build/lib copies and Python wheel checksum records have been removed.
-- The existing Rust security source is an initial isolated security slice. It is not yet a complete Engineering Core.
-- The existing HTML Workbench is a legacy UI starting point, not yet the new Niagara-aligned Workbench.
+- Rust Security Core is an initial isolated security slice, not yet a complete Engineering Core.
+- The HTML Workbench is a starting point for the Niagara-aligned interface, not a completed Workbench.
+- The repository contains initial C worker contract/test slices; protocol-driver completeness and end-to-end integration must be verified separately.
 - The platform is not declared production-ready.
 
 ## Architecture documents
@@ -22,4 +21,4 @@ The former DEV-generation implementation and its installation instructions are h
 
 ## Build status
 
-The Rust workspace and cross-platform build gates are being established. Until CI passes on Windows and Linux, the Rust security slice is not considered accepted. No legacy installation script should be used to start the active platform.
+The Rust workspace and cross-platform build gates are being established. Until CI passes on Windows and Linux, the Rust security slice is not considered accepted. No historical installation script should be used to start the active platform.
