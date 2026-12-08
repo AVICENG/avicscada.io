@@ -36,7 +36,9 @@ struct JournalHeader {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 enum JournalOperation {
-    Stage { signed_envelope: SignedStationDeploymentEnvelope },
+    Stage {
+        signed_envelope: SignedStationDeploymentEnvelope,
+    },
     Activate,
     Confirm,
     Rollback,
@@ -52,7 +54,10 @@ struct JournalRecord {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StationDeploymentJournalError {
-    Io { operation: &'static str, kind: io::ErrorKind },
+    Io {
+        operation: &'static str,
+        kind: io::ErrorKind,
+    },
     LockUnavailable,
     NotRegularFile,
     JournalTooLarge,
@@ -80,7 +85,10 @@ impl From<StationDeploymentTransitionError> for StationDeploymentJournalError {
 }
 
 fn ioerr(operation: &'static str, error: io::Error) -> StationDeploymentJournalError {
-    StationDeploymentJournalError::Io { operation, kind: error.kind() }
+    StationDeploymentJournalError::Io {
+        operation,
+        kind: error.kind(),
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -94,8 +102,8 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn checksum<T: Serialize>(value: &T) -> Result<String, StationDeploymentJournalError> {
-    let bytes = serde_json::to_vec(value)
-        .map_err(|_| StationDeploymentJournalError::CorruptRecord)?;
+    let bytes =
+        serde_json::to_vec(value).map_err(|_| StationDeploymentJournalError::CorruptRecord)?;
     Ok(hex(&Sha256::digest(bytes)))
 }
 
@@ -105,7 +113,9 @@ fn open_file(path: &Path) -> Result<File, StationDeploymentJournalError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
     }
     #[cfg(windows)]
     {
@@ -118,9 +128,12 @@ fn open_file(path: &Path) -> Result<File, StationDeploymentJournalError> {
 fn sync_parent(path: &Path) -> Result<(), StationDeploymentJournalError> {
     #[cfg(unix)]
     {
-        let parent = path.parent().filter(|p| !p.as_os_str().is_empty())
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        File::open(parent).and_then(|f| f.sync_all())
+        File::open(parent)
+            .and_then(|f| f.sync_all())
             .map_err(|e| ioerr("sync_parent", e))?;
     }
     #[cfg(windows)]
@@ -187,7 +200,11 @@ impl StationDeploymentJournalStore {
             station_id: station_id.to_owned(),
             poisoned: false,
         };
-        let length = store.file.metadata().map_err(|e| ioerr("metadata_locked", e))?.len();
+        let length = store
+            .file
+            .metadata()
+            .map_err(|e| ioerr("metadata_locked", e))?
+            .len();
         if length > MAX_JOURNAL_BYTES {
             return Err(StationDeploymentJournalError::JournalTooLarge);
         }
@@ -198,17 +215,34 @@ impl StationDeploymentJournalStore {
         }
 
         let mut bytes = Vec::with_capacity(length as usize);
-        store.file.seek(SeekFrom::Start(0)).map_err(|e| ioerr("seek_recovery", e))?;
-        store.file.read_to_end(&mut bytes).map_err(|e| ioerr("read_recovery", e))?;
+        store
+            .file
+            .seek(SeekFrom::Start(0))
+            .map_err(|e| ioerr("seek_recovery", e))?;
+        store
+            .file
+            .read_to_end(&mut bytes)
+            .map_err(|e| ioerr("read_recovery", e))?;
         if !bytes.ends_with(b"\n") {
-            let valid = bytes.iter().rposition(|b| *b == b'\n')
-                .map(|index| index + 1).unwrap_or(0);
-            store.file.set_len(valid as u64).map_err(|e| ioerr("truncate_torn_tail", e))?;
-            store.file.sync_all().map_err(|e| ioerr("sync_torn_tail", e))?;
+            let valid = bytes
+                .iter()
+                .rposition(|b| *b == b'\n')
+                .map(|index| index + 1)
+                .unwrap_or(0);
+            store
+                .file
+                .set_len(valid as u64)
+                .map_err(|e| ioerr("truncate_torn_tail", e))?;
+            store
+                .file
+                .sync_all()
+                .map_err(|e| ioerr("sync_torn_tail", e))?;
             bytes.truncate(valid);
         }
         let mut lines = bytes.split(|b| *b == b'\n').filter(|line| !line.is_empty());
-        let header_line = lines.next().ok_or(StationDeploymentJournalError::CorruptRecord)?;
+        let header_line = lines
+            .next()
+            .ok_or(StationDeploymentJournalError::CorruptRecord)?;
         let header: JournalHeader = serde_json::from_slice(header_line)
             .map_err(|_| StationDeploymentJournalError::CorruptRecord)?;
         let header_payload = (header.kind.as_str(), header.magic.as_str(), header.version);
@@ -238,7 +272,10 @@ impl StationDeploymentJournalStore {
             store.apply_operation(record.operation)?;
             store.sequence = record.sequence;
         }
-        store.file.seek(SeekFrom::End(0)).map_err(|e| ioerr("seek_append", e))?;
+        store
+            .file
+            .seek(SeekFrom::End(0))
+            .map_err(|e| ioerr("seek_append", e))?;
         sync_parent(&store.path)?;
         Ok(store)
     }
@@ -254,7 +291,9 @@ impl StationDeploymentJournalStore {
         let mut bytes = serde_json::to_vec(&header)
             .map_err(|_| StationDeploymentJournalError::CorruptRecord)?;
         bytes.push(b'\n');
-        self.file.write_all(&bytes).and_then(|_| self.file.sync_all())
+        self.file
+            .write_all(&bytes)
+            .and_then(|_| self.file.sync_all())
             .map_err(|e| ioerr("write_header", e))
     }
 
@@ -272,17 +311,20 @@ impl StationDeploymentJournalStore {
                     &self.station_id,
                 )?;
             }
-            JournalOperation::Activate => { self.ledger.activate()?; }
-            JournalOperation::Confirm => { self.ledger.confirm()?; }
-            JournalOperation::Rollback => { self.ledger.rollback()?; }
+            JournalOperation::Activate => {
+                self.ledger.activate()?;
+            }
+            JournalOperation::Confirm => {
+                self.ledger.confirm()?;
+            }
+            JournalOperation::Rollback => {
+                self.ledger.rollback()?;
+            }
         }
         Ok(())
     }
 
-    fn commit(
-        &mut self,
-        operation: JournalOperation,
-    ) -> Result<(), StationDeploymentJournalError> {
+    fn commit(&mut self, operation: JournalOperation) -> Result<(), StationDeploymentJournalError> {
         if self.poisoned {
             return Err(StationDeploymentJournalError::Poisoned);
         }
@@ -297,21 +339,33 @@ impl StationDeploymentJournalStore {
             &self.project_id,
             &self.station_id,
         )?;
-        let sequence = self.sequence.checked_add(1)
+        let sequence = self
+            .sequence
+            .checked_add(1)
             .ok_or(StationDeploymentJournalError::SequenceExhausted)?;
         let digest = checksum(&(sequence, &operation))?;
-        let record = JournalRecord { sequence, operation: operation.clone(), checksum: digest };
+        let record = JournalRecord {
+            sequence,
+            operation: operation.clone(),
+            checksum: digest,
+        };
         let mut bytes = serde_json::to_vec(&record)
             .map_err(|_| StationDeploymentJournalError::CorruptRecord)?;
         if bytes.len() > MAX_RECORD_BYTES {
             return Err(StationDeploymentJournalError::RecordTooLarge);
         }
         bytes.push(b'\n');
-        let current = self.file.metadata().map_err(|e| ioerr("metadata_before_append", e))?.len();
+        let current = self
+            .file
+            .metadata()
+            .map_err(|e| ioerr("metadata_before_append", e))?
+            .len();
         if current.saturating_add(bytes.len() as u64) > MAX_JOURNAL_BYTES {
             return Err(StationDeploymentJournalError::JournalTooLarge);
         }
-        if let Err(error) = self.file.seek(SeekFrom::End(0))
+        if let Err(error) = self
+            .file
+            .seek(SeekFrom::End(0))
             .and_then(|_| self.file.write_all(&bytes))
             .and_then(|_| self.file.sync_all())
         {
@@ -332,27 +386,37 @@ impl StationDeploymentJournalStore {
         signed: SignedStationDeploymentEnvelope,
         target: &StationTransferTarget,
     ) -> Result<StationDeploymentRecord, StationDeploymentJournalError> {
-        signed.verify(&self.trusted_keys)
-            .map_err(|error| StationDeploymentJournalError::Transition(
-                StationDeploymentTransitionError::Signature(error)
-            ))?;
-        let requirements = signed.envelope.payload.transfer_requirements.as_ref()
+        signed.verify(&self.trusted_keys).map_err(|error| {
+            StationDeploymentJournalError::Transition(StationDeploymentTransitionError::Signature(
+                error,
+            ))
+        })?;
+        let requirements = signed
+            .envelope
+            .payload
+            .transfer_requirements
+            .as_ref()
             .ok_or(StationDeploymentJournalError::PreflightRequirementsMissing)?;
         if requirements.station_id != self.station_id {
             return Err(StationDeploymentJournalError::PreflightBlocked(vec![
-                "station_id_mismatch".to_owned()
+                "station_id_mismatch".to_owned(),
             ]));
         }
         let report: StationTransferPreflightReport =
             evaluate_station_transfer_preflight(requirements, target);
-        let blockers: Vec<String> = report.blockers()
+        let blockers: Vec<String> = report
+            .blockers()
             .map(|finding| finding.code.to_owned())
             .collect();
         if !report.is_compatible() {
             return Err(StationDeploymentJournalError::PreflightBlocked(blockers));
         }
-        self.commit(JournalOperation::Stage { signed_envelope: signed })?;
-        self.ledger.staged().cloned()
+        self.commit(JournalOperation::Stage {
+            signed_envelope: signed,
+        })?;
+        self.ledger
+            .staged()
+            .cloned()
             .ok_or(StationDeploymentJournalError::CorruptRecord)
     }
 
@@ -361,35 +425,57 @@ impl StationDeploymentJournalStore {
         &mut self,
         signed: SignedStationDeploymentEnvelope,
     ) -> Result<StationDeploymentRecord, StationDeploymentJournalError> {
-        self.commit(JournalOperation::Stage { signed_envelope: signed })?;
-        self.ledger.staged().cloned()
+        self.commit(JournalOperation::Stage {
+            signed_envelope: signed,
+        })?;
+        self.ledger
+            .staged()
+            .cloned()
             .ok_or(StationDeploymentJournalError::CorruptRecord)
     }
 
     pub fn activate(&mut self) -> Result<StationDeploymentRecord, StationDeploymentJournalError> {
         self.commit(JournalOperation::Activate)?;
-        self.ledger.active().cloned()
+        self.ledger
+            .active()
+            .cloned()
             .ok_or(StationDeploymentJournalError::CorruptRecord)
     }
 
     pub fn confirm(&mut self) -> Result<StationDeploymentRecord, StationDeploymentJournalError> {
         self.commit(JournalOperation::Confirm)?;
-        self.ledger.active().cloned()
+        self.ledger
+            .active()
+            .cloned()
             .ok_or(StationDeploymentJournalError::CorruptRecord)
     }
 
     pub fn rollback(&mut self) -> Result<StationDeploymentRecord, StationDeploymentJournalError> {
         self.commit(JournalOperation::Rollback)?;
-        self.ledger.active().cloned()
+        self.ledger
+            .active()
+            .cloned()
             .ok_or(StationDeploymentJournalError::CorruptRecord)
     }
 
-    pub fn active(&self) -> Option<&StationDeploymentRecord> { self.ledger.active() }
-    pub fn staged(&self) -> Option<&StationDeploymentRecord> { self.ledger.staged() }
-    pub fn sequence(&self) -> u64 { self.sequence }
-    pub fn highest_seen_generation(&self) -> u64 { self.ledger.highest_seen_generation() }
-    pub fn is_poisoned(&self) -> bool { self.poisoned }
-    pub fn path(&self) -> &Path { &self.path }
+    pub fn active(&self) -> Option<&StationDeploymentRecord> {
+        self.ledger.active()
+    }
+    pub fn staged(&self) -> Option<&StationDeploymentRecord> {
+        self.ledger.staged()
+    }
+    pub fn sequence(&self) -> u64 {
+        self.sequence
+    }
+    pub fn highest_seen_generation(&self) -> u64 {
+        self.ledger.highest_seen_generation()
+    }
+    pub fn is_poisoned(&self) -> bool {
+        self.poisoned
+    }
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
 }
 
 fn apply_to_ledger(
@@ -402,24 +488,38 @@ fn apply_to_ledger(
 ) -> Result<(), StationDeploymentJournalError> {
     match operation {
         JournalOperation::Stage { signed_envelope } => {
-            ledger.stage(signed_envelope, trusted_keys, installation_id, project_id, station_id)?;
+            ledger.stage(
+                signed_envelope,
+                trusted_keys,
+                installation_id,
+                project_id,
+                station_id,
+            )?;
         }
-        JournalOperation::Activate => { ledger.activate()?; }
-        JournalOperation::Confirm => { ledger.confirm()?; }
-        JournalOperation::Rollback => { ledger.rollback()?; }
+        JournalOperation::Activate => {
+            ledger.activate()?;
+        }
+        JournalOperation::Confirm => {
+            ledger.confirm()?;
+        }
+        JournalOperation::Rollback => {
+            ledger.rollback()?;
+        }
     }
     Ok(())
 }
 
 impl Drop for StationDeploymentJournalStore {
-    fn drop(&mut self) { let _ = FileExt::unlock(&self.file); }
+    fn drop(&mut self) {
+        let _ = FileExt::unlock(&self.file);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::station_deployment_envelope::StationDeploymentPhase;
     use crate::station_deployment_envelope::signature_tests::fixture_signed_envelope;
+    use crate::station_deployment_envelope::StationDeploymentPhase;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -427,14 +527,16 @@ mod tests {
     fn path(label: &str) -> PathBuf {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "avic-station-deployment-journal-{}-{id}", std::process::id()
+            "avic-station-deployment-journal-{}-{id}",
+            std::process::id()
         ));
         fs::create_dir_all(&dir).unwrap();
         dir.join(format!("{label}.jsonl"))
     }
 
     fn open(path: &Path, keys: BTreeMap<String, VerifyingKey>) -> StationDeploymentJournalStore {
-        StationDeploymentJournalStore::open(path, "install-a", "project-a", "station-a", keys).unwrap()
+        StationDeploymentJournalStore::open(path, "install-a", "project-a", "station-a", keys)
+            .unwrap()
     }
 
     #[test]
@@ -443,13 +545,25 @@ mod tests {
         let (signed, keys) = fixture_signed_envelope();
         {
             let mut store = open(&path, keys.clone());
-            assert_eq!(store.stage(signed).unwrap().phase, StationDeploymentPhase::Staged);
-            assert_eq!(store.activate().unwrap().phase, StationDeploymentPhase::Activated);
-            assert_eq!(store.confirm().unwrap().phase, StationDeploymentPhase::Confirmed);
+            assert_eq!(
+                store.stage(signed).unwrap().phase,
+                StationDeploymentPhase::Staged
+            );
+            assert_eq!(
+                store.activate().unwrap().phase,
+                StationDeploymentPhase::Activated
+            );
+            assert_eq!(
+                store.confirm().unwrap().phase,
+                StationDeploymentPhase::Confirmed
+            );
             assert_eq!(store.sequence(), 3);
         }
         let store = open(&path, keys);
-        assert_eq!(store.active().unwrap().phase, StationDeploymentPhase::Confirmed);
+        assert_eq!(
+            store.active().unwrap().phase,
+            StationDeploymentPhase::Confirmed
+        );
         assert_eq!(store.active().unwrap().generation, 12);
         drop(store);
         let _ = fs::remove_dir_all(path.parent().unwrap());
@@ -465,7 +579,10 @@ mod tests {
             store.activate().unwrap();
         }
         let mut store = open(&path, keys);
-        assert_eq!(store.active().unwrap().phase, StationDeploymentPhase::Activated);
+        assert_eq!(
+            store.active().unwrap().phase,
+            StationDeploymentPhase::Activated
+        );
         assert_eq!(
             store.stage(fixture_signed_envelope().0),
             Err(StationDeploymentJournalError::Transition(
@@ -483,7 +600,11 @@ mod tests {
         let first = open(&path, keys.clone());
         assert!(matches!(
             StationDeploymentJournalStore::open(
-                &path, "install-a", "project-a", "station-a", keys.clone()
+                &path,
+                "install-a",
+                "project-a",
+                "station-a",
+                keys.clone()
             ),
             Err(StationDeploymentJournalError::LockUnavailable)
         ));
@@ -510,9 +631,7 @@ mod tests {
         bytes[index] = if bytes[index] == b'{' { b'[' } else { b'{' };
         fs::write(&path, bytes).unwrap();
         assert!(matches!(
-            StationDeploymentJournalStore::open(
-                &path, "install-a", "project-a", "station-a", keys
-            ),
+            StationDeploymentJournalStore::open(&path, "install-a", "project-a", "station-a", keys),
             Err(StationDeploymentJournalError::CorruptRecord)
         ));
         let _ = fs::remove_dir_all(path.parent().unwrap());
