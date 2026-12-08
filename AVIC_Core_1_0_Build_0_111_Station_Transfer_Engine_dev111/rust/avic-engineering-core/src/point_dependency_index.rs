@@ -179,18 +179,17 @@ impl PointDependencyIndex {
 
         // A required input is occupied by exactly one source: either an
         // internal FBD wire or an external Station Point binding.
-        let mut occupied_inputs: std::collections::BTreeSet<(String, String)> =
-            application
-                .graph
-                .connections
-                .iter()
-                .map(|connection| {
-                    (
-                        connection.target_block_id.clone(),
-                        connection.target_port_id.clone(),
-                    )
-                })
-                .collect();
+        let mut occupied_inputs: std::collections::BTreeSet<(String, String)> = application
+            .graph
+            .connections
+            .iter()
+            .map(|connection| {
+                (
+                    connection.target_block_id.clone(),
+                    connection.target_port_id.clone(),
+                )
+            })
+            .collect();
         let mut seen_consumers = std::collections::BTreeSet::new();
         for document in binding_documents {
             if document.project_id != project.id
@@ -324,7 +323,11 @@ impl PointDependencyIndex {
         if application.revision != station_document.application_revision {
             return Err(PointDependencyIndexError::StaleStationDocument);
         }
-        if !station_document.stations.iter().any(|station| station.id == station_id) {
+        if !station_document
+            .stations
+            .iter()
+            .any(|station| station.id == station_id)
+        {
             return Err(PointDependencyIndexError::StationNotFound);
         }
 
