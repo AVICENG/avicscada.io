@@ -199,27 +199,27 @@ mod tests {
     #[test]
     fn rejects_non_argon2id_phc_hashes() {
         let argon2i = "$argon2i$v=19$m=65536,t=3,p=2$c2FsdHNhbHQ$YWJj";
-        assert_eq!(
+        assert!(matches!(
             PasswordHashRecord::from_encoded(argon2i),
             Err(PasswordHashError::UnsupportedAlgorithm)
-        );
+        ));
     }
 
     #[test]
     fn rejects_argon2_parameters_above_verification_budget() {
         let excessive_memory =
             "$argon2id$v=19$m=131072,t=3,p=2$c2FsdHNhbHQ$YWJj";
-        assert_eq!(
+        assert!(matches!(
             PasswordHashRecord::from_encoded(excessive_memory),
             Err(PasswordHashError::UnsafeParameters)
-        );
+        ));
     }
 
     #[test]
     fn malformed_hash_fails_closed() {
-        assert_eq!(
+        assert!(matches!(
             PasswordHashRecord::from_encoded("not-a-phc-hash"),
             Err(PasswordHashError::MalformedHash)
-        );
+        ));
     }
 }
