@@ -1,0 +1,10 @@
+[package]
+name = "avic-security-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "AVIC identity authorization and security policy primitives"
+
+[lib]
+name = "avic_security_core"
+path = "src/lib.rs"
