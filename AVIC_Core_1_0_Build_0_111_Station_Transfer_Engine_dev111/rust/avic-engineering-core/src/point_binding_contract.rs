@@ -7,8 +7,8 @@
 use crate::{
     project_model::{Application, SystemProject},
     station_model::{
-        Point, PointAccess, PointDirection, PointOwner, PointValueType, ScalarType as StationScalar,
-        StationDomainDocument, UnitDimension,
+        Point, PointAccess, PointDirection, PointOwner, PointValueType,
+        ScalarType as StationScalar, StationDomainDocument, UnitDimension,
     },
     BlockTypeRegistry, PortDirection, PortType, ScalarType as FbdScalar, Unit,
 };
@@ -174,7 +174,10 @@ pub fn validate_point_binding(
             block_id,
             port_id,
         } => {
-            if application_id != &application.id || block_id.trim().is_empty() || port_id.trim().is_empty() {
+            if application_id != &application.id
+                || block_id.trim().is_empty()
+                || port_id.trim().is_empty()
+            {
                 return Err(PointBindingContractError::InvalidIdentity);
             }
             if point.access == PointAccess::WriteOnly {
@@ -281,17 +284,26 @@ pub fn point_value_type_to_port_type(
         "kW" => Unit::Kilowatts,
         "Wh" => Unit::WattHours,
         "kWh" => Unit::KilowattHours,
-        other => return Err(PointBindingContractError::UnsupportedPointUnit(other.to_owned())),
+        other => {
+            return Err(PointBindingContractError::UnsupportedPointUnit(
+                other.to_owned(),
+            ))
+        }
     };
     let dimension_matches = matches!(
         (value_type.dimension, unit.dimension()),
-        (UnitDimension::Dimensionless, crate::Dimension::Dimensionless)
-            | (UnitDimension::Temperature, crate::Dimension::Temperature)
+        (
+            UnitDimension::Dimensionless,
+            crate::Dimension::Dimensionless
+        ) | (UnitDimension::Temperature, crate::Dimension::Temperature)
             | (UnitDimension::Pressure, crate::Dimension::Pressure)
             | (UnitDimension::Flow, crate::Dimension::Flow)
             | (UnitDimension::Length, crate::Dimension::Length)
             | (UnitDimension::Time, crate::Dimension::Time)
-            | (UnitDimension::Electrical, crate::Dimension::ElectricalCurrent)
+            | (
+                UnitDimension::Electrical,
+                crate::Dimension::ElectricalCurrent
+            )
             | (UnitDimension::Electrical, crate::Dimension::Voltage)
             | (UnitDimension::Electrical, crate::Dimension::Power)
             | (UnitDimension::Energy, crate::Dimension::Energy)
@@ -350,38 +362,49 @@ mod tests {
     use super::*;
     use crate::{
         project_model::{ApplicationKind, ExecutionTarget},
+        standard_logic_block_registry,
         station_model::{
             Point, PointDirection, PointOwner, PointValueType, QualitySemantics, ScalarType,
             Station, STATION_MODEL_SCHEMA_VERSION,
         },
-        standard_logic_block_registry, BlockTypeDescriptor, FbdGraph, GraphBlock, PortDescriptor,
-        PortType as FbdPortType, ScalarType as FbdScalarType, Unit,
+        BlockTypeDescriptor, FbdGraph, GraphBlock, PortDescriptor, PortType as FbdPortType,
+        ScalarType as FbdScalarType, Unit,
     };
 
     fn fixtures() -> (SystemProject, StationDomainDocument, BlockTypeRegistry) {
         let mut registry = standard_logic_block_registry().unwrap();
-        registry.register(BlockTypeDescriptor {
-            type_id: "avic.test.temperature_sink".into(),
-            version: 1,
-            stateful: false,
-            ports: vec![PortDescriptor {
-                id: "IN".into(),
-                direction: PortDirection::Input,
-                value_type: FbdPortType { scalar: FbdScalarType::F64, unit: Unit::Celsius },
-                cardinality: Some(crate::InputCardinality::RequiredSingle),
-            }],
-        }).unwrap();
-        registry.register(BlockTypeDescriptor {
-            type_id: "avic.test.temperature_source".into(),
-            version: 1,
-            stateful: true,
-            ports: vec![PortDescriptor {
-                id: "OUT".into(),
-                direction: PortDirection::Output,
-                value_type: FbdPortType { scalar: FbdScalarType::F64, unit: Unit::Celsius },
-                cardinality: None,
-            }],
-        }).unwrap();
+        registry
+            .register(BlockTypeDescriptor {
+                type_id: "avic.test.temperature_sink".into(),
+                version: 1,
+                stateful: false,
+                ports: vec![PortDescriptor {
+                    id: "IN".into(),
+                    direction: PortDirection::Input,
+                    value_type: FbdPortType {
+                        scalar: FbdScalarType::F64,
+                        unit: Unit::Celsius,
+                    },
+                    cardinality: Some(crate::InputCardinality::RequiredSingle),
+                }],
+            })
+            .unwrap();
+        registry
+            .register(BlockTypeDescriptor {
+                type_id: "avic.test.temperature_source".into(),
+                version: 1,
+                stateful: true,
+                ports: vec![PortDescriptor {
+                    id: "OUT".into(),
+                    direction: PortDirection::Output,
+                    value_type: FbdPortType {
+                        scalar: FbdScalarType::F64,
+                        unit: Unit::Celsius,
+                    },
+                    cardinality: None,
+                }],
+            })
+            .unwrap();
         let project = SystemProject {
             id: "site-a".into(),
             name: "Site A".into(),
@@ -390,12 +413,22 @@ mod tests {
                 id: "scada-app".into(),
                 name: "SCADA".into(),
                 kind: ApplicationKind::Scada,
-                target: ExecutionTarget::ScadaHost { host_id: "host-a".into() },
+                target: ExecutionTarget::ScadaHost {
+                    host_id: "host-a".into(),
+                },
                 revision: 3,
                 graph: FbdGraph {
                     blocks: vec![
-                        GraphBlock { id: "sink".into(), type_id: "avic.test.temperature_sink".into(), type_version: 1 },
-                        GraphBlock { id: "source".into(), type_id: "avic.test.temperature_source".into(), type_version: 1 },
+                        GraphBlock {
+                            id: "sink".into(),
+                            type_id: "avic.test.temperature_sink".into(),
+                            type_version: 1,
+                        },
+                        GraphBlock {
+                            id: "source".into(),
+                            type_id: "avic.test.temperature_source".into(),
+                            type_version: 1,
+                        },
                     ],
                     connections: vec![],
                 },
@@ -419,7 +452,11 @@ mod tests {
                         id: "space.temp".into(),
                         name: "Space Temperature".into(),
                         revision: 2,
-                        value_type: PointValueType { scalar: ScalarType::F64, dimension: UnitDimension::Temperature, unit_code: "degC".into() },
+                        value_type: PointValueType {
+                            scalar: ScalarType::F64,
+                            dimension: UnitDimension::Temperature,
+                            unit_code: "degC".into(),
+                        },
                         direction: PointDirection::Input,
                         access: PointAccess::ReadOnly,
                         owner: PointOwner::Virtual,
@@ -429,10 +466,18 @@ mod tests {
                         id: "supply.temp".into(),
                         name: "Supply Temperature".into(),
                         revision: 1,
-                        value_type: PointValueType { scalar: ScalarType::F64, dimension: UnitDimension::Temperature, unit_code: "degC".into() },
+                        value_type: PointValueType {
+                            scalar: ScalarType::F64,
+                            dimension: UnitDimension::Temperature,
+                            unit_code: "degC".into(),
+                        },
                         direction: PointDirection::Output,
                         access: PointAccess::ReadWrite,
-                        owner: PointOwner::FbdDerived { application_id: "scada-app".into(), block_id: "source".into(), port_id: "OUT".into() },
+                        owner: PointOwner::FbdDerived {
+                            application_id: "scada-app".into(),
+                            block_id: "source".into(),
+                            port_id: "OUT".into(),
+                        },
                         quality_semantics: QualitySemantics::DerivedFromInputs,
                     },
                 ],
@@ -462,71 +507,139 @@ mod tests {
     #[test]
     fn physical_or_virtual_point_can_bind_to_a_type_exact_fbd_input() {
         let (project, station, registry) = fixtures();
-        let binding = request(PointBindingConsumer::FbdInput {
-            application_id: "scada-app".into(), block_id: "sink".into(), port_id: "IN".into(),
-        }, "space.temp");
-        assert_eq!(validate_point_binding(&project, &station, &registry, &binding), Ok(()));
+        let binding = request(
+            PointBindingConsumer::FbdInput {
+                application_id: "scada-app".into(),
+                block_id: "sink".into(),
+                port_id: "IN".into(),
+            },
+            "space.temp",
+        );
+        assert_eq!(
+            validate_point_binding(&project, &station, &registry, &binding),
+            Ok(())
+        );
     }
 
     #[test]
     fn fbd_derived_point_is_resolved_as_the_exact_graph_output() {
         let (project, station, registry) = fixtures();
-        let binding = request(PointBindingConsumer::GraphicElement {
-            application_id: "scada-app".into(), page_id: "ahu-page".into(), element_id: "supply-label".into(),
-            role: GraphicBindingRole::Display,
-            expected_type: FbdPortType { scalar: FbdScalarType::F64, unit: Unit::Celsius },
-        }, "supply.temp");
-        assert_eq!(validate_point_binding(&project, &station, &registry, &binding), Ok(()));
+        let binding = request(
+            PointBindingConsumer::GraphicElement {
+                application_id: "scada-app".into(),
+                page_id: "ahu-page".into(),
+                element_id: "supply-label".into(),
+                role: GraphicBindingRole::Display,
+                expected_type: FbdPortType {
+                    scalar: FbdScalarType::F64,
+                    unit: Unit::Celsius,
+                },
+            },
+            "supply.temp",
+        );
+        assert_eq!(
+            validate_point_binding(&project, &station, &registry, &binding),
+            Ok(())
+        );
     }
 
     #[test]
     fn graphics_command_target_requires_writable_output_point() {
         let (project, station, registry) = fixtures();
-        let read_only = request(PointBindingConsumer::GraphicElement {
-            application_id: "scada-app".into(), page_id: "ahu-page".into(), element_id: "setpoint".into(),
-            role: GraphicBindingRole::CommandTarget,
-            expected_type: FbdPortType { scalar: FbdScalarType::F64, unit: Unit::Celsius },
-        }, "space.temp");
-        assert_eq!(validate_point_binding(&project, &station, &registry, &read_only), Err(PointBindingContractError::PointIsNotCommandable));
+        let read_only = request(
+            PointBindingConsumer::GraphicElement {
+                application_id: "scada-app".into(),
+                page_id: "ahu-page".into(),
+                element_id: "setpoint".into(),
+                role: GraphicBindingRole::CommandTarget,
+                expected_type: FbdPortType {
+                    scalar: FbdScalarType::F64,
+                    unit: Unit::Celsius,
+                },
+            },
+            "space.temp",
+        );
+        assert_eq!(
+            validate_point_binding(&project, &station, &registry, &read_only),
+            Err(PointBindingContractError::PointIsNotCommandable)
+        );
     }
 
     #[test]
     fn fbd_derived_output_cannot_be_rebound_as_same_application_input() {
         let (project, station, registry) = fixtures();
-        let binding = request(PointBindingConsumer::FbdInput {
-            application_id: "scada-app".into(), block_id: "sink".into(), port_id: "IN".into(),
-        }, "supply.temp");
-        assert_eq!(validate_point_binding(&project, &station, &registry, &binding), Err(PointBindingContractError::FbdOutputCannotFeedSameApplicationInput));
+        let binding = request(
+            PointBindingConsumer::FbdInput {
+                application_id: "scada-app".into(),
+                block_id: "sink".into(),
+                port_id: "IN".into(),
+            },
+            "supply.temp",
+        );
+        assert_eq!(
+            validate_point_binding(&project, &station, &registry, &binding),
+            Err(PointBindingContractError::FbdOutputCannotFeedSameApplicationInput)
+        );
     }
 
     #[test]
     fn fbd_derived_output_cannot_be_a_graphics_command_target() {
         let (project, station, registry) = fixtures();
-        let binding = request(PointBindingConsumer::GraphicElement {
-            application_id: "scada-app".into(), page_id: "ahu-page".into(), element_id: "command".into(),
-            role: GraphicBindingRole::CommandTarget,
-            expected_type: FbdPortType { scalar: FbdScalarType::F64, unit: Unit::Celsius },
-        }, "supply.temp");
-        assert_eq!(validate_point_binding(&project, &station, &registry, &binding), Err(PointBindingContractError::FbdOutputCannotBeCommandTarget));
+        let binding = request(
+            PointBindingConsumer::GraphicElement {
+                application_id: "scada-app".into(),
+                page_id: "ahu-page".into(),
+                element_id: "command".into(),
+                role: GraphicBindingRole::CommandTarget,
+                expected_type: FbdPortType {
+                    scalar: FbdScalarType::F64,
+                    unit: Unit::Celsius,
+                },
+            },
+            "supply.temp",
+        );
+        assert_eq!(
+            validate_point_binding(&project, &station, &registry, &binding),
+            Err(PointBindingContractError::FbdOutputCannotBeCommandTarget)
+        );
     }
 
     #[test]
     fn stale_point_revision_is_rejected() {
         let (project, station, registry) = fixtures();
-        let mut binding = request(PointBindingConsumer::FbdInput {
-            application_id: "scada-app".into(), block_id: "sink".into(), port_id: "IN".into(),
-        }, "space.temp");
+        let mut binding = request(
+            PointBindingConsumer::FbdInput {
+                application_id: "scada-app".into(),
+                block_id: "sink".into(),
+                port_id: "IN".into(),
+            },
+            "space.temp",
+        );
         binding.precondition.point_revision = 1;
-        assert_eq!(validate_point_binding(&project, &station, &registry, &binding), Err(PointBindingContractError::PointRevisionConflict { expected: 1, actual: 2 }));
+        assert_eq!(
+            validate_point_binding(&project, &station, &registry, &binding),
+            Err(PointBindingContractError::PointRevisionConflict {
+                expected: 1,
+                actual: 2
+            })
+        );
     }
 
     #[test]
     fn fbd_input_rejects_unit_mismatch() {
         let (project, mut station, registry) = fixtures();
         station.stations[0].points[0].value_type.unit_code = "K".into();
-        let binding = request(PointBindingConsumer::FbdInput {
-            application_id: "scada-app".into(), block_id: "sink".into(), port_id: "IN".into(),
-        }, "space.temp");
-        assert_eq!(validate_point_binding(&project, &station, &registry, &binding), Err(PointBindingContractError::PointTypeMismatch));
+        let binding = request(
+            PointBindingConsumer::FbdInput {
+                application_id: "scada-app".into(),
+                block_id: "sink".into(),
+                port_id: "IN".into(),
+            },
+            "space.temp",
+        );
+        assert_eq!(
+            validate_point_binding(&project, &station, &registry, &binding),
+            Err(PointBindingContractError::PointTypeMismatch)
+        );
     }
 }
