@@ -876,16 +876,16 @@ mod tests {
         document.bindings = vec![
             FbdPointBinding {
                 binding_id: "b1".into(),
-                point_id: "p1".into(),
+                point_id: "space.temp".into(),
                 point_revision: 1,
-                block_id: "block".into(),
+                block_id: "sink".into(),
                 port_id: "IN".into(),
             },
             FbdPointBinding {
                 binding_id: "b2".into(),
-                point_id: "p2".into(),
+                point_id: "space.temp".into(),
                 point_revision: 1,
-                block_id: "block".into(),
+                block_id: "sink".into(),
                 port_id: "IN".into(),
             },
         ];
