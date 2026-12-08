@@ -427,7 +427,7 @@ impl StationDeploymentJournalStore {
         signed: SignedStationDeploymentEnvelope,
     ) -> Result<StationDeploymentRecord, StationDeploymentJournalError> {
         self.commit(JournalOperation::Stage {
-            signed_envelope: signed,
+            signed_envelope: Box::new(signed),
         })?;
         self.ledger
             .staged()
