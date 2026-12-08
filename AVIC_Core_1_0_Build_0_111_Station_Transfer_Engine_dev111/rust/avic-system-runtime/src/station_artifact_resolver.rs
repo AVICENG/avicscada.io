@@ -1058,13 +1058,19 @@ mod windows_trust_io {
             ));
         }
 
+        // Validate the volume root and every ancestor on the configured path.
+        // Ancestors may be owned by the service, LocalSystem, or Administrators,
+        // but their DACL must still reject write/delete grants to all other SIDs.
+        verify_ancestor_handle_security(current.raw())?;
         for component in value[3..].split(|ch| ch == '\\\\' || ch == '/') {
             if component.is_empty() {
                 continue;
             }
             let name = component.encode_utf16().collect::<Vec<_>>();
             current = native_open_component(current.raw(), &name)?;
+            verify_ancestor_handle_security(current.raw())?;
         }
+        // The configured trust root itself has the stricter service-owner policy.
         verify_handle_security(current.raw())?;
         Ok(current)
     }
@@ -1530,6 +1536,61 @@ mod windows_trust_io {
         }
         let _descriptor = OwnedSecurityDescriptor(descriptor);
         validate_owner_sid(owner, process_sid.as_ptr())?;
+        validate_dacl(
+            dacl,
+            process_sid.as_ptr(),
+            system.as_mut_ptr().cast(),
+            admins.as_mut_ptr().cast(),
+            users.as_mut_ptr().cast(),
+            world.as_mut_ptr().cast(),
+        )
+    }
+
+    fn verify_ancestor_handle_security(handle: Handle) -> Result<(), ArtifactResolveError> {
+        if handle.is_null() || handle as isize == -1 {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_invalid_security_handle",
+            ));
+        }
+        let process_sid = current_process_user_sid()?;
+        // Ancestors on a standard Windows installation may be owned by
+        // LocalSystem or Builtin Administrators rather than the AVIC service.
+        // They are accepted as owners, but never as a reason to relax DACL checks.
+        let mut system = well_known_sid(22)?;
+        let mut admins = well_known_sid(26)?;
+        let mut users = well_known_sid(27)?;
+        let mut world = well_known_sid(1)?;
+
+        let mut owner: Sid = ptr::null_mut();
+        let mut dacl: AclPtr = ptr::null_mut();
+        let mut descriptor: SecurityDescriptor = ptr::null_mut();
+        let status = unsafe {
+            GetSecurityInfo(
+                handle,
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &mut owner,
+                ptr::null_mut(),
+                &mut dacl,
+                ptr::null_mut(),
+                &mut descriptor,
+            )
+        };
+        if status != 0 || descriptor.is_null() {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_get_security_info_failed",
+            ));
+        }
+        let _descriptor = OwnedSecurityDescriptor(descriptor);
+        if owner.is_null()
+            || !(sid_equal_bounded(owner, process_sid.as_ptr())
+                || sid_equal_bounded(owner, system.as_mut_ptr().cast())
+                || sid_equal_bounded(owner, admins.as_mut_ptr().cast()))
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_trust_ancestor_owner_invalid",
+            ));
+        }
         validate_dacl(
             dacl,
             process_sid.as_ptr(),
