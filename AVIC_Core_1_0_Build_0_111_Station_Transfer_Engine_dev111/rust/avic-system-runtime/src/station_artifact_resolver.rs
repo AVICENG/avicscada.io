@@ -490,7 +490,6 @@ mod windows_trust_io {
     }
 
     const OBJ_CASE_INSENSITIVE: u32 = 0x0000_0040;
-    const OBJ_DONT_REPARSE: u32 = 0x0000_1000;
     const FILE_OPEN: u32 = 1;
     const FILE_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
     const FILE_SYNCHRONOUS_IO_NONALERT: u32 = 0x0000_0020;
@@ -683,7 +682,10 @@ mod windows_trust_io {
             length: std::mem::size_of::<ObjectAttributes>() as u32,
             root_directory: parent,
             object_name: &name_string,
-            attributes: OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE,
+            // ObjectName is exactly one validated component, so there are no
+            // intermediate path segments; FILE_OPEN_REPARSE_POINT opens the
+            // final reparse object itself for the explicit tag rejection below.
+            attributes: OBJ_CASE_INSENSITIVE,
             security_descriptor: ptr::null(),
             security_quality_of_service: ptr::null(),
         };
