@@ -230,22 +230,6 @@ impl PointDependencyIndex {
                 index.add(dependency);
             }
         }
-        for block in &application.graph.blocks {
-            let descriptor = registry
-                .get(&block.type_id, block.type_version)
-                .ok_or_else(|| PointDependencyIndexError::InvalidReference(block.id.clone()))?;
-            for port in &descriptor.ports {
-                if port.direction == PortDirection::Input
-                    && port.cardinality == Some(InputCardinality::RequiredSingle)
-                    && !occupied_inputs.contains(&(block.id.clone(), port.id.clone()))
-                {
-                    return Err(PointDependencyIndexError::RequiredInputUnconnected {
-                        block_id: block.id.clone(),
-                        port_id: port.id.clone(),
-                    });
-                }
-            }
-        }
         for dependencies in index.by_point.values_mut() {
             dependencies.sort();
             dependencies.dedup();
@@ -277,6 +261,61 @@ impl PointDependencyIndex {
         if let Some(key) = block_key {
             self.by_fbd_block.entry(key).or_default().push(dependency);
         }
+    }
+
+    /// Check execution completeness without preventing incomplete engineering
+    /// drafts from being persisted in the Transactional Store.
+    pub fn validate_required_inputs(
+        &self,
+        project: &SystemProject,
+        station_document: &StationDomainDocument,
+        station_id: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<(), PointDependencyIndexError> {
+        if project.id != station_document.project_id {
+            return Err(PointDependencyIndexError::ProjectStationMismatch);
+        }
+        let application = project
+            .applications
+            .iter()
+            .find(|application| application.id == station_document.application_id)
+            .ok_or(PointDependencyIndexError::ApplicationNotFound)?;
+        if application.revision != station_document.application_revision {
+            return Err(PointDependencyIndexError::StaleStationDocument);
+        }
+        if !station_document.stations.iter().any(|station| station.id == station_id) {
+            return Err(PointDependencyIndexError::StationNotFound);
+        }
+
+        let mut occupied_inputs: BTreeSet<(String, String)> = application
+            .graph
+            .connections
+            .iter()
+            .map(|connection| {
+                (
+                    connection.target_block_id.clone(),
+                    connection.target_port_id.clone(),
+                )
+            })
+            .collect();
+        occupied_inputs.extend(self.external_input_ports());
+        for block in &application.graph.blocks {
+            let descriptor = registry
+                .get(&block.type_id, block.type_version)
+                .ok_or_else(|| PointDependencyIndexError::InvalidReference(block.id.clone()))?;
+            for port in &descriptor.ports {
+                if port.direction == PortDirection::Input
+                    && port.cardinality == Some(InputCardinality::RequiredSingle)
+                    && !occupied_inputs.contains(&(block.id.clone(), port.id.clone()))
+                {
+                    return Err(PointDependencyIndexError::RequiredInputUnconnected {
+                        block_id: block.id.clone(),
+                        port_id: port.id.clone(),
+                    });
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Return the exact external FBD input ports backed by Station Points.
@@ -493,8 +532,10 @@ mod tests {
     #[test]
     fn rejects_required_inputs_without_internal_wire_or_station_binding() {
         let (project, station, registry) = fixture();
+        let index = PointDependencyIndex::build(&project, &station, "s", &[], &registry)
+            .expect("draft snapshots may persist before required inputs are bound");
         assert_eq!(
-            PointDependencyIndex::build(&project, &station, "s", &[], &registry),
+            index.validate_required_inputs(&project, &station, "s", &registry),
             Err(PointDependencyIndexError::RequiredInputUnconnected {
                 block_id: "sink".into(),
                 port_id: "IN".into(),
