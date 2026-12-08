@@ -2595,6 +2595,44 @@ mod dispatch_tests {
     }
 
     #[test]
+    fn station_worker_inventory_requires_exact_scope_and_host_owned_instance_state() {
+        let request = request(
+            "station_worker_inventory",
+            serde_json::json!({
+                "installation_id": "install-a",
+                "project_id": "project-a",
+                "station_id": "station-a"
+            }),
+        );
+        let mut supervisor = crate::WorkerSupervisor::new();
+        let registry = WorkerRegistry::empty();
+        let mut table = HostInstanceTable::new();
+        let response: Value = serde_json::from_slice(
+            &request.dispatch_with_instance_state(
+                &mut supervisor,
+                &registry,
+                &mut table,
+                None,
+            ),
+        )
+        .unwrap();
+        assert_eq!(response["ok"], true);
+        assert_eq!(response["result"], serde_json::json!([]));
+
+        let missing_table_response: Value = serde_json::from_slice(
+            &request("station_worker_inventory", serde_json::json!({
+                "installation_id": "install-a",
+                "project_id": "project-a",
+                "station_id": "station-a"
+            })).dispatch(&mut supervisor),
+        ).unwrap();
+        assert_eq!(
+            missing_table_response["error"]["code"],
+            "durable_instance_state_unavailable"
+        );
+    }
+
+    #[test]
     fn owner_dispatch_rejects_untrusted_profile_without_starting_a_worker() {
         let path = crate::host_generation_ledger::test_ledger_path("host-control-register");
         let mut ledger = HostGenerationLedger::open(&path).unwrap();
