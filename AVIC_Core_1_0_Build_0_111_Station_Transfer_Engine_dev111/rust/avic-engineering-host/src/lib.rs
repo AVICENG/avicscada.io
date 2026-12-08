@@ -503,6 +503,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn workbench_assets_are_served_with_explicit_types_and_security_headers() {
+        let directory = tempfile::tempdir().unwrap();
+        let audit = Arc::new(AuditChain::open(directory.path().join("audit.jsonl")).unwrap());
+        let app = Router::new()
+            .route("/", get(workbench_index))
+            .route("/tree.css", get(workbench_stylesheet))
+            .route("/tree.js", get(workbench_script))
+            .layer(middleware::from_fn_with_state(
+                HostMiddlewareState {
+                    authenticator: Arc::new(AllowTreeRead),
+                    audit: audit.clone(),
+                },
+                inject_authenticated_principal,
+            ));
+
+        let html = app
+            .clone()
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(html.status(), StatusCode::OK);
+        assert_eq!(html.headers().get(axum::http::header::CONTENT_TYPE).unwrap(), "text/html; charset=utf-8");
+        assert_eq!(html.headers().get("content-security-policy").unwrap(), "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
+        let html_body = axum::body::to_bytes(html.into_body(), 1_000_000).await.unwrap();
+        assert!(std::str::from_utf8(&html_body).unwrap().contains("AVIC Engineering Workbench"));
+
+        let css = app
+            .clone()
+            .oneshot(Request::builder().uri("/tree.css").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(css.headers().get(axum::http::header::CONTENT_TYPE).unwrap(), "text/css; charset=utf-8");
+
+        let js = app
+            .oneshot(Request::builder().uri("/tree.js").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(js.headers().get(axum::http::header::CONTENT_TYPE).unwrap(), "text/javascript; charset=utf-8");
+        assert_eq!(audit.verify().unwrap().records, 6);
+    }
+
+    #[tokio::test]
+    async fn unauthenticated_workbench_asset_request_is_rejected() {
+        let directory = tempfile::tempdir().unwrap();
+        let audit = Arc::new(AuditChain::open(directory.path().join("audit.jsonl")).unwrap());
+        let app = Router::new()
+            .route("/", get(workbench_index))
+            .layer(middleware::from_fn_with_state(
+                HostMiddlewareState {
+                    authenticator: Arc::new(RejectAll),
+                    audit: audit.clone(),
+                },
+                inject_authenticated_principal,
+            ));
+        let response = app
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(audit.verify().unwrap().records, 1);
+    }
+
+    #[tokio::test]
     async fn unauthenticated_request_is_rejected_before_routes() {
         let directory = tempfile::tempdir().unwrap();
         let audit = Arc::new(AuditChain::open(directory.path().join("audit.jsonl")).unwrap());
