@@ -1303,9 +1303,9 @@ mod windows_trust_io {
 
     fn trusted_installer_sid() -> Result<AlignedBuffer, ArtifactResolveError> {
         // NT SERVICE\\TrustedInstaller (S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464).
-        let bytes: [u8; 28] = [
-            1, 5, 0, 0, 0, 0, 0, 5, 0xb5, 0x89, 0xfb, 0x38, 0x19, 0x84, 0xc2, 0xcb, 0x5c, 0x6c,
-            0x23, 0x6d, 0x57, 0x00, 0x77, 0x6e, 0xc0, 0x02, 0x64, 0x87,
+        let bytes: [u8; 32] = [
+            1, 6, 0, 0, 0, 0, 0, 5, 0x50, 0, 0, 0, 0xb5, 0x89, 0xfb, 0x38, 0x19, 0x84, 0xc2,
+            0xcb, 0x5c, 0x6c, 0x23, 0x6d, 0x57, 0x00, 0x77, 0x6e, 0xc0, 0x02, 0x64, 0x87,
         ];
         let mut buffer = AlignedBuffer::new(bytes.len());
         unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), buffer.as_mut_ptr(), bytes.len()) };
