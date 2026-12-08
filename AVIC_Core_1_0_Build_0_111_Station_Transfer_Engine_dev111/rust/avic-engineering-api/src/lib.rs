@@ -412,7 +412,23 @@ pub fn router_with_transactional_store(
     store: TransactionalEngineeringStore,
     registry: BlockTypeRegistry,
 ) -> Router {
-    router(EngineeringTreeReadService::new_transactional(store, registry))
+    router_with_transactional_store_and_runtime_registry(
+        store,
+        registry,
+        RuntimeStationRegistry::new(),
+    )
+}
+
+/// Transactional-store composition for hosts that also publish live Runtime
+/// clients. Configuration reads always use the committed manifest snapshot;
+/// live values remain an independent Runtime overlay.
+pub fn router_with_transactional_store_and_runtime_registry(
+    store: TransactionalEngineeringStore,
+    registry: BlockTypeRegistry,
+    runtimes: RuntimeStationRegistry,
+) -> Router {
+    let tree = EngineeringTreeReadService::new_transactional(store, registry);
+    router_with_runtime_registry(tree, runtimes)
 }
 
 /// Build the Engineering Tree router with explicitly registered live Station
