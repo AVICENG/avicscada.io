@@ -897,6 +897,37 @@ mod tests {
     }
 
     #[test]
+    fn point_ids_are_station_scoped_but_unique_within_each_station() {
+        let mut document = fixture();
+        let mut second = document.stations[0].clone();
+        second.id = "station-b".into();
+        second.name = "Second Station".into();
+        second.networks[0].id = "network-b".into();
+        second.networks[0].drivers[0].id = "driver-b".into();
+        second.networks[0].drivers[0].devices[0].id = "device-b".into();
+        if let PointOwner::Physical {
+            network_id,
+            driver_id,
+            device_id,
+            ..
+        } = &mut second.points[0].owner
+        {
+            *network_id = "network-b".into();
+            *driver_id = "driver-b".into();
+            *device_id = "device-b".into();
+        }
+        document.stations.push(second);
+        assert_eq!(validate_station_document(&document), Ok(()));
+
+        let duplicate = document.stations[0].points[0].clone();
+        document.stations[0].points.push(duplicate);
+        assert_eq!(
+            validate_station_document(&document),
+            Err(StationModelError::DuplicateId("point-a".into()))
+        );
+    }
+
+    #[test]
     fn rejects_duplicate_protocol_addresses_per_driver() {
         let mut document = fixture();
         let mut duplicate = document.stations[0].networks[0].drivers[0].devices[0].clone();
