@@ -373,7 +373,7 @@ mod tests {
             .lines()
             .map(str::to_owned)
             .collect();
-        fs::write(&path, format!("{}\\n{}\\n", lines[1], lines[0])).unwrap();
+        fs::write(&path, format!("{}\n{}\n", lines[1], lines[0])).unwrap();
         assert!(matches!(chain.verify(), Err(AuditError::CorruptLine(1))));
     }
 
