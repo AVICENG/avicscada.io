@@ -1583,9 +1583,9 @@ mod windows_trust_io {
         }
         let _descriptor = OwnedSecurityDescriptor(descriptor);
         if owner.is_null()
-            || !(sid_equal_bounded(owner, process_sid.as_ptr())
-                || sid_equal_bounded(owner, system.as_mut_ptr().cast())
-                || sid_equal_bounded(owner, admins.as_mut_ptr().cast()))
+            || (validate_owner_sid(owner, process_sid.as_ptr()).is_err()
+                && validate_owner_sid(owner, system.as_mut_ptr().cast()).is_err()
+                && validate_owner_sid(owner, admins.as_mut_ptr().cast()).is_err())
         {
             return Err(ArtifactResolveError::InvalidTrustConfig(
                 "windows_trust_ancestor_owner_invalid",
