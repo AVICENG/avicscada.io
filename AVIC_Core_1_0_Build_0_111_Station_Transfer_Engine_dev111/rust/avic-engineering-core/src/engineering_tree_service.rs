@@ -1,7 +1,8 @@
 //! Store-backed read service for the canonical Engineering Tree.
 //!
-//! The service obtains Project and Station resources through one consistent
-//! DurableProjectStore snapshot, then delegates projection to the pure tree API.
+//! The service obtains Project, Station and binding resources through one
+//! committed TransactionalEngineeringStore manifest, then delegates projection
+//! to the pure tree API. Legacy DurableProjectStore access exists only in tests.
 //! It is transport-neutral: HTTP callers must enforce user authentication,
 //! RBAC and request policy before invoking this read-only service.
 
