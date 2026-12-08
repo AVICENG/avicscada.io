@@ -58,6 +58,21 @@ Trust root задаётся только конфигурацией процес
 
 Запрещено следовать reparse point даже если его конечная цель находится внутри trust root: политика должна быть простой и однозначной.
 
+### 3.1. Зафиксированный native API contract
+
+Базовый механизм обхода — `NtCreateFile` из user mode через `windows-sys`/NT API:
+
+- первый HANDLE доверенного корня открывается native-вызовом по абсолютному NT path;
+- каждый следующий сегмент — ровно один проверенный компонент имени, открываемый относительно HANDLE родителя через `OBJECT_ATTRIBUTES.RootDirectory`;
+- `RootDirectory` должен ссылаться на directory HANDLE, полученный предыдущим native open; не заменять его повторным открытием строкового Win32 path;
+- использовать `FILE_OPEN` (без create/overwrite), directory/non-directory create option по ожидаемому типу, `FILE_OPEN_REPARSE_POINT` и запрет reparse через object attributes, если поддерживается целевой Windows SDK;
+- после открытия всё равно проверять `FILE_ATTRIBUTE_TAG_INFO` и отвергать `FILE_ATTRIBUTE_REPARSE_POINT`; флаги открытия не заменяют проверку фактического объекта;
+- проверять directory/file type по информации открытого HANDLE, а не по расширению или имени.
+
+Для файла использовать exclusive share mode на время проверки и чтения, минимальные read/query access rights, синхронное чтение с верхним лимитом. Не открывать manifest/key/signature с правами записи или удаления.
+
+Microsoft документирует, что ненулевой `RootDirectory` заставляет интерпретировать `ObjectName` относительно directory HANDLE, а `FILE_OPEN_REPARSE_POINT` открывает сам reparse object вместо перехода по нему. Поэтому итоговая защита обязана сочетать relative open, reparse-point open semantics и проверку tag/metadata уже полученного HANDLE. Если целевая версия Windows/filesystem не поддерживает обязательный query — отказ, без path-based fallback.
+
 ## 4. Owner и DACL
 
 Проверка выполняется для trust root, всех каталогов-потомков, файлов манифеста, подписи и публичного ключа.
