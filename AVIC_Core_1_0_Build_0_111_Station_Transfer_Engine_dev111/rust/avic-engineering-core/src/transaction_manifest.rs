@@ -167,6 +167,10 @@ impl TransactionManifestStore {
 
         let _lock = StoreLock::acquire(&self.root)?;
         let current = self.read_pointer_unlocked()?;
+        if let Some(pointer) = &current {
+            // Never advance a pointer whose current generation cannot be resolved.
+            self.read_manifest_unlocked(&pointer.transaction_id)?;
+        }
         let actual_parent = current.as_ref().map(|pointer| pointer.transaction_id.as_str());
         if actual_parent != expected_parent {
             return Err(TransactionStoreError::Conflict {
@@ -383,6 +387,26 @@ mod tests {
         assert!(matches!(store.commit("tx-1", None, vec![resource("x", 1, b"a"), resource("x", 2, b"b")]), Err(TransactionStoreError::DuplicateResource(_))));
         assert!(matches!(store.commit("tx-2", None, vec![resource("x", 1, &vec![0; MAX_RESOURCE_BYTES + 1])]), Err(TransactionStoreError::ResourceTooLarge(_))));
         assert!(store.load_current().unwrap().is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn missing_committed_manifest_fails_closed() {
+        let root = root();
+        let store = TransactionManifestStore::open(&root).unwrap();
+        store.commit("tx-1", None, vec![resource("project", 1, b"p1")]).unwrap();
+        fs::remove_file(store.manifest_path("tx-1")).unwrap();
+        assert!(matches!(store.load_current(), Err(TransactionStoreError::NotFound(_))));
+        assert!(matches!(store.commit("tx-2", Some("tx-1"), vec![resource("project", 2, b"p2")]), Err(TransactionStoreError::NotFound(_))));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn corrupt_commit_pointer_fails_closed() {
+        let root = root();
+        let store = TransactionManifestStore::open(&root).unwrap();
+        fs::write(store.pointer_path(), b"{not-json").unwrap();
+        assert!(matches!(store.load_current(), Err(TransactionStoreError::Corrupt(_))));
         fs::remove_dir_all(root).unwrap();
     }
 
