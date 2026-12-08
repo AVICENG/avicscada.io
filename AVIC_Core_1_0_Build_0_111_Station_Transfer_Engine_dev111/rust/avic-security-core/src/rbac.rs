@@ -30,7 +30,9 @@ pub struct Principal {
     pub permissions: BTreeSet<String>,
     pub installation_ids: BTreeSet<String>,
     pub project_ids: BTreeSet<String>,
-    pub station_ids: BTreeSet<String>,
+    /// Exact Project + Station grants. A station identifier alone is never a
+    /// cross-project authorization token.
+    pub station_grants: BTreeSet<(String, String)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,7 +73,7 @@ impl Principal {
             permissions: BTreeSet::new(),
             installation_ids: BTreeSet::new(),
             project_ids: BTreeSet::new(),
-            station_ids: BTreeSet::new(),
+            station_grants: BTreeSet::new(),
         };
 
         for role in &roles {
@@ -93,15 +95,22 @@ impl Principal {
             if let Some(id) = grant.project_id.filter(|value| !value.trim().is_empty()) {
                 principal.project_ids.insert(id);
             }
-            if let Some(id) = grant.station_id.filter(|value| !value.trim().is_empty()) {
-                principal.station_ids.insert(id);
+            if let (Some(project_id), Some(station_id)) = (
+                grant.project_id,
+                grant.station_id,
+            ) {
+                if !project_id.trim().is_empty() && !station_id.trim().is_empty() {
+                    principal.station_grants.insert((project_id, station_id));
+                }
             }
         }
 
         if roles.contains("system_administrator") {
             principal.installation_ids.insert("*".to_owned());
             principal.project_ids.insert("*".to_owned());
-            principal.station_ids.insert("*".to_owned());
+            principal
+                .station_grants
+                .insert(("*".to_owned(), "*".to_owned()));
         }
 
         Ok(principal)
@@ -195,8 +204,12 @@ impl AuthorizationService {
                 .is_some_and(|id| principal.installation_ids.contains(id) || principal.installation_ids.contains("*")),
             Scope::Project => project_id
                 .is_some_and(|id| principal.project_ids.contains(id) || principal.project_ids.contains("*")),
-            Scope::Station => station_id
-                .is_some_and(|id| principal.station_ids.contains(id) || principal.station_ids.contains("*")),
+            Scope::Station => project_id
+                .zip(station_id)
+                .is_some_and(|(project, station)| {
+                    principal.station_grants.contains(&(project.to_owned(), station.to_owned()))
+                        || principal.station_grants.contains(&("*".to_owned(), "*".to_owned()))
+                }),
         };
         if allowed {
             return Ok(());
@@ -219,7 +232,7 @@ mod tests {
         Grant {
             permission_id: permission.to_owned(),
             installation_id: None,
-            project_id: None,
+            project_id: Some("project-A".to_owned()),
             station_id: Some(station.to_owned()),
         }
     }
@@ -304,7 +317,38 @@ mod tests {
         )
         .unwrap();
         assert!(principal.permissions.is_empty());
-        assert!(principal.station_ids.is_empty());
+        assert!(principal.station_grants.is_empty());
+    }
+
+    #[test]
+    fn station_grant_is_bound_to_its_project() {
+        let principal = Principal::from_roles_and_grants(
+            "station-operator",
+            Vec::<String>::new(),
+            [grant("station.read", "station-A")],
+        )
+        .unwrap();
+        assert!(AuthorizationService
+            .require(
+                &principal,
+                "station.read",
+                Scope::Station,
+                None,
+                Some("project-A"),
+                Some("station-A"),
+            )
+            .is_ok());
+        assert_eq!(
+            AuthorizationService.require(
+                &principal,
+                "station.read",
+                Scope::Station,
+                None,
+                Some("project-B"),
+                Some("station-A"),
+            ),
+            Err(AccessDenied { reason: AccessDeniedReason::StationScopeDenied })
+        );
     }
 
     #[test]
