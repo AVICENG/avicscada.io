@@ -520,7 +520,7 @@ mod windows_trust_io {
 
         let remainder = &value[3..];
         let components = remainder
-            .split(|ch| ch == '\\\\' || ch == '/')
+            .split(|ch| ch == '\\' || ch == '/')
             .filter(|component| !component.is_empty())
             .collect::<Vec<_>>();
         if components.is_empty() {
