@@ -4,7 +4,7 @@
 //! before it is acknowledged. A restart replays the exact signed envelope and
 //! leaves an unconfirmed activation unconfirmed; it never auto-confirms it.
 use crate::station_deployment_envelope::{
-    DeploymentSignatureError, SignedStationDeploymentEnvelope, StationDeploymentLedger,
+    SignedStationDeploymentEnvelope, StationDeploymentLedger,
     StationDeploymentPhase, StationDeploymentRecord, StationDeploymentTransitionError,
 };
 use ed25519_dalek::VerifyingKey;
