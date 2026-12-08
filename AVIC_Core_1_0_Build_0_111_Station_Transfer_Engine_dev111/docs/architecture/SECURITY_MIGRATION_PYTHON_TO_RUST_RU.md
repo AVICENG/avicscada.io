@@ -10,7 +10,7 @@
 |---|---|---|
 | `rbac.py`: Principal, Scope, AuthorizationService | `avic-security-core::rbac` | IMPLEMENTED, CI pending |
 | `auth.py`: role permission catalog | `avic-security-core::rbac::role_permissions` | IMPLEMENTED, parity tests authored |
-| `auth.py`: user DB, Argon2id, lockout, bootstrap | `avic-security-core::identity` | NOT IMPLEMENTED |
+| `auth.py`: password policy and Argon2id hashing | `avic-security-core::identity` | PARTIAL: policy + PHC hash/verify; exact Python profile t=3, m=65536 KiB, p=2; user persistence, lockout, bootstrap and session lifecycle remain open |
 | `auth.py`: session issue/expiry/idle/revoke/CSRF | `avic-security-core::session` | NOT IMPLEMENTED |
 | `auth.py`: TOTP enrollment/verify, recovery, break-glass | `avic-security-core::mfa` | NOT IMPLEMENTED |
 | `secret_store.py`: AES-256-GCM, AAD, key file permissions and rotation | `avic-security-core::secret_store` | NOT IMPLEMENTED |
