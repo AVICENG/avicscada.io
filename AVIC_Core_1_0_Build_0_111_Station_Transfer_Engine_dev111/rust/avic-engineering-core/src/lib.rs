@@ -1135,6 +1135,9 @@ mod tests {
                 port_id: "in".into()
             })
         );
+        // An unfinished engineering graph may receive this input later from
+        // a Station Point binding; structural persistence must allow the draft.
+        assert_eq!(registry.validate_graph_structure(&missing_wire), Ok(()));
         let dangling = FbdGraph {
             blocks: vec![block("logic", "avic.test.logic")],
             connections: vec![wire("wire-1", "absent", "logic")],
