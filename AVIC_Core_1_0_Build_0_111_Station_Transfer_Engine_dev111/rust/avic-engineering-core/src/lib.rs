@@ -12,6 +12,7 @@ pub mod durable_project_store;
 pub mod engineering_tree_service;
 pub mod interface_contracts;
 pub mod point_binding_contract;
+pub mod station_artifact_draft;
 pub mod point_binding_store;
 pub mod point_dependency_index;
 pub mod project_model;
@@ -700,7 +701,7 @@ pub fn standard_logic_block_registry() -> Result<BlockTypeRegistry, TypeSystemEr
 pub const FBD_IR_SCHEMA_VERSION: u16 = 1;
 pub const FBD_COMPILER_VERSION: u32 = 1;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct CompiledBlock {
     pub id: String,
     pub type_id: String,
@@ -708,7 +709,7 @@ pub struct CompiledBlock {
     pub stateful: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct CompiledConnection {
     pub id: String,
     pub source_block_id: String,
@@ -719,7 +720,7 @@ pub struct CompiledConnection {
 
 /// Deterministic, validated FBD intermediate representation.
 /// This is an engineering artifact description, not executable bytecode.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct FbdIr {
     pub schema_version: u16,
     pub compiler_version: u32,
