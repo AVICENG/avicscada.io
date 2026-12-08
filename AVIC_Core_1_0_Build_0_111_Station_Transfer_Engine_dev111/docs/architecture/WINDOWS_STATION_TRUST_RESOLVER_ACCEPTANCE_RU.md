@@ -246,3 +246,13 @@ Resolver отвечает за подлинность и целостность 
 - Следующий обязательный шаг — сформировать target evidence из Supervisor-owned inventory и authenticated Runtime/build metadata; отсутствующие или неоднозначные поля должны блокировать Stage. Нельзя выводить эти значения из UI, неподписанного HTTP body или простого наличия Worker в registry.
 - Сверка с Niagara Station Transfer Wizard: Dependency Check должен завершаться до Review/Stage; AVIC дополнительно проверяет Worker package/IPC ABI и generation/readiness guarantees. Текущая реализация остаётся **PRE-DEPLOYMENT FOUNDATION / NOT PRODUCTION ACCEPTED**.
 
+
+### Supervisor-owned Worker inventory evidence (2026-12-08)
+
+- Host Control `list_workers` и `worker_status` теперь дополняют lifecycle status данными только из Host-loaded immutable `WorkerRegistry`: `driver_id`, `package_version`, `package_sha256`, `ipc_contract_version`, declared capabilities, runtime profile и critical flag.
+- Lifecycle state по-прежнему читается непосредственно из единственного `WorkerSupervisor`; package identity/capabilities — из доверенного локального registry, а не из HTTP/Workbench payload и не из неподтверждённого Worker сообщения.
+- Для Worker, отсутствующего в trusted registry, возвращается `registered=false`; метаданные не синтезируются.
+- Это первый read-only evidence slice для Station Transfer Dependency Check. Он **не** является полным `StationTransferTarget`: текущая реализация не выдаёт доказанную версию Station Runtime/API, profile binding конкретного deployment и гарантию atomic generation switch. Эти поля остаются unknown/unsupported и должны блокировать Stage.
+- Host Control transport обязан сохранить существующие OS peer authentication, ACL, frame bounds и single-owner queue. Не публиковать эти сведения как deploy-authoritative через произвольный Workbench endpoint.
+- Niagara comparison: аналог Dependency Check получает список реально установленных platform modules; AVIC теперь может показать pinned Worker package/IPC identity из Supervisor registry, но ещё требует Runtime/API compatibility metadata и transfer readiness evidence.
+
