@@ -1064,19 +1064,19 @@ mod windows_trust_io {
 
         #[test]
         fn trust_root_path_shape_accepts_local_drive_absolute_path() {
-            assert!(validate_trust_root_path_shape(Path::new(r"C:\\ProgramData\\AVIC\\trust")).is_ok());
+            assert!(validate_trust_root_path_shape(Path::new(r"C:\ProgramData\AVIC\trust")).is_ok());
             assert!(validate_trust_root_path_shape(Path::new(r"D:/AVIC/trust-root")).is_ok());
         }
 
         #[test]
         fn trust_root_path_shape_rejects_unc_device_and_relative_paths() {
             for path in [
-                r"\\\\server\\share\\AVIC",
-                r"\\\\?\\C:\\AVIC",
-                r"\\\\.\\C:\\AVIC",
-                r"C:AVIC\\trust",
-                r"relative\\trust",
-                r"C:\\",
+                r"\\server\share\AVIC",
+                r"\\?\C:\AVIC",
+                r"\\.\C:\AVIC",
+                r"C:AVIC\trust",
+                r"relative\trust",
+                r"C:\",
             ] {
                 assert!(
                     validate_trust_root_path_shape(Path::new(path)).is_err(),
@@ -1088,13 +1088,13 @@ mod windows_trust_io {
         #[test]
         fn trust_root_path_shape_rejects_ambiguous_components() {
             for path in [
-                r"C:\\AVIC\\..\\outside",
-                r"C:\\AVIC\\.\\trust",
-                r"C:\\AVIC\\folder. ",
-                r"C:\\AVIC\\folder ",
-                r"C:\\AVIC\\NUL",
-                r"C:\\AVIC\\COM1",
-                r"C:\\AVIC\\stream:secret",
+                r"C:\AVIC\..\outside",
+                r"C:\AVIC\.\trust",
+                r"C:\AVIC\folder. ",
+                r"C:\AVIC\folder ",
+                r"C:\AVIC\NUL",
+                r"C:\AVIC\COM1",
+                r"C:\AVIC\stream:secret",
             ] {
                 assert!(
                     validate_trust_root_path_shape(Path::new(path)).is_err(),
