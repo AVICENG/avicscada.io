@@ -17,6 +17,7 @@ pub mod interface_contracts;
 pub mod project_model;
 pub mod project_store;
 pub mod station_model;
+pub mod transaction_manifest;
 mod station_tree_api;
 pub mod tree_api;
 
