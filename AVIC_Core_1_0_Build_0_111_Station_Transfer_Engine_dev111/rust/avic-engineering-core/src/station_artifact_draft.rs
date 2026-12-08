@@ -81,8 +81,18 @@ impl StationArtifactDraft {
 
         let mut bindings = compiled.bindings.clone();
         bindings.sort_by(|left, right| {
-            (&left.block_id, &left.port_id, &left.point_id, &left.binding_id)
-                .cmp(&(&right.block_id, &right.port_id, &right.point_id, &right.binding_id))
+            (
+                &left.block_id,
+                &left.port_id,
+                &left.point_id,
+                &left.binding_id,
+            )
+                .cmp(&(
+                    &right.block_id,
+                    &right.port_id,
+                    &right.point_id,
+                    &right.binding_id,
+                ))
         });
         let payload = StationArtifactDraftPayload {
             schema_version: STATION_ARTIFACT_DRAFT_SCHEMA_VERSION,
@@ -99,8 +109,8 @@ impl StationArtifactDraft {
             bindings,
             fbd_ir: compiled.ir.clone(),
         };
-        let bytes = serde_json::to_vec(&payload)
-            .map_err(|_| StationArtifactDraftError::Serialization)?;
+        let bytes =
+            serde_json::to_vec(&payload).map_err(|_| StationArtifactDraftError::Serialization)?;
         if bytes.is_empty() || bytes.len() > MAX_ARTIFACT_PAYLOAD_BYTES {
             return Err(StationArtifactDraftError::PayloadTooLarge);
         }
