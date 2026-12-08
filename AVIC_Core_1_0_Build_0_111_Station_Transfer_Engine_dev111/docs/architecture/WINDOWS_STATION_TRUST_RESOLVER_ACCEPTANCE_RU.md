@@ -64,11 +64,11 @@ Trust root задаётся только конфигурацией процес
 
 - первый HANDLE открывается на локальный volume root через absolute NT path вида `\\??\\C:\\`; далее каждый компонент заданного trust root открывается отдельным native-вызовом;
 - текущий предварительный path gate принимает только локальный абсолютный drive path (`X:\\...`), отклоняет UNC/device namespace, drive-relative пути, `.`/`..`, ADS (`:` внутри компонента), trailing dot/space, reserved DOS device names и компоненты длиннее 255 UTF-16 code units; это только lexical gate, не доказательство доверия к объектам;
-- каждый следующий сегмент — ровно один проверенный компонент имени, открываемый относительно HANDLE родителя через `OBJECT_ATTRIBUTES.RootDirectory`;
+- каждый следующий сегмент — ровно один проверенный компонент имени, открываемый относительно HANDLE родителя через `OBJECT_ATTRIBUTES.RootDirectory`; поскольку `ObjectName` содержит один компонент, промежуточного path traversal в этом вызове нет;
 - `RootDirectory` должен ссылаться на directory HANDLE, полученный предыдущим native open; не заменять его повторным открытием строкового Win32 path;
-- использовать `FILE_OPEN` (без create/overwrite), один компонент имени за вызов и `OBJECT_ATTRIBUTES.RootDirectory`; UNC/device namespace и неоднозначные компоненты пути отклоняются до native open;
+- использовать `FILE_OPEN` (без create/overwrite), один компонент имени за вызов, `FILE_OPEN_REPARSE_POINT` и `OBJECT_ATTRIBUTES.RootDirectory`; UNC/device namespace и неоднозначные компоненты пути отклоняются до native open;
 - не комбинировать `FILE_DIRECTORY_FILE` с `FILE_OPEN_REPARSE_POINT`: опубликованный контракт `NtCreateFile` не включает эту комбинацию в список совместимых CreateOptions;
-- для каждого компонента использовать type-neutral open с `FILE_OPEN_REPARSE_POINT`, затем по открытому HANDLE запросить `FILE_ATTRIBUTE_TAG_INFO`; отвергать любой `FILE_ATTRIBUTE_REPARSE_POINT` и проверять ожидаемый directory/file type по метаданным HANDLE;
+- для каждого компонента использовать type-neutral open с `FILE_OPEN_REPARSE_POINT`, затем по открытому HANDLE запросить `FILE_ATTRIBUTE_TAG_INFO`; отвергать любой `FILE_ATTRIBUTE_REPARSE_POINT` и проверять ожидаемый directory/file type по метаданным HANDLE. Не полагаться на `OBJ_DONT_REPARSE` в сочетании с открытием самого reparse object;
 - если файловая система/версия Windows не предоставляет требуемые semantics или query — отказ, без перехода на строковый path fallback.
 
 Для файла использовать exclusive share mode на время проверки и чтения, минимальные read/query access rights, синхронное чтение с верхним лимитом. Не открывать manifest/key/signature с правами записи или удаления. Не использовать generic read при открытии, если он добавляет нежелательный доступ к данным; запрашивать конкретные права.
@@ -79,7 +79,7 @@ Windows unit tests для lexical gate должны покрывать лока�
 
 ### 3.2. Текущий частичный backend
 
-В PR добавлен native directory traversal для Windows: открытие volume root и последовательное открытие каждого компонента относительно предыдущего HANDLE; используются `NtCreateFile`, `OBJ_DONT_REPARSE`, `FILE_OPEN_REPARSE_POINT`, запрос `FILE_ATTRIBUTE_TAG_INFO`, отказ для reparse point и объектов, не являющихся каталогами. На конечном trust root выполняется существующая проверка owner/DACL через тот же открытый HANDLE.
+В PR добавлен native directory traversal для Windows: открытие volume root и последовательное открытие каждого компонента относительно предыдущего HANDLE; используются `NtCreateFile`, одно-компонентные `RootDirectory` opens, `FILE_OPEN_REPARSE_POINT`, запрос `FILE_ATTRIBUTE_TAG_INFO`, отказ для reparse point и объектов, не являющихся каталогами. На конечном trust root выполняется существующая проверка owner/DACL через тот же открытый HANDLE.
 
 Это пока **не полноценный resolver**: ACL/owner промежуточных каталогов не проверяются; HANDLE-relative чтение `manifest.sig`, `manifest.json` и `keys/*.pub` ещё не реализовано; metadata/file-ID до и после чтения отсутствует. Поэтому production `TrustedManifestResolver::resolve()` на Windows намеренно остаётся fail-closed. Нельзя считать, что добавленный traversal уже разрешает Windows deployment.
 
