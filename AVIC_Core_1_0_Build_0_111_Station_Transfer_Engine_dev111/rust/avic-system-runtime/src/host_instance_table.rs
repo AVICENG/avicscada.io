@@ -774,7 +774,10 @@ impl HostInstanceTable {
         inventory.sort_by(|a, b| {
             a.get("driver_instance_id")
                 .and_then(serde_json::Value::as_str)
-                .cmp(&b.get("driver_instance_id").and_then(serde_json::Value::as_str))
+                .cmp(
+                    &b.get("driver_instance_id")
+                        .and_then(serde_json::Value::as_str),
+                )
         });
         Ok(inventory)
     }
