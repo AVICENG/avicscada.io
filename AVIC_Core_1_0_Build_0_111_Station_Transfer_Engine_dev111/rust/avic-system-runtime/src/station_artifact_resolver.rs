@@ -528,6 +528,10 @@ mod windows_trust_io {
     const FILE_ATTRIBUTE_TAG_INFO_CLASS: u32 = 9;
     const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+    // Directory handles used during trust-root traversal deny concurrent
+    // write/delete opens while still permitting readers. This pins each
+    // validated ancestor against rename/replacement until traversal completes.
+    const FILE_SHARE_READ: u32 = 0x0000_0001;
     const FILE_SHARE_ALL: u32 = 0x0000_0007;
 
     #[link(name = "ntdll")]
@@ -737,7 +741,7 @@ mod windows_trust_io {
                 &mut io_status,
                 ptr::null(),
                 0,
-                FILE_SHARE_ALL,
+                FILE_SHARE_READ,
                 FILE_OPEN,
                 FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
                 ptr::null(),
@@ -1028,7 +1032,7 @@ mod windows_trust_io {
                 &mut io_status,
                 ptr::null(),
                 0,
-                FILE_SHARE_ALL,
+                FILE_SHARE_READ,
                 FILE_OPEN,
                 FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
                 ptr::null(),
@@ -1041,6 +1045,10 @@ mod windows_trust_io {
             ));
         }
         let mut current = OwnedNtHandle::from_raw(raw_handle)?;
+        // Keep every ancestor HANDLE alive until the final trust-root HANDLE
+        // has been opened and validated. Releasing a parent early would allow
+        // a concurrent rename/replacement of that ancestor during traversal.
+        let mut ancestor_handles: Vec<OwnedNtHandle> = Vec::new();
         let mut root_info = FileAttributeTagInfo::default();
         if unsafe {
             GetFileInformationByHandleEx(
@@ -1067,11 +1075,15 @@ mod windows_trust_io {
                 continue;
             }
             let name = component.encode_utf16().collect::<Vec<_>>();
-            current = native_open_component(current.raw(), &name)?;
-            verify_ancestor_handle_security(current.raw())?;
+            let child = native_open_component(current.raw(), &name)?;
+            verify_ancestor_handle_security(child.raw())?;
+            ancestor_handles.push(current);
+            current = child;
         }
         // The configured trust root itself has the stricter service-owner policy.
         verify_handle_security(current.raw())?;
+        // Drop ancestors only after the final root has passed all checks.
+        drop(ancestor_handles);
         Ok(current)
     }
 
