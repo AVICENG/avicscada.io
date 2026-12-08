@@ -79,6 +79,32 @@ impl TransactionalEngineeringStore {
             .map_err(EngineeringSnapshotStoreError::Transaction)
     }
 
+    /// One-time import of a caller-supplied, already-consistent legacy snapshot.
+    ///
+    /// The caller MUST quiesce legacy Project/Station/Binding writers while
+    /// reading the source snapshot and keep them quiesced until this commit
+    /// succeeds and the application has switched readers. This function does
+    /// not itself lock the legacy stores or infer a consistent snapshot from
+    /// independently-read current files. A parent=None CAS ensures that it
+    /// cannot overwrite an existing manifest generation.
+    pub fn import_legacy_snapshot(
+        &self,
+        transaction_id: &str,
+        snapshot: &EngineeringConfigurationSnapshot,
+        actor: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        if self.inner.load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+            .is_some()
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "legacy import is allowed only before the first committed generation".into()
+            ));
+        }
+        self.commit(transaction_id, None, snapshot, actor, registry)
+    }
+
     pub fn load_current(
         &self,
         registry: &BlockTypeRegistry,
