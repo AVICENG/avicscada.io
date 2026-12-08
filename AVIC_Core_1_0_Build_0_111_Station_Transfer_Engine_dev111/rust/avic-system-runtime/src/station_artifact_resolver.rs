@@ -1552,7 +1552,7 @@ mod windows_trust_io {
         }
         let process_sid = current_process_user_sid()?;
         // WELL_KNOWN_SID_TYPE: LocalSystem=22, BuiltinAdministrators=26,
-        // BuiltinUsers=27, World=1.
+        // BuiltinUsers=27, World=1. TrustedInstaller is a fixed service SID.
         let mut system = well_known_sid(22)?;
         let mut admins = well_known_sid(26)?;
         let mut users = well_known_sid(27)?;
@@ -1626,8 +1626,8 @@ mod windows_trust_io {
         }
         let process_sid = current_process_user_sid()?;
         // Ancestors on a standard Windows installation may be owned by
-        // LocalSystem or Builtin Administrators rather than the AVIC service.
-        // They are accepted as owners, but never as a reason to relax DACL checks.
+        // LocalSystem, Builtin Administrators, or TrustedInstaller rather than
+        // the AVIC service. These owners never relax the DACL write-access checks.
         let mut system = well_known_sid(22)?;
         let mut admins = well_known_sid(26)?;
         let mut users = well_known_sid(27)?;
@@ -1977,6 +1977,33 @@ mod windows_trust_io {
                 )
                 .unwrap();
             }
+        }
+
+        #[test]
+        fn ancestor_owner_policy_rejects_arbitrary_custom_account_sid() {
+            let service = current_process_user_sid().unwrap();
+            let mut system = well_known_sid(22).unwrap();
+            let mut admins = well_known_sid(26).unwrap();
+            let trusted_installer = trusted_installer_sid().unwrap();
+            // Valid account SID S-1-5-21-42 must not become a trusted owner.
+            let mut custom = AlignedBuffer::new(12);
+            let custom_bytes = [1u8, 1, 0, 0, 0, 0, 0, 5, 42, 0, 0, 0];
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    custom_bytes.as_ptr(),
+                    custom.as_mut_ptr(),
+                    custom_bytes.len(),
+                );
+            }
+            assert_ne!(unsafe { IsValidSid(custom.as_mut_ptr().cast()) }, 0);
+            assert!(validate_ancestor_owner_sid(
+                custom.as_mut_ptr().cast(),
+                service.as_ptr(),
+                system.as_mut_ptr().cast(),
+                admins.as_mut_ptr().cast(),
+                trusted_installer.as_mut_ptr().cast(),
+            )
+            .is_err());
         }
 
         #[test]
