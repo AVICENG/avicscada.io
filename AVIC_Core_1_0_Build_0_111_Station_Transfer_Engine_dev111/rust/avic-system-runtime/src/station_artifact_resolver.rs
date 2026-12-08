@@ -1546,6 +1546,24 @@ mod windows_trust_io {
         )
     }
 
+    fn validate_ancestor_owner_sid(
+        owner: Sid,
+        process_sid: Sid,
+        system_sid: Sid,
+        admins_sid: Sid,
+    ) -> Result<(), ArtifactResolveError> {
+        if owner.is_null()
+            || (validate_owner_sid(owner, process_sid).is_err()
+                && validate_owner_sid(owner, system_sid).is_err()
+                && validate_owner_sid(owner, admins_sid).is_err())
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_trust_ancestor_owner_invalid",
+            ));
+        }
+        Ok(())
+    }
+
     fn verify_ancestor_handle_security(handle: Handle) -> Result<(), ArtifactResolveError> {
         if handle.is_null() || handle as isize == -1 {
             return Err(ArtifactResolveError::InvalidTrustConfig(
@@ -1582,15 +1600,12 @@ mod windows_trust_io {
             ));
         }
         let _descriptor = OwnedSecurityDescriptor(descriptor);
-        if owner.is_null()
-            || (validate_owner_sid(owner, process_sid.as_ptr()).is_err()
-                && validate_owner_sid(owner, system.as_mut_ptr().cast()).is_err()
-                && validate_owner_sid(owner, admins.as_mut_ptr().cast()).is_err())
-        {
-            return Err(ArtifactResolveError::InvalidTrustConfig(
-                "windows_trust_ancestor_owner_invalid",
-            ));
-        }
+        validate_ancestor_owner_sid(
+            owner,
+            process_sid.as_ptr(),
+            system.as_mut_ptr().cast(),
+            admins.as_mut_ptr().cast(),
+        )?;
         validate_dacl(
             dacl,
             process_sid.as_ptr(),
@@ -1791,6 +1806,41 @@ mod windows_trust_io {
             assert_ne!(delete_mask & FORBIDDEN_WRITE_OR_DELETE_MASK, 0);
             // The allowlist is identity-based, not a short list of broad
             // built-in groups; every other SID is rejected by validate_dacl.
+        }
+
+        #[test]
+        fn ancestor_owner_policy_accepts_service_system_and_administrators() {
+            let service = current_process_user_sid().unwrap();
+            let mut system = well_known_sid(22).unwrap();
+            let mut admins = well_known_sid(26).unwrap();
+            for sid in [
+                service.as_ptr(),
+                system.as_mut_ptr().cast(),
+                admins.as_mut_ptr().cast(),
+            ] {
+                validate_ancestor_owner_sid(
+                    sid,
+                    service.as_ptr(),
+                    system.as_mut_ptr().cast(),
+                    admins.as_mut_ptr().cast(),
+                )
+                .unwrap();
+            }
+        }
+
+        #[test]
+        fn ancestor_owner_policy_rejects_builtin_users() {
+            let service = current_process_user_sid().unwrap();
+            let mut system = well_known_sid(22).unwrap();
+            let mut admins = well_known_sid(26).unwrap();
+            let mut users = well_known_sid(27).unwrap();
+            assert!(validate_ancestor_owner_sid(
+                users.as_mut_ptr().cast(),
+                service.as_ptr(),
+                system.as_mut_ptr().cast(),
+                admins.as_mut_ptr().cast(),
+            )
+            .is_err());
         }
 
         #[test]
