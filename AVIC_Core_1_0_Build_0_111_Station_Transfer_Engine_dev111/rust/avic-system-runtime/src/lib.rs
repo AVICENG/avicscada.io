@@ -172,7 +172,6 @@ pub fn write_ipc_frame<W: Write>(writer: &mut W, body: &[u8]) -> io::Result<()> 
     writer.write_all(body)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
 /// Pure identity check shared by the Supervisor launch path and its tests.
 fn validate_staged_worker_admission(
     staged: &crate::station_deployment_envelope::StationDeploymentRecord,
@@ -188,6 +187,28 @@ fn validate_staged_worker_admission(
         || staged.generation != identity.generation
     {
         return Err("verified_identity_does_not_match_staged_generation");
+    }
+    if spec.expected_scope.installation_id != identity.installation_id
+        || spec.expected_scope.project_id != identity.project_id
+        || spec.expected_scope.station_id != identity.station_id
+        || spec.expected_scope.driver_instance_id != identity.driver_instance_id
+    {
+        return Err("worker_scope_does_not_match_verified_identity");
+    }
+    Ok(())
+}
+
+fn validate_verified_artifact_worker_admission(
+    identity: &crate::host_control::VerifiedStationArtifactIdentity,
+    expected_artifact_id: &str,
+    expected_generation: u64,
+    spec: &WorkerSpec,
+) -> Result<(), &'static str> {
+    if identity.artifact_id != expected_artifact_id
+        || identity.generation != expected_generation
+        || expected_generation == 0
+    {
+        return Err("verified_artifact_identity_or_generation_mismatch");
     }
     if spec.expected_scope.installation_id != identity.installation_id
         || spec.expected_scope.project_id != identity.project_id
@@ -1702,6 +1723,30 @@ impl WorkerSupervisor {
         validate_staged_worker_admission(staged, identity, &spec)
             .map_err(SupervisorError::DeploymentAdmissionRejected)?;
         self.start_deferred(spec)
+    }
+
+    /// Production Host Control launch gate for a resolver-verified Worker
+    /// Manifest. This is the per-Worker staged-start path; Station-wide signed
+    /// deployment journal admission remains a separate higher-level transaction.
+    pub fn start_deferred_for_verified_artifact(
+        &mut self,
+        identity: &crate::host_control::VerifiedStationArtifactIdentity,
+        expected_artifact_id: &str,
+        expected_generation: u64,
+        spec: WorkerSpec,
+        serial_endpoint: Option<&str>,
+    ) -> Result<WorkerStatus, SupervisorError> {
+        validate_verified_artifact_worker_admission(
+            identity,
+            expected_artifact_id,
+            expected_generation,
+            &spec,
+        )
+        .map_err(SupervisorError::DeploymentAdmissionRejected)?;
+        match serial_endpoint {
+            Some(endpoint) => self.start_deferred_with_serial_endpoint(spec, endpoint),
+            None => self.start_deferred(spec),
+        }
     }
 
     /// Spawn a Worker behind the READY barrier while retaining an exclusive
@@ -4211,6 +4256,45 @@ mod tests {
             .stop()
             .unwrap();
     }
+    #[test]
+    fn verified_artifact_launch_gate_rejects_stale_manifest_and_foreign_worker() {
+        let spec = fixture_spec("verified-artifact-gate", true);
+        let identity = crate::host_control::VerifiedStationArtifactIdentity {
+            installation_id: spec.expected_scope.installation_id.clone(),
+            project_id: spec.expected_scope.project_id.clone(),
+            station_id: spec.expected_scope.station_id.clone(),
+            driver_instance_id: spec.expected_scope.driver_instance_id.clone(),
+            artifact_id: "manifest-current".into(),
+            generation: 22,
+        };
+        assert_eq!(
+            validate_verified_artifact_worker_admission(
+                &identity, "manifest-current", 22, &spec
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            validate_verified_artifact_worker_admission(
+                &identity, "manifest-old", 22, &spec
+            ),
+            Err("verified_artifact_identity_or_generation_mismatch")
+        );
+        assert_eq!(
+            validate_verified_artifact_worker_admission(
+                &identity, "manifest-current", 21, &spec
+            ),
+            Err("verified_artifact_identity_or_generation_mismatch")
+        );
+        let mut foreign = spec.clone();
+        foreign.expected_scope.driver_instance_id = "foreign-driver".into();
+        assert_eq!(
+            validate_verified_artifact_worker_admission(
+                &identity, "manifest-current", 22, &foreign
+            ),
+            Err("worker_scope_does_not_match_verified_identity")
+        );
+    }
+
     #[test]
     fn deployment_worker_admission_requires_exact_staged_identity_and_scope() {
         let mut spec = fixture_spec("admission-worker", true);
