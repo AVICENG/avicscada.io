@@ -2068,7 +2068,7 @@ mod windows_trust_io {
             let service = current_process_user_sid().unwrap();
             let mut system = well_known_sid(22).unwrap();
             let mut admins = well_known_sid(26).unwrap();
-            let trusted_installer = trusted_installer_sid().unwrap();
+            let mut trusted_installer = trusted_installer_sid().unwrap();
             // Valid account SID S-1-5-21-42 must not become a trusted owner.
             let mut custom = AlignedBuffer::new(12);
             let custom_bytes = [1u8, 1, 0, 0, 0, 0, 0, 5, 42, 0, 0, 0];
@@ -2142,7 +2142,7 @@ mod windows_trust_io {
 
         #[test]
         fn trusted_installer_may_own_and_write_protected_installation_objects() {
-            let trusted_installer = trusted_installer_sid().unwrap();
+            let mut trusted_installer = trusted_installer_sid().unwrap();
             validate_owner_sid(
                 trusted_installer.as_mut_ptr().cast(),
                 trusted_installer.as_mut_ptr().cast(),
