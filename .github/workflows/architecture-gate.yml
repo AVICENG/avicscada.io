@@ -1799,3 +1799,27 @@ jobs:
               sys.exit(1)
           print("Architecture Gate passed: normative ADRs, Rust runtime source markers, C-only driver policy and mandatory PR reviews are present.")
           PY
+
+      - name: Enforce fail-closed Engineering Host composition
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust"
+          host="$root/avic-engineering-host/src/lib.rs"
+          test -f "$root/Cargo.toml"
+          test -f "$root/avic-engineering-host/Cargo.toml"
+          test -f "$host"
+          grep -Fq '"avic-engineering-host"' "$root/Cargo.toml"
+          grep -Fq 'TransactionalEngineeringStore::open' "$host"
+          grep -Fq 'store.verify()' "$host"
+          grep -Fq 'load_current(&registry)' "$host"
+          grep -Fq 'NoCommittedSnapshot' "$host"
+          grep -Fq 'NonLoopbackBindAddress' "$host"
+          grep -Fq 'EngineeringAuthenticator' "$host"
+          grep -Fq 'inject_authenticated_principal' "$host"
+          grep -Fq 'router_with_transactional_store_and_runtime_registry' "$host"
+          if grep -Fq 'DurableProjectStore' "$host"; then
+            echo "Production Engineering Host must not use Legacy DurableProjectStore"
+            exit 1
+          fi
+          echo "Engineering Host gate passed: transactional startup, fail-closed store, loopback bind and injected authentication are required."
