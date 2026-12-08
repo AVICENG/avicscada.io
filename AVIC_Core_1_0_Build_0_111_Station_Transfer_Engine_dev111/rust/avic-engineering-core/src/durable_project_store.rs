@@ -914,8 +914,11 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
+        // Windows clock resolution can return the same timestamp to parallel
+        // tests. Add a process-local sequence so each fixture owns its root.
+        let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(
-            "avic-project-store-{}-{unique}",
+            "avic-project-store-{}-{unique}-{sequence}",
             std::process::id()
         ));
         (registry, project, root)
