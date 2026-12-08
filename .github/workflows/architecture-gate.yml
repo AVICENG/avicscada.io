@@ -1837,6 +1837,8 @@ jobs:
           grep -Fq 'system_administrator_has_explicit_global_scope_and_permission' "$security"
           api="$root/avic-engineering-api/src/lib.rs"
           grep -Fq 'pub fn from_security_principal' "$api"
+          grep -Fq 'fn require_authenticated_principal' "$api"
+          grep -Fq 'fn require_tree_scope' "$api"
           grep -Fq 'fn require_project_or_station_access' "$api"
           grep -Fq 'require_project_or_station_access(&principal, &project_id, &station_id)' "$api"
           grep -Fq 'station_only_grant_cannot_browse_project_tree' "$api"
