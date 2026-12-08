@@ -444,6 +444,20 @@ mod tests {
     }
 
     #[test]
+    fn binding_for_unknown_station_is_rejected_before_commit() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        snapshot.bindings[0].station_id = "missing-station".into();
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        assert!(matches!(
+            store.commit("generation-1", None, &snapshot, "test-engineer", &registry),
+            Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
+        ));
+        assert!(store.load_current(&registry).unwrap().is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn legacy_import_is_one_time_and_never_overwrites_a_committed_generation() {
         let root = root();
         let (snapshot, registry) = fixture();
