@@ -222,10 +222,6 @@ fn encode_snapshot(
     }
     let mut binding_keys = BTreeSet::new();
     let mut bindings_by_station: BTreeMap<String, Vec<StationBindingDocument>> = BTreeMap::new();
-    // An Application graph is shared by every Station in that Application.
-    // Therefore an FBD input port may be supplied by at most one Station
-    // binding document across the entire committed Project generation.
-    let mut application_consumers: BTreeMap<(String, String, String), String> = BTreeMap::new();
     for binding in &snapshot.bindings {
         let key = binding_resource_id(
             &binding.project_id,
@@ -255,24 +251,6 @@ fn encode_snapshot(
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "binding references a Station id that does not exist".into(),
             ));
-        }
-        for consumer in &binding.bindings {
-            let key = (
-                binding.application_id.clone(),
-                consumer.block_id.clone(),
-                consumer.port_id.clone(),
-            );
-            if application_consumers
-                .insert(key, binding.station_id.clone())
-                .is_some()
-            {
-                return Err(EngineeringSnapshotStoreError::Dependency(
-                    PointDependencyIndexError::DuplicateConsumer {
-                        block_id: consumer.block_id.clone(),
-                        port_id: consumer.port_id.clone(),
-                    },
-                ));
-            }
         }
         let bytes = serde_json::to_vec(binding)
             .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
@@ -609,7 +587,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_same_application_fbd_input_bound_from_two_stations() {
+    fn same_application_input_can_be_bound_independently_per_station() {
         let root = root();
         let (mut snapshot, registry) = fixture();
         let mut second_station = snapshot.stations[0].stations[0].clone();
@@ -620,16 +598,43 @@ mod tests {
         let mut second_binding = snapshot.bindings[0].clone();
         second_binding.station_id = "s2".into();
         second_binding.bindings[0].binding_id = "b2".into();
-        snapshot.bindings.push(second_binding);
+        second_binding.bindings[0].point_id = "space.temp".into();
+        snapshot.bindings.push(second_binding.clone());
 
         let store = TransactionalEngineeringStore::open(&root).unwrap();
-        assert!(matches!(
-            store.commit("generation-1", None, &snapshot, "test-engineer", &registry),
-            Err(EngineeringSnapshotStoreError::Dependency(
-                PointDependencyIndexError::DuplicateConsumer { block_id, port_id }
-            )) if block_id == "sink" && port_id == "IN"
-        ));
-        assert!(store.load_current(&registry).unwrap().is_none());
+        store
+            .commit("generation-1", None, &snapshot, "test-engineer", &registry)
+            .unwrap();
+
+        let (_, committed, _) = store.load_current(&registry).unwrap().unwrap();
+        let first_bindings = committed
+            .bindings
+            .iter()
+            .filter(|binding| binding.station_id == "s")
+            .cloned()
+            .collect::<Vec<_>>();
+        let second_bindings = committed
+            .bindings
+            .iter()
+            .filter(|binding| binding.station_id == "s2")
+            .cloned()
+            .collect::<Vec<_>>();
+        assert!(crate::point_dependency_index::compile_station_application(
+            &committed.project,
+            &committed.stations[0],
+            "s",
+            &first_bindings,
+            &registry,
+        )
+        .is_ok());
+        assert!(crate::point_dependency_index::compile_station_application(
+            &committed.project,
+            &committed.stations[0],
+            "s2",
+            &second_bindings,
+            &registry,
+        )
+        .is_ok());
         fs::remove_dir_all(root).unwrap();
     }
 
