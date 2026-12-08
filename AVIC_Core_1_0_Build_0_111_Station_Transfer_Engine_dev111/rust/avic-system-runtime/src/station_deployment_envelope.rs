@@ -7,6 +7,7 @@
 
 use crate::host_control::ResolvedPointManifest;
 use crate::station_artifact_resolver::validate_artifact_identifier;
+use crate::station_transfer_preflight::StationTransferRequirements;
 use crate::station_manifest_set::{
     StationDeploymentScope, StationManifestSetError, VerifiedStationManifestSet,
 };
@@ -30,6 +31,7 @@ pub struct StationDeploymentEnvelopePayload {
     pub worker_manifest_set_sha256: String,
     pub worker_manifest_count: usize,
     pub worker_point_count: usize,
+    pub transfer_requirements: Option<StationTransferRequirements>,
     pub station_artifact: StationArtifactDraft,
 }
 
@@ -119,6 +121,7 @@ impl StationDeploymentEnvelope {
             worker_manifest_set_sha256: hex_lower(identity.manifest_set_sha256()),
             worker_manifest_count: identity.manifest_count(),
             worker_point_count: identity.point_count(),
+            transfer_requirements: None,
             station_artifact: artifact.clone(),
         };
         let bytes = encode_payload(&payload)?;
@@ -129,6 +132,24 @@ impl StationDeploymentEnvelope {
             payload_sha256,
             payload,
         })
+    }
+
+    /// Attach compatibility requirements to the signed deployment payload.
+    /// The requirements become immutable once the envelope is signed.
+    pub fn with_transfer_requirements(
+        mut self,
+        requirements: StationTransferRequirements,
+    ) -> Result<Self, StationDeploymentEnvelopeError> {
+        if requirements.station_id != self.payload.station_id
+            || requirements.station_id.trim().is_empty()
+        {
+            return Err(StationDeploymentEnvelopeError::ArtifactIdentityMismatch);
+        }
+        self.payload.transfer_requirements = Some(requirements);
+        let bytes = encode_payload(&self.payload)?;
+        self.payload_sha256 = hex_lower(&Sha256::digest(&bytes));
+        self.envelope_id = format!("avdep-{}", self.payload_sha256);
+        Ok(self)
     }
 
     /// Recompute both nested and outer digests before signing or staging.
