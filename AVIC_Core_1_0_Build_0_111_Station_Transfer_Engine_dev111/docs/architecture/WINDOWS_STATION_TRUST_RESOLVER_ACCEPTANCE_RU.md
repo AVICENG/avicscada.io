@@ -198,6 +198,22 @@ Windows deployment trust считается реализованным толь�
 
 **Ограничение текущего шага:** evaluator пока не подключён к `StationDeploymentJournalStore::stage()` и не извлекает requirements автоматически из подписанного Station Deployment Package. Его входные структуры должны заполняться только доверенным package verifier и target platform agent; пока эта связка не реализована, отчёт нельзя считать production deployment gate. Следующий шаг — включить compatibility requirements в подписанный envelope, получить target facts от Supervisor и сделать preflight обязательным перед Stage. Это сохраняет Niagara-подобный порядок: dependency check → review → transfer, а не Stage на основании одного лишь факта валидной подписи.
 
+### Обязательная связь Preflight с подписанным Deployment Envelope
+
+Требования совместимости теперь входят в `StationDeploymentEnvelopePayload` как `transfer_requirements`. После вызова `with_transfer_requirements()` меняются digest и Envelope ID; подпись Ed25519 покрывает и эти требования. Таким образом, список поддерживаемых ОС, минимальная версия Station Runtime, Runtime API major, Worker protocol/profile/version и IPC ABI не могут быть незаметно подменены после подписи.
+
+В `StationDeploymentJournalStore` добавлен публичный вход `stage_after_preflight(signed, target)`:
+
+1. проверяет подпись deployment authority;
+2. требует наличие подписанных transfer requirements и совпадение Station ID;
+3. сравнивает их с возможностями target;
+4. при любом Blocker возвращает структурированный список кодов и не пишет Stage-запись в журнал;
+5. только при совместимости выполняет обычный durable Stage.
+
+Низкоуровневый тестовый путь Stage не экспортируется как production API. Факты `target` должны поступать от доверенного Rust Supervisor/platform agent; Workbench не должен иметь возможности прислать их как произвольные значения. На этом шаге сам канал Supervisor → journal ещё не интегрирован и не аутентифицирован отдельным target attestation, поэтому сквозной production deployment пока не объявляется готовым.
+
+Добавлены тесты: несовместимый Runtime API блокирует Stage без изменения sequence/journal; совместимая цель проходит Stage; повреждение подписанных требований отклоняется до Stage. Это закрепляет Niagara-порядок Dependency Check → Transfer Review → Stage, а не только отдельный read-only отчёт.
+
 ### Обновлённая матрица сквозного resolver
 
 Windows integration tests в windows_resolver_integration_tests теперь реально вызывают FsStationArtifactManifestResolver::resolve() и покрывают:
