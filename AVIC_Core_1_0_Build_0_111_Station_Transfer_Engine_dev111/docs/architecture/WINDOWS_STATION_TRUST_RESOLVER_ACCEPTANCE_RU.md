@@ -1,6 +1,6 @@
 # Windows Station Trust Resolver — критерии реализации и приёмки
 
-Статус: **спецификация следующего этапа; реализация Windows resolver ещё не завершена**.
+Статус: **частичное усиление DACL выполнено; Windows resolver всё ещё fail-closed и не готов к deployment**.
 
 ## 1. Текущее состояние в PR #211
 
@@ -12,6 +12,16 @@
 - существующие проверки DACL не должны считаться завершённой политикой доступа: запрещение записи только для Builtin Users/Everyone недостаточно, если ACL выдаёт запись произвольному постороннему SID.
 
 Fail-closed поведение сохраняется до завершения всех пунктов ниже. Нельзя включать Windows resolver простым удалением отказа.
+
+## 1.1. Выполненное усиление ACL (не означает готовность resolver)
+
+В текущей ветке дополнена проверка DACL:
+
+- теперь write/delete rights отклоняются для **любого SID вне явного allowlist** (текущий service SID, LocalSystem, Builtin Administrators), а не только для Everyone и Builtin Users;
+- generic rights отображаются через file generic mapping до проверки;
+- добавлен Windows unit test с валидным custom SID `S-1-5-21`, которому выданы `GENERIC_WRITE`: ACL должен быть отклонён.
+
+Ограничение: эти тесты пока не подтверждены запуском на Windows runner. Кроме того, ACE/ACL validation сама по себе не закрывает HANDLE-relative traversal, reparse points, race-free reads и полную проверку security descriptor. Поэтому оба Windows fail-closed stub остаются обязательными.
 
 ## 2. Требуемая модель доверия
 
