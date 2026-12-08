@@ -275,3 +275,148 @@ fn hex_id(value: &str) -> String {
     }
     result
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::point_binding_store::FbdPointBinding;
+    use crate::project_model::{Application, ApplicationKind, ExecutionTarget};
+    use crate::station_model::{
+        Point, PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
+        ScalarType as StationScalar, Station, UnitDimension, STATION_MODEL_SCHEMA_VERSION,
+    };
+    use crate::{
+        standard_logic_block_registry, BlockTypeDescriptor, PortDescriptor, PortDirection,
+        PortType, ScalarType, Unit, InputCardinality, FbdGraph, GraphBlock,
+    };
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn fixture() -> (EngineeringConfigurationSnapshot, BlockTypeRegistry) {
+        let mut registry = standard_logic_block_registry().unwrap();
+        registry.register(BlockTypeDescriptor {
+            type_id: "avic.test.point_sink".into(), version: 1, stateful: false,
+            ports: vec![
+                PortDescriptor {
+                    id: "IN".into(), direction: PortDirection::Input,
+                    value_type: PortType { scalar: ScalarType::F64, unit: Unit::Celsius },
+                    cardinality: Some(InputCardinality::RequiredSingle),
+                },
+                PortDescriptor {
+                    id: "OUT".into(), direction: PortDirection::Output,
+                    value_type: PortType { scalar: ScalarType::F64, unit: Unit::Celsius },
+                    cardinality: None,
+                },
+            ],
+        }).unwrap();
+        let project = SystemProject {
+            id: "p".into(), name: "Project".into(), revision: 1,
+            applications: vec![Application {
+                id: "a".into(), name: "App".into(), kind: ApplicationKind::Scada,
+                target: ExecutionTarget::ScadaHost { host_id: "host".into() }, revision: 1,
+                graph: FbdGraph {
+                    blocks: vec![GraphBlock {
+                        id: "sink".into(), type_id: "avic.test.point_sink".into(), type_version: 1,
+                    }],
+                    connections: vec![],
+                },
+                pages: vec![],
+            }],
+        };
+        let point = Point {
+            id: "space.temp".into(), name: "Space Temperature".into(), revision: 1,
+            value_type: PointValueType {
+                scalar: StationScalar::F64, dimension: UnitDimension::Temperature,
+                unit_code: "degC".into(),
+            },
+            direction: PointDirection::Input, access: PointAccess::ReadOnly,
+            owner: PointOwner::Virtual,
+            quality_semantics: QualitySemantics::NotProvidedBySource,
+        };
+        let derived = Point {
+            id: "calc.temp".into(), name: "Calculated Temperature".into(), revision: 1,
+            value_type: PointValueType {
+                scalar: StationScalar::F64, dimension: UnitDimension::Temperature,
+                unit_code: "degC".into(),
+            },
+            direction: PointDirection::Output, access: PointAccess::ReadOnly,
+            owner: PointOwner::FbdDerived {
+                application_id: "a".into(), block_id: "sink".into(), port_id: "OUT".into(),
+            },
+            quality_semantics: QualitySemantics::NotProvidedBySource,
+        };
+        let station = StationDomainDocument {
+            schema_version: STATION_MODEL_SCHEMA_VERSION, project_id: "p".into(),
+            application_id: "a".into(), application_revision: 1, revision: 1,
+            driver_catalog: vec![],
+            stations: vec![Station {
+                id: "s".into(), name: "Station".into(), revision: 1, networks: vec![],
+                points: vec![point, derived],
+            }],
+            discovery_inbox: vec![],
+        };
+        let binding = StationBindingDocument {
+            schema_version: 1, project_id: "p".into(), application_id: "a".into(),
+            station_id: "s".into(), revision: 1, project_revision: 1,
+            application_revision: 1, station_document_revision: 1, station_revision: 1,
+            bindings: vec![FbdPointBinding {
+                binding_id: "b1".into(), point_id: "space.temp".into(), point_revision: 1,
+                block_id: "sink".into(), port_id: "IN".into(),
+            }],
+        };
+        (EngineeringConfigurationSnapshot {
+            project, stations: vec![station], bindings: vec![binding],
+        }, registry)
+    }
+
+    fn root() -> PathBuf {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        std::env::temp_dir().join(format!("avic-engineering-snapshot-{}-{nonce}", std::process::id()))
+    }
+
+    #[test]
+    fn commits_and_reopens_project_station_and_binding_as_one_generation() {
+        let root = root();
+        let (snapshot, registry) = fixture();
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        let committed = store.commit("generation-1", None, &snapshot, "test-engineer", &registry).unwrap();
+        assert_eq!(committed.transaction_id, "generation-1");
+        let reopened = TransactionalEngineeringStore::open(&root).unwrap();
+        let (id, loaded, actor) = reopened.load_current(&registry).unwrap().unwrap();
+        assert_eq!(id, "generation-1");
+        assert_eq!(actor, "test-engineer");
+        assert_eq!(loaded.project.revision, 1);
+        assert_eq!(loaded.stations.len(), 1);
+        assert_eq!(loaded.bindings.len(), 1);
+        assert_eq!(loaded.bindings[0].bindings[0].point_id, "space.temp");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_or_stale_binding_prevents_any_generation_from_being_published() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        snapshot.bindings[0].bindings[0].point_revision = 99;
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        assert!(matches!(
+            store.commit("generation-1", None, &snapshot, "test-engineer", &registry),
+            Err(EngineeringSnapshotStoreError::Dependency(_))
+        ));
+        assert!(store.load_current(&registry).unwrap().is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn stale_parent_cannot_overwrite_committed_engineering_generation() {
+        let root = root();
+        let (snapshot, registry) = fixture();
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store.commit("generation-1", None, &snapshot, "engineer-a", &registry).unwrap();
+        assert!(matches!(
+            store.commit("generation-2", None, &snapshot, "engineer-b", &registry),
+            Err(EngineeringSnapshotStoreError::Transaction(TransactionStoreError::Conflict { .. }))
+        ));
+        assert_eq!(store.load_current(&registry).unwrap().unwrap().0, "generation-1");
+        fs::remove_dir_all(root).unwrap();
+    }
+}
