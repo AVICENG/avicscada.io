@@ -211,16 +211,24 @@ mod tests {
 
     #[test]
     fn rejects_non_argon2id_phc_hashes() {
-        let argon2i = "$argon2i$v=19$m=65536,t=3,p=2$c2FsdHNhbHQ$YWJjZGVm";
+        let params = Params::new(4_096, 3, 1, None).unwrap();
+        let hasher = Argon2::new(Algorithm::Argon2i, Version::V0x13, params);
+        let salt = SaltString::generate(&mut OsRng);
+        let encoded = hasher
+            .hash_password(b"CorrectHorseBattery9", &salt)
+            .unwrap()
+            .to_string();
+
         assert!(matches!(
-            PasswordHashRecord::from_encoded(argon2i),
+            PasswordHashRecord::from_encoded(encoded),
             Err(PasswordHashError::UnsupportedAlgorithm)
         ));
     }
 
     #[test]
     fn rejects_argon2_parameters_above_verification_budget() {
-        let excessive_memory = "$argon2id$v=19$m=131072,t=3,p=2$c2FsdHNhbHQ$YWJjZGVm";
+        let record = hash_password("IndustrialAVIC2026").unwrap();
+        let excessive_memory = record.as_encoded().replace("m=65536", "m=131072");
         assert!(matches!(
             PasswordHashRecord::from_encoded(excessive_memory),
             Err(PasswordHashError::UnsafeParameters)
