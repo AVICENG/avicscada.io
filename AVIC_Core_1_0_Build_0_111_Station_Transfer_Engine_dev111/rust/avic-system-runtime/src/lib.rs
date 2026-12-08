@@ -48,14 +48,14 @@ pub mod station_control_secret_store_windows;
 pub mod station_control_service;
 #[cfg(target_os = "linux")]
 pub mod station_control_uds;
-pub mod station_deployment_identity;
 pub mod station_deployment_envelope;
+pub mod station_deployment_identity;
 pub mod station_deployment_journal;
-pub mod station_transfer_preflight;
 pub mod station_ingress;
 pub mod station_manifest_set;
 pub mod station_runtime;
 pub mod station_runtime_node;
+pub mod station_transfer_preflight;
 pub mod supervisor_session_authority;
 #[cfg(target_os = "linux")]
 pub mod supervisor_station_transport_linux;
@@ -1719,9 +1719,11 @@ impl WorkerSupervisor {
         identity: &crate::host_control::VerifiedStationArtifactIdentity,
         spec: WorkerSpec,
     ) -> Result<WorkerStatus, SupervisorError> {
-        let staged = journal.staged().ok_or(
-            SupervisorError::DeploymentAdmissionRejected("no_staged_deployment"),
-        )?;
+        let staged = journal
+            .staged()
+            .ok_or(SupervisorError::DeploymentAdmissionRejected(
+                "no_staged_deployment",
+            ))?;
         validate_staged_worker_admission(staged, identity, &spec)
             .map_err(SupervisorError::DeploymentAdmissionRejected)?;
         self.start_deferred(spec)
@@ -4270,28 +4272,25 @@ mod tests {
             generation: 22,
         };
         assert_eq!(
-            validate_verified_artifact_worker_admission(
-                &identity, "manifest-current", 22, &spec
-            ),
+            validate_verified_artifact_worker_admission(&identity, "manifest-current", 22, &spec),
             Ok(())
         );
         assert_eq!(
-            validate_verified_artifact_worker_admission(
-                &identity, "manifest-old", 22, &spec
-            ),
+            validate_verified_artifact_worker_admission(&identity, "manifest-old", 22, &spec),
             Err("verified_artifact_identity_or_generation_mismatch")
         );
         assert_eq!(
-            validate_verified_artifact_worker_admission(
-                &identity, "manifest-current", 21, &spec
-            ),
+            validate_verified_artifact_worker_admission(&identity, "manifest-current", 21, &spec),
             Err("verified_artifact_identity_or_generation_mismatch")
         );
         let mut foreign = spec.clone();
         foreign.expected_scope.driver_instance_id = "foreign-driver".into();
         assert_eq!(
             validate_verified_artifact_worker_admission(
-                &identity, "manifest-current", 22, &foreign
+                &identity,
+                "manifest-current",
+                22,
+                &foreign
             ),
             Err("worker_scope_does_not_match_verified_identity")
         );
@@ -4320,7 +4319,10 @@ mod tests {
             envelope_id: "avdep-test".into(),
             phase: crate::station_deployment_envelope::StationDeploymentPhase::Staged,
         };
-        assert_eq!(validate_staged_worker_admission(&staged, &identity, &spec), Ok(()));
+        assert_eq!(
+            validate_staged_worker_admission(&staged, &identity, &spec),
+            Ok(())
+        );
 
         let mut stale_identity = identity.clone();
         stale_identity.generation = 11;
