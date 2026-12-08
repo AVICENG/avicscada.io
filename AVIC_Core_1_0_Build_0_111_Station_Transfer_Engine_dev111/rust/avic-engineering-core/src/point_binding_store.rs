@@ -623,4 +623,35 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    fn concurrent_compare_and_swap_has_exactly_one_winner() {
+        let (registry, root) = fixture();
+        let store = DurablePointBindingStore::open(&root).unwrap();
+        store.create(empty_document(), "bootstrap", &registry).unwrap();
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let mut handles = Vec::new();
+        for actor in ["engineer-a", "engineer-b"] {
+            let store = store.clone();
+            let registry = registry.clone();
+            let barrier = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                let mut proposed = empty_document();
+                proposed.revision = 2;
+                barrier.wait();
+                store.save(proposed, 1, actor, &registry)
+            }));
+        }
+        let outcomes: Vec<_> = handles.into_iter().map(|handle| handle.join().unwrap()).collect();
+        assert_eq!(outcomes.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(
+            outcomes.iter().filter(|result| matches!(result, Err(PointBindingStoreError::Conflict { .. }))).count(),
+            1
+        );
+        let history = store.history("p", "a", "s", &registry).unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[1].parent_revision, Some(1));
+        fs::remove_dir_all(root).unwrap();
+    }
+
 }
