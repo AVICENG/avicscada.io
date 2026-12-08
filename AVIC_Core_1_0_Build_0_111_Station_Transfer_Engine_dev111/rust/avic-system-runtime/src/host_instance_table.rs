@@ -1146,6 +1146,14 @@ mod tests {
                 "station-a",
                 "instance-a",
                 ProvisionedManifestState {
+                    verified_identity: crate::host_control::VerifiedStationArtifactIdentity {
+                        installation_id: "install-a".into(),
+                        project_id: "project-a".into(),
+                        station_id: "station-a".into(),
+                        driver_instance_id: "instance-a".into(),
+                        artifact_id: "station-artifact-7".into(),
+                        generation: 7,
+                    },
                     manifest_id: "station-artifact-7".into(),
                     manifest_sha256: "c".repeat(64),
                     source_id: "source-a".into(),
@@ -1256,6 +1264,14 @@ mod tests {
                 "station-a",
                 "instance-a",
                 ProvisionedManifestState {
+                    verified_identity: crate::host_control::VerifiedStationArtifactIdentity {
+                        installation_id: "install-a".into(),
+                        project_id: "project-a".into(),
+                        station_id: "station-a".into(),
+                        driver_instance_id: "instance-a".into(),
+                        artifact_id: "station-artifact-7".into(),
+                        generation: 7,
+                    },
                     manifest_id: "station-artifact-7".into(),
                     manifest_sha256: "c".repeat(64),
                     source_id: "source-a".into(),
@@ -1500,6 +1516,14 @@ mod tests {
                     "station-a",
                     "instance-a",
                     ProvisionedManifestState {
+                        verified_identity: crate::host_control::VerifiedStationArtifactIdentity {
+                            installation_id: "install-a".into(),
+                            project_id: "project-a".into(),
+                            station_id: "station-a".into(),
+                            driver_instance_id: "instance-a".into(),
+                            artifact_id: "station-artifact-12".into(),
+                            generation: 12,
+                        },
                         manifest_id: "station-artifact-12".into(),
                         manifest_sha256: "d".repeat(64),
                         source_id: "source-a".into(),
