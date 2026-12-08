@@ -65,7 +65,7 @@
 Проверенные workflow runs относятся к конкретным Draft PR HEAD, а не к текущему main:
 
 - PR #213, Rust-only migration: Rust-only Release Guard и Worker Data Plane SDK CI прошли; Architecture Gate, Rust Supervisor CI, KNX C Worker CI, HTML5 Engineering Tree CI, SNMP CI и Modbus CI завершились failure; BACnet/IP CI был in progress в проверенном срезе.
-- PR #212, HTML Workbench: в проверенном срезе были failures Rust Supervisor CI и Core CI; отдельные Architecture Gate runs имели разные результаты.
+- PR #212, HTML Workbench: обнаружено расхождение базы — исходная ветка содержала 391 Python-артефакт и 559 файлов сверх Rust-only ветки. Ветка PR #212 перепривязана к чистому HEAD PR #213; сохранены только два целевых изменения Workbench (Rust API route и `workbench.html`). Новый HEAD: `5d03b48705a213933ef177825d12fc34d7e6d2bf`; повторная проверка дерева: 822 файла, Python source/bytecode/wheels/manifests отсутствуют. На новом HEAD запущены/поставлены в очередь Worker Data Plane SDK CI, KNX C Worker CI, Rust Supervisor CI и Rust-only Release Guard. Старые CI failures PR #212 относятся к прежнему загрязнённому HEAD и не переносятся на новый commit.
 - PR #203, HTML5 Engineering Tree: HTML5 Engineering Tree CI и KNX CI прошли, Rust Supervisor CI и Core CI завершились failure.
 - PR #201, Station Acquisition Plan: Core, BACnet/IP, Modbus и Rust Supervisor CI завершились failure; Worker Data Plane SDK и Architecture Gate прошли.
 
