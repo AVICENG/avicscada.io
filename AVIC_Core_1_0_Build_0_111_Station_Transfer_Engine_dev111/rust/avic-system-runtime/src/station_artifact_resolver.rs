@@ -1544,6 +1544,44 @@ mod windows_trust_io {
     mod tests {
         use super::*;
 
+        fn temporary_trust_root(label: &str) -> std::path::PathBuf {
+            let path = std::env::temp_dir().join(format!(
+                "avic-windows-trust-{}-{}-{}",
+                label,
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir(&path).unwrap();
+            path
+        }
+
+        #[test]
+        fn bounded_reader_reads_owned_file_and_rejects_oversized_file() {
+            let root = temporary_trust_root("reader");
+            std::fs::write(root.join("manifest.sig"), b"abc").unwrap();
+            let root_handle = open_trust_root_directory(&root).unwrap();
+            assert_eq!(
+                read_trusted_file_at(root_handle.raw(), "manifest.sig", 3).unwrap(),
+                b"abc"
+            );
+            assert!(read_trusted_file_at(root_handle.raw(), "manifest.sig", 2).is_err());
+            drop(root_handle);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn bounded_reader_rejects_directory_as_artifact_file() {
+            let root = temporary_trust_root("directory-as-file");
+            std::fs::create_dir(root.join("manifest.sig")).unwrap();
+            let root_handle = open_trust_root_directory(&root).unwrap();
+            assert!(read_trusted_file_at(root_handle.raw(), "manifest.sig", 4096).is_err());
+            drop(root_handle);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
         #[test]
         fn native_volume_root_path_uses_single_nt_namespace_prefix() {
             assert_eq!(volume_root_nt_path('C'), r"\??\C:\");
