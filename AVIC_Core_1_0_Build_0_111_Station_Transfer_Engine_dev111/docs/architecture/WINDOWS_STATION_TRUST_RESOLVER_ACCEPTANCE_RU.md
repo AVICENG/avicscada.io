@@ -256,3 +256,12 @@ Resolver отвечает за подлинность и целостность 
 - Host Control transport обязан сохранить существующие OS peer authentication, ACL, frame bounds и single-owner queue. Не публиковать эти сведения как deploy-authoritative через произвольный Workbench endpoint.
 - Niagara comparison: аналог Dependency Check получает список реально установленных platform modules; AVIC теперь может показать pinned Worker package/IPC identity из Supervisor registry, но ещё требует Runtime/API compatibility metadata и transfer readiness evidence.
 
+
+### Exact Station-scoped DriverInstance inventory (2026-12-08)
+
+- `HostInstanceTable::station_instance_inventory(installation_id, project_id, station_id)` формирует ограниченный список только для точной тройки Installation/Project/Station. Wildcard и пустые идентификаторы запрещены; предел — 512 DriverInstance.
+- Запись связывает `driver_instance_id` с Supervisor-prepared `worker_id`, trusted `profile_id`, Artifact Generation, instance lifecycle state, package version/hash, IPC contract version, declared capabilities и точным attached manifest ID/SHA-256/point count. Также виден факт прикреплённой Runtime session.
+- Новый read-only Host Control operation `station_worker_inventory` требует все три scope ID. Если HostInstanceTable не подключена, ответ fail-closed: `durable_instance_state_unavailable`.
+- Это связывает package inventory с конкретной Station и DriverInstance, но ещё не подтверждает, что целевой Station Runtime той же Generation активен и совместим по Runtime/API. Наличие attached session отражает Host table state; не является самостоятельным свежим health/readiness attestation. Preflight обязан отдельно запросить authenticated Runtime health/capability evidence.
+- Niagara comparison: это AVIC-эквивалент более точного dependency inventory внутри Station Transfer Dependency Check. В отличие от одного списка установленных модулей, AVIC привязывает каждый Worker к DriverInstance, Station, Artifact Generation и подписанному/проверенному manifest.
+
