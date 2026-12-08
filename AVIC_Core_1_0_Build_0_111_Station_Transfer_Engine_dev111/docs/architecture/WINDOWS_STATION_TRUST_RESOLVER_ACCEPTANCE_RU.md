@@ -79,9 +79,15 @@ Windows unit tests для lexical gate должны покрывать лока�
 
 ### 3.2. Текущий частичный backend
 
-В PR добавлен native directory traversal для Windows: открытие volume root и последовательное открытие каждого компонента относительно предыдущего HANDLE; используются `NtCreateFile`, одно-компонентные `RootDirectory` opens, `FILE_OPEN_REPARSE_POINT`, запрос `FILE_ATTRIBUTE_TAG_INFO`, отказ для reparse point и объектов, не являющихся каталогами. На конечном trust root выполняется существующая проверка owner/DACL через тот же открытый HANDLE.
+В PR добавлен native directory traversal и bounded file reader для Windows:
 
-Это пока **не полноценный resolver**: ACL/owner промежуточных каталогов не проверяются; HANDLE-relative чтение `manifest.sig`, `manifest.json` и `keys/*.pub` ещё не реализовано; metadata/file-ID до и после чтения отсутствует. Поэтому production `TrustedManifestResolver::resolve()` на Windows намеренно остаётся fail-closed. Нельзя считать, что добавленный traversal уже разрешает Windows deployment.
+- volume root открывается абсолютным NT path; каждый последующий каталог — отдельным `NtCreateFile` относительно HANDLE родителя;
+- каждый дочерний компонент открывается с `FILE_OPEN_REPARSE_POINT`, затем проверяются `FILE_ATTRIBUTE_TAG_INFO` и тип объекта;
+- trust root и каталоги внутри trust root проходят owner/DACL проверку на открытых HANDLE;
+- `manifest.sig`, `manifest.json` и `keys/*.pub` читаются HANDLE-relative, с exclusive share mode, ограничением размера, запретом hard links, проверкой file ID и metadata до/после чтения;
+- Windows `TrustedManifestResolver::resolve()` подключён к той же digest/Ed25519/schema/scope проверке, что и Unix resolver.
+
+Оставшееся ограничение: owner/DACL каталогов от volume root до настроенного trust root (его внешних ancestors) ещё не проверяются; проверяется сам trust root и все descendants внутри него. Полная матрица Windows reparse/ACL/race acceptance tests пока не выполнена на Windows runner. Поэтому кодовая реализация reader уже подключена, но считать Windows deployment trust промышленно подтверждённым нельзя до Windows CI и проверки внешних ancestors.
 
 ## 4. Owner и DACL
 
