@@ -7,6 +7,9 @@ use crate::station_deployment_envelope::{
     SignedStationDeploymentEnvelope, StationDeploymentLedger,
     StationDeploymentPhase, StationDeploymentRecord, StationDeploymentTransitionError,
 };
+use crate::station_transfer_preflight::{
+    evaluate_station_transfer_preflight, StationTransferPreflightReport, StationTransferTarget,
+};
 use ed25519_dalek::VerifyingKey;
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -59,6 +62,8 @@ pub enum StationDeploymentJournalError {
     SequenceExhausted,
     Poisoned,
     Transition(StationDeploymentTransitionError),
+    PreflightRequirementsMissing,
+    PreflightBlocked(Vec<String>),
 }
 
 impl std::fmt::Display for StationDeploymentJournalError {
@@ -318,10 +323,42 @@ impl StationDeploymentJournalStore {
         Ok(())
     }
 
-    pub fn stage(
+    fn stage_unchecked(
         &mut self,
         signed: SignedStationDeploymentEnvelope,
     ) -> Result<StationDeploymentRecord, StationDeploymentJournalError> {
+        self.commit(JournalOperation::Stage { signed })?;
+        self.ledger.staged().cloned()
+            .ok_or(StationDeploymentJournalError::CorruptRecord)
+    }
+
+    /// Mandatory target-side compatibility gate. The requirements are part of
+    /// the signed envelope; target facts must come from the trusted Supervisor
+    /// platform agent, never directly from Workbench/UI input.
+    pub fn stage_after_preflight(
+        &mut self,
+        signed: SignedStationDeploymentEnvelope,
+        target: &StationTransferTarget,
+    ) -> Result<StationDeploymentRecord, StationDeploymentJournalError> {
+        signed.verify(&self.trusted_keys)
+            .map_err(|error| StationDeploymentJournalError::Transition(
+                StationDeploymentTransitionError::Signature(error)
+            ))?;
+        let requirements = signed.envelope.payload.transfer_requirements.as_ref()
+            .ok_or(StationDeploymentJournalError::PreflightRequirementsMissing)?;
+        if requirements.station_id != self.station_id {
+            return Err(StationDeploymentJournalError::PreflightBlocked(vec![
+                "station_id_mismatch".to_owned()
+            ]));
+        }
+        let report: StationTransferPreflightReport =
+            evaluate_station_transfer_preflight(requirements, target);
+        let blockers: Vec<String> = report.blockers()
+            .map(|finding| finding.code.to_owned())
+            .collect();
+        if !report.is_compatible() {
+            return Err(StationDeploymentJournalError::PreflightBlocked(blockers));
+        }
         self.commit(JournalOperation::Stage { signed })?;
         self.ledger.staged().cloned()
             .ok_or(StationDeploymentJournalError::CorruptRecord)
