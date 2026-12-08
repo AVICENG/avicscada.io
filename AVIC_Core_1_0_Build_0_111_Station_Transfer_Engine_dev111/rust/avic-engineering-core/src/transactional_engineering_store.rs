@@ -201,7 +201,9 @@ impl TransactionalEngineeringStore {
                     station_id: station.id.clone(),
                     station_revision: station.revision,
                     station_document_revision: station_document.revision,
-                    binding_document_revision: bindings.first().map_or(0, |binding| binding.revision),
+                    binding_document_revision: bindings
+                        .first()
+                        .map_or(0, |binding| binding.revision),
                     bindings: bindings
                         .iter()
                         .flat_map(|binding| binding.bindings.iter().cloned())
