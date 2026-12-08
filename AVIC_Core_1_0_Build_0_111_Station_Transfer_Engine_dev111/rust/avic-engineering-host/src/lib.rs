@@ -17,6 +17,7 @@ use avic_engineering_core::{
     transactional_engineering_store::{EngineeringSnapshotStoreError, TransactionalEngineeringStore},
     BlockTypeRegistry,
 };
+use avic_security_core::audit::{AuditChain, AuditError, AuditEvent};
 use axum::{
     body::Body,
     extract::{Request, State},
@@ -66,6 +67,7 @@ pub enum EngineeringHostError {
     NoCommittedSnapshot,
     Listener(std::io::Error),
     Serve(std::io::Error),
+    Audit(AuditError),
 }
 
 impl fmt::Display for EngineeringHostError {
@@ -80,6 +82,7 @@ impl fmt::Display for EngineeringHostError {
             }
             Self::Listener(error) => write!(formatter, "Engineering Host listener failed: {error}"),
             Self::Serve(error) => write!(formatter, "Engineering Host server failed: {error}"),
+            Self::Audit(error) => write!(formatter, "Engineering Host audit initialization failed: {error}"),
         }
     }
 }
@@ -93,6 +96,7 @@ pub struct EngineeringHost {
     registry: BlockTypeRegistry,
     runtimes: RuntimeStationRegistry,
     authenticator: Arc<dyn EngineeringAuthenticator>,
+    audit: Arc<AuditChain>,
     bind_addr: SocketAddr,
 }
 
@@ -110,6 +114,10 @@ impl EngineeringHost {
             ));
         }
 
+        let audit_path = config.store_root.join("audit").join("engineering-host.jsonl");
+        let audit = Arc::new(AuditChain::open(audit_path).map_err(EngineeringHostError::Audit)?);
+        audit.verify().map_err(EngineeringHostError::Audit)?;
+
         let store = TransactionalEngineeringStore::open(config.store_root)
             .map_err(EngineeringHostError::Store)?;
         store.verify().map_err(EngineeringHostError::Store)?;
@@ -125,6 +133,7 @@ impl EngineeringHost {
             registry,
             runtimes: RuntimeStationRegistry::new(),
             authenticator,
+            audit,
             bind_addr: config.bind_addr,
         })
     }
@@ -143,7 +152,10 @@ impl EngineeringHost {
             self.runtimes.clone(),
         )
         .layer(middleware::from_fn_with_state(
-            self.authenticator.clone(),
+            HostMiddlewareState {
+                authenticator: self.authenticator.clone(),
+                audit: self.audit.clone(),
+            },
             inject_authenticated_principal,
         ))
     }
@@ -161,23 +173,110 @@ impl EngineeringHost {
     }
 }
 
+#[derive(Clone)]
+struct HostMiddlewareState {
+    authenticator: Arc<dyn EngineeringAuthenticator>,
+    audit: Arc<AuditChain>,
+}
+
 async fn inject_authenticated_principal(
-    State(authenticator): State<Arc<dyn EngineeringAuthenticator>>,
+    State(state): State<HostMiddlewareState>,
     mut request: Request<Body>,
     next: Next,
 ) -> Response {
-    match authenticator.authenticate(request.headers()) {
+    let method = request.method().to_string();
+    let path = request.uri().path().to_owned();
+    match state.authenticator.authenticate(request.headers()) {
         Ok(principal) if !principal.subject.trim().is_empty() => {
-            request.extensions_mut().insert(principal);
-            next.run(request).await
+            if append_host_audit(
+                &state.audit,
+                &principal.subject,
+                "engineering.http.authentication",
+                &method,
+                &path,
+                "success",
+            )
+            .is_err()
+            {
+                return secured_error(StatusCode::SERVICE_UNAVAILABLE);
+            }
+            request.extensions_mut().insert(principal.clone());
+            let response = next.run(request).await;
+            if append_host_audit(
+                &state.audit,
+                &principal.subject,
+                "engineering.http.request_completed",
+                &method,
+                &path,
+                &response.status().as_u16().to_string(),
+            )
+            .is_err()
+            {
+                return secured_error(StatusCode::SERVICE_UNAVAILABLE);
+            }
+            response
         }
         Ok(_) | Err(AuthenticationFailure::Unauthorized) => {
+            if append_host_audit(
+                &state.audit,
+                "anonymous",
+                "engineering.http.authentication",
+                &method,
+                &path,
+                "denied",
+            )
+            .is_err()
+            {
+                return secured_error(StatusCode::SERVICE_UNAVAILABLE);
+            }
             secured_error(StatusCode::UNAUTHORIZED)
         }
         Err(AuthenticationFailure::Unavailable) => {
+            if append_host_audit(
+                &state.audit,
+                "anonymous",
+                "engineering.http.authentication",
+                &method,
+                &path,
+                "unavailable",
+            )
+            .is_err()
+            {
+                return secured_error(StatusCode::SERVICE_UNAVAILABLE);
+            }
             secured_error(StatusCode::SERVICE_UNAVAILABLE)
         }
     }
+}
+
+fn append_host_audit(
+    audit: &AuditChain,
+    actor_id: &str,
+    action: &str,
+    method: &str,
+    path: &str,
+    outcome: &str,
+) -> Result<(), AuditError> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static EVENT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let sequence = EVENT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    audit.append(AuditEvent {
+        event_id: format!("host-{timestamp:032x}-{sequence:016x}"),
+        occurred_at: timestamp.to_string(),
+        actor_id: actor_id.to_owned(),
+        action: action.to_owned(),
+        resource_type: "engineering_api".to_owned(),
+        resource_id: path.to_owned(),
+        outcome: outcome.to_owned(),
+        details: serde_json::json!({ "method": method, "path": path }),
+    })?;
+    Ok(())
 }
 
 fn secured_error(status: StatusCode) -> Response {
