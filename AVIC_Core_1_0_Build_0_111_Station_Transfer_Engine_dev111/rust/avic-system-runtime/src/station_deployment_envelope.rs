@@ -401,6 +401,9 @@ impl StationDeploymentLedger {
     }
 
     pub fn rollback(&mut self) -> Result<&StationDeploymentRecord, StationDeploymentTransitionError> {
+        if self.previous_confirmed.is_none() {
+            return Err(StationDeploymentTransitionError::InvalidTransition);
+        }
         let active = self.active.as_mut().ok_or(StationDeploymentTransitionError::InvalidTransition)?;
         if active.phase != StationDeploymentPhase::Activated {
             return Err(StationDeploymentTransitionError::InvalidTransition);
