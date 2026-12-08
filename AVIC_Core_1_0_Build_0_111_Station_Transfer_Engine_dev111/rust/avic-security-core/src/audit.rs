@@ -193,6 +193,9 @@ fn read_content(file: &mut File) -> Result<String, AuditError> {
 }
 
 fn verify_content(content: &str) -> Result<Vec<AuditRecord>, AuditError> {
+    if !content.is_empty() && !content.ends_with('\n') {
+        return Err(AuditError::CorruptLine(content.lines().count()));
+    }
     let mut records = Vec::new();
     let mut previous_hash = AUDIT_GENESIS.to_owned();
     let mut event_ids = HashSet::new();
@@ -286,7 +289,13 @@ fn hash_record(record: &AuditRecord) -> Result<String, AuditError> {
     .collect();
     let canonical = serde_json::to_vec(&fields)?;
     let digest = Sha256::digest(canonical);
-    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(64);
+    for byte in digest {
+        encoded.push(HEX[(byte >> 4) as usize] as char);
+        encoded.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    Ok(encoded)
 }
 
 fn verification(records: &[AuditRecord]) -> AuditVerification {
@@ -359,6 +368,17 @@ mod tests {
         fs::write(&path, content).unwrap();
         assert!(matches!(chain.verify(), Err(AuditError::CorruptLine(1))));
         assert!(matches!(AuditChain::open(&path), Err(AuditError::CorruptLine(1))));
+    }
+
+    #[test]
+    fn missing_terminal_newline_fails_closed() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("audit.jsonl");
+        let chain = AuditChain::open(&path).unwrap();
+        chain.append(event("event-1", "station.start")).unwrap();
+        let content = fs::read_to_string(&path).unwrap();
+        fs::write(&path, content.trim_end_matches('\n')).unwrap();
+        assert!(matches!(chain.verify(), Err(AuditError::CorruptLine(1))));
     }
 
     #[test]
