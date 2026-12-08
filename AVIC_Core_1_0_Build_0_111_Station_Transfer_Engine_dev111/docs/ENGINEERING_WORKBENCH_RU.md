@@ -1,23 +1,47 @@
-# Unified Engineering Workbench — DEV47
+# AVIC Engineering Workbench — целевая спецификация
 
-## Общая оболочка
-Основная оболочка находится в `avic_core/ui/static/index.html`. Она содержит левую навигацию, центральную рабочую область, вкладки и инспектор. Scheduler в DEV47 открывается в центральной области через штатную навигацию и не использует отдельный HTML-документ.
+**Эталон полноты инженерной модели:** Niagara 5.  
+**Реализация интерфейса:** HTML / CSS / JavaScript.  
+**Владение моделью и сервисами:** Rust Engineering Core.
 
-## Интегрированные рабочие пространства
-- Engineering Tree: Project → Station → Physical Network → Protocol Channel → Device → Point.
-- Network onboarding: BACnet/IP discovery и отдельные read-only операции.
-- Web Pages: отдельный редактор страниц `/pages`.
-- Graphics: отдельный редактор `/graphics`, который DEV46 встраивал через iframe в Web Pages Editor.
-- Scheduler: центральное рабочее место Workbench в DEV47.
+## Оболочка
 
-## Важная архитектурная оговорка
-Единая оболочка ещё не означает единую модель всех документов. DEV47 устраняет изоляцию только для Scheduler UI. Web Pages и Graphics пока сохраняют отдельные модели и отдельные редакторы; iframe-интеграция DEV46 не считается окончательным решением.
+- Верхнее меню и панель команд.
+- Левая навигационная полоса с переключаемым деревом проекта и палитрой.
+- Центральная общая рабочая область с вкладками и несколькими представлениями одного объекта.
+- Нижний Inspector / Property Sheet.
+- Разделители панелей с изменением размеров мышью и сохранением layout.
+- RU/EN локализация без дублирования инженерной модели.
+- Чистая светлая тема, серое выделение, тонкая типографика, цветные статусы и иконки.
+- Контекстное меню правой кнопкой и меню действий для каждого поддерживаемого узла дерева.
 
-## Дальнейшая цель
-Перевести все редакторы на общий document host: единые вкладки, unsaved-state, autosave/recovery, undo/redo, shared selection, property inspector, command palette, object bindings и единые серверные права.
+## Единое дерево
 
-## DEV51 — Locator, View Changer и Palette
+Project → Station → Network → Driver / Protocol Channel → Controller / Device → Points.
 
-В DEV51 левую панель можно переключать между Навигатором и Палитрой. Locator Bar принимает название раздела либо видимое имя/ID объекта из текущего дерева. Кнопки «назад/вперёд» и Alt+Left/Alt+Right перемещают по истории открытых страниц. View Changer направляет к доступным представлениям: свойства, список точек, Wiresheet/FBD, PX/мнемосхема, Scheduler, Alarm Console и History/Trend. Правый клик по разделу дерева открывает команды навигации; правый клик по инженерному объекту — объектное меню.
+Узел и все его представления используют один canonical object ID. Live value, quality и timestamp отображаются из Station Runtime и не являются локально выдуманными UI значениями.
 
-Палитра DEV51 пока является каталогом-навигатором, а не полноценным drag-and-drop Palette IQVISION. Фактическая вставка блоков/символов и bindings будет приниматься только после реализации редактора и сохранения модели.
+## Общая рабочая модель
+
+Graphics, Web Pages, FBD/Wiresheet, Scheduler, Alarm/Event Console, History/Trends, Point Manager, Network Manager и Security используют общий Document Host:
+- единые вкладки и navigation history;
+- единый unsaved-state, autosave/recovery и revision control;
+- общие selection, property inspector и command palette;
+- typed object bindings и единые server-side permissions;
+- audit/correlation для изменяющих действий.
+
+## Связь с ядром
+
+Workbench обращается к Rust API через аутентифицированный gateway. Он не владеет runtime state, не запускает C Worker и не отправляет физические команды напрямую. Все команды проходят Rust Command Ownership и проверки Authority/Lease, Priority Arbitration/Fencing, Generation, Quality и Interlock.
+
+## Безопасность
+
+- Server-side RBAC на уровне объектов и действий.
+- Защищённые сессии, CSRF/origin controls и аудит.
+- Секреты вводятся через защищённые поля и сохраняются только в SecretStore.
+- Никаких скрытых master/developer backdoors.
+- Read-only discovery до явного подтверждения назначения и владения объектом.
+
+## Критерии приёмки
+
+Каждый видимый пункт меню, контекстное действие, редактор и переход должен иметь работающий путь, проверяемый результат, ошибочное состояние и тест. Пустые кнопки и фиктивные данные запрещены. Реализация должна быть проверена на Windows и поддерживаемых Linux targets. Наличие HTML-макета не означает готовность сервиса.
