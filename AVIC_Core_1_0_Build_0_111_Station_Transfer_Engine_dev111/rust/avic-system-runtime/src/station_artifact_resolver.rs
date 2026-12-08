@@ -816,15 +816,6 @@ mod windows_trust_io {
         parent: Handle,
         name: &str,
     ) -> Result<OwnedNtHandle, ArtifactResolveError> {
-        Ok(file)
-    }
-
-    fn read_trusted_file_at(
-        parent: Handle,
-        name: &str,
-        max_bytes: usize,
-    ) -> Result<Vec<u8>, ArtifactResolveError> {
-        let file = open_trusted_file_handle(parent, name)?;
         if name.is_empty()
             || name.chars().any(|ch| matches!(ch, '\\' | '/' | ':'))
             || name == "."
@@ -887,6 +878,15 @@ mod windows_trust_io {
                 "windows_artifact_file_type_invalid",
             ));
         }
+        Ok(file)
+    }
+
+    fn read_trusted_file_at(
+        parent: Handle,
+        name: &str,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, ArtifactResolveError> {
+        let file = open_trusted_file_handle(parent, name)?;
         let before: FileStandardInfo =
             query_handle_info(file.raw(), FILE_STANDARD_INFO_CLASS)?;
         let basic_before: FileBasicInfo =
