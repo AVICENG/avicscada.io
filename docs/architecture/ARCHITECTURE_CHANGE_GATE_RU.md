@@ -1,7 +1,7 @@
 # Обязательная архитектурная сверка при каждом изменении AVIC
 
 **Статус:** обязательный инженерный процесс  
-**Применение:** каждый commit, PR, исправление, добавление функции, изменение конфигурации, схемы, API, протокола, теста или документации, влияющее на поведение/границы системы.
+**Применение:** каждый commit, PR, исправление, добавление функции, изменение конфигурации, схемы, API, протокола, теста или документации, влияющее на поведение или границы системы.
 
 ## Правило без исключений
 
@@ -18,7 +18,7 @@
 3. Проверить:
    - не нарушается ли разделение Control Plane / Data Plane;
    - не появляется ли второй владелец процесса, восстановления, состояния или физических команд;
-   - сохраняются ли границы Python Core, Rust Supervisor, Rust Station Runtime и C Workers;
+   - соблюдаются ли границы HTML/JavaScript Workbench, Rust Engineering Core, Rust Supervisor, Rust Station Runtime и C Workers;
    - не смешиваются ли Host Control IPC, Worker Data/Control IPC и Station Protocol;
    - соблюдаются ли quality/timestamp/generation/sequence и правила совместимости;
    - учтены ли безопасность, права, fencing, backpressure, bounded queues и resource isolation;
@@ -82,7 +82,7 @@ PR не считается готовым к merge, если:
 
 ## Дополнительный обязательный gate: Command Engine и публикация
 
-Для изменений, затрагивающих команды, точки, FBD, драйверы, deployment, alarms или межстанционное управление, сверять также разделы 5 и 14 ADR:
+Для изменений, затрагивающих команды, точки, FBD, драйверы, deployment, alarms или межстанционное управление, сверять также разделы 5–8 ADR:
 - все источники проходят единый Rust Command Ownership; прямые обходы запрещены;
 - проверка Authority/Lease, arbitration/fencing, generation/quality/interlock выполняется в установленном порядке;
 - Release/R​​elinquish адресный и вызывает повторный арбитраж;
@@ -95,4 +95,4 @@ PR не считается готовым к merge, если:
 
 ## Исполняемый контроль в CI
 
-.github/workflows/architecture-gate.yml проверяет наличие заполненных архитектурных секций и отмеченных обязательных пунктов в теле каждого PR. Этот CI check должен быть настроен как required status check в branch protection для main. Сам workflow не может заменить настройку branch protection на стороне GitHub. Любое исключение — только отдельное ADR с ограниченной областью и сроком.
+`.github/workflows/architecture-gate.yml` проверяет наличие заполненных архитектурных секций и отмеченных обязательных пунктов в теле каждого PR. Этот CI check должен быть настроен как required status check в branch protection для main. Сам workflow не может заменить настройку branch protection на стороне GitHub. Любое исключение — только отдельное ADR с ограниченной областью и сроком.
