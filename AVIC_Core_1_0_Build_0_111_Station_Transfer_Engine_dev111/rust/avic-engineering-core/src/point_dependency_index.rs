@@ -47,10 +47,51 @@ pub enum PointDependencyIndexError {
     InvalidReference(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StationFbdCompileError {
+    Dependency(PointDependencyIndexError),
+    Compile(crate::CompileError),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct PointDependencyIndex {
     by_point: BTreeMap<String, Vec<PointDependency>>,
     by_fbd_block: BTreeMap<(String, String), Vec<PointDependency>>,
+}
+
+/// Compile one application only after validating its Station Point bindings
+/// against the same Project + Station + Binding snapshot.
+pub fn compile_station_application(
+    project: &SystemProject,
+    station_document: &StationDomainDocument,
+    station_id: &str,
+    binding_documents: &[StationBindingDocument],
+    registry: &BlockTypeRegistry,
+) -> Result<crate::FbdIr, StationFbdCompileError> {
+    let index = PointDependencyIndex::build(
+        project,
+        station_document,
+        station_id,
+        binding_documents,
+        registry,
+    )
+    .map_err(StationFbdCompileError::Dependency)?;
+    index
+        .validate_required_inputs(project, station_document, station_id, registry)
+        .map_err(StationFbdCompileError::Dependency)?;
+    let application = project
+        .applications
+        .iter()
+        .find(|application| application.id == station_document.application_id)
+        .ok_or_else(|| {
+            StationFbdCompileError::Dependency(PointDependencyIndexError::ApplicationNotFound)
+        })?;
+    crate::compile_graph_with_external_inputs(
+        registry,
+        &application.graph,
+        &index.external_input_ports(),
+    )
+    .map_err(StationFbdCompileError::Compile)
 }
 
 impl PointDependencyIndex {
@@ -541,6 +582,14 @@ mod tests {
                 port_id: "IN".into(),
             })
         );
+    }
+
+    #[test]
+    fn station_compile_accepts_complete_external_point_bindings() {
+        let (project, station, registry) = fixture();
+        let ir = compile_station_application(&project, &station, "s", &[bindings()], &registry)
+            .expect("the Station Point binding completes the required FBD input");
+        assert_eq!(ir.blocks.len(), 1);
     }
 
     #[test]
