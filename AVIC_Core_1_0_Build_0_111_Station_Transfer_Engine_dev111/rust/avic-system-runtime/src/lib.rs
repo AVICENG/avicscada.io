@@ -220,6 +220,7 @@ fn validate_verified_artifact_worker_admission(
     Ok(())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkerSpec {
     pub id: String,
     pub executable: PathBuf,
