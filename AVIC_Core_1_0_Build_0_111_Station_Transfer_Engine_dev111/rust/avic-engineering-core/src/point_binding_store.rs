@@ -440,7 +440,11 @@ impl DurablePointBindingStore {
             let bytes = read_limited(&entry.path(), MAX_BINDING_DOCUMENT_BYTES + 1024 * 1024)?;
             let envelope: BindingEnvelope = serde_json::from_slice(&bytes)
                 .map_err(|e| PointBindingStoreError::CorruptStore(e.to_string()))?;
-            let expected_parent = revision.checked_sub(1);
+            let expected_parent = if revision == 1 {
+                None
+            } else {
+                revision.checked_sub(1)
+            };
             if envelope.schema_version != SCHEMA_VERSION
                 || envelope.record.project_id != project_id
                 || envelope.record.application_id != application_id
