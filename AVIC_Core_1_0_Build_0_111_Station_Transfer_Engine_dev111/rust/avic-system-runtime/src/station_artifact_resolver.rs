@@ -1299,6 +1299,28 @@ mod windows_trust_io {
         Ok(buffer)
     }
 
+    fn trusted_installer_sid() -> Result<AlignedBuffer, ArtifactResolveError> {
+        // NT SERVICE\\TrustedInstaller (S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464).
+        let bytes: [u8; 28] = [
+            1, 5, 0, 0, 0, 0, 0, 5,
+            0x55, 0x8f, 0xf2, 0x38, 0x59, 0x4d, 0x04, 0xcb,
+            0x9c, 0x6a, 0x1d, 0x6d, 0x17, 0x9b, 0x7d, 0x6e,
+            0x40, 0x12, 0x3e, 0x87,
+        ];
+        let mut buffer = AlignedBuffer::new(bytes.len());
+        unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), buffer.as_mut_ptr(), bytes.len()) };
+        buffer.byte_len = bytes.len();
+        if validate_sid_bytes(&bytes)? != bytes.len()
+            || unsafe { IsValidSid(buffer.as_mut_ptr().cast()) } == 0
+            || unsafe { GetLengthSid(buffer.as_mut_ptr().cast()) } as usize != bytes.len()
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_trusted_installer_sid_invalid",
+            ));
+        }
+        Ok(buffer)
+    }
+
     fn validate_owner_sid(owner: Sid, expected: Sid) -> Result<(), ArtifactResolveError> {
         if owner.is_null() || expected.is_null() {
             return Err(ArtifactResolveError::InvalidTrustConfig(
@@ -1404,6 +1426,7 @@ mod windows_trust_io {
         admins_sid: Sid,
         users_sid: Sid,
         world_sid: Sid,
+        trusted_installer_sid: Sid,
     ) -> Result<(), ArtifactResolveError> {
         if dacl.is_null() {
             return Err(ArtifactResolveError::InvalidTrustConfig(
@@ -1494,7 +1517,8 @@ mod windows_trust_io {
                     (mapped_mask & FORBIDDEN_WRITE_OR_DELETE_MASK) != 0;
                 let trusted_write_principal = sid_equal_bounded(sid_ptr, process_sid)
                     || sid_equal_bounded(sid_ptr, system_sid)
-                    || sid_equal_bounded(sid_ptr, admins_sid);
+                    || sid_equal_bounded(sid_ptr, admins_sid)
+                    || sid_equal_bounded(sid_ptr, trusted_installer_sid);
 
                 // Do not blacklist only Everyone/BUILTIN\\Users: a custom SID
                 // (including a local or domain account) can receive the same
@@ -1533,6 +1557,7 @@ mod windows_trust_io {
         let mut admins = well_known_sid(26)?;
         let mut users = well_known_sid(27)?;
         let mut world = well_known_sid(1)?;
+        let mut trusted_installer = trusted_installer_sid()?;
 
         let mut owner: Sid = ptr::null_mut();
         let mut dacl: AclPtr = ptr::null_mut();
@@ -1555,7 +1580,13 @@ mod windows_trust_io {
             ));
         }
         let _descriptor = OwnedSecurityDescriptor(descriptor);
-        validate_owner_sid(owner, process_sid.as_ptr())?;
+        if validate_owner_sid(owner, process_sid.as_ptr()).is_err()
+            && validate_owner_sid(owner, trusted_installer.as_mut_ptr().cast()).is_err()
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_trust_object_owner_mismatch",
+            ));
+        }
         validate_dacl(
             dacl,
             process_sid.as_ptr(),
@@ -1563,6 +1594,7 @@ mod windows_trust_io {
             admins.as_mut_ptr().cast(),
             users.as_mut_ptr().cast(),
             world.as_mut_ptr().cast(),
+            trusted_installer.as_mut_ptr().cast(),
         )
     }
 
@@ -1571,11 +1603,13 @@ mod windows_trust_io {
         process_sid: Sid,
         system_sid: Sid,
         admins_sid: Sid,
+        trusted_installer_sid: Sid,
     ) -> Result<(), ArtifactResolveError> {
         if owner.is_null()
             || (validate_owner_sid(owner, process_sid).is_err()
                 && validate_owner_sid(owner, system_sid).is_err()
-                && validate_owner_sid(owner, admins_sid).is_err())
+                && validate_owner_sid(owner, admins_sid).is_err()
+                && validate_owner_sid(owner, trusted_installer_sid).is_err())
         {
             return Err(ArtifactResolveError::InvalidTrustConfig(
                 "windows_trust_ancestor_owner_invalid",
@@ -1598,6 +1632,7 @@ mod windows_trust_io {
         let mut admins = well_known_sid(26)?;
         let mut users = well_known_sid(27)?;
         let mut world = well_known_sid(1)?;
+        let mut trusted_installer = trusted_installer_sid()?;
 
         let mut owner: Sid = ptr::null_mut();
         let mut dacl: AclPtr = ptr::null_mut();
@@ -1625,6 +1660,7 @@ mod windows_trust_io {
             process_sid.as_ptr(),
             system.as_mut_ptr().cast(),
             admins.as_mut_ptr().cast(),
+            trusted_installer.as_mut_ptr().cast(),
         )?;
         validate_dacl(
             dacl,
@@ -1633,6 +1669,7 @@ mod windows_trust_io {
             admins.as_mut_ptr().cast(),
             users.as_mut_ptr().cast(),
             world.as_mut_ptr().cast(),
+            trusted_installer.as_mut_ptr().cast(),
         )
     }
 
@@ -1909,16 +1946,19 @@ mod windows_trust_io {
             let service = current_process_user_sid().unwrap();
             let mut system = well_known_sid(22).unwrap();
             let mut admins = well_known_sid(26).unwrap();
+            let mut trusted_installer = trusted_installer_sid().unwrap();
             for sid in [
                 service.as_ptr(),
                 system.as_mut_ptr().cast(),
                 admins.as_mut_ptr().cast(),
+                trusted_installer.as_mut_ptr().cast(),
             ] {
                 validate_ancestor_owner_sid(
                     sid,
                     service.as_ptr(),
                     system.as_mut_ptr().cast(),
                     admins.as_mut_ptr().cast(),
+                    trusted_installer.as_mut_ptr().cast(),
                 )
                 .unwrap();
             }
@@ -1935,6 +1975,7 @@ mod windows_trust_io {
                 service.as_ptr(),
                 system.as_mut_ptr().cast(),
                 admins.as_mut_ptr().cast(),
+                trusted_installer.as_mut_ptr().cast(),
             )
             .is_err());
         }
@@ -1952,6 +1993,7 @@ mod windows_trust_io {
             let mut admins = well_known_sid(26).unwrap();
             let mut users = well_known_sid(27).unwrap();
             let mut world = well_known_sid(1).unwrap();
+            let mut trusted_installer = trusted_installer_sid().unwrap();
             let mut acl_storage = AlignedBuffer::new(1024);
             let acl = acl_storage.as_mut_ptr().cast::<Acl>();
             assert_ne!(unsafe { InitializeAcl(acl, 1024, 2) }, 0);
@@ -1966,6 +2008,7 @@ mod windows_trust_io {
                 admins.as_mut_ptr().cast(),
                 users.as_mut_ptr().cast(),
                 world.as_mut_ptr().cast(),
+                trusted_installer.as_mut_ptr().cast(),
             )
             .unwrap();
         }
@@ -1977,6 +2020,7 @@ mod windows_trust_io {
             let mut admins = well_known_sid(26).unwrap();
             let mut users = well_known_sid(27).unwrap();
             let mut world = well_known_sid(1).unwrap();
+            let mut trusted_installer = trusted_installer_sid().unwrap();
 
             // A syntactically valid custom SID (S-1-5-21), not one of the
             // explicitly trusted write principals.
@@ -2007,6 +2051,7 @@ mod windows_trust_io {
                 admins.as_mut_ptr().cast(),
                 users.as_mut_ptr().cast(),
                 world.as_mut_ptr().cast(),
+                trusted_installer.as_mut_ptr().cast(),
             ).is_err());
         }
 
