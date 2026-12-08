@@ -18,6 +18,7 @@ pub mod project_model;
 pub mod project_store;
 pub mod station_model;
 pub mod transaction_manifest;
+pub mod transactional_engineering_store;
 mod station_tree_api;
 pub mod tree_api;
 
