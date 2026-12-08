@@ -871,6 +871,9 @@ mod tests {
     use avic_engineering_core::{
         durable_project_store::DurableProjectStore,
         engineering_tree_service::EngineeringTreeReadService,
+        transactional_engineering_store::{
+            EngineeringConfigurationSnapshot, TransactionalEngineeringStore,
+        },
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
         standard_logic_block_registry,
         station_model::{
@@ -906,45 +909,49 @@ mod tests {
                 pages: vec![],
             }],
         };
-        let store = DurableProjectStore::open(root.path()).unwrap();
-        store.create(project, "test-engineer", &registry).unwrap();
+        let store = TransactionalEngineeringStore::open(root.path()).unwrap();
         store
-            .create_station_domain(
-                StationDomainDocument {
-                    schema_version: STATION_MODEL_SCHEMA_VERSION,
-                    project_id: "site-a".into(),
-                    application_id: "scada-app".into(),
-                    application_revision: 1,
-                    revision: 1,
-                    driver_catalog: vec![],
-                    stations: vec![Station {
-                        id: "station-a".into(),
-                        name: "Main Station".into(),
+            .commit(
+                "http-fixture-generation-1",
+                None,
+                &EngineeringConfigurationSnapshot {
+                    project,
+                    stations: vec![StationDomainDocument {
+                        schema_version: STATION_MODEL_SCHEMA_VERSION,
+                        project_id: "site-a".into(),
+                        application_id: "scada-app".into(),
+                        application_revision: 1,
                         revision: 1,
-                        networks: vec![],
-                        points: vec![Point {
-                            id: "space.temp".into(),
-                            name: "Space Temperature".into(),
+                        driver_catalog: vec![],
+                        stations: vec![Station {
+                            id: "station-a".into(),
+                            name: "Main Station".into(),
                             revision: 1,
-                            value_type: PointValueType {
-                                scalar: ScalarType::F64,
-                                dimension: UnitDimension::Temperature,
-                                unit_code: "degC".into(),
-                            },
-                            direction: PointDirection::Input,
-                            access: PointAccess::ReadOnly,
-                            owner: PointOwner::Virtual,
-                            quality_semantics: QualitySemantics::NotProvidedBySource,
+                            networks: vec![],
+                            points: vec![Point {
+                                id: "space.temp".into(),
+                                name: "Space Temperature".into(),
+                                revision: 1,
+                                value_type: PointValueType {
+                                    scalar: ScalarType::F64,
+                                    dimension: UnitDimension::Temperature,
+                                    unit_code: "degC".into(),
+                                },
+                                direction: PointDirection::Input,
+                                access: PointAccess::ReadOnly,
+                                owner: PointOwner::Virtual,
+                                quality_semantics: QualitySemantics::NotProvidedBySource,
+                            }],
                         }],
+                        discovery_inbox: vec![],
                     }],
-                    discovery_inbox: vec![],
+                    bindings: vec![],
                 },
                 "test-engineer",
                 &registry,
             )
             .unwrap();
-        let service = EngineeringTreeReadService::new(store, registry);
-        (router(service), root)
+        (router_with_transactional_store(store, registry), root)
     }
 
     fn authorized(router: Router) -> Router {
