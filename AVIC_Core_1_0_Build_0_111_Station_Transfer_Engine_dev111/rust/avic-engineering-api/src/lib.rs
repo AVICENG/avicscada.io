@@ -515,6 +515,7 @@ fn map_read_error(error: EngineeringTreeReadError) -> ApiError {
         EngineeringTreeReadError::Projection(TreeError::InvalidPageSize) => {
             ApiError::BadRequest("Pagination limit is outside the allowed range")
         }
+        EngineeringTreeReadError::Transactional(_) => ApiError::Internal,
         _ => ApiError::Internal,
     }
 }
