@@ -340,10 +340,7 @@ impl BlockTypeRegistry {
     /// Validate a graph while it is being engineered. Required inputs may be
     /// supplied later by Station Point bindings; compiler/activation validation
     /// must still call validate_graph or the aggregate binding-aware validator.
-    pub fn validate_graph_structure(
-        &self,
-        graph: &FbdGraph,
-    ) -> Result<(), GraphValidationError> {
+    pub fn validate_graph_structure(&self, graph: &FbdGraph) -> Result<(), GraphValidationError> {
         self.validate_graph_with_input_completeness(graph, false)
     }
 
@@ -355,8 +352,11 @@ impl BlockTypeRegistry {
         external_inputs: &BTreeSet<(String, String)>,
     ) -> Result<(), GraphValidationError> {
         self.validate_graph_structure(graph)?;
-        let blocks: BTreeMap<&str, &GraphBlock> =
-            graph.blocks.iter().map(|block| (block.id.as_str(), block)).collect();
+        let blocks: BTreeMap<&str, &GraphBlock> = graph
+            .blocks
+            .iter()
+            .map(|block| (block.id.as_str(), block))
+            .collect();
         let mut occupied: BTreeSet<(String, String)> = graph
             .connections
             .iter()
@@ -1225,7 +1225,9 @@ mod tests {
         assert_eq!(registry.validate_graph_structure(&missing_wire), Ok(()));
         let external_inputs = BTreeSet::from([("logic".to_owned(), "in".to_owned())]);
         assert!(compile_graph(&registry, &missing_wire).is_err());
-        assert!(compile_graph_with_external_inputs(&registry, &missing_wire, &external_inputs).is_ok());
+        assert!(
+            compile_graph_with_external_inputs(&registry, &missing_wire, &external_inputs).is_ok()
+        );
         let dangling = FbdGraph {
             blocks: vec![block("logic", "avic.test.logic")],
             connections: vec![wire("wire-1", "absent", "logic")],
