@@ -5,7 +5,10 @@
 //! Legacy DurableProjectStore files remain readable during staged migration;
 //! they are not silently mixed with this store's committed generation.
 use crate::point_binding_store::StationBindingDocument;
-use crate::point_dependency_index::{PointDependencyIndex, PointDependencyIndexError};
+use crate::point_dependency_index::{
+    compile_station_application, PointDependencyIndex, PointDependencyIndexError,
+    StationFbdCompileError,
+};
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
 use crate::station_model::{
     decode_station_document, encode_station_document, StationDomainDocument,
@@ -36,6 +39,22 @@ pub struct EngineeringConfigurationSnapshot {
     pub bindings: Vec<StationBindingDocument>,
 }
 
+/// FBD compilation result derived from one immutable committed snapshot.
+/// The generation and revisions travel with the IR so a future Artifact builder
+/// can reject stale/mixed Station outputs before Stage/Activate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompiledStationApplication {
+    pub snapshot_generation: String,
+    pub project_id: String,
+    pub project_revision: u64,
+    pub application_id: String,
+    pub application_revision: u64,
+    pub station_id: String,
+    pub station_revision: u64,
+    pub station_document_revision: u64,
+    pub ir: crate::FbdIr,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineeringSnapshotStoreError {
     InvalidActor,
@@ -43,6 +62,7 @@ pub enum EngineeringSnapshotStoreError {
     Project(String),
     Station(String),
     Dependency(PointDependencyIndexError),
+    Compilation(StationFbdCompileError),
     Transaction(TransactionStoreError),
     MissingResource(String),
     CorruptSnapshot(String),
@@ -137,6 +157,57 @@ impl TransactionalEngineeringStore {
             ));
         }
         Ok(Some((manifest.transaction_id, snapshot, meta.actor)))
+    }
+
+    /// Compile every Station execution context from exactly one committed
+    /// Project + Station + Binding generation. This is a compiler boundary,
+    /// not yet a signed Station Artifact or a Deployment Stage operation.
+    pub fn compile_current_station_applications(
+        &self,
+        registry: &BlockTypeRegistry,
+    ) -> Result<Option<Vec<CompiledStationApplication>>, EngineeringSnapshotStoreError> {
+        let Some((generation, snapshot, _actor)) = self.load_current(registry)? else {
+            return Ok(None);
+        };
+        let mut compiled = Vec::new();
+        for station_document in &snapshot.stations {
+            for station in &station_document.stations {
+                let bindings = snapshot
+                    .bindings
+                    .iter()
+                    .filter(|binding| {
+                        binding.project_id == snapshot.project.id
+                            && binding.application_id == station_document.application_id
+                            && binding.station_id == station.id
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let ir = compile_station_application(
+                    &snapshot.project,
+                    station_document,
+                    &station.id,
+                    &bindings,
+                    registry,
+                )
+                .map_err(EngineeringSnapshotStoreError::Compilation)?;
+                compiled.push(CompiledStationApplication {
+                    snapshot_generation: generation.clone(),
+                    project_id: snapshot.project.id.clone(),
+                    project_revision: snapshot.project.revision,
+                    application_id: station_document.application_id.clone(),
+                    application_revision: station_document.application_revision,
+                    station_id: station.id.clone(),
+                    station_revision: station.revision,
+                    station_document_revision: station_document.revision,
+                    ir,
+                });
+            }
+        }
+        compiled.sort_by(|left, right| {
+            (&left.application_id, &left.station_id)
+                .cmp(&(&right.application_id, &right.station_id))
+        });
+        Ok(Some(compiled))
     }
 
     pub fn verify(&self) -> Result<(), EngineeringSnapshotStoreError> {
@@ -583,6 +654,37 @@ mod tests {
             Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
         ));
         assert!(store.load_current(&registry).unwrap().is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn compiles_all_station_contexts_from_one_pinned_generation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        let mut second_station = snapshot.stations[0].stations[0].clone();
+        second_station.id = "s2".into();
+        second_station.name = "Second Station".into();
+        snapshot.stations[0].stations.push(second_station);
+        let mut second_binding = snapshot.bindings[0].clone();
+        second_binding.station_id = "s2".into();
+        second_binding.bindings[0].binding_id = "b2".into();
+        snapshot.bindings.push(second_binding);
+
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "test-engineer", &registry)
+            .unwrap();
+        let compiled = store
+            .compile_current_station_applications(&registry)
+            .unwrap()
+            .unwrap();
+        assert_eq!(compiled.len(), 2);
+        assert!(compiled.iter().all(|item| item.snapshot_generation == "generation-1"));
+        assert_eq!(
+            compiled.iter().map(|item| item.station_id.as_str()).collect::<Vec<_>>(),
+            vec!["s", "s2"]
+        );
+        assert!(compiled.iter().all(|item| item.ir.combinational_order == vec!["sink"]));
         fs::remove_dir_all(root).unwrap();
     }
 
