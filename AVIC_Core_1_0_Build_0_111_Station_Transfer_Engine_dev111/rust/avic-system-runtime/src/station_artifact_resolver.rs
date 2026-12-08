@@ -908,6 +908,25 @@ mod windows_trust_io {
                 ));
             }
             if header.ace_type == ACCESS_ALLOWED_ACE_TYPE {
+                let mapped_mask = map_file_rights(mask);
+                let grants_write_or_delete =
+                    (mapped_mask & FORBIDDEN_WRITE_OR_DELETE_MASK) != 0;
+                let trusted_write_principal = sid_equal_bounded(sid_ptr, process_sid)
+                    || sid_equal_bounded(sid_ptr, system_sid)
+                    || sid_equal_bounded(sid_ptr, admins_sid);
+
+                // Do not blacklist only Everyone/BUILTIN\\Users: a custom SID
+                // (including a local or domain account) can receive the same
+                // write/delete rights. Any principal outside the explicit
+                // service/System/Administrators allowlist must be read-only.
+                if grants_write_or_delete && !trusted_write_principal {
+                    return Err(ArtifactResolveError::InvalidTrustConfig(
+                        "windows_acl_untrusted_principal_write_access",
+                    ));
+                }
+
+                // Keep explicit broad-principal detection as a stable,
+                // more-specific diagnostic for the common insecure ACL case.
                 let broad =
                     sid_equal_bounded(sid_ptr, users_sid) || sid_equal_bounded(sid_ptr, world_sid);
                 if is_forbidden_broad_principal(mask, broad) {
@@ -915,11 +934,6 @@ mod windows_trust_io {
                         "windows_acl_broad_principal_write_access",
                     ));
                 }
-                // Retain explicit service/system administrators in the
-                // allowlist; other read-only principals are harmless.
-                let _trusted_service_principal = sid_equal_bounded(sid_ptr, process_sid)
-                    || sid_equal_bounded(sid_ptr, system_sid)
-                    || sid_equal_bounded(sid_ptr, admins_sid);
             }
         }
         Ok(())
@@ -1010,6 +1024,16 @@ mod windows_trust_io {
             assert!(is_forbidden_broad_principal(GENERIC_ALL, true));
             assert!(!is_forbidden_broad_principal(GENERIC_READ, true));
             assert!(!is_forbidden_broad_principal(GENERIC_WRITE, false));
+        }
+
+        #[test]
+        fn arbitrary_non_allowlisted_sid_cannot_receive_write_or_delete_rights() {
+            let write_mask = map_file_rights(GENERIC_WRITE);
+            let delete_mask = map_file_rights(DELETE_RIGHT);
+            assert_ne!(write_mask & FORBIDDEN_WRITE_OR_DELETE_MASK, 0);
+            assert_ne!(delete_mask & FORBIDDEN_WRITE_OR_DELETE_MASK, 0);
+            // The allowlist is identity-based, not a short list of broad
+            // built-in groups; every other SID is rejected by validate_dacl.
         }
 
         #[test]
