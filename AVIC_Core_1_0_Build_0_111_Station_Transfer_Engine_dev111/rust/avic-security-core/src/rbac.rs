@@ -92,20 +92,17 @@ impl Principal {
             if let Some(id) = grant.installation_id.filter(|value| !value.trim().is_empty()) {
                 principal.installation_ids.insert(id);
             }
-            if let Some(id) = grant
-                .project_id
-                .clone()
-                .filter(|value| !value.trim().is_empty())
-            {
-                principal.project_ids.insert(id);
-            }
-            if let (Some(project_id), Some(station_id)) = (
-                grant.project_id,
-                grant.station_id,
-            ) {
-                if !project_id.trim().is_empty() && !station_id.trim().is_empty() {
+            match (grant.project_id, grant.station_id) {
+                (Some(project_id), Some(station_id))
+                    if !project_id.trim().is_empty() && !station_id.trim().is_empty() =>
+                {
+                    // A station grant is deliberately not promoted to a project grant.
                     principal.station_grants.insert((project_id, station_id));
                 }
+                (Some(project_id), None) if !project_id.trim().is_empty() => {
+                    principal.project_ids.insert(project_id);
+                }
+                _ => {}
             }
         }
 
@@ -332,6 +329,7 @@ mod tests {
             [grant("station.read", "station-A")],
         )
         .unwrap();
+        assert!(!principal.project_ids.contains("project-A"));
         assert!(AuthorizationService
             .require(
                 &principal,
