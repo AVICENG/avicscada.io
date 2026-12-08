@@ -17,50 +17,50 @@ report() {
 while IFS= read -r -d '' path; do
   report "$path"
 done < <(
-  find "$stage_root" -type f \(
-    -iname '*.py' -o
-    -iname '*.pyc' -o
-    -iname '*.pyo' -o
-    -iname '*.pyd' -o
-    -iname '*.pyz' -o
-    -iname '*.whl' -o
-    -iname '*.egg' -o
-    -iname 'python' -o
-    -iname 'python3' -o
-    -iname 'python.exe' -o
-    -iname 'pythonw.exe' -o
-    -iname 'pip' -o
-    -iname 'pip3' -o
-    -iname 'pip.exe' -o
-    -iname 'pytest' -o
-    -iname 'pytest.exe' -o
-    -name 'pyproject.toml' -o
-    -name 'setup.py' -o
-    -name 'setup.cfg' -o
-    -name 'requirements.txt' -o
-    -name 'requirements-*.txt' -o
-    -name 'requirements_*.txt' -o
-    -name 'Pipfile' -o
-    -name 'Pipfile.lock' -o
-    -name 'poetry.lock' -o
-    -name 'uv.lock' -o
-    -name 'tox.ini' -o
-    -name 'pytest.ini' -o
-    -name '.python-version'
+  find "$stage_root" -type f \( \
+    -iname '*.py' -o \
+    -iname '*.pyc' -o \
+    -iname '*.pyo' -o \
+    -iname '*.pyd' -o \
+    -iname '*.pyz' -o \
+    -iname '*.whl' -o \
+    -iname '*.egg' -o \
+    -iname 'python' -o \
+    -iname 'python3' -o \
+    -iname 'python.exe' -o \
+    -iname 'pythonw.exe' -o \
+    -iname 'pip' -o \
+    -iname 'pip3' -o \
+    -iname 'pip.exe' -o \
+    -iname 'pytest' -o \
+    -iname 'pytest.exe' -o \
+    -name 'pyproject.toml' -o \
+    -name 'setup.py' -o \
+    -name 'setup.cfg' -o \
+    -name 'requirements.txt' -o \
+    -name 'requirements-*.txt' -o \
+    -name 'requirements_*.txt' -o \
+    -name 'Pipfile' -o \
+    -name 'Pipfile.lock' -o \
+    -name 'poetry.lock' -o \
+    -name 'uv.lock' -o \
+    -name 'tox.ini' -o \
+    -name 'pytest.ini' -o \
+    -name '.python-version' \
   \) -print0
 )
 
 while IFS= read -r -d '' path; do
   report "$path/"
 done < <(
-  find "$stage_root" -type d \(
-    -name '__pycache__' -o
-    -name '.venv' -o
-    -name 'venv' -o
-    -name 'site-packages' -o
-    -name '*.dist-info' -o
-    -name '*.egg-info' -o
-    -name '.pytest_cache'
+  find "$stage_root" -type d \( \
+    -name '__pycache__' -o \
+    -name '.venv' -o \
+    -name 'venv' -o \
+    -name 'site-packages' -o \
+    -name '*.dist-info' -o \
+    -name '*.egg-info' -o \
+    -name '.pytest_cache' \
   \) -print0
 )
 
