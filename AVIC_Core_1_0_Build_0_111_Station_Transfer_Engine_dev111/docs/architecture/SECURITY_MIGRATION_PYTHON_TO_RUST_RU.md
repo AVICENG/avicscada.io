@@ -45,6 +45,7 @@
 ## Текущая реализация
 
 - `avic-security-core::rbac` портирует Python Scope, Principal, Grant и role permission catalog с более строгой проверкой exact Station scope.
+- `avic-security-core::identity` реализует password policy (12–1024 Unicode characters, lowercase/uppercase/digit) и Argon2id PHC hash/verify с параметрами, совпадающими с Python SecurityManager: t=3, m=65536 KiB, p=2. Импортированные PHC hashes ограничены сверху этим verification budget; неизвестные алгоритмы и небезопасные параметры отклоняются.
 - `avic-security-core::audit::AuditChain` — durable JSONL-журнал: SHA-256 chain, exclusive file lock, fsync, idempotency key, fail-closed verification и API для сравнения с внешним trusted head.
 - `avic-engineering-host` открывает журнал в `<store_root>/audit/engineering-host.jsonl` до запуска HTTP listener и проверяет цепочку при старте. Ошибка открытия/проверки блокирует запуск.
 - Host middleware записывает успешную аутентификацию, отказ/недоступность аутентификатора и завершение API-запроса с HTTP status. Если запись аудита недоступна, запрос не допускается либо Host возвращает 503.
