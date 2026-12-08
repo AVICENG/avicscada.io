@@ -646,6 +646,7 @@ pub fn provision_driver_instance_transaction(
     }
 
     let manifest = crate::host_instance_table::ProvisionedManifestState {
+        verified_identity: identity.clone(),
         manifest_id: manifest_id.to_owned(),
         manifest_sha256: manifest_sha256.to_owned(),
         source_id: resolved.source_id,
@@ -916,11 +917,13 @@ impl StagedStartDriverInstance {
             }
             None
         };
-        let start_result = if let Some(serial_endpoint) = serial_endpoint.as_deref() {
-            supervisor.start_deferred_with_serial_endpoint(prepared.spec.clone(), serial_endpoint)
-        } else {
-            supervisor.start_deferred(prepared.spec.clone())
-        };
+        let start_result = supervisor.start_deferred_for_verified_artifact(
+            &manifest.verified_identity,
+            &manifest.manifest_id,
+            prepared.artifact_generation,
+            prepared.spec.clone(),
+            serial_endpoint.as_deref(),
+        );
         if start_result.is_err() {
             let reaped = match supervisor.lifecycle_state(&prepared.spec.id) {
                 Err(crate::SupervisorError::UnknownWorker(_)) => true,
