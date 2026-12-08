@@ -1756,6 +1756,47 @@ mod windows_trust_io {
             std::fs::remove_dir_all(root).unwrap();
         }
 
+        fn grant_modify_to_builtin_users(path: &std::path::Path) {
+            use std::process::Command;
+
+            // Modify is intentionally granted to BUILTIN\\Users (S-1-5-32-545).
+            // The resolver must reject this real NTFS ACL, not only synthetic ACE buffers.
+            let output = Command::new("icacls.exe")
+                .arg(path)
+                .args(["/grant", "*S-1-5-32-545:(M)"])
+                .output()
+                .expect("icacls.exe must be available on the Windows test runner");
+            assert!(
+                output.status.success(),
+                "could not set test ACL: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+
+        #[test]
+        fn trust_root_rejects_real_ntfs_users_modify_ace() {
+            let root = temporary_trust_root("users-modify-root");
+            grant_modify_to_builtin_users(&root);
+
+            assert!(open_trust_root_directory(&root).is_err());
+
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn artifact_reader_rejects_real_ntfs_users_modify_ace() {
+            let root = temporary_trust_root("users-modify-file");
+            let artifact = root.join("manifest.sig");
+            std::fs::write(&artifact, b"signed").unwrap();
+            grant_modify_to_builtin_users(&artifact);
+
+            let root_handle = open_trust_root_directory(&root).unwrap();
+            assert!(read_trusted_file_at(root_handle.raw(), "manifest.sig", 4096).is_err());
+
+            drop(root_handle);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
         fn create_directory_junction(link: &std::path::Path, target: &std::path::Path) {
             use std::process::Command;
 
