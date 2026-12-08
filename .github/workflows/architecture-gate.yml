@@ -1845,6 +1845,7 @@ jobs:
           grep -Fq 'engineering.http.authentication' "$host"
           grep -Fq 'engineering.http.request_completed' "$host"
           grep -Fq 'AuditChain::open' "$host"
+          grep -Fq 'audit_corruption_blocks_request_before_route_execution' "$host"
           grep -Fq 'append_and_verify_hash_chain' "$audit"
           grep -Fq 'ee5fc750d16e0efed541029c61904046d51b6d084fe277bdc05cfe692f5efbf2' "$audit"
           grep -Fq 'modified_record_fails_verification_and_open_fails_closed' "$audit"
