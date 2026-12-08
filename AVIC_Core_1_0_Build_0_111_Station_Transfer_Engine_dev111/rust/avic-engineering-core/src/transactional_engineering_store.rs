@@ -290,6 +290,7 @@ mod tests {
         standard_logic_block_registry, BlockTypeDescriptor, PortDescriptor, PortDirection,
         PortType, ScalarType, Unit, InputCardinality, FbdGraph, GraphBlock,
     };
+    use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn fixture() -> (EngineeringConfigurationSnapshot, BlockTypeRegistry) {
