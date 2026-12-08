@@ -1,6 +1,6 @@
 # Каноническая точка: FBD ↔ Graphics
 
-Статус: **CONTRACT IMPLEMENTED / PERSISTENCE AND HTTP API NOT IMPLEMENTED / ACCEPTANCE PENDING**.
+Статус: **FBD CONTRACT IMPLEMENTED / FBD BINDING PERSISTENCE IMPLEMENTED IN CORE / ENGINEERING HTTP API AND ARTIFACT-DEPLOYMENT INTEGRATION NOT VERIFIED / GRAPHICS PERSISTENCE NOT IMPLEMENTED / ACCEPTANCE PENDING**.
 
 ## Цель
 
@@ -61,18 +61,20 @@ rust/avic-engineering-core/src/point_binding_contract.rs:
 - запрет прямого command/write пути из Graphics;
 - запрет скрытого feedback ребра FBD output → Point binding → FBD input в том же Application.
 
-Модуль является чистым контрактом/валидатором. Он не хранит bindings и не исполняет операции. Пока нет Rust Graphics document/element store, существование Page ID и Element ID должно быть подтверждено вызывающим сервисом по доверенному сохранённому Graphics snapshot; этот валидатор не может подтвердить их существование самостоятельно.
+Модуль `point_binding_contract.rs` является чистым контрактом/валидатором и сам не хранит bindings. Для FBD bindings в Engineering Core уже существуют `DurablePointBindingStore` (load/create/CAS save/history с revision checks) и `TransactionalEngineeringStore` (Project + Station + Binding aggregate под одним manifest generation; dependency index пересобирается при commit и load). Это подтверждает наличие persistence foundation, но само по себе не доказывает, что все production read/write маршруты, Station Artifact build и Deployment Stage/Activate используют именно этот aggregate snapshot. До подтверждения сквозной интеграции нельзя объявлять binding workflow завершённым. Пока нет Rust Graphics document/element store, существование Page ID и Element ID должно быть подтверждено вызывающим сервисом по доверенному сохранённому Graphics snapshot; текущий валидатор не может подтвердить их существование самостоятельно.
 
 ## Что ещё обязательно до функционального редактора
 
-1. Rust canonical persistence для FBD input bindings и Graphics documents/elements; никаких параллельных Python stores в новой линии.
-2. Atomic CAS write API с проверкой всех revisions и аудитом; stale revision возвращает Conflict.
-3. Сервис зависимостей Point: список ссылок из FBD, Graphics/PX, alarms, history, schedules и других consumers. Удаление Point запрещено при наличии ссылок; сначала preview всех зависимостей.
-4. Read API: Point detail + binding references + typed consumer descriptors.
-5. HTML Workbench: открыть Point из дерева → FBD page/port; из FBD port → canonical Point; из Graphics element → тот же Point; backlinks и breadcrumbs.
-6. Один общий Point Property Sheet; live value/quality показываются отдельным Runtime overlay и не записываются в конфигурацию.
-7. Runtime rendering Graphics читает Point Runtime snapshot/subscription. Command widgets обращаются к Command API, никогда к Worker.
-8. Тесты persistence/restart, concurrent edit, stale revisions, broken references, type/unit mismatch, unauthorized user, deleted Point in use, generation replacement, FBD/Graphics round-trip.
+1. Подключить production Engineering read/write API к `TransactionalEngineeringStore`; проверить, что обычный Project/Station/Binding editor не пишет параллельно в legacy sidecar и не читает смешанные поколения.
+2. Доказать сквозную интеграцию `compile_station_application()` в Station Artifact build и Deployment Stage/Activate: один immutable snapshot, pinned Artifact ID/Generation и запрет Stage при незакрытых required inputs.
+3. Добавить application-wide проверку binding consumers по всем Station binding documents; два разных Station не должны занимать один и тот же FBD input (block_id + port_id) в одном Application.
+4. Реализовать Rust Graphics document/element persistence, стабильные Page/Element IDs и проверку их существования при binding commit.
+5. Реализовать Engineering HTTP API: authorized project/application/station reads, Point detail, binding references, typed consumer descriptors и транзакционные mutations с RBAC, CAS revisions и audit.
+6. Сервис зависимостей Point: список ссылок из FBD, Graphics/PX, alarms, history, schedules и других consumers. Удаление Point запрещено при наличии ссылок; сначала preview всех зависимостей.
+7. HTML Workbench: открыть Point из дерева → FBD page/port; из FBD port → canonical Point; из Graphics element → тот же Point; backlinks и breadcrumbs.
+8. Один общий Point Property Sheet; live value/quality показываются отдельным Runtime overlay и не записываются в конфигурацию.
+9. Runtime rendering Graphics читает Point Runtime snapshot/subscription. Command widgets обращаются к Command API, никогда к Worker.
+10. Тесты persistence/restart, concurrent edit, stale revisions, broken references, type/unit mismatch, unauthorized user, deleted Point in use, generation replacement, FBD/Graphics round-trip и cross-station duplicate consumer.
 
 ## Niagara 5 ориентир и границы сравнения
 
@@ -113,9 +115,9 @@ Tridium currently publicly lists for Niagara 5 a modernized Java 25 foundation, 
 | FBD graph + versioned port registry | Есть в Rust Engineering Core |
 | FBD-derived Point identity | Есть в Rust Station Model |
 | Shared typed binding validator | Реализован в этом срезе |
-| Persistent FBD external bindings | Не реализовано |
+| FBD binding persistence (sidecar + aggregate manifest store) | Реализовано в Core; production API/deploy integration pending |
 | Rust Graphics document/element model and page/element identity validation | Не реализовано |
-| Atomic binding write API / audit | Не реализовано |
+| Atomic aggregate persistence / CAS | Aggregate manifest commit реализован; HTTP mutation API + end-to-end audit pending |
 | HTML cross-navigation and editors | Не реализовано |
 | Runtime Graphics renderer / command widget | Не реализовано |
 
