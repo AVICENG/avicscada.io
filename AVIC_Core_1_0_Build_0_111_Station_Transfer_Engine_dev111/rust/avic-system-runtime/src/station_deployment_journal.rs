@@ -418,6 +418,7 @@ impl Drop for StationDeploymentJournalStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::station_deployment_envelope::StationDeploymentPhase;
     use crate::station_deployment_envelope::signature_tests::fixture_signed_envelope;
     use std::sync::atomic::{AtomicU64, Ordering};
 
