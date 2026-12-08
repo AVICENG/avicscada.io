@@ -13,6 +13,7 @@ use crate::station_manifest_set::{
 use avic_engineering_core::station_artifact_draft::StationArtifactDraft;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 pub const STATION_DEPLOYMENT_ENVELOPE_SCHEMA_VERSION: u16 = 1;
 const MAX_ENVELOPE_BYTES: usize = 64 * 1024 * 1024;
@@ -49,6 +50,11 @@ pub enum StationDeploymentEnvelopeError {
     ManifestSetNotSealed,
     ManifestSetIdentityMismatch,
     ManifestSetGenerationMismatch,
+    EnvelopeDigestInvalid,
+    InvalidSignatureEnvelope,
+    UntrustedSigningKey,
+    InvalidPublicKey,
+    SignatureVerificationFailed,
     RequiredPointUnresolved(String),
     InvalidInstallationId,
     Serialization,
@@ -186,6 +192,136 @@ fn hex_lower(bytes: &[u8]) -> String {
     output
 }
 
+
+/// Detached signature emitted by the deployment authority. The signature
+/// covers the exact bytes returned by StationDeploymentEnvelope::signing_bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeploymentSignatureEnvelope {
+    pub key_id: String,
+    pub signature_hex: String,
+}
+
+/// A dedicated allow-list for deployment-authority keys. Do not reuse the
+/// Worker-manifest allow-list: the two signing roles have different authority.
+#[derive(Clone, Debug)]
+pub struct DeploymentAuthorityTrust {
+    trusted_key_ids: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedStationDeploymentEnvelope {
+    envelope_id: String,
+    payload_sha256: String,
+    signing_key_id: String,
+}
+
+impl VerifiedStationDeploymentEnvelope {
+    pub fn envelope_id(&self) -> &str {
+        &self.envelope_id
+    }
+
+    pub fn payload_sha256(&self) -> &str {
+        &self.payload_sha256
+    }
+
+    pub fn signing_key_id(&self) -> &str {
+        &self.signing_key_id
+    }
+}
+
+impl DeploymentAuthorityTrust {
+    pub fn new(
+        trusted_key_ids: impl IntoIterator<Item = String>,
+    ) -> Result<Self, StationDeploymentEnvelopeError> {
+        let mut keys = BTreeSet::new();
+        for key_id in trusted_key_ids {
+            validate_artifact_identifier(&key_id, "invalid_deployment_key_id")
+                .map_err(|_| StationDeploymentEnvelopeError::UntrustedSigningKey)?;
+            if !keys.insert(key_id) {
+                return Err(StationDeploymentEnvelopeError::UntrustedSigningKey);
+            }
+        }
+        if keys.is_empty() {
+            return Err(StationDeploymentEnvelopeError::UntrustedSigningKey);
+        }
+        Ok(Self { trusted_key_ids: keys })
+    }
+
+    /// Verify the deployment authority's detached Ed25519 signature.
+    ///
+    /// trusted_public_key_bytes MUST be obtained by the caller from the
+    /// deployment service's protected trust store, never from the envelope,
+    /// Worker IPC, or a project-controlled path.
+    pub fn verify(
+        &self,
+        envelope: &StationDeploymentEnvelope,
+        raw_signature_envelope: &[u8],
+        trusted_public_key_bytes: &[u8],
+    ) -> Result<VerifiedStationDeploymentEnvelope, StationDeploymentEnvelopeError> {
+        use ed25519_dalek::{Signature, VerifyingKey};
+
+        if !envelope.verify_digest()? {
+            return Err(StationDeploymentEnvelopeError::EnvelopeDigestInvalid);
+        }
+        if raw_signature_envelope.is_empty() || raw_signature_envelope.len() > 4096 {
+            return Err(StationDeploymentEnvelopeError::InvalidSignatureEnvelope);
+        }
+        let signature_envelope: DeploymentSignatureEnvelope =
+            serde_json::from_slice(raw_signature_envelope)
+                .map_err(|_| StationDeploymentEnvelopeError::InvalidSignatureEnvelope)?;
+        validate_artifact_identifier(&signature_envelope.key_id, "invalid_deployment_key_id")
+            .map_err(|_| StationDeploymentEnvelopeError::InvalidSignatureEnvelope)?;
+        if !self.trusted_key_ids.contains(&signature_envelope.key_id) {
+            return Err(StationDeploymentEnvelopeError::UntrustedSigningKey);
+        }
+        let public_key: [u8; 32] = trusted_public_key_bytes
+            .try_into()
+            .map_err(|_| StationDeploymentEnvelopeError::InvalidPublicKey)?;
+        let verifying_key = VerifyingKey::from_bytes(&public_key)
+            .map_err(|_| StationDeploymentEnvelopeError::InvalidPublicKey)?;
+        let signature_bytes = decode_fixed_hex::<64>(&signature_envelope.signature_hex)
+            .map_err(|_| StationDeploymentEnvelopeError::InvalidSignatureEnvelope)?;
+        let signature = Signature::from_bytes(&signature_bytes);
+        let signing_bytes = envelope.signing_bytes()?;
+        verifying_key
+            .verify_strict(&signing_bytes, &signature)
+            .map_err(|_| StationDeploymentEnvelopeError::SignatureVerificationFailed)?;
+
+        Ok(VerifiedStationDeploymentEnvelope {
+            envelope_id: envelope.envelope_id.clone(),
+            payload_sha256: envelope.payload_sha256.clone(),
+            signing_key_id: signature_envelope.key_id,
+        })
+    }
+}
+
+fn decode_fixed_hex<const N: usize>(
+    input: &str,
+) -> Result<[u8; N], StationDeploymentEnvelopeError> {
+    if input.len() != N * 2 || !input.is_ascii() {
+        return Err(StationDeploymentEnvelopeError::InvalidSignatureEnvelope);
+    }
+    let mut output = [0u8; N];
+    for (index, byte) in output.iter_mut().enumerate() {
+        let high = hex_nibble(input.as_bytes()[index * 2])
+            .ok_or(StationDeploymentEnvelopeError::InvalidSignatureEnvelope)?;
+        let low = hex_nibble(input.as_bytes()[index * 2 + 1])
+            .ok_or(StationDeploymentEnvelopeError::InvalidSignatureEnvelope)?;
+        *byte = (high << 4) | low;
+    }
+    Ok(output)
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,6 +396,38 @@ mod tests {
         set.register_verified_manifest(&resolved).unwrap();
         set.seal_deployment_identity().unwrap();
         set
+    }
+
+
+    #[test]
+    fn deployment_authority_trust_rejects_untrusted_key_before_crypto() {
+        let trust = DeploymentAuthorityTrust::new(vec!["release-key-1".into()]).unwrap();
+        let envelope = StationDeploymentEnvelope::from_verified_manifest_set(
+            "install-a",
+            &artifact(),
+            &manifest_set(&["ahu.sat"]),
+        )
+        .unwrap();
+        let signature = br#"{"key_id":"other-key","signature_hex":"00"}"#;
+        assert_eq!(
+            trust.verify(&envelope, signature, &[0u8; 32]),
+            Err(StationDeploymentEnvelopeError::UntrustedSigningKey)
+        );
+    }
+
+    #[test]
+    fn deployment_authority_trust_rejects_malformed_signature_envelope() {
+        let trust = DeploymentAuthorityTrust::new(vec!["release-key-1".into()]).unwrap();
+        let envelope = StationDeploymentEnvelope::from_verified_manifest_set(
+            "install-a",
+            &artifact(),
+            &manifest_set(&["ahu.sat"]),
+        )
+        .unwrap();
+        assert_eq!(
+            trust.verify(&envelope, b"not-json", &[0u8; 32]),
+            Err(StationDeploymentEnvelopeError::InvalidSignatureEnvelope)
+        );
     }
 
     #[test]
