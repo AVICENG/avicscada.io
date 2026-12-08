@@ -1,0 +1,113 @@
+# Windows Station Trust Resolver — критерии реализации и приёмки
+
+Статус: **спецификация следующего этапа; реализация Windows resolver ещё не завершена**.
+
+## 1. Текущее состояние в PR #211
+
+В `rust/avic-system-runtime/src/station_artifact_resolver.rs` уже есть Windows-заготовка проверки SID/DACL через native API. Однако:
+
+- `validate_trust_root_metadata()` на Windows намеренно возвращает `windows_trust_root_handle_validation_pending`;
+- `FsStationArtifactManifestResolver::resolve()` на Windows намеренно возвращает отказ;
+- Windows-путь обхода каталогов относительно доверенного HANDLE и bounded file reader отсутствует;
+- существующие проверки DACL не должны считаться завершённой политикой доступа: запрещение записи только для Builtin Users/Everyone недостаточно, если ACL выдаёт запись произвольному постороннему SID.
+
+Fail-closed поведение сохраняется до завершения всех пунктов ниже. Нельзя включать Windows resolver простым удалением отказа.
+
+## 2. Требуемая модель доверия
+
+Trust root задаётся только конфигурацией процесса Rust Host при старте. Пути, ключи и корневые каталоги не принимаются из IPC, Worker manifest или проекта.
+
+Ожидаемая структура:
+
+```text
+<trust-root>/
+  keys/
+    <key-id>.pub
+  station-artifacts/
+    <installation-id>/
+      <project-id>/
+        <station-id>/
+          <manifest-id>/
+            manifest.json
+            manifest.sig
+```
+
+Каждый компонент идентификатора проходит существующий `validate_artifact_identifier()`. Никакие пользовательские сегменты пути не конкатенируются в абсолютный путь и не открываются повторно через обычный path-based API после проверки.
+
+## 3. HANDLE-relative traversal
+
+Реализовать отдельный Windows backend, который:
+
+1. Открывает корень тома/каталога и получает HANDLE, пригодный для дальнейшего относительного открытия.
+2. Каждый следующий компонент открывает относительно HANDLE родителя через native `NtCreateFile` / эквивалентный безопасный API с `RootDirectory`.
+3. Для каталогов требует directory object, для файлов — обычный disk file; проверяет `FileAttributeTagInformation` и отклоняет любой reparse point, включая symlink и junction.
+4. Не делает проверку пути через `std::fs::metadata`, а затем отдельное открытие по строковому пути: такая последовательность оставляет TOCTOU окно.
+5. Владение HANDLE оформляет RAII; ошибки native API переводит в стабильные внутренние коды без раскрытия чувствительных путей.
+6. Повторно проверяет тип, reparse state и security descriptor уже открытого объекта.
+
+Запрещено следовать reparse point даже если его конечная цель находится внутри trust root: политика должна быть простой и однозначной.
+
+## 4. Owner и DACL
+
+Проверка выполняется для trust root, всех каталогов-потомков, файлов манифеста, подписи и публичного ключа.
+
+- Owner каждого объекта должен совпадать с SID учётной записи, под которой работает AVIC Host. Если будет поддержан отдельный service SID, это должно быть явным отдельным режимом и тестом.
+- Null DACL и некорректный/нечитаемый security descriptor запрещены.
+- ACE разбираются с проверкой границ, типов, флагов и canonical order.
+- Запись, удаление, изменение DACL и смена владельца разрешены только доверенной service identity и явно разрешённым системным административным principals согласно зафиксированной политике.
+- Нельзя считать любой неизвестный SID безопасным только потому, что он не является Everyone или Builtin Users.
+- Generic rights сначала отображаются в file-specific rights; проверяется итоговая маска, включая DELETE, FILE_DELETE_CHILD, WRITE_DAC и WRITE_OWNER.
+- Неизвестные/неподдержанные ACE types, object ACE, callback ACE или неоднозначные флаги отклоняются до тех пор, пока для них не определена и не протестирована безопасная семантика.
+
+Необходимо проверить реальный Windows ACL порядок и deny semantics; простая проверка наличия allow ACE не заменяет проверку эффективного доступа.
+
+## 5. Bounded read и защита от гонок
+
+Для каждого файла:
+
+- Открывать с минимальными правами чтения и без разрешения на запись/удаление через share mode, достаточный для исключения конкурентной модификации на время чтения.
+- Проверять regular disk file, размер до чтения и верхние лимиты: подпись 4 KiB, публичный ключ 64 ASCII hex bytes, manifest до `MAX_STATION_MANIFEST_BYTES`.
+- Читать не более `max_bytes + 1`; проверять точное число прочитанных байтов.
+- Снимать metadata до и после чтения с одного и того же HANDLE: file ID, размер, timestamps и тип объекта. Любое изменение — отказ.
+- Не использовать unbounded `read_to_end` без предварительного и повторного контроля размера.
+- Проверять lowercase hex публичного ключа и точную длину, как в существующем Unix resolver.
+- После чтения сохранять текущий порядок: digest exact bytes → trusted key ID → Ed25519 verify_strict → JSON parse/strict schema → WorkerScope/profile/generation checks.
+
+## 6. Публичный контракт
+
+Windows реализация должна использовать тот же внешний контракт:
+
+`TrustStoreConfig::new()` → `FsStationArtifactManifestResolver::new()` → `TrustedManifestResolver::resolve()`.
+
+Нельзя создавать отдельную Windows политику доверия или ослаблять проверку подписи/идентичности по сравнению с Unix. Различаться могут только платформенные примитивы файловой системы.
+
+Ошибки остаются fail-closed и маппятся в стабильные коды `ArtifactResolveError::as_code()`. Не добавлять fallback на обычный `std::fs::read`.
+
+## 7. Обязательные Windows acceptance tests
+
+Минимальная матрица на настоящем Windows runner:
+
+1. Валидный trust root, корректный service owner/DACL, signed manifest — принимается.
+2. Неправильный owner у trust root, каждого уровня каталога, manifest, signature и public key — отклоняется.
+3. Null DACL, broad write ACE, посторонний пользовательский SID с write/delete, WRITE_DAC/WRITE_OWNER — отклоняются.
+4. Symlink, junction и reparse point на любом уровне пути — отклоняются.
+5. Каталог вместо файла, файл вместо каталога, device/non-disk object — отклоняются.
+6. Файл больше лимита, усечённый файл, файл изменённый во время чтения — отклоняются.
+7. Подмена manifest/signature/key, неверный digest, неизвестный key ID, неверная Ed25519 подпись — отклоняются.
+8. Попытка заменить каталог/файл между открытием родителя и открытия дочернего объекта не меняет объект, проверяемый resolver; проверяется handle-relative traversal.
+9. Корректный WorkerScope, профиль и generation проходят; любой mismatch отклоняется.
+10. Повторное разрешение после перезапуска процесса сохраняет те же правила доступа.
+
+Тесты должны работать на Windows CI, а не только компилироваться под `cfg(windows)`. Отдельно проверить Windows 10/11 и Windows Server, если они входят в поддерживаемую матрицу поставки.
+
+## 8. Критерий готовности
+
+Windows deployment trust считается реализованным только когда:
+
+- все перечисленные тесты реально исполняются и проходят на Windows runner;
+- отсутствует fail-closed stub в `validate_trust_root_metadata()` и `TrustedManifestResolver::resolve()`;
+- нет path-based fallback и незащищённого повторного открытия;
+- Architecture Gate подтверждает одинаковый контракт доверия для Unix и Windows;
+- тесты PR #211 зелёные.
+
+До этого Windows является обязательной целевой платформой AVIC, но именно этот путь проверки артефактов остаётся **не готовым к промышленному deployment**.
