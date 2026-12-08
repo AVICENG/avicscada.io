@@ -151,6 +151,24 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     const navWidthAfter = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--nav-width").trim());
     assert.notEqual(navWidthAfter, navWidthBefore, "navigation splitter must resize the tree dock");
 
+    const inspectorBefore = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--inspector-width").trim());
+    const inspectorSplitter = await page.locator("#inspector-resize-handle").boundingBox();
+    await page.mouse.move(inspectorSplitter.x + inspectorSplitter.width / 2, inspectorSplitter.y + inspectorSplitter.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(inspectorSplitter.x + inspectorSplitter.width / 2 - 36, inspectorSplitter.y + inspectorSplitter.height / 2, { steps: 4 });
+    await page.mouse.up();
+    const inspectorAfter = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--inspector-width").trim());
+    assert.notEqual(inspectorAfter, inspectorBefore, "inspector splitter must resize the inspector dock");
+
+    const bottomBefore = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bottom-height").trim());
+    const bottomSplitter = await page.locator("#bottom-resize-handle").boundingBox();
+    await page.mouse.move(bottomSplitter.x + bottomSplitter.width / 2, bottomSplitter.y + bottomSplitter.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(bottomSplitter.x + bottomSplitter.width / 2, bottomSplitter.y + bottomSplitter.height / 2 - 28, { steps: 4 });
+    await page.mouse.up();
+    const bottomAfter = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bottom-height").trim());
+    assert.notEqual(bottomAfter, bottomBefore, "bottom splitter must resize the lower dock");
+
     assert.deepEqual(pageErrors, []);
   } finally {
     await browser.close();
