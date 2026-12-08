@@ -267,6 +267,7 @@ pub enum SupervisorError {
     QueueFull,
     DeadlineExceeded,
     IoThreadJoinTimeout(String),
+    DeploymentAdmissionRejected(&'static str),
 }
 
 impl std::fmt::Display for SupervisorError {
@@ -294,6 +295,9 @@ impl std::fmt::Display for SupervisorError {
                     f,
                     "worker {name} I/O thread did not stop before join deadline"
                 )
+            }
+            Self::DeploymentAdmissionRejected(reason) => {
+                write!(f, "worker deployment admission rejected: {reason}")
             }
         }
     }
@@ -1650,6 +1654,43 @@ impl WorkerSupervisor {
     /// cannot race through CONFIGURE while the caller is still returning from spawn.
     pub fn start_deferred(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
         self.start_with_lease(spec, None, true)
+    }
+
+    /// Production deployment entry point. A Worker may only be spawned behind
+    /// the READY barrier when its resolver-minted identity matches the exact
+    /// currently staged, signed deployment generation. The staged record is
+    /// obtained from the durable journal, never supplied as caller-built data.
+    ///
+    /// The ordinary start/start_deferred methods remain low-level primitives
+    /// for tests and non-deployment hosts; production Station deployment must
+    /// use this gate.
+    pub fn start_deferred_for_staged_deployment(
+        &mut self,
+        journal: &crate::station_deployment_journal::StationDeploymentJournalStore,
+        identity: &crate::host_control::VerifiedStationArtifactIdentity,
+        spec: WorkerSpec,
+    ) -> Result<WorkerStatus, SupervisorError> {
+        let staged = journal.staged().ok_or(
+            SupervisorError::DeploymentAdmissionRejected("no_staged_deployment"),
+        )?;
+        if staged.phase != crate::station_deployment_envelope::StationDeploymentPhase::Staged {
+            return Err(SupervisorError::DeploymentAdmissionRejected("deployment_not_staged"));
+        }
+        if staged.installation_id != identity.installation_id
+            || staged.project_id != identity.project_id
+            || staged.station_id != identity.station_id
+            || staged.generation != identity.generation
+        {
+            return Err(SupervisorError::DeploymentAdmissionRejected("verified_identity_does_not_match_staged_generation"));
+        }
+        if spec.expected_scope.installation_id != identity.installation_id
+            || spec.expected_scope.project_id != identity.project_id
+            || spec.expected_scope.station_id != identity.station_id
+            || spec.expected_scope.driver_instance_id != identity.driver_instance_id
+        {
+            return Err(SupervisorError::DeploymentAdmissionRejected("worker_scope_does_not_match_verified_identity"));
+        }
+        self.start_deferred(spec)
     }
 
     /// Spawn a Worker behind the READY barrier while retaining an exclusive
