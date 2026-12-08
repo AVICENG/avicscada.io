@@ -58,3 +58,17 @@ Project Store и Point Binding Store используют общий OS lock, н
 4. Добавить crash/fault-injection тесты.
 5. Только затем реализовать destructive API, RBAC/audit и HTML actions.
 6. После транзакционной основы добавить Rust Graphics Document как отдельный типизированный ресурс с Point references.
+## Реализация транзакционного примитива (текущий PR)
+
+Добавлен `rust/avic-engineering-core/src/transaction_manifest.rs` и экспортирован модулем `transaction_manifest`.
+
+Реализовано в коде:
+- `TransactionManifestStore` хранит полный неизменяемый набор снимков ресурсов в одном manifest-файле;
+- `configuration.current.json` — единственный pointer на committed Transaction ID;
+- CAS по ожидаемому parent Transaction ID под общим `.avic-project-store.lock`;
+- manifest fsync + атомарная замена commit pointer; Unix directory fsync и Windows MoveFileEx WRITE_THROUGH;
+- orphan manifest не виден через `load_current`; отсутствие/повреждение manifest за committed pointer приводит к fail-closed;
+- проверка schema, transaction/resource identity, размера manifest и каждого ресурса;
+- тесты на полный набор ресурсов, CAS, orphan manifest, дубликаты/лимиты, конкурирующие commit, отсутствующий committed manifest и повреждённый pointer.
+
+**Граница реализации:** этот транзакционный примитив пока не подключён к `DurableProjectStore`, `DurablePointBindingStore` и их существующим `*.current.json` readers/writers. Это ещё не миграция канонического хранения и не гарантия атомарности действующих Project/Station/Binding операций. До миграции readers/writers destructive API запрещены. Следующий этап — единый `TransactionalEngineeringStore`, миграция существующих данных и переключение всех чтений через committed manifest.
