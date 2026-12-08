@@ -767,7 +767,7 @@ mod tests {
                             unit_code: "degC".into(),
                         },
                         direction: PointDirection::Output,
-                        access: PointAccess::ReadWrite,
+                        access: PointAccess::ReadOnly,
                         owner: PointOwner::FbdDerived {
                             application_id: "scada-a".into(),
                             block_id: "setpoint".into(),
