@@ -174,9 +174,14 @@ fn encode_snapshot(
                 "duplicate binding document for Station".into()
             ));
         }
-        if !station_by_key.contains_key(&station_resource_id(&binding.project_id, &binding.application_id)) {
-            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+        let station_document = station_by_key
+            .get(&station_resource_id(&binding.project_id, &binding.application_id))
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
                 "binding has no matching Station document".into()
+            ))?;
+        if !station_document.stations.iter().any(|station| station.id == binding.station_id) {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "binding references a Station id that does not exist".into()
             ));
         }
         let bytes = serde_json::to_vec(binding)
