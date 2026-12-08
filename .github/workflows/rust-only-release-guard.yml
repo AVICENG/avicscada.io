@@ -1,0 +1,42 @@
+name: AVIC Rust-only Release Guard
+
+on:
+  pull_request:
+    paths:
+      - "AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/**"
+      - ".github/workflows/rust-only-release-guard.yml"
+  push:
+    branches:
+      - main
+      - feat/rust-only-python-removal-v1
+    paths:
+      - "AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/**"
+      - ".github/workflows/rust-only-release-guard.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  release-guard:
+    name: Rust-only release payload / Bash
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check shell syntax
+        run: |
+          bash -n tools/check_rust_only_release.sh
+          bash -n tools/test_rust_only_release_guard.sh
+
+      - name: Test positive and negative fixtures
+        run: bash tools/test_rust_only_release_guard.sh
+
+      - name: Scan repository release payload
+        run: bash tools/check_rust_only_release.sh .
