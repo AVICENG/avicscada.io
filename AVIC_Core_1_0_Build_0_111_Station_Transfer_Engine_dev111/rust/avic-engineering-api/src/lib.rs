@@ -1135,15 +1135,15 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
-        let snapshot: RuntimePointSnapshotDto = serde_json::from_slice(&body).unwrap();
-        assert_eq!(snapshot.station_id, "station-a");
-        assert_eq!(snapshot.application_revision, 1);
-        assert_eq!(snapshot.station_revision, 1);
-        assert_eq!(snapshot.generation, Some(7));
-        assert_eq!(snapshot.runtime_state, "prepared");
-        assert_eq!(snapshot.points.len(), 1);
-        assert_eq!(snapshot.points[0].point_id, "space.temp");
-        assert!(snapshot.points[0].value.is_none());
+        let snapshot: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(snapshot["station_id"], "station-a");
+        assert_eq!(snapshot["application_revision"], 1);
+        assert_eq!(snapshot["station_revision"], 1);
+        assert_eq!(snapshot["generation"], 7);
+        assert_eq!(snapshot["runtime_state"], "prepared");
+        assert_eq!(snapshot["points"].as_array().unwrap().len(), 1);
+        assert_eq!(snapshot["points"][0]["point_id"], "space.temp");
+        assert!(snapshot["points"][0]["value"].is_null());
 
         // A stale Runtime handle from a previous Deployment Generation must
         // not be published as the current live overlay.
