@@ -737,13 +737,17 @@ mod windows_trust_io {
         Ok(handle)
     }
 
+    fn volume_root_nt_path(drive: char) -> String {
+        format!("\\\\??\\{}:\\", drive)
+    }
+
     fn open_trust_root_directory(path: &Path) -> Result<OwnedNtHandle, ArtifactResolveError> {
         validate_trust_root_path_shape(path)?;
         let value = path.to_str().ok_or(ArtifactResolveError::InvalidTrustConfig(
             "windows_trust_root_path_not_unicode",
         ))?;
         let drive = value.as_bytes()[0] as char;
-        let volume_root = format!("\\\\??\\{}:\\", drive);
+        let volume_root = volume_root_nt_path(drive);
         let root_utf16 = volume_root.encode_utf16().collect::<Vec<_>>();
         let byte_len = root_utf16.len() * std::mem::size_of::<u16>();
         let root_name = UnicodeString {
@@ -1284,6 +1288,11 @@ mod windows_trust_io {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn native_volume_root_path_uses_single_nt_namespace_prefix() {
+            assert_eq!(volume_root_nt_path('C'), r"\??\C:\");
+        }
 
         #[test]
         fn trust_root_path_shape_accepts_local_drive_absolute_path() {
