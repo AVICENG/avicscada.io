@@ -1,43 +1,49 @@
-# AVIC Core 1.0 — Архитектурные решения DEV47
+# AVIC Core — целевая архитектура
+
+**Статус:** архитектурная спецификация. Исторические реализации DEV47–DEV49 не являются текущей исполнительной платформой.
 
 ## Базовая позиция
-AVIC — инженерная платформа, а не коллекция HTML-страниц. Доменная модель, службы Core, хранилища, API и Workbench должны иметь общие идентификаторы объектов и единые правила доступа/аудита.
 
-## Слои
-1. Domain / Contracts — инженерные объекты и типизированные контракты.
-2. Repository — транзакционное хранение и optimistic concurrency.
-3. Core Services — проекты, станции, сети, графика, Web Pages, аварии, расписания, аудит.
-4. Runtime / Drivers — отдельные управляемые процессы; не запускаются автоматически при создании Core.
-5. API — интерфейс взаимодействия с Core; проверки безопасности должны выполняться на сервере.
-6. Unified Workbench — одна оболочка, дерево, вкладки, центральная рабочая область и инспектор.
+AVIC — инженерная платформа с единой канонической моделью Project / Station / Network / Device / Point / FBD / Graphic / Web Page. Интерфейс, инженерная логика, исполнение, драйверы и deployment имеют явные границы владения.
 
-## Что доказано в DEV47
-- `CoreApplication` владеет `ScheduleService` и его жизненным циклом.
-- Scheduler хранит данные отдельно от объектного репозитория в собственном SQLite-файле, но использует те же station/point IDs.
-- Scheduler API подключён к FastAPI Workbench.
-- UI Scheduler встроен в центральную область `/`, без отдельной страницы и iframe.
-- Аудит операций Scheduler записывается в существующую hash-chain AuditService.
+## Целевые компоненты
 
-## Что пока не является единой моделью
-- GraphicDocument и WebPage остаются отдельными типами документов.
-- Службы Scheduler, Alarm и Web Pages используют специализированные хранилища; единой транзакции между всеми подсистемами пока нет.
-- Event Manager и History Manager ещё не реализованы как законченные самостоятельные службы.
-- Полноценный граф зависимостей между всеми объектами отсутствует.
-- Production authentication/RBAC и пользовательские сессии не завершены; текущие mutating Workbench endpoints ограничены loopback/local origin.
+1. **HTML/CSS/JavaScript Engineering Workbench** — дерево проекта, вкладки, единая рабочая область, инспектор, RU/EN, редакторы и пользовательские действия через защищённый API.
+2. **Rust Engineering Core** — каноническая модель, типизированные контракты, Repository, валидация, FBD type system/compiler, зависимости и сборка Station Artifact.
+3. **Rust Supervisor** — единственный владелец жизненного цикла C Protocol Workers: запуск, остановка, watchdog, heartbeat, fencing, restart и recovery.
+4. **Rust Station Runtime** — исполнение FBD IR, циклы, Point/Signal Runtime, quality, timestamps, stateful blocks и локальный Command Ownership.
+5. **C Protocol Workers** — протокольный ввод/вывод и device discovery в рамках версионируемого двунаправленного Worker Data/Control IPC.
+6. **Изолированные сервисы** — Historian, Alarm/Event Journal, Notification, Web/API и analytics как асинхронные потребители событий с ограниченными очередями и backpressure.
 
-## Правило архитектурного развития
-Новая подсистема не должна заводить дублирующий объект, если уже существует канонический Project/Station/Device/Point ID. Межстанционные ссылки запрещены, если отдельный межстанционный контракт не разрешает их явно. Любая команда в OT-среду должна идти через отдельный Command Manager, а не напрямую из UI или Scheduler.
+## Границы и владение
 
-## DEV48: атомарные операции недельного Scheduler
+- Workbench не является владельцем runtime state и не обращается к Workers напрямую.
+- Supervisor владеет процессами, но не маршрутизирует горячий поток телеметрии.
+- C Workers не исполняют FBD и не принимают команды из пользовательского интерфейса в обход Station Runtime.
+- Station Runtime — единственный владелец FBD execution и локального арбитража физических команд.
+- Historian, alarms, notifications и Web/API не блокируют критический цикл управления.
+- Control Plane, Worker Data/Control Plane и межстанционный Station Protocol имеют отдельные контракты.
 
-Массовое копирование недельных событий выполняется на уровне ScheduleService, а не набором последовательных HTTP-запросов из браузера. Это обеспечивает атомарность замены целевых дней, единое увеличение revision и одну запись аудита. UI передаёт expected_revision; устаревший клиент не может молча перезаписать более новую конфигурацию.
+## Команды и безопасность
 
-Scheduler остаётся источником schedule intent. Он не является владельцем физической команды и не должен напрямую обращаться к BACnet/Modbus write path. Будущий Command Manager будет единственной точкой арбитража и исполнения команд.
+Все источники команд проходят через Rust Command Ownership. Проверки Authority/Lease, Priority Arbitration/Fencing, Generation, Quality и Interlock выполняются до отправки команды Worker. ACK/NACK подтверждает результат протокольной транзакции, но не физическое состояние. Readback проверяется отдельно через Point/Signal Runtime.
 
-## DEV49 — расширение по IQVISION parity
+Команды имеют correlation/idempotency, generation и ограниченный deadline/TTL. Прямые обходы Command Engine запрещены. Секреты хранятся в защищённом SecretStore; права и действия аудируются. Синхронизация часов полевых устройств возможна только при явном разрешении.
 
-DEV49 добавляет отдельные persistent services: EventService, HistoryService, DependencyService, AnalyticsService, NotificationService, TimeManagementService и ModuleCatalog. AlarmService публикует переходы в operational event stream через durable outbox. Alarm History, Event Journal, Audit Chain и point History остаются разными потоками.
+## Scheduler и FBD
 
-Workbench имеет 49 навигационных направлений и отдельный каталог из 37 подсистем. Каталог не маскирует незавершённость: статусы `implemented`, `partial`, `interface`, `planned` различаются и имеют описание источника требований.
+Scheduler хранит расписание как инженерное намерение и инициирует действия через Command Ownership. Он не владеет физическим выходом и не обращается напрямую к протокольным write path.
 
-Новые API mutations используют локальный development guard и пишут значимые действия в AuditService. Это не заменяет production RBAC. Notification outbox не имеет transport sender. Time Manager сохраняет timezone/NTP и explicit per-device sync permission, но не выполняет запись времени в контроллер.
+FBD-проект хранится внутри Station project. Rust Engineering Core валидирует и компилирует граф в Canonical FBD IR; Rust Station Runtime исполняет его на SCADA workstation и на целевых контроллерах класса JACE.
+
+## Deployment
+
+Station Artifact имеет Manifest, schema version, Artifact ID, Generation, digest, зависимости и проверяемую целостность/подпись. Публикация: Prepare → Validate → Stage → Activate → Confirm либо Rollback. Hot Reload выполняется атомарно на безопасной границе цикла с миграцией только совместимого состояния и fencing старого поколения.
+
+## Состояние реализации
+
+Наличие исторических документов, API-описаний, UI-макетов или прежних тестовых отчётов не подтверждает наличие работающей реализации. Каждый сервис получает статус только после проверки исходного кода, сборки, unit/integration/fault-injection тестов и acceptance на целевых ОС. Непроверенные функции обозначаются как planned или partial.
+
+## Niagara 5 как эталон
+
+Инженерная модель, дерево, редакторы, страницы, FBD, alarms, history, scheduler, commissioning и deployment сверяются с Niagara 5. Сравнение означает проверку полноты поведения и границ ответственности, а не утверждение о паритете до завершения acceptance.
