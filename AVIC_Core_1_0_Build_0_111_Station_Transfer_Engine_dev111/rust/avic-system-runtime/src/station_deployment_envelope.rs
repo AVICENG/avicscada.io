@@ -13,7 +13,6 @@ use crate::station_manifest_set::{
 use avic_engineering_core::station_artifact_draft::StationArtifactDraft;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
 
 pub const STATION_DEPLOYMENT_ENVELOPE_SCHEMA_VERSION: u16 = 1;
 const MAX_ENVELOPE_BYTES: usize = 64 * 1024 * 1024;
@@ -50,11 +49,6 @@ pub enum StationDeploymentEnvelopeError {
     ManifestSetNotSealed,
     ManifestSetIdentityMismatch,
     ManifestSetGenerationMismatch,
-    EnvelopeDigestInvalid,
-    InvalidSignatureEnvelope,
-    UntrustedSigningKey,
-    InvalidPublicKey,
-    SignatureVerificationFailed,
     RequiredPointUnresolved(String),
     InvalidInstallationId,
     Serialization,
@@ -366,11 +360,14 @@ impl SignedStationDeploymentEnvelope {
         })
     }
 
+    /// Verify with a deployment-authority-only trust map. Do not pass the
+    /// Worker-manifest signing key map here.
     pub fn verify(
         &self,
         trusted_keys: &std::collections::BTreeMap<String, ed25519_dalek::VerifyingKey>,
     ) -> Result<(), DeploymentSignatureError> {
-        use ed25519_dalek::Verifier;
+        // trusted_keys must come from the deployment-authority trust store,
+        // never from Worker manifests, project data, or IPC.
         validate_artifact_identifier(&self.signing_key_id, "invalid_deployment_signing_key_id")
             .map_err(|_| DeploymentSignatureError::InvalidKeyId)?;
         if self.schema_version != 1 || self.algorithm != "Ed25519" {
@@ -386,7 +383,7 @@ impl SignedStationDeploymentEnvelope {
         let signature = ed25519_dalek::Signature::from_bytes(&signature_bytes);
         let bytes = deployment_signature_bytes(&self.envelope)
             .map_err(|_| DeploymentSignatureError::EnvelopeDigestInvalid)?;
-        key.verify(&bytes, &signature)
+        key.verify_strict(&bytes, &signature)
             .map_err(|_| DeploymentSignatureError::SignatureInvalid)
     }
 }
