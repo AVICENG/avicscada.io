@@ -323,15 +323,6 @@ impl StationDeploymentJournalStore {
         Ok(())
     }
 
-    fn stage_unchecked(
-        &mut self,
-        signed: SignedStationDeploymentEnvelope,
-    ) -> Result<StationDeploymentRecord, StationDeploymentJournalError> {
-        self.commit(JournalOperation::Stage { signed })?;
-        self.ledger.staged().cloned()
-            .ok_or(StationDeploymentJournalError::CorruptRecord)
-    }
-
     /// Mandatory target-side compatibility gate. The requirements are part of
     /// the signed envelope; target facts must come from the trusted Supervisor
     /// platform agent, never directly from Workbench/UI input.
@@ -369,7 +360,9 @@ impl StationDeploymentJournalStore {
         &mut self,
         signed: SignedStationDeploymentEnvelope,
     ) -> Result<StationDeploymentRecord, StationDeploymentJournalError> {
-        self.stage_unchecked(signed)
+        self.commit(JournalOperation::Stage { signed })?;
+        self.ledger.staged().cloned()
+            .ok_or(StationDeploymentJournalError::CorruptRecord)
     }
 
     pub fn activate(&mut self) -> Result<StationDeploymentRecord, StationDeploymentJournalError> {
