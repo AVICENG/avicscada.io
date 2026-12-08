@@ -3640,6 +3640,30 @@ mod windows_resolver_integration_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+
+    #[test]
+    fn filesystem_resolver_rejects_manifest_id_path_traversal_before_open() {
+        let root = temp_trust_root();
+        let config = TrustStoreConfig::new(&root, vec!["release-key-1".to_owned()]).unwrap();
+        let resolver = FsStationArtifactManifestResolver::new(config).unwrap();
+        let scope = WorkerScope {
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            driver_instance_id: "driver-a".into(),
+            worker_id: "00000000-0000-4000-8000-000000000001".into(),
+        };
+
+        assert_eq!(
+            resolver
+                .resolve(&scope, "modbus-profile-v1", "../outside", &"0".repeat(64))
+                .unwrap_err(),
+            "invalid_manifest_id"
+        );
+        drop(resolver);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn filesystem_resolver_rejects_signed_manifest_outside_requested_worker_scope() {
         let root = temp_trust_root();
