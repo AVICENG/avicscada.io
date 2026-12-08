@@ -325,6 +325,11 @@ mod tests {
         let first = chain.append(event("event-1", "station.start")).unwrap();
         let second = chain.append(event("event-2", "station.stop")).unwrap();
         assert_eq!(first.previous_hash, AUDIT_GENESIS);
+        // Golden vector generated with Python AuditService canonical JSON rules.
+        assert_eq!(
+            first.record_hash,
+            "ee5fc750d16e0efed541029c61904046d51b6d084fe277bdc05cfe692f5efbf2"
+        );
         assert_eq!(second.previous_hash, first.record_hash);
         let verified = chain.verify().unwrap();
         assert_eq!(verified.records, 2);
@@ -354,6 +359,22 @@ mod tests {
         fs::write(&path, content).unwrap();
         assert!(matches!(chain.verify(), Err(AuditError::CorruptLine(1))));
         assert!(matches!(AuditChain::open(&path), Err(AuditError::CorruptLine(1))));
+    }
+
+    #[test]
+    fn reordered_records_fail_verification() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("audit.jsonl");
+        let chain = AuditChain::open(&path).unwrap();
+        chain.append(event("event-1", "station.start")).unwrap();
+        chain.append(event("event-2", "station.stop")).unwrap();
+        let lines: Vec<_> = fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        fs::write(&path, format!("{}\\n{}\\n", lines[1], lines[0])).unwrap();
+        assert!(matches!(chain.verify(), Err(AuditError::CorruptLine(1))));
     }
 
     #[test]
