@@ -7,7 +7,8 @@
 //! bounded decoded telemetry events through this owner's client.
 
 use crate::control_protocol::{
-    read_control_stream_frame, write_control_stream_frame, ControlEnvelope, MAX_CONTROL_FRAME_BYTES,
+    read_control_stream_frame, write_control_stream_frame, ControlEnvelope, CONTROL_PROTOCOL_VERSION,
+    MAX_CONTROL_FRAME_BYTES,
 };
 use crate::control_sync::{BindingDescriptor, ControlSyncError, ProcessIdentity};
 use crate::driver_admission::DriverAdmissionApproval;
