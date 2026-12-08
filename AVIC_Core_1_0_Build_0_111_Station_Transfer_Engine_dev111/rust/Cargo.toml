@@ -5,4 +5,5 @@ members = [
     "avic-engineering-api",
     "avic-system-runtime",
     "avic-engineering-host",
+    "avic-security-core",
 ]
