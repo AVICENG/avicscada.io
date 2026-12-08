@@ -146,7 +146,7 @@ Windows реализация должна использовать тот же �
 1. Валидный trust root, корректный service owner/DACL, signed manifest — принимается.
 2. Неправильный owner у trust root, каждого уровня каталога, manifest, signature и public key — отклоняется.
 3. Null DACL, broad write ACE, посторонний пользовательский SID с write/delete, WRITE_DAC/WRITE_OWNER — отклоняются.
-4. Symlink, junction и reparse point на любом уровне пути — отклоняются.
+4. Symlink, junction и reparse point на любом уровне пути — отклоняются. Windows unit/integration tests отдельно проверяют symlink и junction как в конечном trust-root компоненте, так и в ancestor-компоненте; junction создаётся штатной командой `mklink /J`, не требующей привилегии создания symlink.
 5. Каталог вместо файла, файл вместо каталога, device/non-disk object — отклоняются.
 6. Файл больше лимита, усечённый файл, файл изменённый во время чтения — отклоняются.
 7. Подмена manifest/signature/key, неверный digest, неизвестный key ID, неверная Ed25519 подпись — отклоняются.
