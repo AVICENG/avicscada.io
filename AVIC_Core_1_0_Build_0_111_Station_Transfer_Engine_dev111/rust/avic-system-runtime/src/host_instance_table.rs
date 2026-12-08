@@ -82,6 +82,8 @@ impl std::error::Error for InstanceTableError {}
 /// In-memory projection only; full recovery requires HostGenerationLedger v3.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProvisionedManifestState {
+    /// Resolver-minted identity retained across Provision → staged Start.
+    pub verified_identity: crate::host_control::VerifiedStationArtifactIdentity,
     pub manifest_id: String,
     pub manifest_sha256: String,
     /// Source identity is signed Station Artifact data and must survive provisioning
