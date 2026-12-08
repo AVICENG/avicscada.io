@@ -1133,6 +1133,8 @@ mod tests {
             "station-operator",
             &security_principal,
         );
+        assert!(!principal.scopes.contains(TREE_READ_SCOPE));
+        assert!(principal.scopes.contains(RUNTIME_READ_SCOPE));
         assert!(!principal.can_read_project("site-a"));
         assert!(principal.can_read_station("site-a", "station-a"));
         assert!(!principal.can_read_station("site-a", "station-b"));
