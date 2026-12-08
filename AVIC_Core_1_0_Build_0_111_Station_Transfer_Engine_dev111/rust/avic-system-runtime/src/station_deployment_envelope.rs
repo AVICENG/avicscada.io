@@ -473,6 +473,27 @@ mod signature_tests {
         StationArtifactDraft::from_compiled_station(&compiled, 12).unwrap()
     }
 
+    pub(crate) fn fixture_signed_envelope() -> (
+        SignedStationDeploymentEnvelope,
+        BTreeMap<String, ed25519_dalek::VerifyingKey>,
+    ) {
+        let key = SigningKey::from_bytes(&[7u8; 32]);
+        let mut trusted = BTreeMap::new();
+        trusted.insert("deployment-key-1".to_owned(), key.verifying_key());
+        let signed = SignedStationDeploymentEnvelope::sign(
+            StationDeploymentEnvelope::from_verified_manifest_set(
+                "install-a",
+                &fixture_artifact(),
+                &fixture_manifest_set(),
+            )
+            .unwrap(),
+            "deployment-key-1",
+            &key,
+        )
+        .unwrap();
+        (signed, trusted)
+    }
+
     fn fixture_manifest_set() -> VerifiedStationManifestSet {
         use crate::driver_admission::DriverProtocol;
         use crate::host_control::{ResolvedPointManifest, VerifiedStationArtifactIdentity};
