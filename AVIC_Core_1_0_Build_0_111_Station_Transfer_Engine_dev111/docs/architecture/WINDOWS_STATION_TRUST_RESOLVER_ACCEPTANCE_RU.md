@@ -20,6 +20,7 @@ Fail-closed поведение сохраняется до завершения 
 - теперь write/delete rights отклоняются для **любого SID вне явного allowlist** (текущий service SID, LocalSystem, Builtin Administrators), а не только для Everyone и Builtin Users;
 - generic rights отображаются через file generic mapping до проверки;
 - добавлен Windows unit test с валидным custom SID `S-1-5-21`, которому выданы `GENERIC_WRITE`: ACL должен быть отклонён.
+- добавлены проверки полного набора мутирующих прав: `FILE_WRITE_DATA`, `FILE_APPEND_DATA`, `FILE_WRITE_EA`, `FILE_WRITE_ATTRIBUTES`, `FILE_DELETE_CHILD`, `DELETE`, `WRITE_DAC`, `WRITE_OWNER`, а также отображения `GENERIC_ALL`.
 
 Ограничение: эти тесты пока не подтверждены запуском на Windows runner. Кроме того, ACE/ACL validation сама по себе не закрывает HANDLE-relative traversal, reparse points, race-free reads и полную проверку security descriptor. Поэтому оба Windows fail-closed stub остаются обязательными.
 
