@@ -49,6 +49,7 @@ pub struct StationTransferRequirements {
     pub station_id: String,
     pub minimum_station_runtime: RuntimeVersion,
     pub required_runtime_api_major: u16,
+    pub supported_platforms: Vec<StationPlatform>,
     pub workers: Vec<WorkerRequirement>,
 }
 
@@ -110,6 +111,17 @@ pub fn evaluate_station_transfer_preflight(
         findings.push(finding(
             "station_id_missing", PreflightSeverity::Blocker, "station",
             "The transfer package has no stable Station ID.",
+        ));
+    }
+    if requirements.supported_platforms.is_empty() {
+        findings.push(finding(
+            "supported_platforms_missing", PreflightSeverity::Blocker, "platform",
+            "The authenticated package does not declare supported target platforms.",
+        ));
+    } else if !requirements.supported_platforms.contains(&target.platform) {
+        findings.push(finding(
+            "target_platform_unsupported", PreflightSeverity::Blocker, "platform",
+            "The target operating system is not supported by this Station package.",
         ));
     }
     if requirements.workers.is_empty() {
@@ -203,9 +215,6 @@ pub fn evaluate_station_transfer_preflight(
         }
     }
 
-    // An unsupported platform is not inferred from a missing Worker profile;
-    // the target must explicitly report its platform and all required profiles.
-    let _platform = target.platform;
     StationTransferPreflightReport { station_id: requirements.station_id.clone(), findings }
 }
 
@@ -227,6 +236,7 @@ mod tests {
             station_id: "ahu-main".into(),
             minimum_station_runtime: RuntimeVersion::new(1, 4, 0),
             required_runtime_api_major: 2,
+            supported_platforms: vec![StationPlatform::Windows, StationPlatform::Linux],
             workers: vec![WorkerRequirement {
                 driver_instance_id: "bacnet-ahu".into(),
                 protocol: DriverProtocol::BacnetIp,
@@ -290,6 +300,14 @@ mod tests {
         target.worker_capabilities.push(target.worker_capabilities[0].clone());
         let report = evaluate_station_transfer_preflight(&requirements(), &target);
         assert!(report.blockers().any(|finding| finding.code == "worker_profile_ambiguous"));
+    }
+
+    #[test]
+    fn unsupported_target_platform_blocks_transfer() {
+        let mut requirements = requirements();
+        requirements.supported_platforms = vec![StationPlatform::Linux];
+        let report = evaluate_station_transfer_preflight(&requirements, &target());
+        assert!(report.blockers().any(|finding| finding.code == "target_platform_unsupported"));
     }
 
     #[test]
