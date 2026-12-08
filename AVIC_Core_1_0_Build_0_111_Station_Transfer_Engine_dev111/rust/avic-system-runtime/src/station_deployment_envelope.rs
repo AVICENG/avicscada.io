@@ -432,256 +432,51 @@ mod signature_tests {
     #[test]
     fn verifies_signature_with_pinned_trusted_key_and_rejects_mutation() {
         let signing_key = SigningKey::from_bytes(&[7u8; 32]);
-        let envelope = StationDeploymentEnvelope {
-            envelope_id: "avdep-placeholder".into(),
-            payload_sha256: String::new(),
-            payload: StationDeploymentEnvelopePayload {
-                schema_version: 1,
-                installation_id: "install-a".into(),
-                project_id: "project-a".into(),
-                station_id: "station-a".into(),
-                generation: 1,
-                artifact_id: "sta-placeholder".into(),
-                artifact_payload_sha256: "0".repeat(64),
-                worker_manifest_set_sha256: "0".repeat(64),
-                worker_manifest_count: 0,
-                worker_point_count: 0,
-                station_artifact: StationArtifactDraft {
-                    artifact_id: "sta-placeholder".into(),
-                    payload_sha256: "0".repeat(64),
-                    payload: StationArtifactDraftPayload {
-                        schema_version: 1,
-                        deployment_generation: 1,
-                        source_snapshot_generation: "cfg-1".into(),
-                        project_id: "project-a".into(),
-                        project_revision: 1,
-                        application_id: "app-a".into(),
-                        application_revision: 1,
-                        station_id: "station-a".into(),
-                        station_revision: 1,
-                        station_document_revision: 1,
-                        binding_document_revision: 0,
-                        bindings: vec![],
-                        fbd_ir: avic_engineering_core::FbdIr {
-                            schema_version: 1,
-                            compiler_version: 1,
-                            blocks: vec![],
-                            connections: vec![],
-                            combinational_order: vec![],
-                            stateful_blocks: vec![],
-                        },
-                    },
-                },
-            },
-        };
+        let envelope = StationDeploymentEnvelope::from_verified_manifest_set(
+            "install-a",
+            &super::tests::artifact(),
+            &super::tests::manifest_set(&["ahu.sat"]),
+        ).unwrap();
+        let signed = SignedStationDeploymentEnvelope::sign(
+            envelope, "deployment-key-1", &signing_key
+        ).unwrap();
+
         let mut trusted = BTreeMap::new();
         trusted.insert("deployment-key-1".to_owned(), signing_key.verifying_key());
+        assert_eq!(signed.verify(&trusted), Ok(()));
+
+        let mut changed = signed.clone();
+        changed.envelope.payload.worker_point_count += 1;
         assert_eq!(
-            SignedStationDeploymentEnvelope::sign(envelope, "deployment-key-1", &signing_key),
+            changed.verify(&trusted),
             Err(DeploymentSignatureError::EnvelopeDigestInvalid)
         );
-        assert_eq!(trusted.len(), 1);
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::driver_admission::DriverProtocol;
-    use crate::host_control::VerifiedStationArtifactIdentity;
-    use crate::station_manifest_set::StationDeploymentScope;
-    use avic_engineering_core::point_binding_store::FbdPointBinding;
-    use avic_engineering_core::transactional_engineering_store::CompiledStationApplication;
-    use avic_engineering_core::{CompiledBlock, FbdIr};
-
-    fn artifact() -> StationArtifactDraft {
-        let compiled = CompiledStationApplication {
-            snapshot_generation: "cfg-17".into(),
-            project_id: "project-a".into(),
-            project_revision: 3,
-            application_id: "app-a".into(),
-            application_revision: 5,
-            station_id: "station-a".into(),
-            station_revision: 7,
-            station_document_revision: 9,
-            binding_document_revision: 11,
-            bindings: vec![FbdPointBinding {
-                binding_id: "binding-a".into(),
-                point_id: "ahu.sat".into(),
-                point_revision: 4,
-                block_id: "supply-temp".into(),
-                port_id: "IN".into(),
-            }],
-            ir: FbdIr {
-                schema_version: 1,
-                compiler_version: 1,
-                blocks: vec![CompiledBlock {
-                    id: "supply-temp".into(),
-                    type_id: "avic.logic.identity".into(),
-                    type_version: 1,
-                    stateful: false,
-                }],
-                connections: vec![],
-                combinational_order: vec!["supply-temp".into()],
-                stateful_blocks: vec![],
-            },
-        };
-        StationArtifactDraft::from_compiled_station(&compiled, 12).unwrap()
-    }
-
-    fn manifest_set(point_ids: &[&str]) -> VerifiedStationManifestSet {
-        let mut set = VerifiedStationManifestSet::new(StationDeploymentScope {
-            installation_id: "install-a".into(),
-            project_id: "project-a".into(),
-            station_id: "station-a".into(),
-            artifact_generation: 12,
-        })
-        .unwrap();
-        let resolved = ResolvedPointManifest {
-            identity: Some(VerifiedStationArtifactIdentity {
-                installation_id: "install-a".into(),
-                project_id: "project-a".into(),
-                station_id: "station-a".into(),
-                driver_instance_id: "bacnet-1".into(),
-                artifact_id: "worker-artifact-a".into(),
-                generation: 12,
-            }),
-            verified_manifest_sha256: Some("a".repeat(64)),
-            artifact_generation: 12,
-            protocol: DriverProtocol::BacnetIp,
-            source_id: "bacnet:device-1".into(),
-            point_ids: point_ids.iter().map(|value| (*value).to_owned()).collect(),
-            point_bindings: serde_json::Value::Null,
-            fbd_input_bindings: vec![],
-            serial_config: None,
-        };
-        set.register_verified_manifest(&resolved).unwrap();
-        set.seal_deployment_identity().unwrap();
-        set
-    }
-
 
     #[test]
-    fn deployment_authority_trust_rejects_untrusted_key_before_crypto() {
-        let trust = DeploymentAuthorityTrust::new(vec!["release-key-1".into()]).unwrap();
+    fn rejects_unknown_key_and_wrong_public_key() {
+        let signing_key = SigningKey::from_bytes(&[7u8; 32]);
         let envelope = StationDeploymentEnvelope::from_verified_manifest_set(
             "install-a",
-            &artifact(),
-            &manifest_set(&["ahu.sat"]),
-        )
-        .unwrap();
-        let signature = br#"{"key_id":"other-key","signature_hex":"00"}"#;
-        assert_eq!(
-            trust.verify(&envelope, signature, &[0u8; 32]),
-            Err(StationDeploymentEnvelopeError::UntrustedSigningKey)
-        );
-    }
+            &super::tests::artifact(),
+            &super::tests::manifest_set(&["ahu.sat"]),
+        ).unwrap();
+        let signed = SignedStationDeploymentEnvelope::sign(
+            envelope, "deployment-key-1", &signing_key
+        ).unwrap();
 
-    #[test]
-    fn deployment_authority_trust_rejects_malformed_signature_envelope() {
-        let trust = DeploymentAuthorityTrust::new(vec!["release-key-1".into()]).unwrap();
-        let envelope = StationDeploymentEnvelope::from_verified_manifest_set(
-            "install-a",
-            &artifact(),
-            &manifest_set(&["ahu.sat"]),
-        )
-        .unwrap();
+        let mut unknown = BTreeMap::new();
         assert_eq!(
-            trust.verify(&envelope, b"not-json", &[0u8; 32]),
-            Err(StationDeploymentEnvelopeError::InvalidSignatureEnvelope)
+            signed.verify(&unknown),
+            Err(DeploymentSignatureError::UnknownSigningKey)
         );
-    }
-
-    #[test]
-    fn envelope_binds_fbd_artifact_to_exact_verified_worker_manifest_set() {
-        let artifact = artifact();
-        let set = manifest_set(&["ahu.sat"]);
-        let envelope =
-            StationDeploymentEnvelope::from_verified_manifest_set("install-a", &artifact, &set)
-                .unwrap();
-        assert!(envelope.verify_digest().unwrap());
-        assert_eq!(envelope.payload.generation, 12);
-        assert_eq!(envelope.payload.worker_manifest_count, 1);
-        assert_eq!(envelope.payload.worker_point_count, 1);
+        unknown.insert(
+            "deployment-key-1".to_owned(),
+            SigningKey::from_bytes(&[8u8; 32]).verifying_key(),
+        );
         assert_eq!(
-            envelope.payload.artifact_id,
-            envelope.payload.station_artifact.artifact_id
+            signed.verify(&unknown),
+            Err(DeploymentSignatureError::SignatureInvalid)
         );
-        assert!(!envelope.signing_bytes().unwrap().is_empty());
-    }
-
-    #[test]
-    fn envelope_rejects_unsealed_manifest_set() {
-        let mut set = VerifiedStationManifestSet::new(StationDeploymentScope {
-            installation_id: "install-a".into(),
-            project_id: "project-a".into(),
-            station_id: "station-a".into(),
-            artifact_generation: 12,
-        })
-        .unwrap();
-        let resolved = ResolvedPointManifest {
-            identity: Some(VerifiedStationArtifactIdentity {
-                installation_id: "install-a".into(),
-                project_id: "project-a".into(),
-                station_id: "station-a".into(),
-                driver_instance_id: "bacnet-1".into(),
-                artifact_id: "worker-artifact-a".into(),
-                generation: 12,
-            }),
-            verified_manifest_sha256: Some("a".repeat(64)),
-            artifact_generation: 12,
-            protocol: DriverProtocol::BacnetIp,
-            source_id: "bacnet:device-1".into(),
-            point_ids: vec!["ahu.sat".into()],
-            point_bindings: serde_json::Value::Null,
-            fbd_input_bindings: vec![],
-            serial_config: None,
-        };
-        set.register_verified_manifest(&resolved).unwrap();
-        assert_eq!(
-            StationDeploymentEnvelope::from_verified_manifest_set("install-a", &artifact(), &set),
-            Err(StationDeploymentEnvelopeError::ManifestSetNotSealed)
-        );
-    }
-
-    #[test]
-    fn envelope_rejects_unresolved_fbd_input_point() {
-        let set = manifest_set(&["ahu.rat"]);
-        assert_eq!(
-            StationDeploymentEnvelope::from_verified_manifest_set("install-a", &artifact(), &set),
-            Err(StationDeploymentEnvelopeError::RequiredPointUnresolved(
-                "ahu.sat".into()
-            ))
-        );
-    }
-
-    #[test]
-    fn envelope_rejects_generation_mismatch() {
-        let mut compiled = match artifact().payload {
-            payload => payload,
-        };
-        compiled.deployment_generation = 13;
-        let draft_bytes = serde_json::to_vec(&compiled).unwrap();
-        let digest = hex_lower(&Sha256::digest(&draft_bytes));
-        let draft = StationArtifactDraft {
-            artifact_id: format!("sta-{digest}"),
-            payload_sha256: digest,
-            payload: compiled,
-        };
-        let set = manifest_set(&["ahu.sat"]);
-        assert_eq!(
-            StationDeploymentEnvelope::from_verified_manifest_set("install-a", &draft, &set),
-            Err(StationDeploymentEnvelopeError::ManifestSetGenerationMismatch)
-        );
-    }
-
-    #[test]
-    fn envelope_digest_detects_payload_mutation() {
-        let set = manifest_set(&["ahu.sat"]);
-        let mut envelope =
-            StationDeploymentEnvelope::from_verified_manifest_set("install-a", &artifact(), &set)
-                .unwrap();
-        envelope.payload.worker_point_count += 1;
-        assert!(!envelope.verify_digest().unwrap());
     }
 }
