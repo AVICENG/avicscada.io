@@ -79,10 +79,13 @@ impl StationDeploymentIdentity {
     pub(crate) fn with_verified_station_artifact_id(&self, artifact_id: &str) -> Option<Self> {
         if !artifact_id.starts_with("sta-")
             || artifact_id.len() != 68
-            || !artifact_id[4..].bytes().all(|byte| {
-                byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
-            })
-            || self.station_artifact_id.as_deref().is_some_and(|current| current != artifact_id)
+            || !artifact_id[4..]
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            || self
+                .station_artifact_id
+                .as_deref()
+                .is_some_and(|current| current != artifact_id)
         {
             return None;
         }
