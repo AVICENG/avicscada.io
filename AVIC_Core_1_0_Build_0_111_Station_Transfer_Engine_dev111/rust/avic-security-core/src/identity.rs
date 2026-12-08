@@ -1,6 +1,6 @@
 //! Password policy and Argon2id credential hashing.
 //!
-//! The parameters intentionally match the current AVIC Python SecurityManager
+//! The parameters follow the ratified AVIC credential policy
 //! (Argon2id, t=3, m=65536 KiB, p=2). This module does not store users or create
 //! sessions; persistence and lifecycle are separate migration steps.
 
@@ -189,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn enforces_python_security_manager_password_policy() {
+    fn enforces_avic_password_policy() {
         assert_eq!(
             validate_password_policy("Short1A"),
             Err(PasswordPolicyError::TooShort)
@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn rejects_non_argon2id_phc_hashes() {
-        let argon2i = "$argon2i$v=19$m=65536,t=3,p=2$c2FsdHNhbHQ$YWJj";
+        let argon2i = "$argon2i$v=19$m=65536,t=3,p=2$c2FsdHNhbHQ$YWJjZGVm";
         assert!(matches!(
             PasswordHashRecord::from_encoded(argon2i),
             Err(PasswordHashError::UnsupportedAlgorithm)
@@ -220,7 +220,7 @@ mod tests {
 
     #[test]
     fn rejects_argon2_parameters_above_verification_budget() {
-        let excessive_memory = "$argon2id$v=19$m=131072,t=3,p=2$c2FsdHNhbHQ$YWJj";
+        let excessive_memory = "$argon2id$v=19$m=131072,t=3,p=2$c2FsdHNhbHQ$YWJjZGVm";
         assert!(matches!(
             PasswordHashRecord::from_encoded(excessive_memory),
             Err(PasswordHashError::UnsafeParameters)

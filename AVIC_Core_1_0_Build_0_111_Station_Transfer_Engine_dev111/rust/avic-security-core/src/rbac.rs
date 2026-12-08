@@ -1,5 +1,4 @@
-//! Role and resource-scope authorization primitives migrated from
-//! avic_core.security.rbac and SecurityManager role grants.
+//! Role and resource-scope authorization primitives for the AVIC platform.
 
 use std::collections::BTreeSet;
 
@@ -123,8 +122,8 @@ impl Principal {
     }
 }
 
-/// Exact role permission templates currently defined by the Python SecurityManager.
-/// Keep this catalog versioned and covered by parity tests during migration.
+/// Exact role permission templates defined by the AVIC role catalog.
+/// Keep this catalog versioned and covered by authorization tests.
 pub fn role_permissions(role_id: &str) -> &'static [&'static str] {
     match role_id {
         "customer_administrator" => &[
@@ -346,7 +345,7 @@ mod tests {
                 "station.read",
                 Scope::Station,
                 None,
-                None,
+                Some("project-A"),
                 Some("station-A")
             )
             .is_ok());
@@ -356,7 +355,7 @@ mod tests {
                 "station.read",
                 Scope::Station,
                 None,
-                None,
+                Some("project-A"),
                 Some("station-B")
             ),
             Err(AccessDenied {
