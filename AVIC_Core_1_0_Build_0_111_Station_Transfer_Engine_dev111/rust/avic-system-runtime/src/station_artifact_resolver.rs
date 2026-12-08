@@ -1303,9 +1303,9 @@ mod windows_trust_io {
         // NT SERVICE\\TrustedInstaller (S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464).
         let bytes: [u8; 28] = [
             1, 5, 0, 0, 0, 0, 0, 5,
-            0x55, 0x8f, 0xf2, 0x38, 0x59, 0x4d, 0x04, 0xcb,
-            0x9c, 0x6a, 0x1d, 0x6d, 0x17, 0x9b, 0x7d, 0x6e,
-            0x40, 0x12, 0x3e, 0x87,
+            0xb5, 0x89, 0xfb, 0x38, 0x19, 0x84, 0xc2, 0xcb,
+            0x5c, 0x6c, 0x23, 0x6d, 0x57, 0x00, 0x77, 0x6e,
+            0xc0, 0x02, 0x64, 0x87,
         ];
         let mut buffer = AlignedBuffer::new(bytes.len());
         unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), buffer.as_mut_ptr(), bytes.len()) };
@@ -1942,7 +1942,22 @@ mod windows_trust_io {
         }
 
         #[test]
-        fn ancestor_owner_policy_accepts_service_system_and_administrators() {
+        fn trusted_installer_sid_matches_documented_service_sid() {
+            let sid = trusted_installer_sid().unwrap();
+            let expected = [
+                1u8, 5, 0, 0, 0, 0, 0, 5,
+                0xb5, 0x89, 0xfb, 0x38, 0x19, 0x84, 0xc2, 0xcb,
+                0x5c, 0x6c, 0x23, 0x6d, 0x57, 0x00, 0x77, 0x6e,
+                0xc0, 0x02, 0x64, 0x87,
+            ];
+            assert_eq!(
+                unsafe { std::slice::from_raw_parts(sid.as_ptr(), sid.byte_len) },
+                expected
+            );
+        }
+
+        #[test]
+        fn ancestor_owner_policy_accepts_service_system_administrators_and_trusted_installer() {
             let service = current_process_user_sid().unwrap();
             let mut system = well_known_sid(22).unwrap();
             let mut admins = well_known_sid(26).unwrap();
