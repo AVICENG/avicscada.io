@@ -1,4 +1,4 @@
-> **Актуальность:** историческая карта DEV52/DEV49. Её проценты и статусы не описывают текущую архитектуру Rust + C + HTML/JS и не должны использоваться как readiness AVIC. Единый актуальный baseline ведётся в [MASTER_NIAGARA5_COMPLIANCE_MATRIX_RU.md](../../../docs/MASTER_NIAGARA5_COMPLIANCE_MATRIX_RU.md). Ниже сохранён исторический функциональный reference для сверки с IQVISION, но все оценки реализации заменены актуальной матрицей.
+> **Актуальность:** историческая карта DEV52/DEV49. Её проценты и статусы не описывают текущую архитектуру Rust + C + HTML/JS и не должны использоваться как readiness AVIC. Единый актуальный baseline ведётся в [MASTER_NIAGARA5_COMPLIANCE_MATRIX_RU.md](../../docs/MASTER_NIAGARA5_COMPLIANCE_MATRIX_RU.md). Ниже сохранён исторический функциональный reference для сверки с IQVISION, но все оценки реализации заменены актуальной матрицей.
 
 # Карта функционального соответствия IQVISION → AVIC
 
