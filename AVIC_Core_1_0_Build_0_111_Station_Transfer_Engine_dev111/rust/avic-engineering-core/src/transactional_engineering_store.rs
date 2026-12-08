@@ -190,7 +190,7 @@ fn encode_snapshot(
             revision: binding.revision,
             bytes,
         });
-        bindings_by_station.entry(station_resource_id(&binding.project_id, &binding.application_id))
+        bindings_by_station.entry(binding_resource_id(&binding.project_id, &binding.application_id, &binding.station_id))
             .or_default().push(binding.clone());
     }
 
