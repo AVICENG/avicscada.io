@@ -31,6 +31,11 @@ jobs:
           grep -q 'viewEpoch' web/engineering-tree/tree.js
           grep -q 'loadingNodes' web/engineering-tree/tree.js
           grep -q 'isAbortError' web/engineering-tree/tree.js
+          grep -q 'applyWorkbenchLanguage' web/engineering-tree/tree.js
+          grep -q 'installWorkbenchSplitter' web/engineering-tree/tree.js
+          grep -q 'nav-resize-handle' web/engineering-tree/index.html
+          grep -q 'inspector-resize-handle' web/engineering-tree/index.html
+          grep -q 'bottom-resize-handle' web/engineering-tree/index.html
           grep -q 'node --test web/engineering-tree/tests/workbench-race.test.mjs' .github/workflows/html5-engineering-tree-ci.yml
       - name: Install Playwright Chromium
         run: |
