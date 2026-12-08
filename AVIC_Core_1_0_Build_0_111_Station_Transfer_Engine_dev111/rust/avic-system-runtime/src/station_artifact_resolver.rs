@@ -357,6 +357,7 @@ mod windows_trust_io {
     const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
     const ACCESS_DENIED_ACE_TYPE: u8 = 1;
     const INHERITED_ACE: u8 = 0x10;
+    const SUPPORTED_DACL_ACE_FLAGS: u8 = 0x1f;
     const MIN_SID_HEADER_BYTES: usize = 8;
     const MAX_SID_SUB_AUTHORITIES: usize = 15;
     const SID_REVISION: u8 = 1;
@@ -778,6 +779,13 @@ mod windows_trust_io {
     }
 
     fn ace_rank(ace_type: u8, ace_flags: u8) -> Result<u8, ArtifactResolveError> {
+        // Standard DACL ACEs support only inheritance flags. Audit and
+        // unknown flag bits are not meaningful here and fail closed.
+        if ace_flags & !SUPPORTED_DACL_ACE_FLAGS != 0 {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_acl_ace_flags_unsupported",
+            ));
+        }
         let inherited = ace_flags & INHERITED_ACE != 0;
         match (inherited, ace_type) {
             (false, ACCESS_DENIED_ACE_TYPE) => Ok(0),
@@ -1016,6 +1024,37 @@ mod windows_trust_io {
         fn rejects_unknown_ace_type() {
             let mut rank = None;
             assert!(validate_ace_bounds_and_order(0x7f, 0, 16, 16, &mut rank).is_err());
+        }
+
+        #[test]
+        fn rejects_unsupported_dacl_ace_flags() {
+            let mut rank = None;
+            assert!(validate_ace_bounds_and_order(
+                ACCESS_ALLOWED_ACE_TYPE,
+                0x20,
+                16,
+                16,
+                &mut rank,
+            ).is_err());
+            assert!(validate_ace_bounds_and_order(
+                ACCESS_DENIED_ACE_TYPE,
+                0x80,
+                16,
+                16,
+                &mut rank,
+            ).is_err());
+        }
+
+        #[test]
+        fn accepts_supported_inheritance_flags() {
+            let mut rank = None;
+            validate_ace_bounds_and_order(
+                ACCESS_ALLOWED_ACE_TYPE,
+                0x03,
+                16,
+                16,
+                &mut rank,
+            ).unwrap();
         }
 
         #[test]
