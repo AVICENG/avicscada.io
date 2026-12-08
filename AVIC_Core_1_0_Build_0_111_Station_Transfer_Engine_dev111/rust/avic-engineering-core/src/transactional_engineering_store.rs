@@ -4,7 +4,7 @@
 //! aggregate is validated before commit and published as one manifest pointer.
 //! Legacy DurableProjectStore files remain readable during staged migration;
 //! they are not silently mixed with this store's committed generation.
-use crate::point_binding_store::StationBindingDocument;
+use crate::point_binding_store::{FbdPointBinding, StationBindingDocument};
 use crate::point_dependency_index::{
     compile_station_application, PointDependencyIndex, PointDependencyIndexError,
     StationFbdCompileError,
@@ -52,6 +52,8 @@ pub struct CompiledStationApplication {
     pub station_id: String,
     pub station_revision: u64,
     pub station_document_revision: u64,
+    pub binding_document_revision: u64,
+    pub bindings: Vec<FbdPointBinding>,
     pub ir: crate::FbdIr,
 }
 
@@ -199,6 +201,11 @@ impl TransactionalEngineeringStore {
                     station_id: station.id.clone(),
                     station_revision: station.revision,
                     station_document_revision: station_document.revision,
+                    binding_document_revision: bindings.first().map_or(0, |binding| binding.revision),
+                    bindings: bindings
+                        .iter()
+                        .flat_map(|binding| binding.bindings.iter().cloned())
+                        .collect(),
                     ir,
                 });
             }
