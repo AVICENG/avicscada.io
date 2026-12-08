@@ -429,13 +429,85 @@ mod signature_tests {
     use ed25519_dalek::SigningKey;
     use std::collections::BTreeMap;
 
+
+    fn fixture_artifact() -> StationArtifactDraft {
+        use avic_engineering_core::point_binding_store::FbdPointBinding;
+        use avic_engineering_core::transactional_engineering_store::CompiledStationApplication;
+        use avic_engineering_core::{CompiledBlock, FbdIr};
+        let compiled = CompiledStationApplication {
+            snapshot_generation: "cfg-17".into(),
+            project_id: "project-a".into(),
+            project_revision: 3,
+            application_id: "app-a".into(),
+            application_revision: 5,
+            station_id: "station-a".into(),
+            station_revision: 7,
+            station_document_revision: 9,
+            binding_document_revision: 11,
+            bindings: vec![FbdPointBinding {
+                binding_id: "binding-a".into(),
+                point_id: "ahu.sat".into(),
+                point_revision: 4,
+                block_id: "supply-temp".into(),
+                port_id: "IN".into(),
+            }],
+            ir: FbdIr {
+                schema_version: 1,
+                compiler_version: 1,
+                blocks: vec![CompiledBlock {
+                    id: "supply-temp".into(),
+                    type_id: "avic.logic.identity".into(),
+                    type_version: 1,
+                    stateful: false,
+                }],
+                connections: vec![],
+                combinational_order: vec!["supply-temp".into()],
+                stateful_blocks: vec![],
+            },
+        };
+        StationArtifactDraft::from_compiled_station(&compiled, 12).unwrap()
+    }
+
+    fn fixture_manifest_set() -> VerifiedStationManifestSet {
+        use crate::driver_admission::DriverProtocol;
+        use crate::host_control::{ResolvedPointManifest, VerifiedStationArtifactIdentity};
+        use crate::station_manifest_set::StationDeploymentScope;
+        let mut set = VerifiedStationManifestSet::new(StationDeploymentScope {
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            artifact_generation: 12,
+        }).unwrap();
+        let resolved = ResolvedPointManifest {
+            identity: Some(VerifiedStationArtifactIdentity {
+                installation_id: "install-a".into(),
+                project_id: "project-a".into(),
+                station_id: "station-a".into(),
+                driver_instance_id: "bacnet-1".into(),
+                artifact_id: "worker-artifact-a".into(),
+                generation: 12,
+            }),
+            verified_manifest_sha256: Some("a".repeat(64)),
+            artifact_generation: 12,
+            protocol: DriverProtocol::BacnetIp,
+            source_id: "bacnet:device-1".into(),
+            point_ids: vec!["ahu.sat".into()],
+            point_bindings: serde_json::Value::Null,
+            fbd_input_bindings: vec![],
+            serial_config: None,
+        };
+        set.register_verified_manifest(&resolved).unwrap();
+        set.seal_deployment_identity().unwrap();
+        set
+    }
+
     #[test]
     fn verifies_signature_with_pinned_trusted_key_and_rejects_mutation() {
         let signing_key = SigningKey::from_bytes(&[7u8; 32]);
         let envelope = StationDeploymentEnvelope::from_verified_manifest_set(
             "install-a",
-            &super::tests::artifact(),
-            &super::tests::manifest_set(&["ahu.sat"]),
+            &fixture_artifact(),
+            &fixture_manifest_set(),
         ).unwrap();
         let signed = SignedStationDeploymentEnvelope::sign(
             envelope, "deployment-key-1", &signing_key
@@ -458,8 +530,8 @@ mod signature_tests {
         let signing_key = SigningKey::from_bytes(&[7u8; 32]);
         let envelope = StationDeploymentEnvelope::from_verified_manifest_set(
             "install-a",
-            &super::tests::artifact(),
-            &super::tests::manifest_set(&["ahu.sat"]),
+            &fixture_artifact(),
+            &fixture_manifest_set(),
         ).unwrap();
         let signed = SignedStationDeploymentEnvelope::sign(
             envelope, "deployment-key-1", &signing_key
