@@ -1066,6 +1066,32 @@ mod windows_trust_io {
         }
 
         #[test]
+        fn every_mutating_file_right_is_in_the_forbidden_mask() {
+            for right in [
+                FILE_WRITE_DATA,
+                FILE_APPEND_DATA,
+                FILE_WRITE_EA,
+                FILE_WRITE_ATTRIBUTES,
+                FILE_DELETE_CHILD,
+                DELETE_RIGHT,
+                WRITE_DAC_RIGHT,
+                WRITE_OWNER_RIGHT,
+            ] {
+                assert_ne!(
+                    map_file_rights(right) & FORBIDDEN_WRITE_OR_DELETE_MASK,
+                    0,
+                    "mutating right {right:#x} must be rejected for untrusted SIDs",
+                );
+            }
+        }
+
+        #[test]
+        fn generic_all_maps_to_mutating_file_rights() {
+            let mapped = map_file_rights(GENERIC_ALL);
+            assert_eq!(mapped & FORBIDDEN_WRITE_OR_DELETE_MASK, FORBIDDEN_WRITE_OR_DELETE_MASK);
+        }
+
+        #[test]
         fn arbitrary_non_allowlisted_sid_cannot_receive_write_or_delete_rights() {
             let write_mask = map_file_rights(GENERIC_WRITE);
             let delete_mask = map_file_rights(DELETE_RIGHT);
