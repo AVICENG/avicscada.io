@@ -1,50 +1,40 @@
-# Реестр полного удаления Python из AVIC
+# AVIC — Engineering Platform Status
 
-**Нормативное решение:** конечный AVIC продукт, установщик, Engineering Workbench, Engineering Host, Station Runtime, Supervisor и производственные инструменты не должны требовать Python, запускать Python или поставлять Python-код.
+## Архитектура
 
-Целевая архитектура: HTML5/CSS/JavaScript Workbench; Rust Engineering Host/Core/API/Security/Station Runtime/Supervisor; C protocol I/O Workers под управлением Rust Supervisor. Старый интерфейс и его серверная реализация не являются основой нового продукта.
+- **Engineering Host / Core / API / Security / Station Runtime / Supervisor:** Rust.
+- **Protocol I/O:** независимые C Workers под единственным управлением Rust Supervisor.
+- **Engineering Workbench:** HTML5, CSS и JavaScript, работает через Rust Engineering API.
+- **Контракт данных:** canonical Project/Station/Device/Point model, versioned Station Artifacts, Artifact ID и Generation.
 
-## Текущее состояние ветки
+## Обязательные границы
 
-- PR: https://github.com/AVICENG/avicscada.io/pull/213
-- Branch: `feat/rust-only-python-removal-v1`
-- Проверенный HEAD: `f2dedfe89145d776b96d7c4efc85c94eddc9928c`
-- Исходная база: `feat/canonical-point-bindings-fbd-graphics-v1` (`94954c449c7a7d88269d2bdd118041e71e5aace7`)
+1. Rust Supervisor единолично владеет lifecycle C Workers.
+2. Station Runtime владеет FBD Scheduler и Point/Signal Runtime.
+3. Control Plane и Data Plane разделены; Worker telemetry поступает напрямую в Station Runtime.
+4. Команды проходят единый Command Gateway/Engine с lease, arbitration/fencing, generation, quality и interlock.
+5. ACK/NACK не подменяет физический readback.
+6. Deployment использует двухфазные stage/activate операции.
+7. HA использует active generation/epoch fencing и исключает двойное владение объектом.
 
-На проверенном recursive Git tree inventory: **915 tracked files; 0 Python source/package artifacts** по следующим признакам:
-- `.py`, `.pyc`, `.pyo`, `.whl`;
-- `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements*.txt`, `Pipfile`, `poetry.lock`, `uv.lock`.
+## Состояние реализации
 
-В отдельном удаляющем коммите удалено 289 файлов: 280 Python-файлов, 7 wheel-архивов, `pyproject.toml` и старый ZIP-архив сборки. Старое приложение, старые Python tests и Python tools удалены, а не переносятся в новый Workbench.
+- HTML5 Engineering Tree: отдельный браузерный клиент, RU/EN и изменяемые панели.
+- Engineering API: защищённый read-only tree API; изменения модели и полный набор инженерных операций требуют дальнейшей реализации.
+- Engineering Host: существует библиотечная композиция; самостоятельный production executable и listener требуют завершения.
+- Security: требуется завершить production session provider, bootstrap, RBAC, CSRF, MFA/recovery и audit integration.
+- Station Runtime/Supervisor: отдельные Rust crates и C Worker contracts существуют; требуется сквозное acceptance на Windows/Linux.
+- Driver Manager, FBD/Wiresheet, Graphics, Alarms, History и Schedules: развивать как единые рабочие представления Workbench через Rust API.
 
-## CI после удаления
+## Следующие этапы
 
-- Удалён legacy workflow `.github/workflows/avic-core-ci.yml`, который запускал Python test matrix и Python acceptance harness.
-- Из Modbus, KNX, SNMP и BACnet/IP workflow удалены Python setup и Python smoke/acceptance steps.
-- Сохранены нативные C build/CTest gates и Rust Cargo gates.
-- В Modbus workflow Cargo metadata читается через `jq`, а не через Python.
-- HTML5 Engineering Tree CI и Rust-only Release Guard оставлены.
-- На HEAD `f2dedfe89145d776b96d7c4efc85c94eddc9928c` GitHub Actions создал Rust Supervisor, KNX C Worker, Architecture Gate, Modbus C Workers, HTML5 Engineering Tree, Worker Data Plane, Rust-only Release Guard и BACnet/IP C Worker runs. При проверке они были pending/queued; **успешное прохождение не подтверждено**.
+1. Завершить исполняемый Rust Engineering Host и безопасный bootstrap.
+2. Подключить HTML5 Workbench к Host, session lifecycle и авторизации.
+3. Реализовать транзакционные инженерные операции Project/Station/Network/Driver/Device/Point.
+4. Завершить Supervisor lifecycle, Data Plane и Command Gateway end-to-end.
+5. Завершить FBD, Graphics, Alarm/Event, History и Scheduler workflows.
+6. Подтвердить чистую сборку, запуск и acceptance на Windows и Linux.
 
-## Сохранённые новые компоненты
+## Правило готовности
 
-- `web/engineering-tree/`: самостоятельный HTML5/CSS/JavaScript Workbench с деревом, RU/EN и изменяемыми панелями.
-- `rust/avic-engineering-api/`: read-only Engineering API с проверкой trusted EngineeringPrincipal и project/station grants.
-- `rust/avic-engineering-core/`: canonical engineering model и transactional store.
-- `rust/avic-engineering-host/src/lib.rs`: библиотечная композиция Host, API и раздача HTML/CSS/JS assets.
-- `rust/avic-system-runtime/`: Rust Supervisor/Runtime lifecycle и IPC infrastructure.
-- `native-workers/`: C protocol workers и нативные тесты.
-
-## Блокирующие задачи до запуска нового AVIC
-
-1. **Исполняемый Rust Host.** В дереве Host есть `src/lib.rs`, но нет `src/main.rs`; crate пока не является самостоятельным исполняемым приложением. Нужны конфигурация, безопасный bootstrap, listener, graceful shutdown и проверка восстановления Store.
-2. **Безопасность и вход Workbench.** Реализовать production identity/session provider, persistent users, RBAC, CSRF, MFA/recovery/break-glass и подключить UI login. Не принимать identity/grants из недоверенных клиентских заголовков.
-3. **Изменяющий Engineering API.** Текущий API в основном read-only. Нужны проверенные операции создания/изменения Project, Station, Network, Driver, Device, Point и их транзакционная запись.
-4. **Полноценный Workbench.** Продолжить новый HTML5 интерфейс: дерево и контекстные действия, вкладки, свойства, Driver Manager, FBD/Wiresheet, Graphics, Alarms, History, Schedules. Не выдавать несуществующие функции за реализованные.
-5. **Нативное acceptance покрытие.** Python tests/tools удалены по решению о полном отказе от Python. Их сценарии должны быть заменены тестами Rust/C и браузерными тестами по мере реализации соответствующих функций; текущее покрытие не эквивалентно удалённому набору.
-6. **Windows/Linux acceptance без Python.** Проверить чистую сборку, запуск Host, API, C Workers, Supervisor, graceful stop/restart, IPC и HTML5 UI на обеих ОС.
-7. **Release gate.** Подключить `scripts/check_rust_only_release.sh <staging-directory>` к реальному release workflow и проверить сформированный staging directory.
-
-## Запрет на ложную готовность
-
-Удаление Python-файлов подтверждено tree inventory. Это **не означает**, что новый AVIC уже полностью реализован или готов к эксплуатации. Пока не подтверждены исполняемый Host, production authentication, изменяющие API, полные инженерные workflows и Windows/Linux acceptance, продукт остаётся в стадии разработки.
+Функция считается готовой только при наличии реализации, native tests, отрицательных сценариев, проверки отказов и подтверждённого end-to-end пути. Наличие crate, файла, API route или UI элемента само по себе не является подтверждением готовности.
