@@ -429,7 +429,7 @@ impl StationDeploymentLedger {
 }
 
 #[cfg(test)]
-mod signature_tests {
+pub(crate) mod signature_tests {
     use super::*;
     use ed25519_dalek::SigningKey;
     use std::collections::BTreeMap;
