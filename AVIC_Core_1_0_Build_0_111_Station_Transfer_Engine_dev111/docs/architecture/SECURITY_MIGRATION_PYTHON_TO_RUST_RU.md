@@ -15,7 +15,7 @@
 | `auth.py`: TOTP enrollment/verify, recovery, break-glass | `avic-security-core::mfa` | NOT IMPLEMENTED |
 | `secret_store.py`: AES-256-GCM, AAD, key file permissions and rotation | `avic-security-core::secret_store` | NOT IMPLEMENTED |
 | `gateway.py`: authentication → RBAC → CSRF → action → audit | `avic-security-core::gateway` | NOT IMPLEMENTED |
-| `audit/service.py`: append-only SHA-256 hash chain and idempotency | `avic-security-core::audit` | NOT IMPLEMENTED |
+| `audit/service.py`: append-only SHA-256 hash chain and idempotency | `avic-security-core::audit::AuditChain` | IMPLEMENTED: JSONL append, exclusive lock, fsync, integrity verification, idempotency and external head check; CI pending. Not yet wired to Host/Gateway or migrated from SQLite |
 | `fastapi_adapter.py`: Origin, HTTPS, cookies, rate limits, headers, route coverage | Rust Host HTTP security middleware | PARTIAL: principal injection + loopback-only listener only |
 | `edition_policy.py`: signed license features + RBAC capability | Rust license/security integration | NOT IMPLEMENTED |
 
@@ -34,21 +34,24 @@
 11. Audit hash chain защищает от незаметного изменения/удаления/перестановки записей; latest trusted hash должен архивироваться вне локальной БД.
 12. Роль и resource grants читаются только из доверенного хранилища; клиентские role/permission/project headers не являются источником полномочий.
 
-## Несовпадение текущего API с полной RBAC-моделью
+## API RBAC: текущая граница
 
-`EngineeringPrincipal` в текущем `avic-engineering-api` пока содержит только `project_ids` и route scopes. Python RBAC различает Installation, Project и Station. Нельзя сводить station grant к project-wide grant: это расширило бы полномочия пользователя.
-
-Перед подключением `avic-security-core` к Host необходимо:
-- добавить в API principal явные installation/project/station grants;
-- для Runtime и Driver detail routes проверять доступ к указанному Station, а не только к Project;
-- для общих Tree children/search/breadcrumbs либо фильтровать результаты до разрешённых Station, либо требовать project-level grant; не возвращать соседние Station по одному station grant;
-- добавить negative tests на cross-project и cross-station доступ для каждой route family.
+- `EngineeringPrincipal` хранит Installation, Project и точные пары (Project ID, Station ID).
+- Станционный grant не повышается до Project/Installation grant.
+- Runtime и Driver detail routes проверяют конкретную пару Project + Station.
+- Общие Tree children/search/breadcrumbs требуют Project grant; station-only identity не получает обзор соседних станций.
+- Route scopes выводятся из permissions доверенного Security Core principal; authentication middleware не подменяет route authorization.
+- Добавлены negative tests на cross-project/cross-station и отсутствие project expansion. CI ещё ожидает выполнения.
 ## Текущая реализация
 
-- `avic-security-core::rbac` портирует Python Scope, Principal, Grant, role permission catalog и AuthorizationService.
+- `avic-security-core::rbac` портирует Python Scope, Principal, Grant и role permission catalog с более строгой проверкой exact Station scope.
+- `avic-security-core::audit::AuditChain` — первый Rust durable audit journal: append-only JSONL, SHA-256 chain, exclusive file lock, fsync, idempotency key, fail-closed verification и сравнение с внешним trusted head.
+- Audit JSON canonicalization использует UTF-8, sorted keys и compact JSON для соответствия Python canonical payload. Полная cross-language golden-vector проверка ещё требуется.
+- Внешнее хранение trusted head обязательно для обнаружения удаления/усечения последнего хвоста; локальная цепочка сама по себе этого не гарантирует.
+- Rust AuditChain пока не подключён к Engineering Host/Security Gateway, не имеет remote archive и не импортирует SQLite audit_events.
 - `avic-engineering-host` принимает только доверенный `EngineeringAuthenticator`; конкретный Rust session provider ещё не реализован.
-- Host слушает loopback; удалённый доступ требует TLS reverse proxy. Это ограничение не заменяет полноценную HTTP security middleware.
-- Нельзя объявлять Python security удалённым до завершения всех Rust parity tests и переключения Workbench/API на Rust Security Gateway.
+- Host слушает loopback; удалённый доступ требует TLS reverse proxy. Полноценные HTTPS/Origin/cookie/CSRF/rate-limit middleware ещё не реализованы.
+- Нельзя объявлять Python security/audit удалёнными до завершения parity tests, migration rehearsal и переключения Workbench/API на Rust Security Gateway.
 
 ## Acceptance gate
 
