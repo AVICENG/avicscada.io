@@ -343,6 +343,71 @@ impl BlockTypeRegistry {
         self.validate_graph_with_input_completeness(graph, false)
     }
 
+    /// Validate a graph whose external input ports have been resolved to
+    /// Station Point bindings in the same immutable engineering snapshot.
+    pub fn validate_graph_with_external_inputs(
+        &self,
+        graph: &FbdGraph,
+        external_inputs: &BTreeSet<(String, String)>,
+    ) -> Result<(), GraphValidationError> {
+        self.validate_graph_structure(graph)?;
+        let blocks: BTreeMap<&str, &GraphBlock> =
+            graph.blocks.iter().map(|block| (block.id.as_str(), block)).collect();
+        let mut occupied: BTreeSet<(String, String)> = graph
+            .connections
+            .iter()
+            .map(|connection| {
+                (
+                    connection.target_block_id.clone(),
+                    connection.target_port_id.clone(),
+                )
+            })
+            .collect();
+        for (block_id, port_id) in external_inputs {
+            let block = blocks
+                .get(block_id.as_str())
+                .ok_or_else(|| GraphValidationError::UnknownTargetBlock(block_id.clone()))?;
+            let descriptor = self
+                .get(&block.type_id, block.type_version)
+                .ok_or_else(|| GraphValidationError::UnknownBlockType {
+                    block_id: block.id.clone(),
+                    type_id: block.type_id.clone(),
+                    version: block.type_version,
+                })?;
+            let port = descriptor
+                .ports
+                .iter()
+                .find(|port| port.id == *port_id)
+                .ok_or_else(|| GraphValidationError::UnknownTargetPort {
+                    block_id: block_id.clone(),
+                    port_id: port_id.clone(),
+                })?;
+            if port.direction != PortDirection::Input || !occupied.insert((block_id.clone(), port_id.clone())) {
+                return Err(GraphValidationError::RequiredInputUnconnected {
+                    block_id: block_id.clone(),
+                    port_id: port_id.clone(),
+                });
+            }
+        }
+        for block in &graph.blocks {
+            let descriptor = self
+                .get(&block.type_id, block.type_version)
+                .expect("structure validation checked block descriptors");
+            for port in &descriptor.ports {
+                if port.direction == PortDirection::Input
+                    && port.cardinality == Some(InputCardinality::RequiredSingle)
+                    && !occupied.contains(&(block.id.clone(), port.id.clone()))
+                {
+                    return Err(GraphValidationError::RequiredInputUnconnected {
+                        block_id: block.id.clone(),
+                        port_id: port.id.clone(),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn validate_graph_with_input_completeness(
         &self,
         graph: &FbdGraph,
@@ -670,8 +735,18 @@ pub fn compile_graph(
     registry: &BlockTypeRegistry,
     graph: &FbdGraph,
 ) -> Result<FbdIr, CompileError> {
+    compile_graph_with_external_inputs(registry, graph, &BTreeSet::new())
+}
+
+/// Compile after Station Point bindings have been validated against the same
+/// Project + Station snapshot. The external port set must come from that snapshot.
+pub fn compile_graph_with_external_inputs(
+    registry: &BlockTypeRegistry,
+    graph: &FbdGraph,
+    external_inputs: &BTreeSet<(String, String)>,
+) -> Result<FbdIr, CompileError> {
     registry
-        .validate_graph(graph)
+        .validate_graph_with_external_inputs(graph, external_inputs)
         .map_err(CompileError::Graph)?;
 
     let mut blocks = Vec::with_capacity(graph.blocks.len());
