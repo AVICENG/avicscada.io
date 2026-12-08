@@ -341,6 +341,7 @@ fn unix_open_manifest_directory(
 mod windows_trust_io {
     use super::ArtifactResolveError;
     use std::ffi::c_void;
+    use std::path::Path;
     use std::ptr;
 
     type Handle = *mut c_void;
@@ -493,6 +494,70 @@ mod windows_trust_io {
         fn MapGenericMask(access_mask: *mut u32, mapping: *const GenericMapping);
         fn InitializeAcl(acl: AclPtr, acl_length: u32, acl_revision: u32) -> i32;
         fn AddAccessAllowedAce(acl: AclPtr, acl_revision: u32, access_mask: u32, sid: Sid) -> i32;
+    }
+
+    /// Validate the raw configured path before translating it into a sequence
+    /// of single-component HANDLE-relative opens. This is lexical validation
+    /// only; it does not establish filesystem trust or replace handle checks.
+    pub(super) fn validate_trust_root_path_shape(path: &Path) -> Result<(), ArtifactResolveError> {
+        let value = path.to_str().ok_or(ArtifactResolveError::InvalidTrustConfig(
+            "windows_trust_root_path_not_unicode",
+        ))?;
+        let bytes = value.as_bytes();
+        if bytes.len() < 3
+            || !bytes[0].is_ascii_alphabetic()
+            || bytes[1] != b':'
+            || !matches!(bytes[2], b'\\' | b'/')
+            || value.starts_with("\\\\")
+            || value.contains("\\\\?\\")
+            || value.contains("\\\\.\\")
+            || value.chars().any(char::is_control)
+        {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_trust_root_path_form_unsupported",
+            ));
+        }
+
+        let remainder = &value[3..];
+        let components = remainder
+            .split(|ch| ch == '\\\\' || ch == '/')
+            .filter(|component| !component.is_empty())
+            .collect::<Vec<_>>();
+        if components.is_empty() {
+            return Err(ArtifactResolveError::InvalidTrustConfig(
+                "windows_trust_root_is_volume_root",
+            ));
+        }
+
+        for component in components {
+            let utf16_len = component.encode_utf16().count();
+            let device_stem = component
+                .split('.')
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches([' ', '.'])
+                .to_ascii_uppercase();
+            let reserved_device = matches!(device_stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+                || (["COM", "LPT"].iter().any(|prefix| {
+                    device_stem.strip_prefix(prefix).is_some_and(|suffix| {
+                        matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
+                    })
+                }));
+            if component.is_empty()
+                || component == "."
+                || component == ".."
+                || component.contains(':')
+                || component.ends_with(' ')
+                || component.ends_with('.')
+                || utf16_len > 255
+                || reserved_device
+            {
+                return Err(ArtifactResolveError::InvalidTrustConfig(
+                    "windows_trust_root_component_invalid",
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub(super) struct OwnedNtHandle(Handle);
@@ -998,6 +1063,47 @@ mod windows_trust_io {
         use super::*;
 
         #[test]
+        fn trust_root_path_shape_accepts_local_drive_absolute_path() {
+            assert!(validate_trust_root_path_shape(Path::new(r"C:\\ProgramData\\AVIC\\trust")).is_ok());
+            assert!(validate_trust_root_path_shape(Path::new(r"D:/AVIC/trust-root")).is_ok());
+        }
+
+        #[test]
+        fn trust_root_path_shape_rejects_unc_device_and_relative_paths() {
+            for path in [
+                r"\\\\server\\share\\AVIC",
+                r"\\\\?\\C:\\AVIC",
+                r"\\\\.\\C:\\AVIC",
+                r"C:AVIC\\trust",
+                r"relative\\trust",
+                r"C:\\",
+            ] {
+                assert!(
+                    validate_trust_root_path_shape(Path::new(path)).is_err(),
+                    "path must be rejected: {path}",
+                );
+            }
+        }
+
+        #[test]
+        fn trust_root_path_shape_rejects_ambiguous_components() {
+            for path in [
+                r"C:\\AVIC\\..\\outside",
+                r"C:\\AVIC\\.\\trust",
+                r"C:\\AVIC\\folder. ",
+                r"C:\\AVIC\\folder ",
+                r"C:\\AVIC\\NUL",
+                r"C:\\AVIC\\COM1",
+                r"C:\\AVIC\\stream:secret",
+            ] {
+                assert!(
+                    validate_trust_root_path_shape(Path::new(path)).is_err(),
+                    "component must be rejected: {path}",
+                );
+            }
+        }
+
+        #[test]
         fn rejects_noncanonical_deny_after_allow() {
             let mut rank = None;
             validate_ace_bounds_and_order(ACCESS_ALLOWED_ACE_TYPE, 0, 16, 16, &mut rank).unwrap();
@@ -1184,9 +1290,10 @@ mod windows_trust_io {
 }
 
 #[cfg(windows)]
-fn validate_trust_root_metadata(_path: &Path) -> Result<(), ArtifactResolveError> {
-    // Step 1 only: the path resolver remains fail-closed until Step 2 adds
-    // handle-relative traversal and bounded file reads.
+fn validate_trust_root_metadata(path: &Path) -> Result<(), ArtifactResolveError> {
+    windows_trust_io::validate_trust_root_path_shape(path)?;
+    // Lexical validation is not filesystem validation. Keep the resolver
+    // fail-closed until HANDLE-relative traversal and bounded reads are live.
     Err(ArtifactResolveError::InvalidTrustConfig(
         "windows_trust_root_handle_validation_pending",
     ))
