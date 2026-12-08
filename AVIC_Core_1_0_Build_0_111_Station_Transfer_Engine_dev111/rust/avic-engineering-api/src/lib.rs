@@ -28,7 +28,7 @@ use axum::{
     extract::{Path, Query, Request, State},
     http::{header, HeaderName, HeaderValue, StatusCode},
     middleware::{self, Next},
-    response::{IntoResponse, Response},
+    response::{Html, IntoResponse, Response},
     routing::get,
     Extension, Json, Router,
 };
@@ -40,6 +40,12 @@ use std::{
     time::Duration,
 };
 use tokio::{sync::Semaphore, task, time};
+
+const WORKBENCH_HTML: &str = include_str!("../ui/workbench.html");
+
+async fn workbench() -> Html<&'static str> {
+    Html(WORKBENCH_HTML)
+}
 
 const MAX_QUERY_TEXT_BYTES: usize = 256;
 const MAX_NODE_ID_BYTES: usize = 512;
@@ -59,89 +65,25 @@ const MAX_REGISTERED_RUNTIME_STATIONS: usize = 4_096;
 pub struct EngineeringPrincipal {
     pub subject: String,
     pub scopes: BTreeSet<String>,
-    /// Installation-level grants; `*` is reserved for an explicit global administrator.
-    pub installation_ids: BTreeSet<String>,
     /// Project-level grants; `*` is reserved for an explicitly granted global administrator.
     pub project_ids: BTreeSet<String>,
-    /// Exact (Project ID, Station ID) grants. Station IDs are never global by themselves.
-    pub station_grants: BTreeSet<(String, String)>,
 }
 
 impl EngineeringPrincipal {
-    /// Backward-compatible constructor for project-scoped principals.
     pub fn new(
         subject: impl Into<String>,
         scopes: impl IntoIterator<Item = String>,
         project_ids: impl IntoIterator<Item = String>,
     ) -> Self {
-        Self::new_scoped(
-            subject,
-            scopes,
-            Vec::<String>::new(),
-            project_ids,
-            Vec::new(),
-        )
-    }
-
-    pub fn new_scoped(
-        subject: impl Into<String>,
-        scopes: impl IntoIterator<Item = String>,
-        installation_ids: impl IntoIterator<Item = String>,
-        project_ids: impl IntoIterator<Item = String>,
-        station_grants: impl IntoIterator<Item = (String, String)>,
-    ) -> Self {
         Self {
             subject: subject.into(),
             scopes: scopes.into_iter().collect(),
-            installation_ids: installation_ids.into_iter().collect(),
             project_ids: project_ids.into_iter().collect(),
-            station_grants: station_grants.into_iter().collect(),
         }
-    }
-
-    /// Convert only a trusted Security Core principal. HTTP input must never
-    /// be used to construct either principal.
-    pub fn from_security_principal(
-        subject: impl Into<String>,
-        principal: &avic_security_core::rbac::Principal,
-    ) -> Self {
-        let mut scopes = BTreeSet::new();
-        if principal.permissions.contains("project.read")
-            || principal.permissions.contains("station.read")
-            || principal.permissions.contains("*")
-        {
-            scopes.insert(TREE_READ_SCOPE.to_owned());
-        }
-        if principal.permissions.contains("point.read") || principal.permissions.contains("*") {
-            scopes.insert(RUNTIME_READ_SCOPE.to_owned());
-        }
-        if principal.permissions.contains("driver.configure")
-            || principal.permissions.contains("driver.install")
-            || principal.permissions.contains("*")
-        {
-            scopes.insert(DRIVER_READ_SCOPE.to_owned());
-        }
-        Self::new_scoped(
-            subject,
-            scopes,
-            principal.installation_ids.iter().cloned(),
-            principal.project_ids.iter().cloned(),
-            principal.station_grants.iter().cloned(),
-        )
     }
 
     fn can_read_project(&self, project_id: &str) -> bool {
         self.project_ids.contains("*") || self.project_ids.contains(project_id)
-    }
-
-    fn can_read_station(&self, project_id: &str, station_id: &str) -> bool {
-        self.can_read_project(project_id)
-            || self
-                .station_grants
-                .contains(&(project_id.to_owned(), station_id.to_owned()))
-            || self
-                .station_grants
-                .contains(&("*".to_owned(), "*".to_owned()))
     }
 }
 
@@ -460,32 +402,7 @@ struct BreadcrumbQuery {
     node_id: String,
 }
 
-/// Build the v1 read-only Engineering Tree router.
-///
-/// The parent HTTP host must put a validated EngineeringPrincipal in request
-/// extensions. This router rejects missing identities and identities without
-/// the explicit read scope. Mutation routes are intentionally absent.
-pub fn router(tree: EngineeringTreeReadService) -> Router {
-    router_with_runtime(tree, BTreeMap::new())
-}
-
-/// Build the Workbench read router directly from the authoritative committed
-/// Project + Station + Binding snapshot store. New host composition roots
-/// should use this constructor instead of opening the legacy project store.
-pub fn router_with_transactional_store(
-    store: TransactionalEngineeringStore,
-    registry: BlockTypeRegistry,
-) -> Router {
-    router_with_transactional_store_and_runtime_registry(
-        store,
-        registry,
-        RuntimeStationRegistry::new(),
-    )
-}
-
-/// Transactional-store composition for hosts that also publish live Runtime
-/// clients. Configuration reads always use the committed manifest snapshot;
-/// live values remain an independent Runtime overlay.
+/// Compose the canonical transactional store, block registry and live Runtime registry.
 pub fn router_with_transactional_store_and_runtime_registry(
     store: TransactionalEngineeringStore,
     registry: BlockTypeRegistry,
@@ -493,6 +410,15 @@ pub fn router_with_transactional_store_and_runtime_registry(
 ) -> Router {
     let tree = EngineeringTreeReadService::new_transactional(store, registry);
     router_with_runtime_registry(tree, runtimes)
+}
+
+/// Build the v1 read-only Engineering Tree router.
+///
+/// The parent HTTP host must put a validated EngineeringPrincipal in request
+/// extensions. This router rejects missing identities and identities without
+/// the explicit read scope. Mutation routes are intentionally absent.
+pub fn router(tree: EngineeringTreeReadService) -> Router {
+    router_with_runtime(tree, BTreeMap::new())
 }
 
 /// Build the Engineering Tree router with explicitly registered live Station
@@ -519,6 +445,7 @@ pub fn router_with_runtime_registry(
     };
 
     Router::new()
+        .route("/workbench", get(workbench))
         .route("/api/v1/projects/:project_id/tree/children", get(children))
         .route("/api/v1/projects/:project_id/tree/search", get(search))
         .route(
@@ -534,22 +461,18 @@ pub fn router_with_runtime_registry(
             get(runtime_points),
         )
         .with_state(state)
-        .layer(middleware::from_fn(require_authenticated_principal))
+        .layer(middleware::from_fn(require_tree_read_scope))
 }
 
-async fn require_authenticated_principal(request: Request<Body>, next: Next) -> Response {
-    match request.extensions().get::<EngineeringPrincipal>() {
-        Some(principal) if !principal.subject.trim().is_empty() => secured(next.run(request).await),
-        _ => secured(ApiError::Unauthorized.into_response()),
+async fn require_tree_read_scope(request: Request<Body>, next: Next) -> Response {
+    let principal = match request.extensions().get::<EngineeringPrincipal>() {
+        Some(principal) if !principal.subject.trim().is_empty() => principal,
+        _ => return secured(ApiError::Unauthorized.into_response()),
+    };
+    if !principal.scopes.contains(TREE_READ_SCOPE) {
+        return secured(ApiError::Forbidden.into_response());
     }
-}
-
-fn require_tree_scope(principal: &EngineeringPrincipal) -> Result<(), ApiError> {
-    if principal.scopes.contains(TREE_READ_SCOPE) {
-        Ok(())
-    } else {
-        Err(ApiError::Forbidden)
-    }
+    secured(next.run(request).await)
 }
 
 fn secured(mut response: Response) -> Response {
@@ -611,7 +534,6 @@ fn map_read_error(error: EngineeringTreeReadError) -> ApiError {
         EngineeringTreeReadError::Projection(TreeError::InvalidPageSize) => {
             ApiError::BadRequest("Pagination limit is outside the allowed range")
         }
-        EngineeringTreeReadError::Transactional(_) => ApiError::Internal,
         _ => ApiError::Internal,
     }
 }
@@ -621,18 +543,6 @@ fn require_project_access(
     project_id: &str,
 ) -> Result<(), ApiError> {
     if principal.can_read_project(project_id) {
-        Ok(())
-    } else {
-        Err(ApiError::Forbidden)
-    }
-}
-
-fn require_project_or_station_access(
-    principal: &EngineeringPrincipal,
-    project_id: &str,
-    station_id: &str,
-) -> Result<(), ApiError> {
-    if principal.can_read_station(project_id, station_id) {
         Ok(())
     } else {
         Err(ApiError::Forbidden)
@@ -663,7 +573,6 @@ async fn children(
 ) -> Result<Json<TreePage>, ApiError> {
     validate_id(&project_id)?;
     require_project_access(&principal, &project_id)?;
-    require_tree_scope(&principal)?;
     validate_id(&query.parent_id)?;
     let limit = query.limit.unwrap_or(DEFAULT_PAGE_SIZE);
     validate_limit(limit)?;
@@ -687,7 +596,6 @@ async fn search(
 ) -> Result<Json<Vec<TreeNode>>, ApiError> {
     validate_id(&project_id)?;
     require_project_access(&principal, &project_id)?;
-    require_tree_scope(&principal)?;
     if query.q.trim().is_empty() || query.q.len() > MAX_QUERY_TEXT_BYTES {
         return Err(ApiError::BadRequest(
             "Search text must contain 1 to 256 bytes",
@@ -710,7 +618,6 @@ async fn breadcrumbs(
 ) -> Result<Json<Vec<TreeNode>>, ApiError> {
     validate_id(&project_id)?;
     require_project_access(&principal, &project_id)?;
-    require_tree_scope(&principal)?;
     validate_id(&query.node_id)?;
     run_read(state.clone(), move || {
         state.tree.breadcrumbs(&project_id, &query.node_id)
@@ -739,7 +646,7 @@ async fn driver_interface(
     ] {
         validate_id(id)?;
     }
-    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    require_project_access(&principal, &project_id)?;
     if !principal.scopes.contains(DRIVER_READ_SCOPE) {
         return Err(ApiError::Forbidden);
     }
@@ -779,7 +686,7 @@ async fn runtime_points(
     validate_id(&project_id)?;
     validate_id(&application_id)?;
     validate_id(&station_id)?;
-    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    require_project_access(&principal, &project_id)?;
     if !principal.scopes.contains(RUNTIME_READ_SCOPE) {
         return Err(ApiError::Forbidden);
     }
@@ -953,15 +860,15 @@ mod tests {
     use super::*;
     use avic_engineering_core::{
         engineering_tree_service::EngineeringTreeReadService,
+        transactional_engineering_store::{
+            EngineeringConfigurationSnapshot, TransactionalEngineeringStore,
+        },
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
         standard_logic_block_registry,
         station_model::{
             Point, PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
             ScalarType, Station, StationDomainDocument, UnitDimension,
             STATION_MODEL_SCHEMA_VERSION,
-        },
-        transactional_engineering_store::{
-            EngineeringConfigurationSnapshot, TransactionalEngineeringStore,
         },
     };
     use avic_system_runtime::{
@@ -971,6 +878,42 @@ mod tests {
     use axum::{body::to_bytes, http::Request as HttpRequest};
     use tempfile::{tempdir, TempDir};
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn authenticated_workbench_route_serves_native_html_shell() {
+        let (app, _root) = fixture_router();
+        let principal = EngineeringPrincipal::new(
+            "engineer-a",
+            [TREE_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/workbench")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        let html = std::str::from_utf8(&body).unwrap();
+        assert!(html.contains("AVIC — Engineering Workbench"));
+        assert!(html.contains("/api/v1/projects/"));
+        assert!(html.contains("Инспектор"));
+        assert!(html.contains("languageToggle"));
+        assert!(html.contains(r#"data-dock="watch""#));
+        assert!(html.contains(r#"data-dock="journal""#));
+        assert!(html.contains("leftSplitter"));
+        assert!(html.contains("dockSplitter"));
+        assert!(html.contains("avic-workbench-layout"));
+        assert!(html.contains("loadLayout();setupSplitters();applyLanguage();"));
+        assert!(html.contains("treeCollapsed"));
+        assert!(html.contains("dockCollapsed"));
+        assert!(html.contains("localStorage.setItem"));
+    }
 
     fn fixture_router() -> (Router, TempDir) {
         let root = tempdir().unwrap();
@@ -992,48 +935,44 @@ mod tests {
             }],
         };
         let store = TransactionalEngineeringStore::open(root.path()).unwrap();
-        store
-            .commit(
-                "http-fixture-generation-1",
-                None,
-                &EngineeringConfigurationSnapshot {
-                    project,
-                    stations: vec![StationDomainDocument {
-                        schema_version: STATION_MODEL_SCHEMA_VERSION,
-                        project_id: "site-a".into(),
-                        application_id: "scada-app".into(),
-                        application_revision: 1,
+        let snapshot = EngineeringConfigurationSnapshot {
+            project,
+            stations: vec![StationDomainDocument {
+                schema_version: STATION_MODEL_SCHEMA_VERSION,
+                project_id: "site-a".into(),
+                application_id: "scada-app".into(),
+                application_revision: 1,
+                revision: 1,
+                driver_catalog: vec![],
+                stations: vec![Station {
+                    id: "station-a".into(),
+                    name: "Main Station".into(),
+                    revision: 1,
+                    networks: vec![],
+                    points: vec![Point {
+                        id: "space.temp".into(),
+                        name: "Space Temperature".into(),
                         revision: 1,
-                        driver_catalog: vec![],
-                        stations: vec![Station {
-                            id: "station-a".into(),
-                            name: "Main Station".into(),
-                            revision: 1,
-                            networks: vec![],
-                            points: vec![Point {
-                                id: "space.temp".into(),
-                                name: "Space Temperature".into(),
-                                revision: 1,
-                                value_type: PointValueType {
-                                    scalar: ScalarType::F64,
-                                    dimension: UnitDimension::Temperature,
-                                    unit_code: "degC".into(),
-                                },
-                                direction: PointDirection::Input,
-                                access: PointAccess::ReadOnly,
-                                owner: PointOwner::Virtual,
-                                quality_semantics: QualitySemantics::NotProvidedBySource,
-                            }],
-                        }],
-                        discovery_inbox: vec![],
+                        value_type: PointValueType {
+                            scalar: ScalarType::F64,
+                            dimension: UnitDimension::Temperature,
+                            unit_code: "degC".into(),
+                        },
+                        direction: PointDirection::Input,
+                        access: PointAccess::ReadOnly,
+                        owner: PointOwner::Virtual,
+                        quality_semantics: QualitySemantics::NotProvidedBySource,
                     }],
-                    bindings: vec![],
-                },
-                "test-engineer",
-                &registry,
-            )
+                }],
+                discovery_inbox: vec![],
+            }],
+            bindings: vec![],
+        };
+        store
+            .commit("test-initial", None, &snapshot, "test-engineer", &registry)
             .unwrap();
-        (router_with_transactional_store(store, registry), root)
+        let service = EngineeringTreeReadService::new_transactional(store, registry);
+        (router(service), root)
     }
 
     fn authorized(router: Router) -> Router {
@@ -1120,52 +1059,6 @@ mod tests {
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 
-    #[test]
-    fn security_core_station_grants_are_preserved_without_project_expansion() {
-        let security_principal = avic_security_core::rbac::Principal::from_roles_and_grants(
-            "station-operator",
-            Vec::<String>::new(),
-            [avic_security_core::rbac::Grant {
-                permission_id: "point.read".to_owned(),
-                installation_id: None,
-                project_id: Some("site-a".to_owned()),
-                station_id: Some("station-a".to_owned()),
-            }],
-        )
-        .unwrap();
-        let principal =
-            EngineeringPrincipal::from_security_principal("station-operator", &security_principal);
-        assert!(!principal.scopes.contains(TREE_READ_SCOPE));
-        assert!(principal.scopes.contains(RUNTIME_READ_SCOPE));
-        assert!(!principal.can_read_project("site-a"));
-        assert!(principal.can_read_station("site-a", "station-a"));
-        assert!(!principal.can_read_station("site-a", "station-b"));
-        assert!(!principal.can_read_station("site-b", "station-a"));
-    }
-
-    #[tokio::test]
-    async fn station_only_grant_cannot_browse_project_tree() {
-        let (app, _root) = fixture_router();
-        let principal = EngineeringPrincipal::new_scoped(
-            "station-operator",
-            [TREE_READ_SCOPE.to_owned()],
-            Vec::<String>::new(),
-            Vec::<String>::new(),
-            [("site-a".to_owned(), "station-a".to_owned())],
-        );
-        let response = app
-            .layer(Extension(principal))
-            .oneshot(
-                HttpRequest::builder()
-                    .uri("/api/v1/projects/site-a/tree/children?parent_id=project%2Fsite-a")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    }
-
     #[tokio::test]
     async fn runtime_point_overlay_requires_its_own_explicit_scope() {
         let (app, _root) = fixture_router();
@@ -1228,51 +1121,45 @@ mod tests {
                 pages: vec![],
             }],
         };
-        let store = TransactionalEngineeringStore::open(root.path()).unwrap();
+        let store = DurableProjectStore::open(root.path()).unwrap();
+        store.create(project, "test-engineer", &registry).unwrap();
         store
-            .commit(
-                "runtime-overlay-generation-1",
-                None,
-                &EngineeringConfigurationSnapshot {
-                    project,
-                    stations: vec![StationDomainDocument {
-                        schema_version: STATION_MODEL_SCHEMA_VERSION,
-                        project_id: "site-a".into(),
-                        application_id: "scada-app".into(),
-                        application_revision: 1,
+            .create_station_domain(
+                StationDomainDocument {
+                    schema_version: STATION_MODEL_SCHEMA_VERSION,
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    application_revision: 1,
+                    revision: 1,
+                    driver_catalog: vec![],
+                    stations: vec![Station {
+                        id: "station-a".into(),
+                        name: "Main Station".into(),
                         revision: 1,
-                        driver_catalog: vec![],
-                        stations: vec![Station {
-                            id: "station-a".into(),
-                            name: "Main Station".into(),
+                        networks: vec![],
+                        points: vec![Point {
+                            id: "space.temp".into(),
+                            name: "Space Temperature".into(),
                             revision: 1,
-                            networks: vec![],
-                            points: vec![Point {
-                                id: "space.temp".into(),
-                                name: "Space Temperature".into(),
-                                revision: 1,
-                                value_type: PointValueType {
-                                    scalar: ScalarType::F64,
-                                    dimension: UnitDimension::Temperature,
-                                    unit_code: "degC".into(),
-                                },
-                                direction: PointDirection::Input,
-                                access: PointAccess::ReadOnly,
-                                owner: PointOwner::Virtual,
-                                quality_semantics: QualitySemantics::NotProvidedBySource,
-                            }],
+                            value_type: PointValueType {
+                                scalar: ScalarType::F64,
+                                dimension: UnitDimension::Temperature,
+                                unit_code: "degC".into(),
+                            },
+                            direction: PointDirection::Input,
+                            access: PointAccess::ReadOnly,
+                            owner: PointOwner::Virtual,
+                            quality_semantics: QualitySemantics::NotProvidedBySource,
                         }],
-                        discovery_inbox: vec![],
                     }],
-                    bindings: vec![],
+                    discovery_inbox: vec![],
                 },
                 "test-engineer",
                 &registry,
             )
             .unwrap();
-        let tree = EngineeringTreeReadService::new_transactional(store, registry);
-        let mut runtime = StationRuntime::new("station-a", 7).unwrap();
-        runtime.start().unwrap();
+        let tree = EngineeringTreeReadService::new(store, registry);
+        let runtime = StationRuntime::new("station-a", 7).unwrap();
         let runtime =
             StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
         let client = runtime.client();
@@ -1288,12 +1175,10 @@ mod tests {
             Err(RuntimeRegistryError::DuplicateStation)
         );
         let app = router_with_runtime_registry(tree.clone(), runtimes.clone());
-        let principal = EngineeringPrincipal::new_scoped(
+        let principal = EngineeringPrincipal::new(
             "test-engineer",
-            [RUNTIME_READ_SCOPE.to_owned()],
-            Vec::<String>::new(),
-            Vec::<String>::new(),
-            [("site-a".to_owned(), "station-a".to_owned())],
+            [TREE_READ_SCOPE.to_owned(), RUNTIME_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
         );
         let response = app
             .layer(Extension(principal))
@@ -1312,29 +1197,10 @@ mod tests {
         assert_eq!(snapshot["application_revision"], 1);
         assert_eq!(snapshot["station_revision"], 1);
         assert_eq!(snapshot["generation"], 7);
-        assert_eq!(snapshot["runtime_state"], "running");
+        assert_eq!(snapshot["runtime_state"], "prepared");
         assert_eq!(snapshot["points"].as_array().unwrap().len(), 1);
         assert_eq!(snapshot["points"][0]["point_id"], "space.temp");
         assert!(snapshot["points"][0]["value"].is_null());
-
-        // A station-only grant cannot read a neighboring station in the same project.
-        let neighbor_response = router_with_runtime_registry(tree.clone(), runtimes.clone())
-            .layer(Extension(EngineeringPrincipal::new_scoped(
-                "station-operator",
-                [RUNTIME_READ_SCOPE.to_owned()],
-                Vec::<String>::new(),
-                Vec::<String>::new(),
-                [("site-a".to_owned(), "station-a".to_owned())],
-            )))
-            .oneshot(
-                HttpRequest::builder()
-                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-b/runtime/points")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(neighbor_response.status(), StatusCode::FORBIDDEN);
 
         // A stale Runtime handle from a previous Deployment Generation must
         // not be published as the current live overlay.
