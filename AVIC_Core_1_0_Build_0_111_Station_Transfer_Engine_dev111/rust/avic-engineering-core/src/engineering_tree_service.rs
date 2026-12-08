@@ -5,9 +5,9 @@
 //! It is transport-neutral: HTTP callers must enforce user authentication,
 //! RBAC and request policy before invoking this read-only service.
 
-use crate::durable_project_store::{
-    DurableProjectStore, DurableProjectStoreError, ProjectStationSnapshot,
-};
+use crate::durable_project_store::{DurableProjectStoreError, ProjectStationSnapshot};
+#[cfg(test)]
+use crate::durable_project_store::DurableProjectStore;
 use crate::transactional_engineering_store::{
     EngineeringSnapshotStoreError, TransactionalEngineeringStore,
 };
@@ -52,6 +52,7 @@ pub struct StationDriverDetails {
 
 #[derive(Clone, Debug)]
 enum EngineeringTreeStore {
+    #[cfg(test)]
     Legacy(DurableProjectStore),
     Transactional(TransactionalEngineeringStore),
 }
@@ -63,8 +64,9 @@ pub struct EngineeringTreeReadService {
 }
 
 impl EngineeringTreeReadService {
-    /// Transitional constructor for existing legacy project stores.
-    /// New Workbench compositions should use new_transactional.
+    /// Test-only adapter for exercising legacy import/read compatibility.
+    /// Production builds cannot construct a Legacy Engineering Tree service.
+    #[cfg(test)]
     pub fn new(store: DurableProjectStore, registry: BlockTypeRegistry) -> Self {
         Self {
             store: EngineeringTreeStore::Legacy(store),
@@ -89,6 +91,7 @@ impl EngineeringTreeReadService {
         project_id: &str,
     ) -> Result<ProjectStationSnapshot, EngineeringTreeReadError> {
         match &self.store {
+            #[cfg(test)]
             EngineeringTreeStore::Legacy(store) => store
                 .load_project_station_snapshot(project_id, &self.registry)
                 .map_err(EngineeringTreeReadError::Store),
