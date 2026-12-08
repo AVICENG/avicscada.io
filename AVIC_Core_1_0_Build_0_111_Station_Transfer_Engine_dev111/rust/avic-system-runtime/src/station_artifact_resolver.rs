@@ -1970,6 +1970,7 @@ mod windows_trust_io {
             let mut system = well_known_sid(22).unwrap();
             let mut admins = well_known_sid(26).unwrap();
             let mut users = well_known_sid(27).unwrap();
+            let mut trusted_installer = trusted_installer_sid().unwrap();
             assert!(validate_ancestor_owner_sid(
                 users.as_mut_ptr().cast(),
                 service.as_ptr(),
@@ -1999,6 +2000,46 @@ mod windows_trust_io {
             assert_ne!(unsafe { InitializeAcl(acl, 1024, 2) }, 0);
             assert_ne!(
                 unsafe { AddAccessAllowedAce(acl, 2, FILE_GENERIC_READ, process_sid.as_ptr()) },
+                0
+            );
+            validate_dacl(
+                acl,
+                process_sid.as_ptr(),
+                system.as_mut_ptr().cast(),
+                admins.as_mut_ptr().cast(),
+                users.as_mut_ptr().cast(),
+                world.as_mut_ptr().cast(),
+                trusted_installer.as_mut_ptr().cast(),
+            )
+            .unwrap();
+        }
+
+        #[test]
+        fn trusted_installer_may_own_and_write_protected_installation_objects() {
+            let trusted_installer = trusted_installer_sid().unwrap();
+            validate_owner_sid(
+                trusted_installer.as_mut_ptr().cast(),
+                trusted_installer.as_mut_ptr().cast(),
+            )
+            .unwrap();
+
+            let process_sid = current_process_user_sid().unwrap();
+            let mut system = well_known_sid(22).unwrap();
+            let mut admins = well_known_sid(26).unwrap();
+            let mut users = well_known_sid(27).unwrap();
+            let mut world = well_known_sid(1).unwrap();
+            let mut acl_storage = AlignedBuffer::new(1024);
+            let acl = acl_storage.as_mut_ptr().cast::<Acl>();
+            assert_ne!(unsafe { InitializeAcl(acl, 1024, 2) }, 0);
+            assert_ne!(
+                unsafe {
+                    AddAccessAllowedAce(
+                        acl,
+                        2,
+                        GENERIC_ALL,
+                        trusted_installer.as_mut_ptr().cast(),
+                    )
+                },
                 0
             );
             validate_dacl(
