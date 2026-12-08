@@ -7,7 +7,7 @@ HTML5/CSS/JavaScript отвечает только за клиентский Wor
 ## Зафиксированная исходная точка
 
 Исходная база миграции: `feat/canonical-point-bindings-fbd-graphics-v1` (`94954c449c7a7d88269d2bdd118041e71e5aace7`).  
-Актуальный cutover HEAD после первых удалений: `a921764e04c6099712ea2a7abe0be165381a93cc`.
+Актуальный cutover HEAD после первых удалений: `1dd76bb7bfc25b547f81e20285280d3d68b172c6`.
 
 Фактически обнаружено:
 
