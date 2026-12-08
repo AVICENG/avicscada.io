@@ -7,7 +7,9 @@
 use crate::point_binding_store::StationBindingDocument;
 use crate::point_dependency_index::{PointDependencyIndex, PointDependencyIndexError};
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
-use crate::station_model::{decode_station_document, encode_station_document, StationDomainDocument};
+use crate::station_model::{
+    decode_station_document, encode_station_document, StationDomainDocument,
+};
 use crate::transaction_manifest::{
     ResourceSnapshot, TransactionManifest, TransactionManifestStore, TransactionStoreError,
 };
@@ -75,7 +77,8 @@ impl TransactionalEngineeringStore {
         self.inner
             .commit(transaction_id, expected_parent, resources)
             .map_err(EngineeringSnapshotStoreError::Transaction)?;
-        self.inner.load_transaction(transaction_id)
+        self.inner
+            .load_transaction(transaction_id)
             .map_err(EngineeringSnapshotStoreError::Transaction)
     }
 
@@ -94,12 +97,14 @@ impl TransactionalEngineeringStore {
         actor: &str,
         registry: &BlockTypeRegistry,
     ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
-        if self.inner.load_current()
+        if self
+            .inner
+            .load_current()
             .map_err(EngineeringSnapshotStoreError::Transaction)?
             .is_some()
         {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "legacy import is allowed only before the first committed generation".into()
+                "legacy import is allowed only before the first committed generation".into(),
             ));
         }
         self.commit(transaction_id, None, snapshot, actor, registry)
@@ -108,26 +113,35 @@ impl TransactionalEngineeringStore {
     pub fn load_current(
         &self,
         registry: &BlockTypeRegistry,
-    ) -> Result<Option<(String, EngineeringConfigurationSnapshot, String)>, EngineeringSnapshotStoreError> {
-        let Some(manifest) = self.inner.load_current()
-            .map_err(EngineeringSnapshotStoreError::Transaction)? else {
+    ) -> Result<
+        Option<(String, EngineeringConfigurationSnapshot, String)>,
+        EngineeringSnapshotStoreError,
+    > {
+        let Some(manifest) = self
+            .inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+        else {
             return Ok(None);
         };
         let snapshot = decode_snapshot(&manifest, registry)?;
-        let metadata = manifest.resources.get("metadata")
+        let metadata = manifest
+            .resources
+            .get("metadata")
             .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("metadata".into()))?;
         let meta: EngineeringSnapshotMetadata = serde_json::from_slice(&metadata.bytes)
             .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
         if meta.schema_version != SNAPSHOT_SCHEMA_VERSION || meta.actor.trim().is_empty() {
             return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
-                "invalid snapshot metadata".into()
+                "invalid snapshot metadata".into(),
             ));
         }
         Ok(Some((manifest.transaction_id, snapshot, meta.actor)))
     }
 
     pub fn verify(&self) -> Result<(), EngineeringSnapshotStoreError> {
-        self.inner.verify()
+        self.inner
+            .verify()
             .map(|_| ())
             .map_err(EngineeringSnapshotStoreError::Transaction)
     }
@@ -141,14 +155,19 @@ fn encode_snapshot(
     let project_bytes = encode_project_document(&snapshot.project, registry)
         .map_err(|error| EngineeringSnapshotStoreError::Project(format!("{error:?}")))?;
     let mut resources = vec![
-        ResourceSnapshot { resource_id: PROJECT_RESOURCE.into(), revision: snapshot.project.revision, bytes: project_bytes },
+        ResourceSnapshot {
+            resource_id: PROJECT_RESOURCE.into(),
+            revision: snapshot.project.revision,
+            bytes: project_bytes,
+        },
         ResourceSnapshot {
             resource_id: "metadata".into(),
             revision: SNAPSHOT_SCHEMA_VERSION as u64,
             bytes: serde_json::to_vec(&EngineeringSnapshotMetadata {
                 schema_version: SNAPSHOT_SCHEMA_VERSION,
                 actor: actor.to_owned(),
-            }).map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?,
+            })
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?,
         },
     ];
 
@@ -157,25 +176,35 @@ fn encode_snapshot(
     for station_document in &snapshot.stations {
         if station_document.project_id != snapshot.project.id {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Station belongs to a different Project".into()
+                "Station belongs to a different Project".into(),
             ));
         }
-        let application = snapshot.project.applications.iter()
+        let application = snapshot
+            .project
+            .applications
+            .iter()
             .find(|app| app.id == station_document.application_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                format!("Station application {} does not exist", station_document.application_id)
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                    "Station application {} does not exist",
+                    station_document.application_id
+                ))
+            })?;
         if application.revision != station_document.application_revision {
-            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                format!("Station {} has stale Application revision", station_document.application_id)
-            ));
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                "Station {} has stale Application revision",
+                station_document.application_id
+            )));
         }
         let bytes = encode_station_document(station_document)
             .map_err(|error| EngineeringSnapshotStoreError::Station(format!("{error:?}")))?;
-        let key = station_resource_id(&station_document.project_id, &station_document.application_id);
+        let key = station_resource_id(
+            &station_document.project_id,
+            &station_document.application_id,
+        );
         if !station_keys.insert(key.clone()) {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "duplicate Station document for Application".into()
+                "duplicate Station document for Application".into(),
             ));
         }
         station_by_key.insert(key.clone(), station_document);
@@ -188,26 +217,39 @@ fn encode_snapshot(
 
     if snapshot.bindings.len() > MAX_BINDINGS {
         return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-            "too many binding documents".into()
+            "too many binding documents".into(),
         ));
     }
     let mut binding_keys = BTreeSet::new();
     let mut bindings_by_station: BTreeMap<String, Vec<StationBindingDocument>> = BTreeMap::new();
     for binding in &snapshot.bindings {
-        let key = binding_resource_id(&binding.project_id, &binding.application_id, &binding.station_id);
+        let key = binding_resource_id(
+            &binding.project_id,
+            &binding.application_id,
+            &binding.station_id,
+        );
         if !binding_keys.insert(key.clone()) {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "duplicate binding document for Station".into()
+                "duplicate binding document for Station".into(),
             ));
         }
         let station_document = station_by_key
-            .get(&station_resource_id(&binding.project_id, &binding.application_id))
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "binding has no matching Station document".into()
-            ))?;
-        if !station_document.stations.iter().any(|station| station.id == binding.station_id) {
+            .get(&station_resource_id(
+                &binding.project_id,
+                &binding.application_id,
+            ))
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "binding has no matching Station document".into(),
+                )
+            })?;
+        if !station_document
+            .stations
+            .iter()
+            .any(|station| station.id == binding.station_id)
+        {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "binding references a Station id that does not exist".into()
+                "binding references a Station id that does not exist".into(),
             ));
         }
         let bytes = serde_json::to_vec(binding)
@@ -217,8 +259,14 @@ fn encode_snapshot(
             revision: binding.revision,
             bytes,
         });
-        bindings_by_station.entry(binding_resource_id(&binding.project_id, &binding.application_id, &binding.station_id))
-            .or_default().push(binding.clone());
+        bindings_by_station
+            .entry(binding_resource_id(
+                &binding.project_id,
+                &binding.application_id,
+                &binding.station_id,
+            ))
+            .or_default()
+            .push(binding.clone());
     }
 
     // Rebuild reverse dependencies from the exact documents that will be
@@ -227,23 +275,28 @@ fn encode_snapshot(
         let mut station_ids = BTreeSet::new();
         for station in &station_document.stations {
             if !station_ids.insert(station.id.as_str()) {
-                return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                    format!("duplicate Station id {}", station.id)
-                ));
+                return Err(EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                    "duplicate Station id {}",
+                    station.id
+                )));
             }
             let station_key = binding_resource_id(
                 &station_document.project_id,
                 &station_document.application_id,
                 &station.id,
             );
-            let station_bindings = bindings_by_station.get(&station_key).cloned().unwrap_or_default();
+            let station_bindings = bindings_by_station
+                .get(&station_key)
+                .cloned()
+                .unwrap_or_default();
             PointDependencyIndex::build(
                 &snapshot.project,
                 station_document,
                 &station.id,
                 &station_bindings,
                 registry,
-            ).map_err(EngineeringSnapshotStoreError::Dependency)?;
+            )
+            .map_err(EngineeringSnapshotStoreError::Dependency)?;
         }
     }
 
@@ -254,13 +307,15 @@ fn decode_snapshot(
     manifest: &TransactionManifest,
     registry: &BlockTypeRegistry,
 ) -> Result<EngineeringConfigurationSnapshot, EngineeringSnapshotStoreError> {
-    let project_resource = manifest.resources.get(PROJECT_RESOURCE)
+    let project_resource = manifest
+        .resources
+        .get(PROJECT_RESOURCE)
         .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource(PROJECT_RESOURCE.into()))?;
     let project = decode_project_document(&project_resource.bytes, registry)
         .map_err(|error| EngineeringSnapshotStoreError::Project(format!("{error:?}")))?;
     if project.revision != project_resource.revision {
         return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
-            "Project resource revision does not match document".into()
+            "Project resource revision does not match document".into(),
         ));
     }
 
@@ -274,24 +329,35 @@ fn decode_snapshot(
                 || key != &station_resource_id(&station.project_id, &station.application_id)
             {
                 return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
-                    "Station resource identity/revision mismatch".into()
+                    "Station resource identity/revision mismatch".into(),
                 ));
             }
             stations.push(station);
         } else if key.starts_with("binding.") {
-            let binding: StationBindingDocument = serde_json::from_slice(&resource.bytes)
-                .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+            let binding: StationBindingDocument =
+                serde_json::from_slice(&resource.bytes).map_err(|error| {
+                    EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                })?;
             if binding.revision != resource.revision
-                || key != &binding_resource_id(&binding.project_id, &binding.application_id, &binding.station_id)
+                || key
+                    != &binding_resource_id(
+                        &binding.project_id,
+                        &binding.application_id,
+                        &binding.station_id,
+                    )
             {
                 return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
-                    "Binding resource identity/revision mismatch".into()
+                    "Binding resource identity/revision mismatch".into(),
                 ));
             }
             bindings.push(binding);
         }
     }
-    let snapshot = EngineeringConfigurationSnapshot { project, stations, bindings };
+    let snapshot = EngineeringConfigurationSnapshot {
+        project,
+        stations,
+        bindings,
+    };
     // Decode is not a trusted fast path: run the same full validation on read.
     encode_snapshot(&snapshot, "store-read-validation", registry)?;
     Ok(snapshot)
@@ -301,7 +367,12 @@ fn station_resource_id(project_id: &str, application_id: &str) -> String {
     format!("station.{}.{}", hex_id(project_id), hex_id(application_id))
 }
 fn binding_resource_id(project_id: &str, application_id: &str, station_id: &str) -> String {
-    format!("binding.{}.{}.{}", hex_id(project_id), hex_id(application_id), hex_id(station_id))
+    format!(
+        "binding.{}.{}.{}",
+        hex_id(project_id),
+        hex_id(application_id),
+        hex_id(station_id)
+    )
 }
 fn hex_id(value: &str) -> String {
     let mut result = String::with_capacity(value.len() * 2);
@@ -311,7 +382,6 @@ fn hex_id(value: &str) -> String {
     }
     result
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -323,37 +393,58 @@ mod tests {
         ScalarType as StationScalar, Station, UnitDimension, STATION_MODEL_SCHEMA_VERSION,
     };
     use crate::{
-        standard_logic_block_registry, BlockTypeDescriptor, PortDescriptor, PortDirection,
-        PortType, ScalarType, Unit, InputCardinality, FbdGraph, GraphBlock,
+        standard_logic_block_registry, BlockTypeDescriptor, FbdGraph, GraphBlock, InputCardinality,
+        PortDescriptor, PortDirection, PortType, ScalarType, Unit,
     };
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn fixture() -> (EngineeringConfigurationSnapshot, BlockTypeRegistry) {
         let mut registry = standard_logic_block_registry().unwrap();
-        registry.register(BlockTypeDescriptor {
-            type_id: "avic.test.point_sink".into(), version: 1, stateful: false,
-            ports: vec![
-                PortDescriptor {
-                    id: "IN".into(), direction: PortDirection::Input,
-                    value_type: PortType { scalar: ScalarType::F64, unit: Unit::Celsius },
-                    cardinality: Some(InputCardinality::RequiredSingle),
-                },
-                PortDescriptor {
-                    id: "OUT".into(), direction: PortDirection::Output,
-                    value_type: PortType { scalar: ScalarType::F64, unit: Unit::Celsius },
-                    cardinality: None,
-                },
-            ],
-        }).unwrap();
+        registry
+            .register(BlockTypeDescriptor {
+                type_id: "avic.test.point_sink".into(),
+                version: 1,
+                stateful: false,
+                ports: vec![
+                    PortDescriptor {
+                        id: "IN".into(),
+                        direction: PortDirection::Input,
+                        value_type: PortType {
+                            scalar: ScalarType::F64,
+                            unit: Unit::Celsius,
+                        },
+                        cardinality: Some(InputCardinality::RequiredSingle),
+                    },
+                    PortDescriptor {
+                        id: "OUT".into(),
+                        direction: PortDirection::Output,
+                        value_type: PortType {
+                            scalar: ScalarType::F64,
+                            unit: Unit::Celsius,
+                        },
+                        cardinality: None,
+                    },
+                ],
+            })
+            .unwrap();
         let project = SystemProject {
-            id: "p".into(), name: "Project".into(), revision: 1,
+            id: "p".into(),
+            name: "Project".into(),
+            revision: 1,
             applications: vec![Application {
-                id: "a".into(), name: "App".into(), kind: ApplicationKind::Scada,
-                target: ExecutionTarget::ScadaHost { host_id: "host".into() }, revision: 1,
+                id: "a".into(),
+                name: "App".into(),
+                kind: ApplicationKind::Scada,
+                target: ExecutionTarget::ScadaHost {
+                    host_id: "host".into(),
+                },
+                revision: 1,
                 graph: FbdGraph {
                     blocks: vec![GraphBlock {
-                        id: "sink".into(), type_id: "avic.test.point_sink".into(), type_version: 1,
+                        id: "sink".into(),
+                        type_id: "avic.test.point_sink".into(),
+                        type_version: 1,
                     }],
                     connections: vec![],
                 },
@@ -361,54 +452,90 @@ mod tests {
             }],
         };
         let point = Point {
-            id: "space.temp".into(), name: "Space Temperature".into(), revision: 1,
+            id: "space.temp".into(),
+            name: "Space Temperature".into(),
+            revision: 1,
             value_type: PointValueType {
-                scalar: StationScalar::F64, dimension: UnitDimension::Temperature,
+                scalar: StationScalar::F64,
+                dimension: UnitDimension::Temperature,
                 unit_code: "degC".into(),
             },
-            direction: PointDirection::Input, access: PointAccess::ReadOnly,
+            direction: PointDirection::Input,
+            access: PointAccess::ReadOnly,
             owner: PointOwner::Virtual,
             quality_semantics: QualitySemantics::NotProvidedBySource,
         };
         let derived = Point {
-            id: "calc.temp".into(), name: "Calculated Temperature".into(), revision: 1,
+            id: "calc.temp".into(),
+            name: "Calculated Temperature".into(),
+            revision: 1,
             value_type: PointValueType {
-                scalar: StationScalar::F64, dimension: UnitDimension::Temperature,
+                scalar: StationScalar::F64,
+                dimension: UnitDimension::Temperature,
                 unit_code: "degC".into(),
             },
-            direction: PointDirection::Output, access: PointAccess::ReadOnly,
+            direction: PointDirection::Output,
+            access: PointAccess::ReadOnly,
             owner: PointOwner::FbdDerived {
-                application_id: "a".into(), block_id: "sink".into(), port_id: "OUT".into(),
+                application_id: "a".into(),
+                block_id: "sink".into(),
+                port_id: "OUT".into(),
             },
             quality_semantics: QualitySemantics::NotProvidedBySource,
         };
         let station = StationDomainDocument {
-            schema_version: STATION_MODEL_SCHEMA_VERSION, project_id: "p".into(),
-            application_id: "a".into(), application_revision: 1, revision: 1,
+            schema_version: STATION_MODEL_SCHEMA_VERSION,
+            project_id: "p".into(),
+            application_id: "a".into(),
+            application_revision: 1,
+            revision: 1,
             driver_catalog: vec![],
             stations: vec![Station {
-                id: "s".into(), name: "Station".into(), revision: 1, networks: vec![],
+                id: "s".into(),
+                name: "Station".into(),
+                revision: 1,
+                networks: vec![],
                 points: vec![point, derived],
             }],
             discovery_inbox: vec![],
         };
         let binding = StationBindingDocument {
-            schema_version: 1, project_id: "p".into(), application_id: "a".into(),
-            station_id: "s".into(), revision: 1, project_revision: 1,
-            application_revision: 1, station_document_revision: 1, station_revision: 1,
+            schema_version: 1,
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            revision: 1,
+            project_revision: 1,
+            application_revision: 1,
+            station_document_revision: 1,
+            station_revision: 1,
             bindings: vec![FbdPointBinding {
-                binding_id: "b1".into(), point_id: "space.temp".into(), point_revision: 1,
-                block_id: "sink".into(), port_id: "IN".into(),
+                binding_id: "b1".into(),
+                point_id: "space.temp".into(),
+                point_revision: 1,
+                block_id: "sink".into(),
+                port_id: "IN".into(),
             }],
         };
-        (EngineeringConfigurationSnapshot {
-            project, stations: vec![station], bindings: vec![binding],
-        }, registry)
+        (
+            EngineeringConfigurationSnapshot {
+                project,
+                stations: vec![station],
+                bindings: vec![binding],
+            },
+            registry,
+        )
     }
 
     fn root() -> PathBuf {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        std::env::temp_dir().join(format!("avic-engineering-snapshot-{}-{nonce}", std::process::id()))
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "avic-engineering-snapshot-{}-{nonce}",
+            std::process::id()
+        ))
     }
 
     #[test]
@@ -416,7 +543,9 @@ mod tests {
         let root = root();
         let (snapshot, registry) = fixture();
         let store = TransactionalEngineeringStore::open(&root).unwrap();
-        let committed = store.commit("generation-1", None, &snapshot, "test-engineer", &registry).unwrap();
+        let committed = store
+            .commit("generation-1", None, &snapshot, "test-engineer", &registry)
+            .unwrap();
         assert_eq!(committed.transaction_id, "generation-1");
         let reopened = TransactionalEngineeringStore::open(&root).unwrap();
         let (id, loaded, actor) = reopened.load_current(&registry).unwrap().unwrap();
@@ -462,15 +591,29 @@ mod tests {
         let root = root();
         let (snapshot, registry) = fixture();
         let store = TransactionalEngineeringStore::open(&root).unwrap();
-        let imported = store.import_legacy_snapshot(
-            "legacy-import-1", &snapshot, "migration-operator", &registry,
-        ).unwrap();
+        let imported = store
+            .import_legacy_snapshot(
+                "legacy-import-1",
+                &snapshot,
+                "migration-operator",
+                &registry,
+            )
+            .unwrap();
         assert_eq!(imported.transaction_id, "legacy-import-1");
         let rejected = store.import_legacy_snapshot(
-            "legacy-import-2", &snapshot, "migration-operator", &registry,
+            "legacy-import-2",
+            &snapshot,
+            "migration-operator",
+            &registry,
         );
-        assert!(matches!(rejected, Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))));
-        assert_eq!(store.load_current(&registry).unwrap().unwrap().0, "legacy-import-1");
+        assert!(matches!(
+            rejected,
+            Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
+        ));
+        assert_eq!(
+            store.load_current(&registry).unwrap().unwrap().0,
+            "legacy-import-1"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -479,12 +622,19 @@ mod tests {
         let root = root();
         let (snapshot, registry) = fixture();
         let store = TransactionalEngineeringStore::open(&root).unwrap();
-        store.commit("generation-1", None, &snapshot, "engineer-a", &registry).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer-a", &registry)
+            .unwrap();
         assert!(matches!(
             store.commit("generation-2", None, &snapshot, "engineer-b", &registry),
-            Err(EngineeringSnapshotStoreError::Transaction(TransactionStoreError::Conflict { .. }))
+            Err(EngineeringSnapshotStoreError::Transaction(
+                TransactionStoreError::Conflict { .. }
+            ))
         ));
-        assert_eq!(store.load_current(&registry).unwrap().unwrap().0, "generation-1");
+        assert_eq!(
+            store.load_current(&registry).unwrap().unwrap().0,
+            "generation-1"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 }
