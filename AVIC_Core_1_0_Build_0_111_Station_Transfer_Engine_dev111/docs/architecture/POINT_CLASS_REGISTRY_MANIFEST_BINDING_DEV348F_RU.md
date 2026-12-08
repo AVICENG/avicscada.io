@@ -51,7 +51,7 @@ Registry отвергает:
 
 ## 5. Lifecycle и ownership
 
-- Python Workbench формирует Point Class descriptors и bindings в Station Manifest.
+- HTML/JavaScript Workbench редактирует Point Class descriptors и bindings через Rust Engineering Core; только Rust Core валидирует и формирует Station Manifest.
 - Deployment/Manifest verification layer проверяет подпись, digest, Artifact ID и Generation до вызова Registry loader.
 - Rust Station Runtime владеет активным Registry и использует его для каждого sample.
 - Registry immutable в рамках Generation. Изменение binding/class требует нового валидированного Artifact/Generation и атомарной активации.
