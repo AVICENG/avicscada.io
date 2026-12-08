@@ -5,7 +5,6 @@
 //! deliberately does not mint trust or perform Stage/Activate. A deployment
 //! authority must sign the exact envelope bytes before a target may stage it.
 
-use crate::host_control::ResolvedPointManifest;
 use crate::station_artifact_resolver::validate_artifact_identifier;
 use crate::station_transfer_preflight::StationTransferRequirements;
 use crate::station_manifest_set::{
