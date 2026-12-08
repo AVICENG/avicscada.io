@@ -11,7 +11,7 @@
     <nav class="menubar" aria-label="Главное меню">
       <span class="menu-label">File</span><span class="menu-label">Edit</span><span class="menu-label">Search</span><span class="menu-label">Bookmarks</span><span class="menu-label">Tools</span><span class="menu-label">Window</span><span class="menu-label">Help</span>
     </nav>
-    <div class="header-right"><span id="connection-state" class="connection-state" role="status">Не подключено</span><span class="user-indicator" title="Текущая сессия">●</span></div>
+    <div class="header-right"><button id="language-toggle" class="language-toggle" type="button" aria-label="Switch language">EN</button><span id="connection-state" class="connection-state" role="status">Не подключено</span><span class="user-indicator" title="Текущая сессия">●</span></div>
   </header>
   <div class="toolbar">
     <div class="toolbar-actions"><button id="reload-tree" type="button" title="Обновить дерево" aria-label="Обновить дерево">↻</button><button type="button" title="Назад" disabled>←</button><button type="button" title="Вперёд" disabled>→</button></div>
@@ -32,16 +32,19 @@
         <p class="palette-note">Компоненты будут доступны для добавления после появления Rust Component Registry и команд изменения Project. До этого Palette работает как информационная панель, без фиктивных draggable-элементов.</p>
       </section>
     </aside>
+    <div id="nav-resize-handle" class="resize-handle vertical" role="separator" aria-orientation="vertical" aria-label="Изменить ширину дерева" tabindex="0"></div>
     <section class="center-dock" aria-label="Рабочая область">
       <div class="view-tabs"><div class="view-tab active"><span class="tab-icon">▤</span><span id="detail-title">Property Sheet</span><button id="close-view" type="button" title="Закрыть представление" aria-label="Закрыть представление">×</button></div><div class="view-spacer"></div><span class="view-mode">AVIC · Engineering</span></div>
       <div class="view-toolbar"><span id="detail-subtitle">Выберите объект в Nav</span><div class="view-actions"><button id="refresh-runtime" class="secondary-button" type="button" disabled>Refresh Runtime</button></div></div>
       <div id="detail-content" class="detail-content"><div class="empty-state"><span class="empty-icon">⌖</span><strong>Рабочая область пуста</strong><p>Выберите объект в навигационном дереве, чтобы открыть его Property Sheet.</p></div></div>
     </section>
+    <div id="inspector-resize-handle" class="resize-handle vertical" role="separator" aria-orientation="vertical" aria-label="Изменить ширину инспектора" tabindex="0"></div>
     <aside class="inspector-dock" aria-label="Inspector">
       <div class="dock-heading"><strong>Inspector</strong><span>Properties</span></div>
       <div id="inspector-content" class="inspector-content"><div class="empty-state compact"><strong>Нет выбранного объекта</strong><p>Сведения об объекте и его конфигурации.</p></div></div>
     </aside>
   </main>
+  <div id="bottom-resize-handle" class="resize-handle horizontal" role="separator" aria-orientation="horizontal" aria-label="Изменить высоту нижней панели" tabindex="0"></div>
   <section class="bottom-dock" aria-label="Нижняя панель">
     <div class="bottom-tabs"><button class="bottom-tab active" type="button" data-bottom="console">Console</button><button class="bottom-tab" type="button" data-bottom="validation">Validation</button><button class="bottom-tab" type="button" data-bottom="events">Events</button><button class="bottom-tab" type="button" data-bottom="jobs">Jobs</button></div>
     <div id="console-content" class="console-content">AVIC Engineering Workbench · Rust Engineering API · ожидание подключения</div>
