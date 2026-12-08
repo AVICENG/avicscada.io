@@ -6,10 +6,10 @@
 //! authority must sign the exact envelope bytes before a target may stage it.
 
 use crate::station_artifact_resolver::validate_artifact_identifier;
-use crate::station_transfer_preflight::StationTransferRequirements;
 use crate::station_manifest_set::{
     StationDeploymentScope, StationManifestSetError, VerifiedStationManifestSet,
 };
+use crate::station_transfer_preflight::StationTransferRequirements;
 use avic_engineering_core::station_artifact_draft::StationArtifactDraft;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -162,8 +162,7 @@ impl StationDeploymentEnvelope {
             return Ok(false);
         }
         if self.payload.artifact_id != self.payload.station_artifact.artifact_id
-            || self.payload.artifact_payload_sha256
-                != self.payload.station_artifact.payload_sha256
+            || self.payload.artifact_payload_sha256 != self.payload.station_artifact.payload_sha256
             || self.payload.generation
                 != self.payload.station_artifact.payload.deployment_generation
             || self.payload.project_id != self.payload.station_artifact.payload.project_id
@@ -189,7 +188,8 @@ impl StationDeploymentEnvelope {
 fn encode_payload(
     payload: &StationDeploymentEnvelopePayload,
 ) -> Result<Vec<u8>, StationDeploymentEnvelopeError> {
-    let bytes = serde_json::to_vec(payload).map_err(|_| StationDeploymentEnvelopeError::Serialization)?;
+    let bytes =
+        serde_json::to_vec(payload).map_err(|_| StationDeploymentEnvelopeError::Serialization)?;
     if bytes.is_empty() || bytes.len() > MAX_ENVELOPE_BYTES {
         return Err(StationDeploymentEnvelopeError::PayloadTooLarge);
     }
@@ -205,7 +205,6 @@ fn hex_lower(bytes: &[u8]) -> String {
     }
     output
 }
-
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -235,7 +234,10 @@ impl SignedStationDeploymentEnvelope {
         use ed25519_dalek::Signer;
         validate_artifact_identifier(signing_key_id, "invalid_deployment_signing_key_id")
             .map_err(|_| DeploymentSignatureError::InvalidKeyId)?;
-        if !envelope.verify_digest().map_err(|_| DeploymentSignatureError::EnvelopeDigestInvalid)? {
+        if !envelope
+            .verify_digest()
+            .map_err(|_| DeploymentSignatureError::EnvelopeDigestInvalid)?
+        {
             return Err(DeploymentSignatureError::EnvelopeDigestInvalid);
         }
         let bytes = deployment_signature_bytes(&envelope)
@@ -263,10 +265,15 @@ impl SignedStationDeploymentEnvelope {
         if self.schema_version != 1 || self.algorithm != "Ed25519" {
             return Err(DeploymentSignatureError::InvalidSignatureEncoding);
         }
-        if !self.envelope.verify_digest().map_err(|_| DeploymentSignatureError::EnvelopeDigestInvalid)? {
+        if !self
+            .envelope
+            .verify_digest()
+            .map_err(|_| DeploymentSignatureError::EnvelopeDigestInvalid)?
+        {
             return Err(DeploymentSignatureError::EnvelopeDigestInvalid);
         }
-        let key = trusted_keys.get(&self.signing_key_id)
+        let key = trusted_keys
+            .get(&self.signing_key_id)
             .ok_or(DeploymentSignatureError::UnknownSigningKey)?;
         let signature_bytes = decode_signature_hex(&self.signature_hex)
             .ok_or(DeploymentSignatureError::InvalidSignatureEncoding)?;
@@ -309,7 +316,6 @@ fn decode_signature_hex(value: &str) -> Option<[u8; 64]> {
     }
     Some(output)
 }
-
 
 /// Explicit deployment transaction state. This is a deterministic state
 /// machine; durable journaling and transport orchestration belong to the
@@ -362,9 +368,15 @@ pub struct StationDeploymentLedger {
 }
 
 impl StationDeploymentLedger {
-    pub fn active(&self) -> Option<&StationDeploymentRecord> { self.active.as_ref() }
-    pub fn staged(&self) -> Option<&StationDeploymentRecord> { self.staged.as_ref() }
-    pub fn highest_seen_generation(&self) -> u64 { self.highest_seen_generation }
+    pub fn active(&self) -> Option<&StationDeploymentRecord> {
+        self.active.as_ref()
+    }
+    pub fn staged(&self) -> Option<&StationDeploymentRecord> {
+        self.staged.as_ref()
+    }
+    pub fn highest_seen_generation(&self) -> u64 {
+        self.highest_seen_generation
+    }
 
     pub fn stage(
         &mut self,
@@ -378,7 +390,8 @@ impl StationDeploymentLedger {
         let payload = &signed.envelope.payload;
         if payload.installation_id != installation_id
             || payload.project_id != project_id
-            || payload.station_id != station_id {
+            || payload.station_id != station_id
+        {
             return Err(StationDeploymentTransitionError::TargetMismatch);
         }
         if self.staged.is_some() {
@@ -388,13 +401,18 @@ impl StationDeploymentLedger {
         // activation is awaiting confirmation or rollback. Otherwise a
         // second activation could overwrite the only confirmed rollback
         // target with an unconfirmed generation.
-        if self.active.as_ref().is_some_and(|active| {
-            active.phase != StationDeploymentPhase::Confirmed
-        }) {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.phase != StationDeploymentPhase::Confirmed)
+        {
             return Err(StationDeploymentTransitionError::InvalidTransition);
         }
         if payload.generation <= self.highest_seen_generation
-            || self.active.as_ref().is_some_and(|active| payload.generation <= active.generation)
+            || self
+                .active
+                .as_ref()
+                .is_some_and(|active| payload.generation <= active.generation)
         {
             return Err(StationDeploymentTransitionError::StaleGeneration);
         }
@@ -407,14 +425,26 @@ impl StationDeploymentLedger {
             envelope_id: signed.envelope.envelope_id.clone(),
             phase: StationDeploymentPhase::Staged,
         });
-        Ok(self.staged.as_ref().expect("staged record was just inserted"))
+        Ok(self
+            .staged
+            .as_ref()
+            .expect("staged record was just inserted"))
     }
 
     /// Switch the active generation only after staging. The caller must
     /// perform runtime readiness checks before invoking this transition.
-    pub fn activate(&mut self) -> Result<&StationDeploymentRecord, StationDeploymentTransitionError> {
-        let mut next = self.staged.take().ok_or(StationDeploymentTransitionError::NoStagedGeneration)?;
-        if self.active.as_ref().is_some_and(|active| next.generation <= active.generation) {
+    pub fn activate(
+        &mut self,
+    ) -> Result<&StationDeploymentRecord, StationDeploymentTransitionError> {
+        let mut next = self
+            .staged
+            .take()
+            .ok_or(StationDeploymentTransitionError::NoStagedGeneration)?;
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| next.generation <= active.generation)
+        {
             self.staged = Some(next);
             return Err(StationDeploymentTransitionError::StaleGeneration);
         }
@@ -423,11 +453,19 @@ impl StationDeploymentLedger {
         }
         next.phase = StationDeploymentPhase::Activated;
         self.active = Some(next);
-        Ok(self.active.as_ref().expect("active record was just inserted"))
+        Ok(self
+            .active
+            .as_ref()
+            .expect("active record was just inserted"))
     }
 
-    pub fn confirm(&mut self) -> Result<&StationDeploymentRecord, StationDeploymentTransitionError> {
-        let active = self.active.as_mut().ok_or(StationDeploymentTransitionError::InvalidTransition)?;
+    pub fn confirm(
+        &mut self,
+    ) -> Result<&StationDeploymentRecord, StationDeploymentTransitionError> {
+        let active = self
+            .active
+            .as_mut()
+            .ok_or(StationDeploymentTransitionError::InvalidTransition)?;
         if active.phase != StationDeploymentPhase::Activated {
             return Err(StationDeploymentTransitionError::InvalidTransition);
         }
@@ -436,22 +474,32 @@ impl StationDeploymentLedger {
         Ok(self.active.as_ref().expect("active record remains present"))
     }
 
-    pub fn rollback(&mut self) -> Result<&StationDeploymentRecord, StationDeploymentTransitionError> {
+    pub fn rollback(
+        &mut self,
+    ) -> Result<&StationDeploymentRecord, StationDeploymentTransitionError> {
         if self.previous_confirmed.is_none() {
             return Err(StationDeploymentTransitionError::InvalidTransition);
         }
-        let active = self.active.as_mut().ok_or(StationDeploymentTransitionError::InvalidTransition)?;
+        let active = self
+            .active
+            .as_mut()
+            .ok_or(StationDeploymentTransitionError::InvalidTransition)?;
         if active.phase != StationDeploymentPhase::Activated {
             return Err(StationDeploymentTransitionError::InvalidTransition);
         }
         active.phase = StationDeploymentPhase::RolledBack;
-        let previous = self.previous_confirmed.take()
+        let previous = self
+            .previous_confirmed
+            .take()
             .ok_or(StationDeploymentTransitionError::InvalidTransition)?;
         self.active = Some(StationDeploymentRecord {
             phase: StationDeploymentPhase::Confirmed,
             ..previous
         });
-        Ok(self.active.as_ref().expect("previous active record was restored"))
+        Ok(self
+            .active
+            .as_ref()
+            .expect("previous active record was restored"))
     }
 }
 
@@ -460,7 +508,6 @@ pub(crate) mod signature_tests {
     use super::*;
     use ed25519_dalek::SigningKey;
     use std::collections::BTreeMap;
-
 
     fn fixture_artifact() -> StationArtifactDraft {
         use avic_engineering_core::point_binding_store::FbdPointBinding;
@@ -514,22 +561,28 @@ pub(crate) mod signature_tests {
                 &fixture_manifest_set(),
             )
             .unwrap()
-            .with_transfer_requirements(crate::station_transfer_preflight::StationTransferRequirements {
-                station_id: "station-a".into(),
-                minimum_station_runtime: crate::station_transfer_preflight::RuntimeVersion::new(1, 0, 0),
-                required_runtime_api_major: 1,
-                supported_platforms: vec![
-                    crate::station_transfer_preflight::StationPlatform::Windows,
-                    crate::station_transfer_preflight::StationPlatform::Linux,
-                ],
-                workers: vec![crate::station_transfer_preflight::WorkerRequirement {
-                    driver_instance_id: "bacnet-1".into(),
-                    protocol: crate::driver_admission::DriverProtocol::BacnetIp,
-                    profile_id: "bacnet-ip-v1".into(),
-                    minimum_version: crate::station_transfer_preflight::RuntimeVersion::new(1, 0, 0),
-                    ipc_abi_major: 1,
-                }],
-            })
+            .with_transfer_requirements(
+                crate::station_transfer_preflight::StationTransferRequirements {
+                    station_id: "station-a".into(),
+                    minimum_station_runtime: crate::station_transfer_preflight::RuntimeVersion::new(
+                        1, 0, 0,
+                    ),
+                    required_runtime_api_major: 1,
+                    supported_platforms: vec![
+                        crate::station_transfer_preflight::StationPlatform::Windows,
+                        crate::station_transfer_preflight::StationPlatform::Linux,
+                    ],
+                    workers: vec![crate::station_transfer_preflight::WorkerRequirement {
+                        driver_instance_id: "bacnet-1".into(),
+                        protocol: crate::driver_admission::DriverProtocol::BacnetIp,
+                        profile_id: "bacnet-ip-v1".into(),
+                        minimum_version: crate::station_transfer_preflight::RuntimeVersion::new(
+                            1, 0, 0,
+                        ),
+                        ipc_abi_major: 1,
+                    }],
+                },
+            )
             .unwrap(),
             "deployment-key-1",
             &key,
@@ -547,7 +600,8 @@ pub(crate) mod signature_tests {
             project_id: "project-a".into(),
             station_id: "station-a".into(),
             artifact_generation: 12,
-        }).unwrap();
+        })
+        .unwrap();
         let resolved = ResolvedPointManifest {
             identity: Some(VerifiedStationArtifactIdentity {
                 installation_id: "install-a".into(),
@@ -571,7 +625,6 @@ pub(crate) mod signature_tests {
         set
     }
 
-
     #[test]
     fn deployment_ledger_enforces_stage_activate_confirm_and_stale_fencing() {
         let key = SigningKey::from_bytes(&[7u8; 32]);
@@ -579,27 +632,46 @@ pub(crate) mod signature_tests {
         trusted.insert("deployment-key-1".to_owned(), key.verifying_key());
         let signed = SignedStationDeploymentEnvelope::sign(
             StationDeploymentEnvelope::from_verified_manifest_set(
-                "install-a", &fixture_artifact(), &fixture_manifest_set()
-            ).unwrap(),
-            "deployment-key-1", &key
-        ).unwrap();
+                "install-a",
+                &fixture_artifact(),
+                &fixture_manifest_set(),
+            )
+            .unwrap(),
+            "deployment-key-1",
+            &key,
+        )
+        .unwrap();
 
         let mut ledger = StationDeploymentLedger::default();
-        assert_eq!(ledger.activate(), Err(StationDeploymentTransitionError::NoStagedGeneration));
+        assert_eq!(
+            ledger.activate(),
+            Err(StationDeploymentTransitionError::NoStagedGeneration)
+        );
         assert_eq!(
             ledger.stage(&signed, &trusted, "wrong-install", "project-a", "station-a"),
             Err(StationDeploymentTransitionError::TargetMismatch)
         );
-        assert_eq!(ledger.stage(&signed, &trusted, "install-a", "project-a", "station-a").unwrap().phase,
-            StationDeploymentPhase::Staged);
-        assert_eq!(ledger.activate().unwrap().phase, StationDeploymentPhase::Activated);
+        assert_eq!(
+            ledger
+                .stage(&signed, &trusted, "install-a", "project-a", "station-a")
+                .unwrap()
+                .phase,
+            StationDeploymentPhase::Staged
+        );
+        assert_eq!(
+            ledger.activate().unwrap().phase,
+            StationDeploymentPhase::Activated
+        );
         // A second stage is forbidden until this generation is confirmed or
         // rolled back; the previous confirmed generation must remain intact.
         assert_eq!(
             ledger.stage(&signed, &trusted, "install-a", "project-a", "station-a"),
             Err(StationDeploymentTransitionError::InvalidTransition)
         );
-        assert_eq!(ledger.confirm().unwrap().phase, StationDeploymentPhase::Confirmed);
+        assert_eq!(
+            ledger.confirm().unwrap().phase,
+            StationDeploymentPhase::Confirmed
+        );
         assert_eq!(
             ledger.stage(&signed, &trusted, "install-a", "project-a", "station-a"),
             Err(StationDeploymentTransitionError::StaleGeneration)
@@ -613,10 +685,11 @@ pub(crate) mod signature_tests {
             "install-a",
             &fixture_artifact(),
             &fixture_manifest_set(),
-        ).unwrap();
-        let signed = SignedStationDeploymentEnvelope::sign(
-            envelope, "deployment-key-1", &signing_key
-        ).unwrap();
+        )
+        .unwrap();
+        let signed =
+            SignedStationDeploymentEnvelope::sign(envelope, "deployment-key-1", &signing_key)
+                .unwrap();
 
         let mut trusted = BTreeMap::new();
         trusted.insert("deployment-key-1".to_owned(), signing_key.verifying_key());
@@ -641,10 +714,7 @@ pub(crate) mod signature_tests {
             identity.station_artifact_id(),
             Some(signed.envelope.payload.artifact_id.as_str())
         );
-        assert_eq!(
-            identity.generation(),
-            signed.envelope.payload.generation
-        );
+        assert_eq!(identity.generation(), signed.envelope.payload.generation);
     }
 
     #[test]
@@ -657,7 +727,10 @@ pub(crate) mod signature_tests {
             Err(crate::station_manifest_set::StationManifestSetError::DeploymentSignatureInvalid)
         );
         assert_eq!(
-            manifests.deployment_identity().unwrap().station_artifact_id(),
+            manifests
+                .deployment_identity()
+                .unwrap()
+                .station_artifact_id(),
             None
         );
     }
@@ -669,10 +742,11 @@ pub(crate) mod signature_tests {
             "install-a",
             &fixture_artifact(),
             &fixture_manifest_set(),
-        ).unwrap();
-        let signed = SignedStationDeploymentEnvelope::sign(
-            envelope, "deployment-key-1", &signing_key
-        ).unwrap();
+        )
+        .unwrap();
+        let signed =
+            SignedStationDeploymentEnvelope::sign(envelope, "deployment-key-1", &signing_key)
+                .unwrap();
 
         let mut unknown = BTreeMap::new();
         assert_eq!(
@@ -694,8 +768,8 @@ pub(crate) mod signature_tests {
 mod tests {
     use super::*;
     use crate::driver_admission::DriverProtocol;
-    use crate::host_control::VerifiedStationArtifactIdentity;
     use crate::host_control::ResolvedPointManifest;
+    use crate::host_control::VerifiedStationArtifactIdentity;
     use crate::station_manifest_set::StationDeploymentScope;
     use avic_engineering_core::point_binding_store::FbdPointBinding;
     use avic_engineering_core::transactional_engineering_store::CompiledStationApplication;
@@ -766,7 +840,6 @@ mod tests {
         set.seal_deployment_identity().unwrap();
         set
     }
-
 
     #[test]
     fn envelope_binds_fbd_artifact_to_exact_verified_worker_manifest_set() {
