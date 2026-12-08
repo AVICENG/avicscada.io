@@ -814,7 +814,7 @@ mod windows_trust_io {
         max_bytes: usize,
     ) -> Result<Vec<u8>, ArtifactResolveError> {
         if name.is_empty()
-            || name.contains(['\\', '/', ':'])
+            || name.chars().any(|ch| matches!(ch, '\\' | '/' | ':'))
             || name == "."
             || name == ".."
         {
