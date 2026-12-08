@@ -1,0 +1,7 @@
+# Generated build outputs must never be committed as application source.
+**/build/lib/
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.venv/
+**/venv/
