@@ -9,7 +9,7 @@ use crate::point_binding_contract::point_value_type_to_port_type;
 use crate::point_binding_store::{FbdPointBinding, StationBindingDocument};
 use crate::project_model::SystemProject;
 use crate::station_model::{PointOwner, StationDomainDocument};
-use crate::{BlockTypeRegistry, PortDirection};
+use crate::{BlockTypeRegistry, InputCardinality, PortDirection};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -43,6 +43,7 @@ pub enum PointDependencyIndexError {
     StaleBindingDocument,
     PointNotFound(String),
     DuplicateConsumer { block_id: String, port_id: String },
+    RequiredInputUnconnected { block_id: String, port_id: String },
     InvalidReference(String),
 }
 
@@ -135,6 +136,20 @@ impl PointDependencyIndex {
             }
         }
 
+        // A required input is occupied by exactly one source: either an
+        // internal FBD wire or an external Station Point binding.
+        let mut occupied_inputs: std::collections::BTreeSet<(String, String)> =
+            application
+                .graph
+                .connections
+                .iter()
+                .map(|connection| {
+                    (
+                        connection.target_block_id.clone(),
+                        connection.target_port_id.clone(),
+                    )
+                })
+                .collect();
         let mut seen_consumers = std::collections::BTreeSet::new();
         for document in binding_documents {
             if document.project_id != project.id
@@ -182,6 +197,13 @@ impl PointDependencyIndex {
                         binding.port_id.clone(),
                     ));
                 }
+                let input_key = (binding.block_id.clone(), binding.port_id.clone());
+                if !occupied_inputs.insert(input_key) {
+                    return Err(PointDependencyIndexError::DuplicateConsumer {
+                        block_id: binding.block_id.clone(),
+                        port_id: binding.port_id.clone(),
+                    });
+                }
                 let point = station
                     .points
                     .iter()
@@ -206,6 +228,22 @@ impl PointDependencyIndex {
                     },
                 };
                 index.add(dependency);
+            }
+        }
+        for block in &application.graph.blocks {
+            let descriptor = registry
+                .get(&block.type_id, block.type_version)
+                .ok_or_else(|| PointDependencyIndexError::InvalidReference(block.id.clone()))?;
+            for port in &descriptor.ports {
+                if port.direction == PortDirection::Input
+                    && port.cardinality == Some(InputCardinality::RequiredSingle)
+                    && !occupied_inputs.contains(&(block.id.clone(), port.id.clone()))
+                {
+                    return Err(PointDependencyIndexError::RequiredInputUnconnected {
+                        block_id: block.id.clone(),
+                        port_id: port.id.clone(),
+                    });
+                }
             }
         }
         for dependencies in index.by_point.values_mut() {
@@ -435,6 +473,18 @@ mod tests {
                 port_id: "IN".into(),
             }],
         }
+    }
+
+    #[test]
+    fn rejects_required_inputs_without_internal_wire_or_station_binding() {
+        let (project, station, registry) = fixture();
+        assert_eq!(
+            PointDependencyIndex::build(&project, &station, "s", &[], &registry),
+            Err(PointDependencyIndexError::RequiredInputUnconnected {
+                block_id: "sink".into(),
+                port_id: "IN".into(),
+            })
+        );
     }
 
     #[test]
