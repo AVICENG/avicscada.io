@@ -184,7 +184,9 @@ mod linux_tests {
             1,
             1,
         );
-        let identity = identity.with_verified_station_artifact_id(&format!("sta-{}", "a".repeat(64))).unwrap();
+        let identity = identity
+            .with_verified_station_artifact_id(&format!("sta-{}", "a".repeat(64)))
+            .unwrap();
         let mut runtime = StationRuntime::new_with_deployment_identity(identity).unwrap();
         runtime.start().unwrap();
         runtime
