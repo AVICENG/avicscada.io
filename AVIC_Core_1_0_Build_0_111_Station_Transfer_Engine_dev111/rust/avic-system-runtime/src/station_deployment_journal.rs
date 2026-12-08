@@ -364,6 +364,14 @@ impl StationDeploymentJournalStore {
             .ok_or(StationDeploymentJournalError::CorruptRecord)
     }
 
+    #[cfg(test)]
+    fn stage(
+        &mut self,
+        signed: SignedStationDeploymentEnvelope,
+    ) -> Result<StationDeploymentRecord, StationDeploymentJournalError> {
+        self.stage_unchecked(signed)
+    }
+
     pub fn activate(&mut self) -> Result<StationDeploymentRecord, StationDeploymentJournalError> {
         self.commit(JournalOperation::Activate)?;
         self.ledger.active().cloned()
