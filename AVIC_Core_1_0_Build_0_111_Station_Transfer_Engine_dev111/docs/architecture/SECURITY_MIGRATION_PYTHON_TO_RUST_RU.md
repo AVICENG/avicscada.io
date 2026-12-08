@@ -15,7 +15,7 @@
 | `auth.py`: TOTP enrollment/verify, recovery, break-glass | `avic-security-core::mfa` | NOT IMPLEMENTED |
 | `secret_store.py`: AES-256-GCM, AAD, key file permissions and rotation | `avic-security-core::secret_store` | NOT IMPLEMENTED |
 | `gateway.py`: authentication → RBAC → CSRF → action → audit | `avic-security-core::gateway` | NOT IMPLEMENTED |
-| `audit/service.py`: append-only SHA-256 hash chain and idempotency | `avic-security-core::audit::AuditChain` | IMPLEMENTED: JSONL append, exclusive lock, fsync, integrity verification, idempotency and external head check; CI pending. Not yet wired to Host/Gateway or migrated from SQLite |
+| `audit/service.py`: append-only SHA-256 hash chain and idempotency | `avic-security-core::audit::AuditChain` + Engineering Host middleware | PARTIAL: durable chain and HTTP authentication/request audit are wired into the local Host; external trusted-head anchoring, remote archive and SQLite migration remain open |
 | `fastapi_adapter.py`: Origin, HTTPS, cookies, rate limits, headers, route coverage | Rust Host HTTP security middleware | PARTIAL: principal injection + loopback-only listener only |
 | `edition_policy.py`: signed license features + RBAC capability | Rust license/security integration | NOT IMPLEMENTED |
 
@@ -45,10 +45,14 @@
 ## Текущая реализация
 
 - `avic-security-core::rbac` портирует Python Scope, Principal, Grant и role permission catalog с более строгой проверкой exact Station scope.
-- `avic-security-core::audit::AuditChain` — первый Rust durable audit journal: append-only JSONL, SHA-256 chain, exclusive file lock, fsync, idempotency key, fail-closed verification и сравнение с внешним trusted head.
+- `avic-security-core::audit::AuditChain` — durable JSONL-журнал: SHA-256 chain, exclusive file lock, fsync, idempotency key, fail-closed verification и API для сравнения с внешним trusted head.
+- `avic-engineering-host` открывает журнал в `<store_root>/audit/engineering-host.jsonl` до запуска HTTP listener и проверяет цепочку при старте. Ошибка открытия/проверки блокирует запуск.
+- Host middleware записывает успешную аутентификацию, отказ/недоступность аутентификатора и завершение API-запроса с HTTP status. Если запись аудита недоступна, запрос не допускается либо Host возвращает 503.
+- Журнал пока локальный: API сравнения с внешним trusted head реализован, но отдельное защищённое хранилище/remote anchor и процедура периодической фиксации head ещё не подключены.
 - Audit JSON canonicalization использует UTF-8, sorted keys и compact JSON для соответствия Python canonical payload. Полная cross-language golden-vector проверка ещё требуется.
 - Внешнее хранение trusted head обязательно для обнаружения удаления/усечения последнего хвоста; локальная цепочка сама по себе этого не гарантирует.
-- Rust AuditChain пока не подключён к Engineering Host/Security Gateway, не имеет remote archive и не импортирует SQLite audit_events.
+- Rust AuditChain подключён к Engineering Host, но ещё не покрывает события Supervisor/Station Runtime, команды управления, изменения конфигурации и действия операторов на уровне доменных сервисов.
+- Remote archive/trusted-head anchor и импорт существующих SQLite `audit_events` не реализованы. До этого локальная цепочка обнаруживает изменение/перестановку/повреждение, но удаление корректного последнего хвоста требует внешнего сохранённого head.
 - `avic-engineering-host` принимает только доверенный `EngineeringAuthenticator`; конкретный Rust session provider ещё не реализован.
 - Host слушает loopback; удалённый доступ требует TLS reverse proxy. Полноценные HTTPS/Origin/cookie/CSRF/rate-limit middleware ещё не реализованы.
 - Нельзя объявлять Python security/audit удалёнными до завершения parity tests, migration rehearsal и переключения Workbench/API на Rust Security Gateway.
