@@ -1,3 +1,5 @@
+> **Актуальность:** историческая карта DEV52/DEV49. Её проценты и статусы не описывают текущую архитектуру Rust + C + HTML/JS и не должны использоваться как readiness AVIC. Единый актуальный baseline ведётся в [MASTER_NIAGARA5_COMPLIANCE_MATRIX_RU.md](../../../docs/MASTER_NIAGARA5_COMPLIANCE_MATRIX_RU.md). Ниже сохранён исторический функциональный reference для сверки с IQVISION, но все оценки реализации заменены актуальной матрицей.
+
 # Карта функционального соответствия IQVISION → AVIC
 
 **Исходный материал:** IQVISION Configuration Manual TE201382, Issue 7, 22-Nov-2019; IQVISION User Manual; Point Database Manager Manual; IQVISION 2.30 package; предоставленный архив конфигурации Niagara. Документы описывают продукт IQVISION на Niagara Framework. Карта фиксирует именно функциональные процессы, а не копирование исходного кода или защищённых компонентов.
