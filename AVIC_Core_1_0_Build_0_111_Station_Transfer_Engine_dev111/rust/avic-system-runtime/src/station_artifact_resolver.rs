@@ -1,8 +1,9 @@
 //! Strict Station Artifact parsing, cryptographic authentication and filesystem trust.
 //!
-//! Unix resolution uses descriptor-relative, no-follow opens and bounded reads.
-//! Windows deliberately remains fail-closed until equivalent HANDLE/DACL checks
-//! are implemented; this module must not be treated as cross-platform-ready yet.
+//! Unix and Windows resolution use platform-native, handle-relative/no-follow
+//! opens, bounded reads, security-descriptor validation and the same signature
+//! and WorkerScope checks. Windows production acceptance still requires CI and
+//! supported-OS filesystem validation; implementation alone is not certification.
 
 use crate::driver_admission::DriverProtocol;
 use crate::host_control::ResolvedPointManifest;
