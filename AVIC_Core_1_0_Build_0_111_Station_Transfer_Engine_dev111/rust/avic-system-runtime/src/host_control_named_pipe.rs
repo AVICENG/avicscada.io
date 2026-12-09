@@ -89,7 +89,7 @@ impl HostControlRequestClient for NamedPipeHostControlClient {
                     0,
                     ptr::null(),
                     3,
-                    0,
+                    0x0010_0000 | 0x0002_0000,
                     ptr::null_mut(),
                 )
             };
