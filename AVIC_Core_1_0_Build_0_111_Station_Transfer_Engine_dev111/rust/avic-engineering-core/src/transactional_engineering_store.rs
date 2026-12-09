@@ -660,8 +660,10 @@ mod tests {
     use crate::point_binding_store::FbdPointBinding;
     use crate::project_model::{Application, ApplicationKind, ExecutionTarget};
     use crate::station_model::{
-        Point, PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
-        ScalarType as StationScalar, Station, UnitDimension, STATION_MODEL_SCHEMA_VERSION,
+        Device, DriverInstance, DriverManifest, Network, NetworkKind, Point, PointAccess,
+        PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics,
+        ScalarType as StationScalar, Station, TransportBinding, TransportKind, UnitDimension,
+        STATION_MODEL_SCHEMA_VERSION,
     };
     use crate::{
         standard_logic_block_registry, BlockTypeDescriptor, FbdGraph, GraphBlock, InputCardinality,
@@ -812,6 +814,125 @@ mod tests {
             "avic-engineering-snapshot-{}-{nonce}",
             std::process::id()
         ))
+    }
+
+    fn add_modbus_device(snapshot: &mut EngineeringConfigurationSnapshot) {
+        let document = &mut snapshot.stations[0];
+        document.driver_catalog.push(DriverManifest {
+            id: "modbus-tcp".into(),
+            version: 1,
+            protocol: ProtocolId("modbus".into()),
+            supported_transports: vec![TransportKind::Ip],
+        });
+        let station = &mut document.stations[0];
+        station.networks.push(Network {
+            id: "network-1".into(),
+            name: "Modbus LAN".into(),
+            revision: 1,
+            kind: NetworkKind::Ip,
+            drivers: vec![DriverInstance {
+                id: "driver-1".into(),
+                name: "Modbus TCP".into(),
+                revision: 1,
+                manifest_id: "modbus-tcp".into(),
+                manifest_version: 1,
+                transport: TransportBinding::Ip {
+                    host: "127.0.0.1".into(),
+                    port: 5020,
+                },
+                devices: vec![Device {
+                    id: "device-1".into(),
+                    name: "Simulator".into(),
+                    revision: 1,
+                    protocol_address: "127.0.0.1:5020/unit/1".into(),
+                    verified_identity: None,
+                }],
+            }],
+        });
+    }
+
+    fn modbus_acceptance(generation: &str) -> PhysicalPointAcceptanceBatch {
+        PhysicalPointAcceptanceBatch {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            network_id: "network-1".into(),
+            driver_id: "driver-1".into(),
+            device_id: "device-1".into(),
+            device_protocol_address: "127.0.0.1:5020/unit/1".into(),
+            protocol: "modbus".into(),
+            expected_generation: generation.into(),
+            expected_application_revision: 1,
+            expected_document_revision: 1,
+            expected_station_revision: 1,
+            points: vec![PhysicalPointCandidate {
+                id: "modbus.holding.40001".into(),
+                name: "Supply Air Temperature".into(),
+                value_type: PointValueType {
+                    scalar: StationScalar::F64,
+                    dimension: UnitDimension::Temperature,
+                    unit_code: "degC".into(),
+                },
+                source_binding: "holding_register:40001".into(),
+                quality_semantics: QualitySemantics::ReportedBySource,
+            }],
+        }
+    }
+
+    #[test]
+    fn accepts_physical_input_points_as_one_revision_fenced_station_generation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_modbus_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store.commit("generation-1", None, &snapshot, "engineer", &registry).unwrap();
+
+        let committed = store.accept_physical_input_points(
+            "generation-2",
+            &modbus_acceptance("generation-1"),
+            "engineer",
+            &registry,
+        ).unwrap();
+        assert_eq!(committed.transaction_id, "generation-2");
+
+        let (generation, loaded, actor) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-2");
+        assert_eq!(actor, "engineer");
+        let document = &loaded.stations[0];
+        let station = &document.stations[0];
+        assert_eq!(document.revision, 2);
+        assert_eq!(station.revision, 2);
+        let point = station.points.iter().find(|point| point.id == "modbus.holding.40001").unwrap();
+        assert_eq!(point.direction, PointDirection::Input);
+        assert_eq!(point.access, PointAccess::ReadOnly);
+        assert_eq!(point.owner, PointOwner::Physical {
+            network_id: "network-1".into(),
+            driver_id: "driver-1".into(),
+            device_id: "device-1".into(),
+            source_binding: "holding_register:40001".into(),
+        });
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn physical_point_acceptance_rejects_wrong_device_address_and_stale_generation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_modbus_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store.commit("generation-1", None, &snapshot, "engineer", &registry).unwrap();
+
+        let mut wrong_address = modbus_acceptance("generation-1");
+        wrong_address.device_protocol_address = "127.0.0.2:5020/unit/1".into();
+        assert!(store.accept_physical_input_points(
+            "generation-2", &wrong_address, "engineer", &registry
+        ).is_err());
+        let stale_generation = modbus_acceptance("not-current");
+        assert!(store.accept_physical_input_points(
+            "generation-2", &stale_generation, "engineer", &registry
+        ).is_err());
+        assert_eq!(store.load_current(&registry).unwrap().unwrap().0, "generation-1");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
