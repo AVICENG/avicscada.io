@@ -318,7 +318,16 @@ mod tests {
     fn rejects_missing_expired_revoked_and_wrong_scope_leases() {
         let (request, mut lease, arbitration, point) = fixture();
         assert_eq!(
-            admit_command(&request, None, &arbitration, &point, CommandPriority::Operator, 10).unwrap_err().reason,
+            admit_command(
+                &request,
+                None,
+                &arbitration,
+                &point,
+                CommandPriority::Operator,
+                10,
+            )
+            .unwrap_err()
+            .reason,
             AdmissionDenial::LeaseMissing
         );
         assert_eq!(
