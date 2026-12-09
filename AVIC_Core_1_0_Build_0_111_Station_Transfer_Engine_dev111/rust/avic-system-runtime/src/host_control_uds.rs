@@ -666,7 +666,6 @@ mod tests {
         let server_shutdown = Arc::clone(&shutdown);
         let join = thread::spawn(move || server.run(client, server_shutdown).unwrap());
 
-        let mut stream = UnixStream::connect(directory.join("runtime.sock")).unwrap();
         let body = serde_json::to_vec(&json!({
             "contract": crate::host_control::HOST_CONTROL_CONTRACT,
             "version": crate::host_control::HOST_CONTROL_VERSION,
@@ -675,8 +674,12 @@ mod tests {
             "payload": {}
         }))
         .unwrap();
-        write_host_control_frame(&mut stream, &body).unwrap();
-        let response = read_host_control_frame(&mut stream).unwrap().unwrap();
+        let expected_peer = UdsPeerCredentials {
+            uid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getegid() },
+        };
+        let remote = UdsHostControlClient::new(directory.join("runtime.sock"), expected_peer).unwrap();
+        let response = remote.request(body, Duration::from_secs(2)).unwrap();
         let response: serde_json::Value = serde_json::from_slice(&response).unwrap();
         assert_eq!(response["request_id"], "uds-test-01");
         assert_eq!(response["ok"], true);
