@@ -122,7 +122,7 @@ fn verify_supervisor_client(
     let body = serde_json::to_vec(&serde_json::json!({
         "contract": avic_system_runtime::host_control::HOST_CONTROL_CONTRACT,
         "version": avic_system_runtime::host_control::HOST_CONTROL_VERSION,
-        "request_id": request_id,
+        "request_id": request_id.clone(),
         "operation": "ping",
         "payload": {}
     }))
