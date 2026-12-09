@@ -1411,12 +1411,14 @@ mod tests {
             host_control_runtime::HostControlRuntime,
             host_control_uds::{UdsHostControlClient, UdsHostControlConfig, UdsHostControlServer, UdsPeerCredentials},
         };
+        use std::os::unix::fs::MetadataExt;
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::thread;
 
         let runtime_directory = tempfile::tempdir().unwrap();
-        let host_uid = unsafe { libc::geteuid() };
-        let host_gid = unsafe { libc::getegid() };
+        let directory_metadata = std::fs::metadata(runtime_directory.path()).unwrap();
+        let host_uid = directory_metadata.uid() as u32;
+        let host_gid = directory_metadata.gid() as u32;
         let server = UdsHostControlServer::bind(UdsHostControlConfig {
             socket_path: runtime_directory.path().join("runtime-host.sock"),
             host_uid,
