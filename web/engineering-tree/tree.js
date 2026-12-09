@@ -288,7 +288,7 @@ async function loadDriverInterface(node,host,note) {
       if(snapshot.workers?.length) {
         const workerTable=document.createElement("table");workerTable.className="runtime-table";
         const workerHead=document.createElement("thead");const workerHeader=document.createElement("tr");
-        for(const label of ["Driver Instance / Worker","Lifecycle","Process","PID","Artifact / Runtime Generation","Restarts","Runtime session"]) {const th=document.createElement("th");th.textContent=label;workerHeader.append(th);}
+        for(const label of ["Driver Instance","Worker / Protocol","Lifecycle","Process","PID","Artifact / Runtime Generation","Restarts","Last exit","Registry / Critical","Runtime session"]) {const th=document.createElement("th");th.textContent=label;workerHeader.append(th);}
         workerHead.append(workerHeader);workerTable.append(workerHead);
         const workerBody=document.createElement("tbody");
         for(const item of snapshot.workers) {
@@ -298,7 +298,9 @@ async function loadDriverInterface(node,host,note) {
           const lifecycle=status.availability==="not_registered"?"not registered":(worker.lifecycle_state||"—");
           const process=status.availability==="not_registered"?"not registered":(worker.state||"—");
           const generationCell=status.generation_matches_artifact===false?generation+" · MISMATCH":generation;
-          const values=[(item.driver_instance_id||"—")+" / "+(item.worker_id||"—"),lifecycle,process,worker.pid??"—",generationCell,worker.restart_count??"—",item.runtime_session_attached===true?"attached":item.runtime_session_attached===false?"not attached":"—"];
+          const lastExit=worker.last_exit_code===null||worker.last_exit_code===undefined?"—":String(worker.last_exit_code)+(worker.last_signal_termination?" · signal":"");
+          const registration=(worker.registered===true?"registered":worker.registered===false?"unregistered":"—")+(worker.critical===true?" · critical":"");
+          const values=[item.driver_instance_id||"—",(worker.driver_id||item.driver_id||"—")+" / "+(item.protocol||"—")+" · "+(item.worker_id||"—"),lifecycle,process,worker.pid??"—",generationCell,worker.restart_count??"—",lastExit,registration,item.runtime_session_attached===true?"attached":item.runtime_session_attached===false?"not attached":"—"];
           for(const value of values){const td=document.createElement("td");td.textContent=String(value);row.append(td);}
           workerBody.append(row);
         }
