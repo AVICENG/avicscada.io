@@ -1504,7 +1504,7 @@ mod tests {
                     station_id: "station-a".to_owned(),
                 },
                 "install-a",
-                runtime.client(),
+                std::sync::Arc::new(runtime.client()),
             )
             .unwrap();
         let (app, _root) = fixture_router_with_supervisors(supervisors);
