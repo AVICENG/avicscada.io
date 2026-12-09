@@ -1428,7 +1428,8 @@ mod tests {
         let runtime = HostControlRuntime::start(|| Ok(avic_system_runtime::WorkerSupervisor::new())).unwrap();
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
-        let join = thread::spawn(move || server.run(runtime.client(), server_shutdown).unwrap());
+        let host_control_client = runtime.client();
+        let join = thread::spawn(move || server.run(host_control_client, server_shutdown).unwrap());
 
         let remote = Arc::new(
             UdsHostControlClient::new(
