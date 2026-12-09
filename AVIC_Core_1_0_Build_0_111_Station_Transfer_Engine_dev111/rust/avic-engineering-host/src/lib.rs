@@ -13,7 +13,9 @@ use avic_engineering_api::{
     router_with_transactional_store_and_supervisor_registry, EngineeringPrincipal,
     RuntimeStationRegistry, SupervisorWorkerRegistry,
 };
-use avic_system_runtime::host_control_runtime::HostControlClient;
+use avic_system_runtime::host_control_runtime::HostControlRequestClient;
+#[cfg(target_os = "linux")]
+use avic_system_runtime::host_control_uds::{UdsHostControlClient, UdsPeerCredentials};
 use avic_engineering_core::{
     transactional_engineering_store::{
         EngineeringSnapshotStoreError, TransactionalEngineeringStore,
@@ -72,6 +74,8 @@ pub enum EngineeringHostError {
     Listener(std::io::Error),
     Serve(std::io::Error),
     Audit(AuditError),
+    SupervisorTransport(std::io::Error),
+    SupervisorRegistry(avic_engineering_api::SupervisorRegistryError),
 }
 
 impl fmt::Display for EngineeringHostError {
@@ -96,6 +100,8 @@ impl fmt::Display for EngineeringHostError {
                 formatter,
                 "Engineering Host audit initialization failed: {error}"
             ),
+            Self::SupervisorTransport(error) => write!(formatter, "Supervisor Host Control transport configuration failed: {error}"),
+            Self::SupervisorRegistry(error) => write!(formatter, "Supervisor station registration failed: {error:?}"),
         }
     }
 }
@@ -175,9 +181,27 @@ impl EngineeringHost {
         &self,
         key: avic_engineering_api::SupervisorStationKey,
         installation_id: impl Into<String>,
-        client: HostControlClient,
+        client: Arc<dyn HostControlRequestClient>,
     ) -> Result<(), avic_engineering_api::SupervisorRegistryError> {
         self.supervisors.register(key, installation_id, client)
+    }
+
+    /// Register the separate Linux Runtime Host process over its authenticated
+    /// UDS endpoint. Call only from the trusted deployment/lifecycle owner after
+    /// resolving the Station's immutable Installation/Project/Application IDs.
+    #[cfg(target_os = "linux")]
+    pub fn register_supervisor_uds_station(
+        &self,
+        key: avic_engineering_api::SupervisorStationKey,
+        installation_id: impl Into<String>,
+        socket_path: PathBuf,
+        expected_host: UdsPeerCredentials,
+    ) -> Result<(), EngineeringHostError> {
+        let client = UdsHostControlClient::new(socket_path, expected_host)
+            .map_err(EngineeringHostError::SupervisorTransport)?;
+        self.supervisors
+            .register(key, installation_id, Arc::new(client))
+            .map_err(EngineeringHostError::SupervisorRegistry)
     }
 
     /// Build the authenticated, read-only Engineering API router.
