@@ -512,6 +512,20 @@ fn connection_worker(
             {
                 return Ok(());
             }
+            // A client may open the pipe and close it before ConnectNamedPipe
+            // completes (for example, after independently rejecting the Host
+            // process SID). Windows reports ERROR_NO_DATA / ERROR_BROKEN_PIPE
+            // for that raced connection. It is a peer disconnect, not a Host
+            // listener failure: reset this instance and accept the next peer.
+            Err(error)
+                if matches!(
+                    error.raw_os_error(),
+                    Some(232 | 233)
+                ) =>
+            {
+                unsafe { DisconnectNamedPipe(pipe_handle) };
+                continue;
+            }
             Err(error) => return Err(error),
         }
 
