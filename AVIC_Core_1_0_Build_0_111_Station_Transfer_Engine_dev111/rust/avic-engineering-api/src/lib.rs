@@ -1029,7 +1029,7 @@ fn request_supervisor_station_inventory(
     let body = serde_json::to_vec(&serde_json::json!({
         "contract": HOST_CONTROL_CONTRACT,
         "version": HOST_CONTROL_VERSION,
-        "request_id": request_id,
+        "request_id": request_id.clone(),
         "operation": "station_worker_inventory",
         "payload": {
             "installation_id": installation_id,
