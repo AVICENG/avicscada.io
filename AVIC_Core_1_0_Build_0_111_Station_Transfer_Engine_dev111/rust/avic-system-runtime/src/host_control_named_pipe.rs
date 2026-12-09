@@ -517,12 +517,7 @@ fn connection_worker(
             // process SID). Windows reports ERROR_NO_DATA / ERROR_BROKEN_PIPE
             // for that raced connection. It is a peer disconnect, not a Host
             // listener failure: reset this instance and accept the next peer.
-            Err(error)
-                if matches!(
-                    error.raw_os_error(),
-                    Some(232 | 233)
-                ) =>
-            {
+            Err(error) if matches!(error.raw_os_error(), Some(232 | 233)) => {
                 unsafe { DisconnectNamedPipe(pipe_handle) };
                 continue;
             }
