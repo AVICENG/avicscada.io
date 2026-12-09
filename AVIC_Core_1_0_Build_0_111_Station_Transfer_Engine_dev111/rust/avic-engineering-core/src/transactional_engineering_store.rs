@@ -413,6 +413,21 @@ impl TransactionalEngineeringStore {
                 "station document revision overflow".into(),
             )
         })?;
+        let committed_station_revision = station.revision;
+        let committed_document_revision = document.revision;
+        for binding in snapshot.bindings.iter_mut().filter(|binding| {
+            binding.project_id == batch.project_id
+                && binding.application_id == batch.application_id
+                && binding.station_id == batch.station_id
+        }) {
+            binding.revision = binding.revision.checked_add(1).ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "station binding document revision overflow".into(),
+                )
+            })?;
+            binding.station_document_revision = committed_document_revision;
+            binding.station_revision = committed_station_revision;
+        }
         validate_station_write(
             &original_document,
             document,
@@ -932,6 +947,9 @@ mod tests {
         let station = &document.stations[0];
         assert_eq!(document.revision, 2);
         assert_eq!(station.revision, 2);
+        assert_eq!(loaded.bindings[0].revision, 2);
+        assert_eq!(loaded.bindings[0].station_document_revision, 2);
+        assert_eq!(loaded.bindings[0].station_revision, 2);
         let point = station
             .points
             .iter()
