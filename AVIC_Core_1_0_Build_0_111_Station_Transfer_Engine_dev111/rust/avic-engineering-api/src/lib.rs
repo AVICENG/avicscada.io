@@ -1409,7 +1409,10 @@ mod tests {
     async fn supervisor_inventory_flows_through_authenticated_uds_to_workbench_api() {
         use avic_system_runtime::{
             host_control_runtime::HostControlRuntime,
-            host_control_uds::{UdsHostControlClient, UdsHostControlConfig, UdsHostControlServer, UdsPeerCredentials},
+            host_control_uds::{
+                UdsHostControlClient, UdsHostControlConfig, UdsHostControlServer,
+                UdsPeerCredentials,
+            },
         };
         use std::os::unix::fs::MetadataExt;
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -1422,21 +1425,30 @@ mod tests {
         let server = UdsHostControlServer::bind(UdsHostControlConfig {
             socket_path: runtime_directory.path().join("runtime-host.sock"),
             host_uid,
-            allowed_peers: vec![UdsPeerCredentials { uid: host_uid, gid: host_gid }],
+            allowed_peers: vec![UdsPeerCredentials {
+                uid: host_uid,
+                gid: host_gid,
+            }],
             connection_workers: 2,
             request_timeout: Duration::from_secs(2),
         })
         .unwrap();
-        let runtime = HostControlRuntime::start(|| Ok(avic_system_runtime::WorkerSupervisor::new())).unwrap();
+        let runtime =
+            HostControlRuntime::start(|| Ok(avic_system_runtime::WorkerSupervisor::new()))
+                .unwrap();
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
         let host_control_client = runtime.client();
-        let join = thread::spawn(move || server.run(host_control_client, server_shutdown).unwrap());
+        let join =
+            thread::spawn(move || server.run(host_control_client, server_shutdown).unwrap());
 
         let remote = Arc::new(
             UdsHostControlClient::new(
                 runtime_directory.path().join("runtime-host.sock"),
-                UdsPeerCredentials { uid: host_uid, gid: host_gid },
+                UdsPeerCredentials {
+                    uid: host_uid,
+                    gid: host_gid,
+                },
             )
             .unwrap(),
         );
@@ -1464,7 +1476,9 @@ mod tests {
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
-                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/supervisor/workers")
+                    .uri(
+                        "/api/v1/projects/site-a/applications/scada-app/stations/station-a/supervisor/workers",
+                    )
                     .body(Body::empty())
                     .unwrap(),
             )
