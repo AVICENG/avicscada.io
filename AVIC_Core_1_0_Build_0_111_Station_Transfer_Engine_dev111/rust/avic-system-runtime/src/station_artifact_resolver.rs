@@ -1542,6 +1542,22 @@ mod windows_trust_io {
                 // write/delete rights. Any principal outside the explicit
                 // service/System/Administrators allowlist must be read-only.
                 if grants_write_or_delete && !trusted_write_principal {
+                    #[cfg(test)]
+                    eprintln!(
+                        "AVIC ACL rejected ACE: sid={}, process={}, system={}, admins={}, trusted_installer={}, mask={:#010x}, mapped_mask={:#010x}, flags={:#04x}, process_match={}, system_match={}, admins_match={}, trusted_installer_match={}",
+                        sid_string_for_test(sid_ptr),
+                        sid_string_for_test(process_sid),
+                        sid_string_for_test(system_sid),
+                        sid_string_for_test(admins_sid),
+                        sid_string_for_test(trusted_installer_sid),
+                        mask,
+                        mapped_mask,
+                        header.ace_flags,
+                        sid_equal_bounded(sid_ptr, process_sid),
+                        sid_equal_bounded(sid_ptr, system_sid),
+                        sid_equal_bounded(sid_ptr, admins_sid),
+                        sid_equal_bounded(sid_ptr, trusted_installer_sid),
+                    );
                     return Err(ArtifactResolveError::InvalidTrustConfig(
                         "windows_acl_untrusted_principal_write_access",
                     ));
