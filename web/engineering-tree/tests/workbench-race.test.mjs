@@ -187,6 +187,7 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
   assert.ok(simulatorPath, "AVIC_MODBUS_TCP_SIMULATOR_PATH must point to the built native simulator");
   const simulator = spawn(simulatorPath, ["15020"], { stdio: ["ignore", "pipe", "pipe"] });
   let simulatorOutput = "";
+  let simulatorExitCode = null;
   const ready = new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("Modbus simulator did not become ready: " + simulatorOutput)), 5000);
     simulator.stdout.on("data", chunk => {
@@ -199,8 +200,11 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     simulator.stderr.on("data", chunk => { simulatorOutput += chunk.toString(); });
     simulator.once("error", error => { clearTimeout(timer); reject(error); });
     simulator.once("exit", code => {
+      simulatorExitCode = code;
       clearTimeout(timer);
-      reject(new Error("Modbus simulator exited unexpectedly, code=" + code + ": " + simulatorOutput));
+      if (!simulatorOutput.includes("AVIC Modbus TCP simulator READY")) {
+        reject(new Error("Modbus simulator exited before readiness, code=" + code + ": " + simulatorOutput));
+      }
     });
   });
   await ready;
@@ -323,8 +327,10 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
   } finally {
     await browser.close();
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-    simulator.kill("SIGTERM");
-    await new Promise(resolve => simulator.once("exit", resolve));
+    if (simulatorExitCode === null) {
+      simulator.kill("SIGTERM");
+      await new Promise(resolve => simulator.once("exit", resolve));
+    }
   }
 });
 
