@@ -538,21 +538,23 @@ mod tests {
     fn admission_has_no_dispatch_or_point_mutation_side_effect() {
         let (request, lease, arbitration, point) = fixture();
         let first = admit_command(
-        let first =     &request,
-        let first =     Some(&lease),
-        let first =     &arbitration,
-        let first =     &point,
-        let first =     CommandPriority::Operator,
-        let first =     10
-        let first = ).unwrap();
+            &request,
+            Some(&lease),
+            &arbitration,
+            &point,
+            CommandPriority::Operator,
+            10,
+        )
+        .unwrap();
         let second = admit_command(
-        let second =     &request,
-        let second =     Some(&lease),
-        let second =     &arbitration,
-        let second =     &point,
-        let second =     CommandPriority::Operator,
-        let second =     10
-        let second = ).unwrap();
+            &request,
+            Some(&lease),
+            &arbitration,
+            &point,
+            CommandPriority::Operator,
+            10,
+        )
+        .unwrap();
         assert_eq!(first, second);
     }
 }
