@@ -175,3 +175,109 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+
+test("Workbench shows persisted physical points with the Station Runtime overlay", async () => {
+  const app = "application/sim-app";
+  const station = `${app}/station/sim-station`;
+  const network = `${station}/networks/network/sim-network`;
+  const driver = `${network}/driver/sim-driver`;
+  const device = `${driver}/device/sim-device`;
+  const pointId = "point/sim-app/sim-station/ahu.supply_temp";
+  const makeNode = (node_id, parent_id, kind, display_name, has_children) => ({
+    node_id, parent_id, kind, display_name, has_children,
+    object_revision: 1, project_revision: 1, config_state: "configured", capabilities: [],
+  });
+  const children = new Map([
+    ["project/sim", [makeNode("project/sim/applications", "project/sim", "applications_folder", "Applications", true)]],
+    ["project/sim/applications", [makeNode(app, "project/sim/applications", "application", "Simulation App", true)]],
+    [app, [makeNode(station, app, "station", "Simulation Station", true)]],
+    [station, [makeNode(`${station}/networks`, station, "networks_folder", "Networks", true)]],
+    [`${station}/networks`, [makeNode(network, `${station}/networks`, "network", "Field Network", true)]],
+    [network, [makeNode(driver, network, "driver_instance", "Modbus TCP", true)]],
+    [driver, [makeNode(device, driver, "device", "AHU-01", true)]],
+    [device, [makeNode(pointId, device, "point", "Supply Air Temperature", false)]],
+  ]);
+  let runtimeReads = 0;
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, "http://127.0.0.1");
+    if (url.pathname === "/engineering-tree/" || url.pathname === "/engineering-tree/index.html") {
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "index.html")));
+      return;
+    }
+    if (url.pathname === "/engineering-tree/tree.css") {
+      response.writeHead(200, { "content-type": "text/css; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "tree.css")));
+      return;
+    }
+    if (url.pathname === "/engineering-tree/tree.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "tree.js")));
+      return;
+    }
+    if (url.pathname.endsWith("/tree/children")) {
+      const parent = url.searchParams.get("parent_id");
+      const nodes = children.get(parent) || [];
+      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      response.end(JSON.stringify({ parent_id: parent, offset: 0, limit: 100, total: nodes.length, nodes }));
+      return;
+    }
+    if (url.pathname.endsWith("/tree/breadcrumbs")) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify([]));
+      return;
+    }
+    if (url.pathname.endsWith("/runtime/points")) {
+      runtimeReads += 1;
+      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      response.end(JSON.stringify({
+        runtime_state: "running", generation: 4, application_revision: 1, station_revision: 1,
+        points: [{ point_id: "ahu.supply_temp", value: { value: 21.5, quality: "good", generation: 4, sequence: 7 } }],
+      }));
+      return;
+    }
+    response.writeHead(404, { "content-type": "application/json" });
+    response.end(JSON.stringify({ error: "not_found" }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=sim`);
+    const expand = async (label) => {
+      const row = page.locator(".tree-row").filter({ hasText: label }).first();
+      await row.click();
+    };
+    await expand("Applications");
+    await expand("Simulation App");
+    await expand("Simulation Station");
+    await page.waitForFunction(() => document.querySelector("#status-message")?.textContent.includes("Runtime snapshot получен"));
+    assert.equal(runtimeReads, 1, "selecting a Station must load its Runtime snapshot automatically");
+    await expand("Networks");
+    await expand("Field Network");
+    await expand("Modbus TCP");
+    await expand("AHU-01");
+    const pointRow = page.locator(".tree-row").filter({ hasText: "Supply Air Temperature" });
+    await pointRow.waitFor({ state: "visible" });
+    await expectText(pointRow, /21\.5 good/);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+async function expectText(locator, pattern) {
+  await locator.evaluate(async (element, source) => {
+    const expression = new RegExp(source);
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      if (expression.test(element.innerText)) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error(`Expected text matching ${source}, received: ${element.innerText}`);
+  }, pattern.source);
+}

@@ -166,6 +166,7 @@ function selectNode(node,row) {
   $("refresh-runtime").disabled=node.kind!=="station";
   renderNodeDetails(node);
   renderInspector(node);
+  if (node.kind === "station") void refreshRuntime();
   getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/tree/breadcrumbs?node_id=${encodeURIComponent(node.node_id)}`).then(path=>{ if(state.projectId===projectId && state.selectionEpoch===selectionEpoch && state.selected?.node_id===node.node_id) $("current-path").textContent=path.map(item=>item.display_name).join(" / "); }).catch(()=>{});
 }
 function addMeta(container, entries) {

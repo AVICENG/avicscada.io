@@ -231,10 +231,7 @@ impl SupervisorWorkerRegistry {
         Ok(())
     }
 
-    pub fn unregister(
-        &self,
-        key: &SupervisorStationKey,
-    ) -> Result<bool, SupervisorRegistryError> {
+    pub fn unregister(&self, key: &SupervisorStationKey) -> Result<bool, SupervisorRegistryError> {
         let mut clients = self
             .clients
             .write()
@@ -638,11 +635,7 @@ pub fn router_with_runtime_registry(
     tree: EngineeringTreeReadService,
     runtimes: RuntimeStationRegistry,
 ) -> Router {
-    router_with_runtime_and_supervisor_registries(
-        tree,
-        runtimes,
-        SupervisorWorkerRegistry::new(),
-    )
+    router_with_runtime_and_supervisor_registries(tree, runtimes, SupervisorWorkerRegistry::new())
 }
 
 /// Lifecycle composition root for the independent Station Runtime and
@@ -1045,11 +1038,12 @@ fn request_supervisor_station_inventory(
         .map_err(|_| ApiError::Unavailable)?;
     let response: serde_json::Value =
         serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
-    if response.get("contract").and_then(serde_json::Value::as_str)
-        != Some(HOST_CONTROL_CONTRACT)
-        || response.get("version").and_then(serde_json::Value::as_u64)
-            != Some(HOST_CONTROL_VERSION)
-        || response.get("request_id").and_then(serde_json::Value::as_str) != Some(request_id)
+    if response.get("contract").and_then(serde_json::Value::as_str) != Some(HOST_CONTROL_CONTRACT)
+        || response.get("version").and_then(serde_json::Value::as_u64) != Some(HOST_CONTROL_VERSION)
+        || response
+            .get("request_id")
+            .and_then(serde_json::Value::as_str)
+            != Some(request_id)
         || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
     {
         return Err(ApiError::Unavailable);
@@ -1060,10 +1054,11 @@ fn request_supervisor_station_inventory(
         .ok_or(ApiError::Unavailable)?;
     let mut verified = Vec::with_capacity(workers.len());
     for worker in workers {
-        if worker.get("installation_id").and_then(serde_json::Value::as_str)
+        if worker
+            .get("installation_id")
+            .and_then(serde_json::Value::as_str)
             != Some(installation_id)
-            || worker.get("project_id").and_then(serde_json::Value::as_str)
-                != Some(project_id)
+            || worker.get("project_id").and_then(serde_json::Value::as_str) != Some(project_id)
             || worker.get("station_id").and_then(serde_json::Value::as_str) != Some(station_id)
             || worker
                 .get("supervisor")

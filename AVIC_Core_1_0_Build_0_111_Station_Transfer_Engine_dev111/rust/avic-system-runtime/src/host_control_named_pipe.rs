@@ -35,8 +35,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED,
 };
 use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient,
-    GetNamedPipeServerProcessId, SetNamedPipeHandleState, WaitNamedPipeW, PIPE_NOWAIT,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId,
+    ImpersonateNamedPipeClient, SetNamedPipeHandleState, WaitNamedPipeW, PIPE_NOWAIT,
     PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
@@ -80,9 +80,7 @@ impl NamedPipeHostControlClient {
 
 impl HostControlRequestClient for NamedPipeHostControlClient {
     fn request(&self, body: Vec<u8>, timeout: Duration) -> io::Result<Vec<u8>> {
-        if body.is_empty()
-            || body.len() > crate::host_control::MAX_HOST_CONTROL_FRAME_BYTES
-        {
+        if body.is_empty() || body.len() > crate::host_control::MAX_HOST_CONTROL_FRAME_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Host Control request size is invalid",
@@ -122,9 +120,7 @@ impl HostControlRequestClient for NamedPipeHostControlClient {
 
         let pipe = file.as_raw_handle() as HANDLE;
         let mut server_pid = 0u32;
-        if unsafe { GetNamedPipeServerProcessId(pipe, &mut server_pid) } == 0
-            || server_pid == 0
-        {
+        if unsafe { GetNamedPipeServerProcessId(pipe, &mut server_pid) } == 0 || server_pid == 0 {
             return Err(io::Error::last_os_error());
         }
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, server_pid) };
@@ -153,9 +149,8 @@ impl HostControlRequestClient for NamedPipeHostControlClient {
         }
 
         let mut mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
-        if unsafe {
-            SetNamedPipeHandleState(pipe, &mut mode, ptr::null_mut(), ptr::null_mut())
-        } == 0
+        if unsafe { SetNamedPipeHandleState(pipe, &mut mode, ptr::null_mut(), ptr::null_mut()) }
+            == 0
         {
             return Err(io::Error::last_os_error());
         }
@@ -1015,7 +1010,11 @@ mod tests {
             "payload": {}
         }))
         .unwrap();
-        let wrong_host_sid = if sid == "S-1-5-18" { "S-1-5-19" } else { "S-1-5-18" };
+        let wrong_host_sid = if sid == "S-1-5-18" {
+            "S-1-5-19"
+        } else {
+            "S-1-5-18"
+        };
         let wrong_identity =
             NamedPipeHostControlClient::new(name.clone(), wrong_host_sid.to_owned()).unwrap();
         assert_eq!(
