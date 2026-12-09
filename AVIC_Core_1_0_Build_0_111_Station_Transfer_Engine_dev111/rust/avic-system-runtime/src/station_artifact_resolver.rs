@@ -1545,6 +1545,28 @@ mod windows_trust_io {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(super) fn secure_test_directory(path: &Path) {
+        use std::process::Command;
+
+        let process_sid = current_process_user_sid().expect("test process SID must be available");
+        let process_sid = sid_string_for_test(process_sid.as_ptr());
+        assert!(!process_sid.starts_with('<'), "could not resolve test process SID");
+        let grants = format!(
+            "*{process_sid}:(OI)(CI)F *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F"
+        );
+        let output = Command::new("icacls.exe")
+            .arg(path)
+            .args(["/inheritance:r", "/grant:r", &grants])
+            .output()
+            .expect("icacls.exe must be available on the Windows test runner");
+        assert!(
+            output.status.success(),
+            "could not secure test trust directory: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
     pub(super) fn verify_handle_security(handle: Handle) -> Result<(), ArtifactResolveError> {
         if handle.is_null() || handle as isize == -1 {
             return Err(ArtifactResolveError::InvalidTrustConfig(
@@ -1725,6 +1747,7 @@ mod windows_trust_io {
                 std::process::id()
             ));
             std::fs::create_dir(&path).unwrap();
+            secure_test_directory(&path);
             path
         }
 
@@ -3242,6 +3265,7 @@ mod crypto_tests {
                 .as_nanos()
         ));
         std::fs::create_dir(&root).unwrap();
+        super::windows_trust_io::secure_test_directory(&root);
         let ids = if trusted {
             vec!["release-key-1".to_owned()]
         } else {
