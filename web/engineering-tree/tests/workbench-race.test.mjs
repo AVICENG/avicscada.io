@@ -307,7 +307,7 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     await page.waitForFunction(() => document.querySelector("#status-message")?.textContent.includes("Runtime snapshot получен"));
     assert.equal(runtimeReads, 1, "selecting a Station must load its Runtime snapshot automatically");
     await expand("Networks");
-    await expand("Field Network");
+    await expand("Modbus TCP Network");
     await expand("Modbus TCP C Worker");
     await expand("AVIC Modbus Simulator");
     const pointRow = page.locator(".tree-row").filter({ hasText: "Supply Air Temperature" });
