@@ -936,8 +936,6 @@ mod tests {
         let server_shutdown = Arc::clone(&shutdown);
         let join = thread::spawn(move || server.run(client, server_shutdown).unwrap());
 
-        let mut pipe = open_pipe(&name).unwrap();
-        thread::sleep(Duration::from_millis(20));
         let body = serde_json::to_vec(&json!({
             "contract": crate::host_control::HOST_CONTROL_CONTRACT,
             "version": crate::host_control::HOST_CONTROL_VERSION,
@@ -946,8 +944,8 @@ mod tests {
             "payload": {}
         }))
         .unwrap();
-        write_host_control_frame(&mut pipe, &body).unwrap();
-        let response = read_host_control_frame(&mut pipe).unwrap().unwrap();
+        let remote = NamedPipeHostControlClient::new(name, sid).unwrap();
+        let response = remote.request(body, Duration::from_secs(2)).unwrap();
         let response: serde_json::Value = serde_json::from_slice(&response).unwrap();
         assert_eq!(response["request_id"], "named-pipe-test-01");
         assert_eq!(response["ok"], true);
