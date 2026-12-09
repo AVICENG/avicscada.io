@@ -142,6 +142,7 @@ pub enum ModbusMappingError {
     AddressSpacePrefixMismatch,
     InsufficientRawData,
     InvalidBooleanValue,
+    IntegerPrecisionLoss,
     NonFiniteDecodedValue,
 }
 
@@ -156,6 +157,10 @@ impl ModbusMappingContract {
         let mut point_ids = BTreeSet::new();
         let mut physical_groups: BTreeMap<PhysicalAddress, Vec<&ModbusPointMapping>> =
             BTreeMap::new();
+        let mut physical_ranges: BTreeMap<
+            (u8, RegisterSpace),
+            Vec<(u16, u16, Option<BitSlice>)>,
+        > = BTreeMap::new();
         for mapping in &self.mappings {
             if mapping.point_id.trim().is_empty()
                 || mapping.point_id.len() > 128
@@ -200,15 +205,20 @@ impl ModbusMappingContract {
                 }
                 None => {}
             }
-            if !mapping.physical.space.is_bit_space()
-                && mapping
-                    .physical
-                    .pdu_address
-                    .checked_add(mapping.value_type.register_count().saturating_sub(1))
-                    .is_none()
-            {
-                return Err(ModbusMappingError::InvalidAddress);
-            }
+            let register_count = if mapping.physical.space.is_bit_space() {
+                1
+            } else {
+                mapping.value_type.register_count()
+            };
+            let last_address = mapping
+                .physical
+                .pdu_address
+                .checked_add(register_count.saturating_sub(1))
+                .ok_or(ModbusMappingError::InvalidAddress)?;
+            physical_ranges
+                .entry((mapping.physical.unit_id, mapping.physical.space))
+                .or_default()
+                .push((mapping.physical.pdu_address, last_address, mapping.bit_slice));
             physical_groups
                 .entry(mapping.physical)
                 .or_default()
@@ -234,6 +244,25 @@ impl ModbusMappingContract {
                     return Err(ModbusMappingError::BitSliceOverlap);
                 }
                 occupied |= mask;
+            }
+        }
+        for ranges in physical_ranges.values_mut() {
+            ranges.sort_by_key(|range| range.0);
+            for index in 0..ranges.len() {
+                for next in (index + 1)..ranges.len() {
+                    if ranges[next].0 > ranges[index].1 {
+                        break;
+                    }
+                    // Multiple bit slices may share exactly one register; their
+                    // bit masks were checked above. Every other overlap is ambiguous.
+                    if ranges[index].0 == ranges[next].0
+                        && ranges[index].2.is_some()
+                        && ranges[next].2.is_some()
+                    {
+                        continue;
+                    }
+                    return Err(ModbusMappingError::DuplicatePhysicalMapping);
+                }
             }
         }
         Ok(())
@@ -282,8 +311,15 @@ pub fn decode_mapping(
     raw: &[u16],
 ) -> Result<f64, ModbusMappingError> {
     if mapping.physical.space.is_bit_space() {
-        let bit = *raw.first().ok_or(ModbusMappingError::InsufficientRawData)? != 0;
-        return apply_conversion(if bit { 1.0 } else { 0.0 }, mapping.scale, mapping.offset);
+        let raw_bit = *raw.first().ok_or(ModbusMappingError::InsufficientRawData)?;
+        if raw_bit > 1 {
+            return Err(ModbusMappingError::InvalidBooleanValue);
+        }
+        return apply_conversion(
+            if raw_bit == 1 { 1.0 } else { 0.0 },
+            mapping.scale,
+            mapping.offset,
+        );
     }
     if let Some(bits) = mapping.bit_slice {
         let register = *raw.first().ok_or(ModbusMappingError::InsufficientRawData)?;
@@ -295,7 +331,14 @@ pub fn decode_mapping(
         let value = (register >> bits.beginning_bit) & mask;
         let numeric = match mapping.value_type {
             ModbusValueType::Bool => {
-                if value == 0 { 0.0 } else { 1.0 }
+                if value > 1 {
+                    return Err(ModbusMappingError::InvalidBooleanValue);
+                }
+                if value == 0 {
+                    0.0
+                } else {
+                    1.0
+                }
             }
             ModbusValueType::U16 => f64::from(value),
             ModbusValueType::I16 => {
@@ -347,8 +390,20 @@ pub fn decode_mapping(
         ModbusValueType::F32 => f64::from(f32::from_bits(u32::from_be_bytes(
             bytes[0..4].try_into().unwrap(),
         ))),
-        ModbusValueType::U64 => u64::from_be_bytes(bytes[0..8].try_into().unwrap()) as f64,
-        ModbusValueType::I64 => i64::from_be_bytes(bytes[0..8].try_into().unwrap()) as f64,
+        ModbusValueType::U64 => {
+            let value = u64::from_be_bytes(bytes[0..8].try_into().unwrap());
+            if value > (1u64 << 53) {
+                return Err(ModbusMappingError::IntegerPrecisionLoss);
+            }
+            value as f64
+        }
+        ModbusValueType::I64 => {
+            let value = i64::from_be_bytes(bytes[0..8].try_into().unwrap());
+            if value.unsigned_abs() > (1u64 << 53) {
+                return Err(ModbusMappingError::IntegerPrecisionLoss);
+            }
+            value as f64
+        },
         ModbusValueType::F64 => f64::from_bits(u64::from_be_bytes(bytes[0..8].try_into().unwrap())),
     };
     apply_conversion(numeric, mapping.scale, mapping.offset)
@@ -434,6 +489,75 @@ mod tests {
         assert_eq!(decode_mapping(&float, &[0x41ac, 0x0000]), Ok(f64::from(f)));
         float.byte_word_order = ByteWordOrder::WordSwapBigEndian;
         assert_eq!(decode_mapping(&float, &[0x0000, 0x41ac]), Ok(f64::from(f)));
+    }
+
+    #[test]
+    fn rejects_overlapping_register_ranges_with_different_starts() {
+        let mut wide = mapping(0, ModbusValueType::U32);
+        let narrow = mapping(1, ModbusValueType::U16);
+        wide.point_id = "point.wide".into();
+        let contract = ModbusMappingContract {
+            schema_version: MODBUS_MAPPING_SCHEMA_VERSION,
+            mappings: vec![wide, narrow],
+        };
+        assert_eq!(
+            contract.validate(),
+            Err(ModbusMappingError::DuplicatePhysicalMapping)
+        );
+    }
+
+    #[test]
+    fn rejects_noncanonical_boolean_values() {
+        let mut coil = mapping(0, ModbusValueType::Bool);
+        coil.physical.space = RegisterSpace::Coil;
+        assert_eq!(
+            decode_mapping(&coil, &[2]),
+            Err(ModbusMappingError::InvalidBooleanValue)
+        );
+
+        let mut field = mapping(0, ModbusValueType::Bool);
+        field.bit_slice = Some(BitSlice {
+            beginning_bit: 0,
+            number_of_bits: 2,
+        });
+        assert_eq!(
+            decode_mapping(&field, &[2]),
+            Err(ModbusMappingError::InvalidBooleanValue)
+        );
+    }
+
+    #[test]
+    fn preserves_only_exactly_representable_64_bit_integer_values() {
+        let mut unsigned = mapping(0, ModbusValueType::U64);
+        assert_eq!(
+            decode_mapping(&unsigned, &[0x0020, 0, 0, 0]),
+            Ok(9_007_199_254_740_992.0)
+        );
+        assert_eq!(
+            decode_mapping(&unsigned, &[0x0020, 0, 0, 1]),
+            Err(ModbusMappingError::IntegerPrecisionLoss)
+        );
+
+        unsigned.value_type = ModbusValueType::I64;
+        assert_eq!(
+            decode_mapping(&unsigned, &[0xffe0, 0, 0, 0]),
+            Err(ModbusMappingError::IntegerPrecisionLoss)
+        );
+    }
+
+    #[test]
+    fn decodes_u64_using_each_supported_word_order() {
+        let mut value = mapping(0, ModbusValueType::U64);
+        assert_eq!(decode_mapping(&value, &[0, 0, 0, 42]), Ok(42.0));
+
+        value.byte_word_order = ByteWordOrder::LittleEndian;
+        assert_eq!(decode_mapping(&value, &[0x2a00, 0, 0, 0]), Ok(42.0));
+
+        value.byte_word_order = ByteWordOrder::WordSwapBigEndian;
+        assert_eq!(decode_mapping(&value, &[0, 42, 0, 0]), Ok(42.0));
+
+        value.byte_word_order = ByteWordOrder::WordSwapLittleEndian;
+        assert_eq!(decode_mapping(&value, &[0, 0, 0x2a00, 0]), Ok(42.0));
     }
 
     #[test]

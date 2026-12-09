@@ -1028,25 +1028,26 @@ mod tests {
             "payload": {}
         }))
         .unwrap();
+        let remote = NamedPipeHostControlClient::new(name.clone(), sid.clone()).unwrap();
+        let response = remote.request(body.clone(), Duration::from_secs(2)).unwrap();
+        let response: serde_json::Value = serde_json::from_slice(&response).unwrap();
+        assert_eq!(response["request_id"], "named-pipe-test-01");
+        assert_eq!(response["ok"], true);
+
         let wrong_host_sid = if sid == "S-1-5-18" {
             "S-1-5-19"
         } else {
             "S-1-5-18"
         };
         let wrong_identity =
-            NamedPipeHostControlClient::new(name.clone(), wrong_host_sid.to_owned()).unwrap();
+            NamedPipeHostControlClient::new(name, wrong_host_sid.to_owned()).unwrap();
         assert_eq!(
             wrong_identity
-                .request(body.clone(), Duration::from_secs(2))
+                .request(body, Duration::from_secs(2))
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::PermissionDenied
         );
-        let remote = NamedPipeHostControlClient::new(name, sid).unwrap();
-        let response = remote.request(body, Duration::from_secs(2)).unwrap();
-        let response: serde_json::Value = serde_json::from_slice(&response).unwrap();
-        assert_eq!(response["request_id"], "named-pipe-test-01");
-        assert_eq!(response["ok"], true);
 
         shutdown.store(true, Ordering::Release);
         join.join().unwrap();

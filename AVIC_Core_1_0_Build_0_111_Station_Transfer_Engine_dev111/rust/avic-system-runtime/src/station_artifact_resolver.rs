@@ -1805,29 +1805,40 @@ mod windows_trust_io {
     }
 
     #[cfg(test)]
+    pub(super) fn create_test_trust_root(label: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(1);
+        let sequence = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock must be after UNIX epoch")
+            .as_nanos();
+        let drive = std::env::var_os("SystemDrive").or_else(|| {
+            std::env::var_os("USERPROFILE").and_then(|profile| {
+                std::path::Path::new(&profile)
+                    .components()
+                    .next()
+                    .map(|component| component.as_os_str().to_os_string())
+            })
+        }).expect("Windows test runner must provide SystemDrive or USERPROFILE");
+        let drive = drive.to_string_lossy();
+        let drive = drive.trim_end_matches(|character| character == '\\' || character == '/');
+        let path = std::path::PathBuf::from(format!(
+            "{drive}\\avic-windows-trust-{label}-{}-{nonce}-{sequence}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&path).unwrap();
+        secure_test_directory(&path);
+        path
+    }
+
+    #[cfg(test)]
     mod tests {
         use super::*;
 
         fn temporary_trust_root(label: &str) -> std::path::PathBuf {
-            use std::sync::atomic::{AtomicU64, Ordering};
-
-            static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(1);
-            let sequence = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
-            let nonce = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            let test_parent = std::env::var_os("USERPROFILE")
-                .map(std::path::PathBuf::from)
-                .expect("Windows test runner must provide USERPROFILE");
-            let path = test_parent.join(format!(
-                "avic-windows-trust-{}-{}-{nonce}-{sequence}",
-                label,
-                std::process::id()
-            ));
-            std::fs::create_dir(&path).unwrap();
-            secure_test_directory(&path);
-            path
+            create_test_trust_root(label)
         }
 
         #[test]
@@ -3377,19 +3388,7 @@ mod crypto_tests {
     }
     #[cfg(windows)]
     fn config(trusted: bool) -> (TrustStoreConfig, std::path::PathBuf) {
-        let test_parent = std::env::var_os("USERPROFILE")
-            .map(std::path::PathBuf::from)
-            .expect("Windows test runner must provide USERPROFILE");
-        let root = test_parent.join(format!(
-            "avic-crypto-trust-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir(&root).unwrap();
-        super::windows_trust_io::secure_test_directory(&root);
+        let root = super::windows_trust_io::create_test_trust_root("crypto-trust");
         let ids = if trusted {
             vec!["release-key-1".to_owned()]
         } else {
@@ -3735,22 +3734,8 @@ mod windows_resolver_integration_tests {
     use ed25519_dalek::{Signer, SigningKey};
     use serde_json::json;
     use sha2::{Digest, Sha256};
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT_ROOT: AtomicU64 = AtomicU64::new(1);
-
     fn temp_trust_root() -> PathBuf {
-        let test_parent = std::env::var_os("USERPROFILE")
-            .map(PathBuf::from)
-            .expect("Windows test runner must provide USERPROFILE");
-        let root = test_parent.join(format!(
-            "avic-windows-resolver-e2e-{}-{}",
-            std::process::id(),
-            NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&root).unwrap();
-        super::windows_trust_io::secure_test_directory(&root);
-        root
+        super::windows_trust_io::create_test_trust_root("resolver-e2e")
     }
 
     fn hex(bytes: &[u8]) -> String {
