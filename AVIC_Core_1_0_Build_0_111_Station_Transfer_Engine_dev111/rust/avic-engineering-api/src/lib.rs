@@ -1035,6 +1035,7 @@ fn request_supervisor_station_inventory(
         .submit(body)
         .map_err(|_| ApiError::Unavailable)?
         .recv_timeout(Duration::from_secs(2))
+        .map_err(|_| ApiError::Unavailable)?
         .map_err(|_| ApiError::Unavailable)?;
     let response: serde_json::Value =
         serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
