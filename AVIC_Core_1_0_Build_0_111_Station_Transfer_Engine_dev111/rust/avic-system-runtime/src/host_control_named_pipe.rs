@@ -8,7 +8,7 @@
 #![cfg(windows)]
 
 use crate::host_control::HostControlRequest;
-use crate::host_control_runtime::{HostControlClient, HostControlSubmitError};
+use crate::host_control_runtime::{HostControlClient, HostControlRequestClient, HostControlSubmitError};
 use crate::host_control_transport::{read_host_control_frame, write_host_control_frame};
 use serde_json::json;
 use std::io::{self, Read, Write};
@@ -34,11 +34,13 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient,
+    GetNamedPipeServerProcessId, SetNamedPipeHandleState, WaitNamedPipeW, PIPE_NOWAIT,
     PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcessToken, OpenThreadToken, SetEvent,
-    WaitForMultipleObjects, WaitForSingleObject,
+    CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcess, OpenProcessToken,
+    OpenThreadToken, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
+    PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
@@ -47,6 +49,140 @@ const SDDL_REVISION_1: u32 = 1;
 const MAX_CONNECTION_WORKERS: usize = 16;
 const PIPE_BUFFER_BYTES: u32 = (64 * 1024) + 4;
 const SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+/// Authenticated client for the standalone Windows Runtime Host process.
+/// Every request opens a fresh local pipe, verifies the server process token SID,
+/// applies a bounded nonblocking I/O deadline, and closes the connection.
+#[derive(Clone, Debug)]
+pub struct NamedPipeHostControlClient {
+    pipe_name: String,
+    expected_host_sid: String,
+}
+
+impl NamedPipeHostControlClient {
+    pub fn new(pipe_name: String, expected_host_sid: String) -> io::Result<Self> {
+        let config = NamedPipeHostControlConfig {
+            pipe_name: pipe_name.clone(),
+            host_sid: expected_host_sid.clone(),
+            allowed_client_sids: vec![expected_host_sid.clone()],
+            connection_workers: 1,
+            request_timeout: Duration::from_secs(5),
+        };
+        config.validate()?;
+        Ok(Self { pipe_name, expected_host_sid })
+    }
+}
+
+impl HostControlRequestClient for NamedPipeHostControlClient {
+    fn request(&self, body: Vec<u8>, timeout: Duration) -> io::Result<Vec<u8>> {
+        if body.is_empty() || body.len() > crate::host_control::MAX_HOST_CONTROL_FRAME_BYTES {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Host Control request size is invalid"));
+        }
+        let wide: Vec<u16> = self.pipe_name.encode_utf16().chain(Some(0)).collect();
+        let deadline = Instant::now() + timeout;
+        let mut file = loop {
+            let _ = unsafe { WaitNamedPipeW(wide.as_ptr(), 50) };
+            let handle = unsafe {
+                windows_sys::Win32::Storage::FileSystem::CreateFileW(
+                    wide.as_ptr(),
+                    0x8000_0000 | 0x4000_0000,
+                    0,
+                    ptr::null(),
+                    3,
+                    0,
+                    ptr::null_mut(),
+                )
+            };
+            if handle != INVALID_HANDLE_VALUE {
+                // SAFETY: CreateFileW returned a new synchronous pipe handle.
+                break unsafe { std::fs::File::from_raw_handle(handle as RawHandle) };
+            }
+            let error = io::Error::last_os_error();
+            if !matches!(error.raw_os_error(), Some(2 | 121 | 231 | 232 | 233)) {
+                return Err(error);
+            }
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "Runtime Host named pipe connect deadline exceeded"));
+            }
+            thread::sleep(Duration::from_millis(5));
+        };
+
+        let pipe = file.as_raw_handle() as HANDLE;
+        let mut server_pid = 0u32;
+        if unsafe { GetNamedPipeServerProcessId(pipe, &mut server_pid) } == 0 || server_pid == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, server_pid) };
+        if process.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let process_handle = unsafe { OwnedHandle::from_raw_handle(process as RawHandle) };
+        let mut token: HANDLE = ptr::null_mut();
+        if unsafe { OpenProcessToken(process_handle.as_raw_handle() as HANDLE, TOKEN_QUERY, &mut token) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let token_handle = unsafe { OwnedHandle::from_raw_handle(token as RawHandle) };
+        let server_sid = token_user_sid_string(token_handle.as_raw_handle() as HANDLE)?;
+        if !server_sid.eq_ignore_ascii_case(&self.expected_host_sid) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Runtime Host process SID does not match the trusted Host SID"));
+        }
+
+        let mut mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
+        if unsafe { SetNamedPipeHandleState(pipe, &mut mode, ptr::null_mut(), ptr::null_mut()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut frame = Vec::new();
+        write_host_control_frame(&mut frame, &body)?;
+        write_pipe_nonblocking(&mut file, &frame, deadline)?;
+        let header = read_pipe_exact_nonblocking(&mut file, 4, deadline)?;
+        let length = u32::from_be_bytes(header.try_into().expect("four-byte frame header")) as usize;
+        if length == 0 || length > crate::host_control::MAX_HOST_CONTROL_FRAME_BYTES {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "Host Control response frame length is invalid"));
+        }
+        let response = read_pipe_exact_nonblocking(&mut file, length, deadline)?;
+        std::str::from_utf8(&response).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Host Control response is not UTF-8"))?;
+        Ok(response)
+    }
+}
+
+fn write_pipe_nonblocking(file: &mut std::fs::File, bytes: &[u8], deadline: Instant) -> io::Result<()> {
+    let mut offset = 0;
+    while offset < bytes.len() {
+        match file.write(&bytes[offset..]) {
+            Ok(0) => return Err(io::Error::new(io::ErrorKind::WriteZero, "Runtime Host pipe write returned zero")),
+            Ok(count) => offset += count,
+            Err(error) if matches!(error.raw_os_error(), Some(232 | 997)) => {
+                if Instant::now() >= deadline { return Err(io::Error::new(io::ErrorKind::TimedOut, "Runtime Host pipe write deadline exceeded")); }
+                thread::sleep(Duration::from_millis(2));
+            }
+            Err(error) => return Err(error),
+        }
+        if Instant::now() >= deadline && offset < bytes.len() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "Runtime Host pipe write deadline exceeded"));
+        }
+    }
+    Ok(())
+}
+
+fn read_pipe_exact_nonblocking(file: &mut std::fs::File, length: usize, deadline: Instant) -> io::Result<Vec<u8>> {
+    let mut bytes = vec![0u8; length];
+    let mut offset = 0;
+    while offset < length {
+        match file.read(&mut bytes[offset..]) {
+            Ok(0) => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Runtime Host closed the named pipe")),
+            Ok(count) => offset += count,
+            Err(error) if matches!(error.raw_os_error(), Some(232 | 997)) => {
+                if Instant::now() >= deadline { return Err(io::Error::new(io::ErrorKind::TimedOut, "Runtime Host pipe read deadline exceeded")); }
+                thread::sleep(Duration::from_millis(2));
+            }
+            Err(error) => return Err(error),
+        }
+        if Instant::now() >= deadline && offset < length {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "Runtime Host pipe read deadline exceeded"));
+        }
+    }
+    Ok(bytes)
+}
 
 #[derive(Clone, Debug)]
 pub struct NamedPipeHostControlConfig {
