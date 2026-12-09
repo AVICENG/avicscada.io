@@ -1019,7 +1019,10 @@ mod tests {
         let wrong_identity =
             NamedPipeHostControlClient::new(name.clone(), wrong_host_sid.to_owned()).unwrap();
         assert_eq!(
-            wrong_identity.request(body.clone(), Duration::from_secs(2)).unwrap_err().kind(),
+            wrong_identity
+                .request(body.clone(), Duration::from_secs(2))
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::PermissionDenied
         );
         let remote = NamedPipeHostControlClient::new(name, sid).unwrap();
