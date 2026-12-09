@@ -1257,8 +1257,9 @@ mod tests {
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
         standard_logic_block_registry,
         station_model::{
-            Point, PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
-            ScalarType, Station, StationDomainDocument, UnitDimension,
+            Device, DriverInstance, DriverManifest, Network, NetworkKind, Point, PointAccess,
+            PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics, ScalarType,
+            Station, StationDomainDocument, TransportBinding, TransportKind, UnitDimension,
             STATION_MODEL_SCHEMA_VERSION,
         },
         transactional_engineering_store::{
@@ -1309,12 +1310,40 @@ mod tests {
                         application_id: "scada-app".into(),
                         application_revision: 1,
                         revision: 1,
-                        driver_catalog: vec![],
+                        driver_catalog: vec![DriverManifest {
+                            id: "modbus-tcp".into(),
+                            version: 1,
+                            protocol: ProtocolId("modbus".into()),
+                            supported_transports: vec![TransportKind::Ip],
+                        }],
                         stations: vec![Station {
                             id: "station-a".into(),
                             name: "Main Station".into(),
                             revision: 1,
-                            networks: vec![],
+                            networks: vec![Network {
+                                id: "network-modbus".into(),
+                                name: "Modbus LAN".into(),
+                                revision: 1,
+                                kind: NetworkKind::Ip,
+                                drivers: vec![DriverInstance {
+                                    id: "driver-modbus".into(),
+                                    name: "Modbus TCP".into(),
+                                    revision: 1,
+                                    manifest_id: "modbus-tcp".into(),
+                                    manifest_version: 1,
+                                    transport: TransportBinding::Ip {
+                                        host: "127.0.0.1".into(),
+                                        port: 15020,
+                                    },
+                                    devices: vec![Device {
+                                        id: "device-simulator".into(),
+                                        name: "AVIC Modbus Simulator".into(),
+                                        revision: 1,
+                                        protocol_address: "127.0.0.1:15020/unit/7".into(),
+                                        verified_identity: None,
+                                    }],
+                                }],
+                            }],
                             points: vec![Point {
                                 id: "space.temp".into(),
                                 name: "Space Temperature".into(),
@@ -1328,6 +1357,24 @@ mod tests {
                                 access: PointAccess::ReadOnly,
                                 owner: PointOwner::Virtual,
                                 quality_semantics: QualitySemantics::NotProvidedBySource,
+                            }, Point {
+                                id: "modbus.holding.40001".into(),
+                                name: "Supply Air Temperature".into(),
+                                revision: 1,
+                                value_type: PointValueType {
+                                    scalar: ScalarType::F64,
+                                    dimension: UnitDimension::Temperature,
+                                    unit_code: "degC".into(),
+                                },
+                                direction: PointDirection::Input,
+                                access: PointAccess::ReadOnly,
+                                owner: PointOwner::Physical {
+                                    network_id: "network-modbus".into(),
+                                    driver_id: "driver-modbus".into(),
+                                    device_id: "device-simulator".into(),
+                                    source_binding: "holding_register:40001".into(),
+                                },
+                                quality_semantics: QualitySemantics::ReportedBySource,
                             }],
                         }],
                         discovery_inbox: vec![],
@@ -1588,6 +1635,28 @@ mod tests {
         assert_eq!(page.parent_id, "project/site-a");
         assert_eq!(page.total, 1);
         assert_eq!(page.nodes[0].display_name, "Applications");
+    }
+
+    #[tokio::test]
+    async fn authenticated_engineer_can_read_persisted_modbus_simulator_point_under_device() {
+        let (app, _root) = fixture_router();
+        let response = authorized(app)
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/tree/children?parent_id=application%2Fscada-app%2Fstation%2Fstation-a%2Fnetworks%2Fnetwork%2Fnetwork-modbus%2Fdriver%2Fdriver-modbus%2Fdevice%2Fdevice-simulator")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let page: TreePage = serde_json::from_slice(&body).unwrap();
+        assert!(page.nodes.iter().any(|node| {
+            node.kind == avic_engineering_core::tree_api::TreeNodeKind::Point
+                && node.node_id == "point/scada-app/station-a/modbus.holding.40001"
+                && node.display_name == "Supply Air Temperature"
+        }));
     }
 
     #[tokio::test]
