@@ -2235,17 +2235,31 @@ impl HostControlRequest {
                 if supervisor.worker_count() > MAX_HOST_CONTROL_WORKERS_PER_RESPONSE {
                     Err("inventory_limit_exceeded")
                 } else {
-                    supervisor
-                        .list_statuses()
-                        .map(|statuses| {
-                            Value::Array(
-                                statuses
-                                    .iter()
-                                    .map(|status| worker_inventory_value(status, registry))
-                                    .collect(),
-                            )
-                        })
-                        .map_err(|_| "supervisor_error")
+                    match supervisor.list_statuses() {
+                        Ok(statuses) => {
+                            let mut inventory = Vec::with_capacity(statuses.len());
+                            let mut failure = false;
+                            for status in statuses {
+                                match supervisor.runtime_binding(&status.id) {
+                                    Ok(binding) => inventory.push(worker_inventory_value(
+                                        &status,
+                                        &binding,
+                                        registry,
+                                    )),
+                                    Err(_) => {
+                                        failure = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if failure {
+                                Err("supervisor_error")
+                            } else {
+                                Ok(Value::Array(inventory))
+                            }
+                        }
+                        Err(_) => Err("supervisor_error"),
+                    }
                 }
             }
             HostControlOperation::StationWorkerInventory {
@@ -2258,13 +2272,16 @@ impl HostControlRequest {
                     .map(Value::Array),
                 None => Err("durable_instance_state_unavailable"),
             },
-            HostControlOperation::WorkerStatus { worker_id } => supervisor
-                .status(&worker_id)
-                .map(|status| worker_inventory_value(&status, registry))
-                .map_err(|error| match error {
-                    crate::SupervisorError::UnknownWorker(_) => "worker_not_found",
-                    _ => "supervisor_error",
-                }),
+            HostControlOperation::WorkerStatus { worker_id } => {
+                match supervisor.status(&worker_id) {
+                    Ok(status) => supervisor
+                        .runtime_binding(&worker_id)
+                        .map(|binding| worker_inventory_value(&status, &binding, registry))
+                        .map_err(|_| "supervisor_error"),
+                    Err(crate::SupervisorError::UnknownWorker(_)) => Err("worker_not_found"),
+                    Err(_) => Err("supervisor_error"),
+                }
+            },
             HostControlOperation::StartWorker { .. } => {
                 // Legacy registry-ID start bypasses signed Station artifacts,
                 // Runtime admission and the staged READY/handshake barrier.
@@ -2506,9 +2523,22 @@ fn host_control_error_response(request_id: &str, version: u64, code: &str) -> Va
 /// reconstructed from a caller-provided request.
 fn worker_inventory_value(
     status: &crate::WorkerStatus,
+    binding: &crate::WorkerRuntimeBinding,
     registry: Option<&WorkerRegistry>,
 ) -> Value {
     let mut value = worker_status_value(status);
+    let object = value
+        .as_object_mut()
+        .expect("worker status is always an object");
+    object.insert("generation".to_owned(), Value::from(binding.generation));
+    object.insert(
+        "lifecycle_state".to_owned(),
+        Value::String(worker_lifecycle_state_name(binding.lifecycle_state).to_owned()),
+    );
+    object.insert(
+        "binding_worker_id".to_owned(),
+        Value::String(binding.worker_id.clone()),
+    );
     if let Some(registered) = registry.and_then(|catalog| catalog.get(&status.id)) {
         let identity = &registered.spec.expected_identity;
         let object = value
@@ -2558,6 +2588,24 @@ fn worker_inventory_value(
     value
 }
 
+fn worker_lifecycle_state_name(state: crate::WorkerLifecycleState) -> &'static str {
+    match state {
+        crate::WorkerLifecycleState::Registered => "registered",
+        crate::WorkerLifecycleState::Starting => "starting",
+        crate::WorkerLifecycleState::Ready => "ready",
+        crate::WorkerLifecycleState::Degraded => "degraded",
+        crate::WorkerLifecycleState::Unresponsive => "unresponsive",
+        crate::WorkerLifecycleState::Stopping => "stopping",
+        crate::WorkerLifecycleState::Stopped => "stopped",
+        crate::WorkerLifecycleState::Exited => "exited",
+        crate::WorkerLifecycleState::Backoff => "backoff",
+        crate::WorkerLifecycleState::Recovering => "recovering",
+        crate::WorkerLifecycleState::FailedLockout => "failed_lockout",
+        crate::WorkerLifecycleState::Disabled => "disabled",
+        crate::WorkerLifecycleState::Quarantined => "quarantined",
+    }
+}
+
 fn worker_status_value(status: &crate::WorkerStatus) -> Value {
     let state = match status.state {
         crate::WorkerState::Starting => "starting",
@@ -2572,6 +2620,7 @@ fn worker_status_value(status: &crate::WorkerStatus) -> Value {
     serde_json::json!({
         "worker_id": &status.id,
         "state": state,
+        "pid": status.pid,
         "restart_count": status.restart_count,
         "last_exit_code": status.last_exit_code,
         "last_signal_termination": status.last_signal_termination
@@ -2592,6 +2641,31 @@ mod dispatch_tests {
         }))
         .unwrap();
         HostControlRequest::parse(&bytes).unwrap()
+    }
+
+    #[test]
+    fn worker_inventory_includes_supervisor_pid_generation_and_lifecycle_fence() {
+        let status = crate::WorkerStatus {
+            id: "worker-a".to_owned(),
+            state: crate::WorkerState::Starting,
+            pid: Some(4321),
+            restart_count: 2,
+            last_exit_code: Some(17),
+            last_signal_termination: false,
+        };
+        let binding = crate::WorkerRuntimeBinding {
+            worker_id: "worker-a".to_owned(),
+            pid: Some(4321),
+            generation: 0x0000_0002_0000_0007,
+            lifecycle_state: crate::WorkerLifecycleState::Starting,
+        };
+        let value = worker_inventory_value(&status, &binding, None);
+        assert_eq!(value["worker_id"], "worker-a");
+        assert_eq!(value["pid"], 4321);
+        assert_eq!(value["generation"], 0x0000_0002_0000_0007u64);
+        assert_eq!(value["lifecycle_state"], "starting");
+        assert_eq!(value["registered"], false);
+        assert_eq!(value["restart_count"], 2);
     }
 
     #[test]
