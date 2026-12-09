@@ -3178,7 +3178,12 @@ mod crypto_tests {
     #[cfg(unix)]
     fn config(trusted: bool) -> (TrustStoreConfig, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!(
+        let test_parent = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let root = test_parent.join(format!(
             "avic-crypto-trust-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
