@@ -1,0 +1,421 @@
+//! Deterministic, side-effect-free LEASE → ARB → VALID admission primitives.
+//!
+//! This module does not dispatch commands, mutate Point Runtime, or perform
+//! protocol writes. It is the first independently testable layer of the
+//! Command Engine described by ADR_COMMAND_ENGINE_WORKER_DISPATCH_V1_RU.md.
+//! Physical write remains disabled until the separate command channel,
+//! DEVICE_ACK and independent READBACK acceptance gates are implemented.
+
+use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CommandPriority {
+    Schedule = 10,
+    Fbd = 20,
+    Operator = 30,
+    Safety = 40,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandOperation {
+    Write,
+    Start,
+    Stop,
+    Relinquish,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CommandValue {
+    Boolean(bool),
+    Signed(i64),
+    Unsigned(u64),
+    Number(f64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointDataType {
+    Boolean,
+    Signed,
+    Unsigned,
+    Number,
+}
+
+impl CommandValue {
+    fn data_type(self) -> PointDataType {
+        match self {
+            Self::Boolean(_) => PointDataType::Boolean,
+            Self::Signed(_) => PointDataType::Signed,
+            Self::Unsigned(_) => PointDataType::Unsigned,
+            Self::Number(_) => PointDataType::Number,
+        }
+    }
+
+    fn numeric_value(self) -> Option<f64> {
+        match self {
+            Self::Signed(value) => Some(value as f64),
+            Self::Unsigned(value) => Some(value as f64),
+            Self::Number(value) if value.is_finite() => Some(value),
+            Self::Boolean(_) | Self::Number(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccessLease {
+    pub lease_id: String,
+    pub principal_id: String,
+    pub station_id: String,
+    pub point_scope: BTreeSet<String>,
+    pub operations: BTreeSet<CommandOperation>,
+    pub expires_at_ns: u64,
+    pub revoked: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommandRequest {
+    pub command_id: String,
+    pub principal_id: String,
+    pub station_id: String,
+    pub point_id: String,
+    pub operation: CommandOperation,
+    pub generation: u64,
+    pub fencing_epoch: u64,
+    pub priority: CommandPriority,
+    pub value: CommandValue,
+    pub deadline_ns: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandOwner {
+    pub command_id: String,
+    pub principal_id: String,
+    pub priority: CommandPriority,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArbitrationSnapshot {
+    pub active_generation: u64,
+    pub active_fencing_epoch: u64,
+    pub owner: Option<CommandOwner>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointContract {
+    pub data_type: PointDataType,
+    pub writable: bool,
+    pub quality_good: bool,
+    pub fresh: bool,
+    pub interlocks_permissive: bool,
+    pub minimum: Option<f64>,
+    pub maximum: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdmissionStage {
+    Lease,
+    Arbitration,
+    Validation,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdmissionDenial {
+    InvalidRequest,
+    LeaseMissing,
+    LeaseRevoked,
+    LeaseExpired,
+    LeasePrincipalMismatch,
+    LeaseScopeMismatch,
+    LeaseOperationDenied,
+    DeadlineExpired,
+    GenerationMismatch,
+    FencingEpochMismatch,
+    CommandAlreadyOwned,
+    PriorityNotPermitted,
+    PointReadOnly,
+    PointQualityNotGood,
+    PointStale,
+    InterlockNotPermissive,
+    DataTypeMismatch,
+    NonFiniteValue,
+    ValueBelowMinimum,
+    ValueAboveMaximum,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AdmittedCommand {
+    pub command_id: String,
+    pub lease_id: String,
+    pub station_id: String,
+    pub point_id: String,
+    pub generation: u64,
+    pub fencing_epoch: u64,
+    pub priority: CommandPriority,
+    pub value: CommandValue,
+    pub validated_at_ns: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AdmissionFailure {
+    pub stage: AdmissionStage,
+    pub reason: AdmissionDenial,
+}
+
+/// Performs all three admission gates in strict order. The function is pure:
+/// callers must persist/audit the decision and use a separate authenticated
+/// command channel for any later dispatch.
+pub fn admit_command(
+    request: &CommandRequest,
+    lease: Option<&AccessLease>,
+    arbitration: &ArbitrationSnapshot,
+    point: &PointContract,
+    now_ns: u64,
+) -> Result<AdmittedCommand, AdmissionFailure> {
+    let deny = |stage, reason| Err(AdmissionFailure { stage, reason });
+
+    if request.command_id.trim().is_empty()
+        || request.principal_id.trim().is_empty()
+        || request.station_id.trim().is_empty()
+        || request.point_id.trim().is_empty()
+        || request.generation == 0
+        || request.fencing_epoch == 0
+    {
+        return deny(AdmissionStage::Lease, AdmissionDenial::InvalidRequest);
+    }
+
+    // LEASE: identity, station/point/operation scope, revocation and deadline.
+    let lease = match lease {
+        Some(lease) => lease,
+        None => return deny(AdmissionStage::Lease, AdmissionDenial::LeaseMissing),
+    };
+    if lease.revoked {
+        return deny(AdmissionStage::Lease, AdmissionDenial::LeaseRevoked);
+    }
+    if now_ns >= lease.expires_at_ns {
+        return deny(AdmissionStage::Lease, AdmissionDenial::LeaseExpired);
+    }
+    if lease.principal_id != request.principal_id {
+        return deny(AdmissionStage::Lease, AdmissionDenial::LeasePrincipalMismatch);
+    }
+    if lease.station_id != request.station_id || !lease.point_scope.contains(&request.point_id) {
+        return deny(AdmissionStage::Lease, AdmissionDenial::LeaseScopeMismatch);
+    }
+    if !lease.operations.contains(&request.operation) {
+        return deny(AdmissionStage::Lease, AdmissionDenial::LeaseOperationDenied);
+    }
+    if request.deadline_ns <= now_ns {
+        return deny(AdmissionStage::Lease, AdmissionDenial::DeadlineExpired);
+    }
+
+    // ARB: active generation/epoch fences stale owners; priority is server-side.
+    if request.generation != arbitration.active_generation {
+        return deny(AdmissionStage::Arbitration, AdmissionDenial::GenerationMismatch);
+    }
+    if request.fencing_epoch != arbitration.active_fencing_epoch {
+        return deny(AdmissionStage::Arbitration, AdmissionDenial::FencingEpochMismatch);
+    }
+    if let Some(owner) = &arbitration.owner {
+        if owner.command_id == request.command_id {
+            return deny(AdmissionStage::Arbitration, AdmissionDenial::CommandAlreadyOwned);
+        }
+        if request.priority <= owner.priority {
+            return deny(AdmissionStage::Arbitration, AdmissionDenial::PriorityNotPermitted);
+        }
+    }
+
+    // VALID: the canonical Point contract and current safety evidence.
+    if !point.writable {
+        return deny(AdmissionStage::Validation, AdmissionDenial::PointReadOnly);
+    }
+    if !point.quality_good {
+        return deny(AdmissionStage::Validation, AdmissionDenial::PointQualityNotGood);
+    }
+    if !point.fresh {
+        return deny(AdmissionStage::Validation, AdmissionDenial::PointStale);
+    }
+    if !point.interlocks_permissive {
+        return deny(AdmissionStage::Validation, AdmissionDenial::InterlockNotPermissive);
+    }
+    if request.value.data_type() != point.data_type {
+        return deny(AdmissionStage::Validation, AdmissionDenial::DataTypeMismatch);
+    }
+    if let Some(value) = request.value.numeric_value() {
+        if point.minimum.is_some_and(|minimum| value < minimum) {
+            return deny(AdmissionStage::Validation, AdmissionDenial::ValueBelowMinimum);
+        }
+        if point.maximum.is_some_and(|maximum| value > maximum) {
+            return deny(AdmissionStage::Validation, AdmissionDenial::ValueAboveMaximum);
+        }
+    } else if matches!(request.value, CommandValue::Number(value) if !value.is_finite()) {
+        return deny(AdmissionStage::Validation, AdmissionDenial::NonFiniteValue);
+    }
+
+    Ok(AdmittedCommand {
+        command_id: request.command_id.clone(),
+        lease_id: lease.lease_id.clone(),
+        station_id: request.station_id.clone(),
+        point_id: request.point_id.clone(),
+        generation: request.generation,
+        fencing_epoch: request.fencing_epoch,
+        priority: request.priority,
+        value: request.value,
+        validated_at_ns: now_ns,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> (CommandRequest, AccessLease, ArbitrationSnapshot, PointContract) {
+        let request = CommandRequest {
+            command_id: "cmd-001".into(),
+            principal_id: "operator-7".into(),
+            station_id: "station-a".into(),
+            point_id: "ahu.supply_fan.enable".into(),
+            operation: CommandOperation::Write,
+            generation: 9,
+            fencing_epoch: 4,
+            priority: CommandPriority::Operator,
+            value: CommandValue::Boolean(true),
+            deadline_ns: 50_000,
+        };
+        let lease = AccessLease {
+            lease_id: "lease-001".into(),
+            principal_id: "operator-7".into(),
+            station_id: "station-a".into(),
+            point_scope: ["ahu.supply_fan.enable".into()].into_iter().collect(),
+            operations: [CommandOperation::Write].into_iter().collect(),
+            expires_at_ns: 100_000,
+            revoked: false,
+        };
+        let arbitration = ArbitrationSnapshot {
+            active_generation: 9,
+            active_fencing_epoch: 4,
+            owner: None,
+        };
+        let point = PointContract {
+            data_type: PointDataType::Boolean,
+            writable: true,
+            quality_good: true,
+            fresh: true,
+            interlocks_permissive: true,
+            minimum: None,
+            maximum: None,
+        };
+        (request, lease, arbitration, point)
+    }
+
+    #[test]
+    fn admits_only_after_lease_arbitration_and_validation() {
+        let (request, lease, arbitration, point) = fixture();
+        let admitted = admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap();
+        assert_eq!(admitted.command_id, "cmd-001");
+        assert_eq!(admitted.lease_id, "lease-001");
+        assert_eq!(admitted.generation, 9);
+        assert_eq!(admitted.fencing_epoch, 4);
+    }
+
+    #[test]
+    fn rejects_missing_expired_revoked_and_wrong_scope_leases() {
+        let (request, mut lease, arbitration, point) = fixture();
+        assert_eq!(
+            admit_command(&request, None, &arbitration, &point, 10).unwrap_err().reason,
+            AdmissionDenial::LeaseMissing
+        );
+        assert_eq!(
+            admit_command(&request, Some(&lease), &arbitration, &point, 100_000).unwrap_err().reason,
+            AdmissionDenial::LeaseExpired
+        );
+        lease.revoked = true;
+        assert_eq!(
+            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            AdmissionDenial::LeaseRevoked
+        );
+        lease.revoked = false;
+        lease.point_scope.clear();
+        assert_eq!(
+            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            AdmissionDenial::LeaseScopeMismatch
+        );
+    }
+
+    #[test]
+    fn rejects_stale_generation_epoch_and_losing_priority() {
+        let (request, lease, mut arbitration, point) = fixture();
+        arbitration.active_generation = 8;
+        assert_eq!(
+            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            AdmissionDenial::GenerationMismatch
+        );
+        arbitration.active_generation = 9;
+        arbitration.active_fencing_epoch = 3;
+        assert_eq!(
+            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            AdmissionDenial::FencingEpochMismatch
+        );
+        arbitration.active_fencing_epoch = 4;
+        arbitration.owner = Some(CommandOwner {
+            command_id: "cmd-current".into(),
+            principal_id: "operator-2".into(),
+            priority: CommandPriority::Safety,
+        });
+        assert_eq!(
+            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            AdmissionDenial::PriorityNotPermitted
+        );
+    }
+
+    #[test]
+    fn rejects_bad_quality_stale_values_and_interlocks() {
+        let (request, lease, arbitration, mut point) = fixture();
+        point.quality_good = false;
+        assert_eq!(
+            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            AdmissionDenial::PointQualityNotGood
+        );
+        point.quality_good = true;
+        point.fresh = false;
+        assert_eq!(
+            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            AdmissionDenial::PointStale
+        );
+        point.fresh = true;
+        point.interlocks_permissive = false;
+        assert_eq!(
+            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            AdmissionDenial::InterlockNotPermissive
+        );
+    }
+
+    #[test]
+    fn rejects_read_only_type_and_out_of_range_values() {
+        let (mut request, lease, arbitration, mut point) = fixture();
+        point.writable = false;
+        assert_eq!(
+            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            AdmissionDenial::PointReadOnly
+        );
+        point.writable = true;
+        request.value = CommandValue::Number(120.0);
+        point.data_type = PointDataType::Number;
+        point.minimum = Some(0.0);
+        point.maximum = Some(100.0);
+        assert_eq!(
+            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            AdmissionDenial::ValueAboveMaximum
+        );
+        request.value = CommandValue::Number(f64::NAN);
+        assert_eq!(
+            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            AdmissionDenial::NonFiniteValue
+        );
+    }
+
+    #[test]
+    fn admission_has_no_dispatch_or_point_mutation_side_effect() {
+        let (request, lease, arbitration, point) = fixture();
+        let first = admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap();
+        let second = admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap();
+        assert_eq!(first, second);
+    }
+}
