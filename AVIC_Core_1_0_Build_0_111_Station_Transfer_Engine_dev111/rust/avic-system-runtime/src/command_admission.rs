@@ -16,7 +16,7 @@ pub enum CommandPriority {
     Safety = 40,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CommandOperation {
     Write,
     Start,
