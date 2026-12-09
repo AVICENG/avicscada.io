@@ -1685,7 +1685,13 @@ mod windows_trust_io {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let path = std::env::temp_dir().join(format!(
+            let volume_root = std::env::current_exe()
+                .unwrap()
+                .ancestors()
+                .last()
+                .unwrap()
+                .to_path_buf();
+            let path = volume_root.join(format!(
                 "avic-windows-trust-{}-{}-{nonce}-{sequence}",
                 label,
                 std::process::id()
@@ -3165,7 +3171,13 @@ mod crypto_tests {
     #[cfg(unix)]
     fn config(trusted: bool) -> (TrustStoreConfig, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::current_dir().unwrap().join(format!(
+        let volume_root = std::env::current_exe()
+            .unwrap()
+            .ancestors()
+            .last()
+            .unwrap()
+            .to_path_buf();
+        let root = volume_root.join(format!(
             "avic-crypto-trust-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -3184,7 +3196,13 @@ mod crypto_tests {
     }
     #[cfg(windows)]
     fn config(trusted: bool) -> (TrustStoreConfig, std::path::PathBuf) {
-        let root = std::env::current_dir().unwrap().join(format!(
+        let volume_root = std::env::current_exe()
+            .unwrap()
+            .ancestors()
+            .last()
+            .unwrap()
+            .to_path_buf();
+        let root = volume_root.join(format!(
             "avic-crypto-trust-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -3543,7 +3561,13 @@ mod windows_resolver_integration_tests {
     static NEXT_ROOT: AtomicU64 = AtomicU64::new(1);
 
     fn temp_trust_root() -> PathBuf {
-        let root = std::env::current_dir().unwrap().join(format!(
+        let volume_root = std::env::current_exe()
+            .unwrap()
+            .ancestors()
+            .last()
+            .unwrap()
+            .to_path_buf();
+        let root = volume_root.join(format!(
             "avic-windows-resolver-e2e-{}-{}",
             std::process::id(),
             NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
