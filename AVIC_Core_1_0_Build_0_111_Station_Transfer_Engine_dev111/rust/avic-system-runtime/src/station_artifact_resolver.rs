@@ -1677,14 +1677,18 @@ mod windows_trust_io {
         use super::*;
 
         fn temporary_trust_root(label: &str) -> std::path::PathBuf {
-            let path = std::env::current_dir().unwrap().join(format!(
-                "avic-windows-trust-{}-{}-{}",
+            use std::sync::atomic::{AtomicU64, Ordering};
+
+            static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(1);
+            let sequence = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "avic-windows-trust-{}-{}-{nonce}-{sequence}",
                 label,
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
+                std::process::id()
             ));
             std::fs::create_dir(&path).unwrap();
             path
