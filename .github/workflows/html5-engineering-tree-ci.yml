@@ -9,6 +9,7 @@ on:
   push:
     paths:
       - 'web/engineering-tree/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/ui/workbench.html'
       - '.github/workflows/html5-engineering-tree-ci.yml'
 
 permissions:
