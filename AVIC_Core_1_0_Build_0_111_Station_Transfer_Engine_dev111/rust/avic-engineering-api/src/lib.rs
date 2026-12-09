@@ -1063,7 +1063,10 @@ fn request_supervisor_station_inventory(
             || worker.get("project_id").and_then(serde_json::Value::as_str)
                 != Some(project_id)
             || worker.get("station_id").and_then(serde_json::Value::as_str) != Some(station_id)
-            || worker.get("supervisor").and_then(serde_json::Value::as_object).is_none()
+            || worker
+                .get("supervisor")
+                .and_then(serde_json::Value::as_object)
+                .is_none()
         {
             return Err(ApiError::Internal);
         }
@@ -1277,9 +1280,7 @@ mod tests {
         fixture_router_with_supervisors(SupervisorWorkerRegistry::new())
     }
 
-    fn fixture_router_with_supervisors(
-        supervisors: SupervisorWorkerRegistry,
-    ) -> (Router, TempDir) {
+    fn fixture_router_with_supervisors(supervisors: SupervisorWorkerRegistry) -> (Router, TempDir) {
         let root = tempdir().unwrap();
         let registry = standard_logic_block_registry().unwrap();
         let project = SystemProject {
@@ -1432,13 +1433,11 @@ mod tests {
         })
         .unwrap();
         let runtime =
-            HostControlRuntime::start(|| Ok(avic_system_runtime::WorkerSupervisor::new()))
-                .unwrap();
+            HostControlRuntime::start(|| Ok(avic_system_runtime::WorkerSupervisor::new())).unwrap();
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
         let host_control_client = runtime.client();
-        let join =
-            thread::spawn(move || server.run(host_control_client, server_shutdown).unwrap());
+        let join = thread::spawn(move || server.run(host_control_client, server_shutdown).unwrap());
 
         let remote = Arc::new(
             UdsHostControlClient::new(
