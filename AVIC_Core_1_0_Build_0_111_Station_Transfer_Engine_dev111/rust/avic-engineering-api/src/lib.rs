@@ -1270,6 +1270,12 @@ mod tests {
     use tower::ServiceExt;
 
     fn fixture_router() -> (Router, TempDir) {
+        fixture_router_with_supervisors(SupervisorWorkerRegistry::new())
+    }
+
+    fn fixture_router_with_supervisors(
+        supervisors: SupervisorWorkerRegistry,
+    ) -> (Router, TempDir) {
         let root = tempdir().unwrap();
         let registry = standard_logic_block_registry().unwrap();
         let project = SystemProject {
@@ -1330,7 +1336,15 @@ mod tests {
                 &registry,
             )
             .unwrap();
-        (router_with_transactional_store(store, registry), root)
+        (
+            router_with_transactional_store_and_supervisor_registry(
+                store,
+                registry,
+                RuntimeStationRegistry::new(),
+                supervisors,
+            ),
+            root,
+        )
     }
 
     fn authorized(router: Router) -> Router {
@@ -1340,6 +1354,69 @@ mod tests {
             ["site-a".to_owned()],
         );
         router.layer(Extension(principal))
+    }
+
+    #[tokio::test]
+    async fn supervisor_inventory_is_project_scoped_and_uses_the_host_control_owner() {
+        let runtime = avic_system_runtime::host_control_runtime::HostControlRuntime::start(|| {
+            Ok(avic_system_runtime::WorkerSupervisor::new())
+        })
+        .unwrap();
+        let supervisors = SupervisorWorkerRegistry::new();
+        supervisors
+            .register(
+                SupervisorStationKey {
+                    project_id: "site-a".to_owned(),
+                    application_id: "scada-app".to_owned(),
+                    station_id: "station-a".to_owned(),
+                },
+                "install-a",
+                runtime.client(),
+            )
+            .unwrap();
+        let (app, _root) = fixture_router_with_supervisors(supervisors);
+        let principal = EngineeringPrincipal::new(
+            "supervisor-viewer",
+            [DRIVER_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/supervisor/workers")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let snapshot: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(snapshot["runtime_state"], "empty");
+        assert_eq!(snapshot["workers"], serde_json::json!([]));
+        runtime.shutdown().unwrap();
+    }
+
+    #[tokio::test]
+    async fn supervisor_inventory_requires_driver_read_scope() {
+        let (app, _root) = fixture_router();
+        let principal = EngineeringPrincipal::new(
+            "tree-only",
+            [TREE_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/supervisor/workers")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
