@@ -733,12 +733,16 @@ mod tests {
                 }],
             })
             .unwrap();
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(1);
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
+        let sequence = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(
-            "avic-point-bindings-{}-{unique}",
+            "avic-point-bindings-{}-{unique}-{sequence}",
             std::process::id()
         ));
         let project = crate::project_model::SystemProject {
