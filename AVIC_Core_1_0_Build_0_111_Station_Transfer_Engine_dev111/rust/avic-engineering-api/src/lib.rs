@@ -1408,6 +1408,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn supervisor_inventory_requires_installation_grant() {
+        let runtime = avic_system_runtime::host_control_runtime::HostControlRuntime::start(|| {
+            Ok(avic_system_runtime::WorkerSupervisor::new())
+        })
+        .unwrap();
+        let supervisors = SupervisorWorkerRegistry::new();
+        supervisors
+            .register(
+                SupervisorStationKey {
+                    project_id: "site-a".to_owned(),
+                    application_id: "scada-app".to_owned(),
+                    station_id: "station-a".to_owned(),
+                },
+                "install-a",
+                runtime.client(),
+            )
+            .unwrap();
+        let (app, _root) = fixture_router_with_supervisors(supervisors);
+        let principal = EngineeringPrincipal::new(
+            "wrong-installation",
+            [DRIVER_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/supervisor/workers")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        runtime.shutdown().unwrap();
+    }
+
+    #[tokio::test]
     async fn supervisor_inventory_requires_driver_read_scope() {
         let (app, _root) = fixture_router();
         let principal = EngineeringPrincipal::new(
