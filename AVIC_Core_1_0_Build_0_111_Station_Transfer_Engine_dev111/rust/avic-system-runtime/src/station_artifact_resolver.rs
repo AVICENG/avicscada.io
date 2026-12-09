@@ -585,6 +585,8 @@ mod windows_trust_io {
         fn IsValidSid(sid: Sid) -> i32;
         fn GetLengthSid(sid: Sid) -> u32;
         fn EqualSid(left: Sid, right: Sid) -> i32;
+        #[cfg(test)]
+        fn ConvertSidToStringSidW(sid: Sid, string_sid: *mut *mut u16) -> i32;
         fn CreateWellKnownSid(sid_type: u32, domain_sid: Sid, sid: Sid, sid_size: *mut u32) -> i32;
         fn GetSecurityInfo(
             handle: Handle,
@@ -1597,6 +1599,28 @@ mod windows_trust_io {
         )
     }
 
+    #[cfg(test)]
+    fn sid_string_for_test(sid: Sid) -> String {
+        if sid.is_null() {
+            return "<null>".to_owned();
+        }
+        let mut text: *mut u16 = ptr::null_mut();
+        if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 || text.is_null() {
+            return "<sid-conversion-failed>".to_owned();
+        }
+        let mut length = 0usize;
+        unsafe {
+            while *text.add(length) != 0 {
+                length += 1;
+            }
+        }
+        let value = String::from_utf16_lossy(unsafe {
+            std::slice::from_raw_parts(text, length)
+        });
+        unsafe { LocalFree(text.cast()) };
+        value
+    }
+
     fn validate_ancestor_owner_sid(
         owner: Sid,
         process_sid: Sid,
@@ -1610,6 +1634,15 @@ mod windows_trust_io {
                 && validate_owner_sid(owner, admins_sid).is_err()
                 && validate_owner_sid(owner, trusted_installer_sid).is_err())
         {
+            #[cfg(test)]
+            eprintln!(
+                "AVIC Windows trust ancestor owner rejected: owner={}, process={}, system={}, admins={}, trusted_installer={}",
+                sid_string_for_test(owner),
+                sid_string_for_test(process_sid),
+                sid_string_for_test(system_sid),
+                sid_string_for_test(admins_sid),
+                sid_string_for_test(trusted_installer_sid),
+            );
             return Err(ArtifactResolveError::InvalidTrustConfig(
                 "windows_trust_ancestor_owner_invalid",
             ));
