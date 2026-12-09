@@ -1020,7 +1020,7 @@ fn next_supervisor_request_id() -> String {
 }
 
 fn request_supervisor_station_inventory(
-    client: HostControlClient,
+    client: Arc<dyn HostControlRequestClient>,
     installation_id: &str,
     project_id: &str,
     station_id: &str,
