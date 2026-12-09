@@ -20,7 +20,7 @@ use avic_engineering_core::{
 };
 use avic_system_runtime::{
     host_control::{HOST_CONTROL_CONTRACT, HOST_CONTROL_VERSION},
-    host_control_runtime::HostControlClient,
+    host_control_runtime::HostControlRequestClient,
     station_control_service::{StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
     station_runtime::{PointQuality, StationRuntimeState},
     station_runtime_node::StationRuntimeNode,
@@ -171,7 +171,7 @@ pub struct SupervisorStationKey {
 #[derive(Clone)]
 struct SupervisorStationEntry {
     installation_id: String,
-    client: HostControlClient,
+    client: Arc<dyn HostControlRequestClient>,
 }
 
 #[derive(Clone, Default)]
@@ -196,7 +196,7 @@ impl SupervisorWorkerRegistry {
         &self,
         key: SupervisorStationKey,
         installation_id: impl Into<String>,
-        client: HostControlClient,
+        client: Arc<dyn HostControlRequestClient>,
     ) -> Result<(), SupervisorRegistryError> {
         let installation_id = installation_id.into();
         let valid_host_id = |value: &str| {
@@ -1039,10 +1039,7 @@ fn request_supervisor_station_inventory(
     }))
     .map_err(|_| ApiError::Internal)?;
     let response = client
-        .submit(body)
-        .map_err(|_| ApiError::Unavailable)?
-        .recv_timeout(Duration::from_secs(2))
-        .map_err(|_| ApiError::Unavailable)?
+        .request(body, Duration::from_secs(2))
         .map_err(|_| ApiError::Unavailable)?;
     let response: serde_json::Value =
         serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
@@ -1378,7 +1375,7 @@ mod tests {
                     station_id: "station-a".to_owned(),
                 },
                 "install-a",
-                runtime.client(),
+                Arc::new(runtime.client()),
             )
             .unwrap();
         let (app, _root) = fixture_router_with_supervisors(supervisors);
