@@ -181,7 +181,10 @@ impl ModbusMappingContract {
                         || bits.beginning_bit >= 16
                         || bits.number_of_bits > 16
                         || u16::from(bits.beginning_bit) + u16::from(bits.number_of_bits) > 16
-                        || !matches!(mapping.value_type, ModbusValueType::Bool | ModbusValueType::U16 | ModbusValueType::I16)
+                        || !matches!(
+                            mapping.value_type,
+                            ModbusValueType::Bool | ModbusValueType::U16 | ModbusValueType::I16
+                        )
                     {
                         return Err(ModbusMappingError::InvalidBitSlice);
                     }
@@ -198,13 +201,18 @@ impl ModbusMappingContract {
                 None => {}
             }
             if !mapping.physical.space.is_bit_space()
-                && mapping.physical.pdu_address
+                && mapping
+                    .physical
+                    .pdu_address
                     .checked_add(mapping.value_type.register_count().saturating_sub(1))
                     .is_none()
             {
                 return Err(ModbusMappingError::InvalidAddress);
             }
-            physical_groups.entry(mapping.physical).or_default().push(mapping);
+            physical_groups
+                .entry(mapping.physical)
+                .or_default()
+                .push(mapping);
         }
 
         for mappings in physical_groups.values() {
@@ -275,7 +283,7 @@ pub fn decode_mapping(
 ) -> Result<f64, ModbusMappingError> {
     if mapping.physical.space.is_bit_space() {
         let bit = *raw.first().ok_or(ModbusMappingError::InsufficientRawData)? != 0;
-        return Ok(if bit { 1.0 } else { 0.0 });
+        return apply_conversion(if bit { 1.0 } else { 0.0 }, mapping.scale, mapping.offset);
     }
     if let Some(bits) = mapping.bit_slice {
         let register = *raw.first().ok_or(ModbusMappingError::InsufficientRawData)?;
@@ -286,7 +294,9 @@ pub fn decode_mapping(
         };
         let value = (register >> bits.beginning_bit) & mask;
         let numeric = match mapping.value_type {
-            ModbusValueType::Bool => if value == 0 { 0.0 } else { 1.0 },
+            ModbusValueType::Bool => {
+                if value == 0 { 0.0 } else { 1.0 }
+            }
             ModbusValueType::U16 => f64::from(value),
             ModbusValueType::I16 => {
                 let sign = 1u16 << (bits.number_of_bits - 1);
@@ -334,7 +344,9 @@ pub fn decode_mapping(
         ModbusValueType::I16 => f64::from(i16::from_be_bytes(bytes[0..2].try_into().unwrap())),
         ModbusValueType::U32 => f64::from(u32::from_be_bytes(bytes[0..4].try_into().unwrap())),
         ModbusValueType::I32 => f64::from(i32::from_be_bytes(bytes[0..4].try_into().unwrap())),
-        ModbusValueType::F32 => f64::from(f32::from_bits(u32::from_be_bytes(bytes[0..4].try_into().unwrap()))),
+        ModbusValueType::F32 => f64::from(f32::from_bits(u32::from_be_bytes(
+            bytes[0..4].try_into().unwrap(),
+        ))),
         ModbusValueType::U64 => u64::from_be_bytes(bytes[0..8].try_into().unwrap()) as f64,
         ModbusValueType::I64 => i64::from_be_bytes(bytes[0..8].try_into().unwrap()) as f64,
         ModbusValueType::F64 => f64::from_bits(u64::from_be_bytes(bytes[0..8].try_into().unwrap())),
@@ -357,7 +369,11 @@ mod tests {
     fn mapping(address: u16, value_type: ModbusValueType) -> ModbusPointMapping {
         ModbusPointMapping {
             point_id: "point.a".into(),
-            physical: PhysicalAddress { unit_id: 7, space: RegisterSpace::HoldingRegister, pdu_address: address },
+            physical: PhysicalAddress {
+                unit_id: 7,
+                space: RegisterSpace::HoldingRegister,
+                pdu_address: address,
+            },
             value_type,
             byte_word_order: ByteWordOrder::BigEndian,
             bit_slice: None,
@@ -405,8 +421,14 @@ mod tests {
 
     #[test]
     fn decodes_signed_unsigned_float_and_word_swap_values() {
-        assert_eq!(decode_mapping(&mapping(0, ModbusValueType::U16), &[215]), Ok(215.0));
-        assert_eq!(decode_mapping(&mapping(0, ModbusValueType::I16), &[0xffff]), Ok(-1.0));
+        assert_eq!(
+            decode_mapping(&mapping(0, ModbusValueType::U16), &[215]),
+            Ok(215.0)
+        );
+        assert_eq!(
+            decode_mapping(&mapping(0, ModbusValueType::I16), &[0xffff]),
+            Ok(-1.0)
+        );
         let f = f32::from_bits(0x41ac_0000);
         let mut float = mapping(0, ModbusValueType::F32);
         assert_eq!(decode_mapping(&float, &[0x41ac, 0x0000]), Ok(f64::from(f)));
@@ -415,13 +437,34 @@ mod tests {
     }
 
     #[test]
+    fn coil_and_discrete_input_apply_scale_and_offset() {
+        let mut coil = mapping(0, ModbusValueType::Bool);
+        coil.physical.space = RegisterSpace::Coil;
+        coil.scale = 2.5;
+        coil.offset = -1.0;
+        assert_eq!(decode_mapping(&coil, &[1]), Ok(1.5));
+        assert_eq!(decode_mapping(&coil, &[0]), Ok(-1.0));
+        coil.physical.space = RegisterSpace::DiscreteInput;
+        assert_eq!(decode_mapping(&coil, &[1]), Ok(1.5));
+    }
+
+    #[test]
     fn decodes_multiple_non_overlapping_bitfields_from_one_register() {
         let mut first = mapping(0, ModbusValueType::U16);
-        first.bit_slice = Some(BitSlice { beginning_bit: 0, number_of_bits: 1 });
+        first.bit_slice = Some(BitSlice {
+            beginning_bit: 0,
+            number_of_bits: 1,
+        });
         let mut second = mapping(0, ModbusValueType::U16);
         second.point_id = "point.b".into();
-        second.bit_slice = Some(BitSlice { beginning_bit: 4, number_of_bits: 3 });
-        let contract = ModbusMappingContract { schema_version: 1, mappings: vec![first.clone(), second.clone()] };
+        second.bit_slice = Some(BitSlice {
+            beginning_bit: 4,
+            number_of_bits: 3,
+        });
+        let contract = ModbusMappingContract {
+            schema_version: 1,
+            mappings: vec![first.clone(), second.clone()],
+        };
         assert_eq!(contract.validate(), Ok(()));
         assert_eq!(decode_mapping(&first, &[0b0111_0001]), Ok(1.0));
         assert_eq!(decode_mapping(&second, &[0b0111_0001]), Ok(7.0));
@@ -430,7 +473,10 @@ mod tests {
     #[test]
     fn rejects_overlapping_bitfields_duplicate_ids_and_non_finite_scale() {
         let mut first = mapping(0, ModbusValueType::U16);
-        first.bit_slice = Some(BitSlice { beginning_bit: 0, number_of_bits: 4 });
+        first.bit_slice = Some(BitSlice {
+            beginning_bit: 0,
+            number_of_bits: 4,
+        });
         let mut second = first.clone();
         second.point_id = "point.b".into();
         second.bit_slice = Some(BitSlice {

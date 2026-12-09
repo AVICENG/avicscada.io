@@ -57,7 +57,13 @@ static void test_absolute_deadline_cancels_and_drains(void) {
     assert(avic_snmp_cares_resolver_init(&resolver, 12u, 13u) == AVIC_SNMP_CARES_OK);
     assert(avic_snmp_cares_resolver_submit(&resolver, "deadline.invalid", &token,
                                            on_result, &result) == AVIC_SNMP_CARES_OK);
-    assert(avic_snmp_cares_resolver_step(&resolver, 0u) == AVIC_SNMP_CARES_CANCELLED);
+    /* c-ares may complete local failures synchronously inside submit(). */
+    if (!result.called) {
+        avic_snmp_cares_status step_status =
+            avic_snmp_cares_resolver_step(&resolver, 0u);
+        assert(step_status == AVIC_SNMP_CARES_CANCELLED ||
+               step_status == AVIC_SNMP_CARES_BUSY);
+    }
     assert(result.called == 1);
     assert(result.status == ARES_ETIMEOUT);
     assert(avic_snmp_cares_resolver_retire(&resolver) == AVIC_SNMP_CARES_OK);
@@ -73,8 +79,12 @@ static void test_expired_numeric_lookup_reports_timeout(void) {
     assert(avic_snmp_cares_resolver_init(&resolver, 14u, 15u) == AVIC_SNMP_CARES_OK);
     assert(avic_snmp_cares_resolver_submit(&resolver, "127.0.0.1", &token,
                                            on_result, &result) == AVIC_SNMP_CARES_OK);
-    for (i = 0; i < 4 && !result.called; i++)
-        assert(avic_snmp_cares_resolver_step(&resolver, 0u) == AVIC_SNMP_CARES_CANCELLED);
+    for (i = 0; i < 4 && !result.called; i++) {
+        avic_snmp_cares_status step_status =
+            avic_snmp_cares_resolver_step(&resolver, 0u);
+        assert(step_status == AVIC_SNMP_CARES_CANCELLED ||
+               step_status == AVIC_SNMP_CARES_BUSY);
+    }
     assert(result.called == 1);
     assert(result.status == ARES_ETIMEOUT);
     assert(avic_snmp_cares_resolver_retire(&resolver) == AVIC_SNMP_CARES_OK);

@@ -51,10 +51,16 @@ static int make_server(server_state *state) {
         return 0;
     }
 #ifdef _WIN32
-    (void)setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout,
-                     (int)sizeof(timeout));
+    if (setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout,
+                   (int)sizeof(timeout)) != 0) {
+        closesocket(s);
+        return 0;
+    }
 #else
-    (void)setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    if (setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0) {
+        close(s);
+        return 0;
+    }
 #endif
     state->port = ntohs(addr.sin_port);
     state->socket = s;
@@ -80,21 +86,21 @@ static THREAD_RETURN server_main(void *arg) {
             const uint8_t reply[] = {0x30,0x2d,0x02,0x01,0x01,0x04,0x06,'p','u','b','l','i','c',0xa2,0x20,0x02,0x01,0x2a,0x02,0x01,0x00,0x02,0x01,0x00,0x30,0x15,0x30,0x13,0x06,0x08,0x2b,0x06,0x01,0x02,0x01,0x01,0x03,0x00,0x43,0x07,1,2,3,4,5,6,7};
             if (n < 2 || buf[0] != 0x30u) break;
 #ifdef _WIN32
-            (void)sendto(s, (const char *)reply, (int)sizeof(reply), 0,
-                         (struct sockaddr *)&peer, peer_len);
+            if (sendto(s, (const char *)reply, (int)sizeof(reply), 0,
+                       (struct sockaddr *)&peer, peer_len) != (int)sizeof(reply)) break;
 #else
-            (void)sendto(s, reply, sizeof(reply), 0,
-                         (struct sockaddr *)&peer, peer_len);
+            if (sendto(s, reply, sizeof(reply), 0,
+                       (struct sockaddr *)&peer, peer_len) != (ssize_t)sizeof(reply)) break;
 #endif
         } else if (stage == 3) {
             uint8_t oversized[64];
             memset(oversized, 0x5a, sizeof(oversized));
 #ifdef _WIN32
-            (void)sendto(s, (const char *)oversized, (int)sizeof(oversized), 0,
-                         (struct sockaddr *)&peer, peer_len);
+            if (sendto(s, (const char *)oversized, (int)sizeof(oversized), 0,
+                       (struct sockaddr *)&peer, peer_len) != (int)sizeof(oversized)) break;
 #else
-            (void)sendto(s, oversized, sizeof(oversized), 0,
-                         (struct sockaddr *)&peer, peer_len);
+            if (sendto(s, oversized, sizeof(oversized), 0,
+                       (struct sockaddr *)&peer, peer_len) != (ssize_t)sizeof(oversized)) break;
 #endif
         }
     }
@@ -201,7 +207,25 @@ int main(void) {
                                   response, sizeof(response),
                                   &response_length) == AVIC_SNMP_UDP_INVALID_ARGUMENT);
 #ifdef _WIN32
-    (void)WaitForSingleObject(thread, 4000);
+    {
+        DWORD wait_result = WaitForSingleObject(thread, 1000);
+        if (wait_result != WAIT_OBJECT_0) {
+            test_socket wake = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            if (wake != TEST_INVALID_SOCKET) {
+                struct sockaddr_in target;
+                const char wake_byte = 'x';
+                memset(&target, 0, sizeof(target));
+                target.sin_family = AF_INET;
+                target.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+                target.sin_port = htons(server.port);
+                (void)sendto(wake, &wake_byte, 1, 0,
+                             (struct sockaddr *)&target, (int)sizeof(target));
+                closesocket(wake);
+            }
+            wait_result = WaitForSingleObject(thread, 1000);
+        }
+        assert(wait_result == WAIT_OBJECT_0);
+    }
     CloseHandle(thread);
     WSACleanup();
 #else

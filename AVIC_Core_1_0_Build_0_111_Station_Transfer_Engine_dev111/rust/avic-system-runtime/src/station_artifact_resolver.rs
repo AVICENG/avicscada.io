@@ -1817,9 +1817,9 @@ mod windows_trust_io {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let test_parent = std::env::var_os("PROGRAMDATA")
+            let test_parent = std::env::var_os("USERPROFILE")
                 .map(std::path::PathBuf::from)
-                .expect("Windows test runner must provide PROGRAMDATA");
+                .expect("Windows test runner must provide USERPROFILE");
             let path = test_parent.join(format!(
                 "avic-windows-trust-{}-{}-{nonce}-{sequence}",
                 label,
@@ -3377,9 +3377,9 @@ mod crypto_tests {
     }
     #[cfg(windows)]
     fn config(trusted: bool) -> (TrustStoreConfig, std::path::PathBuf) {
-        let test_parent = std::env::var_os("PROGRAMDATA")
+        let test_parent = std::env::var_os("USERPROFILE")
             .map(std::path::PathBuf::from)
-            .expect("Windows test runner must provide PROGRAMDATA");
+            .expect("Windows test runner must provide USERPROFILE");
         let root = test_parent.join(format!(
             "avic-crypto-trust-{}-{}",
             std::process::id(),
@@ -3749,6 +3749,7 @@ mod windows_resolver_integration_tests {
             NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir(&root).unwrap();
+        super::windows_trust_io::secure_test_directory(&root);
         root
     }
 
