@@ -240,11 +240,11 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
   const children = new Map([
     ["project/sim", [makeNode("project/sim/applications", "project/sim", "applications_folder", "Applications", true)]],
     ["project/sim/applications", [makeNode(app, "project/sim/applications", "application", "Simulation App", true)]],
-    [app, [makeNode(station, app, "station", "Simulation Station", true)]],
+    [app, [makeNode(station, app, "station", "Modbus Simulator Station", true)]],
     [station, [makeNode(`${station}/networks`, station, "networks_folder", "Networks", true)]],
-    [`${station}/networks`, [makeNode(network, `${station}/networks`, "network", "Field Network", true)]],
-    [network, [makeNode(driver, network, "driver_instance", "Modbus TCP", true)]],
-    [driver, [makeNode(device, driver, "device", "AHU-01", true)]],
+    [`${station}/networks`, [makeNode(network, `${station}/networks`, "network", "Modbus TCP Network", true)]],
+    [network, [makeNode(driver, network, "driver_instance", "Modbus TCP C Worker", true)]],
+    [driver, [makeNode(device, driver, "device", "AVIC Modbus Simulator · Unit 7", true)]],
     [device, [makeNode(pointId, device, "point", "Supply Air Temperature · 40001", false)]],
   ]);
   let runtimeReads = 0;
@@ -303,13 +303,13 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     };
     await expand("Applications");
     await expand("Simulation App");
-    await expand("Simulation Station");
+    await expand("Modbus Simulator Station");
     await page.waitForFunction(() => document.querySelector("#status-message")?.textContent.includes("Runtime snapshot получен"));
     assert.equal(runtimeReads, 1, "selecting a Station must load its Runtime snapshot automatically");
     await expand("Networks");
     await expand("Field Network");
-    await expand("Modbus TCP");
-    await expand("AHU-01");
+    await expand("Modbus TCP C Worker");
+    await expand("AVIC Modbus Simulator");
     const pointRow = page.locator(".tree-row").filter({ hasText: "Supply Air Temperature" });
     await pointRow.waitFor({ state: "visible" });
     await expectText(pointRow, /21\.5 good/);
