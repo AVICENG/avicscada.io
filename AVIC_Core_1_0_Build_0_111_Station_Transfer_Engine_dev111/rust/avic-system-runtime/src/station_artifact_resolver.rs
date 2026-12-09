@@ -1551,10 +1551,12 @@ mod windows_trust_io {
 
         let process_sid = current_process_user_sid().expect("test process SID must be available");
         let process_sid = sid_string_for_test(process_sid.as_ptr());
-        assert!(!process_sid.starts_with('<'), "could not resolve test process SID");
-        let grants = format!(
-            "*{process_sid}:(OI)(CI)F *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F"
+        assert!(
+            !process_sid.starts_with('<'),
+            "could not resolve test process SID"
         );
+        let grants =
+            format!("*{process_sid}:(OI)(CI)F *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F");
         let output = Command::new("icacls.exe")
             .arg(path)
             .args(["/inheritance:r", "/grant:r", &grants])
