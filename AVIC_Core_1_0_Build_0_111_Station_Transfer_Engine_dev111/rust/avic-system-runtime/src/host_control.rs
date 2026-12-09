@@ -2241,11 +2241,8 @@ impl HostControlRequest {
                             let mut failure = false;
                             for status in statuses {
                                 match supervisor.runtime_binding(&status.id) {
-                                    Ok(binding) => inventory.push(worker_inventory_value(
-                                        &status,
-                                        &binding,
-                                        registry,
-                                    )),
+                                    Ok(binding) => inventory
+                                        .push(worker_inventory_value(&status, &binding, registry)),
                                     Err(_) => {
                                         failure = true;
                                         break;
@@ -2281,7 +2278,7 @@ impl HostControlRequest {
                     Err(crate::SupervisorError::UnknownWorker(_)) => Err("worker_not_found"),
                     Err(_) => Err("supervisor_error"),
                 }
-            },
+            }
             HostControlOperation::StartWorker { .. } => {
                 // Legacy registry-ID start bypasses signed Station artifacts,
                 // Runtime admission and the staged READY/handshake barrier.
