@@ -1416,6 +1416,12 @@ mod tests {
         use std::thread;
 
         let runtime_directory = tempfile::tempdir().unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            runtime_directory.path(),
+            std::fs::Permissions::from_mode(0o710),
+        )
+        .unwrap();
         let host_uid = unsafe { libc::geteuid() };
         let host_gid = unsafe { libc::getegid() };
         let server = UdsHostControlServer::bind(UdsHostControlConfig {

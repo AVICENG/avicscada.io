@@ -149,9 +149,7 @@ impl HostControlRequestClient for NamedPipeHostControlClient {
         }
 
         let mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
-        if unsafe { SetNamedPipeHandleState(pipe, &mode, ptr::null_mut(), ptr::null_mut()) }
-            == 0
-        {
+        if unsafe { SetNamedPipeHandleState(pipe, &mode, ptr::null_mut(), ptr::null_mut()) } == 0 {
             return Err(io::Error::last_os_error());
         }
         let mut frame = Vec::new();
