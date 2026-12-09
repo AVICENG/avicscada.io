@@ -1614,9 +1614,7 @@ mod windows_trust_io {
                 length += 1;
             }
         }
-        let value = String::from_utf16_lossy(unsafe {
-            std::slice::from_raw_parts(text, length)
-        });
+        let value = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, length) });
         unsafe { LocalFree(text.cast()) };
         value
     }
