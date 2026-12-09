@@ -65,19 +65,14 @@ impl UdsHostControlClient {
 
 impl HostControlRequestClient for UdsHostControlClient {
     fn request(&self, body: Vec<u8>, timeout: Duration) -> io::Result<Vec<u8>> {
-        if body.is_empty()
-            || body.len() > crate::host_control::MAX_HOST_CONTROL_FRAME_BYTES
-        {
+        if body.is_empty() || body.len() > crate::host_control::MAX_HOST_CONTROL_FRAME_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Host Control request size is invalid",
             ));
         }
         let parent = self.socket_path.parent().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "UDS socket parent is missing",
-            )
+            io::Error::new(io::ErrorKind::InvalidInput, "UDS socket parent is missing")
         })?;
         let canonical_parent = fs::canonicalize(parent)?;
         if canonical_parent.as_path() != parent {
