@@ -18,8 +18,6 @@ use avic_system_runtime::host_control_runtime::HostControlRequestClient;
 use avic_system_runtime::host_control_uds::{UdsHostControlClient, UdsPeerCredentials};
 #[cfg(windows)]
 use avic_system_runtime::host_control_named_pipe::NamedPipeHostControlClient;
-#[cfg(windows)]
-use avic_system_runtime::host_control_named_pipe::NamedPipeHostControlClient;
 use avic_engineering_core::{
     transactional_engineering_store::{
         EngineeringSnapshotStoreError, TransactionalEngineeringStore,
