@@ -115,6 +115,42 @@ impl fmt::Display for EngineeringHostError {
 
 impl Error for EngineeringHostError {}
 
+fn verify_supervisor_client(
+    client: &dyn HostControlRequestClient,
+) -> Result<(), EngineeringHostError> {
+    let request_id = format!("engineering-host-probe-{}", std::process::id());
+    let body = serde_json::to_vec(&serde_json::json!({
+        "contract": avic_system_runtime::host_control::HOST_CONTROL_CONTRACT,
+        "version": avic_system_runtime::host_control::HOST_CONTROL_VERSION,
+        "request_id": request_id,
+        "operation": "ping",
+        "payload": {}
+    }))
+    .map_err(|error| {
+        EngineeringHostError::SupervisorTransport(std::io::Error::other(error))
+    })?;
+    let response = client
+        .request(body, Duration::from_secs(2))
+        .map_err(EngineeringHostError::SupervisorTransport)?;
+    let response: serde_json::Value = serde_json::from_slice(&response).map_err(|error| {
+        EngineeringHostError::SupervisorTransport(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            error,
+        ))
+    })?;
+    if response.get("contract").and_then(serde_json::Value::as_str)
+        != Some(avic_system_runtime::host_control::HOST_CONTROL_CONTRACT)
+        || response.get("version").and_then(serde_json::Value::as_u64)
+            != Some(avic_system_runtime::host_control::HOST_CONTROL_VERSION)
+        || response.get("request_id").and_then(serde_json::Value::as_str)
+            != Some(request_id.as_str())
+        || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
+    {
+        return Err(EngineeringHostError::SupervisorProtocol);
+    }
+    Ok(())
+}
+
 /// Owns the verified configuration store and the lifecycle-managed Runtime
 /// registry used by the read-only Workbench API.
 pub struct EngineeringHost {
