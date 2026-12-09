@@ -106,9 +106,17 @@ impl fmt::Display for EngineeringHostError {
                 formatter,
                 "Engineering Host audit initialization failed: {error}"
             ),
-            Self::SupervisorTransport(error) => write!(formatter, "Supervisor Host Control transport configuration failed: {error}"),
-            Self::SupervisorRegistry(error) => write!(formatter, "Supervisor station registration failed: {error:?}"),
-            Self::SupervisorProtocol => formatter.write_str("Supervisor Host Control endpoint did not return a valid v1 ping response"),
+            Self::SupervisorTransport(error) => write!(
+                formatter,
+                "Supervisor Host Control transport configuration failed: {error}"
+            ),
+            Self::SupervisorRegistry(error) => write!(
+                formatter,
+                "Supervisor station registration failed: {error:?}"
+            ),
+            Self::SupervisorProtocol => formatter.write_str(
+                "Supervisor Host Control endpoint did not return a valid v1 ping response",
+            ),
         }
     }
 }
