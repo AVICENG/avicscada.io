@@ -89,7 +89,7 @@ pub enum AddressNotation {
     DecimalZeroBased,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PhysicalAddress {
     pub unit_id: u8,
