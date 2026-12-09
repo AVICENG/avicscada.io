@@ -142,4 +142,12 @@ if(BUILD_TESTING)
 endif()
 
 
+# Deterministic protocol simulator for local and CI integration exercises.
+# It is intentionally a Linux-only development utility, not a production Worker.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(avic-modbus-tcp-simulator tests/modbus_tcp_simulator.c)
+  target_link_libraries(avic-modbus-tcp-simulator PRIVATE ${LIBMODBUS_TARGET})
+  target_compile_options(avic-modbus-tcp-simulator PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
 # Compiled-worker lifecycle acceptance is exercised by Rust Host tests.
