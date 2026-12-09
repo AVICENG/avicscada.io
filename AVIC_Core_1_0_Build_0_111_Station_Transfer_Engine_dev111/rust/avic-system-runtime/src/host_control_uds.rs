@@ -8,7 +8,9 @@
 #![cfg(target_os = "linux")]
 
 use crate::host_control::HostControlRequest;
-use crate::host_control_runtime::{HostControlClient, HostControlRequestClient, HostControlSubmitError};
+use crate::host_control_runtime::{
+    HostControlClient, HostControlRequestClient, HostControlSubmitError,
+};
 use crate::host_control_transport::{read_host_control_frame, write_host_control_frame};
 use serde_json::json;
 use std::fs;
@@ -45,28 +47,44 @@ pub struct UdsHostControlClient {
 impl UdsHostControlClient {
     pub fn new(socket_path: PathBuf, expected_peer: UdsPeerCredentials) -> io::Result<Self> {
         if !socket_path.is_absolute()
-            || socket_path.components().any(|part| matches!(part, Component::ParentDir))
+            || socket_path
+                .components()
+                .any(|part| matches!(part, Component::ParentDir))
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "UDS client path must be absolute and contain no parent traversal",
             ));
         }
-        Ok(Self { socket_path, expected_peer })
+        Ok(Self {
+            socket_path,
+            expected_peer,
+        })
     }
 }
 
 impl HostControlRequestClient for UdsHostControlClient {
     fn request(&self, body: Vec<u8>, timeout: Duration) -> io::Result<Vec<u8>> {
-        if body.is_empty() || body.len() > crate::host_control::MAX_HOST_CONTROL_FRAME_BYTES {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Host Control request size is invalid"));
+        if body.is_empty()
+            || body.len() > crate::host_control::MAX_HOST_CONTROL_FRAME_BYTES
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Host Control request size is invalid",
+            ));
         }
         let parent = self.socket_path.parent().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "UDS socket parent is missing")
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "UDS socket parent is missing",
+            )
         })?;
         let canonical_parent = fs::canonicalize(parent)?;
         if canonical_parent.as_path() != parent {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "UDS parent traverses a symlink"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "UDS parent traverses a symlink",
+            ));
         }
         let parent_metadata = fs::symlink_metadata(parent)?;
         let socket_metadata = fs::symlink_metadata(&self.socket_path)?;
@@ -79,12 +97,18 @@ impl HostControlRequestClient for UdsHostControlClient {
             || socket_metadata.uid() != self.expected_peer.uid
             || socket_metadata.mode() & 0o777 != 0o660
         {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "UDS Host endpoint identity or ownership is invalid"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "UDS Host endpoint identity or ownership is invalid",
+            ));
         }
         let mut stream = UnixStream::connect(&self.socket_path)?;
         let peer = peer_credentials(&stream)?;
         if peer != self.expected_peer {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "UDS peer credentials do not match the trusted Runtime Host"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "UDS peer credentials do not match the trusted Runtime Host",
+            ));
         }
         stream.set_read_timeout(Some(timeout))?;
         stream.set_write_timeout(Some(timeout))?;
@@ -92,7 +116,10 @@ impl HostControlRequestClient for UdsHostControlClient {
         stream.flush()?;
         match read_host_control_frame(&mut stream)? {
             Some(response) => Ok(response),
-            None => Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Runtime Host closed without a response")),
+            None => Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "Runtime Host closed without a response",
+            )),
         }
     }
 }
