@@ -20,6 +20,13 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - name: Build native Modbus TCP simulator for browser smoke test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libmodbus-dev libjansson-dev uuid-dev
+          cmake -S AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker -B build/modbus-simulator -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/modbus-simulator --target avic-modbus-tcp-simulator --parallel 2
+          echo "AVIC_MODBUS_TCP_SIMULATOR_PATH=$PWD/build/modbus-simulator/avic-modbus-tcp-simulator" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
