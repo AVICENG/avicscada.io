@@ -999,8 +999,10 @@ mod tests {
     fn read_only_ping_uses_dacl_and_authenticated_client_token() {
         let name = unique_pipe_name();
         let sid = current_process_sid().unwrap();
-        let mut host_config = config(name.clone(), vec![sid.clone()]);
-        host_config.connection_workers = 1;
+        // The wrong-identity client opens the pipe but deliberately sends no
+        // frame. Keep a second bounded worker available for the valid client
+        // while the first worker enforces its request deadline.
+        let host_config = config(name.clone(), vec![sid.clone()]);
         let server = NamedPipeHostControlServer::bind(host_config).unwrap();
         let runtime = crate::host_control_runtime::HostControlRuntime::start(|| {
             Ok(crate::WorkerSupervisor::new())
