@@ -1754,9 +1754,9 @@ mod windows_trust_io {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let test_parent = std::env::var_os("USERPROFILE")
+            let test_parent = std::env::var_os("PROGRAMDATA")
                 .map(std::path::PathBuf::from)
-                .expect("Windows test runner must provide USERPROFILE");
+                .expect("Windows test runner must provide PROGRAMDATA");
             let path = test_parent.join(format!(
                 "avic-windows-trust-{}-{}-{nonce}-{sequence}",
                 label,
@@ -3269,9 +3269,9 @@ mod crypto_tests {
     }
     #[cfg(windows)]
     fn config(trusted: bool) -> (TrustStoreConfig, std::path::PathBuf) {
-        let test_parent = std::env::var_os("USERPROFILE")
+        let test_parent = std::env::var_os("PROGRAMDATA")
             .map(std::path::PathBuf::from)
-            .expect("Windows test runner must provide USERPROFILE");
+            .expect("Windows test runner must provide PROGRAMDATA");
         let root = test_parent.join(format!(
             "avic-crypto-trust-{}-{}",
             std::process::id(),
