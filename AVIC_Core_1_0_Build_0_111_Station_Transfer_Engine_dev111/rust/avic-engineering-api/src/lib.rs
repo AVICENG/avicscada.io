@@ -19,6 +19,8 @@ use avic_engineering_core::{
     BlockTypeRegistry,
 };
 use avic_system_runtime::{
+    host_control::{HOST_CONTROL_CONTRACT, HOST_CONTROL_VERSION},
+    host_control_runtime::HostControlClient,
     station_control_service::{StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
     station_runtime::{PointQuality, StationRuntimeState},
     station_runtime_node::StationRuntimeNode,
@@ -150,6 +152,102 @@ pub struct RuntimeStationKey {
     pub project_id: String,
     pub application_id: String,
     pub station_id: String,
+}
+
+/// Canonical Workbench identity for one Supervisor-owned station inventory.
+/// Installation ID is registered by the trusted deployment lifecycle and is
+/// never accepted from an HTTP caller.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SupervisorStationKey {
+    pub project_id: String,
+    pub application_id: String,
+    pub station_id: String,
+}
+
+#[derive(Clone)]
+struct SupervisorStationEntry {
+    installation_id: String,
+    client: HostControlClient,
+}
+
+#[derive(Clone, Default)]
+pub struct SupervisorWorkerRegistry {
+    clients: Arc<RwLock<BTreeMap<SupervisorStationKey, SupervisorStationEntry>>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SupervisorRegistryError {
+    InvalidKey,
+    DuplicateStation,
+    CapacityExceeded,
+    Poisoned,
+}
+
+impl SupervisorWorkerRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register(
+        &self,
+        key: SupervisorStationKey,
+        installation_id: impl Into<String>,
+        client: HostControlClient,
+    ) -> Result<(), SupervisorRegistryError> {
+        let installation_id = installation_id.into();
+        let valid_host_id = |value: &str| {
+            !value.trim().is_empty()
+                && value.len() <= 128
+                && value.bytes().all(|byte| byte.is_ascii_graphic())
+        };
+        if !valid_host_id(&installation_id)
+            || !valid_host_id(&key.project_id)
+            || !valid_host_id(&key.application_id)
+            || !valid_host_id(&key.station_id)
+        {
+            return Err(SupervisorRegistryError::InvalidKey);
+        }
+        let mut clients = self
+            .clients
+            .write()
+            .map_err(|_| SupervisorRegistryError::Poisoned)?;
+        if clients.contains_key(&key) {
+            return Err(SupervisorRegistryError::DuplicateStation);
+        }
+        if clients.len() >= MAX_REGISTERED_RUNTIME_STATIONS {
+            return Err(SupervisorRegistryError::CapacityExceeded);
+        }
+        clients.insert(
+            key,
+            SupervisorStationEntry {
+                installation_id,
+                client,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn unregister(
+        &self,
+        key: &SupervisorStationKey,
+    ) -> Result<bool, SupervisorRegistryError> {
+        let mut clients = self
+            .clients
+            .write()
+            .map_err(|_| SupervisorRegistryError::Poisoned)?;
+        Ok(clients.remove(key).is_some())
+    }
+
+    fn get(
+        &self,
+        key: &SupervisorStationKey,
+    ) -> Result<Option<SupervisorStationEntry>, SupervisorRegistryError> {
+        let clients = self
+            .clients
+            .read()
+            .map_err(|_| SupervisorRegistryError::Poisoned)?;
+        Ok(clients.get(key).cloned())
+    }
 }
 
 #[derive(Clone)]
@@ -323,6 +421,7 @@ impl Drop for RegisteredStationRuntimeNode {
 struct ApiState {
     tree: Arc<EngineeringTreeReadService>,
     runtimes: RuntimeStationRegistry,
+    supervisors: SupervisorWorkerRegistry,
     read_slots: Arc<Semaphore>,
 }
 
@@ -370,6 +469,17 @@ struct RuntimePointSnapshotDto {
     generation: Option<u64>,
     runtime_state: &'static str,
     points: Vec<RuntimePointDto>,
+}
+
+#[derive(Serialize)]
+struct SupervisorWorkerSnapshotDto {
+    project_id: String,
+    application_id: String,
+    station_id: String,
+    application_revision: u64,
+    station_revision: u64,
+    runtime_state: &'static str,
+    workers: Vec<serde_json::Value>,
 }
 
 #[derive(Debug)]
@@ -495,6 +605,18 @@ pub fn router_with_transactional_store_and_runtime_registry(
     router_with_runtime_registry(tree, runtimes)
 }
 
+/// Compose the canonical transactional tree, Station Runtime values and
+/// read-only Supervisor inventory under one authenticated Engineering API.
+pub fn router_with_transactional_store_and_supervisor_registry(
+    store: TransactionalEngineeringStore,
+    registry: BlockTypeRegistry,
+    runtimes: RuntimeStationRegistry,
+    supervisors: SupervisorWorkerRegistry,
+) -> Router {
+    let tree = EngineeringTreeReadService::new_transactional(store, registry);
+    router_with_runtime_and_supervisor_registries(tree, runtimes, supervisors)
+}
+
 /// Build the Engineering Tree router with explicitly registered live Station
 /// Runtime clients. Each key is a canonical Project/Application/Station tuple;
 /// runtime values are never read from the persisted tree or Supervisor.
@@ -512,9 +634,24 @@ pub fn router_with_runtime_registry(
     tree: EngineeringTreeReadService,
     runtimes: RuntimeStationRegistry,
 ) -> Router {
+    router_with_runtime_and_supervisor_registries(
+        tree,
+        runtimes,
+        SupervisorWorkerRegistry::new(),
+    )
+}
+
+/// Lifecycle composition root for the independent Station Runtime and
+/// Supervisor registries. Supervisor process control is never exposed here.
+pub fn router_with_runtime_and_supervisor_registries(
+    tree: EngineeringTreeReadService,
+    runtimes: RuntimeStationRegistry,
+    supervisors: SupervisorWorkerRegistry,
+) -> Router {
     let state = ApiState {
         tree: Arc::new(tree),
         runtimes,
+        supervisors,
         read_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_READS)),
     };
 
@@ -532,6 +669,10 @@ pub fn router_with_runtime_registry(
         .route(
             "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/runtime/points",
             get(runtime_points),
+        )
+        .route(
+            "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/supervisor/workers",
+            get(supervisor_workers),
         )
         .with_state(state)
         .layer(middleware::from_fn(require_authenticated_principal))
@@ -769,6 +910,161 @@ async fn driver_interface(
         manifest: details.manifest,
         points: details.points,
     }))
+}
+
+async fn supervisor_workers(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, application_id, station_id)): Path<(String, String, String)>,
+) -> Result<Json<SupervisorWorkerSnapshotDto>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if !principal.scopes.contains(DRIVER_READ_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+
+    let tree = state.tree.clone();
+    let catalog = run_read(state.clone(), {
+        let project_id = project_id.clone();
+        let application_id = application_id.clone();
+        let station_id = station_id.clone();
+        move || {
+            tree.station_point_catalog(&project_id, &application_id, &station_id)
+                .and_then(|catalog| {
+                    catalog.ok_or_else(|| {
+                        EngineeringTreeReadError::Projection(TreeError::UnknownNode(format!(
+                            "station/{}/{}",
+                            application_id, station_id
+                        )))
+                    })
+                })
+        }
+    })
+    .await?;
+
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    let installation_id = entry.installation_id;
+    let client = entry.client;
+    let request_id = next_supervisor_request_id();
+    let task = task::spawn_blocking(move || {
+        request_supervisor_station_inventory(
+            client,
+            &installation_id,
+            &project_id,
+            &station_id,
+            &request_id,
+        )
+    });
+    let workers = match time::timeout(READ_TIMEOUT, task).await {
+        Ok(Ok(result)) => result?,
+        Ok(Err(_join_error)) => return Err(ApiError::Internal),
+        Err(_elapsed) => return Err(ApiError::Unavailable),
+    };
+
+    let runtime_state = if workers.is_empty() {
+        "empty"
+    } else if workers.iter().all(|worker| {
+        worker
+            .get("supervisor")
+            .and_then(|value| value.get("availability"))
+            .and_then(serde_json::Value::as_str)
+            == Some("available")
+            && worker
+                .get("supervisor")
+                .and_then(|value| value.get("generation_matches_artifact"))
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+    }) {
+        "available"
+    } else {
+        "degraded"
+    };
+
+    Ok(Json(SupervisorWorkerSnapshotDto {
+        project_id,
+        application_id,
+        station_id,
+        application_revision: catalog.application_revision,
+        station_revision: catalog.station_revision,
+        runtime_state,
+        workers,
+    }))
+}
+
+fn next_supervisor_request_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+    format!(
+        "engineering-api-{}-{}",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+fn request_supervisor_station_inventory(
+    client: HostControlClient,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    request_id: &str,
+) -> Result<Vec<serde_json::Value>, ApiError> {
+    let body = serde_json::to_vec(&serde_json::json!({
+        "contract": HOST_CONTROL_CONTRACT,
+        "version": HOST_CONTROL_VERSION,
+        "request_id": request_id,
+        "operation": "station_worker_inventory",
+        "payload": {
+            "installation_id": installation_id,
+            "project_id": project_id,
+            "station_id": station_id
+        }
+    }))
+    .map_err(|_| ApiError::Internal)?;
+    let response = client
+        .submit(body)
+        .map_err(|_| ApiError::Unavailable)?
+        .recv_timeout(Duration::from_secs(2))
+        .map_err(|_| ApiError::Unavailable)?;
+    let response: serde_json::Value =
+        serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
+    if response.get("contract").and_then(serde_json::Value::as_str)
+        != Some(HOST_CONTROL_CONTRACT)
+        || response.get("version").and_then(serde_json::Value::as_u64)
+            != Some(HOST_CONTROL_VERSION)
+        || response.get("request_id").and_then(serde_json::Value::as_str) != Some(request_id)
+        || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
+    {
+        return Err(ApiError::Unavailable);
+    }
+    let workers = response
+        .get("result")
+        .and_then(serde_json::Value::as_array)
+        .ok_or(ApiError::Unavailable)?;
+    let mut verified = Vec::with_capacity(workers.len());
+    for worker in workers {
+        if worker.get("installation_id").and_then(serde_json::Value::as_str)
+            != Some(installation_id)
+            || worker.get("project_id").and_then(serde_json::Value::as_str)
+                != Some(project_id)
+            || worker.get("station_id").and_then(serde_json::Value::as_str) != Some(station_id)
+            || worker.get("supervisor").and_then(serde_json::Value::as_object).is_none()
+        {
+            return Err(ApiError::Internal);
+        }
+        verified.push(worker.clone());
+    }
+    Ok(verified)
 }
 
 async fn runtime_points(
