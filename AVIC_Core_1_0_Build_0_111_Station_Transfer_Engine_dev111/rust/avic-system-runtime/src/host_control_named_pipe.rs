@@ -944,6 +944,12 @@ mod tests {
             "payload": {}
         }))
         .unwrap();
+        let wrong_host_sid = if sid == "S-1-5-18" { "S-1-5-19" } else { "S-1-5-18" };
+        let wrong_identity = NamedPipeHostControlClient::new(name.clone(), wrong_host_sid.to_owned()).unwrap();
+        assert_eq!(
+            wrong_identity.request(body.clone(), Duration::from_secs(2)).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
         let remote = NamedPipeHostControlClient::new(name, sid).unwrap();
         let response = remote.request(body, Duration::from_secs(2)).unwrap();
         let response: serde_json::Value = serde_json::from_slice(&response).unwrap();
