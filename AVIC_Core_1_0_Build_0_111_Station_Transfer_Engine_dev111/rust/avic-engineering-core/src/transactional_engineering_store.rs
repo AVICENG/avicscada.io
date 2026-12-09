@@ -274,13 +274,11 @@ impl TransactionalEngineeringStore {
                 "invalid physical point acceptance batch".into(),
             ));
         }
-        let (generation, mut snapshot, _) = self
-            .load_current(registry)?
-            .ok_or_else(|| {
-                EngineeringSnapshotStoreError::InvalidSnapshot(
-                    "no committed engineering generation".into(),
-                )
-            })?;
+        let (generation, mut snapshot, _) = self.load_current(registry)?.ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "no committed engineering generation".into(),
+            )
+        })?;
         if generation != batch.expected_generation {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "engineering generation conflict".into(),
@@ -981,7 +979,9 @@ mod tests {
         let (mut snapshot, registry) = fixture();
         add_modbus_device(&mut snapshot);
         let store = TransactionalEngineeringStore::open(&root).unwrap();
-        store.commit("generation-1", None, &snapshot, "engineer", &registry).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
 
         let mut wrong_address = modbus_acceptance("generation-1");
         wrong_address.device_protocol_address = "127.0.0.2:5020/unit/1".into();
