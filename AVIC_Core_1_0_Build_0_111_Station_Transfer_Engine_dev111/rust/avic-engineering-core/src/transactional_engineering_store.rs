@@ -911,6 +911,24 @@ mod tests {
             device_id: "device-1".into(),
             source_binding: "holding_register:40001".into(),
         });
+
+        let tree = crate::engineering_tree_service::EngineeringTreeReadService::new_transactional(
+            store.clone(),
+            registry.clone(),
+        );
+        let page = tree.children(
+            "p",
+            &crate::tree_api::TreeQuery {
+                parent_id: "application/a/station/s/networks/network/network-1/driver/driver-1/device/device-1".into(),
+                offset: 0,
+                limit: crate::tree_api::DEFAULT_PAGE_SIZE,
+            },
+        ).unwrap();
+        assert!(page.nodes.iter().any(|node| {
+            node.kind == crate::tree_api::TreeNodeKind::Point
+                && node.node_id == "point/a/s/modbus.holding.40001"
+                && node.display_name == "Supply Air Temperature"
+        }));
         fs::remove_dir_all(root).unwrap();
     }
 
