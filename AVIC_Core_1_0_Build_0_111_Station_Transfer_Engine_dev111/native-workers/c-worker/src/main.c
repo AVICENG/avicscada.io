@@ -536,13 +536,8 @@ static int process(worker_t *w, json_t *request) {
     json_t *response_payload = NULL;
     if (strcmp(kind, "initialize") == 0) {
         json_t *handshake_version = json_object_get(payload, "handshake_version");
-        if (!handshake_version) {
-            /* Legacy Python DriverManager compatibility during staged migration. */
-            response_kind = "initialized";
-            response_payload = json_pack("{s:s,s:i,s:s}", "protocol", "avic.driver.ipc",
-                                         "version", 1, "worker_version", "0.1.0");
-        } else if (!json_is_integer(handshake_version)
-                   || json_integer_value(handshake_version) != 1) {
+        if (!json_is_integer(handshake_version)
+            || json_integer_value(handshake_version) != 1) {
             response_payload = error_payload("UNSUPPORTED_HANDSHAKE",
                                               "Unsupported Supervisor READY handshake version");
         } else {
