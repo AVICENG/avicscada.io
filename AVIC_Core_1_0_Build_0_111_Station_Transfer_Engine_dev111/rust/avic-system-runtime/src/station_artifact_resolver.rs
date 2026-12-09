@@ -1716,13 +1716,10 @@ mod windows_trust_io {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let volume_root = std::env::current_exe()
-                .unwrap()
-                .ancestors()
-                .last()
-                .unwrap()
-                .to_path_buf();
-            let path = volume_root.join(format!(
+            let test_parent = std::env::var_os("USERPROFILE")
+                .map(std::path::PathBuf::from)
+                .expect("Windows test runner must provide USERPROFILE");
+            let path = test_parent.join(format!(
                 "avic-windows-trust-{}-{}-{nonce}-{sequence}",
                 label,
                 std::process::id()
@@ -3233,13 +3230,10 @@ mod crypto_tests {
     }
     #[cfg(windows)]
     fn config(trusted: bool) -> (TrustStoreConfig, std::path::PathBuf) {
-        let volume_root = std::env::current_exe()
-            .unwrap()
-            .ancestors()
-            .last()
-            .unwrap()
-            .to_path_buf();
-        let root = volume_root.join(format!(
+        let test_parent = std::env::var_os("USERPROFILE")
+            .map(std::path::PathBuf::from)
+            .expect("Windows test runner must provide USERPROFILE");
+        let root = test_parent.join(format!(
             "avic-crypto-trust-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -3598,13 +3592,10 @@ mod windows_resolver_integration_tests {
     static NEXT_ROOT: AtomicU64 = AtomicU64::new(1);
 
     fn temp_trust_root() -> PathBuf {
-        let volume_root = std::env::current_exe()
-            .unwrap()
-            .ancestors()
-            .last()
-            .unwrap()
-            .to_path_buf();
-        let root = volume_root.join(format!(
+        let test_parent = std::env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .expect("Windows test runner must provide USERPROFILE");
+        let root = test_parent.join(format!(
             "avic-windows-resolver-e2e-{}-{}",
             std::process::id(),
             NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
