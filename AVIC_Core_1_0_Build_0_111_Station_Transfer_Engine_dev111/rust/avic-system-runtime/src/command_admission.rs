@@ -327,13 +327,13 @@ mod tests {
         );
         lease.revoked = true;
         assert_eq!(
-            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10).unwrap_err().reason,
             AdmissionDenial::LeaseRevoked
         );
         lease.revoked = false;
         lease.point_scope.clear();
         assert_eq!(
-            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10).unwrap_err().reason,
             AdmissionDenial::LeaseScopeMismatch
         );
     }
@@ -343,13 +343,13 @@ mod tests {
         let (request, lease, mut arbitration, point) = fixture();
         arbitration.active_generation = 8;
         assert_eq!(
-            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10).unwrap_err().reason,
             AdmissionDenial::GenerationMismatch
         );
         arbitration.active_generation = 9;
         arbitration.active_fencing_epoch = 3;
         assert_eq!(
-            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10).unwrap_err().reason,
             AdmissionDenial::FencingEpochMismatch
         );
         arbitration.active_fencing_epoch = 4;
@@ -359,7 +359,7 @@ mod tests {
             priority: CommandPriority::Safety,
         });
         assert_eq!(
-            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10).unwrap_err().reason,
             AdmissionDenial::PriorityNotPermitted
         );
     }
@@ -369,19 +369,19 @@ mod tests {
         let (request, lease, arbitration, mut point) = fixture();
         point.quality_good = false;
         assert_eq!(
-            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10).unwrap_err().reason,
             AdmissionDenial::PointQualityNotGood
         );
         point.quality_good = true;
         point.fresh = false;
         assert_eq!(
-            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10).unwrap_err().reason,
             AdmissionDenial::PointStale
         );
         point.fresh = true;
         point.interlocks_permissive = false;
         assert_eq!(
-            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10).unwrap_err().reason,
             AdmissionDenial::InterlockNotPermissive
         );
     }
@@ -391,7 +391,7 @@ mod tests {
         let (mut request, lease, arbitration, mut point) = fixture();
         point.writable = false;
         assert_eq!(
-            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10).unwrap_err().reason,
             AdmissionDenial::PointReadOnly
         );
         point.writable = true;
@@ -400,12 +400,12 @@ mod tests {
         point.minimum = Some(0.0);
         point.maximum = Some(100.0);
         assert_eq!(
-            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10).unwrap_err().reason,
             AdmissionDenial::ValueAboveMaximum
         );
         request.value = CommandValue::Number(f64::NAN);
         assert_eq!(
-            admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap_err().reason,
+            admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10).unwrap_err().reason,
             AdmissionDenial::NonFiniteValue
         );
     }
@@ -414,7 +414,7 @@ mod tests {
     fn admission_has_no_dispatch_or_point_mutation_side_effect() {
         let (request, lease, arbitration, point) = fixture();
         let first = admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10).unwrap();
-        let second = admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap();
+        let second = admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10).unwrap();
         assert_eq!(first, second);
     }
 }
