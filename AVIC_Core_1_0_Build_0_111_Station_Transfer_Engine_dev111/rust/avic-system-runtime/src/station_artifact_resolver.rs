@@ -1677,7 +1677,7 @@ mod windows_trust_io {
         use super::*;
 
         fn temporary_trust_root(label: &str) -> std::path::PathBuf {
-            let path = std::env::temp_dir().join(format!(
+            let path = std::env::current_dir().unwrap().join(format!(
                 "avic-windows-trust-{}-{}-{}",
                 label,
                 std::process::id(),
@@ -3180,7 +3180,7 @@ mod crypto_tests {
     }
     #[cfg(windows)]
     fn config(trusted: bool) -> (TrustStoreConfig, std::path::PathBuf) {
-        let root = std::env::temp_dir().join(format!(
+        let root = std::env::current_dir().unwrap().join(format!(
             "avic-crypto-trust-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -3539,7 +3539,7 @@ mod windows_resolver_integration_tests {
     static NEXT_ROOT: AtomicU64 = AtomicU64::new(1);
 
     fn temp_trust_root() -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
+        let root = std::env::current_dir().unwrap().join(format!(
             "avic-windows-resolver-e2e-{}-{}",
             std::process::id(),
             NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
