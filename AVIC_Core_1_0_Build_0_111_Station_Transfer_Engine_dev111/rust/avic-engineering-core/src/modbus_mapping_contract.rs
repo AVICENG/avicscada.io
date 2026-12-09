@@ -241,7 +241,9 @@ pub fn parse_address(
 ) -> Result<u16, ModbusMappingError> {
     let value = match notation {
         AddressNotation::Hex => {
-            let digits = input.strip_prefix("0x").or_else(|| input.strip_prefix("0X"))
+            let digits = input
+                .strip_prefix("0x")
+                .or_else(|| input.strip_prefix("0X"))
                 .ok_or(ModbusMappingError::InvalidAddress)?;
             u16::from_str_radix(digits, 16).map_err(|_| ModbusMappingError::InvalidAddress)?
         }
@@ -249,18 +251,19 @@ pub fn parse_address(
             .parse::<u16>()
             .map_err(|_| ModbusMappingError::InvalidAddress)?,
         AddressNotation::ModbusOneBased => {
-            let absolute = input.parse::<u32>().map_err(|_| ModbusMappingError::InvalidAddress)?;
-            let (prefix, base) = match space {
-                RegisterSpace::Coil => (0, 1),
-                RegisterSpace::DiscreteInput => (1, 10001),
-                RegisterSpace::InputRegister => (3, 30001),
-                RegisterSpace::HoldingRegister => (4, 40001),
+            let absolute = input
+                .parse::<u32>()
+                .map_err(|_| ModbusMappingError::InvalidAddress)?;
+            let (base, last) = match space {
+                RegisterSpace::Coil => (1, 9999),
+                RegisterSpace::DiscreteInput => (10001, 19999),
+                RegisterSpace::InputRegister => (30001, 39999),
+                RegisterSpace::HoldingRegister => (40001, 49999),
             };
-            let _ = prefix;
-            if absolute < base || absolute > base + u32::from(u16::MAX) {
+            if !(base..=last).contains(&absolute) {
                 return Err(ModbusMappingError::AddressSpacePrefixMismatch);
             }
-            (absolute - base) as u16
+            u16::try_from(absolute - base).map_err(|_| ModbusMappingError::InvalidAddress)?
         }
     };
     Ok(value)
@@ -311,7 +314,6 @@ pub fn decode_mapping(
         ByteWordOrder::LittleEndian => bytes.reverse(),
         ByteWordOrder::WordSwapBigEndian => {
             if bytes.len() >= 4 {
-                for pair in bytes.chunks_exact_mut(2) { let _ = pair; }
                 let half = bytes.len() / 2;
                 let (high, low) = bytes.split_at_mut(half);
                 high.swap_with_slice(low);
@@ -367,10 +369,38 @@ mod tests {
 
     #[test]
     fn address_notations_normalize_to_same_pdu_address() {
-        assert_eq!(parse_address("40001", RegisterSpace::HoldingRegister, AddressNotation::ModbusOneBased), Ok(0));
-        assert_eq!(parse_address("0x0000", RegisterSpace::HoldingRegister, AddressNotation::Hex), Ok(0));
-        assert_eq!(parse_address("0", RegisterSpace::HoldingRegister, AddressNotation::DecimalZeroBased), Ok(0));
-        assert_eq!(parse_address("30001", RegisterSpace::HoldingRegister, AddressNotation::ModbusOneBased), Err(ModbusMappingError::AddressSpacePrefixMismatch));
+        assert_eq!(
+            parse_address(
+                "40001",
+                RegisterSpace::HoldingRegister,
+                AddressNotation::ModbusOneBased
+            ),
+            Ok(0)
+        );
+        assert_eq!(
+            parse_address(
+                "0x0000",
+                RegisterSpace::HoldingRegister,
+                AddressNotation::Hex
+            ),
+            Ok(0)
+        );
+        assert_eq!(
+            parse_address(
+                "0",
+                RegisterSpace::HoldingRegister,
+                AddressNotation::DecimalZeroBased
+            ),
+            Ok(0)
+        );
+        assert_eq!(
+            parse_address(
+                "30001",
+                RegisterSpace::HoldingRegister,
+                AddressNotation::ModbusOneBased
+            ),
+            Err(ModbusMappingError::AddressSpacePrefixMismatch)
+        );
     }
 
     #[test]
@@ -403,16 +433,39 @@ mod tests {
         first.bit_slice = Some(BitSlice { beginning_bit: 0, number_of_bits: 4 });
         let mut second = first.clone();
         second.point_id = "point.b".into();
-        second.bit_slice = Some(BitSlice { beginning_bit: 3, number_of_bits: 2 });
-        assert_eq!(ModbusMappingContract { schema_version: 1, mappings: vec![first.clone(), second] }.validate(), Err(ModbusMappingError::BitSliceOverlap));
+        second.bit_slice = Some(BitSlice {
+            beginning_bit: 3,
+            number_of_bits: 2,
+        });
+        assert_eq!(
+            ModbusMappingContract {
+                schema_version: 1,
+                mappings: vec![first.clone(), second],
+            }
+            .validate(),
+            Err(ModbusMappingError::BitSliceOverlap)
+        );
         let mut invalid = first;
         invalid.scale = f64::NAN;
-        assert_eq!(ModbusMappingContract { schema_version: 1, mappings: vec![invalid] }.validate(), Err(ModbusMappingError::NonFiniteConversion));
+        assert_eq!(
+            ModbusMappingContract {
+                schema_version: 1,
+                mappings: vec![invalid],
+            }
+            .validate(),
+            Err(ModbusMappingError::NonFiniteConversion)
+        );
     }
 
     #[test]
     fn rejects_short_payloads_and_non_finite_float() {
-        assert_eq!(decode_mapping(&mapping(0, ModbusValueType::U32), &[1]), Err(ModbusMappingError::InsufficientRawData));
-        assert_eq!(decode_mapping(&mapping(0, ModbusValueType::F32), &[0x7f80, 0]), Err(ModbusMappingError::NonFiniteDecodedValue));
+        assert_eq!(
+            decode_mapping(&mapping(0, ModbusValueType::U32), &[1]),
+            Err(ModbusMappingError::InsufficientRawData)
+        );
+        assert_eq!(
+            decode_mapping(&mapping(0, ModbusValueType::F32), &[0x7f80, 0]),
+            Err(ModbusMappingError::NonFiniteDecodedValue)
+        );
     }
 }
