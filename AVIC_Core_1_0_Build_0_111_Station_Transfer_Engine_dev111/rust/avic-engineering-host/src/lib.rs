@@ -483,6 +483,16 @@ mod tests {
     }
 
     #[test]
+    fn supervisor_registration_requires_a_valid_host_control_ping() {
+        let runtime = avic_system_runtime::host_control_runtime::HostControlRuntime::start(|| {
+            Ok(avic_system_runtime::WorkerSupervisor::new())
+        })
+        .unwrap();
+        verify_supervisor_client(&runtime.client()).unwrap();
+        runtime.shutdown().unwrap();
+    }
+
+    #[test]
     fn host_rejects_non_loopback_listener_before_opening_store() {
         let directory = tempfile::tempdir().unwrap();
         let result = EngineeringHost::open(
