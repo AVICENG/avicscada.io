@@ -1812,9 +1812,8 @@ mod windows_trust_io {
             // Use PowerShell's argument-aware New-Item instead of passing a
             // nested quoted mklink command through cmd.exe. This avoids cmd
             // quoting ambiguity for drive-qualified paths on hosted runners.
-            let quote = |path: &std::path::Path| {
-                format!("'{}'", path.to_string_lossy().replace('\\'', "''"))
-            };
+            // Fixture paths contain only generated ASCII labels and digits.
+            let quote = |path: &std::path::Path| format!("'{}'", path.display());
             let command = format!(
                 "New-Item -ItemType Junction -Path {} -Target {} | Out-Null",
                 quote(link),
