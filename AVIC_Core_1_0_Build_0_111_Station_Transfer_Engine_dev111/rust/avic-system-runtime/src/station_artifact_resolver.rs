@@ -358,6 +358,9 @@ mod windows_trust_io {
     const ACL_SIZE_INFORMATION_CLASS: u32 = 2;
     const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
     const ACCESS_DENIED_ACE_TYPE: u8 = 1;
+    const OBJECT_INHERIT_ACE: u8 = 0x01;
+    const CONTAINER_INHERIT_ACE: u8 = 0x02;
+    const INHERIT_ONLY_ACE: u8 = 0x08;
     const INHERITED_ACE: u8 = 0x10;
     const SUPPORTED_DACL_ACE_FLAGS: u8 = 0x1f;
     const MIN_SID_HEADER_BYTES: usize = 8;
@@ -608,6 +611,13 @@ mod windows_trust_io {
         fn MapGenericMask(access_mask: *mut u32, mapping: *const GenericMapping);
         fn InitializeAcl(acl: AclPtr, acl_length: u32, acl_revision: u32) -> i32;
         fn AddAccessAllowedAce(acl: AclPtr, acl_revision: u32, access_mask: u32, sid: Sid) -> i32;
+        fn AddAccessAllowedAceEx(
+            acl: AclPtr,
+            acl_revision: u32,
+            ace_flags: u32,
+            access_mask: u32,
+            sid: Sid,
+        ) -> i32;
     }
 
     /// Validate the raw configured path before translating it into a sequence
@@ -1513,6 +1523,12 @@ mod windows_trust_io {
                     "windows_ace_sid_invalid",
                 ));
             }
+            // INHERIT_ONLY ACEs do not grant rights on this object. Every
+            // descendant is opened and checked independently, where Windows
+            // has already applied inheritance and creator-owner substitution.
+            if header.ace_flags & INHERIT_ONLY_ACE != 0 {
+                continue;
+            }
             if header.ace_type == ACCESS_ALLOWED_ACE_TYPE {
                 let mapped_mask = map_file_rights(mask);
                 let grants_write_or_delete = (mapped_mask & FORBIDDEN_WRITE_OR_DELETE_MASK) != 0;
@@ -2261,6 +2277,51 @@ mod windows_trust_io {
                 },
                 0
             );
+            validate_dacl(
+                acl,
+                process_sid.as_ptr(),
+                system.as_mut_ptr().cast(),
+                admins.as_mut_ptr().cast(),
+                users.as_mut_ptr().cast(),
+                world.as_mut_ptr().cast(),
+                trusted_installer.as_mut_ptr().cast(),
+            )
+            .unwrap();
+        }
+
+        #[test]
+        fn inherit_only_write_grant_does_not_apply_to_current_object() {
+            let process_sid = current_process_user_sid().unwrap();
+            let mut system = well_known_sid(22).unwrap();
+            let mut admins = well_known_sid(26).unwrap();
+            let mut users = well_known_sid(27).unwrap();
+            let mut world = well_known_sid(1).unwrap();
+            let mut trusted_installer = trusted_installer_sid().unwrap();
+            let mut custom_sid = AlignedBuffer::new(12);
+            let sid_bytes = [1u8, 1, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0];
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    sid_bytes.as_ptr(),
+                    custom_sid.as_mut_ptr(),
+                    sid_bytes.len(),
+                );
+            }
+            let mut acl_storage = AlignedBuffer::new(1024);
+            let acl = acl_storage.as_mut_ptr().cast::<Acl>();
+            assert_ne!(unsafe { InitializeAcl(acl, 1024, 2) }, 0);
+            assert_ne!(
+                unsafe {
+                    AddAccessAllowedAceEx(
+                        acl,
+                        2,
+                        (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE | INHERIT_ONLY_ACE) as u32,
+                        GENERIC_WRITE,
+                        custom_sid.as_mut_ptr().cast(),
+                    )
+                },
+                0
+            );
+
             validate_dacl(
                 acl,
                 process_sid.as_ptr(),
