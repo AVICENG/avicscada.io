@@ -1809,13 +1809,21 @@ mod windows_trust_io {
         fn create_directory_junction(link: &std::path::Path, target: &std::path::Path) {
             use std::process::Command;
 
-            // Junction creation does not require SeCreateSymbolicLinkPrivilege,
-            // so this exercises reparse-point rejection on standard Windows CI.
-            let command = format!("mklink /J \"{}\" \"{}\"", link.display(), target.display());
-            let output = Command::new("cmd.exe")
-                .args(["/C", &command])
+            // Use PowerShell's argument-aware New-Item instead of passing a
+            // nested quoted mklink command through cmd.exe. This avoids cmd
+            // quoting ambiguity for drive-qualified paths on hosted runners.
+            let quote = |path: &std::path::Path| {
+                format!("'{}'", path.to_string_lossy().replace('\\'', "''"))
+            };
+            let command = format!(
+                "New-Item -ItemType Junction -Path {} -Target {} | Out-Null",
+                quote(link),
+                quote(target)
+            );
+            let output = Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &command])
                 .output()
-                .expect("cmd.exe must be available on the Windows test runner");
+                .expect("powershell.exe must be available on the Windows test runner");
             assert!(
                 output.status.success(),
                 "could not create test junction: {}",
