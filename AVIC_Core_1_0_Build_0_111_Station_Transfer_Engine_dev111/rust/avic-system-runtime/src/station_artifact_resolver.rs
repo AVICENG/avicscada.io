@@ -1433,6 +1433,7 @@ mod windows_trust_io {
         Ok(())
     }
 
+    #[cfg(test)]
     fn is_forbidden_broad_principal(mask: u32, is_broad_principal: bool) -> bool {
         is_forbidden_broad_principal_with_mask(
             mask,
@@ -1449,6 +1450,16 @@ mod windows_trust_io {
         is_broad_principal && (map_file_rights(mask) & forbidden_mask) != 0
     }
 
+    #[derive(Clone, Copy)]
+    struct DaclSidSet {
+        process: Sid,
+        system: Sid,
+        admins: Sid,
+        users: Sid,
+        world: Sid,
+        trusted_installer: Sid,
+    }
+
     fn validate_dacl(
         dacl: AclPtr,
         process_sid: Sid,
@@ -1460,12 +1471,14 @@ mod windows_trust_io {
     ) -> Result<(), ArtifactResolveError> {
         validate_dacl_with_mask(
             dacl,
-            process_sid,
-            system_sid,
-            admins_sid,
-            users_sid,
-            world_sid,
-            trusted_installer_sid,
+            DaclSidSet {
+                process: process_sid,
+                system: system_sid,
+                admins: admins_sid,
+                users: users_sid,
+                world: world_sid,
+                trusted_installer: trusted_installer_sid,
+            },
             FORBIDDEN_WRITE_OR_DELETE_MASK,
         )
     }
@@ -1481,24 +1494,21 @@ mod windows_trust_io {
     ) -> Result<(), ArtifactResolveError> {
         validate_dacl_with_mask(
             dacl,
-            process_sid,
-            system_sid,
-            admins_sid,
-            users_sid,
-            world_sid,
-            trusted_installer_sid,
+            DaclSidSet {
+                process: process_sid,
+                system: system_sid,
+                admins: admins_sid,
+                users: users_sid,
+                world: world_sid,
+                trusted_installer: trusted_installer_sid,
+            },
             ANCESTOR_FORBIDDEN_WRITE_OR_DELETE_MASK,
         )
     }
 
     fn validate_dacl_with_mask(
         dacl: AclPtr,
-        process_sid: Sid,
-        system_sid: Sid,
-        admins_sid: Sid,
-        users_sid: Sid,
-        world_sid: Sid,
-        trusted_installer_sid: Sid,
+        sids: DaclSidSet,
         forbidden_mask: u32,
     ) -> Result<(), ArtifactResolveError> {
         if dacl.is_null() {
@@ -1593,10 +1603,10 @@ mod windows_trust_io {
             if header.ace_type == ACCESS_ALLOWED_ACE_TYPE {
                 let mapped_mask = map_file_rights(mask);
                 let grants_write_or_delete = (mapped_mask & forbidden_mask) != 0;
-                let trusted_write_principal = sid_equal_bounded(sid_ptr, process_sid)
-                    || sid_equal_bounded(sid_ptr, system_sid)
-                    || sid_equal_bounded(sid_ptr, admins_sid)
-                    || sid_equal_bounded(sid_ptr, trusted_installer_sid);
+                let trusted_write_principal = sid_equal_bounded(sid_ptr, sids.process)
+                    || sid_equal_bounded(sid_ptr, sids.system)
+                    || sid_equal_bounded(sid_ptr, sids.admins)
+                    || sid_equal_bounded(sid_ptr, sids.trusted_installer);
 
                 // Do not blacklist only Everyone/BUILTIN\\Users: a custom SID
                 // (including a local or domain account) can receive the same
@@ -1610,17 +1620,17 @@ mod windows_trust_io {
                         header.ace_type,
                         ace_size,
                         sid_string_for_test(sid_ptr),
-                        sid_string_for_test(process_sid),
-                        sid_string_for_test(system_sid),
-                        sid_string_for_test(admins_sid),
-                        sid_string_for_test(trusted_installer_sid),
+                        sid_string_for_test(sids.process),
+                        sid_string_for_test(sids.system),
+                        sid_string_for_test(sids.admins),
+                        sid_string_for_test(sids.trusted_installer),
                         mask,
                         mapped_mask,
                         header.ace_flags,
-                        sid_equal_bounded(sid_ptr, process_sid),
-                        sid_equal_bounded(sid_ptr, system_sid),
-                        sid_equal_bounded(sid_ptr, admins_sid),
-                        sid_equal_bounded(sid_ptr, trusted_installer_sid),
+                        sid_equal_bounded(sid_ptr, sids.process),
+                        sid_equal_bounded(sid_ptr, sids.system),
+                        sid_equal_bounded(sid_ptr, sids.admins),
+                        sid_equal_bounded(sid_ptr, sids.trusted_installer),
                     );
                     return Err(ArtifactResolveError::InvalidTrustConfig(
                         "windows_acl_untrusted_principal_write_access",
@@ -1630,7 +1640,7 @@ mod windows_trust_io {
                 // Keep explicit broad-principal detection as a stable,
                 // more-specific diagnostic for the common insecure ACL case.
                 let broad =
-                    sid_equal_bounded(sid_ptr, users_sid) || sid_equal_bounded(sid_ptr, world_sid);
+                    sid_equal_bounded(sid_ptr, sids.users) || sid_equal_bounded(sid_ptr, sids.world);
                 if is_forbidden_broad_principal_with_mask(mask, broad, forbidden_mask) {
                     return Err(ArtifactResolveError::InvalidTrustConfig(
                         "windows_acl_broad_principal_write_access",
@@ -2268,7 +2278,9 @@ mod windows_trust_io {
             let delete_acl = delete_acl_storage.as_mut_ptr().cast::<Acl>();
             assert_ne!(unsafe { InitializeAcl(delete_acl, 1024, 2) }, 0);
             assert_ne!(
-                unsafe { AddAccessAllowedAce(delete_acl, 2, FILE_DELETE_CHILD, users.as_mut_ptr().cast()) },
+                unsafe {
+                    AddAccessAllowedAce(delete_acl, 2, FILE_DELETE_CHILD, users.as_mut_ptr().cast())
+                },
                 0
             );
             assert!(validate_ancestor_dacl(

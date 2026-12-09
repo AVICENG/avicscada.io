@@ -69,7 +69,7 @@ static int make_server(server_state *state) {
 static THREAD_RETURN server_main(void *arg) {
     server_state *state = (server_state *)arg;
     test_socket s = state->socket;
-    for (int stage = 0; stage < 3; ++stage) {
+    for (int stage = 0; stage < 4; ++stage) {
         uint8_t buf[128];
         struct sockaddr_in peer;
 #ifdef _WIN32
@@ -92,7 +92,7 @@ static THREAD_RETURN server_main(void *arg) {
             if (sendto(s, reply, sizeof(reply), 0,
                        (struct sockaddr *)&peer, peer_len) != (ssize_t)sizeof(reply)) break;
 #endif
-        } else if (stage == 2) {
+        } else if (stage == 3) {
             uint8_t oversized[64];
             memset(oversized, 0x5a, sizeof(oversized));
 #ifdef _WIN32
@@ -196,6 +196,9 @@ int main(void) {
     assert(avic_snmp_udp_last_native_error(&transport) != 0);
     assert(avic_snmp_udp_classify_error(avic_snmp_udp_last_native_error(&transport)) ==
            AVIC_SNMP_ERROR_RETRYABLE);
+#ifdef _WIN32
+    assert(avic_snmp_udp_rejected_peer_datagrams(&transport) >= 1u);
+#endif
     assert(avic_snmp_udp_exchange(&transport, request, request_length,
                                   response, 8u,
                                   &response_length) == AVIC_SNMP_UDP_LIMIT_EXCEEDED);

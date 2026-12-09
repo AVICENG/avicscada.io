@@ -604,7 +604,10 @@ fn serve_one_request(
         }
     };
     #[cfg(test)]
-    eprintln!("AVIC named-pipe test trace: received request frame bytes={}", body.len());
+    eprintln!(
+        "AVIC named-pipe test trace: received request frame bytes={}",
+        body.len()
+    );
     let client_sid = impersonated_client_sid(pipe)
         .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "client token unavailable"))?;
     #[cfg(test)]
@@ -622,9 +625,9 @@ fn serve_one_request(
     // Only an authenticated peer reaches JSON parsing and Host Control dispatch.
     let request = match HostControlRequest::parse(&body) {
         Ok(request) => request,
-        Err(error) => {
+        Err(_error) => {
             #[cfg(test)]
-            eprintln!("AVIC named-pipe test trace: request parse rejected: {error:?}");
+            eprintln!("AVIC named-pipe test trace: request parse rejected: {_error:?}");
             return Ok(());
         }
     };
@@ -663,7 +666,10 @@ fn serve_one_request(
         deadline,
     };
     #[cfg(test)]
-    eprintln!("AVIC named-pipe test trace: writing response bytes={}", response.len());
+    eprintln!(
+        "AVIC named-pipe test trace: writing response bytes={}",
+        response.len()
+    );
     write_host_control_frame(&mut io, &response)?;
     io.flush()?;
     wait_for_client_close(pipe, shutdown_event, deadline)
