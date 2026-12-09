@@ -132,6 +132,10 @@ impl EngineeringPrincipal {
         )
     }
 
+    fn can_read_installation(&self, installation_id: &str) -> bool {
+        self.installation_ids.contains("*") || self.installation_ids.contains(installation_id)
+    }
+
     fn can_read_project(&self, project_id: &str) -> bool {
         self.project_ids.contains("*") || self.project_ids.contains(project_id)
     }
@@ -954,6 +958,9 @@ async fn supervisor_workers(
         .get(&key)
         .map_err(|_| ApiError::Unavailable)?
         .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&entry.installation_id) {
+        return Err(ApiError::Forbidden);
+    }
     let installation_id = entry.installation_id;
     let client = entry.client;
     let request_id = next_supervisor_request_id();
@@ -1375,10 +1382,12 @@ mod tests {
             )
             .unwrap();
         let (app, _root) = fixture_router_with_supervisors(supervisors);
-        let principal = EngineeringPrincipal::new(
+        let principal = EngineeringPrincipal::new_scoped(
             "supervisor-viewer",
             [DRIVER_READ_SCOPE.to_owned()],
+            ["install-a".to_owned()],
             ["site-a".to_owned()],
+            [("site-a".to_owned(), "station-a".to_owned())],
         );
         let response = app
             .layer(Extension(principal))
