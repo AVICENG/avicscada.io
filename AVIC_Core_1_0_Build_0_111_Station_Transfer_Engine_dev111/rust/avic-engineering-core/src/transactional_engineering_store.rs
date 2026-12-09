@@ -11,7 +11,9 @@ use crate::point_dependency_index::{
 };
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
 use crate::station_model::{
-    decode_station_document, encode_station_document, StationDomainDocument,
+    decode_station_document, encode_station_document, validate_station_write, Point, PointAccess,
+    PointDirection, PointOwner, PointValueType, QualitySemantics, StationDomainDocument,
+    StationWritePrecondition,
 };
 use crate::transaction_manifest::{
     ResourceSnapshot, TransactionManifest, TransactionManifestStore, TransactionStoreError,
@@ -68,6 +70,35 @@ pub enum EngineeringSnapshotStoreError {
     Transaction(TransactionStoreError),
     MissingResource(String),
     CorruptSnapshot(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PhysicalPointCandidate {
+    pub id: String,
+    pub name: String,
+    pub value_type: PointValueType,
+    /// Protocol-native object/register/property reference, never a live value.
+    pub source_binding: String,
+    pub quality_semantics: QualitySemantics,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PhysicalPointAcceptanceBatch {
+    pub project_id: String,
+    pub application_id: String,
+    pub station_id: String,
+    pub network_id: String,
+    pub driver_id: String,
+    pub device_id: String,
+    /// Exact address from the persisted Device; prevents accepting a scan
+    /// result that was observed at a different endpoint.
+    pub device_protocol_address: String,
+    pub protocol: String,
+    pub expected_generation: String,
+    pub expected_application_revision: u64,
+    pub expected_document_revision: u64,
+    pub expected_station_revision: u64,
+    pub points: Vec<PhysicalPointCandidate>,
 }
 
 #[derive(Clone, Debug)]
@@ -217,6 +248,170 @@ impl TransactionalEngineeringStore {
                 .cmp(&(&right.application_id, &right.station_id))
         });
         Ok(Some(compiled))
+    }
+
+    /// Accept read-only physical inputs into the canonical Station model.
+    ///
+    /// This is the persistence primitive behind an authorized Engineering
+    /// command. The HTTP/command boundary must authenticate the actor and
+    /// enforce station.configure scope before calling it. The method itself
+    /// rechecks the persisted generation, revisions, network/driver/device
+    /// ownership and protocol identity, then publishes one immutable CAS
+    /// generation. Runtime telemetry is never accepted or persisted here.
+    pub fn accept_physical_input_points(
+        &self,
+        transaction_id: &str,
+        batch: &PhysicalPointAcceptanceBatch,
+        actor: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        if actor.trim().is_empty()
+            || transaction_id.trim().is_empty()
+            || batch.points.is_empty()
+            || batch.points.len() > 10_000
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "invalid physical point acceptance batch".into(),
+            ));
+        }
+        let (generation, mut snapshot, _) = self
+            .load_current(registry)?
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "no committed engineering generation".into(),
+            ))?;
+        if generation != batch.expected_generation {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "engineering generation conflict".into(),
+            ));
+        }
+        if snapshot.project.id != batch.project_id {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "project scope mismatch".into(),
+            ));
+        }
+        let application = snapshot.project.applications.iter()
+            .find(|item| item.id == batch.application_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "application not found".into(),
+            ))?;
+        if application.revision != batch.expected_application_revision {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "application revision conflict".into(),
+            ));
+        }
+        let document = snapshot.stations.iter_mut()
+            .find(|item| item.application_id == batch.application_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "station document not found".into(),
+            ))?;
+        if document.project_id != batch.project_id
+            || document.revision != batch.expected_document_revision
+            || document.application_revision != batch.expected_application_revision
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "station document scope or revision conflict".into(),
+            ));
+        }
+        let station = document.stations.iter_mut()
+            .find(|item| item.id == batch.station_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "station not found".into(),
+            ))?;
+        if station.revision != batch.expected_station_revision {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "station revision conflict".into(),
+            ));
+        }
+        let network = station.networks.iter()
+            .find(|item| item.id == batch.network_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "network not found".into(),
+            ))?;
+        let driver = network.drivers.iter()
+            .find(|item| item.id == batch.driver_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "driver does not belong to network".into(),
+            ))?;
+        let device = driver.devices.iter()
+            .find(|item| item.id == batch.device_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "device does not belong to driver".into(),
+            ))?;
+        if device.protocol_address != batch.device_protocol_address {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "device protocol address mismatch".into(),
+            ));
+        }
+        let manifest = document.driver_catalog.iter()
+            .find(|item| item.id == driver.manifest_id && item.version == driver.manifest_version)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "driver manifest not found".into(),
+            ))?;
+        if manifest.protocol.0 != batch.protocol {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "protocol does not match installed driver manifest".into(),
+            ));
+        }
+
+        let mut candidate_ids = BTreeSet::new();
+        for candidate in &batch.points {
+            if candidate.id.trim().is_empty()
+                || candidate.name.trim().is_empty()
+                || candidate.source_binding.trim().is_empty()
+                || !candidate_ids.insert(candidate.id.clone())
+                || station.points.iter().any(|point| point.id == candidate.id)
+            {
+                return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "invalid or duplicate physical point identity/binding".into(),
+                ));
+            }
+        }
+        for candidate in &batch.points {
+            station.points.push(Point {
+                id: candidate.id.clone(),
+                name: candidate.name.clone(),
+                revision: 1,
+                value_type: candidate.value_type.clone(),
+                direction: PointDirection::Input,
+                access: PointAccess::ReadOnly,
+                owner: PointOwner::Physical {
+                    network_id: batch.network_id.clone(),
+                    driver_id: batch.driver_id.clone(),
+                    device_id: batch.device_id.clone(),
+                    source_binding: candidate.source_binding.clone(),
+                },
+                quality_semantics: candidate.quality_semantics,
+            });
+        }
+        let expected_station_revision = station.revision;
+        station.revision = station.revision.checked_add(1)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "station revision overflow".into(),
+            ))?;
+        let expected_document_revision = document.revision;
+        document.revision = document.revision.checked_add(1)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "station document revision overflow".into(),
+            ))?;
+        validate_station_write(
+            &snapshot.stations.iter()
+                .find(|item| item.application_id == batch.application_id)
+                .cloned()
+                .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "station document disappeared".into(),
+                ))?,
+            document,
+            &batch.station_id,
+            &StationWritePrecondition {
+                project_id: batch.project_id.clone(),
+                application_id: batch.application_id.clone(),
+                station_id: batch.station_id.clone(),
+                expected_application_revision: batch.expected_application_revision,
+                expected_document_revision,
+                expected_station_revision,
+            },
+        ).map_err(|error| EngineeringSnapshotStoreError::Station(format!("{error:?}")))?;
+        self.commit(transaction_id, Some(&generation), &snapshot, actor, registry)
     }
 
     pub fn verify(&self) -> Result<(), EngineeringSnapshotStoreError> {
