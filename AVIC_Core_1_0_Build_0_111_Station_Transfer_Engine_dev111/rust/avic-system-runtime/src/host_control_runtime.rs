@@ -78,12 +78,14 @@ impl HostControlRequestClient for HostControlClient {
             .map_err(|error| io::Error::other(error.to_string()))?
             .recv_timeout(timeout)
             .map_err(|error| match error {
-                mpsc::RecvTimeoutError::Timeout => {
-                    io::Error::new(io::ErrorKind::TimedOut, "Host Control response deadline exceeded")
-                }
-                mpsc::RecvTimeoutError::Disconnected => {
-                    io::Error::new(io::ErrorKind::ConnectionAborted, "Host Control dispatcher stopped")
-                }
+                mpsc::RecvTimeoutError::Timeout => io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Host Control response deadline exceeded",
+                ),
+                mpsc::RecvTimeoutError::Disconnected => io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "Host Control dispatcher stopped",
+                ),
             })?
             .map_err(|error| io::Error::other(error.to_string()))?;
         Ok(response)
