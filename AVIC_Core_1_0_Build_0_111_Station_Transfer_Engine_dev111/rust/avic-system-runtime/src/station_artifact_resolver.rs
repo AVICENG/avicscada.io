@@ -1581,6 +1581,20 @@ mod windows_trust_io {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
+        let effective_acl = Command::new("icacls.exe")
+            .arg(path)
+            .output()
+            .expect("icacls.exe must be available on the Windows test runner");
+        assert!(
+            effective_acl.status.success(),
+            "could not inspect protected test ACL: {}",
+            String::from_utf8_lossy(&effective_acl.stderr)
+        );
+        eprintln!(
+            "AVIC test trust fixture ACL {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&effective_acl.stdout)
+        );
     }
 
     pub(super) fn verify_handle_security(handle: Handle) -> Result<(), ArtifactResolveError> {
