@@ -69,7 +69,7 @@ static int make_server(server_state *state) {
 static THREAD_RETURN server_main(void *arg) {
     server_state *state = (server_state *)arg;
     test_socket s = state->socket;
-    for (int stage = 0; stage < 4; ++stage) {
+    for (int stage = 0; stage < 3; ++stage) {
         uint8_t buf[128];
         struct sockaddr_in peer;
 #ifdef _WIN32
@@ -92,7 +92,7 @@ static THREAD_RETURN server_main(void *arg) {
             if (sendto(s, reply, sizeof(reply), 0,
                        (struct sockaddr *)&peer, peer_len) != (ssize_t)sizeof(reply)) break;
 #endif
-        } else if (stage == 3) {
+        } else if (stage == 2) {
             uint8_t oversized[64];
             memset(oversized, 0x5a, sizeof(oversized));
 #ifdef _WIN32

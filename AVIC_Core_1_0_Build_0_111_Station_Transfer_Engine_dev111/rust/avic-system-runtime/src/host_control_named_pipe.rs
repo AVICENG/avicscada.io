@@ -597,10 +597,18 @@ fn serve_one_request(
     // limited frame first, but do not parse or dispatch it before SID auth.
     let body = match read_host_control_frame(&mut io)? {
         Some(body) => body,
-        None => return Ok(()),
+        None => {
+            #[cfg(test)]
+            eprintln!("AVIC named-pipe test trace: peer closed before request frame");
+            return Ok(());
+        }
     };
+    #[cfg(test)]
+    eprintln!("AVIC named-pipe test trace: received request frame bytes={}", body.len());
     let client_sid = impersonated_client_sid(pipe)
         .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "client token unavailable"))?;
+    #[cfg(test)]
+    eprintln!("AVIC named-pipe test trace: authenticated client SID={client_sid}");
     if !allowed_client_sids
         .iter()
         .any(|allowed| allowed.eq_ignore_ascii_case(&client_sid))
@@ -614,7 +622,11 @@ fn serve_one_request(
     // Only an authenticated peer reaches JSON parsing and Host Control dispatch.
     let request = match HostControlRequest::parse(&body) {
         Ok(request) => request,
-        Err(_) => return Ok(()),
+        Err(error) => {
+            #[cfg(test)]
+            eprintln!("AVIC named-pipe test trace: request parse rejected: {error:?}");
+            return Ok(());
+        }
     };
     let request_id = request.request_id;
 
@@ -650,6 +662,8 @@ fn serve_one_request(
         shutdown_event,
         deadline,
     };
+    #[cfg(test)]
+    eprintln!("AVIC named-pipe test trace: writing response bytes={}", response.len());
     write_host_control_frame(&mut io, &response)?;
     io.flush()?;
     wait_for_client_close(pipe, shutdown_event, deadline)

@@ -50,9 +50,19 @@ static void test_generation_fence_cancels_old_callback(void) {
     assert(avic_snmp_cares_resolver_init(&resolver, 8u, 9u) == AVIC_SNMP_CARES_OK);
     assert(avic_snmp_cares_resolver_submit(&resolver, "old-epoch.invalid", &token,
                                            on_result, &result) == AVIC_SNMP_CARES_OK);
-    assert(avic_snmp_cares_resolver_fence(&resolver, 10u, 11u) == AVIC_SNMP_CARES_CANCELLED);
-    assert(result.called == 1);
-    assert(result.status == ARES_ECANCELLED);
+    {
+        avic_snmp_cares_status fence_status =
+            avic_snmp_cares_resolver_fence(&resolver, 10u, 11u);
+        if (result.called == 1) {
+            /* Windows may complete the local .invalid lookup inside submit(). */
+            assert(fence_status == AVIC_SNMP_CARES_OK);
+            assert(result.status != ARES_ECANCELLED);
+        } else {
+            assert(fence_status == AVIC_SNMP_CARES_CANCELLED);
+            assert(result.called == 1);
+            assert(result.status == ARES_ECANCELLED);
+        }
+    }
     assert(avic_snmp_cares_resolver_retire(&resolver) == AVIC_SNMP_CARES_OK);
     assert(avic_snmp_cares_resolver_destroy(&resolver) == AVIC_SNMP_CARES_OK);
 }

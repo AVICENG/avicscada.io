@@ -406,6 +406,12 @@ mod windows_trust_io {
         | DELETE_RIGHT
         | WRITE_DAC_RIGHT
         | WRITE_OWNER_RIGHT;
+    // On ancestor directories FILE_WRITE_DATA/FILE_APPEND_DATA mean
+    // FILE_ADD_FILE/FILE_ADD_SUBDIRECTORY. They permit creating siblings but
+    // do not grant rights to replace or mutate the already-open trust child.
+    // The final trust root and every artifact below it keep the strict mask.
+    const ANCESTOR_FORBIDDEN_WRITE_OR_DELETE_MASK: u32 =
+        FORBIDDEN_WRITE_OR_DELETE_MASK & !(FILE_WRITE_DATA | FILE_APPEND_DATA);
 
     #[repr(C)]
     struct SidAndAttributes {
@@ -1428,7 +1434,19 @@ mod windows_trust_io {
     }
 
     fn is_forbidden_broad_principal(mask: u32, is_broad_principal: bool) -> bool {
-        is_broad_principal && (map_file_rights(mask) & FORBIDDEN_WRITE_OR_DELETE_MASK) != 0
+        is_forbidden_broad_principal_with_mask(
+            mask,
+            is_broad_principal,
+            FORBIDDEN_WRITE_OR_DELETE_MASK,
+        )
+    }
+
+    fn is_forbidden_broad_principal_with_mask(
+        mask: u32,
+        is_broad_principal: bool,
+        forbidden_mask: u32,
+    ) -> bool {
+        is_broad_principal && (map_file_rights(mask) & forbidden_mask) != 0
     }
 
     fn validate_dacl(
@@ -1439,6 +1457,49 @@ mod windows_trust_io {
         users_sid: Sid,
         world_sid: Sid,
         trusted_installer_sid: Sid,
+    ) -> Result<(), ArtifactResolveError> {
+        validate_dacl_with_mask(
+            dacl,
+            process_sid,
+            system_sid,
+            admins_sid,
+            users_sid,
+            world_sid,
+            trusted_installer_sid,
+            FORBIDDEN_WRITE_OR_DELETE_MASK,
+        )
+    }
+
+    fn validate_ancestor_dacl(
+        dacl: AclPtr,
+        process_sid: Sid,
+        system_sid: Sid,
+        admins_sid: Sid,
+        users_sid: Sid,
+        world_sid: Sid,
+        trusted_installer_sid: Sid,
+    ) -> Result<(), ArtifactResolveError> {
+        validate_dacl_with_mask(
+            dacl,
+            process_sid,
+            system_sid,
+            admins_sid,
+            users_sid,
+            world_sid,
+            trusted_installer_sid,
+            ANCESTOR_FORBIDDEN_WRITE_OR_DELETE_MASK,
+        )
+    }
+
+    fn validate_dacl_with_mask(
+        dacl: AclPtr,
+        process_sid: Sid,
+        system_sid: Sid,
+        admins_sid: Sid,
+        users_sid: Sid,
+        world_sid: Sid,
+        trusted_installer_sid: Sid,
+        forbidden_mask: u32,
     ) -> Result<(), ArtifactResolveError> {
         if dacl.is_null() {
             return Err(ArtifactResolveError::InvalidTrustConfig(
@@ -1531,7 +1592,7 @@ mod windows_trust_io {
             }
             if header.ace_type == ACCESS_ALLOWED_ACE_TYPE {
                 let mapped_mask = map_file_rights(mask);
-                let grants_write_or_delete = (mapped_mask & FORBIDDEN_WRITE_OR_DELETE_MASK) != 0;
+                let grants_write_or_delete = (mapped_mask & forbidden_mask) != 0;
                 let trusted_write_principal = sid_equal_bounded(sid_ptr, process_sid)
                     || sid_equal_bounded(sid_ptr, system_sid)
                     || sid_equal_bounded(sid_ptr, admins_sid)
@@ -1570,7 +1631,7 @@ mod windows_trust_io {
                 // more-specific diagnostic for the common insecure ACL case.
                 let broad =
                     sid_equal_bounded(sid_ptr, users_sid) || sid_equal_bounded(sid_ptr, world_sid);
-                if is_forbidden_broad_principal(mask, broad) {
+                if is_forbidden_broad_principal_with_mask(mask, broad, forbidden_mask) {
                     return Err(ArtifactResolveError::InvalidTrustConfig(
                         "windows_acl_broad_principal_write_access",
                     ));
@@ -1793,7 +1854,7 @@ mod windows_trust_io {
             admins.as_mut_ptr().cast(),
             trusted_installer.as_mut_ptr().cast(),
         )?;
-        validate_dacl(
+        validate_ancestor_dacl(
             dacl,
             process_sid.as_ptr(),
             system.as_mut_ptr().cast(),
@@ -2175,6 +2236,51 @@ mod windows_trust_io {
                 mapped & FORBIDDEN_WRITE_OR_DELETE_MASK,
                 FORBIDDEN_WRITE_OR_DELETE_MASK
             );
+        }
+
+        #[test]
+        fn ancestor_directory_policy_allows_child_creation_but_rejects_child_deletion() {
+            let process_sid = current_process_user_sid().unwrap();
+            let mut system = well_known_sid(22).unwrap();
+            let mut admins = well_known_sid(26).unwrap();
+            let mut users = well_known_sid(27).unwrap();
+            let mut world = well_known_sid(1).unwrap();
+            let mut trusted_installer = trusted_installer_sid().unwrap();
+            let mut acl_storage = AlignedBuffer::new(1024);
+            let acl = acl_storage.as_mut_ptr().cast::<Acl>();
+            assert_ne!(unsafe { InitializeAcl(acl, 1024, 2) }, 0);
+            assert_ne!(
+                unsafe { AddAccessAllowedAce(acl, 2, FILE_APPEND_DATA, users.as_mut_ptr().cast()) },
+                0
+            );
+            validate_ancestor_dacl(
+                acl,
+                process_sid.as_ptr(),
+                system.as_mut_ptr().cast(),
+                admins.as_mut_ptr().cast(),
+                users.as_mut_ptr().cast(),
+                world.as_mut_ptr().cast(),
+                trusted_installer.as_mut_ptr().cast(),
+            )
+            .unwrap();
+
+            let mut delete_acl_storage = AlignedBuffer::new(1024);
+            let delete_acl = delete_acl_storage.as_mut_ptr().cast::<Acl>();
+            assert_ne!(unsafe { InitializeAcl(delete_acl, 1024, 2) }, 0);
+            assert_ne!(
+                unsafe { AddAccessAllowedAce(delete_acl, 2, FILE_DELETE_CHILD, users.as_mut_ptr().cast()) },
+                0
+            );
+            assert!(validate_ancestor_dacl(
+                delete_acl,
+                process_sid.as_ptr(),
+                system.as_mut_ptr().cast(),
+                admins.as_mut_ptr().cast(),
+                users.as_mut_ptr().cast(),
+                world.as_mut_ptr().cast(),
+                trusted_installer.as_mut_ptr().cast(),
+            )
+            .is_err());
         }
 
         #[test]
