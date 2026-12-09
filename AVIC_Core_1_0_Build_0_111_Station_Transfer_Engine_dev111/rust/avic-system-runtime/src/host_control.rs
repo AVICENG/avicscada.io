@@ -2266,7 +2266,54 @@ impl HostControlRequest {
             } => match instance_state.as_ref() {
                 Some((table, _)) => table
                     .station_instance_inventory(&installation_id, &project_id, &station_id)
-                    .map(Value::Array),
+                    .and_then(|instances| {
+                        let mut inventory = Vec::with_capacity(instances.len());
+                        for mut instance in instances {
+                            let worker_id = instance
+                                .get("worker_id")
+                                .and_then(Value::as_str)
+                                .filter(|value| !value.is_empty())
+                                .ok_or("station_inventory_invalid_worker_id")?
+                                .to_owned();
+
+                            let supervisor = match supervisor.status(&worker_id) {
+                                Ok(status) => {
+                                    let binding = supervisor
+                                        .runtime_binding(&worker_id)
+                                        .map_err(|_| "supervisor_error")?;
+                                    let worker = worker_inventory_value(&status, &binding, registry);
+                                    let artifact_generation = instance
+                                        .get("artifact_generation")
+                                        .and_then(Value::as_u64)
+                                        .ok_or("station_inventory_invalid_artifact_generation")?;
+                                    let worker_generation = worker
+                                        .get("generation")
+                                        .and_then(Value::as_u64)
+                                        .ok_or("supervisor_generation_unavailable")?;
+                                    serde_json::json!({
+                                        "availability": "available",
+                                        "generation_matches_artifact": worker_generation == artifact_generation,
+                                        "worker": worker
+                                    })
+                                }
+                                Err(crate::SupervisorError::UnknownWorker(_)) => {
+                                    serde_json::json!({
+                                        "availability": "not_registered",
+                                        "generation_matches_artifact": null,
+                                        "worker": null
+                                    })
+                                }
+                                Err(_) => return Err("supervisor_error"),
+                            };
+
+                            let object = instance
+                                .as_object_mut()
+                                .ok_or("station_inventory_invalid_record")?;
+                            object.insert("supervisor".to_owned(), supervisor);
+                            inventory.push(instance);
+                        }
+                        Ok(Value::Array(inventory))
+                    }),
                 None => Err("durable_instance_state_unavailable"),
             },
             HostControlOperation::WorkerStatus { worker_id } => {
