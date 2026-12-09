@@ -80,7 +80,6 @@ pub struct CommandRequest {
     pub operation: CommandOperation,
     pub generation: u64,
     pub fencing_epoch: u64,
-    pub priority: CommandPriority,
     pub value: CommandValue,
     pub deadline_ns: u64,
 }
@@ -168,6 +167,7 @@ pub fn admit_command(
     lease: Option<&AccessLease>,
     arbitration: &ArbitrationSnapshot,
     point: &PointContract,
+    trusted_priority: CommandPriority,
     now_ns: u64,
 ) -> Result<AdmittedCommand, AdmissionFailure> {
     let deny = |stage, reason| Err(AdmissionFailure { stage, reason });
@@ -217,7 +217,7 @@ pub fn admit_command(
         if owner.command_id == request.command_id {
             return deny(AdmissionStage::Arbitration, AdmissionDenial::CommandAlreadyOwned);
         }
-        if request.priority <= owner.priority {
+        if trusted_priority <= owner.priority {
             return deny(AdmissionStage::Arbitration, AdmissionDenial::PriorityNotPermitted);
         }
     }
@@ -256,7 +256,7 @@ pub fn admit_command(
         point_id: request.point_id.clone(),
         generation: request.generation,
         fencing_epoch: request.fencing_epoch,
-        priority: request.priority,
+        priority: trusted_priority,
         value: request.value,
         validated_at_ns: now_ns,
     })
@@ -275,7 +275,6 @@ mod tests {
             operation: CommandOperation::Write,
             generation: 9,
             fencing_epoch: 4,
-            priority: CommandPriority::Operator,
             value: CommandValue::Boolean(true),
             deadline_ns: 50_000,
         };
@@ -308,7 +307,7 @@ mod tests {
     #[test]
     fn admits_only_after_lease_arbitration_and_validation() {
         let (request, lease, arbitration, point) = fixture();
-        let admitted = admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap();
+        let admitted = admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10).unwrap();
         assert_eq!(admitted.command_id, "cmd-001");
         assert_eq!(admitted.lease_id, "lease-001");
         assert_eq!(admitted.generation, 9);
@@ -319,11 +318,11 @@ mod tests {
     fn rejects_missing_expired_revoked_and_wrong_scope_leases() {
         let (request, mut lease, arbitration, point) = fixture();
         assert_eq!(
-            admit_command(&request, None, &arbitration, &point, 10).unwrap_err().reason,
+            admit_command(&request, None, &arbitration, &point, CommandPriority::Operator, 10).unwrap_err().reason,
             AdmissionDenial::LeaseMissing
         );
         assert_eq!(
-            admit_command(&request, Some(&lease), &arbitration, &point, 100_000).unwrap_err().reason,
+            admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 100_000).unwrap_err().reason,
             AdmissionDenial::LeaseExpired
         );
         lease.revoked = true;
@@ -414,7 +413,7 @@ mod tests {
     #[test]
     fn admission_has_no_dispatch_or_point_mutation_side_effect() {
         let (request, lease, arbitration, point) = fixture();
-        let first = admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap();
+        let first = admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10).unwrap();
         let second = admit_command(&request, Some(&lease), &arbitration, &point, 10).unwrap();
         assert_eq!(first, second);
     }
