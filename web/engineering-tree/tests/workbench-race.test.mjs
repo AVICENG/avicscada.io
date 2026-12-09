@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createConnection } from "node:net";
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -323,6 +323,8 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     const pointRow = page.locator(".tree-row").filter({ hasText: "Supply Air Temperature" });
     await pointRow.waitFor({ state: "visible" });
     await expectText(pointRow, /21\.5 good/);
+    await mkdir("test-results", { recursive: true });
+    await page.screenshot({ path: "test-results/modbus-simulator-workbench.png", fullPage: true });
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
