@@ -50,6 +50,14 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Run browser race regression
         run: node --test web/engineering-tree/tests/workbench-race.test.mjs
+      - name: Upload Modbus simulator Workbench screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: avic-modbus-simulator-workbench
+          path: test-results/modbus-simulator-workbench.png
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Check required static assets
         run: |
           test -s web/engineering-tree/index.html
