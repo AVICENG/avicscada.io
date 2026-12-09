@@ -1404,6 +1404,80 @@ mod tests {
         runtime.shutdown().unwrap();
     }
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn supervisor_inventory_flows_through_authenticated_uds_to_workbench_api() {
+        use avic_system_runtime::{
+            host_control_runtime::HostControlRuntime,
+            host_control_uds::{UdsHostControlClient, UdsHostControlConfig, UdsHostControlServer, UdsPeerCredentials},
+        };
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::thread;
+
+        let runtime_directory = tempfile::tempdir().unwrap();
+        let host_uid = unsafe { libc::geteuid() };
+        let host_gid = unsafe { libc::getegid() };
+        let server = UdsHostControlServer::bind(UdsHostControlConfig {
+            socket_path: runtime_directory.path().join("runtime-host.sock"),
+            host_uid,
+            allowed_peers: vec![UdsPeerCredentials { uid: host_uid, gid: host_gid }],
+            connection_workers: 2,
+            request_timeout: Duration::from_secs(2),
+        })
+        .unwrap();
+        let runtime = HostControlRuntime::start(|| Ok(avic_system_runtime::WorkerSupervisor::new())).unwrap();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let server_shutdown = Arc::clone(&shutdown);
+        let join = thread::spawn(move || server.run(runtime.client(), server_shutdown).unwrap());
+
+        let remote = Arc::new(
+            UdsHostControlClient::new(
+                runtime_directory.path().join("runtime-host.sock"),
+                UdsPeerCredentials { uid: host_uid, gid: host_gid },
+            )
+            .unwrap(),
+        );
+        let supervisors = SupervisorWorkerRegistry::new();
+        supervisors
+            .register(
+                SupervisorStationKey {
+                    project_id: "site-a".to_owned(),
+                    application_id: "scada-app".to_owned(),
+                    station_id: "station-a".to_owned(),
+                },
+                "install-a",
+                remote,
+            )
+            .unwrap();
+        let (app, _root) = fixture_router_with_supervisors(supervisors);
+        let principal = EngineeringPrincipal::new_scoped(
+            "supervisor-viewer",
+            [DRIVER_READ_SCOPE.to_owned()],
+            ["install-a".to_owned()],
+            ["site-a".to_owned()],
+            [("site-a".to_owned(), "station-a".to_owned())],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/supervisor/workers")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let snapshot: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(snapshot["runtime_state"], "empty");
+        assert_eq!(snapshot["workers"], serde_json::json!([]));
+
+        shutdown.store(true, Ordering::Release);
+        join.join().unwrap();
+        runtime.shutdown().unwrap();
+    }
+
     #[tokio::test]
     async fn supervisor_inventory_requires_installation_grant() {
         let runtime = avic_system_runtime::host_control_runtime::HostControlRuntime::start(|| {
