@@ -13,11 +13,6 @@ use avic_engineering_api::{
     router_with_transactional_store_and_supervisor_registry, EngineeringPrincipal,
     RuntimeStationRegistry, SupervisorWorkerRegistry,
 };
-use avic_system_runtime::host_control_runtime::HostControlRequestClient;
-#[cfg(target_os = "linux")]
-use avic_system_runtime::host_control_uds::{UdsHostControlClient, UdsPeerCredentials};
-#[cfg(windows)]
-use avic_system_runtime::host_control_named_pipe::NamedPipeHostControlClient;
 use avic_engineering_core::{
     transactional_engineering_store::{
         EngineeringSnapshotStoreError, TransactionalEngineeringStore,
@@ -25,6 +20,11 @@ use avic_engineering_core::{
     BlockTypeRegistry,
 };
 use avic_security_core::audit::{AuditChain, AuditError, AuditEvent};
+#[cfg(windows)]
+use avic_system_runtime::host_control_named_pipe::NamedPipeHostControlClient;
+use avic_system_runtime::host_control_runtime::HostControlRequestClient;
+#[cfg(target_os = "linux")]
+use avic_system_runtime::host_control_uds::{UdsHostControlClient, UdsPeerCredentials};
 use axum::{
     body::Body,
     extract::{Request, State},
@@ -132,9 +132,7 @@ fn verify_supervisor_client(
         "operation": "ping",
         "payload": {}
     }))
-    .map_err(|error| {
-        EngineeringHostError::SupervisorTransport(std::io::Error::other(error))
-    })?;
+    .map_err(|error| EngineeringHostError::SupervisorTransport(std::io::Error::other(error)))?;
     let response = client
         .request(body, Duration::from_secs(2))
         .map_err(EngineeringHostError::SupervisorTransport)?;
@@ -148,7 +146,9 @@ fn verify_supervisor_client(
         != Some(avic_system_runtime::host_control::HOST_CONTROL_CONTRACT)
         || response.get("version").and_then(serde_json::Value::as_u64)
             != Some(avic_system_runtime::host_control::HOST_CONTROL_VERSION)
-        || response.get("request_id").and_then(serde_json::Value::as_str)
+        || response
+            .get("request_id")
+            .and_then(serde_json::Value::as_str)
             != Some(request_id.as_str())
         || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
     {
