@@ -16,6 +16,8 @@ use avic_engineering_api::{
 use avic_system_runtime::host_control_runtime::HostControlRequestClient;
 #[cfg(target_os = "linux")]
 use avic_system_runtime::host_control_uds::{UdsHostControlClient, UdsPeerCredentials};
+#[cfg(windows)]
+use avic_system_runtime::host_control_named_pipe::NamedPipeHostControlClient;
 use avic_engineering_core::{
     transactional_engineering_store::{
         EngineeringSnapshotStoreError, TransactionalEngineeringStore,
@@ -198,6 +200,24 @@ impl EngineeringHost {
         expected_host: UdsPeerCredentials,
     ) -> Result<(), EngineeringHostError> {
         let client = UdsHostControlClient::new(socket_path, expected_host)
+            .map_err(EngineeringHostError::SupervisorTransport)?;
+        self.supervisors
+            .register(key, installation_id, Arc::new(client))
+            .map_err(EngineeringHostError::SupervisorRegistry)
+    }
+
+    /// Register the separate Windows Runtime Host process over its local
+    /// SID-verified Named Pipe. Call only from the trusted deployment/lifecycle
+    /// owner with the exact service SID provisioned for this installation.
+    #[cfg(windows)]
+    pub fn register_supervisor_named_pipe_station(
+        &self,
+        key: avic_engineering_api::SupervisorStationKey,
+        installation_id: impl Into<String>,
+        pipe_name: String,
+        expected_host_sid: String,
+    ) -> Result<(), EngineeringHostError> {
+        let client = NamedPipeHostControlClient::new(pipe_name, expected_host_sid)
             .map_err(EngineeringHostError::SupervisorTransport)?;
         self.supervisors
             .register(key, installation_id, Arc::new(client))
