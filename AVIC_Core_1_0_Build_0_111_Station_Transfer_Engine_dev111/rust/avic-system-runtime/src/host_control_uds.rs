@@ -706,7 +706,8 @@ mod tests {
             uid: unsafe { libc::geteuid() },
             gid: unsafe { libc::getegid() },
         };
-        let remote = UdsHostControlClient::new(directory.join("runtime.sock"), expected_peer).unwrap();
+        let remote =
+            UdsHostControlClient::new(directory.join("runtime.sock"), expected_peer).unwrap();
         let response = remote.request(body, Duration::from_secs(2)).unwrap();
         let response: serde_json::Value = serde_json::from_slice(&response).unwrap();
         assert_eq!(response["request_id"], "uds-test-01");
