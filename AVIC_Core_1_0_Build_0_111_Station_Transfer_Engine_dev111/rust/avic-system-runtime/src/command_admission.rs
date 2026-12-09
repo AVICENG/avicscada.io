@@ -344,7 +344,7 @@ mod tests {
                 &arbitration,
                 &point,
                 CommandPriority::Operator,
-                100_000
+                100_000,
             )
             .unwrap_err()
             .reason,
@@ -358,7 +358,7 @@ mod tests {
                 &arbitration,
                 &point,
                 CommandPriority::Operator,
-                10
+                10,
             )
             .unwrap_err()
             .reason,
@@ -373,7 +373,7 @@ mod tests {
                 &arbitration,
                 &point,
                 CommandPriority::Operator,
-                10
+                10,
             )
             .unwrap_err()
             .reason,
@@ -392,7 +392,7 @@ mod tests {
                 &arbitration,
                 &point,
                 CommandPriority::Operator,
-                10
+                10,
             )
             .unwrap_err()
             .reason,
@@ -407,7 +407,7 @@ mod tests {
                 &arbitration,
                 &point,
                 CommandPriority::Operator,
-                10
+                10,
             )
             .unwrap_err()
             .reason,
@@ -426,7 +426,7 @@ mod tests {
                 &arbitration,
                 &point,
                 CommandPriority::Operator,
-                10
+                10,
             )
             .unwrap_err()
             .reason,
@@ -445,7 +445,7 @@ mod tests {
                 &arbitration,
                 &point,
                 CommandPriority::Operator,
-                10
+                10,
             )
             .unwrap_err()
             .reason,
@@ -460,7 +460,7 @@ mod tests {
                 &arbitration,
                 &point,
                 CommandPriority::Operator,
-                10
+                10,
             )
             .unwrap_err()
             .reason,
@@ -475,7 +475,7 @@ mod tests {
                 &arbitration,
                 &point,
                 CommandPriority::Operator,
-                10
+                10,
             )
             .unwrap_err()
             .reason,
@@ -494,7 +494,7 @@ mod tests {
                 &arbitration,
                 &point,
                 CommandPriority::Operator,
-                10
+                10,
             )
             .unwrap_err()
             .reason,
@@ -512,7 +512,7 @@ mod tests {
                 &arbitration,
                 &point,
                 CommandPriority::Operator,
-                10
+                10,
             )
             .unwrap_err()
             .reason,
@@ -526,7 +526,7 @@ mod tests {
                 &arbitration,
                 &point,
                 CommandPriority::Operator,
-                10
+                10,
             )
             .unwrap_err()
             .reason,
