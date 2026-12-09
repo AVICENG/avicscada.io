@@ -105,6 +105,13 @@ pub struct BitSlice {
     pub number_of_bits: u8,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PhysicalRange {
+    first: u16,
+    last: u16,
+    bit_slice: Option<BitSlice>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModbusPointMapping {
@@ -157,10 +164,8 @@ impl ModbusMappingContract {
         let mut point_ids = BTreeSet::new();
         let mut physical_groups: BTreeMap<PhysicalAddress, Vec<&ModbusPointMapping>> =
             BTreeMap::new();
-        let mut physical_ranges: BTreeMap<
-            (u8, RegisterSpace),
-            Vec<(u16, u16, Option<BitSlice>)>,
-        > = BTreeMap::new();
+        let mut physical_ranges: BTreeMap<(u8, RegisterSpace), Vec<PhysicalRange>> =
+            BTreeMap::new();
         for mapping in &self.mappings {
             if mapping.point_id.trim().is_empty()
                 || mapping.point_id.len() > 128
@@ -218,7 +223,11 @@ impl ModbusMappingContract {
             physical_ranges
                 .entry((mapping.physical.unit_id, mapping.physical.space))
                 .or_default()
-                .push((mapping.physical.pdu_address, last_address, mapping.bit_slice));
+                .push(PhysicalRange {
+                    first: mapping.physical.pdu_address,
+                    last: last_address,
+                    bit_slice: mapping.bit_slice,
+                });
             physical_groups
                 .entry(mapping.physical)
                 .or_default()
@@ -247,22 +256,32 @@ impl ModbusMappingContract {
             }
         }
         for ranges in physical_ranges.values_mut() {
-            ranges.sort_by_key(|range| range.0);
-            for index in 0..ranges.len() {
-                for next in (index + 1)..ranges.len() {
-                    if ranges[next].0 > ranges[index].1 {
-                        break;
-                    }
-                    // Multiple bit slices may share exactly one register; their
-                    // bit masks were checked above. Every other overlap is ambiguous.
-                    if ranges[index].0 == ranges[next].0
-                        && ranges[index].2.is_some()
-                        && ranges[next].2.is_some()
-                    {
-                        continue;
-                    }
-                    return Err(ModbusMappingError::DuplicatePhysicalMapping);
+            ranges.sort_by_key(|range| range.first);
+            let mut active_start: Option<u16> = None;
+            let mut active_end = 0u16;
+            let mut active_group_is_bit_slices = false;
+            for range in ranges.iter() {
+                let starts_new_group = match active_start {
+                    Some(_) => range.first > active_end,
+                    None => true,
+                };
+                if starts_new_group {
+                    active_start = Some(range.first);
+                    active_end = range.last;
+                    active_group_is_bit_slices = range.bit_slice.is_some();
+                    continue;
                 }
+                // Multiple bit slices may share exactly one register; their
+                // bit masks were checked above. Every other overlap is ambiguous.
+                if active_start == Some(active_end)
+                    && range.first == active_end
+                    && range.last == active_end
+                    && active_group_is_bit_slices
+                    && range.bit_slice.is_some()
+                {
+                    continue;
+                }
+                return Err(ModbusMappingError::DuplicatePhysicalMapping);
             }
         }
         Ok(())
@@ -392,21 +411,29 @@ pub fn decode_mapping(
         ))),
         ModbusValueType::U64 => {
             let value = u64::from_be_bytes(bytes[0..8].try_into().unwrap());
-            if value > (1u64 << 53) {
+            if !integer_exactly_representable_as_f64(value) {
                 return Err(ModbusMappingError::IntegerPrecisionLoss);
             }
             value as f64
         }
         ModbusValueType::I64 => {
             let value = i64::from_be_bytes(bytes[0..8].try_into().unwrap());
-            if value.unsigned_abs() > (1u64 << 53) {
+            if !integer_exactly_representable_as_f64(value.unsigned_abs()) {
                 return Err(ModbusMappingError::IntegerPrecisionLoss);
             }
             value as f64
-        },
+        }
         ModbusValueType::F64 => f64::from_bits(u64::from_be_bytes(bytes[0..8].try_into().unwrap())),
     };
     apply_conversion(numeric, mapping.scale, mapping.offset)
+}
+
+fn integer_exactly_representable_as_f64(value: u64) -> bool {
+    if value == 0 {
+        return true;
+    }
+    let significant_bits = u64::BITS - value.leading_zeros();
+    significant_bits <= 53 || value.trailing_zeros() >= significant_bits - 53
 }
 
 fn apply_conversion(value: f64, scale: f64, offset: f64) -> Result<f64, ModbusMappingError> {
@@ -534,14 +561,59 @@ mod tests {
             Ok(9_007_199_254_740_992.0)
         );
         assert_eq!(
+            decode_mapping(&unsigned, &[0x0040, 0, 0, 0]),
+            Ok(18_014_398_509_481_984.0)
+        );
+        assert_eq!(
             decode_mapping(&unsigned, &[0x0020, 0, 0, 1]),
             Err(ModbusMappingError::IntegerPrecisionLoss)
         );
 
         unsigned.value_type = ModbusValueType::I64;
         assert_eq!(
-            decode_mapping(&unsigned, &[0xffe0, 0, 0, 0]),
+            decode_mapping(&unsigned, &[0x8000, 0, 0, 0]),
+            Ok(-9_223_372_036_854_775_808.0)
+        );
+        assert_eq!(
+            decode_mapping(&unsigned, &[0xffdf, 0xffff, 0xffff, 0xffff]),
             Err(ModbusMappingError::IntegerPrecisionLoss)
+        );
+    }
+
+    #[test]
+    fn validates_register_range_boundaries_and_separate_physical_domains() {
+        let mut last_valid = mapping(65_532, ModbusValueType::U64);
+        assert_eq!(
+            ModbusMappingContract {
+                schema_version: 1,
+                mappings: vec![last_valid.clone()],
+            }
+            .validate(),
+            Ok(())
+        );
+        last_valid.physical.pdu_address = 65_533;
+        assert_eq!(
+            ModbusMappingContract {
+                schema_version: 1,
+                mappings: vec![last_valid],
+            }
+            .validate(),
+            Err(ModbusMappingError::InvalidAddress)
+        );
+
+        let mut other_unit = mapping(0, ModbusValueType::U32);
+        other_unit.point_id = "point.other_unit".into();
+        other_unit.physical.unit_id = 8;
+        let mut other_space = mapping(0, ModbusValueType::U32);
+        other_space.point_id = "point.other_space".into();
+        other_space.physical.space = RegisterSpace::InputRegister;
+        assert_eq!(
+            ModbusMappingContract {
+                schema_version: 1,
+                mappings: vec![mapping(0, ModbusValueType::U32), other_unit, other_space],
+            }
+            .validate(),
+            Ok(())
         );
     }
 

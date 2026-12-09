@@ -68,7 +68,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           cmake --build build/snmp-c-worker --parallel 2
-          ctest --test-dir build/snmp-c-worker --output-on-failure
+          ctest --test-dir build/snmp-c-worker --output-on-failure --timeout 90
 
       - name: Configure, build and test SNMP Worker (Windows UCRT64)
         if: runner.os == 'Windows'
@@ -76,7 +76,7 @@ jobs:
         run: |
           cmake -G Ninja -S native-workers/snmp-c-worker -B build/snmp-c-worker -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
           cmake --build build/snmp-c-worker --parallel 2
-          ctest --test-dir build/snmp-c-worker --output-on-failure
+          ctest --test-dir build/snmp-c-worker --output-on-failure --timeout 90
 
   sanitizer:
     name: SNMP C Worker / ASan + UBSan

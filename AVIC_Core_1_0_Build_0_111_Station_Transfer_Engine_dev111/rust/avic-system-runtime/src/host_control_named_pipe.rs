@@ -1029,7 +1029,9 @@ mod tests {
         }))
         .unwrap();
         let remote = NamedPipeHostControlClient::new(name.clone(), sid.clone()).unwrap();
-        let response = remote.request(body.clone(), Duration::from_secs(2)).unwrap();
+        let response = remote
+            .request(body.clone(), Duration::from_secs(2))
+            .unwrap();
         let response: serde_json::Value = serde_json::from_slice(&response).unwrap();
         assert_eq!(response["request_id"], "named-pipe-test-01");
         assert_eq!(response["ok"], true);

@@ -1814,14 +1814,16 @@ mod windows_trust_io {
             .duration_since(std::time::UNIX_EPOCH)
             .expect("system clock must be after UNIX epoch")
             .as_nanos();
-        let drive = std::env::var_os("SystemDrive").or_else(|| {
-            std::env::var_os("USERPROFILE").and_then(|profile| {
-                std::path::Path::new(&profile)
-                    .components()
-                    .next()
-                    .map(|component| component.as_os_str().to_os_string())
+        let drive = std::env::var_os("SystemDrive")
+            .or_else(|| {
+                std::env::var_os("USERPROFILE").and_then(|profile| {
+                    std::path::Path::new(&profile)
+                        .components()
+                        .next()
+                        .map(|component| component.as_os_str().to_os_string())
+                })
             })
-        }).expect("Windows test runner must provide SystemDrive or USERPROFILE");
+            .expect("Windows test runner must provide SystemDrive or USERPROFILE");
         let drive = drive.to_string_lossy();
         let drive = drive.trim_end_matches(|character| character == '\\' || character == '/');
         let path = std::path::PathBuf::from(format!(
