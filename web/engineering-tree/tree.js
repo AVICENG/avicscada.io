@@ -276,11 +276,41 @@ async function loadDriverInterface(node,host,note) {
     pointsTable.append(pointsBody);host.append(pointsTable);
     const runtimeTitle=document.createElement("h3");runtimeTitle.className="section-title";runtimeTitle.textContent="Supervisor Runtime";host.append(runtimeTitle);
     const runtimePanel=document.createElement("div");runtimePanel.className="supervisor-runtime-unavailable";
-    const runtimeState=document.createElement("strong");runtimeState.textContent="Runtime API not connected";
-    const runtimeDetail=document.createElement("p");runtimeDetail.textContent="Достоверное состояние C Worker пока не публикуется в Engineering API. Ниже перечислены данные, которые должны поступать непосредственно из Rust Supervisor, а не вычисляться в браузере.";
-    const runtimeFields=document.createElement("div");runtimeFields.className="supervisor-runtime-fields";
-    for(const field of ["Worker lifecycle / health","Process identity (PID + OS identity)","Artifact Generation / Runtime Generation","Session / lease / epoch","Watchdog / restart count","Data Plane binding state"]) {const item=document.createElement("span");item.textContent=field;runtimeFields.append(item);}
-    runtimePanel.append(runtimeState,runtimeDetail,runtimeFields);host.append(runtimePanel);
+    const runtimeState=document.createElement("strong");runtimeState.textContent="Получение состояния Supervisor…";
+    const runtimeDetail=document.createElement("p");runtimeDetail.textContent="Данные запрашиваются у Rust Supervisor через защищённый Host Control.";
+    runtimePanel.append(runtimeState,runtimeDetail);host.append(runtimePanel);
+    try {
+      const snapshot=await getJson("/api/v1/projects/"+encodeURIComponent(projectId)+"/applications/"+encodeURIComponent(appId)+"/stations/"+encodeURIComponent(stationId)+"/supervisor/workers");
+      if(!isCurrentView(viewEpoch) || state.projectId!==projectId || state.selected?.node_id!==node.node_id || !host.isConnected) return;
+      runtimePanel.className="supervisor-runtime-panel";
+      runtimeState.textContent="Supervisor · "+snapshot.runtime_state;
+      runtimeDetail.textContent=snapshot.runtime_state==="empty"?"В этой Station пока нет зарегистрированных Driver Instances.":"Состояние получено непосредственно от Rust Supervisor. Generation сверяется с Artifact Generation.";
+      if(snapshot.workers?.length) {
+        const workerTable=document.createElement("table");workerTable.className="runtime-table";
+        const workerHead=document.createElement("thead");const workerHeader=document.createElement("tr");
+        for(const label of ["Driver Instance / Worker","Lifecycle","Process","PID","Artifact / Runtime Generation","Restarts","Runtime session"]) {const th=document.createElement("th");th.textContent=label;workerHeader.append(th);}
+        workerHead.append(workerHeader);workerTable.append(workerHead);
+        const workerBody=document.createElement("tbody");
+        for(const item of snapshot.workers) {
+          const status=item.supervisor||{};const worker=status.worker||{};
+          const row=document.createElement("tr");
+          const generation=status.availability==="available"?String(item.artifact_generation)+" / "+String(worker.generation):String(item.artifact_generation)+" / —";
+          const lifecycle=status.availability==="not_registered"?"not registered":(worker.lifecycle_state||"—");
+          const process=status.availability==="not_registered"?"not registered":(worker.state||"—");
+          const generationCell=status.generation_matches_artifact===false?generation+" · MISMATCH":generation;
+          const values=[(item.driver_instance_id||"—")+" / "+(item.worker_id||"—"),lifecycle,process,worker.pid??"—",generationCell,worker.restart_count??"—",item.runtime_session_attached===true?"attached":item.runtime_session_attached===false?"not attached":"—"];
+          for(const value of values){const td=document.createElement("td");td.textContent=String(value);row.append(td);}
+          workerBody.append(row);
+        }
+        workerTable.append(workerBody);host.append(workerTable);
+      }
+    } catch(supervisorError) {
+      if(!isAbortError(supervisorError) && isCurrentView(viewEpoch) && state.projectId===projectId && state.selected?.node_id===node.node_id && host.isConnected) {
+        runtimePanel.className="supervisor-runtime-unavailable";
+        runtimeState.textContent=supervisorError.status===403?"Нет доступа к Supervisor Runtime":"Supervisor Runtime недоступен";
+        runtimeDetail.textContent=supervisorError.status===503?"Host Control не зарегистрирован или Supervisor временно недоступен.":"Не удалось получить подтверждённое состояние: "+supervisorError.message;
+      }
+    }
   } catch(error) {
     if(!isAbortError(error) && isCurrentView(viewEpoch) && state.projectId===projectId && state.selected?.node_id===node.node_id && host.isConnected) note.textContent=error.status===403?"Нет разрешения engineering.driver.read для просмотра Driver Interface.":"Driver Interface API недоступен: "+error.message;
   }
