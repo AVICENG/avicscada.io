@@ -10,9 +10,10 @@
 //! after their authenticated deployment/activation sequence has completed.
 
 use avic_engineering_api::{
-    router_with_transactional_store_and_runtime_registry, EngineeringPrincipal,
-    RuntimeStationRegistry,
+    router_with_transactional_store_and_supervisor_registry, EngineeringPrincipal,
+    RuntimeStationRegistry, SupervisorWorkerRegistry,
 };
+use avic_system_runtime::host_control_runtime::HostControlClient;
 use avic_engineering_core::{
     transactional_engineering_store::{
         EngineeringSnapshotStoreError, TransactionalEngineeringStore,
@@ -107,6 +108,7 @@ pub struct EngineeringHost {
     store: TransactionalEngineeringStore,
     registry: BlockTypeRegistry,
     runtimes: RuntimeStationRegistry,
+    supervisors: SupervisorWorkerRegistry,
     authenticator: Arc<dyn EngineeringAuthenticator>,
     audit: Arc<AuditChain>,
     bind_addr: SocketAddr,
@@ -147,6 +149,7 @@ impl EngineeringHost {
             store,
             registry,
             runtimes: RuntimeStationRegistry::new(),
+            supervisors: SupervisorWorkerRegistry::new(),
             authenticator,
             audit,
             bind_addr: config.bind_addr,
@@ -159,12 +162,31 @@ impl EngineeringHost {
         self.runtimes.clone()
     }
 
+    /// Cloneable registry handle for the Supervisor owner. Register a station
+    /// only after its Supervisor Host Control client is authenticated and ready.
+    /// This handle exposes read-only status to Engineering API; it never grants
+    /// browser-side process control.
+    pub fn supervisor_registry(&self) -> SupervisorWorkerRegistry {
+        self.supervisors.clone()
+    }
+
+    /// Register the trusted Host Control client for one exact station scope.
+    pub fn register_supervisor_station(
+        &self,
+        key: avic_engineering_api::SupervisorStationKey,
+        installation_id: impl Into<String>,
+        client: HostControlClient,
+    ) -> Result<(), avic_engineering_api::SupervisorRegistryError> {
+        self.supervisors.register(key, installation_id, client)
+    }
+
     /// Build the authenticated, read-only Engineering API router.
     pub fn router(&self) -> Router {
-        router_with_transactional_store_and_runtime_registry(
+        router_with_transactional_store_and_supervisor_registry(
             self.store.clone(),
             self.registry.clone(),
             self.runtimes.clone(),
+            self.supervisors.clone(),
         )
         .route("/", get(workbench_index))
         .route("/tree.css", get(workbench_stylesheet))
