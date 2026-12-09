@@ -1600,6 +1600,20 @@ mod windows_trust_io {
             "could not disable inherited test ACLs: {}",
             String::from_utf8_lossy(&inheritance.stderr)
         );
+        // Windows CI runners may expose an explicit Authenticated Users
+        // append ACE on the temp root even after inheritance is disabled.
+        // Remove that grant from this test-only trust fixture; production
+        // validation continues to reject the same ACE on real artifacts.
+        let remove_authenticated_users = Command::new("icacls.exe")
+            .arg(path)
+            .args(["/remove:g", "*S-1-5-11"])
+            .output()
+            .expect("icacls.exe must be available on the Windows test runner");
+        assert!(
+            remove_authenticated_users.status.success(),
+            "could not remove Authenticated Users from test trust ACL: {}",
+            String::from_utf8_lossy(&remove_authenticated_users.stderr)
+        );
         for grant in [
             format!("*{process_sid}:(OI)(CI)F"),
             "*S-1-5-18:(OI)(CI)F".to_owned(),
