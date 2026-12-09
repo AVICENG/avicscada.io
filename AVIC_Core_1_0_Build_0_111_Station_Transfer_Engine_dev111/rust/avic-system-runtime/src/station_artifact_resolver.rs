@@ -1555,18 +1555,32 @@ mod windows_trust_io {
             !process_sid.starts_with('<'),
             "could not resolve test process SID"
         );
-        let grants =
-            format!("*{process_sid}:(OI)(CI)F *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F");
-        let output = Command::new("icacls.exe")
+        let inheritance = Command::new("icacls.exe")
             .arg(path)
-            .args(["/inheritance:r", "/grant:r", &grants])
+            .arg("/inheritance:r")
             .output()
             .expect("icacls.exe must be available on the Windows test runner");
         assert!(
-            output.status.success(),
-            "could not secure test trust directory: {}",
-            String::from_utf8_lossy(&output.stderr)
+            inheritance.status.success(),
+            "could not disable inherited test ACLs: {}",
+            String::from_utf8_lossy(&inheritance.stderr)
         );
+        for grant in [
+            format!("*{process_sid}:(OI)(CI)F"),
+            "*S-1-5-18:(OI)(CI)F".to_owned(),
+            "*S-1-5-32-544:(OI)(CI)F".to_owned(),
+        ] {
+            let output = Command::new("icacls.exe")
+                .arg(path)
+                .args(["/grant:r", &grant])
+                .output()
+                .expect("icacls.exe must be available on the Windows test runner");
+            assert!(
+                output.status.success(),
+                "could not grant protected test ACL {grant}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
     }
 
     pub(super) fn verify_handle_security(handle: Handle) -> Result<(), ArtifactResolveError> {
