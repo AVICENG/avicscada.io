@@ -1417,8 +1417,8 @@ mod tests {
 
         let runtime_directory = tempfile::tempdir().unwrap();
         let directory_metadata = std::fs::metadata(runtime_directory.path()).unwrap();
-        let host_uid = directory_metadata.uid() as u32;
-        let host_gid = directory_metadata.gid() as u32;
+        let host_uid = directory_metadata.uid();
+        let host_gid = directory_metadata.gid();
         let server = UdsHostControlServer::bind(UdsHostControlConfig {
             socket_path: runtime_directory.path().join("runtime-host.sock"),
             host_uid,
