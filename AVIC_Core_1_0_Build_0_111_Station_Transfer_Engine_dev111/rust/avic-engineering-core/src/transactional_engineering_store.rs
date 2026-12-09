@@ -276,9 +276,11 @@ impl TransactionalEngineeringStore {
         }
         let (generation, mut snapshot, _) = self
             .load_current(registry)?
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "no committed engineering generation".into(),
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "no committed engineering generation".into(),
+                )
+            })?;
         if generation != batch.expected_generation {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "engineering generation conflict".into(),
@@ -289,21 +291,26 @@ impl TransactionalEngineeringStore {
                 "project scope mismatch".into(),
             ));
         }
-        let application = snapshot.project.applications.iter()
+        let application = snapshot
+            .project
+            .applications
+            .iter()
             .find(|item| item.id == batch.application_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "application not found".into(),
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("application not found".into())
+            })?;
         if application.revision != batch.expected_application_revision {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "application revision conflict".into(),
             ));
         }
-        let document = snapshot.stations.iter_mut()
+        let document = snapshot
+            .stations
+            .iter_mut()
             .find(|item| item.application_id == batch.application_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "station document not found".into(),
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("station document not found".into())
+            })?;
         if document.project_id != batch.project_id
             || document.revision != batch.expected_document_revision
             || document.application_revision != batch.expected_application_revision
@@ -313,41 +320,55 @@ impl TransactionalEngineeringStore {
             ));
         }
         let original_document = document.clone();
-        let station = document.stations.iter_mut()
+        let station = document
+            .stations
+            .iter_mut()
             .find(|item| item.id == batch.station_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "station not found".into(),
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("station not found".into())
+            })?;
         if station.revision != batch.expected_station_revision {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "station revision conflict".into(),
             ));
         }
-        let network = station.networks.iter()
+        let network = station
+            .networks
+            .iter()
             .find(|item| item.id == batch.network_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "network not found".into(),
-            ))?;
-        let driver = network.drivers.iter()
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("network not found".into())
+            })?;
+        let driver = network
+            .drivers
+            .iter()
             .find(|item| item.id == batch.driver_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "driver does not belong to network".into(),
-            ))?;
-        let device = driver.devices.iter()
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "driver does not belong to network".into(),
+                )
+            })?;
+        let device = driver
+            .devices
+            .iter()
             .find(|item| item.id == batch.device_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "device does not belong to driver".into(),
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "device does not belong to driver".into(),
+                )
+            })?;
         if device.protocol_address != batch.device_protocol_address {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "device protocol address mismatch".into(),
             ));
         }
-        let manifest = document.driver_catalog.iter()
+        let manifest = document
+            .driver_catalog
+            .iter()
             .find(|item| item.id == driver.manifest_id && item.version == driver.manifest_version)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "driver manifest not found".into(),
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("driver manifest not found".into())
+            })?;
         if manifest.protocol.0 != batch.protocol {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "protocol does not match installed driver manifest".into(),
@@ -385,15 +406,15 @@ impl TransactionalEngineeringStore {
             });
         }
         let expected_station_revision = station.revision;
-        station.revision = station.revision.checked_add(1)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "station revision overflow".into(),
-            ))?;
+        station.revision = station.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot("station revision overflow".into())
+        })?;
         let expected_document_revision = document.revision;
-        document.revision = document.revision.checked_add(1)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+        document.revision = document.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
                 "station document revision overflow".into(),
-            ))?;
+            )
+        })?;
         validate_station_write(
             &original_document,
             document,
@@ -406,8 +427,15 @@ impl TransactionalEngineeringStore {
                 expected_document_revision,
                 expected_station_revision,
             },
-        ).map_err(|error| EngineeringSnapshotStoreError::Station(format!("{error:?}")))?;
-        self.commit(transaction_id, Some(&generation), &snapshot, actor, registry)
+        )
+        .map_err(|error| EngineeringSnapshotStoreError::Station(format!("{error:?}")))?;
+        self.commit(
+            transaction_id,
+            Some(&generation),
+            &snapshot,
+            actor,
+            registry,
+        )
     }
 
     pub fn verify(&self) -> Result<(), EngineeringSnapshotStoreError> {
@@ -885,14 +913,18 @@ mod tests {
         let (mut snapshot, registry) = fixture();
         add_modbus_device(&mut snapshot);
         let store = TransactionalEngineeringStore::open(&root).unwrap();
-        store.commit("generation-1", None, &snapshot, "engineer", &registry).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
 
-        let committed = store.accept_physical_input_points(
-            "generation-2",
-            &modbus_acceptance("generation-1"),
-            "engineer",
-            &registry,
-        ).unwrap();
+        let committed = store
+            .accept_physical_input_points(
+                "generation-2",
+                &modbus_acceptance("generation-1"),
+                "engineer",
+                &registry,
+            )
+            .unwrap();
         assert_eq!(committed.transaction_id, "generation-2");
 
         let (generation, loaded, actor) = store.load_current(&registry).unwrap().unwrap();
@@ -902,28 +934,39 @@ mod tests {
         let station = &document.stations[0];
         assert_eq!(document.revision, 2);
         assert_eq!(station.revision, 2);
-        let point = station.points.iter().find(|point| point.id == "modbus.holding.40001").unwrap();
+        let point = station
+            .points
+            .iter()
+            .find(|point| point.id == "modbus.holding.40001")
+            .unwrap();
         assert_eq!(point.direction, PointDirection::Input);
         assert_eq!(point.access, PointAccess::ReadOnly);
-        assert_eq!(point.owner, PointOwner::Physical {
-            network_id: "network-1".into(),
-            driver_id: "driver-1".into(),
-            device_id: "device-1".into(),
-            source_binding: "holding_register:40001".into(),
-        });
+        assert_eq!(
+            point.owner,
+            PointOwner::Physical {
+                network_id: "network-1".into(),
+                driver_id: "driver-1".into(),
+                device_id: "device-1".into(),
+                source_binding: "holding_register:40001".into(),
+            }
+        );
 
         let tree = crate::engineering_tree_service::EngineeringTreeReadService::new_transactional(
             store.clone(),
             registry.clone(),
         );
-        let page = tree.children(
-            "p",
-            &crate::tree_api::TreeQuery {
-                parent_id: "application/a/station/s/networks/network/network-1/driver/driver-1/device/device-1".into(),
-                offset: 0,
-                limit: crate::tree_api::DEFAULT_PAGE_SIZE,
-            },
-        ).unwrap();
+        let page = tree
+            .children(
+                "p",
+                &crate::tree_api::TreeQuery {
+                    parent_id:
+                        "application/a/station/s/networks/network/network-1/driver/driver-1/device/device-1"
+                            .into(),
+                    offset: 0,
+                    limit: crate::tree_api::DEFAULT_PAGE_SIZE,
+                },
+            )
+            .unwrap();
         assert!(page.nodes.iter().any(|node| {
             node.kind == crate::tree_api::TreeNodeKind::Point
                 && node.node_id == "point/a/s/modbus.holding.40001"
@@ -942,14 +985,17 @@ mod tests {
 
         let mut wrong_address = modbus_acceptance("generation-1");
         wrong_address.device_protocol_address = "127.0.0.2:5020/unit/1".into();
-        assert!(store.accept_physical_input_points(
-            "generation-2", &wrong_address, "engineer", &registry
-        ).is_err());
+        assert!(store
+            .accept_physical_input_points("generation-2", &wrong_address, "engineer", &registry)
+            .is_err());
         let stale_generation = modbus_acceptance("not-current");
-        assert!(store.accept_physical_input_points(
-            "generation-2", &stale_generation, "engineer", &registry
-        ).is_err());
-        assert_eq!(store.load_current(&registry).unwrap().unwrap().0, "generation-1");
+        assert!(store
+            .accept_physical_input_points("generation-2", &stale_generation, "engineer", &registry)
+            .is_err());
+        assert_eq!(
+            store.load_current(&registry).unwrap().unwrap().0,
+            "generation-1"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
