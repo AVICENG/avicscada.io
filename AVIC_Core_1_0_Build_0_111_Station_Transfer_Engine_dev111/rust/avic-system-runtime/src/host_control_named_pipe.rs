@@ -8,7 +8,9 @@
 #![cfg(windows)]
 
 use crate::host_control::HostControlRequest;
-use crate::host_control_runtime::{HostControlClient, HostControlRequestClient, HostControlSubmitError};
+use crate::host_control_runtime::{
+    HostControlClient, HostControlRequestClient, HostControlSubmitError,
+};
 use crate::host_control_transport::{read_host_control_frame, write_host_control_frame};
 use serde_json::json;
 use std::io::{self, Read, Write};
@@ -69,14 +71,22 @@ impl NamedPipeHostControlClient {
             request_timeout: Duration::from_secs(5),
         };
         config.validate()?;
-        Ok(Self { pipe_name, expected_host_sid })
+        Ok(Self {
+            pipe_name,
+            expected_host_sid,
+        })
     }
 }
 
 impl HostControlRequestClient for NamedPipeHostControlClient {
     fn request(&self, body: Vec<u8>, timeout: Duration) -> io::Result<Vec<u8>> {
-        if body.is_empty() || body.len() > crate::host_control::MAX_HOST_CONTROL_FRAME_BYTES {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Host Control request size is invalid"));
+        if body.is_empty()
+            || body.len() > crate::host_control::MAX_HOST_CONTROL_FRAME_BYTES
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Host Control request size is invalid",
+            ));
         }
         let wide: Vec<u16> = self.pipe_name.encode_utf16().chain(Some(0)).collect();
         let deadline = Instant::now() + timeout;
@@ -102,14 +112,19 @@ impl HostControlRequestClient for NamedPipeHostControlClient {
                 return Err(error);
             }
             if Instant::now() >= deadline {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "Runtime Host named pipe connect deadline exceeded"));
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Runtime Host named pipe connect deadline exceeded",
+                ));
             }
             thread::sleep(Duration::from_millis(5));
         };
 
         let pipe = file.as_raw_handle() as HANDLE;
         let mut server_pid = 0u32;
-        if unsafe { GetNamedPipeServerProcessId(pipe, &mut server_pid) } == 0 || server_pid == 0 {
+        if unsafe { GetNamedPipeServerProcessId(pipe, &mut server_pid) } == 0
+            || server_pid == 0
+        {
             return Err(io::Error::last_os_error());
         }
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, server_pid) };
@@ -118,67 +133,123 @@ impl HostControlRequestClient for NamedPipeHostControlClient {
         }
         let process_handle = unsafe { OwnedHandle::from_raw_handle(process as RawHandle) };
         let mut token: HANDLE = ptr::null_mut();
-        if unsafe { OpenProcessToken(process_handle.as_raw_handle() as HANDLE, TOKEN_QUERY, &mut token) } == 0 {
+        if unsafe {
+            OpenProcessToken(
+                process_handle.as_raw_handle() as HANDLE,
+                TOKEN_QUERY,
+                &mut token,
+            )
+        } == 0
+        {
             return Err(io::Error::last_os_error());
         }
         let token_handle = unsafe { OwnedHandle::from_raw_handle(token as RawHandle) };
         let server_sid = token_user_sid_string(token_handle.as_raw_handle() as HANDLE)?;
         if !server_sid.eq_ignore_ascii_case(&self.expected_host_sid) {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Runtime Host process SID does not match the trusted Host SID"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Runtime Host process SID does not match the trusted Host SID",
+            ));
         }
 
         let mut mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
-        if unsafe { SetNamedPipeHandleState(pipe, &mut mode, ptr::null_mut(), ptr::null_mut()) } == 0 {
+        if unsafe {
+            SetNamedPipeHandleState(pipe, &mut mode, ptr::null_mut(), ptr::null_mut())
+        } == 0
+        {
             return Err(io::Error::last_os_error());
         }
         let mut frame = Vec::new();
         write_host_control_frame(&mut frame, &body)?;
         write_pipe_nonblocking(&mut file, &frame, deadline)?;
         let header = read_pipe_exact_nonblocking(&mut file, 4, deadline)?;
-        let length = u32::from_be_bytes(header.try_into().expect("four-byte frame header")) as usize;
+        let length =
+            u32::from_be_bytes(header.try_into().expect("four-byte frame header")) as usize;
         if length == 0 || length > crate::host_control::MAX_HOST_CONTROL_FRAME_BYTES {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "Host Control response frame length is invalid"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Host Control response frame length is invalid",
+            ));
         }
         let response = read_pipe_exact_nonblocking(&mut file, length, deadline)?;
-        std::str::from_utf8(&response).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Host Control response is not UTF-8"))?;
+        std::str::from_utf8(&response).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Host Control response is not UTF-8",
+            )
+        })?;
         Ok(response)
     }
 }
 
-fn write_pipe_nonblocking(file: &mut std::fs::File, bytes: &[u8], deadline: Instant) -> io::Result<()> {
+fn write_pipe_nonblocking(
+    file: &mut std::fs::File,
+    bytes: &[u8],
+    deadline: Instant,
+) -> io::Result<()> {
     let mut offset = 0;
     while offset < bytes.len() {
         match file.write(&bytes[offset..]) {
-            Ok(0) => return Err(io::Error::new(io::ErrorKind::WriteZero, "Runtime Host pipe write returned zero")),
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "Runtime Host pipe write returned zero",
+                ))
+            }
             Ok(count) => offset += count,
             Err(error) if matches!(error.raw_os_error(), Some(232 | 997)) => {
-                if Instant::now() >= deadline { return Err(io::Error::new(io::ErrorKind::TimedOut, "Runtime Host pipe write deadline exceeded")); }
+                if Instant::now() >= deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "Runtime Host pipe write deadline exceeded",
+                    ));
+                }
                 thread::sleep(Duration::from_millis(2));
             }
             Err(error) => return Err(error),
         }
         if Instant::now() >= deadline && offset < bytes.len() {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "Runtime Host pipe write deadline exceeded"));
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Runtime Host pipe write deadline exceeded",
+            ));
         }
     }
     Ok(())
 }
 
-fn read_pipe_exact_nonblocking(file: &mut std::fs::File, length: usize, deadline: Instant) -> io::Result<Vec<u8>> {
+fn read_pipe_exact_nonblocking(
+    file: &mut std::fs::File,
+    length: usize,
+    deadline: Instant,
+) -> io::Result<Vec<u8>> {
     let mut bytes = vec![0u8; length];
     let mut offset = 0;
     while offset < length {
         match file.read(&mut bytes[offset..]) {
-            Ok(0) => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Runtime Host closed the named pipe")),
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "Runtime Host closed the named pipe",
+                ))
+            }
             Ok(count) => offset += count,
             Err(error) if matches!(error.raw_os_error(), Some(232 | 997)) => {
-                if Instant::now() >= deadline { return Err(io::Error::new(io::ErrorKind::TimedOut, "Runtime Host pipe read deadline exceeded")); }
+                if Instant::now() >= deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "Runtime Host pipe read deadline exceeded",
+                    ));
+                }
                 thread::sleep(Duration::from_millis(2));
             }
             Err(error) => return Err(error),
         }
         if Instant::now() >= deadline && offset < length {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "Runtime Host pipe read deadline exceeded"));
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Runtime Host pipe read deadline exceeded",
+            ));
         }
     }
     Ok(bytes)
