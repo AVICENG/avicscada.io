@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createConnection } from "node:net";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -177,13 +179,60 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
 });
 
 
-test("Workbench shows persisted physical points with the Station Runtime overlay", async () => {
+test("Workbench displays a live value read from the native Modbus TCP simulator", async () => {
+  // This smoke test proves the simulator -> browser value path. It deliberately
+  // probes the simulator directly; C Worker -> Rust Runtime admission remains a
+  // separate integration gate and is not implied by this browser test.
+  const simulatorPath = process.env.AVIC_MODBUS_TCP_SIMULATOR_PATH;
+  assert.ok(simulatorPath, "AVIC_MODBUS_TCP_SIMULATOR_PATH must point to the built native simulator");
+  const simulator = spawn(simulatorPath, ["15020"], { stdio: ["ignore", "pipe", "pipe"] });
+  let simulatorOutput = "";
+  const ready = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Modbus simulator did not become ready: " + simulatorOutput)), 5000);
+    simulator.stdout.on("data", chunk => {
+      simulatorOutput += chunk.toString();
+      if (simulatorOutput.includes("AVIC Modbus TCP simulator READY")) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    simulator.stderr.on("data", chunk => { simulatorOutput += chunk.toString(); });
+    simulator.once("error", error => { clearTimeout(timer); reject(error); });
+    simulator.once("exit", code => {
+      if (!simulatorOutput.includes("AVIC Modbus TCP simulator READY")) {
+        clearTimeout(timer);
+        reject(new Error("Modbus simulator exited before readiness, code=" + code + ": " + simulatorOutput));
+      }
+    });
+  });
+  await ready;
+  const registerValue = await new Promise((resolve, reject) => {
+    const socket = createConnection({ host: "127.0.0.1", port: 15020 });
+    const timer = setTimeout(() => { socket.destroy(); reject(new Error("Modbus TCP read timed out")); }, 3000);
+    socket.once("connect", () => socket.write(Buffer.from([
+      0x00, 0x01, 0x00, 0x00, 0x00, 0x06, 0x07, 0x03, 0x00, 0x00, 0x00, 0x01,
+    ])));
+    socket.once("data", data => {
+      clearTimeout(timer);
+      try {
+        assert.equal(data.readUInt16BE(0), 1, "Modbus transaction ID");
+        assert.equal(data[6], 7, "Modbus Unit ID");
+        assert.equal(data[7], 3, "Modbus function code");
+        assert.equal(data[8], 2, "holding-register payload length");
+        socket.end();
+        resolve(data.readUInt16BE(9));
+      } catch (error) { socket.destroy(); reject(error); }
+    });
+    socket.once("error", error => { clearTimeout(timer); reject(error); });
+  });
+  assert.equal(registerValue, 215, "holding register 40001 must return 215 (21.5 °C × 10)");
+
   const app = "application/sim-app";
   const station = `${app}/station/sim-station`;
   const network = `${station}/networks/network/sim-network`;
   const driver = `${network}/driver/sim-driver`;
   const device = `${driver}/device/sim-device`;
-  const pointId = "point/sim-app/sim-station/ahu.supply_temp";
+  const pointId = "point/sim-app/sim-station/modbus.holding.40001";
   const makeNode = (node_id, parent_id, kind, display_name, has_children) => ({
     node_id, parent_id, kind, display_name, has_children,
     object_revision: 1, project_revision: 1, config_state: "configured", capabilities: [],
@@ -196,7 +245,7 @@ test("Workbench shows persisted physical points with the Station Runtime overlay
     [`${station}/networks`, [makeNode(network, `${station}/networks`, "network", "Field Network", true)]],
     [network, [makeNode(driver, network, "driver_instance", "Modbus TCP", true)]],
     [driver, [makeNode(device, driver, "device", "AHU-01", true)]],
-    [device, [makeNode(pointId, device, "point", "Supply Air Temperature", false)]],
+    [device, [makeNode(pointId, device, "point", "Supply Air Temperature · 40001", false)]],
   ]);
   let runtimeReads = 0;
   const server = createServer(async (request, response) => {
@@ -233,7 +282,7 @@ test("Workbench shows persisted physical points with the Station Runtime overlay
       response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
       response.end(JSON.stringify({
         runtime_state: "running", generation: 4, application_revision: 1, station_revision: 1,
-        points: [{ point_id: "ahu.supply_temp", value: { value: 21.5, quality: "good", generation: 4, sequence: 7 } }],
+        points: [{ point_id: "modbus.holding.40001", value: { value: registerValue / 10, quality: "good", generation: 4, sequence: 1 } }],
       }));
       return;
     }
@@ -268,6 +317,8 @@ test("Workbench shows persisted physical points with the Station Runtime overlay
   } finally {
     await browser.close();
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    simulator.kill("SIGTERM");
+    await new Promise(resolve => simulator.once("exit", resolve));
   }
 });
 
