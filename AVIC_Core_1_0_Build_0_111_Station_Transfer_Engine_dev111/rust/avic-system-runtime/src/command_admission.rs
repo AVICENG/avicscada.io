@@ -194,7 +194,10 @@ pub fn admit_command(
         return deny(AdmissionStage::Lease, AdmissionDenial::LeaseExpired);
     }
     if lease.principal_id != request.principal_id {
-        return deny(AdmissionStage::Lease, AdmissionDenial::LeasePrincipalMismatch);
+        return deny(
+            AdmissionStage::Lease,
+            AdmissionDenial::LeasePrincipalMismatch,
+        );
     }
     if lease.station_id != request.station_id || !lease.point_scope.contains(&request.point_id) {
         return deny(AdmissionStage::Lease, AdmissionDenial::LeaseScopeMismatch);
@@ -208,17 +211,29 @@ pub fn admit_command(
 
     // ARB: active generation/epoch fences stale owners; priority is server-side.
     if request.generation != arbitration.active_generation {
-        return deny(AdmissionStage::Arbitration, AdmissionDenial::GenerationMismatch);
+        return deny(
+            AdmissionStage::Arbitration,
+            AdmissionDenial::GenerationMismatch,
+        );
     }
     if request.fencing_epoch != arbitration.active_fencing_epoch {
-        return deny(AdmissionStage::Arbitration, AdmissionDenial::FencingEpochMismatch);
+        return deny(
+            AdmissionStage::Arbitration,
+            AdmissionDenial::FencingEpochMismatch,
+        );
     }
     if let Some(owner) = &arbitration.owner {
         if owner.command_id == request.command_id {
-            return deny(AdmissionStage::Arbitration, AdmissionDenial::CommandAlreadyOwned);
+            return deny(
+                AdmissionStage::Arbitration,
+                AdmissionDenial::CommandAlreadyOwned,
+            );
         }
         if trusted_priority <= owner.priority {
-            return deny(AdmissionStage::Arbitration, AdmissionDenial::PriorityNotPermitted);
+            return deny(
+                AdmissionStage::Arbitration,
+                AdmissionDenial::PriorityNotPermitted,
+            );
         }
     }
 
@@ -227,23 +242,38 @@ pub fn admit_command(
         return deny(AdmissionStage::Validation, AdmissionDenial::PointReadOnly);
     }
     if !point.quality_good {
-        return deny(AdmissionStage::Validation, AdmissionDenial::PointQualityNotGood);
+        return deny(
+            AdmissionStage::Validation,
+            AdmissionDenial::PointQualityNotGood,
+        );
     }
     if !point.fresh {
         return deny(AdmissionStage::Validation, AdmissionDenial::PointStale);
     }
     if !point.interlocks_permissive {
-        return deny(AdmissionStage::Validation, AdmissionDenial::InterlockNotPermissive);
+        return deny(
+            AdmissionStage::Validation,
+            AdmissionDenial::InterlockNotPermissive,
+        );
     }
     if request.value.data_type() != point.data_type {
-        return deny(AdmissionStage::Validation, AdmissionDenial::DataTypeMismatch);
+        return deny(
+            AdmissionStage::Validation,
+            AdmissionDenial::DataTypeMismatch,
+        );
     }
     if let Some(value) = request.value.numeric_value() {
         if point.minimum.is_some_and(|minimum| value < minimum) {
-            return deny(AdmissionStage::Validation, AdmissionDenial::ValueBelowMinimum);
+            return deny(
+                AdmissionStage::Validation,
+                AdmissionDenial::ValueBelowMinimum,
+            );
         }
         if point.maximum.is_some_and(|maximum| value > maximum) {
-            return deny(AdmissionStage::Validation, AdmissionDenial::ValueAboveMaximum);
+            return deny(
+                AdmissionStage::Validation,
+                AdmissionDenial::ValueAboveMaximum,
+            );
         }
     } else if matches!(request.value, CommandValue::Number(value) if !value.is_finite()) {
         return deny(AdmissionStage::Validation, AdmissionDenial::NonFiniteValue);
@@ -266,7 +296,12 @@ pub fn admit_command(
 mod tests {
     use super::*;
 
-    fn fixture() -> (CommandRequest, AccessLease, ArbitrationSnapshot, PointContract) {
+    fn fixture() -> (
+        CommandRequest,
+        AccessLease,
+        ArbitrationSnapshot,
+        PointContract,
+    ) {
         let request = CommandRequest {
             command_id: "cmd-001".into(),
             principal_id: "operator-7".into(),
