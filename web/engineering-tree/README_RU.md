@@ -27,7 +27,7 @@
 
 Rust Engineering Host включает их в бинарную сборку через `include_str!` и монтирует маршруты `/`, `/tree.css`, `/tree.js`. Эти маршруты проходят через общий Host authentication middleware и audit chain вместе с Engineering API. Ответы задают MIME-типы, CSP, `no-cache` и `nosniff`. Браузер обращается к API same-origin; CORS не открывается.
 
-Ограничение: `EngineeringHost::serve()` уже реализован как библиотечный метод, но отдельный production executable/launcher и конкретная реализация `EngineeringAuthenticator`, связанная с Security Core session/token validation, ещё не подтверждены. Поэтому пока нельзя объявлять Workbench доступным как готовую службу. Не подключать старый Python Workbench как скрытый backend.
+Ограничение: `EngineeringHost::serve()` уже реализован как библиотечный метод, но отдельный production executable/launcher и конкретная реализация `EngineeringAuthenticator`, связанная с Security Core session/token validation, ещё не подтверждены. Поэтому пока нельзя объявлять Workbench доступным как готовую службу.
 
 Открытие после запуска доверенного Rust Host: `/`, затем ввести Project ID в форме.
 
