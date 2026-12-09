@@ -308,13 +308,14 @@ mod tests {
     fn admits_only_after_lease_arbitration_and_validation() {
         let (request, lease, arbitration, point) = fixture();
         let admitted = admit_command(
-        let admitted =     &request,
-        let admitted =     Some(&lease),
-        let admitted =     &arbitration,
-        let admitted =     &point,
-        let admitted =     CommandPriority::Operator,
-        let admitted =     10
-        let admitted = ).unwrap();
+            &request,
+            Some(&lease),
+            &arbitration,
+            &point,
+            CommandPriority::Operator,
+            10,
+        )
+        .unwrap();
         assert_eq!(admitted.command_id, "cmd-001");
         assert_eq!(admitted.lease_id, "lease-001");
         assert_eq!(admitted.generation, 9);
