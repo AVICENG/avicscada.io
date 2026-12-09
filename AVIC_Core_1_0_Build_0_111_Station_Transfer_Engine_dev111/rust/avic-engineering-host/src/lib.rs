@@ -209,24 +209,6 @@ impl EngineeringHost {
     }
 
     /// Register the separate Windows Runtime Host process over its local
-    /// SID-verified Named Pipe. Call only from the trusted deployment/lifecycle
-    /// owner with the exact service SID provisioned for this installation.
-    #[cfg(windows)]
-    pub fn register_supervisor_named_pipe_station(
-        &self,
-        key: avic_engineering_api::SupervisorStationKey,
-        installation_id: impl Into<String>,
-        pipe_name: String,
-        expected_host_sid: String,
-    ) -> Result<(), EngineeringHostError> {
-        let client = NamedPipeHostControlClient::new(pipe_name, expected_host_sid)
-            .map_err(EngineeringHostError::SupervisorTransport)?;
-        self.supervisors
-            .register(key, installation_id, Arc::new(client))
-            .map_err(EngineeringHostError::SupervisorRegistry)
-    }
-
-    /// Register the separate Windows Runtime Host process over its local
     /// SID-verified Named Pipe. The pipe name follows Runtime Host's
     /// avic-runtime-host-{installation_id} convention.
     #[cfg(windows)]
