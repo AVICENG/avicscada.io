@@ -345,7 +345,9 @@ mod tests {
                 &point,
                 CommandPriority::Operator,
                 100_000
-            ).unwrap_err().reason,
+            )
+            .unwrap_err()
+            .reason,
             AdmissionDenial::LeaseExpired
         );
         lease.revoked = true;
@@ -357,7 +359,9 @@ mod tests {
                 &point,
                 CommandPriority::Operator,
                 10
-            ).unwrap_err().reason,
+            )
+            .unwrap_err()
+            .reason,
             AdmissionDenial::LeaseRevoked
         );
         lease.revoked = false;
@@ -370,7 +374,9 @@ mod tests {
                 &point,
                 CommandPriority::Operator,
                 10
-            ).unwrap_err().reason,
+            )
+            .unwrap_err()
+            .reason,
             AdmissionDenial::LeaseScopeMismatch
         );
     }
@@ -387,7 +393,9 @@ mod tests {
                 &point,
                 CommandPriority::Operator,
                 10
-            ).unwrap_err().reason,
+            )
+            .unwrap_err()
+            .reason,
             AdmissionDenial::GenerationMismatch
         );
         arbitration.active_generation = 9;
@@ -400,7 +408,9 @@ mod tests {
                 &point,
                 CommandPriority::Operator,
                 10
-            ).unwrap_err().reason,
+            )
+            .unwrap_err()
+            .reason,
             AdmissionDenial::FencingEpochMismatch
         );
         arbitration.active_fencing_epoch = 4;
@@ -417,7 +427,9 @@ mod tests {
                 &point,
                 CommandPriority::Operator,
                 10
-            ).unwrap_err().reason,
+            )
+            .unwrap_err()
+            .reason,
             AdmissionDenial::PriorityNotPermitted
         );
     }
@@ -434,7 +446,9 @@ mod tests {
                 &point,
                 CommandPriority::Operator,
                 10
-            ).unwrap_err().reason,
+            )
+            .unwrap_err()
+            .reason,
             AdmissionDenial::PointQualityNotGood
         );
         point.quality_good = true;
@@ -447,7 +461,9 @@ mod tests {
                 &point,
                 CommandPriority::Operator,
                 10
-            ).unwrap_err().reason,
+            )
+            .unwrap_err()
+            .reason,
             AdmissionDenial::PointStale
         );
         point.fresh = true;
@@ -460,7 +476,9 @@ mod tests {
                 &point,
                 CommandPriority::Operator,
                 10
-            ).unwrap_err().reason,
+            )
+            .unwrap_err()
+            .reason,
             AdmissionDenial::InterlockNotPermissive
         );
     }
@@ -477,7 +495,9 @@ mod tests {
                 &point,
                 CommandPriority::Operator,
                 10
-            ).unwrap_err().reason,
+            )
+            .unwrap_err()
+            .reason,
             AdmissionDenial::PointReadOnly
         );
         point.writable = true;
@@ -493,7 +513,9 @@ mod tests {
                 &point,
                 CommandPriority::Operator,
                 10
-            ).unwrap_err().reason,
+            )
+            .unwrap_err()
+            .reason,
             AdmissionDenial::ValueAboveMaximum
         );
         request.value = CommandValue::Number(f64::NAN);
@@ -505,7 +527,9 @@ mod tests {
                 &point,
                 CommandPriority::Operator,
                 10
-            ).unwrap_err().reason,
+            )
+            .unwrap_err()
+            .reason,
             AdmissionDenial::NonFiniteValue
         );
     }
