@@ -312,6 +312,7 @@ impl TransactionalEngineeringStore {
                 "station document scope or revision conflict".into(),
             ));
         }
+        let original_document = document.clone();
         let station = document.stations.iter_mut()
             .find(|item| item.id == batch.station_id)
             .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
@@ -394,12 +395,7 @@ impl TransactionalEngineeringStore {
                 "station document revision overflow".into(),
             ))?;
         validate_station_write(
-            &snapshot.stations.iter()
-                .find(|item| item.application_id == batch.application_id)
-                .cloned()
-                .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                    "station document disappeared".into(),
-                ))?,
+            &original_document,
             document,
             &batch.station_id,
             &StationWritePrecondition {
