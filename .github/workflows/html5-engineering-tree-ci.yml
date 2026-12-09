@@ -68,6 +68,8 @@ jobs:
           grep -q 'loadDriverInterface' web/engineering-tree/tree.js
           grep -q 'Physical Points' web/engineering-tree/tree.js
           grep -q 'Supervisor Runtime' web/engineering-tree/tree.js
-          grep -q 'Runtime API not connected' web/engineering-tree/tree.js
+          grep -q '/supervisor/workers' web/engineering-tree/tree.js
+          grep -q 'supervisor_workers' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/src/lib.rs
+          grep -q 'generation_matches_artifact' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src/host_control.rs
           grep -q 'points: Vec<Point>' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/src/lib.rs
           grep -q 'PointOwner::Physical' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-core/src/engineering_tree_service.rs
