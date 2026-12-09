@@ -87,7 +87,7 @@ impl HostControlRequestClient for HostControlClient {
                     "Host Control dispatcher stopped",
                 ),
             })?
-            .map_err(|error| io::Error::other(error.to_string()))?;
+            .map_err(|error| io::Error::other(format!("{error:?}")))?;
         Ok(response)
     }
 }
