@@ -199,21 +199,21 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     simulator.stderr.on("data", chunk => { simulatorOutput += chunk.toString(); });
     simulator.once("error", error => { clearTimeout(timer); reject(error); });
     simulator.once("exit", code => {
-      if (!simulatorOutput.includes("AVIC Modbus TCP simulator READY")) {
-        clearTimeout(timer);
-        reject(new Error("Modbus simulator exited before readiness, code=" + code + ": " + simulatorOutput));
-      }
+      clearTimeout(timer);
+      reject(new Error("Modbus simulator exited unexpectedly, code=" + code + ": " + simulatorOutput));
     });
   });
   await ready;
   const registerValue = await new Promise((resolve, reject) => {
     const socket = createConnection({ host: "127.0.0.1", port: 15020 });
+    let receivedResponse = false;
     const timer = setTimeout(() => { socket.destroy(); reject(new Error("Modbus TCP read timed out")); }, 3000);
     socket.once("connect", () => socket.write(Buffer.from([
       0x00, 0x01, 0x00, 0x00, 0x00, 0x06, 0x07, 0x03, 0x00, 0x00, 0x00, 0x01,
     ])));
     socket.once("data", data => {
       clearTimeout(timer);
+      receivedResponse = true;
       try {
         assert.equal(data.readUInt16BE(0), 1, "Modbus transaction ID");
         assert.equal(data[6], 7, "Modbus Unit ID");
@@ -224,6 +224,12 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
       } catch (error) { socket.destroy(); reject(error); }
     });
     socket.once("error", error => { clearTimeout(timer); reject(error); });
+    socket.once("close", () => {
+      if (!receivedResponse) {
+        clearTimeout(timer);
+        reject(new Error("Modbus TCP simulator closed without a response: " + simulatorOutput));
+      }
+    });
   });
   assert.equal(registerValue, 215, "holding register 40001 must return 215 (21.5 °C × 10)");
 
