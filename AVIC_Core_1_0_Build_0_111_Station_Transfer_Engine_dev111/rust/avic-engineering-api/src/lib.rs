@@ -964,12 +964,14 @@ async fn supervisor_workers(
     let installation_id = entry.installation_id;
     let client = entry.client;
     let request_id = next_supervisor_request_id();
+    let request_project_id = project_id.clone();
+    let request_station_id = station_id.clone();
     let task = task::spawn_blocking(move || {
         request_supervisor_station_inventory(
             client,
             &installation_id,
-            &project_id,
-            &station_id,
+            &request_project_id,
+            &request_station_id,
             &request_id,
         )
     });
