@@ -533,6 +533,13 @@ fn connection_worker(
             &config.allowed_client_sids,
             config.request_timeout,
         ) {
+            #[cfg(test)]
+            eprintln!(
+                "AVIC named-pipe connection rejected/closed: kind={:?}, raw_os_error={:?}, message={}",
+                error.kind(),
+                error.raw_os_error(),
+                error
+            );
             if !matches!(
                 error.kind(),
                 io::ErrorKind::TimedOut
