@@ -76,7 +76,6 @@ impl HostControlRequestClient for UdsHostControlClient {
             || socket_metadata.file_type().is_symlink()
             || !socket_metadata.file_type().is_socket()
             || socket_metadata.uid() != self.expected_peer.uid
-            || socket_metadata.gid() != self.expected_peer.gid
         {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "UDS Host endpoint identity or ownership is invalid"));
         }
