@@ -832,19 +832,40 @@ async fn record_discovery_inbox(
                 "Discovery result exceeds the bounded observation limit",
             ));
         }
+        let application_revision = batch.expected_application_revision;
+        let mut document_revision = batch.expected_document_revision;
+        let mut station_revision = batch.expected_station_revision;
+        let mut generation = batch.expected_generation.clone();
+        let mut observation_ids = Vec::new();
         if accepted_count > 0 {
             batch.observations = observations;
-            store
+            observation_ids = batch
+                .observations
+                .iter()
+                .map(|observation| observation.id.clone())
+                .collect();
+            let manifest = store
                 .record_discovery_observations(&transaction_id, &batch, &actor, &registry)
                 .map_err(|_| ApiError::Conflict)?;
+            generation = manifest.transaction_id;
+            document_revision = document_revision
+                .checked_add(1)
+                .ok_or(ApiError::Internal)?;
+            station_revision = station_revision
+                .checked_add(1)
+                .ok_or(ApiError::Internal)?;
         }
         Ok::<_, ApiError>((
             worker_id,
             runtime_generation,
             accepted_count,
-            batch.expected_generation,
+            generation,
             batch.station_id,
             batch.driver_id,
+            application_revision,
+            document_revision,
+            station_revision,
+            observation_ids,
         ))
     });
     match time::timeout(Duration::from_secs(20), task).await {
@@ -855,6 +876,10 @@ async fn record_discovery_inbox(
             generation,
             station,
             driver,
+            application_revision,
+            document_revision,
+            station_revision,
+            observation_ids,
         )))) => Ok(Json(serde_json::json!({
             "accepted": accepted_count,
             "persisted": accepted_count > 0,
@@ -863,7 +888,11 @@ async fn record_discovery_inbox(
             "project_id": response_project_id,
             "station_id": station,
             "driver_id": driver,
-            "generation": generation
+            "generation": generation,
+            "application_revision": application_revision,
+            "document_revision": document_revision,
+            "station_revision": station_revision,
+            "observation_ids": observation_ids
         }))),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_join_error)) => Err(ApiError::Internal),
