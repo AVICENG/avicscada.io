@@ -9,7 +9,7 @@ use crate::host_control::ResolvedPointManifest;
 use crate::ipc::WorkerScope;
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 
@@ -270,7 +270,9 @@ fn unix_file_exists_at(
     if error.raw_os_error() == Some(libc::ENOENT) {
         Ok(false)
     } else {
-        Err(ArtifactResolveError::InvalidTrustConfig("station_artifact_file_stat_failed"))
+        Err(ArtifactResolveError::InvalidTrustConfig(
+            "station_artifact_file_stat_failed",
+        ))
     }
 }
 
@@ -2320,12 +2322,9 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
             .map_err(|e| e.as_code())?;
         let manifest_envelope = DetachedSignatureEnvelope::parse(&manifest_signature)
             .map_err(|_| "station_manifest_signature_envelope_invalid")?;
-        let plan_signature = unix_read_file_at(
-            directory.as_raw_fd(),
-            "acquisition-plan.sig",
-            4 * 1024,
-        )
-            .map_err(|e| e.as_code())?;
+        let plan_signature =
+            unix_read_file_at(directory.as_raw_fd(), "acquisition-plan.sig", 4 * 1024)
+                .map_err(|e| e.as_code())?;
         let plan_envelope = DetachedSignatureEnvelope::parse(&plan_signature)
             .map_err(|_| "station_acquisition_plan_signature_envelope_invalid")?;
         if plan_envelope.key_id != manifest_envelope.key_id {
@@ -2337,11 +2336,12 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
             return Err("station_acquisition_plan_untrusted_signing_key");
         }
 
-        let root = unix_secure_open_trust_root(self.config.trust_root()).map_err(|e| e.as_code())?;
+        let root =
+            unix_secure_open_trust_root(self.config.trust_root()).map_err(|e| e.as_code())?;
         let keys = unix_open_child_dir(root.as_raw_fd(), "keys").map_err(|e| e.as_code())?;
         let key_name = format!("{}.pub", plan_envelope.key_id);
-        let public_key_hex = unix_read_file_at(keys.as_raw_fd(), &key_name, 64)
-            .map_err(|error| error.as_code())?;
+        let public_key_hex =
+            unix_read_file_at(keys.as_raw_fd(), &key_name, 64).map_err(|error| error.as_code())?;
         if public_key_hex.len() != 64 || !public_key_hex.is_ascii() {
             return Err("station_manifest_public_key_invalid");
         }
@@ -2356,10 +2356,14 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
             directory.as_raw_fd(),
             "acquisition-plan.json",
             crate::acquisition_plan::MAX_STATION_ACQUISITION_PLAN_BYTES,
-        ).map_err(|e| e.as_code())?;
+        )
+        .map_err(|e| e.as_code())?;
         use sha2::{Digest, Sha256};
         let digest = Sha256::digest(&plan_bytes);
-        let digest_hex = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let digest_hex = digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
         crate::acquisition_plan::authenticate_and_parse_station_acquisition_plan_v1(
             &plan_bytes,
             &plan_signature,
@@ -2368,7 +2372,9 @@ impl crate::host_control::TrustedManifestResolver for FsStationArtifactManifestR
             &self.config,
             &public_key,
             manifest,
-        ).map(Some).map_err(|_| "station_acquisition_plan_authentication_failed")
+        )
+        .map(Some)
+        .map_err(|_| "station_acquisition_plan_authentication_failed")
     }
 }
 
