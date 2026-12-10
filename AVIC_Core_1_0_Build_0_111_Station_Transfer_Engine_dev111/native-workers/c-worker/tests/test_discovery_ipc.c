@@ -227,9 +227,21 @@ static int run_acceptance(const char *worker_path, const char *simulator_path)
     }
     json_decref(response);
 
+    payload = json_pack("{s:s,s:i,s:i,s:i,s:o}",
+        "protocol", "modbus-tcp", "function", 3, "address", 0, "count", 2,
+        "unit_ids", json_pack("[i]", 8));
+    response = worker_request(worker_input[1], worker_output[0], 4,
+        "discover", payload);
+    if (!response || !response_kind_is(response, "discover_error")) {
+        fprintf(stderr, "Modbus Worker accepted an out-of-scope Unit ID\n");
+        if (response) json_decref(response);
+        goto cleanup;
+    }
+    json_decref(response);
+
     payload = json_pack("{s:s,s:i,s:i,s:i}",
         "protocol", "modbus-tcp", "function", 3, "address", 0, "count", 2);
-    response = worker_request(worker_input[1], worker_output[0], 4,
+    response = worker_request(worker_input[1], worker_output[0], 5,
         "discover", payload);
     if (!response || !response_kind_is(response, "discover_result")) {
         fprintf(stderr, "Modbus Worker discovery command failed\n");
@@ -269,7 +281,7 @@ static int run_acceptance(const char *worker_path, const char *simulator_path)
     uuid_unparse_lower(attempt_uuid, attempt_id);
     payload = json_pack("{s:i,s:s}", "stop_version", 1,
         "lifecycle_attempt_id", attempt_id);
-    response = worker_request(worker_input[1], worker_output[0], 5,
+    response = worker_request(worker_input[1], worker_output[0], 6,
         "stop", payload);
     if (!response || !response_kind_is(response, "stop_ack")) {
         fprintf(stderr, "Modbus Worker STOP v1 acknowledgement failed\n");
