@@ -108,7 +108,23 @@ if(BUILD_TESTING)
     target_compile_options(avic-knx-telemetry-publisher-tests PRIVATE
       -Wall -Wextra -Wpedantic -Werror)
   endif()
-  add_test(NAME knx-telemetry-publisher COMMAND avic-knx-telemetry-publisher-tests)
+  add_test(NAME knx-telemetry-publisher COMMAND avic-knx-telemetry-publisher-tests avic-knx-telemetry-e2e-tests)
+
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(avic-knx-telemetry-e2e-tests
+      tests/test_telemetry_publisher_e2e.c
+      src/telemetry_publisher.c src/telemetry_batch.c)
+    target_include_directories(avic-knx-telemetry-e2e-tests PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+      ${CMAKE_CURRENT_SOURCE_DIR}/../worker-data-plane-v1/include
+      ${CMAKE_CURRENT_SOURCE_DIR}/../worker-data-plane-v1/transport)
+    target_link_libraries(avic-knx-telemetry-e2e-tests PRIVATE
+      ${JANSSON_TARGET} avic_worker_uds_client)
+    target_compile_options(avic-knx-telemetry-e2e-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+    add_test(NAME knx-telemetry-publisher-uds-e2e
+      COMMAND avic-knx-telemetry-e2e-tests)
+  endif()
 endif()
 
 option(AVIC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
