@@ -725,7 +725,7 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
     if let Some(command) = discovery {
         router = router
             .route(
-                "/api/v1/projects/:project_id/discovery/inbox",
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/discovery/inbox",
                 post(record_discovery_inbox),
             )
             .layer(Extension(command));
@@ -739,23 +739,26 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
 async fn record_discovery_inbox(
     Extension(principal): Extension<EngineeringPrincipal>,
     Extension(command): Extension<Arc<DiscoveryCommandContext>>,
-    Path(project_id): Path<String>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(String, String, String, String)>,
     Json(request): Json<DiscoveryInboxCommand>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
     if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
         return Err(ApiError::Forbidden);
     }
-    if request.batch.project_id != project_id {
+    if request.batch.project_id != project_id
+        || request.batch.application_id != application_id
+        || request.batch.station_id != station_id
+        || request.batch.driver_id != driver_id
+    {
         return Err(ApiError::BadRequest(
-            "Project path does not match discovery batch",
+            "Discovery route scope does not match the command batch",
         ));
     }
-    require_project_or_station_access(
-        &principal,
-        &request.batch.project_id,
-        &request.batch.station_id,
-    )?;
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
     if request.transaction_id.trim().is_empty()
         || request.transaction_id.len() > 128
         || request
@@ -1535,7 +1538,7 @@ mod tests {
             .oneshot(
                 HttpRequest::builder()
                     .method("POST")
-                    .uri("/api/v1/projects/site-a/discovery/inbox")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-modbus/discovery/inbox")
                     .header("content-type", "application/json")
                     .body(Body::from("{}"))
                     .unwrap(),
@@ -1552,7 +1555,7 @@ mod tests {
             .oneshot(
                 HttpRequest::builder()
                     .method("POST")
-                    .uri("/api/v1/projects/site-a/discovery/inbox")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-modbus/discovery/inbox")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1597,7 +1600,7 @@ mod tests {
             .oneshot(
                 HttpRequest::builder()
                     .method("POST")
-                    .uri("/api/v1/projects/site-a/discovery/inbox")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-modbus/discovery/inbox")
                     .header("content-type", "application/json")
                     .body(Body::from(serde_json::to_vec(&body).unwrap()))
                     .unwrap(),
