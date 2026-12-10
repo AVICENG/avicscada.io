@@ -233,16 +233,22 @@ static int run_acceptance(const char *worker_path, const char *simulator_path)
     json_t *body = json_object_get(response, "payload");
     json_t *observations = json_object_get(body, "observations");
     json_t *non_responding = json_object_get(body, "non_responding_unit_ids");
-    json_t *candidate = json_array_get(observations, 0);
-    const char *address = json_string_value(json_object_get(candidate, "protocol_address"));
-    const char *protocol = json_string_value(json_object_get(candidate, "protocol"));
-    const char *source_driver = json_string_value(json_object_get(candidate, "source_driver_id"));
+    json_t *candidate = json_is_array(observations)
+        ? json_array_get(observations, 0) : NULL;
+    const char *address = candidate
+        ? json_string_value(json_object_get(candidate, "protocol_address")) : NULL;
+    const char *protocol = candidate
+        ? json_string_value(json_object_get(candidate, "protocol")) : NULL;
+    const char *source_driver = candidate
+        ? json_string_value(json_object_get(candidate, "source_driver_id")) : NULL;
+    json_t *confidence = candidate
+        ? json_object_get(candidate, "confidence_basis_points") : NULL;
     int valid = json_is_array(observations) && json_array_size(observations) == 1
         && json_is_array(non_responding) && json_array_size(non_responding) == 0
         && address && strcmp(address, "127.0.0.1:15020/unit/7") == 0
         && protocol && strcmp(protocol, "modbus") == 0
         && source_driver && strcmp(source_driver, "driver-modbus-tcp") == 0
-        && json_integer_value(json_object_get(candidate, "confidence_basis_points")) == 5000;
+        && json_is_integer(confidence) && json_integer_value(confidence) == 5000;
     json_decref(response);
     if (!valid) {
         fprintf(stderr, "Modbus simulator discovery candidate did not match the expected scoped observation\n");
@@ -267,8 +273,10 @@ static int run_acceptance(const char *worker_path, const char *simulator_path)
     result = 0;
 
 cleanup:
-    if (worker_input[1] >= 0) close(worker_input[1]);
-    if (worker_output[0] >= 0) close(worker_output[0]);
+    for (size_t i = 0; i < 2; ++i) {
+        if (worker_input[i] >= 0) close(worker_input[i]);
+        if (worker_output[i] >= 0) close(worker_output[i]);
+    }
     if (worker > 0) {
         int status = 0;
         if (result == 0) {
