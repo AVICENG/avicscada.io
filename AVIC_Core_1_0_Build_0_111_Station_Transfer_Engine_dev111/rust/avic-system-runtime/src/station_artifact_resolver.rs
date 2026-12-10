@@ -9,7 +9,6 @@ use crate::host_control::ResolvedPointManifest;
 use crate::ipc::WorkerScope;
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
-
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 
@@ -245,7 +244,6 @@ fn unix_secure_open_trust_root(path: &Path) -> Result<std::os::fd::OwnedFd, Arti
     }
     Ok(current)
 }
-
 
 #[cfg(unix)]
 fn unix_file_exists_at(
