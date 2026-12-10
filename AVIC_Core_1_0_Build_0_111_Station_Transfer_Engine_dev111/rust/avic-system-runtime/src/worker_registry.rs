@@ -81,7 +81,7 @@ pub struct PreparedWorkerInstance {
 
 impl PreparedWorkerInstance {
     /// Atomically attach the Host-issued endpoint descriptor and the exact
-    /// compiled Modbus/BACnet/SNMP protocol address -> AVIC point manifest. The returned
+    /// compiled Modbus/BACnet/SNMP/KNX protocol address -> AVIC point manifest. The returned
     /// point IDs are the values Runtime must use for its ingress allowlist;
     /// callers must not independently rebuild or broaden that allowlist.
     pub fn inject_data_plane_provisioning(
@@ -102,7 +102,8 @@ impl PreparedWorkerInstance {
         let is_modbus = protocol == "modbus-tcp" || protocol == "modbus-rtu";
         let is_bacnet_ip = protocol == "bacnet-ip";
         let is_snmp = protocol == "snmp";
-        if !is_modbus && !is_bacnet_ip && !is_snmp {
+        let is_knx = protocol == "knxnet-ip";
+        if !is_modbus && !is_bacnet_ip && !is_snmp && !is_knx {
             return Err(invalid(
                 "Data Plane point manifest is unsupported for this protocol",
             ));
@@ -123,6 +124,8 @@ impl PreparedWorkerInstance {
                 &["unit_id", "function", "address", "point_id"]
             } else if is_snmp {
                 &["oid", "point_id"]
+            } else if is_knx {
+                &["group_address", "dpt", "point_id"]
             } else {
                 &[
                     "object_type",
@@ -175,6 +178,21 @@ impl PreparedWorkerInstance {
                         .filter(|value| *value <= 65535)
                         .ok_or_else(|| invalid("Modbus point binding address is invalid"))?;
                     (unit_id, function, address, 0)
+                } else if is_knx {
+                    let group_address = object
+                        .get("group_address")
+                        .and_then(serde_json::Value::as_u64)
+                        .filter(|value| *value <= u16::MAX as u64)
+                        .ok_or_else(|| invalid("KNX point binding group_address is invalid"))?;
+                    let dpt = object
+                        .get("dpt")
+                        .and_then(serde_json::Value::as_str)
+                        .filter(|value| {
+                            matches!(*value, "1.001" | "5.001" | "9.001" | "14.000")
+                        })
+                        .ok_or_else(|| invalid("KNX point binding DPT is unsupported"))?;
+                    let _ = dpt;
+                    (group_address, 0, 0, 0)
                 } else {
                     let object_type = object
                         .get("object_type")
@@ -1798,6 +1816,61 @@ mod registry_load_tests {
             .as_object()
             .unwrap()
             .contains_key("data_plane"));
+
+        // KNXnet/IP uses a signed group-address + DPT manifest and the same
+        // generation-fenced Host endpoint descriptor as every other C Worker.
+        let mut knx_prepared = registry.prepare_instance(&descriptor).unwrap();
+        knx_prepared.spec.initial_config.as_mut().unwrap()["protocol"] =
+            serde_json::json!("knxnet-ip");
+        let knx_descriptor = serde_json::json!({
+            "endpoint": "/run/avic/station/knx-worker.sock",
+            "expected_server_pid": std::process::id(),
+            "expected_server_uid": unsafe { libc::geteuid() },
+            "expected_server_gid": unsafe { libc::getegid() },
+            "connect_timeout_ms": 1000,
+            "io_timeout_ms": 2000,
+            "worker_id": knx_prepared.spec.expected_scope.worker_id.clone(),
+            "generation": 12,
+            "runtime_generation": 99,
+            "epoch": 99,
+            "session_id": "session-knx-99"
+        });
+        let knx_manifest = serde_json::json!([
+            {"group_address": 1000, "dpt": "1.001", "point_id": "ahu.supply_fan"},
+            {"group_address": 1001, "dpt": "9.001", "point_id": "ahu.supply_temp"}
+        ]);
+        let knx_allowlist = knx_prepared
+            .inject_data_plane_provisioning(knx_descriptor.clone(), knx_manifest.clone())
+            .unwrap();
+        assert_eq!(knx_allowlist, vec!["ahu.supply_fan", "ahu.supply_temp"]);
+        assert_eq!(
+            knx_prepared.spec.initial_config.as_ref().unwrap()["point_bindings"],
+            knx_manifest
+        );
+
+        let mut duplicate_knx_group = registry.prepare_instance(&descriptor).unwrap();
+        duplicate_knx_group.spec.initial_config.as_mut().unwrap()["protocol"] =
+            serde_json::json!("knxnet-ip");
+        let duplicate_knx_manifest = serde_json::json!([
+            {"group_address": 1000, "dpt": "1.001", "point_id": "ahu.supply_fan"},
+            {"group_address": 1000, "dpt": "9.001", "point_id": "ahu.supply_temp"}
+        ]);
+        assert!(duplicate_knx_group
+            .inject_data_plane_provisioning(knx_descriptor.clone(), duplicate_knx_manifest)
+            .is_err());
+        assert!(!duplicate_knx_group
+            .spec.initial_config.as_ref().unwrap()
+            .as_object().unwrap().contains_key("data_plane"));
+
+        let mut unsupported_knx_dpt = registry.prepare_instance(&descriptor).unwrap();
+        unsupported_knx_dpt.spec.initial_config.as_mut().unwrap()["protocol"] =
+            serde_json::json!("knxnet-ip");
+        let unsupported_knx_manifest = serde_json::json!([{
+            "group_address": 1002, "dpt": "3.007", "point_id": "ahu.invalid"
+        }]);
+        assert!(unsupported_knx_dpt
+            .inject_data_plane_provisioning(knx_descriptor, unsupported_knx_manifest)
+            .is_err());
 
         let repeated = registry.prepare_instance(&descriptor).unwrap();
         assert_eq!(prepared.spec.id, repeated.spec.id);
