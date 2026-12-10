@@ -96,7 +96,12 @@ if(BUILD_TESTING)
   if(WIN32)
     target_link_libraries(avic-knx-telemetry-publisher-tests PRIVATE
       ${JANSSON_TARGET} avic_worker_named_pipe_client)
-    target_compile_options(avic-knx-telemetry-publisher-tests PRIVATE /W4 /WX)
+    if(MSVC)
+      target_compile_options(avic-knx-telemetry-publisher-tests PRIVATE /W4 /WX)
+    else()
+      target_compile_options(avic-knx-telemetry-publisher-tests PRIVATE
+        -Wall -Wextra -Wpedantic -Werror)
+    endif()
   elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(avic-knx-telemetry-publisher-tests PRIVATE
       ${JANSSON_TARGET} avic_worker_uds_client)
