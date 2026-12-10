@@ -1874,6 +1874,22 @@ mod tests {
         assert_eq!(accepted["accepted"], 1);
         assert_eq!(accepted["persisted"], true);
         assert_eq!(accepted["runtime_generation"], 9);
+
+        let tree_response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("GET")
+                    .uri("/api/v1/projects/site-a/tree/children?parent_id=application%2Fscada-app%2Fstation%2Fstation-a%2Fdiscovery-inbox")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tree_response.status(), StatusCode::OK);
+        let tree_payload = to_bytes(tree_response.into_body(), 8192).await.unwrap();
+        let tree_text = String::from_utf8(tree_payload.to_vec()).unwrap();
+        assert!(tree_text.contains("127.0.0.1:15020/unit/7"));
     }
 
     #[tokio::test]
