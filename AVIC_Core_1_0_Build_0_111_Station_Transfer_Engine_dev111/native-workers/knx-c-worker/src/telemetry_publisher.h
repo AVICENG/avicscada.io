@@ -24,6 +24,7 @@ int avic_knx_telemetry_publish(
     const char *point_id,
     const json_t *value,
     const char *value_type,
+    const char *quality,
     uint32_t status_flags);
 
 void avic_knx_telemetry_publisher_destroy(
