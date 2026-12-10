@@ -572,6 +572,12 @@ impl TransactionalEngineeringStore {
             protocol_address: observation.protocol_address.clone(),
             verified_identity: None,
         });
+        driver.revision = driver.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot("driver revision overflow".into())
+        })?;
+        network.revision = network.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot("network revision overflow".into())
+        })?;
         document.discovery_inbox.remove(observation_index);
         station.revision = station.revision.checked_add(1).ok_or_else(|| {
             EngineeringSnapshotStoreError::InvalidSnapshot("station revision overflow".into())
@@ -1519,6 +1525,8 @@ mod tests {
         assert_eq!(device.id, "modbus-device-7");
         assert_eq!(device.protocol_address, "127.0.0.1:5020/unit/7");
         assert_eq!(device.verified_identity, None);
+        assert_eq!(station.networks[0].revision, 2);
+        assert_eq!(station.networks[0].drivers[0].revision, 2);
 
         let tree = crate::engineering_tree_service::EngineeringTreeReadService::new_transactional(
             store.clone(),
