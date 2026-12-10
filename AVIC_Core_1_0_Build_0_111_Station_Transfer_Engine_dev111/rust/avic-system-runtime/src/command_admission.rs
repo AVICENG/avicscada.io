@@ -824,3 +824,21 @@ mod completion_evidence_tests {
         );
     }
 }
+
+    #[test]
+    fn bad_quality_and_non_fresh_samples_cannot_confirm() {
+        let mut tracker = tracker();
+        tracker.record_device_result(DeviceWriteResult::Ack).unwrap();
+        let mut sample = evidence(CommandValue::Number(21.5));
+        sample.quality_good = false;
+        assert_eq!(
+            tracker.record_readback(sample, 0.0),
+            Err(CompletionEvidenceError::BadQuality)
+        );
+        let mut sample = evidence(CommandValue::Number(21.5));
+        sample.fresh = false;
+        assert_eq!(
+            tracker.record_readback(sample, 0.0),
+            Err(CompletionEvidenceError::NotFresh)
+        );
+    }
