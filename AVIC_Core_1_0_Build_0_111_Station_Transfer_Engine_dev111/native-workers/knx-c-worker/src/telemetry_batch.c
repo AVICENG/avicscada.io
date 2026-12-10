@@ -18,6 +18,7 @@ static int valid_point_id(const char *point_id)
 json_t *avic_knx_build_telemetry_batch(
     const char *point_id,
     const json_t *typed_value,
+    const char *quality,
     uint64_t sequence,
     uint64_t source_timestamp_ns,
     uint32_t status_flags)
@@ -29,6 +30,10 @@ json_t *avic_knx_build_telemetry_batch(
     json_t *root = NULL;
 
     if (!valid_point_id(point_id) || !json_is_object(typed_value)
+        || !quality || (strcmp(quality, "GOOD") != 0
+            && strcmp(quality, "UNCERTAIN") != 0
+            && strcmp(quality, "BAD") != 0
+            && strcmp(quality, "COMM_LOST") != 0)
         || sequence == 0 || sequence > (uint64_t)INT64_MAX
         || source_timestamp_ns > (uint64_t)INT64_MAX)
         return NULL;
@@ -36,11 +41,15 @@ json_t *avic_knx_build_telemetry_batch(
     value = json_object_get((json_t *)typed_value, "value");
     type = json_object_get((json_t *)typed_value, "value_type");
     if (!value || !json_is_string(type)) return NULL;
-    if (strcmp(json_string_value(type), "boolean") == 0) {
-        if (!json_is_boolean(value)) return NULL;
-    } else if (strcmp(json_string_value(type), "number") == 0) {
-        if (!json_is_integer(value) && !json_is_real(value)) return NULL;
-    } else {
+    if (strcmp(quality, "GOOD") == 0) {
+        if (strcmp(json_string_value(type), "boolean") == 0) {
+            if (!json_is_boolean(value)) return NULL;
+        } else if (strcmp(json_string_value(type), "number") == 0) {
+            if (!json_is_integer(value) && !json_is_real(value)) return NULL;
+        } else {
+            return NULL;
+        }
+    } else if (strcmp(json_string_value(type), "null") != 0 || !json_is_null(value)) {
         return NULL;
     }
 
@@ -51,7 +60,7 @@ json_t *avic_knx_build_telemetry_batch(
 
     if (json_object_set_new(item, "point_id", json_string(point_id)) != 0
         || json_object_set(item, "value", value) != 0
-        || json_object_set_new(item, "quality", json_string("GOOD")) != 0
+        || json_object_set_new(item, "quality", json_string(quality)) != 0
         || json_object_set_new(item, "sequence", json_integer((json_int_t)sequence)) != 0)
         goto fail;
 
