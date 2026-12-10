@@ -29,6 +29,23 @@ async function getJson(path) {
   }
   return response.json();
 }
+async function postJson(path, body) {
+  const response = await fetch(apiUrl(path), {
+    method:"POST",
+    credentials:"same-origin",
+    headers:{ "Accept":"application/json", "Content-Type":"application/json" },
+    cache:"no-store",
+    signal:state.activeController?.signal,
+    body:JSON.stringify(body)
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    const error = new Error(detail || `HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  return response.json();
+}
 function makeTreeUrl(parentId, offset = 0) {
   const q = new URLSearchParams({ parent_id:parentId, offset:String(offset), limit:"100" });
   return `/api/v1/projects/${encodeURIComponent(state.projectId)}/tree/children?${q}`;
@@ -248,6 +265,56 @@ async function loadDriverInterface(node,host,note) {
     else if(transport.kind==="serial") {addRow("Serial port",transport.port_name);addRow("Baud rate",transport.baud_rate);}
     addRow("Supported transports",(detail.manifest?.supported_transports||[]).join(", "));
     table.append(body);host.append(table);
+
+    const protocol=detail.manifest?.protocol;
+    if(protocol==="bacnet" || protocol==="modbus") {
+      const discoveryButton=document.createElement("button");
+      discoveryButton.type="button";
+      discoveryButton.className="discovery-action";
+      discoveryButton.textContent="Discover devices · read only";
+      const discoveryHint=document.createElement("p");
+      discoveryHint.className="discovery-hint";
+      discoveryHint.textContent=protocol==="bacnet"
+        ?"BACnet/IP Who-Is/I-Am. Кандидаты появятся в Discovery Inbox; конфигурация Station не изменяется."
+        :"Modbus read-only probe: FC03, address 0, 2 registers, configured primary Unit ID. Кандидаты появятся в Discovery Inbox; запись в устройство не выполняется.";
+      discoveryButton.addEventListener("click",async()=>{
+        discoveryButton.disabled=true;
+        discoveryButton.textContent="Discovery running…";
+        try {
+          const probe=protocol==="bacnet"
+            ?{low_device_instance:0,high_device_instance:4194303,timeout_ms:10000,max_devices:128}
+            :{protocol:transport.kind==="serial"?"modbus-rtu":"modbus-tcp",function:3,address:0,count:2};
+          const transactionId=globalThis.crypto?.randomUUID
+            ?globalThis.crypto.randomUUID()
+            :("discovery-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2));
+          const result=await postJson(
+            "/api/v1/projects/"+encodeURIComponent(projectId)+"/applications/"+encodeURIComponent(appId)+"/stations/"+encodeURIComponent(stationId)+"/drivers/"+encodeURIComponent(driverId)+"/discovery/inbox",
+            {transaction_id:transactionId,probe}
+          );
+          if(!isCurrentView(viewEpoch) || state.projectId!==projectId) return;
+          if(result.accepted>0) {
+            await openProject(projectId);
+            setStatus("Discovery завершён: "+result.accepted+" кандидатов добавлено в Discovery Inbox.",true);
+          } else {
+            discoveryHint.textContent="Ответов на пробный запрос нет. Проверьте интерфейс, endpoint, Unit ID и диапазон адресов.";
+            discoveryButton.textContent="Повторить Discovery";
+            setStatus("Discovery завершён: кандидаты не обнаружены.",true);
+          }
+        } catch(error) {
+          if(!isAbortError(error) && isCurrentView(viewEpoch) && state.projectId===projectId) {
+            discoveryHint.textContent=error.status===403
+              ?"Нет права engineering.driver.configure для Discovery."
+              :"Discovery не выполнен: "+error.message;
+            discoveryButton.textContent="Повторить Discovery";
+            setStatus("Discovery не выполнен.",true);
+          }
+        } finally {
+          discoveryButton.disabled=false;
+        }
+      });
+      host.append(discoveryButton,discoveryHint);
+    }
+
     const devicesTitle=document.createElement("h3");devicesTitle.className="section-title";devicesTitle.textContent="Devices · "+(detail.driver.devices?.length||0);host.append(devicesTitle);
     const devices=document.createElement("table");devices.className="runtime-table";
     const head=document.createElement("thead");const tr=document.createElement("tr");
