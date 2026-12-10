@@ -1126,44 +1126,49 @@ mod tests {
                 pages: vec![],
             }],
         };
-        let store = DurableProjectStore::open(root.path()).unwrap();
-        store.create(project, "test-engineer", &registry).unwrap();
+        let store = TransactionalEngineeringStore::open(root.path()).unwrap();
         store
-            .create_station_domain(
-                StationDomainDocument {
-                    schema_version: STATION_MODEL_SCHEMA_VERSION,
-                    project_id: "site-a".into(),
-                    application_id: "scada-app".into(),
-                    application_revision: 1,
-                    revision: 1,
-                    driver_catalog: vec![],
-                    stations: vec![Station {
-                        id: "station-a".into(),
-                        name: "Main Station".into(),
+            .commit(
+                "runtime-overlay-test",
+                None,
+                &EngineeringConfigurationSnapshot {
+                    project,
+                    stations: vec![StationDomainDocument {
+                        schema_version: STATION_MODEL_SCHEMA_VERSION,
+                        project_id: "site-a".into(),
+                        application_id: "scada-app".into(),
+                        application_revision: 1,
                         revision: 1,
-                        networks: vec![],
-                        points: vec![Point {
-                            id: "space.temp".into(),
-                            name: "Space Temperature".into(),
+                        driver_catalog: vec![],
+                        stations: vec![Station {
+                            id: "station-a".into(),
+                            name: "Main Station".into(),
                             revision: 1,
-                            value_type: PointValueType {
-                                scalar: ScalarType::F64,
-                                dimension: UnitDimension::Temperature,
-                                unit_code: "degC".into(),
-                            },
-                            direction: PointDirection::Input,
-                            access: PointAccess::ReadOnly,
-                            owner: PointOwner::Virtual,
-                            quality_semantics: QualitySemantics::NotProvidedBySource,
+                            networks: vec![],
+                            points: vec![Point {
+                                id: "space.temp".into(),
+                                name: "Space Temperature".into(),
+                                revision: 1,
+                                value_type: PointValueType {
+                                    scalar: ScalarType::F64,
+                                    dimension: UnitDimension::Temperature,
+                                    unit_code: "degC".into(),
+                                },
+                                direction: PointDirection::Input,
+                                access: PointAccess::ReadOnly,
+                                owner: PointOwner::Virtual,
+                                quality_semantics: QualitySemantics::NotProvidedBySource,
+                            }],
                         }],
+                        discovery_inbox: vec![],
                     }],
-                    discovery_inbox: vec![],
+                    bindings: vec![],
                 },
                 "test-engineer",
                 &registry,
             )
             .unwrap();
-        let tree = EngineeringTreeReadService::new(store, registry);
+        let tree = EngineeringTreeReadService::new_transactional(store, registry);
         let runtime = StationRuntime::new("station-a", 7).unwrap();
         let runtime =
             StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
