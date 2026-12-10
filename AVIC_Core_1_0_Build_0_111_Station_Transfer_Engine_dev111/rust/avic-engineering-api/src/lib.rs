@@ -848,12 +848,8 @@ async fn record_discovery_inbox(
                 .record_discovery_observations(&transaction_id, &batch, &actor, &registry)
                 .map_err(|_| ApiError::Conflict)?;
             generation = manifest.transaction_id;
-            document_revision = document_revision
-                .checked_add(1)
-                .ok_or(ApiError::Internal)?;
-            station_revision = station_revision
-                .checked_add(1)
-                .ok_or(ApiError::Internal)?;
+            document_revision = document_revision.checked_add(1).ok_or(ApiError::Internal)?;
+            station_revision = station_revision.checked_add(1).ok_or(ApiError::Internal)?;
         }
         Ok::<_, ApiError>((
             worker_id,
