@@ -205,6 +205,8 @@ static int run_acceptance(const char *worker_path, const char *simulator_path)
         || json_object_set_new(payload, "host", json_string("127.0.0.1")) != 0
         || json_object_set_new(payload, "port", json_integer(15020)) != 0
         || json_object_set_new(payload, "unit_id", json_integer(7)) != 0
+        || json_object_set_new(payload, "unit_ids",
+            json_pack("[i,i]", 7, 8)) != 0
         || json_object_set_new(payload, "timeout", json_real(2.0)) != 0) {
         if (payload) json_decref(payload);
         goto cleanup;
@@ -239,8 +241,9 @@ static int run_acceptance(const char *worker_path, const char *simulator_path)
     }
     json_decref(response);
 
-    payload = json_pack("{s:s,s:i,s:i,s:i}",
-        "protocol", "modbus-tcp", "function", 3, "address", 0, "count", 2);
+    payload = json_pack("{s:s,s:[i],s:i,s:i,s:i}",
+        "protocol", "modbus-tcp", "unit_ids", 7,
+        "function", 3, "address", 0, "count", 2);
     response = worker_request(worker_input[1], worker_output[0], 5,
         "discover", payload);
     if (!response || !response_kind_is(response, "discover_result")) {
