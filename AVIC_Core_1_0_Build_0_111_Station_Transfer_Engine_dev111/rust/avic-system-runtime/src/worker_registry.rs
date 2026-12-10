@@ -81,7 +81,7 @@ pub struct PreparedWorkerInstance {
 
 impl PreparedWorkerInstance {
     /// Atomically attach the Host-issued endpoint descriptor and the exact
-    /// compiled Modbus/BACnet protocol address -> AVIC point manifest. The returned
+    /// compiled Modbus/BACnet/SNMP protocol address -> AVIC point manifest. The returned
     /// point IDs are the values Runtime must use for its ingress allowlist;
     /// callers must not independently rebuild or broaden that allowlist.
     pub fn inject_data_plane_provisioning(

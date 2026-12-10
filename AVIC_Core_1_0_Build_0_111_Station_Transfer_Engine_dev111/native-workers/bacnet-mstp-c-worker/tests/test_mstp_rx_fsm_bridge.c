@@ -50,7 +50,6 @@ int main(void)
 {
     avic_mstp_rx_fsm_bridge bridge;
     avic_mstp_rx_fsm_bridge fragmented_bridge;
-    avic_mstp_rx_fsm_bridge poll_bridge;
     avic_mstp_fsm_input context;
     avic_mstp_fsm before;
     capture result;
