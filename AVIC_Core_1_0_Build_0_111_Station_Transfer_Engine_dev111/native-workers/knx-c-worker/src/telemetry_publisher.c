@@ -45,11 +45,11 @@ static int exact_keys(json_t *object, const char *const *keys, size_t count)
     json_t *value;
     json_object_foreach(object, key, value) {
         (void)value;
-        int found = 0;
+        const point_binding *matched = NULL;
         for (size_t i = 0; i < count; ++i) {
             if (strcmp(key, keys[i]) == 0) { found = 1; break; }
         }
-        if (!found) return 0;
+        if (!matched) return 0;
     }
     return 1;
 }
@@ -222,6 +222,8 @@ fail:
 
 int avic_knx_telemetry_publish(
     avic_knx_telemetry_publisher *publisher,
+    uint16_t group_address,
+    const char *dpt,
     const char *point_id,
     const json_t *value,
     const char *value_type,
@@ -242,12 +244,14 @@ int avic_knx_telemetry_publish(
     avic_worker_uds_status status;
     int found = 0;
 
-    if (!publisher || !valid_text(point_id, MAX_POINT_ID) || !value
-        || !valid_text(value_type, 16u))
+    if (!publisher || !valid_text(point_id, MAX_POINT_ID)
+        || !valid_text(dpt, 15u) || !value || !valid_text(value_type, 16u))
         return -1;
     for (size_t i = 0; i < publisher->binding_count; ++i) {
-        if (strcmp(publisher->bindings[i].point_id, point_id) == 0) {
-            found = 1;
+        if (publisher->bindings[i].group_address == group_address
+            && strcmp(publisher->bindings[i].dpt, dpt) == 0
+            && strcmp(publisher->bindings[i].point_id, point_id) == 0) {
+            matched = &publisher->bindings[i];
             break;
         }
     }
