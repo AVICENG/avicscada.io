@@ -432,9 +432,28 @@ impl WorkerRegistry {
         Self::default()
     }
 
-    /// Load only from a protected file whose digest is pinned by the service
-    /// manager configuration. Executables are resolved beneath worker_root.
+    /// Load for non-production/test callers. Production Windows Host startup
+    /// must use load_for_service so filesystem ACLs are checked before trust.
     pub fn load(config_path: &Path, expected_sha256: &str) -> io::Result<Self> {
+        Self::load_internal(config_path, expected_sha256, None)
+    }
+
+    /// Load a registry and all executable paths only when their explicit ACLs
+    /// are restricted to the configured Windows service SID.
+    #[cfg(windows)]
+    pub fn load_for_service(
+        config_path: &Path,
+        expected_sha256: &str,
+        service_sid: &str,
+    ) -> io::Result<Self> {
+        Self::load_internal(config_path, expected_sha256, Some(service_sid))
+    }
+
+    fn load_internal(
+        config_path: &Path,
+        expected_sha256: &str,
+        #[allow(unused_variables)] service_sid: Option<&str>,
+    ) -> io::Result<Self> {
         if expected_sha256.len() != 64
             || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
         {
@@ -446,6 +465,16 @@ impl WorkerRegistry {
         let metadata = fs::symlink_metadata(config_path)?;
         if !metadata.file_type().is_file() || metadata.file_type().is_symlink() {
             return Err(permission("registry must be a regular, non-symlink file"));
+        }
+        #[cfg(windows)]
+        if let Some(sid) = service_sid {
+            crate::station_control_secret_store_windows::verify_service_object_acl(
+                &canonical_config, sid,
+            )?;
+            let parent = canonical_config
+                .parent()
+                .ok_or_else(|| invalid("registry parent missing"))?;
+            crate::station_control_secret_store_windows::verify_service_object_acl(parent, sid)?;
         }
         #[cfg(unix)]
         {
@@ -527,6 +556,12 @@ impl WorkerRegistry {
         if !worker_root.is_dir() {
             return Err(invalid("worker_root must resolve to a directory"));
         }
+        #[cfg(windows)]
+        if let Some(sid) = service_sid {
+            crate::station_control_secret_store_windows::verify_service_object_acl(
+                &worker_root, sid,
+            )?;
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
@@ -591,6 +626,12 @@ impl WorkerRegistry {
                 return Err(permission(
                     "worker executable must be a regular file beneath worker_root",
                 ));
+            }
+            #[cfg(windows)]
+            if let Some(sid) = service_sid {
+                crate::station_control_secret_store_windows::verify_service_object_acl(
+                    &executable, sid,
+                )?;
             }
             #[cfg(unix)]
             {

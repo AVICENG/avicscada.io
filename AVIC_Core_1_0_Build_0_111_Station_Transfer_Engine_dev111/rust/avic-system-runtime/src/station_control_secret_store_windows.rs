@@ -395,6 +395,13 @@ fn verify_service_acl_handle(handle: *mut c_void, service_sid: &[u8]) -> io::Res
     result
 }
 
+/// Verify a Host-owned filesystem object against the explicit service-only ACL
+/// contract. The SID must come from trusted service startup configuration.
+pub fn verify_service_object_acl(path: &Path, service_sid: &str) -> io::Result<()> {
+    let sid = parse_sid(service_sid)?;
+    verify_service_acl(path, &sid)
+}
+
 fn verify_service_acl(path: &Path, service_sid: &[u8]) -> io::Result<()> {
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let mut owner = std::ptr::null_mut();
