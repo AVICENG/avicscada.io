@@ -794,6 +794,7 @@ async fn record_discovery_inbox(
     let probe = request.probe;
     let mut batch = request.batch;
     let actor = principal.subject;
+    let response_project_id = project_id.clone();
     let store = command.store.clone();
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
@@ -834,7 +835,7 @@ async fn record_discovery_inbox(
                 "persisted": accepted_count > 0,
                 "worker_id": worker_id,
                 "runtime_generation": runtime_generation,
-                "project_id": project_id,
+                "project_id": response_project_id,
                 "station_id": station,
                 "driver_id": driver,
                 "generation": generation
@@ -1182,6 +1183,77 @@ fn next_supervisor_request_id() -> String {
         std::process::id(),
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     )
+}
+
+fn request_supervisor_discovery(
+    client: Arc<dyn HostControlRequestClient>,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    probe: &serde_json::Value,
+    request_id: &str,
+    expected_protocol: &str,
+) -> Result<(String, u64, Vec<DiscoveryObservation>), ApiError> {
+    let body = serde_json::to_vec(&serde_json::json!({
+        "contract": HOST_CONTROL_CONTRACT,
+        "version": HOST_CONTROL_MUTATION_VERSION,
+        "request_id": request_id,
+        "operation": "discover_driver_instance",
+        "payload": {
+            "installation_id": installation_id,
+            "project_id": project_id,
+            "station_id": station_id,
+            "driver_instance_id": driver_instance_id,
+            "probe": probe
+        }
+    }))
+    .map_err(|_| ApiError::Internal)?;
+    let response = client
+        .request(body, Duration::from_secs(17))
+        .map_err(|_| ApiError::Unavailable)?;
+    let response: serde_json::Value =
+        serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
+    if response.get("contract").and_then(serde_json::Value::as_str)
+        != Some(HOST_CONTROL_CONTRACT)
+        || response.get("version").and_then(serde_json::Value::as_u64)
+            != Some(HOST_CONTROL_MUTATION_VERSION)
+        || response.get("request_id").and_then(serde_json::Value::as_str) != Some(request_id)
+        || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
+    {
+        return Err(ApiError::Unavailable);
+    }
+    let result = response
+        .get("result")
+        .and_then(serde_json::Value::as_object)
+        .ok_or(ApiError::Unavailable)?;
+    let worker_id = result
+        .get("worker_id")
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.is_empty() && value.len() <= 64)
+        .ok_or(ApiError::Unavailable)?
+        .to_owned();
+    let runtime_generation = result
+        .get("runtime_generation")
+        .and_then(serde_json::Value::as_u64)
+        .filter(|value| *value > 0)
+        .ok_or(ApiError::Unavailable)?;
+    let observations_value = result
+        .get("observations")
+        .cloned()
+        .filter(serde_json::Value::is_array)
+        .ok_or(ApiError::Unavailable)?;
+    let observations: Vec<DiscoveryObservation> =
+        serde_json::from_value(observations_value).map_err(|_| ApiError::Unavailable)?;
+    if observations.len() > 256
+        || observations.iter().any(|observation| {
+            observation.source_driver_id != driver_instance_id
+                || observation.protocol.0 != expected_protocol
+        })
+    {
+        return Err(ApiError::Conflict);
+    }
+    Ok((worker_id, runtime_generation, observations))
 }
 
 fn request_supervisor_station_inventory(
