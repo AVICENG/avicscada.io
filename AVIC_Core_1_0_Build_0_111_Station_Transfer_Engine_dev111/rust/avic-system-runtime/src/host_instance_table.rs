@@ -736,7 +736,9 @@ impl HostInstanceTable {
         self.current.values().any(|record| {
             record.state == HostInstanceState::Active
                 && record.active_session.is_some()
-                && record.provisioned_manifest.as_ref()
+                && record
+                    .provisioned_manifest
+                    .as_ref()
                     .is_some_and(|manifest| manifest.acquisition_plan.is_some())
         })
     }
@@ -745,7 +747,9 @@ impl HostInstanceTable {
     /// Worker IDs are unique in the Host instance table and are never supplied
     /// by the acquisition task's endpoint/config payload.
     pub fn get_by_worker_id(&self, worker_id: &str) -> Option<&HostInstanceRecord> {
-        self.current.values().find(|record| record.prepared.spec.id == worker_id)
+        self.current
+            .values()
+            .find(|record| record.prepared.spec.id == worker_id)
     }
 
     /// Build and seal the exact Station manifest set from Host-owned,
@@ -1177,7 +1181,7 @@ mod tests {
                     point_ids: vec!["ahu.supply_temp".into()],
                     fbd_input_bindings: Vec::new(),
                     serial_config: None,
-                    acquisition_plan: None,
+                        acquisition_plan: None,
                 },
             )
             .unwrap();
