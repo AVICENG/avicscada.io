@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 
 pub const MAX_STATION_MANIFEST_BYTES: usize = 1024 * 1024;
 pub const STATION_MANIFEST_VERSION: u64 = 1;
