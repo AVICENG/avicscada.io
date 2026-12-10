@@ -2593,13 +2593,14 @@ impl HostControlRequest {
                                                                     })
                                                                 });
                                                                 if valid {
-                                                                    let trusted_observations =
-                                                                        stamp_discovery_observation_origin(observations, device_origin)?;
-                                                                    Ok(serde_json::json!({
-                                                                        "worker_id": worker_id,
-                                                                        "runtime_generation": binding.generation,
-                                                                        "observations": trusted_observations
-                                                                    }))
+                                                                    match stamp_discovery_observation_origin(observations, device_origin) {
+                                                                        Ok(trusted_observations) => Ok(serde_json::json!({
+                                                                            "worker_id": worker_id,
+                                                                            "runtime_generation": binding.generation,
+                                                                            "observations": trusted_observations
+                                                                        })),
+                                                                        Err(error) => Err(error),
+                                                                    }
                                                                 } else {
                                                                     Err("driver_discovery_observation_contract_invalid")
                                                                 }
