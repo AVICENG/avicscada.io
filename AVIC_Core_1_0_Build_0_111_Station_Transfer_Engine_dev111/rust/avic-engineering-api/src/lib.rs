@@ -2043,7 +2043,10 @@ mod tests {
         assert_eq!(accepted["application_revision"], 1);
         assert_eq!(accepted["document_revision"], 2);
         assert_eq!(accepted["station_revision"], 2);
-        assert_eq!(accepted["observation_ids"], serde_json::json!(["http-modbus-observation-1"]));
+        assert_eq!(
+            accepted["observation_ids"],
+            serde_json::json!(["http-modbus-observation-1"])
+        );
 
         let tree_response = app
             .clone()
