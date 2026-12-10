@@ -108,7 +108,7 @@ if(BUILD_TESTING)
     target_compile_options(avic-knx-telemetry-publisher-tests PRIVATE
       -Wall -Wextra -Wpedantic -Werror)
   endif()
-  add_test(NAME knx-telemetry-publisher COMMAND avic-knx-telemetry-publisher-tests avic-knx-telemetry-e2e-tests)
+  add_test(NAME knx-telemetry-publisher COMMAND avic-knx-telemetry-publisher-tests)
 
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(avic-knx-telemetry-e2e-tests
@@ -129,7 +129,7 @@ endif()
 
 option(AVIC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-  foreach(target avic-knx-codec avic-knx-c-worker avic-knx-codec-tests avic-knx-telemetry-batch-tests avic-knx-telemetry-publisher-tests)
+  foreach(target avic-knx-codec avic-knx-c-worker avic-knx-codec-tests avic-knx-telemetry-batch-tests avic-knx-telemetry-publisher-tests avic-knx-telemetry-e2e-tests)
     target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(${target} PRIVATE -fsanitize=address,undefined)
   endforeach()
