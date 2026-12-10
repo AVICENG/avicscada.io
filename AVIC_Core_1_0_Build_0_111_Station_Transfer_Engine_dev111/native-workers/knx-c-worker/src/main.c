@@ -646,12 +646,11 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
         json_int_t port;
         if (!worker->ready || worker->started || mode == NULL) {
             reply_payload = error_payload("INVALID_CONFIGURATION", "READY Worker and explicit routing/tunneling mode are required");
-        } else {
-            /* A failed reconfiguration must never leave the previous profile startable. */
-            reset_configuration(worker);
+            goto configure_done;
         }
-        if (worker->ready && !worker->started && mode != NULL &&
-            strcmp(mode, "routing") == 0) {
+        /* A failed reconfiguration must never leave the previous profile startable. */
+        reset_configuration(worker);
+        if (strcmp(mode, "routing") == 0) {
             struct in_addr group_address;
             if (!intval(payload, "local_port", &port) || port < 1 || port > 65535 ||
                 !parse_point_bindings(worker, payload) ||
@@ -676,8 +675,7 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
                 reply_payload = json_pack("{s:b,s:s,s:s,s:i}", "configured", 1,
                     "mode", "routing", "multicast", worker->multicast, "local_port", (int)worker->local_port);
             }
-        } else if (worker->ready && !worker->started && mode != NULL &&
-                   strcmp(mode, "tunneling") == 0) {
+        } else if (strcmp(mode, "tunneling") == 0) {
             struct in_addr remote_address;
             json_int_t remote_port, connect_timeout;
             if (remote_host == NULL || strlen(remote_host) >= sizeof(worker->remote_host) ||
