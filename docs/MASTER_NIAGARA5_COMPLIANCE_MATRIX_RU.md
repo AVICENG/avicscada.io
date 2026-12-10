@@ -1,7 +1,8 @@
 # Единая матрица соответствия Niagara 5 ↔ AVIC
 
 **Дата аудита:** 2026-12-10  
-**Проверенный HEAD:** `a6c757ab1c6294c4d96e14b002b8024357c82e68`  
+**Кодовый срез протокольного аудита:** `a6c757ab1c6294c4d96e14b002b8024357c82e68`  
+**HEAD с полным green CI:** `2f3be8acdcf83abe8f41763b393f2fee4e8d6780` (26/26 check-runs)  
 **PR:** [#213](https://github.com/AVICENG/avicscada.io/pull/213)  
 **Статус:** рабочая evidence-based оценка; ни один перечисленный драйвер не ACCEPTED.
 
@@ -22,6 +23,19 @@
 
 Итог = сумма (оценка измерения × его вес). 100% разрешено ставить только после полной реализации, сквозной интеграции, функциональных/регрессионных тестов и эксплуатационной документации на Windows и Linux. Любая оценка ниже 100% означает NOT ACCEPTED.
 
+## Benchmark: Niagara 5 и публичные источники Tridium
+
+На публичной странице Tridium Niagara 5 указано «Coming in 2026» и «More information coming soon»; отдельные публичные руководства N5 по BACnet/Modbus/SNMP в ходе этого аудита не обнаружены. Поэтому нельзя честно утверждать, что каждое приведённое ниже поведение является специфичным именно для Niagara 5.
+
+Для функционального benchmark используются доступные опубликованные материалы Tridium:
+- [Официальная страница Niagara 5](https://www.tridium.com/us/en/Products/niagara/niagara5) — статус и публичная информация по N5.
+- [Официальный Included Drivers list](https://www.tridium.com/content/dam/tridium/en/documents/document-lists/drivers/2024-0007-Niagara-Included-Drivers.pdf) — BACnet IP Client/Server, BACnet MS/TP, KNX IP, Modbus TCP Master/Slave, Modbus Async Master/Slave и SNMP, с различиями JACE/Supervisor.
+- [Niagara Modbus Driver Guide, 25 March 2025](https://downloads.onesight.solutions/Tridium/Niagara%204%20Documents/docModbus.pdf) — руководство прямо указывает применимость к Niagara 4.9 и позднее. Описывает client/master и server/slave сети, TCP/serial/ASCII/RTU, TCP-to-serial gateway, поддерживаемые function codes, polling groups, byte/word order, exception handling и read/write diagnostics.
+- [NiagaraAX BACnet Guide](https://www.cochranesupply.com/media/assets/product/documents/Tridium/docBacnet.pdf) — опубликованная базовая семантика BACnet discovery, client/server, per-port polling, ReadPropertyMultiple, COV/fallback polling, Status_Flags, priority arrays, schedules, trend logs и alarms.
+- [Niagara SNMP V3 Driver Guide](https://downloads.onesight.solutions/Tridium/Niagara%204%20Documents/docNsnmp.pdf) — опубликованные возможности SNMP Manager/Agent, SNMPv1/v2/v3, MIB discovery/walk, requests и traps.
+
+Эти руководства — документированный Tridium baseline для сравнения, а не утверждение о полном совпадении внутренней реализации N4/AX и N5. При получении официальных N5 driver manuals матрица должна быть уточнена.
+
 ## Текущая матрица
 
 | Компонент | Архитектура | Код | Интеграция | Тесты | Документация | Готовность | Статус |
@@ -32,7 +46,7 @@
 | BACnet MS/TP | 50% | 5% | 0% | 15% | 40% | **13.75%** | CONFIG FOUNDATION / NOT OPERATIONAL |
 | SNMP | 75% | 20% | 0% | 60% | 45% | **31.00%** | MODULES ONLY / NOT OPERATIONAL |
 | KNXnet/IP | 65% | 35% | 0% | 30% | 45% | **29.25%** | PARTIAL / DATA-PLANE GAP |
-| Rust Supervisor + Station Runtime | 90% | 65% | 45% | 60% | 55% | **62.25%** | FOUNDATION / NOT ACCEPTED |
+| Rust Supervisor + Station Runtime | 90% | 65% | 45% | 60% | 55% | **60.50%** | FOUNDATION / NOT ACCEPTED |
 
 Оценки — консервативный текущий инженерный срез по перечисленным ниже фактам. Они не означают, что соответствующий процент функций Niagara уже доступен конечному пользователю.
 
@@ -50,7 +64,8 @@
 **Не подтверждено / отсутствует:**
 - ReadPropertyMultiple (RPM), COV subscription lifecycle, подтверждённое восстановление COV после reconnect, WriteProperty.
 - Реальное чтение BACnet Status_Flags. В текущем telemetry path в publisher передаётся ноль, а batch quality выставляется GOOD; это не является фактической оценкой состояния BACnet-объекта.
-- Сквозной simulator exchange, который выполняет реальный C Worker read под Rust Supervisor и подтверждает admission конкретного значения в Station Runtime.
+- BACnet server-side Local Device/export objects, schedules, trend-log/history и alarm/event flows.
+- Сквозной simulator exchange, который выполняет реальный C Worker read под Rust Supervisor и подтверждает admission конкретного значения в Station Runtime. Текущий CI проверяет сборку и Worker/Supervisor lifecycle, но не полноценный BACnet network read exchange.
 - Полный набор segmentation, BBMD/Foreign Device, load, reconnect и late-response acceptance.
 
 **Следующий gate:** реальный BACnet/IP simulator E2E через Supervisor и Runtime; затем RPM, COV/recovery, отдельная модель communication quality и object Status_Flags.
@@ -65,8 +80,9 @@
 - Deterministic TCP simulator с тестовыми holding registers и coil.
 
 **Не подтверждено / отсутствует:**
-- FC05/06/15/16/23 и безопасный write path. Запись отключена; её нельзя включать в обход Rust Command Engine.
-- Автоматический polling scheduler с Fast/Normal/Slow, группировкой запросов, приоритетами и load accounting.
+- FC05/06/07/15/16/20/21 и безопасный write path. Запись отключена; её нельзя включать в обход Rust Command Engine. FC23 не указан в опубликованной таблице function codes Tridium guide и остаётся дополнительным AVIC enhancement target, а не подтверждённым требованием Niagara parity.
+- Modbus server/slave mode, TCP-to-serial gateway, Modbus ASCII и соответствующие конфигурационные модели, которые описаны в Tridium Modbus Guide.
+- Автоматический polling scheduler с Fast/Normal/Slow, группировкой запросов, приоритетами и load accounting; Niagara документирует device poll config и last-success/last-failure/error diagnostics.
 - Реальный тест, в котором скомпилированный Modbus TCP Worker читает simulator и доставляет значение в Station Runtime под Supervisor. Наличие simulator и проверка его bind/serve не равны такому тесту.
 - Структурированная диагностика Modbus exception code отдельно от транспортной ошибки; сейчас ошибки чтения сводятся к errno-сообщению, а transport закрывается на общем failure path.
 
@@ -107,7 +123,7 @@
 
 **Критический разрыв:** исполняемый `main.c` на `poll` возвращает `not_ready`. CMake Worker executable линкует BER codec и UDP transport, но не связывает poll queue/request-ID/retry/resolver modules в рабочий acquisition path. Нет SNMP Worker Data Plane publisher и подтверждённого C Worker → Rust Supervisor → Station Runtime telemetry cycle.
 
-**Не реализовано в подтверждённом рабочем Worker:** GETNEXT, GETBULK, SET, SNMPv3 security, traps/informs, multi-varbind polling, SecretStore credential delivery и recovery end-to-end.
+**Не реализовано в подтверждённом рабочем Worker:** GETNEXT, GETBULK, SET, SNMPv3 security, traps/informs, multi-varbind polling, SecretStore credential delivery, SNMP Agent/server mode и recovery end-to-end. Tridium's SNMP V3 Guide describes Manager and Agent roles, v1/v2/v3, MIB walk and trap handling.
 
 **Следующий gate:** общий Worker IPC/READY/STOP контракт и Data Plane ingress; безопасная credential delivery из Rust SecretStore; затем реальный SNMPv2c GET polling и telemetry E2E. После этого GETNEXT/BULK, SNMPv3 и traps/informs отдельными вертикальными срезами.
 
@@ -129,11 +145,17 @@
 
 ## CI evidence — текущий срез
 
-- HEAD `a6c757a`: общий `cargo fmt --all -- --check` прошёл на Linux и Windows.
-- Rust Runtime Windows: 533 passed, 0 failed; Clippy завершился failure из-за `clippy::manual-pattern-char-comparison` в Windows-only test helper.
-- Остальные Rust Supervisor jobs завершились success.
-- Rust-only Release Guard завершился success.
-- Предыдущий протокольный CI срез `f9ac1a8`: SNMP Linux/Windows и ASan/UBSan прошли; BACnet/Modbus Linux прошли; их Windows Supervisor integration jobs остановились на общей compile error `PIPE_READMODE_BYTE`, которая исправлена в `a6c757a`. Повторный протокольный Windows integration run на новом exact HEAD ещё требуется.
+На exact HEAD `2f3be8a` все **26/26 GitHub check-runs завершились success**:
+- Общий `cargo fmt --all -- --check` прошёл на Linux и Windows до сборки.
+- Rust Supervisor: все 10 Linux/Windows jobs прошли; Runtime Windows — 533 passed, 0 failed; Clippy прошёл.
+- BACnet/IP: Linux и Windows прошли, включая проверку C Worker под Rust Supervisor.
+- Modbus TCP + RTU: Linux и Windows прошли.
+- SNMP: Linux и Windows прошли; ASan + UBSan прошли после повторного запуска failed job (первый запуск не установил системные пакеты из-за временной ошибки APT runner).
+- KNX: Linux и Windows прошли.
+- C codec: Linux, Windows и ASan + UBSan прошли.
+- HTML5 Engineering Tree, Architecture Gate и Rust-only Release Guard прошли.
+
+Зелёный CI подтверждает сборку и проверенные сценарии, но не меняет функциональные ограничения в строках матрицы: например, SNMP Worker всё ещё отвечает `not_ready` на `poll`, поэтому SNMP не становится operational driver от успешной компиляции и unit tests.
 
 ## Обязательные общие правила
 
