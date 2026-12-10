@@ -38,7 +38,7 @@ pub struct TrustedCommandBinding {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandChannelError {
     InvalidVersion, InvalidIdentifier, InvalidGenerationOrEpoch, DeadlineExpired,
-    BindingMismatch, InvalidModbusWrite, InvalidBacnetWrite, ResponseBindingMismatch,\n    InvalidDeviceResult, FrameTooLarge, InvalidJson,
+    BindingMismatch, InvalidModbusWrite, InvalidBacnetWrite, ResponseBindingMismatch,\n    InvalidDeviceResult, FrameTooLarge, InvalidJson, StreamIo,
 }
 impl CommandDispatchFrame {
     pub fn validate(&self, binding: &TrustedCommandBinding, now_ns: u64) -> Result<(), CommandChannelError> {
@@ -123,38 +123,37 @@ impl CommandDeviceResult {
     }
 }
 
-/// Write one bounded, length-prefixed command frame to a byte stream.
-/// The same framing is used by platform-specific UDS and Named Pipe adapters.
-pub fn write_command_frame<W: std::io::Write>(
+/// Shared bounded length-prefixed framing for command and result streams.
+fn write_bounded_frame<W: std::io::Write>(
     writer: &mut W,
-    frame: &CommandDispatchFrame,
+    bytes: &[u8],
 ) -> Result<(), CommandChannelError> {
-    let bytes = frame.encode()?;
+    if bytes.is_empty() || bytes.len() > COMMAND_CHANNEL_MAX_FRAME_BYTES {
+        return Err(CommandChannelError::FrameTooLarge);
+    }
     let length = u32::try_from(bytes.len()).map_err(|_| CommandChannelError::FrameTooLarge)?;
     writer
         .write_all(&length.to_be_bytes())
-        .and_then(|_| writer.write_all(&bytes))
-        .map_err(|_| CommandChannelError::InvalidJson)
+        .and_then(|_| writer.write_all(bytes))
+        .map_err(|_| CommandChannelError::StreamIo)
 }
 
-/// Read exactly one bounded command frame. EOF before any prefix byte means
-/// clean disconnect; truncated prefix/body is rejected.
-pub fn read_command_frame<R: std::io::Read>(
+fn read_bounded_frame<R: std::io::Read>(
     reader: &mut R,
-) -> Result<Option<CommandDispatchFrame>, CommandChannelError> {
+) -> Result<Option<Vec<u8>>, CommandChannelError> {
     let mut prefix = [0u8; 4];
-    match reader.read(&mut prefix[..1]) {
-        Ok(0) => return Ok(None),
-        Ok(1) => {}
-        Ok(_) => unreachable!("one-byte read cannot return more than one byte"),
-        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
-            return read_command_frame(reader);
+    loop {
+        match reader.read(&mut prefix[..1]) {
+            Ok(0) => return Ok(None),
+            Ok(1) => break,
+            Ok(_) => unreachable!("one-byte read cannot return more than one byte"),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(CommandChannelError::StreamIo),
         }
-        Err(_) => return Err(CommandChannelError::InvalidJson),
     }
     reader
         .read_exact(&mut prefix[1..])
-        .map_err(|_| CommandChannelError::InvalidJson)?;
+        .map_err(|_| CommandChannelError::StreamIo)?;
     let length = u32::from_be_bytes(prefix) as usize;
     if length == 0 || length > COMMAND_CHANNEL_MAX_FRAME_BYTES {
         return Err(CommandChannelError::FrameTooLarge);
@@ -162,8 +161,23 @@ pub fn read_command_frame<R: std::io::Read>(
     let mut bytes = vec![0u8; length];
     reader
         .read_exact(&mut bytes)
-        .map_err(|_| CommandChannelError::InvalidJson)?;
-    CommandDispatchFrame::decode(&bytes).map(Some)
+        .map_err(|_| CommandChannelError::StreamIo)?;
+    Ok(Some(bytes))
+}
+
+pub fn write_command_frame<W: std::io::Write>(
+    writer: &mut W,
+    frame: &CommandDispatchFrame,
+) -> Result<(), CommandChannelError> {
+    write_bounded_frame(writer, &frame.encode()?)
+}
+
+pub fn read_command_frame<R: std::io::Read>(
+    reader: &mut R,
+) -> Result<Option<CommandDispatchFrame>, CommandChannelError> {
+    read_bounded_frame(reader)?
+        .map(|bytes| CommandDispatchFrame::decode(&bytes))
+        .transpose()
 }
 
 pub fn write_device_result_frame<W: std::io::Write>(
@@ -171,43 +185,15 @@ pub fn write_device_result_frame<W: std::io::Write>(
     result: &CommandDeviceResult,
 ) -> Result<(), CommandChannelError> {
     let bytes = serde_json::to_vec(result).map_err(|_| CommandChannelError::InvalidJson)?;
-    if bytes.is_empty() || bytes.len() > COMMAND_CHANNEL_MAX_FRAME_BYTES {
-        return Err(CommandChannelError::FrameTooLarge);
-    }
-    let length = u32::try_from(bytes.len()).map_err(|_| CommandChannelError::FrameTooLarge)?;
-    writer
-        .write_all(&length.to_be_bytes())
-        .and_then(|_| writer.write_all(&bytes))
-        .map_err(|_| CommandChannelError::InvalidJson)
+    write_bounded_frame(writer, &bytes)
 }
 
 pub fn read_device_result_frame<R: std::io::Read>(
     reader: &mut R,
 ) -> Result<Option<CommandDeviceResult>, CommandChannelError> {
-    let mut prefix = [0u8; 4];
-    match reader.read(&mut prefix[..1]) {
-        Ok(0) => return Ok(None),
-        Ok(1) => {}
-        Ok(_) => unreachable!("one-byte read cannot return more than one byte"),
-        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
-            return read_device_result_frame(reader);
-        }
-        Err(_) => return Err(CommandChannelError::InvalidJson),
-    }
-    reader
-        .read_exact(&mut prefix[1..])
-        .map_err(|_| CommandChannelError::InvalidJson)?;
-    let length = u32::from_be_bytes(prefix) as usize;
-    if length == 0 || length > COMMAND_CHANNEL_MAX_FRAME_BYTES {
-        return Err(CommandChannelError::FrameTooLarge);
-    }
-    let mut bytes = vec![0u8; length];
-    reader
-        .read_exact(&mut bytes)
-        .map_err(|_| CommandChannelError::InvalidJson)?;
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|_| CommandChannelError::InvalidJson)
+    read_bounded_frame(reader)?
+        .map(|bytes| serde_json::from_slice(&bytes).map_err(|_| CommandChannelError::InvalidJson))
+        .transpose()
 }
 
 #[cfg(test)]
@@ -306,7 +292,7 @@ mod tests {
         let mut input = std::io::Cursor::new(vec![0, 0, 0, 8, b'{']);
         assert_eq!(
             read_command_frame(&mut input),
-            Err(CommandChannelError::InvalidJson)
+            Err(CommandChannelError::StreamIo)
         );
     }
 
