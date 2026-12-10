@@ -415,7 +415,10 @@ mod tests {
             start_token: 1,
             executable_sha256: "a".repeat(64),
         };
-        let error = connector.connect(&context, &process).unwrap_err();
+        let error = match connector.connect(&context, &process) {
+            Err(error) => error,
+            Ok(_) => panic!("connector must reject a mismatched Runtime process generation"),
+        };
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         server.join().unwrap();
         let _ = std::fs::remove_file(path);
