@@ -1581,6 +1581,13 @@ pub enum HostControlOperation {
         manifest_id: String,
         manifest_sha256: String,
     },
+    DiscoverDriverInstance {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        probe: Value,
+    },
     StartDriverInstance {
         installation_id: String,
         project_id: String,
@@ -1612,6 +1619,74 @@ pub enum HostControlError {
     InvalidRequestId,
     UnknownOperation,
     InvalidPayload,
+}
+
+fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
+    let object = probe.as_object().ok_or(HostControlError::InvalidPayload)?;
+    let unsigned = |key: &str| {
+        object
+            .get(key)
+            .and_then(Value::as_u64)
+            .ok_or(HostControlError::InvalidPayload)
+    };
+    if let Some(protocol) = object.get("protocol").and_then(Value::as_str) {
+        if !matches!(protocol, "modbus-tcp" | "modbus-rtu")
+            || object.keys().any(|key| {
+                !matches!(key.as_str(), "protocol" | "unit_ids" | "function" | "address" | "count")
+            })
+            || !["protocol", "function", "address", "count"]
+                .iter()
+                .all(|key| object.contains_key(*key))
+        {
+            return Err(HostControlError::InvalidPayload);
+        }
+        let function = unsigned("function")?;
+        let address = unsigned("address")?;
+        let count = unsigned("count")?;
+        let maximum = if function <= 2 { 2000 } else { 125 };
+        if !(1..=4).contains(&function)
+            || address > 65535
+            || count == 0
+            || count > maximum
+            || address.saturating_add(count) > 65536
+        {
+            return Err(HostControlError::InvalidPayload);
+        }
+        if let Some(units) = object.get("unit_ids") {
+            let units = units.as_array().ok_or(HostControlError::InvalidPayload)?;
+            if units.is_empty() || units.len() > 247 {
+                return Err(HostControlError::InvalidPayload);
+            }
+            let mut seen = std::collections::BTreeSet::new();
+            for unit in units {
+                let unit = unit.as_u64().ok_or(HostControlError::InvalidPayload)?;
+                if !(1..=247).contains(&unit) || !seen.insert(unit) {
+                    return Err(HostControlError::InvalidPayload);
+                }
+            }
+        }
+        return Ok(());
+    }
+
+    if object.len() != 4
+        || !["low_device_instance", "high_device_instance", "timeout_ms", "max_devices"]
+            .iter()
+            .all(|key| object.contains_key(*key))
+    {
+        return Err(HostControlError::InvalidPayload);
+    }
+    let low = unsigned("low_device_instance")?;
+    let high = unsigned("high_device_instance")?;
+    let timeout = unsigned("timeout_ms")?;
+    let maximum = unsigned("max_devices")?;
+    if low > high
+        || high > 4_194_303
+        || !(100..=10_000).contains(&timeout)
+        || !(1..=128).contains(&maximum)
+    {
+        return Err(HostControlError::InvalidPayload);
+    }
+    Ok(())
 }
 
 impl HostControlRequest {
@@ -1785,6 +1860,51 @@ impl HostControlRequest {
                 return Err(HostControlError::UnknownOperation)
             }
             "provision_driver_instance" if version == HOST_CONTROL_MUTATION_VERSION => {
+                return Err(HostControlError::InvalidPayload)
+            }
+            "discover_driver_instance"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 5
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "probe",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let probe = payload
+                    .get("probe")
+                    .filter(|value| value.is_object())
+                    .cloned()
+                    .ok_or(HostControlError::InvalidPayload)?;
+                validate_discovery_probe(&probe)?;
+                HostControlOperation::DiscoverDriverInstance {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    probe,
+                }
+            }
+            "discover_driver_instance" if version == HOST_CONTROL_VERSION => {
+                return Err(HostControlError::UnknownOperation)
+            }
+            "discover_driver_instance" if version == HOST_CONTROL_MUTATION_VERSION => {
                 return Err(HostControlError::InvalidPayload)
             }
             "start_driver_instance"
