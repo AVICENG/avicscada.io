@@ -13,6 +13,16 @@ pub struct SupervisorEpochLock {
     epoch: u32,
 }
 
+
+impl Drop for SupervisorEpochLock {
+    fn drop(&mut self) {
+        // Release ownership explicitly after WorkerSupervisor has stopped and
+        // reaped its children. Do not rely solely on descriptor-close timing
+        // for the next process to acquire the durable state-directory lock.
+        let _ = self._lock_file.unlock();
+    }
+}
+
 impl SupervisorEpochLock {
     pub fn acquire(state_dir: &Path) -> io::Result<Self> {
         fs::create_dir_all(state_dir)?;
