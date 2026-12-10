@@ -190,3 +190,9 @@ Command Channel использует отдельный versioned framing namesp
 7. Только после этого подключение Workbench/FBD/API/AI как разных источников одного и того же typed command API.
 
 **Не является реализованной функциональностью:** данный ADR фиксирует целевой контракт и критерии приёмки. Наличие документа, SIMULATION_ONLY Command Manager или telemetry ACK не означает готовность физического управления.
+
+## Implementation slice — command completion evidence
+
+В `rust/avic-system-runtime/src/command_admission.rs` добавлен изолированный `CommandCompletionTracker` с unit tests. Он фиксирует различие `DEVICE_ACK` / `DEVICE_NACK` и независимого readback, принимает только sample с точным Source ID, ожидаемой Generation, sequence выше baseline, GOOD quality и fresh=true; числовое значение сверяется с заданным tolerance. Несовпадение становится `READBACK_MISMATCH`; timeout после dispatch может быть отмечен `OUTCOME_UNKNOWN`.
+
+**Ограничение:** это пока чистая тестируемая state-machine primitive. Она не подключена к production Command Gateway, authenticated command channel, BACnet WriteProperty или Modbus FC05/06/15/16, не вызывает Worker и не изменяет Point Runtime. Поэтому это не production dispatch, не двунаправленный E2E и не основание включать физическую запись или повышать readiness. Следующий обязательный этап — подключение tracker к единому Runtime-owned command lifecycle и отдельному bounded command channel с correlation ID, session/Artifact/Generation fencing.
