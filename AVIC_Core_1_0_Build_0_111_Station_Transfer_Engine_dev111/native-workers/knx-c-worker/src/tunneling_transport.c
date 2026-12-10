@@ -354,6 +354,10 @@ int avic_knx_tunnel_poll(avic_knx_tunnel_transport *transport,
             (void)send_datagram(transport, &transport->data_endpoint, ack, ack_length);
         return -1;
     }
+    /* tunnel.cemi points into the local datagram stack buffer. Preserve TPDU
+       bytes in transport-owned storage before returning the view to the caller. */
+    memcpy(transport->last_rx_tpdu, cemi->tpdu, cemi->tpdu_length);
+    cemi->tpdu = transport->last_rx_tpdu;
     if (avic_knx_tunneling_ack_encode(transport->channel_id, tunnel.sequence, 0u,
             ack, sizeof(ack), &ack_length) != AVIC_KNX_OK ||
         !send_datagram(transport, &transport->data_endpoint, ack, ack_length)) return -1;
