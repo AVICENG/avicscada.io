@@ -3,6 +3,7 @@
 //! DEV340-B starts with read-only operations. Mutations are gated until the
 //! trusted driver catalog, client authentication and platform ACL layers exist.
 
+use avic_engineering_core::station_model::DeviceOrigin;
 use crate::control_sync::{BindingDescriptor, ProcessIdentity};
 use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
 use crate::driver_instance::DriverInstanceDescriptor;
@@ -2516,6 +2517,13 @@ impl HostControlRequest {
                         &driver_instance_id,
                     ) {
                         Some(record) if record.state == HostInstanceState::Active => {
+                            // Origin comes only from the trusted Host Worker profile.
+                            // The Worker discovery payload is validated against its
+                            // exact seven-field contract before this metadata is injected.
+                            let device_origin = registry
+                                .and_then(|trusted| trusted.profile(&record.prepared.profile_id))
+                                .map(|profile| profile.device_origin())
+                                .unwrap_or(DeviceOrigin::Unknown);
                             let worker_id = record.prepared.spec.id.clone();
                             match supervisor.status(&worker_id) {
                                 Ok(status) if status.state == crate::WorkerState::Running => {
@@ -2559,10 +2567,24 @@ impl HostControlRequest {
                                                                     })
                                                                 });
                                                                 if valid {
+                                                                    let origin = match device_origin {
+                                                                        DeviceOrigin::Unknown => "unknown",
+                                                                        DeviceOrigin::Simulator => "simulator",
+                                                                        DeviceOrigin::RealDevice => "real_device",
+                                                                    };
+                                                                    let mut trusted_observations = Vec::with_capacity(observations.len());
+                                                                    for observation in observations {
+                                                                        let mut observation = observation.clone();
+                                                                        let object = observation
+                                                                            .as_object_mut()
+                                                                            .ok_or("driver_discovery_observation_contract_invalid")?;
+                                                                        object.insert("origin".to_owned(), Value::String(origin.to_owned()));
+                                                                        trusted_observations.push(observation);
+                                                                    }
                                                                     Ok(serde_json::json!({
                                                                         "worker_id": worker_id,
                                                                         "runtime_generation": binding.generation,
-                                                                        "observations": observations
+                                                                        "observations": trusted_observations
                                                                     }))
                                                                 } else {
                                                                     Err("driver_discovery_observation_contract_invalid")
