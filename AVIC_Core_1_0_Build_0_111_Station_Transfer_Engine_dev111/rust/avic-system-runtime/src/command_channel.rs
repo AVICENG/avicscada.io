@@ -1,0 +1,148 @@
+//! Typed, bounded command-channel v1 wire contract only.
+//! No IPC endpoint, peer authentication, dispatch, or physical write is implemented.
+use serde::{Deserialize, Serialize};
+pub const COMMAND_CHANNEL_MAJOR: u16 = 1;
+pub const COMMAND_CHANNEL_MINOR: u16 = 0;
+pub const COMMAND_CHANNEL_MAX_FRAME_BYTES: usize = 64 * 1024;
+pub const COMMAND_CHANNEL_MAX_ID_BYTES: usize = 128;
+pub const MODBUS_MAX_WRITE_COILS: usize = 1968;
+pub const MODBUS_MAX_WRITE_REGISTERS: usize = 123;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ProtocolWrite {
+    Modbus { unit_id: u8, function_code: u8, address: u16, value: ModbusWriteValue },
+    BacnetWriteProperty { device_instance: u32, object_type: u16, object_instance: u32, property_id: u32, array_index: Option<u32>, priority: u8, value: BacnetWriteValue },
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
+pub enum ModbusWriteValue { Coil(bool), Register(u16), Coils(Vec<bool>), Registers(Vec<u16>) }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
+pub enum BacnetWriteValue { Boolean(bool), Signed(i64), Unsigned(u64), Real(f64), Enumerated(u32) }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommandDispatchFrame {
+    pub protocol_major: u16, pub protocol_minor: u16,
+    pub command_id: String, pub correlation_id: String, pub worker_id: String,
+    pub driver_instance_id: String, pub station_id: String, pub artifact_id: String,
+    pub lease_id: String, pub point_id: String, pub generation: u64,
+    pub fencing_epoch: u64, pub deadline_monotonic_ns: u64, pub operation: ProtocolWrite,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrustedCommandBinding {
+    pub worker_id: String, pub driver_instance_id: String, pub station_id: String,
+    pub artifact_id: String, pub generation: u64, pub fencing_epoch: u64,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommandChannelError {
+    InvalidVersion, InvalidIdentifier, InvalidGenerationOrEpoch, DeadlineExpired,
+    BindingMismatch, InvalidModbusWrite, InvalidBacnetWrite, FrameTooLarge, InvalidJson,
+}
+impl CommandDispatchFrame {
+    pub fn validate(&self, binding: &TrustedCommandBinding, now_ns: u64) -> Result<(), CommandChannelError> {
+        if self.protocol_major != COMMAND_CHANNEL_MAJOR || self.protocol_minor > COMMAND_CHANNEL_MINOR {
+            return Err(CommandChannelError::InvalidVersion);
+        }
+        for id in [&self.command_id, &self.correlation_id, &self.worker_id, &self.driver_instance_id,
+            &self.station_id, &self.artifact_id, &self.lease_id, &self.point_id] {
+            if id.is_empty() || id.len() > COMMAND_CHANNEL_MAX_ID_BYTES || id.bytes().any(|b| b.is_ascii_control()) {
+                return Err(CommandChannelError::InvalidIdentifier);
+            }
+        }
+        if self.generation == 0 || self.fencing_epoch == 0 {
+            return Err(CommandChannelError::InvalidGenerationOrEpoch);
+        }
+        if self.deadline_monotonic_ns <= now_ns { return Err(CommandChannelError::DeadlineExpired); }
+        if self.worker_id != binding.worker_id || self.driver_instance_id != binding.driver_instance_id
+            || self.station_id != binding.station_id || self.artifact_id != binding.artifact_id
+            || self.generation != binding.generation || self.fencing_epoch != binding.fencing_epoch {
+            return Err(CommandChannelError::BindingMismatch);
+        }
+        match &self.operation {
+            ProtocolWrite::Modbus { unit_id, function_code, value, .. } => {
+                let valid = match (function_code, value) {
+                    (5, ModbusWriteValue::Coil(_)) | (6, ModbusWriteValue::Register(_)) => true,
+                    (15, ModbusWriteValue::Coils(v)) => !v.is_empty() && v.len() <= MODBUS_MAX_WRITE_COILS,
+                    (16, ModbusWriteValue::Registers(v)) => !v.is_empty() && v.len() <= MODBUS_MAX_WRITE_REGISTERS,
+                    _ => false,
+                };
+                if *unit_id == 0 || !valid { return Err(CommandChannelError::InvalidModbusWrite); }
+            }
+            ProtocolWrite::BacnetWriteProperty { device_instance, object_instance, priority, value, .. } => {
+                if *device_instance > 4_194_303 || *object_instance > 4_194_303
+                    || !(1..=16).contains(priority)
+                    || matches!(value, BacnetWriteValue::Real(v) if !v.is_finite()) {
+                    return Err(CommandChannelError::InvalidBacnetWrite);
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn encode(&self) -> Result<Vec<u8>, CommandChannelError> {
+        let bytes = serde_json::to_vec(self).map_err(|_| CommandChannelError::InvalidJson)?;
+        if bytes.is_empty() || bytes.len() > COMMAND_CHANNEL_MAX_FRAME_BYTES { return Err(CommandChannelError::FrameTooLarge); }
+        Ok(bytes)
+    }
+    pub fn decode(bytes: &[u8]) -> Result<Self, CommandChannelError> {
+        if bytes.is_empty() || bytes.len() > COMMAND_CHANNEL_MAX_FRAME_BYTES { return Err(CommandChannelError::FrameTooLarge); }
+        serde_json::from_slice(bytes).map_err(|_| CommandChannelError::InvalidJson)
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommandDeviceResult {
+    pub protocol_major: u16, pub correlation_id: String, pub worker_id: String,
+    pub generation: u64, pub result: DeviceResultKind, pub protocol_status: Option<String>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceResultKind { Ack, Nack }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn binding() -> TrustedCommandBinding {
+        TrustedCommandBinding { worker_id:"worker-modbus-1".into(), driver_instance_id:"driver-1".into(),
+            station_id:"station-1".into(), artifact_id:"artifact-9".into(), generation:7, fencing_epoch:3 }
+    }
+    fn frame(operation: ProtocolWrite) -> CommandDispatchFrame {
+        CommandDispatchFrame { protocol_major:1, protocol_minor:0, command_id:"cmd-1".into(),
+            correlation_id:"corr-1".into(), worker_id:"worker-modbus-1".into(), driver_instance_id:"driver-1".into(),
+            station_id:"station-1".into(), artifact_id:"artifact-9".into(), lease_id:"lease-1".into(),
+            point_id:"ahu.fan.enable".into(), generation:7, fencing_epoch:3, deadline_monotonic_ns:500, operation }
+    }
+    #[test] fn modbus_coil_frame_round_trips_and_binds() {
+        let f=frame(ProtocolWrite::Modbus {unit_id:1,function_code:5,address:17,value:ModbusWriteValue::Coil(true)});
+        let decoded=CommandDispatchFrame::decode(&f.encode().unwrap()).unwrap();
+        assert_eq!(decoded,f); assert_eq!(decoded.validate(&binding(),100),Ok(()));
+    }
+    #[test] fn modbus_function_must_match_value_type() {
+        let f=frame(ProtocolWrite::Modbus {unit_id:1,function_code:6,address:17,value:ModbusWriteValue::Coil(true)});
+        assert_eq!(f.validate(&binding(),100),Err(CommandChannelError::InvalidModbusWrite));
+    }
+    #[test] fn modbus_register_batch_is_bounded() {
+        let f=frame(ProtocolWrite::Modbus {unit_id:1,function_code:16,address:0,
+            value:ModbusWriteValue::Registers(vec![0;MODBUS_MAX_WRITE_REGISTERS+1])});
+        assert_eq!(f.validate(&binding(),100),Err(CommandChannelError::InvalidModbusWrite));
+    }
+    #[test] fn bacnet_priority_and_finite_real_are_required() {
+        let f=frame(ProtocolWrite::BacnetWriteProperty {device_instance:10,object_type:2,object_instance:3,
+            property_id:85,array_index:None,priority:0,value:BacnetWriteValue::Real(22.5)});
+        assert_eq!(f.validate(&binding(),100),Err(CommandChannelError::InvalidBacnetWrite));
+        let f=frame(ProtocolWrite::BacnetWriteProperty {device_instance:10,object_type:2,object_instance:3,
+            property_id:85,array_index:None,priority:8,value:BacnetWriteValue::Real(f64::NAN)});
+        assert_eq!(f.validate(&binding(),100),Err(CommandChannelError::InvalidBacnetWrite));
+    }
+    #[test] fn stale_deadline_and_wrong_generation_fail_closed() {
+        let f=frame(ProtocolWrite::Modbus {unit_id:1,function_code:6,address:17,value:ModbusWriteValue::Register(42)});
+        assert_eq!(f.validate(&binding(),500),Err(CommandChannelError::DeadlineExpired));
+        let mut stale=f; stale.generation=6;
+        assert_eq!(stale.validate(&binding(),100),Err(CommandChannelError::BindingMismatch));
+    }
+    #[test] fn unknown_json_fields_are_rejected() {
+        assert_eq!(CommandDispatchFrame::decode(br#"{"protocol_major":1,"unexpected":true}"#),
+            Err(CommandChannelError::InvalidJson));
+    }
+}
