@@ -52,7 +52,7 @@ int main(void)
         publisher, 1000u, "1.001", "ahu.return_fan", sample, "boolean", "GOOD", 0u) == 0);
     /* A mapped DPT with the wrong AVIC value type is rejected. */
     CHECK(avic_knx_telemetry_publish(
-        publisher, 1000u, "1.001", "ahu.supply_fan", sample, "number", 0u) == -1);
+        publisher, 1000u, "1.001", "ahu.supply_fan", sample, "number", "GOOD", 0u) == -1);
     json_decref(sample);
     avic_knx_telemetry_publisher_destroy(publisher);
     publisher = NULL;
