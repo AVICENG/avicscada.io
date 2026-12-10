@@ -747,11 +747,21 @@ async fn record_discovery_inbox(
         return Err(ApiError::Forbidden);
     }
     if request.batch.project_id != project_id {
-        return Err(ApiError::BadRequest("Project path does not match discovery batch"));
+        return Err(ApiError::BadRequest(
+            "Project path does not match discovery batch",
+        ));
     }
-    require_project_or_station_access(&principal, &request.batch.project_id, &request.batch.station_id)?;
-    if request.transaction_id.trim().is_empty() || request.transaction_id.len() > 128
-        || request.transaction_id.bytes().any(|byte| byte.is_ascii_control())
+    require_project_or_station_access(
+        &principal,
+        &request.batch.project_id,
+        &request.batch.station_id,
+    )?;
+    if request.transaction_id.trim().is_empty()
+        || request.transaction_id.len() > 128
+        || request
+            .transaction_id
+            .bytes()
+            .any(|byte| byte.is_ascii_control())
     {
         return Err(ApiError::BadRequest("Invalid discovery transaction identifier"));
     }
@@ -1533,6 +1543,22 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn discovery_inbox_rejects_requests_without_trusted_identity() {
+        let (app, _root) = fixture_router();
+        let response = app
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/discovery/inbox")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]
