@@ -722,7 +722,7 @@ mod tests {
                             name: "AHU Controller".into(),
                             revision: 1,
                             protocol_address: "device:1001".into(),
-                            origin: avic_engineering_core::station_model::DeviceOrigin::Unknown,
+                            origin: crate::station_model::DeviceOrigin::Unknown,
                             verified_identity: None,
                         }],
                     }],
