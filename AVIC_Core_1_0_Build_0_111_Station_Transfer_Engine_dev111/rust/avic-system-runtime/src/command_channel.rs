@@ -123,6 +123,93 @@ impl CommandDeviceResult {
     }
 }
 
+/// Write one bounded, length-prefixed command frame to a byte stream.
+/// The same framing is used by platform-specific UDS and Named Pipe adapters.
+pub fn write_command_frame<W: std::io::Write>(
+    writer: &mut W,
+    frame: &CommandDispatchFrame,
+) -> Result<(), CommandChannelError> {
+    let bytes = frame.encode()?;
+    let length = u32::try_from(bytes.len()).map_err(|_| CommandChannelError::FrameTooLarge)?;
+    writer
+        .write_all(&length.to_be_bytes())
+        .and_then(|_| writer.write_all(&bytes))
+        .map_err(|_| CommandChannelError::InvalidJson)
+}
+
+/// Read exactly one bounded command frame. EOF before any prefix byte means
+/// clean disconnect; truncated prefix/body is rejected.
+pub fn read_command_frame<R: std::io::Read>(
+    reader: &mut R,
+) -> Result<Option<CommandDispatchFrame>, CommandChannelError> {
+    let mut prefix = [0u8; 4];
+    match reader.read(&mut prefix[..1]) {
+        Ok(0) => return Ok(None),
+        Ok(1) => {}
+        Ok(_) => unreachable!("one-byte read cannot return more than one byte"),
+        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+            return read_command_frame(reader);
+        }
+        Err(_) => return Err(CommandChannelError::InvalidJson),
+    }
+    reader
+        .read_exact(&mut prefix[1..])
+        .map_err(|_| CommandChannelError::InvalidJson)?;
+    let length = u32::from_be_bytes(prefix) as usize;
+    if length == 0 || length > COMMAND_CHANNEL_MAX_FRAME_BYTES {
+        return Err(CommandChannelError::FrameTooLarge);
+    }
+    let mut bytes = vec![0u8; length];
+    reader
+        .read_exact(&mut bytes)
+        .map_err(|_| CommandChannelError::InvalidJson)?;
+    CommandDispatchFrame::decode(&bytes).map(Some)
+}
+
+pub fn write_device_result_frame<W: std::io::Write>(
+    writer: &mut W,
+    result: &CommandDeviceResult,
+) -> Result<(), CommandChannelError> {
+    let bytes = serde_json::to_vec(result).map_err(|_| CommandChannelError::InvalidJson)?;
+    if bytes.is_empty() || bytes.len() > COMMAND_CHANNEL_MAX_FRAME_BYTES {
+        return Err(CommandChannelError::FrameTooLarge);
+    }
+    let length = u32::try_from(bytes.len()).map_err(|_| CommandChannelError::FrameTooLarge)?;
+    writer
+        .write_all(&length.to_be_bytes())
+        .and_then(|_| writer.write_all(&bytes))
+        .map_err(|_| CommandChannelError::InvalidJson)
+}
+
+pub fn read_device_result_frame<R: std::io::Read>(
+    reader: &mut R,
+) -> Result<Option<CommandDeviceResult>, CommandChannelError> {
+    let mut prefix = [0u8; 4];
+    match reader.read(&mut prefix[..1]) {
+        Ok(0) => return Ok(None),
+        Ok(1) => {}
+        Ok(_) => unreachable!("one-byte read cannot return more than one byte"),
+        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+            return read_device_result_frame(reader);
+        }
+        Err(_) => return Err(CommandChannelError::InvalidJson),
+    }
+    reader
+        .read_exact(&mut prefix[1..])
+        .map_err(|_| CommandChannelError::InvalidJson)?;
+    let length = u32::from_be_bytes(prefix) as usize;
+    if length == 0 || length > COMMAND_CHANNEL_MAX_FRAME_BYTES {
+        return Err(CommandChannelError::FrameTooLarge);
+    }
+    let mut bytes = vec![0u8; length];
+    reader
+        .read_exact(&mut bytes)
+        .map_err(|_| CommandChannelError::InvalidJson)?;
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| CommandChannelError::InvalidJson)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,6 +269,45 @@ mod tests {
         let mut foreign = ack;
         foreign.generation -= 1;
         assert_eq!(foreign.validate_for(&command), Err(CommandChannelError::ResponseBindingMismatch));
+    }
+
+    #[test]
+    fn command_and_result_stream_frames_round_trip() {
+        let command = frame(ProtocolWrite::Modbus {
+            unit_id: 1, function_code: 6, address: 17,
+            value: ModbusWriteValue::Register(42),
+        });
+        let mut wire = Vec::new();
+        write_command_frame(&mut wire, &command).unwrap();
+        let mut input = std::io::Cursor::new(wire);
+        assert_eq!(read_command_frame(&mut input).unwrap(), Some(command.clone()));
+        assert_eq!(read_command_frame(&mut input).unwrap(), None);
+
+        let result = CommandDeviceResult {
+            protocol_major: COMMAND_CHANNEL_MAJOR,
+            correlation_id: command.correlation_id.clone(),
+            worker_id: command.worker_id.clone(),
+            generation: command.generation,
+            result: DeviceResultKind::Ack,
+            protocol_status: None,
+        };
+        let mut wire = Vec::new();
+        write_device_result_frame(&mut wire, &result).unwrap();
+        let mut input = std::io::Cursor::new(wire);
+        assert_eq!(read_device_result_frame(&mut input).unwrap(), Some(result));
+    }
+
+    #[test]
+    fn command_stream_rejects_zero_oversized_and_truncated_frames() {
+        for bytes in [vec![0, 0, 0, 0], vec![0, 1, 0, 1]] {
+            let mut input = std::io::Cursor::new(bytes);
+            assert!(read_command_frame(&mut input).is_err());
+        }
+        let mut input = std::io::Cursor::new(vec![0, 0, 0, 8, b'{']);
+        assert_eq!(
+            read_command_frame(&mut input),
+            Err(CommandChannelError::InvalidJson)
+        );
     }
 
     #[test] fn unknown_json_fields_are_rejected() {
