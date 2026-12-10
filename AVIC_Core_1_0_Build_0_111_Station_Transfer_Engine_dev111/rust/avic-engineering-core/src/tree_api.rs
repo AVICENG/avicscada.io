@@ -63,6 +63,9 @@ pub struct TreeNode {
     pub node_id: String,
     pub parent_id: Option<String>,
     pub kind: TreeNodeKind,
+    /// Present only for physical Device nodes; Unknown is explicit and safe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_origin: Option<crate::station_model::DeviceOrigin>,
     pub display_name: String,
     pub has_children: bool,
     pub object_revision: u64,
@@ -303,6 +306,7 @@ fn node(
         node_id,
         parent_id,
         kind,
+        device_origin: None,
         display_name,
         has_children,
         object_revision,
