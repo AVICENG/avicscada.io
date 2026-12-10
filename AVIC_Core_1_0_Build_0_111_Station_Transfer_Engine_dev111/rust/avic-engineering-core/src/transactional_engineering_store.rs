@@ -502,31 +502,47 @@ impl TransactionalEngineeringStore {
                 "discovery observation not found for selected driver".into(),
             ))?;
         let observation = document.discovery_inbox[observation_index].clone();
-        let station = document.stations.iter_mut()
+        let station = document
+            .stations
+            .iter_mut()
             .find(|item| item.id == request.station_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot("station not found".into()))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("station not found".into())
+            })?;
         if station.revision != request.expected_station_revision {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot("station revision conflict".into()));
         }
-        let network = station.networks.iter_mut()
+        let network = station
+            .networks
+            .iter_mut()
             .find(|item| item.id == request.network_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot("network not found".into()))?;
-        let driver = network.drivers.iter_mut()
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("network not found".into())
+            })?;
+        let driver = network
+            .drivers
+            .iter_mut()
             .find(|item| item.id == request.driver_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "selected driver does not belong to selected network".into(),
-            ))?;
-        let manifest = document.driver_catalog.iter()
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "selected driver does not belong to selected network".into(),
+                )
+            })?;
+        let manifest = document
+            .driver_catalog
+            .iter()
             .find(|item| item.id == driver.manifest_id && item.version == driver.manifest_version)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot("driver manifest not found".into()))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("driver manifest not found".into())
+            })?;
         if manifest.protocol != observation.protocol {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "observation protocol does not match selected driver manifest".into(),
             ));
         }
-        if driver.devices.iter().any(|item|
-            item.id == request.device_id || item.protocol_address == observation.protocol_address)
-        {
+        if driver.devices.iter().any(|item| {
+            item.id == request.device_id || item.protocol_address == observation.protocol_address
+        }) {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "device identity or protocol address already configured".into(),
             ));
@@ -545,17 +561,21 @@ impl TransactionalEngineeringStore {
         let expected_station_revision = request.expected_station_revision;
         let expected_document_revision = document.revision;
         document.revision = document.revision.checked_add(1).ok_or_else(|| {
-            EngineeringSnapshotStoreError::InvalidSnapshot("station document revision overflow".into())
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "station document revision overflow".into(),
+            )
         })?;
         let committed_station_revision = station.revision;
         let committed_document_revision = document.revision;
-        for binding in snapshot.bindings.iter_mut().filter(|binding|
+        for binding in snapshot.bindings.iter_mut().filter(|binding| {
             binding.project_id == request.project_id
                 && binding.application_id == request.application_id
-                && binding.station_id == request.station_id)
-        {
+                && binding.station_id == request.station_id
+        }) {
             binding.revision = binding.revision.checked_add(1).ok_or_else(|| {
-                EngineeringSnapshotStoreError::InvalidSnapshot("station binding revision overflow".into())
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "station binding revision overflow".into(),
+                )
             })?;
             binding.station_document_revision = committed_document_revision;
             binding.station_revision = committed_station_revision;
@@ -572,8 +592,15 @@ impl TransactionalEngineeringStore {
                 expected_document_revision,
                 expected_station_revision,
             },
-        ).map_err(|error| EngineeringSnapshotStoreError::Station(format!("{error:?}")))?;
-        self.commit(transaction_id, Some(&generation), &snapshot, actor, registry)
+        )
+        .map_err(|error| EngineeringSnapshotStoreError::Station(format!("{error:?}")))?;
+        self.commit(
+            transaction_id,
+            Some(&generation),
+            &snapshot,
+            actor,
+            registry,
+        )
     }
 
     /// Accept read-only physical inputs into the canonical Station model.
@@ -1415,7 +1442,9 @@ mod tests {
         let (mut snapshot, registry) = fixture();
         add_modbus_device(&mut snapshot);
         let store = TransactionalEngineeringStore::open(&root).unwrap();
-        store.commit("generation-1", None, &snapshot, "engineer", &registry).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
 
         let observation = DiscoveryObservation {
             id: "scan-device-1".into(),
@@ -1438,7 +1467,9 @@ mod tests {
             expected_station_revision: 1,
             observations: vec![observation],
         };
-        store.record_discovery_observations("generation-2", &inbox, "engineer", &registry).unwrap();
+        store
+            .record_discovery_observations("generation-2", &inbox, "engineer", &registry)
+            .unwrap();
 
         let acceptance = DiscoveredDeviceAcceptance {
             project_id: "p".into(),
@@ -1454,7 +1485,9 @@ mod tests {
             expected_document_revision: 2,
             expected_station_revision: 2,
         };
-        store.accept_discovered_device("generation-3", &acceptance, "engineer", &registry).unwrap();
+        store
+            .accept_discovered_device("generation-3", &acceptance, "engineer", &registry)
+            .unwrap();
 
         let (generation, loaded, actor) = store.load_current(&registry).unwrap().unwrap();
         assert_eq!(generation, "generation-3");
@@ -1470,7 +1503,8 @@ mod tests {
         assert_eq!(device.verified_identity, None);
 
         let tree = crate::engineering_tree_service::EngineeringTreeReadService::new_transactional(
-            store.clone(), registry.clone()
+            store.clone(),
+            registry.clone(),
         );
         let page = tree.children("p", &crate::tree_api::TreeQuery {
             parent_id: "application/a/station/s/networks/network/network-1/driver/driver-1".into(),
@@ -1527,14 +1561,24 @@ mod tests {
             expected_application_revision: 1, expected_document_revision: 2,
             expected_station_revision: 2,
         };
-        assert!(store.accept_discovered_device("generation-3", &acceptance, "engineer", &registry).is_err());
+        assert!(store
+            .accept_discovered_device("generation-3", &acceptance, "engineer", &registry)
+            .is_err());
         acceptance.driver_id = "driver-1".into();
         acceptance.expected_station_revision = 1;
         assert!(store.accept_discovered_device("generation-3", &acceptance, "engineer", &registry).is_err());
         let (generation, loaded, _) = store.load_current(&registry).unwrap().unwrap();
         assert_eq!(generation, "generation-2");
-        assert!(loaded.stations[0].discovery_inbox.iter().any(|item| item.id == "scan-device-1"));
-        assert_eq!(loaded.stations[0].stations[0].networks[0].drivers[0].devices.len(), 1);
+        assert!(loaded.stations[0]
+            .discovery_inbox
+            .iter()
+            .any(|item| item.id == "scan-device-1"));
+        assert_eq!(
+            loaded.stations[0].stations[0].networks[0].drivers[0]
+                .devices
+                .len(),
+            1
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
