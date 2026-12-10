@@ -1472,7 +1472,7 @@ mod registry_load_tests {
             {"oid": ".1.3.6.1.2.1.1.3.0", "point_id": "system.uptime.alias"}
         ]);
         assert!(duplicate
-            .inject_data_plane_provisioning(data_plane_descriptor, duplicate_manifest)
+            .inject_data_plane_provisioning(data_plane_descriptor.clone(), duplicate_manifest)
             .is_err());
         assert!(!duplicate.spec.initial_config.as_ref().unwrap().as_object().unwrap().contains_key("data_plane"));
 
