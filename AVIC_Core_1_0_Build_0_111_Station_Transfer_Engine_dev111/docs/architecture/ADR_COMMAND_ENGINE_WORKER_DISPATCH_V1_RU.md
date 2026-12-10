@@ -220,3 +220,10 @@ Command Channel использует отдельный versioned framing namesp
 Unit tests добавлены на restart/replay, duplicate correlation, exclusive lock и Station binding, truncated tail recovery и expired deadline. Эти тесты ещё требуют CI-подтверждения на Linux и Windows.
 
 **Ограничение:** ledger пока отдельная persistence primitive. Он ещё не подключён к production Command Engine/Lease Manager/IPC dispatcher и не заменяет in-memory replay guard в фактическом dispatch path. Durable reservation сам по себе не даёт разрешения на физическую запись. Для полного acceptance нужны Linux/Windows recovery tests, fault injection вокруг write/sync, и wiring в Station Runtime до любых байтов транспорта.
+
+
+## Station Runtime ownership of durable reservation
+
+`StationRuntime` now owns an optional `CommandLedgerStore`. Host startup must attach it using a trusted absolute state path while the Runtime is `Prepared`; attachment recovers and locks the Station-specific journal before `start()`. The only Runtime API for dispatch reservation is `reserve_command_before_dispatch`: it rejects non-Running Runtime, Station mismatch and Generation mismatch, then validates the full `TrustedCommandBinding` and command deadline and performs append + `sync_all`. The caller may not send command bytes until this method returns a durable sequence. Duplicate Command ID / Correlation ID are rejected from recovered state as well as current process state.
+
+The Runtime API is a durable admission boundary, **not yet the complete production dispatch integration**: there is no authenticated command socket/pipe in this change, no C Worker command receiver, and no production caller currently couples this reservation to actual transport writes. The caller must treat a timeout or connection loss after reservation as ambiguous and must never auto-retry the physical operation. The ledger currently records reservations, not terminal ACK/NACK/readback transitions; physical write remains disabled.
