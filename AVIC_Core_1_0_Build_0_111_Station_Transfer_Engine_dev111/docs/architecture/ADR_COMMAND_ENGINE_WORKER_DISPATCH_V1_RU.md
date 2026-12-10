@@ -63,6 +63,12 @@ Command dispatch — отдельный authenticated, bounded, non-lossy contro
 
 Supervisor остаётся control plane и не переносит эти hot-path payload.
 
+## 2.2 Реализованный wire-contract (без transport/dispatch)
+
+В Runtime добавлен типизированный контракт Command Channel v1 (command_channel.rs): отдельная версия протокола, correlation ID, строгая JSON-схема без неизвестных полей, bounded frame 64 KiB, ограниченные идентификаторы и monotonic deadline. Контракт связывает Worker ID, Driver Instance, Station, Artifact, Generation и Fencing Epoch с доверенным binding. Modbus FC05/06/15/16 проверяет соответствие function code и типа значения, а также лимиты записи. BACnet WriteProperty проверяет object/property/index, datatype, допустимый device/object instance и priority 1..16. Ответ DEVICE_ACK/NACK имеет отдельный correlation ID.
+
+Это только wire-contract и unit tests: IPC transport, OS peer authentication, production dispatch, протокольные записи и readback ещё не реализованы. Физическая запись остаётся запрещена.
+
 ## 3. Command envelope
 
 Команда должна иметь типизированный envelope с обязательными полями:
