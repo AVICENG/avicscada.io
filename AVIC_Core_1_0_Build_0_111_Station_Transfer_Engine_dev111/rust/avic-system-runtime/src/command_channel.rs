@@ -38,7 +38,7 @@ pub struct TrustedCommandBinding {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandChannelError {
     InvalidVersion, InvalidIdentifier, InvalidGenerationOrEpoch, DeadlineExpired,
-    BindingMismatch, InvalidModbusWrite, InvalidBacnetWrite, FrameTooLarge, InvalidJson,
+    BindingMismatch, InvalidModbusWrite, InvalidBacnetWrite, ResponseBindingMismatch,\n    InvalidDeviceResult, FrameTooLarge, InvalidJson,
 }
 impl CommandDispatchFrame {
     pub fn validate(&self, binding: &TrustedCommandBinding, now_ns: u64) -> Result<(), CommandChannelError> {
@@ -100,6 +100,29 @@ pub struct CommandDeviceResult {
 #[serde(rename_all = "snake_case")]
 pub enum DeviceResultKind { Ack, Nack }
 
+impl CommandDeviceResult {
+    /// Binds a protocol response to the exact dispatched command. ACK is only
+    /// protocol-level evidence; it never confirms physical device readback.
+    pub fn validate_for(&self, command: &CommandDispatchFrame) -> Result<(), CommandChannelError> {
+        if self.protocol_major != COMMAND_CHANNEL_MAJOR
+            || self.correlation_id.is_empty()
+            || self.correlation_id.len() > COMMAND_CHANNEL_MAX_ID_BYTES
+            || self.worker_id.is_empty()
+            || self.worker_id.len() > COMMAND_CHANNEL_MAX_ID_BYTES
+            || self.protocol_status.as_ref().is_some_and(|status| status.len() > 256)
+        {
+            return Err(CommandChannelError::InvalidDeviceResult);
+        }
+        if self.correlation_id != command.correlation_id
+            || self.worker_id != command.worker_id
+            || self.generation != command.generation
+        {
+            return Err(CommandChannelError::ResponseBindingMismatch);
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,6 +164,26 @@ mod tests {
         let mut stale=f; stale.generation=6;
         assert_eq!(stale.validate(&binding(),100),Err(CommandChannelError::BindingMismatch));
     }
+    #[test]
+    fn device_ack_must_match_command_correlation_worker_and_generation() {
+        let command = frame(ProtocolWrite::Modbus {
+            unit_id: 1, function_code: 6, address: 17,
+            value: ModbusWriteValue::Register(42),
+        });
+        let ack = CommandDeviceResult {
+            protocol_major: COMMAND_CHANNEL_MAJOR,
+            correlation_id: command.correlation_id.clone(),
+            worker_id: command.worker_id.clone(),
+            generation: command.generation,
+            result: DeviceResultKind::Ack,
+            protocol_status: Some("modbus_write_response".into()),
+        };
+        assert_eq!(ack.validate_for(&command), Ok(()));
+        let mut foreign = ack;
+        foreign.generation -= 1;
+        assert_eq!(foreign.validate_for(&command), Err(CommandChannelError::ResponseBindingMismatch));
+    }
+
     #[test] fn unknown_json_fields_are_rejected() {
         assert_eq!(CommandDispatchFrame::decode(br#"{"protocol_major":1,"unexpected":true}"#),
             Err(CommandChannelError::InvalidJson));
