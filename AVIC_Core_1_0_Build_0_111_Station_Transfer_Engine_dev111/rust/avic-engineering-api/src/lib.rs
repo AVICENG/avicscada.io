@@ -14,7 +14,9 @@ use avic_engineering_core::{
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
     station_model::{DiscoveryObservation, DriverInstance, DriverManifest, NetworkKind, Point},
-    transactional_engineering_store::{DiscoveryInboxBatch, TransactionalEngineeringStore},
+    transactional_engineering_store::{
+        DiscoveredDeviceAcceptance, DiscoveryInboxBatch, TransactionalEngineeringStore,
+    },
     tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
     BlockTypeRegistry,
 };
@@ -437,6 +439,18 @@ struct DiscoveryInboxCommand {
     probe: serde_json::Value,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AcceptDiscoveredDeviceCommand {
+    transaction_id: String,
+    device_id: String,
+    device_name: String,
+    expected_generation: String,
+    expected_application_revision: u64,
+    expected_document_revision: u64,
+    expected_station_revision: u64,
+}
+
 #[derive(Clone)]
 struct ApiState {
     tree: Arc<EngineeringTreeReadService>,
@@ -724,6 +738,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/discovery/inbox",
                 post(record_discovery_inbox),
             )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/networks/:network_id/drivers/:driver_id/discovery/:observation_id/accept",
+                post(accept_discovered_device),
+            )
             .layer(Extension(command));
     }
 
@@ -852,6 +870,64 @@ async fn record_discovery_inbox(
         Err(_elapsed) => Err(ApiError::Unavailable),
     }
 }
+async fn accept_discovered_device(
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, network_id, driver_id, observation_id)):
+        Path<(String, String, String, String, String, String)>,
+    Json(request): Json<AcceptDiscoveredDeviceCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for id in [&project_id, &application_id, &station_id, &network_id, &driver_id, &observation_id, &request.device_id] {
+        validate_id(id)?;
+    }
+    if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if request.transaction_id.trim().is_empty()
+        || request.transaction_id.len() > 128
+        || request.transaction_id.bytes().any(|byte| byte.is_ascii_control())
+        || request.device_name.trim().is_empty()
+        || request.device_name.len() > 256
+        || request.expected_generation.trim().is_empty()
+    {
+        return Err(ApiError::BadRequest("Invalid discovered device acceptance command"));
+    }
+    let acceptance = DiscoveredDeviceAcceptance {
+        project_id: project_id.clone(),
+        application_id,
+        station_id,
+        network_id,
+        driver_id,
+        observation_id,
+        device_id: request.device_id,
+        device_name: request.device_name,
+        expected_generation: request.expected_generation,
+        expected_application_revision: request.expected_application_revision,
+        expected_document_revision: request.expected_document_revision,
+        expected_station_revision: request.expected_station_revision,
+    };
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let actor = principal.subject;
+    let transaction_id = request.transaction_id;
+    let task = task::spawn_blocking(move || {
+        store.accept_discovered_device(&transaction_id, &acceptance, &actor, &registry)
+            .map_err(|_| ApiError::Conflict)
+    });
+    match time::timeout(Duration::from_secs(10), task).await {
+        Ok(Ok(Ok(manifest))) => Ok(Json(serde_json::json!({
+            "accepted": true,
+            "device_id": request.device_id,
+            "generation": manifest.transaction_id,
+            "identity_verified": false
+        }))),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_join_error)) => Err(ApiError::Internal),
+        Err(_elapsed) => Err(ApiError::Unavailable),
+    }
+}
+
 async fn require_authenticated_principal(request: Request<Body>, next: Next) -> Response {
     match request.extensions().get::<EngineeringPrincipal>() {
         Some(principal) if !principal.subject.trim().is_empty() => secured(next.run(request).await),
