@@ -522,6 +522,7 @@ mod tests {
                     port: 47808,
                 },
                 devices: vec![Device {
+                    origin: crate::station_model::DeviceOrigin::Unknown,
                     id: "ahu-1".into(),
                     name: "AHU Controller".into(),
                     revision: 1,
