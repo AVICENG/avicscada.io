@@ -11,9 +11,9 @@ use crate::point_dependency_index::{
 };
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
 use crate::station_model::{
-    decode_station_document, encode_station_document, validate_station_write, DiscoveryObservation,
-    Point, PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
-    StationDomainDocument, StationWritePrecondition,
+    decode_station_document, encode_station_document, validate_station_write, Device,
+    DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner, PointValueType,
+    QualitySemantics, StationDomainDocument, StationWritePrecondition,
 };
 use crate::transaction_manifest::{
     ResourceSnapshot, TransactionManifest, TransactionManifestStore, TransactionStoreError,
