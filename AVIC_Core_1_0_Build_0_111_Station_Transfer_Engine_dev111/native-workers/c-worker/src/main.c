@@ -564,9 +564,8 @@ static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
             return error_payload("INVALID_READ", "RTU serial settings do not match worker configuration");
     }
     if (!get_int(payload, "unit_id", &unit)
-        || unit < 0 || unit > 247
-        || (strcmp(w->protocol, "modbus-tcp") == 0 && unit != w->unit_id)
-        || (strcmp(w->protocol, "modbus-rtu") == 0 && !unit_id_allowed(w, (int)unit))
+        || unit < 1 || unit > 247
+        || !unit_id_allowed(w, (int)unit)
         || !get_int(payload, "timeout_ms", &timeout) || timeout != w->timeout_ms
         || !get_int(payload, "function", &function)
         || !get_int(payload, "address", &address)
