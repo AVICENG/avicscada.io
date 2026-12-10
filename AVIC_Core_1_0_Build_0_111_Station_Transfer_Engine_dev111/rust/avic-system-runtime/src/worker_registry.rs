@@ -101,7 +101,8 @@ impl PreparedWorkerInstance {
             .ok_or_else(|| invalid("prepared Worker protocol is missing"))?;
         let is_modbus = protocol == "modbus-tcp" || protocol == "modbus-rtu";
         let is_bacnet_ip = protocol == "bacnet-ip";
-        if !is_modbus && !is_bacnet_ip {
+        let is_snmp = protocol == "snmp";
+        if !is_modbus && !is_bacnet_ip && !is_snmp {
             return Err(invalid(
                 "Data Plane point manifest is unsupported for this protocol",
             ));
@@ -113,12 +114,15 @@ impl PreparedWorkerInstance {
         let mut point_ids = BTreeSet::new();
         let mut tuples = BTreeSet::new();
         let mut rtu_unit_ids = BTreeSet::new();
+        let mut snmp_oids = BTreeSet::new();
         for binding in bindings {
             let object = binding
                 .as_object()
                 .ok_or_else(|| invalid("Data Plane point binding must be an object"))?;
             let allowed: &[&str] = if is_modbus {
                 &["unit_id", "function", "address", "point_id"]
+            } else if is_snmp {
+                &["oid", "point_id"]
             } else {
                 &[
                     "object_type",
@@ -140,62 +144,75 @@ impl PreparedWorkerInstance {
                         && !value.chars().any(char::is_control)
                 })
                 .ok_or_else(|| invalid("Data Plane point binding point_id is invalid"))?;
-            let tuple = if is_modbus {
-                let unit_id = object
-                    .get("unit_id")
-                    .and_then(serde_json::Value::as_u64)
-                    .filter(|value| *value <= 247 && (protocol != "modbus-rtu" || *value >= 1))
-                    .ok_or_else(|| invalid("Modbus point binding unit_id is invalid"))?;
-                if protocol == "modbus-rtu" {
-                    rtu_unit_ids.insert(unit_id);
+            if is_snmp {
+                let oid = object
+                    .get("oid")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| invalid("SNMP point binding OID is missing"))?;
+                let arcs = parse_snmp_oid(oid)
+                    .ok_or_else(|| invalid("SNMP point binding OID is invalid"))?;
+                if !snmp_oids.insert(arcs) {
+                    return Err(invalid("SNMP point binding OIDs must be unique"));
                 }
-                let function = object
-                    .get("function")
-                    .and_then(serde_json::Value::as_u64)
-                    .filter(|value| (1..=4).contains(value))
-                    .ok_or_else(|| invalid("Modbus point binding function is invalid"))?;
-                let address = object
-                    .get("address")
-                    .and_then(serde_json::Value::as_u64)
-                    .filter(|value| *value <= 65535)
-                    .ok_or_else(|| invalid("Modbus point binding address is invalid"))?;
-                (unit_id, function, address, 0)
             } else {
-                let object_type = object
-                    .get("object_type")
-                    .and_then(serde_json::Value::as_u64)
-                    .filter(|value| *value <= u32::MAX as u64)
-                    .ok_or_else(|| invalid("Data Plane point binding object_type is invalid"))?;
-                let object_instance = object
-                    .get("object_instance")
-                    .and_then(serde_json::Value::as_u64)
-                    .filter(|value| *value <= u32::MAX as u64)
-                    .ok_or_else(|| {
-                        invalid("Data Plane point binding object_instance is invalid")
-                    })?;
-                let property_id = object
-                    .get("property_id")
-                    .and_then(serde_json::Value::as_u64)
-                    .filter(|value| *value <= u32::MAX as u64)
-                    .ok_or_else(|| invalid("Data Plane point binding property_id is invalid"))?;
-                let array_index = object
-                    .get("array_index")
-                    .map(|value| {
-                        value
-                            .as_u64()
-                            .filter(|number| *number <= u32::MAX as u64)
-                            .ok_or_else(|| {
-                                invalid("Data Plane point binding array_index is invalid")
-                            })
-                    })
-                    .transpose()?
-                    .unwrap_or(u32::MAX as u64);
-                (object_type, object_instance, property_id, array_index)
-            };
-            if !tuples.insert(tuple) || !point_ids.insert(point_id.to_owned()) {
-                return Err(invalid(
-                    "Data Plane point bindings must have unique tuples and point IDs",
-                ));
+                let tuple = if is_modbus {
+                    let unit_id = object
+                        .get("unit_id")
+                        .and_then(serde_json::Value::as_u64)
+                        .filter(|value| *value <= 247 && (protocol != "modbus-rtu" || *value >= 1))
+                        .ok_or_else(|| invalid("Modbus point binding unit_id is invalid"))?;
+                    if protocol == "modbus-rtu" {
+                        rtu_unit_ids.insert(unit_id);
+                    }
+                    let function = object
+                        .get("function")
+                        .and_then(serde_json::Value::as_u64)
+                        .filter(|value| (1..=4).contains(value))
+                        .ok_or_else(|| invalid("Modbus point binding function is invalid"))?;
+                    let address = object
+                        .get("address")
+                        .and_then(serde_json::Value::as_u64)
+                        .filter(|value| *value <= 65535)
+                        .ok_or_else(|| invalid("Modbus point binding address is invalid"))?;
+                    (unit_id, function, address, 0)
+                } else {
+                    let object_type = object
+                        .get("object_type")
+                        .and_then(serde_json::Value::as_u64)
+                        .filter(|value| *value <= u32::MAX as u64)
+                        .ok_or_else(|| invalid("Data Plane point binding object_type is invalid"))?;
+                    let object_instance = object
+                        .get("object_instance")
+                        .and_then(serde_json::Value::as_u64)
+                        .filter(|value| *value <= u32::MAX as u64)
+                        .ok_or_else(|| {
+                            invalid("Data Plane point binding object_instance is invalid")
+                        })?;
+                    let property_id = object
+                        .get("property_id")
+                        .and_then(serde_json::Value::as_u64)
+                        .filter(|value| *value <= u32::MAX as u64)
+                        .ok_or_else(|| invalid("Data Plane point binding property_id is invalid"))?;
+                    let array_index = object
+                        .get("array_index")
+                        .map(|value| {
+                            value
+                                .as_u64()
+                                .filter(|number| *number <= u32::MAX as u64)
+                                .ok_or_else(|| {
+                                    invalid("Data Plane point binding array_index is invalid")
+                                })
+                        })
+                        .transpose()?
+                        .unwrap_or(u32::MAX as u64);
+                    (object_type, object_instance, property_id, array_index)
+                };
+                if !tuples.insert(tuple) {
+                    return Err(invalid("Data Plane point binding tuples must be unique"));
+                }
+            }
+            if !point_ids.insert(point_id.to_owned()) {
+                return Err(invalid("Data Plane point IDs must be unique"));
             }
         }
         if config.contains_key("point_bindings") {
@@ -1041,6 +1058,33 @@ fn number(
         .and_then(|v| v.as_u64())
         .filter(|v| *v <= max)
         .ok_or_else(|| invalid(format!("{key} must be an unsigned integer <= {max}")))
+}
+
+fn parse_snmp_oid(value: &str) -> Option<Vec<u32>> {
+    let value = value.strip_prefix('.').unwrap_or(value);
+    if value.is_empty() || value.len() > 1024 {
+        return None;
+    }
+    let arcs = value
+        .split('.')
+        .map(|part| {
+            if part.is_empty()
+                || (part.len() > 1 && part.starts_with('0'))
+                || !part.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return None;
+            }
+            part.parse::<u32>().ok()
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if !(2..=64).contains(&arcs.len())
+        || arcs[0] > 2
+        || (arcs[0] < 2 && arcs[1] > 39)
+        || (arcs[0] == 2 && arcs[1] > u32::MAX - 80)
+    {
+        return None;
+    }
+    Some(arcs)
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
