@@ -16,7 +16,7 @@ static json_t *valid_config(void)
 {
 #ifdef _WIN32
     return json_loads(
-        "{\"bindings\":[{\"point_id\":\"ahu.supply_fan\",\"dpt\":\"1.001\",\"group_address\":1000}],"
+        "{\"point_bindings\":[{\"point_id\":\"ahu.supply_fan\",\"dpt\":\"1.001\",\"group_address\":1000}],"
         "\"data_plane\":{\"endpoint\":\"runtime-pipe\","
         "\"expected_server_pid\":1,\"connect_timeout_ms\":1000,\"io_timeout_ms\":1000,"
         "\"worker_id\":\"11111111-1111-4111-8111-111111111111\",\"generation\":7,"
@@ -25,7 +25,7 @@ static json_t *valid_config(void)
 #else
     char json[1024];
     (void)snprintf(json, sizeof(json),
-        "{\"bindings\":[{\"point_id\":\"ahu.supply_fan\",\"dpt\":\"1.001\",\"group_address\":1000}],"
+        "{\"point_bindings\":[{\"point_id\":\"ahu.supply_fan\",\"dpt\":\"1.001\",\"group_address\":1000}],"
         "\"data_plane\":{\"endpoint\":\"/run/avic/runtime.sock\","
         "\"expected_server_pid\":1,\"connect_timeout_ms\":1000,\"io_timeout_ms\":1000,"
         "\"worker_id\":\"11111111-1111-4111-8111-111111111111\",\"generation\":7,"
@@ -51,14 +51,14 @@ int main(void)
     json_decref(config);
 
     config = json_loads(
-        "{\"bindings\":[{\"point_id\":\"p1\",\"dpt\":\"1.001\",\"group_address\":1},"
+        "{\"point_bindings\":[{\"point_id\":\"p1\",\"dpt\":\"1.001\",\"group_address\":1},"
         "{\"point_id\":\"p2\",\"dpt\":\"1.001\",\"group_address\":1}]}",
         0, NULL);
     CHECK(config != NULL);
     CHECK(avic_knx_telemetry_publisher_configure(&publisher, config, worker_id, 7u) == -1);
     json_decref(config);
 
-    config = json_loads("{\"bindings\":[]}", 0, NULL);
+    config = json_loads("{\"point_bindings\":[]}", 0, NULL);
     CHECK(config != NULL);
     CHECK(avic_knx_telemetry_publisher_configure(&publisher, config, worker_id, 7u) == 0);
     CHECK(publisher == NULL);
