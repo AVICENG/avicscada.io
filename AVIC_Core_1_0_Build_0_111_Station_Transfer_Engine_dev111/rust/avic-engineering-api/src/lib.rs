@@ -1873,7 +1873,7 @@ mod tests {
                         "id": "http-modbus-observation-1",
                         "source_driver_id": "driver-modbus",
                         "protocol": "modbus",
-                        "protocol_address": "127.0.0.1:15020/unit/7",
+                        "protocol_address": "127.0.0.1:15020/unit/8",
                         "observed_at_unix_ms": 1800000000000u64,
                         "confidence_basis_points": 5000,
                         "identity_evidence": []
@@ -2039,9 +2039,15 @@ mod tests {
         assert_eq!(accepted["accepted"], 1);
         assert_eq!(accepted["persisted"], true);
         assert_eq!(accepted["runtime_generation"], 9);
+        assert_eq!(accepted["generation"], "http-discovery-generation-2");
+        assert_eq!(accepted["application_revision"], 1);
+        assert_eq!(accepted["document_revision"], 2);
+        assert_eq!(accepted["station_revision"], 2);
+        assert_eq!(accepted["observation_ids"], serde_json::json!(["http-modbus-observation-1"]));
 
         let tree_response = app
-            .layer(Extension(principal))
+            .clone()
+            .layer(Extension(principal.clone()))
             .oneshot(
                 HttpRequest::builder()
                     .method("GET")
@@ -2054,7 +2060,54 @@ mod tests {
         assert_eq!(tree_response.status(), StatusCode::OK);
         let tree_payload = to_bytes(tree_response.into_body(), 8192).await.unwrap();
         let tree_text = String::from_utf8(tree_payload.to_vec()).unwrap();
-        assert!(tree_text.contains("127.0.0.1:15020/unit/7"));
+        assert!(tree_text.contains("127.0.0.1:15020/unit/8"));
+
+        let accept_body = serde_json::json!({
+            "transaction_id": "http-match-add-generation-3",
+            "device_id": "device-modbus-unit-8",
+            "device_name": "Modbus Device Unit 8",
+            "expected_generation": "http-discovery-generation-2",
+            "expected_application_revision": 1,
+            "expected_document_revision": 2,
+            "expected_station_revision": 2
+        });
+        let accept_response = app
+            .clone()
+            .layer(Extension(principal.clone()))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/networks/network-modbus/drivers/driver-modbus/discovery/http-modbus-observation-1/accept")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&accept_body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(accept_response.status(), StatusCode::OK);
+        let accept_payload = to_bytes(accept_response.into_body(), 4096).await.unwrap();
+        let added: serde_json::Value = serde_json::from_slice(&accept_payload).unwrap();
+        assert_eq!(added["accepted"], true);
+        assert_eq!(added["device_id"], "device-modbus-unit-8");
+        assert_eq!(added["identity_verified"], false);
+        assert_eq!(added["generation"], "http-match-add-generation-3");
+
+        let driver_response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("GET")
+                    .uri("/api/v1/projects/site-a/tree/children?parent_id=application%2Fscada-app%2Fstation%2Fstation-a%2Fnetworks%2Fnetwork%2Fnetwork-modbus%2Fdriver%2Fdriver-modbus")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(driver_response.status(), StatusCode::OK);
+        let driver_payload = to_bytes(driver_response.into_body(), 8192).await.unwrap();
+        let driver_text = String::from_utf8(driver_payload.to_vec()).unwrap();
+        assert!(driver_text.contains("Modbus Device Unit 8"));
+        assert!(driver_text.contains("127.0.0.1:15020/unit/8"));
     }
 
     #[tokio::test]
