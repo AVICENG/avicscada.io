@@ -824,36 +824,34 @@ mod tests {
     }
 
     #[test]
-    fn canonical_device_tree_preserves_trusted_origin() {
+    fn canonical_device_tree_preserves_trusted_simulator_and_real_origins() {
         let project = project_fixture();
-        let mut station = station_fixture();
-        station.stations[0].networks[0].drivers[0].devices[0].origin =
-            crate::station_model::DeviceOrigin::Simulator;
         let driver_id =
             "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a";
-        let page = children_with_station_resources(
-            &project,
-            std::slice::from_ref(&station),
-            &TreeQuery {
-                parent_id: driver_id.into(),
-                offset: 0,
-                limit: 20,
-            },
-        )
-        .unwrap();
-        let device = page
-            .nodes
-            .iter()
-            .find(|node| node.kind == TreeNodeKind::Device)
-            .expect("canonical Device node must be present");
-        assert_eq!(
-            device.device_origin,
-            Some(crate::station_model::DeviceOrigin::Simulator)
-        );
-        assert_eq!(
-            serde_json::to_value(device).unwrap()["device_origin"],
-            "simulator"
-        );
+        for (origin, expected) in [
+            (crate::station_model::DeviceOrigin::Simulator, "simulator"),
+            (crate::station_model::DeviceOrigin::RealDevice, "real_device"),
+        ] {
+            let mut station = station_fixture();
+            station.stations[0].networks[0].drivers[0].devices[0].origin = origin;
+            let page = children_with_station_resources(
+                &project,
+                std::slice::from_ref(&station),
+                &TreeQuery {
+                    parent_id: driver_id.into(),
+                    offset: 0,
+                    limit: 20,
+                },
+            )
+            .unwrap();
+            let device = page
+                .nodes
+                .iter()
+                .find(|node| node.kind == TreeNodeKind::Device)
+                .expect("canonical Device node must be present");
+            assert_eq!(device.device_origin, Some(origin));
+            assert_eq!(serde_json::to_value(device).unwrap()["device_origin"], expected);
+        }
     }
 
     #[test]
