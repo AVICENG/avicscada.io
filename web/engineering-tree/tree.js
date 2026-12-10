@@ -267,7 +267,9 @@ async function loadDriverInterface(node,host,note) {
     table.append(body);host.append(table);
 
     const protocol=detail.manifest?.protocol;
-    if(protocol==="bacnet" || protocol==="modbus") {
+    const canDiscover=(protocol==="bacnet" && transport.kind==="ip")
+      || (protocol==="modbus" && (transport.kind==="ip" || transport.kind==="serial"));
+    if(canDiscover) {
       const discoveryButton=document.createElement("button");
       discoveryButton.type="button";
       discoveryButton.className="discovery-action";
