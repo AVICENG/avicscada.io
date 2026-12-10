@@ -438,6 +438,7 @@ struct DiscoveryInboxCommand {
     probe: serde_json::Value,
 }
 
+#[derive(Clone)]
 struct ApiState {
     tree: Arc<EngineeringTreeReadService>,
     runtimes: RuntimeStationRegistry,
@@ -808,7 +809,7 @@ async fn record_discovery_inbox(
             &driver_id,
             &probe,
             &request_id,
-            &batch.protocol.0,
+            &batch.protocol,
         )?;
         let accepted_count = observations.len();
         if accepted_count > 256 {
