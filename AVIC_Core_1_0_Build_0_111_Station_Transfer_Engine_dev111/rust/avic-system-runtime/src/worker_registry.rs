@@ -1475,6 +1475,17 @@ mod registry_load_tests {
             .inject_data_plane_provisioning(data_plane_descriptor, duplicate_manifest)
             .is_err());
         assert!(!duplicate.spec.initial_config.as_ref().unwrap().as_object().unwrap().contains_key("data_plane"));
+
+        let mut secret_field = registry.prepare_instance(&instance_descriptor).unwrap();
+        let secret_manifest = serde_json::json!([{
+            "oid": "1.3.6.1.2.1.1.3.0",
+            "point_id": "system.uptime",
+            "community": "must-never-enter-worker-manifest"
+        }]);
+        assert!(secret_field
+            .inject_data_plane_provisioning(data_plane_descriptor, secret_manifest)
+            .is_err());
+        assert!(!secret_field.spec.initial_config.as_ref().unwrap().as_object().unwrap().contains_key("point_bindings"));
         cleanup_fixture(&directory);
     }
 
