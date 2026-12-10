@@ -7,6 +7,7 @@
 
 pub mod ai_point_context;
 pub mod command_admission;
+pub mod command_channel;
 pub mod control_protocol;
 pub mod control_sync;
 pub mod critical_event_journal;
