@@ -707,6 +707,49 @@ pub fn router_with_runtime_and_supervisor_registries(
         .layer(middleware::from_fn(require_authenticated_principal))
 }
 
+async fn record_discovery_inbox(
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path(project_id): Path<String>,
+    Json(request): Json<DiscoveryInboxCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    if request.batch.project_id != project_id {
+        return Err(ApiError::BadRequest("Project path does not match discovery batch"));
+    }
+    require_project_or_station_access(&principal, &request.batch.project_id, &request.batch.station_id)?;
+    if request.transaction_id.trim().is_empty() || request.transaction_id.len() > 128
+        || request.transaction_id.bytes().any(|byte| byte.is_ascii_control())
+    {
+        return Err(ApiError::BadRequest("Invalid discovery transaction identifier"));
+    }
+    let accepted_count = request.batch.observations.len();
+    let actor = principal.subject;
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let transaction_id = request.transaction_id;
+    let batch = request.batch;
+    let response_station_id = batch.station_id.clone();
+    let response_driver_id = batch.driver_id.clone();
+    let response_generation = batch.expected_generation.clone();
+    let task = task::spawn_blocking(move || {
+        store.record_discovery_observations(&transaction_id, &batch, &actor, &registry)
+    });
+    match task.await {
+        Ok(Ok(_manifest)) => Ok(Json(serde_json::json!({
+            "accepted": accepted_count,
+            "project_id": project_id,
+            "station_id": response_station_id,
+            "driver_id": response_driver_id,
+            "generation": response_generation
+        }))),
+        Ok(Err(_)) => Err(ApiError::Conflict),
+        Err(_) => Err(ApiError::Internal),
+    }
+}
 async fn require_authenticated_principal(request: Request<Body>, next: Next) -> Response {
     match request.extensions().get::<EngineeringPrincipal>() {
         Some(principal) if !principal.subject.trim().is_empty() => secured(next.run(request).await),
