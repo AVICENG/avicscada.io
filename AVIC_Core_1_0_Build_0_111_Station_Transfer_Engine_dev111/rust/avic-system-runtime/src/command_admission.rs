@@ -594,3 +594,228 @@ mod tests {
         assert_eq!(first, second);
     }
 }
+
+
+// ---- Command completion evidence: protocol ACK is not physical readback. ----
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceWriteResult {
+    Ack,
+    Nack,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandCompletionState {
+    Dispatched,
+    DeviceAcked,
+    DeviceRejected,
+    ReadbackConfirmed,
+    ReadbackMismatch,
+    OutcomeUnknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReadbackEvidence {
+    pub value: CommandValue,
+    pub source_id_matches: bool,
+    pub generation: u64,
+    pub sequence: u64,
+    pub quality_good: bool,
+    pub fresh: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompletionEvidenceError {
+    AckBeforeDispatch,
+    ReadbackBeforeDeviceAck,
+    WrongSource,
+    GenerationMismatch,
+    StaleSequence,
+    InvalidTolerance,
+    TerminalState,
+}
+
+/// Tracks protocol response separately from an independent, newer field sample.
+/// This is a pure state machine; it does not dispatch or enable physical writes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommandCompletionTracker {
+    pub state: CommandCompletionState,
+    pub expected_value: CommandValue,
+    pub expected_generation: u64,
+    pub baseline_sequence: u64,
+}
+
+impl CommandCompletionTracker {
+    pub fn new(
+        expected_value: CommandValue,
+        expected_generation: u64,
+        baseline_sequence: u64,
+    ) -> Result<Self, CompletionEvidenceError> {
+        if expected_generation == 0 {
+            return Err(CompletionEvidenceError::GenerationMismatch);
+        }
+        Ok(Self {
+            state: CommandCompletionState::Dispatched,
+            expected_value,
+            expected_generation,
+            baseline_sequence,
+        })
+    }
+
+    /// ACK means only that the protocol write transaction was accepted.
+    pub fn record_device_result(
+        &mut self,
+        result: DeviceWriteResult,
+    ) -> Result<CommandCompletionState, CompletionEvidenceError> {
+        if self.state != CommandCompletionState::Dispatched {
+            return Err(CompletionEvidenceError::TerminalState);
+        }
+        self.state = match result {
+            DeviceWriteResult::Ack => CommandCompletionState::DeviceAcked,
+            DeviceWriteResult::Nack => CommandCompletionState::DeviceRejected,
+        };
+        Ok(self.state)
+    }
+
+    /// Only a new, correctly fenced, good and fresh field sample can confirm.
+    /// A valid but different field value is an explicit mismatch, never success.
+    pub fn record_readback(
+        &mut self,
+        evidence: ReadbackEvidence,
+        numeric_tolerance: f64,
+    ) -> Result<CommandCompletionState, CompletionEvidenceError> {
+        if self.state != CommandCompletionState::DeviceAcked {
+            return Err(CompletionEvidenceError::ReadbackBeforeDeviceAck);
+        }
+        if !numeric_tolerance.is_finite() || numeric_tolerance < 0.0 {
+            return Err(CompletionEvidenceError::InvalidTolerance);
+        }
+        if !evidence.source_id_matches {
+            return Err(CompletionEvidenceError::WrongSource);
+        }
+        if evidence.generation != self.expected_generation {
+            return Err(CompletionEvidenceError::GenerationMismatch);
+        }
+        if evidence.sequence <= self.baseline_sequence {
+            return Err(CompletionEvidenceError::StaleSequence);
+        }
+        if !evidence.quality_good || !evidence.fresh {
+            return Err(CompletionEvidenceError::StaleSequence);
+        }
+
+        let matches = match (self.expected_value, evidence.value) {
+            (CommandValue::Number(expected), CommandValue::Number(actual)) => {
+                expected.is_finite()
+                    && actual.is_finite()
+                    && (expected - actual).abs() <= numeric_tolerance
+            }
+            (expected, actual) => expected == actual,
+        };
+        self.state = if matches {
+            CommandCompletionState::ReadbackConfirmed
+        } else {
+            CommandCompletionState::ReadbackMismatch
+        };
+        Ok(self.state)
+    }
+
+    /// A timeout after dispatch cannot prove that the device did not act.
+    pub fn mark_outcome_unknown(
+        &mut self,
+    ) -> Result<CommandCompletionState, CompletionEvidenceError> {
+        match self.state {
+            CommandCompletionState::Dispatched | CommandCompletionState::DeviceAcked => {
+                self.state = CommandCompletionState::OutcomeUnknown;
+                Ok(self.state)
+            }
+            _ => Err(CompletionEvidenceError::TerminalState),
+        }
+    }
+}
+
+#[cfg(test)]
+mod completion_evidence_tests {
+    use super::*;
+
+    fn tracker() -> CommandCompletionTracker {
+        CommandCompletionTracker::new(CommandValue::Number(21.5), 7, 40).unwrap()
+    }
+
+    fn evidence(value: CommandValue) -> ReadbackEvidence {
+        ReadbackEvidence {
+            value,
+            source_id_matches: true,
+            generation: 7,
+            sequence: 41,
+            quality_good: true,
+            fresh: true,
+        }
+    }
+
+    #[test]
+    fn ack_alone_never_confirms_physical_state() {
+        let mut tracker = tracker();
+        assert_eq!(
+            tracker.record_device_result(DeviceWriteResult::Ack).unwrap(),
+            CommandCompletionState::DeviceAcked
+        );
+    }
+
+    #[test]
+    fn independent_new_readback_confirms_matching_value() {
+        let mut tracker = tracker();
+        tracker.record_device_result(DeviceWriteResult::Ack).unwrap();
+        assert_eq!(
+            tracker.record_readback(evidence(CommandValue::Number(21.5001)), 0.001).unwrap(),
+            CommandCompletionState::ReadbackConfirmed
+        );
+    }
+
+    #[test]
+    fn ack_without_device_change_is_readback_mismatch() {
+        let mut tracker = tracker();
+        tracker.record_device_result(DeviceWriteResult::Ack).unwrap();
+        assert_eq!(
+            tracker.record_readback(evidence(CommandValue::Number(20.0)), 0.0).unwrap(),
+            CommandCompletionState::ReadbackMismatch
+        );
+    }
+
+    #[test]
+    fn stale_foreign_or_bad_samples_cannot_confirm() {
+        let mut tracker = tracker();
+        tracker.record_device_result(DeviceWriteResult::Ack).unwrap();
+        let mut sample = evidence(CommandValue::Number(21.5));
+        sample.sequence = 40;
+        assert_eq!(
+            tracker.record_readback(sample, 0.0),
+            Err(CompletionEvidenceError::StaleSequence)
+        );
+        let mut sample = evidence(CommandValue::Number(21.5));
+        sample.source_id_matches = false;
+        assert_eq!(
+            tracker.record_readback(sample, 0.0),
+            Err(CompletionEvidenceError::WrongSource)
+        );
+        let mut sample = evidence(CommandValue::Number(21.5));
+        sample.generation = 6;
+        assert_eq!(
+            tracker.record_readback(sample, 0.0),
+            Err(CompletionEvidenceError::GenerationMismatch)
+        );
+    }
+
+    #[test]
+    fn nack_and_unknown_outcome_never_confirm() {
+        let mut rejected = tracker();
+        assert_eq!(
+            rejected.record_device_result(DeviceWriteResult::Nack).unwrap(),
+            CommandCompletionState::DeviceRejected
+        );
+        let mut unknown = tracker();
+        assert_eq!(
+            unknown.mark_outcome_unknown().unwrap(),
+            CommandCompletionState::OutcomeUnknown
+        );
+    }
+}
