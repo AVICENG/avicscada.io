@@ -1422,7 +1422,7 @@ mod registry_load_tests {
     fn provisions_snmp_oid_manifest_and_rejects_duplicate_or_malformed_oids() {
         let (directory, digest, config_path) = fixture_with_snmp_profile();
         let registry = WorkerRegistry::load(&config_path, &digest).unwrap();
-        let descriptor = DriverInstanceDescriptor::parse(&serde_json::json!({
+        let instance_descriptor = DriverInstanceDescriptor::parse(&serde_json::json!({
             "profile_id": "snmp-v2c-v1",
             "installation_id": "install-snmp",
             "project_id": "project-snmp",
@@ -1439,8 +1439,8 @@ mod registry_load_tests {
             }
         }))
         .unwrap();
-        let mut prepared = registry.prepare_instance(&descriptor).unwrap();
-        let descriptor = serde_json::json!({
+        let mut prepared = registry.prepare_instance(&instance_descriptor).unwrap();
+        let data_plane_descriptor = serde_json::json!({
             "endpoint": "/run/avic/station/worker.sock",
             "expected_server_pid": std::process::id(),
             "expected_server_uid": unsafe { libc::geteuid() },
@@ -1458,7 +1458,7 @@ mod registry_load_tests {
             {"oid": "1.3.6.1.2.1.1.5.0", "point_id": "system.name"}
         ]);
         let allowlist = prepared
-            .inject_data_plane_provisioning(descriptor.clone(), manifest.clone())
+            .inject_data_plane_provisioning(data_plane_descriptor.clone(), manifest.clone())
             .unwrap();
         assert_eq!(allowlist, vec!["system.name", "system.uptime"]);
         assert_eq!(
@@ -1466,13 +1466,13 @@ mod registry_load_tests {
             manifest
         );
 
-        let mut duplicate = registry.prepare_instance(&descriptor_for_snmp(&registry)).unwrap();
+        let mut duplicate = registry.prepare_instance(&instance_descriptor).unwrap();
         let duplicate_manifest = serde_json::json!([
             {"oid": "1.3.6.1.2.1.1.3.0", "point_id": "system.uptime"},
             {"oid": ".1.3.6.1.2.1.1.3.0", "point_id": "system.uptime.alias"}
         ]);
         assert!(duplicate
-            .inject_data_plane_provisioning(descriptor, duplicate_manifest)
+            .inject_data_plane_provisioning(data_plane_descriptor, duplicate_manifest)
             .is_err());
         assert!(!duplicate.spec.initial_config.as_ref().unwrap().as_object().unwrap().contains_key("data_plane"));
         cleanup_fixture(&directory);
