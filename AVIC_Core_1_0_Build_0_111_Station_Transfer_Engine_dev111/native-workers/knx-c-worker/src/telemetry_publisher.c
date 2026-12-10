@@ -129,7 +129,7 @@ int avic_knx_telemetry_publisher_configure(
         || strlen(worker_id) >= AVIC_WORKER_ID_CAPACITY)
         return -1;
     *publisher_out = NULL;
-    bindings = json_object_get(worker_config, "bindings");
+    bindings = json_object_get(worker_config, "point_bindings");
     if (!bindings || !json_is_array(bindings) || json_array_size(bindings) == 0)
         return 0;
     if (json_array_size(bindings) > MAX_BINDINGS) return -1;
