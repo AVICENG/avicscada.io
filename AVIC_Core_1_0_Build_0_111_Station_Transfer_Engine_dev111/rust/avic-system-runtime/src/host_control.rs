@@ -1698,6 +1698,14 @@ fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
     Ok(())
 }
 
+fn discovery_observation_protocol_for_driver(driver_id: &str) -> Option<&'static str> {
+    match driver_id {
+        "modbus-tcp" | "modbus-rtu" => Some("modbus"),
+        "bacnet-ip" | "bacnet-mstp" => Some("bacnet"),
+        _ => None,
+    }
+}
+
 fn stamp_discovery_observation_origin(
     observations: &[Value],
     origin: DeviceOrigin,
@@ -2550,6 +2558,9 @@ impl HostControlRequest {
                                 .and_then(|trusted| trusted.profile(&record.prepared.profile_id))
                                 .map(|profile| profile.device_origin())
                                 .unwrap_or(DeviceOrigin::Unknown);
+                            let expected_protocol = discovery_observation_protocol_for_driver(
+                                &record.prepared.spec.expected_identity.driver_id,
+                            );
                             let worker_id = record.prepared.spec.id.clone();
                             match supervisor.status(&worker_id) {
                                 Ok(status) if status.state == crate::WorkerState::Running => {
@@ -2571,25 +2582,18 @@ impl HostControlRequest {
                                                             .ok_or("driver_discovery_observations_missing");
                                                         match observations {
                                                             Ok(observations) if observations.len() <= 256 => {
-                                                                let expected_protocol = if probe
-                                                                    .get("protocol")
-                                                                    .and_then(Value::as_str)
-                                                                    .is_some()
-                                                                {
-                                                                    "modbus"
-                                                                } else {
-                                                                    "bacnet"
-                                                                };
-                                                                let valid = observations.iter().all(|observation| {
-                                                                    observation.as_object().is_some_and(|object| {
-                                                                        object.len() == 7
-                                                                            && object.get("id").and_then(Value::as_str).is_some_and(|value| !value.is_empty())
-                                                                            && object.get("source_driver_id").and_then(Value::as_str) == Some(driver_instance_id.as_str())
-                                                                            && object.get("protocol").and_then(Value::as_str) == Some(expected_protocol)
-                                                                            && object.get("protocol_address").and_then(Value::as_str).is_some_and(|value| !value.is_empty())
-                                                                            && object.get("observed_at_unix_ms").and_then(Value::as_u64).is_some_and(|value| value > 0)
-                                                                            && object.get("confidence_basis_points").and_then(Value::as_u64).is_some_and(|value| value <= 10_000)
-                                                                            && object.get("identity_evidence").and_then(Value::as_array).is_some()
+                                                                let valid = expected_protocol.is_some_and(|expected_protocol| {
+                                                                    observations.iter().all(|observation| {
+                                                                        observation.as_object().is_some_and(|object| {
+                                                                            object.len() == 7
+                                                                                && object.get("id").and_then(Value::as_str).is_some_and(|value| !value.is_empty())
+                                                                                && object.get("source_driver_id").and_then(Value::as_str) == Some(driver_instance_id.as_str())
+                                                                                && object.get("protocol").and_then(Value::as_str) == Some(expected_protocol)
+                                                                                && object.get("protocol_address").and_then(Value::as_str).is_some_and(|value| !value.is_empty())
+                                                                                && object.get("observed_at_unix_ms").and_then(Value::as_u64).is_some_and(|value| value > 0)
+                                                                                && object.get("confidence_basis_points").and_then(Value::as_u64).is_some_and(|value| value <= 10_000)
+                                                                                && object.get("identity_evidence").and_then(Value::as_array).is_some()
+                                                                        })
                                                                     })
                                                                 });
                                                                 if valid {
@@ -5663,6 +5667,30 @@ mod discovery_provenance_tests {
             "confidence_basis_points": 10_000,
             "identity_evidence": []
         })
+    }
+
+    #[test]
+    fn discovery_observation_protocol_is_selected_from_trusted_worker_identity() {
+        assert_eq!(
+            discovery_observation_protocol_for_driver("modbus-tcp"),
+            Some("modbus")
+        );
+        assert_eq!(
+            discovery_observation_protocol_for_driver("modbus-rtu"),
+            Some("modbus")
+        );
+        assert_eq!(
+            discovery_observation_protocol_for_driver("bacnet-ip"),
+            Some("bacnet")
+        );
+        assert_eq!(
+            discovery_observation_protocol_for_driver("bacnet-mstp"),
+            Some("bacnet")
+        );
+        assert_eq!(
+            discovery_observation_protocol_for_driver("unknown-driver"),
+            None
+        );
     }
 
     #[test]
