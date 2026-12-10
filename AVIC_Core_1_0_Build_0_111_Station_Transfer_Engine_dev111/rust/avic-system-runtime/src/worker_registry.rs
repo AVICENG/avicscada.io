@@ -1462,6 +1462,26 @@ mod registry_load_tests {
 
     #[cfg(unix)]
     #[test]
+    fn loads_real_device_origin_only_from_digest_pinned_profile() {
+        let (directory, _, config_path) = fixture_with_profiles();
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+        document["profiles"][0]["device_origin"] = serde_json::json!("real_device");
+        let bytes = serde_json::to_vec(&document).unwrap();
+        fs::write(&config_path, &bytes).unwrap();
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+
+        let registry = WorkerRegistry::load(&config_path, &digest).unwrap();
+        assert_eq!(
+            registry.profile("modbus-tcp-v1").unwrap().device_origin(),
+            DeviceOrigin::RealDevice
+        );
+
+        cleanup_fixture(&directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn loads_profile_only_from_trusted_native_template_and_validates_exact_schema() {
         let (directory, digest, config_path) = fixture_with_profiles();
         let registry = WorkerRegistry::load(&config_path, &digest).unwrap();
