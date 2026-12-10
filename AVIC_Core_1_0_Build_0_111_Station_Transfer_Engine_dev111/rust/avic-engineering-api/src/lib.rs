@@ -1169,7 +1169,8 @@ mod tests {
             )
             .unwrap();
         let tree = EngineeringTreeReadService::new_transactional(store, registry);
-        let runtime = StationRuntime::new("station-a", 7).unwrap();
+        let mut runtime = StationRuntime::new("station-a", 7).unwrap();
+        runtime.start().unwrap();
         let runtime =
             StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
         let client = runtime.client();
