@@ -616,8 +616,17 @@ pub fn router_with_transactional_store_and_runtime_registry(
     registry: BlockTypeRegistry,
     runtimes: RuntimeStationRegistry,
 ) -> Router {
+    let command = DiscoveryCommandContext {
+        store: store.clone(),
+        registry: registry.clone(),
+    };
     let tree = EngineeringTreeReadService::new_transactional(store, registry);
     router_with_runtime_registry(tree, runtimes)
+        .route(
+            "/api/v1/projects/:project_id/discovery/inbox",
+            post(record_discovery_inbox),
+        )
+        .layer(Extension(Arc::new(command)))
 }
 
 /// Compose the canonical transactional tree, Station Runtime values and
@@ -628,8 +637,17 @@ pub fn router_with_transactional_store_and_supervisor_registry(
     runtimes: RuntimeStationRegistry,
     supervisors: SupervisorWorkerRegistry,
 ) -> Router {
+    let command = DiscoveryCommandContext {
+        store: store.clone(),
+        registry: registry.clone(),
+    };
     let tree = EngineeringTreeReadService::new_transactional(store, registry);
     router_with_runtime_and_supervisor_registries(tree, runtimes, supervisors)
+        .route(
+            "/api/v1/projects/:project_id/discovery/inbox",
+            post(record_discovery_inbox),
+        )
+        .layer(Extension(Arc::new(command)))
 }
 
 /// Build the Engineering Tree router with explicitly registered live Station
