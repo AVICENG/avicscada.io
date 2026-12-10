@@ -614,7 +614,7 @@ pub enum CommandCompletionState {
     OutcomeUnknown,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ReadbackEvidence {
     pub value: CommandValue,
     pub source_id: String,
@@ -779,7 +779,9 @@ mod completion_evidence_tests {
         let mut tracker = tracker();
         tracker.record_device_result(DeviceWriteResult::Ack).unwrap();
         assert_eq!(
-            tracker.record_readback(evidence(CommandValue::Number(21.5001)), 0.001).unwrap(),
+            tracker
+                .record_readback(evidence(CommandValue::Number(21.5001)), 0.001)
+                .unwrap(),
             CommandCompletionState::ReadbackConfirmed
         );
     }
