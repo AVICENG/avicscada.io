@@ -1,8 +1,8 @@
 # Единая матрица соответствия Niagara 5 ↔ AVIC
 
 **Дата аудита:** 2026-12-10  
-**Кодовый срез протокольного аудита:** `83cba915919db76fa1f3a235bacb698526f04d68`  
-**HEAD с полным green CI:** `83cba915919db76fa1f3a235bacb698526f04d68` (11/11 workflow runs; 28/28 jobs)  
+**Кодовый срез протокольного аудита:** `5c8222f299c815c0d361f71a63b17fb0ff094620`  
+**HEAD с полным green CI:** `5c8222f299c815c0d361f71a63b17fb0ff094620` (10/10 workflow runs; 27/27 jobs)  
 **PR:** [#213](https://github.com/AVICENG/avicscada.io/pull/213)  
 **Статус:** рабочая evidence-based оценка; ни один перечисленный драйвер не ACCEPTED.
 
@@ -137,8 +137,8 @@
 - Rust WorkerRegistry принимает KNX manifest `group_address + dpt + point_id`, проверяет поддерживаемые DPT, уникальность group address / point ID и generation-fenced Data Plane descriptor. Host Control распознаёт отдельный `KnxNetIp` protocol identity и staged-start для `knxnet-ip`.
 - C Worker передаёт GOOD для корректных значений и BAD + null для привязанной точки при ошибке DPT decode; Rust Worker Payload Decoder явно отображает BAD в PointQuality::Bad. Непривязанные адреса и APCI без значения не публикуются.
 - Неудачная повторная конфигурация очищает старый профиль; tunneling TPDU копируется в память transport object, а не возвращается указателем на локальный datagram buffer.
-- Добавлен Linux KNX tunneling simulator E2E: реальный C transport открывает UDP-сессию с локальным gateway simulator, проходит CONNECT, принимает cEMI/TPDU, проверяет сохранность TPDU после возврата из poll и stack clobber, подтверждает duplicate sequence ACK без повторной публикации, отбрасывает out-of-order sequence без ACK и штатно выполняет DISCONNECT.
-- Exact-HEAD KNX CI на `83cba915` прошёл: Windows UCRT64 6/6 CTest; Linux 8/8 CTest; Linux ASan + UBSan 8/8 CTest. В обоих Linux наборах присутствуют UDS publisher E2E и tunneling simulator E2E.
+- Добавлен cross-platform KNX tunneling gateway simulator E2E: Windows UCRT64 и Linux проходят CONNECT, cEMI/TPDU lifetime после возврата из poll и stack clobber, duplicate sequence ACK без повторной публикации, discard out-of-order sequence без ACK и штатный DISCONNECT.
+- Exact-HEAD KNX CI на `5c8222f2` прошёл: Windows UCRT64 7/7 CTest; Linux 8/8 CTest; Linux ASan + UBSan 8/8 CTest. В обоих OS CTest включён tunneling simulator E2E; Linux наборы также включают UDS publisher E2E.
 
 **Критический разрыв:** оба E2E пока не подтверждают admission реального KNX telegram в настоящий Rust Station Runtime: UDS publisher E2E использует тестовый ingress stub, tunneling simulator проверяет KNX UDP/cEMI transport. Отдельный routing simulator → Rust Station Runtime E2E отсутствует. DPT coverage ограничен четырьмя типами; исходная временная метка KNX telegram неизвестна и передаётся как null. BAD quality передаётся для ошибок декодирования, но COMM_LOST / UNCERTAIN transitions при разрыве и восстановлении tunneling ещё не подключены. Write path остаётся закрытым с `COMMAND_PATH_NOT_CONNECTED` до интеграции Rust Command Engine.
 
@@ -154,14 +154,15 @@
 
 ## CI evidence — текущий срез
 
-На exact code HEAD `83cba915` все **11/11 workflow runs и 28/28 jobs завершились success** (10 различных workflow; Architecture Gate запустился дважды):
-- Общий `cargo fmt --all -- --check` прошёл на Linux и Windows до сборки; Rust tests и Clippy прошли на обеих платформах.
+На exact code HEAD `5c8222f2` все **10/10 workflow runs и 27/27 jobs завершились success**:
+- Общий `cargo fmt --all -- --check` прошёл на Linux и Windows; Rust tests и Clippy прошли на обеих платформах.
 - Rust Supervisor: все 10 Linux/Windows jobs прошли, включая Engineering Host, Engineering Core, Engineering API, Security Core и Runtime.
+- Rust Runtime: 549 тестов Linux и 535 тестов Windows прошли; регрессионный тест `durable_epoch_excludes_parallel_supervisors_and_fences_restarted_processes` проходит на обеих ОС. Durable epoch lock теперь явно освобождается при Drop после остановки/reap Worker.
 - BACnet/IP: Linux и Windows прошли сборку Worker, codec tests и проверку Worker под Rust Supervisor; это не подтверждает полноценный BACnet ReadProperty exchange с admission конкретного значения в Station Runtime.
 - Modbus TCP + RTU: Linux и Windows прошли сборку executables, CTest acceptance, staged-start Worker build и fault-injection rollback tests; это не является Modbus simulator read E2E до Station Runtime.
 - BACnet MS/TP: Linux и Windows foundation CI прошли.
 - SNMP: Linux, Windows UCRT64 и ASan + UBSan прошли. Это подтверждает сборку/модульные тесты, но не меняет факт: executable `poll` отвечает `not_ready`, SNMP Worker Data Plane publisher и telemetry cycle отсутствуют.
-- KNX: Windows UCRT64 6/6 CTest; Linux 8/8 CTest и Linux ASan + UBSan 8/8. Оба Linux набора включают UDS publisher E2E и KNX tunneling gateway simulator E2E; admission в настоящий Station Runtime пока не доказан.
+- KNX: Windows UCRT64 7/7 CTest; Linux 8/8 CTest и Linux ASan + UBSan 8/8. Оба OS набора включают KNX tunneling gateway simulator E2E; Linux также включает UDS publisher E2E. Admission в настоящий Station Runtime пока не доказан.
 - Общий Worker Data Plane SDK: Linux, Windows и ASan + UBSan прошли.
 - HTML5 Engineering Tree, Architecture Gate и Rust-only Release Guard прошли.
 
@@ -169,7 +170,7 @@
 
 ## Python removal evidence
 
-На exact code HEAD `83cba915919db76fa1f3a235bacb698526f04d68` проверены все **833 tracked files**:
+На exact code HEAD `5c8222f299c815c0d361f71a63b17fb0ff094620` проверены все **833 tracked files**:
 - `.py`, `.pyc`, `.pyd`: 0;
 - `pyproject.toml`, `requirements*.txt`, `setup.py`, `setup.cfg`, `tox.ini`, `pytest.ini`: 0;
 - `.whl` и Python package archives: 0;
