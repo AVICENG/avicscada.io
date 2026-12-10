@@ -316,6 +316,17 @@ static void stop_socket(worker_t *worker)
     worker->reconnect_attempts = 0u;
     worker->reconnect_at_ms = 0u;
 }
+static void destroy_worker(worker_t *worker)
+{
+    if (worker == NULL) return;
+    stop_socket(worker);
+    free(worker->bindings);
+    worker->bindings = NULL;
+    worker->binding_count = 0;
+    avic_knx_telemetry_publisher_destroy(worker->telemetry);
+    worker->telemetry = NULL;
+}
+
 static int start_tunneling(worker_t *worker)
 {
     if (!avic_knx_tunnel_open(&worker->tunnel, worker->remote_host,
@@ -747,27 +758,22 @@ int main(int argc, char **argv)
     for (;;) {
         json_t *request = NULL; int read_result = read_frame(&request);
         if (read_result == 0) break;
-        if (read_result < 0) { stop_socket(&worker); return 2; }
+        if (read_result < 0) { destroy_worker(&worker); return 2; }
         int exit_after = 0; int ok = process(&worker, request, &exit_after);
         json_decref(request);
-        if (!ok) { stop_socket(&worker); return 3; }
+        if (!ok) { destroy_worker(&worker); return 3; }
         if (exit_after) {
             /* STOP ACK is not process exit: wait for Supervisor to close stdin.
              * Any post-STOP frame is a protocol violation. */
             int trailing = fgetc(stdin);
             if (trailing != EOF || ferror(stdin)) {
-                stop_socket(&worker);
+                destroy_worker(&worker);
                 return 3;
             }
             break;
         }
     }
-    stop_socket(&worker);
-    free(worker.bindings);
-    worker.bindings = NULL;
-    worker.binding_count = 0;
-    avic_knx_telemetry_publisher_destroy(worker.telemetry);
-    worker.telemetry = NULL;
+    destroy_worker(&worker);
 #ifdef _WIN32
     WSACleanup();
 #endif
