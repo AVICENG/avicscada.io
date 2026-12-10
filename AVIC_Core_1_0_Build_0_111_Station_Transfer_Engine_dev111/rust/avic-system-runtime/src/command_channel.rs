@@ -55,6 +55,7 @@ pub struct CommandReplayGuard {
     generation: u64,
     fencing_epoch: u64,
     reserved_command_ids: std::collections::BTreeSet<String>,
+    reserved_correlation_ids: std::collections::BTreeSet<String>,
 }
 
 impl CommandReplayGuard {
@@ -67,6 +68,7 @@ impl CommandReplayGuard {
             generation: binding.generation,
             fencing_epoch: binding.fencing_epoch,
             reserved_command_ids: std::collections::BTreeSet::new(),
+            reserved_correlation_ids: std::collections::BTreeSet::new(),
         })
     }
 
@@ -85,13 +87,16 @@ impl CommandReplayGuard {
             return Err(CommandChannelError::BindingMismatch);
         }
         frame.validate(binding, now_ns)?;
-        if self.reserved_command_ids.contains(&frame.command_id) {
+        if self.reserved_command_ids.contains(&frame.command_id)
+            || self.reserved_correlation_ids.contains(&frame.correlation_id)
+        {
             return Err(CommandChannelError::CommandReplay);
         }
         if self.reserved_command_ids.len() >= COMMAND_SESSION_MAX_RESERVED_IDS {
             return Err(CommandChannelError::ReplayCapacityExceeded);
         }
         self.reserved_command_ids.insert(frame.command_id.clone());
+        self.reserved_correlation_ids.insert(frame.correlation_id.clone());
         Ok(())
     }
 
@@ -298,6 +303,20 @@ mod tests {
         expired.deadline_monotonic_ns = 100;
         assert_eq!(guard.reserve(&expired, &trusted, 100), Err(CommandChannelError::DeadlineExpired));
         assert_eq!(guard.reserved_count(), 1);
+    }
+
+    #[test]
+    fn replay_guard_rejects_reused_correlation_id() {
+        let trusted = binding();
+        let mut guard = CommandReplayGuard::new(&trusted).unwrap();
+        let first = frame(ProtocolWrite::Modbus {
+            unit_id: 1, function_code: 6, address: 17,
+            value: ModbusWriteValue::Register(42),
+        });
+        guard.reserve(&first, &trusted, 100).unwrap();
+        let mut second = first.clone();
+        second.command_id = "cmd-2".into();
+        assert_eq!(guard.reserve(&second, &trusted, 100), Err(CommandChannelError::CommandReplay));
     }
 
     #[test]
