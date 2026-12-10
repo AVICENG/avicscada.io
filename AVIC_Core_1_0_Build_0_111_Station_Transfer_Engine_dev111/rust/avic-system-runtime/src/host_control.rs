@@ -1701,7 +1701,7 @@ fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
 fn discovery_observation_protocol_for_driver(driver_id: &str) -> Option<&'static str> {
     match driver_id {
         "modbus-tcp" | "modbus-rtu" => Some("modbus"),
-        "bacnet-ip" | "bacnet-mstp" => Some("bacnet"),
+        "bacnet-ip" => Some("bacnet"),
         _ => None,
     }
 }
@@ -5685,7 +5685,7 @@ mod discovery_provenance_tests {
         );
         assert_eq!(
             discovery_observation_protocol_for_driver("bacnet-mstp"),
-            Some("bacnet")
+            None
         );
         assert_eq!(
             discovery_observation_protocol_for_driver("unknown-driver"),
