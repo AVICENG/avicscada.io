@@ -823,8 +823,6 @@ mod completion_evidence_tests {
             CommandCompletionState::OutcomeUnknown
         );
     }
-}
-
     #[test]
     fn bad_quality_and_non_fresh_samples_cannot_confirm() {
         let mut tracker = tracker();
@@ -842,3 +840,4 @@ mod completion_evidence_tests {
             Err(CompletionEvidenceError::NotFresh)
         );
     }
+}
