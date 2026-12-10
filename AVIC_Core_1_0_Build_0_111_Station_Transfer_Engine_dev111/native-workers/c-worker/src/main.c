@@ -13,6 +13,7 @@
 #endif
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -205,7 +206,7 @@ static int object_has_only_keys(json_t *object,
 
 static int valid_config_keys(json_t *payload, const char *protocol) {
     static const char *const tcp_keys[] = {
-        "protocol", "host", "port", "unit_id", "timeout", "data_plane", "point_bindings"
+        "protocol", "host", "port", "unit_id", "unit_ids", "timeout", "data_plane", "point_bindings"
     };
     static const char *const rtu_keys[] = {
         "protocol", "serial_port", "baud_rate", "unit_id", "timeout",
@@ -356,6 +357,191 @@ static json_t *error_payload(const char *code, const char *message) {
     json_object_set_new(p, "code", json_string(code));
     json_object_set_new(p, "message", json_string(message));
     return p;
+}
+
+static json_t *handle_discover(worker_t *w, json_t *payload, const char **kind) {
+    static const char *const allowed[] = {
+        "protocol", "unit_ids", "function", "address", "count"
+    };
+    json_int_t function, address, count;
+    const char *protocol = get_string(payload, "protocol");
+    json_t *requested_units = json_object_get(payload, "unit_ids");
+    int units[247];
+    size_t unit_count = 0;
+
+    if (!object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]))
+        || !protocol || strcmp(protocol, w->protocol) != 0
+        || !get_int(payload, "function", &function)
+        || !get_int(payload, "address", &address)
+        || !get_int(payload, "count", &count)
+        || function < 1 || function > 4
+        || address < 0 || address > 65535
+        || count < 1 || count > ((function <= 2) ? 2000 : 125)
+        || address + count > 65536) {
+        *kind = "discover_error";
+        return error_payload("INVALID_DISCOVERY",
+            "Discovery requires the configured transport and a bounded FC01-FC04 probe range");
+    }
+
+    if (requested_units) {
+        if (!json_is_array(requested_units) || json_array_size(requested_units) == 0
+            || json_array_size(requested_units) > w->unit_id_count) {
+            *kind = "discover_error";
+            return error_payload("INVALID_DISCOVERY", "unit_ids must be a non-empty subset of configured Unit IDs");
+        }
+        size_t n;
+        json_t *item;
+        json_array_foreach(requested_units, n, item) {
+            if (!json_is_integer(item)) {
+                *kind = "discover_error";
+                return error_payload("INVALID_DISCOVERY", "Every Unit ID must be an integer");
+            }
+            json_int_t unit = json_integer_value(item);
+            if (unit < 1 || unit > 247 || !unit_id_allowed(w, (int)unit)) {
+                *kind = "DISCOVERY_UNIT_OUT_OF_SCOPE";
+                return error_payload("DISCOVERY_UNIT_OUT_OF_SCOPE",
+                    "Discovery cannot probe a Unit ID outside the Supervisor configuration");
+            }
+            for (size_t j = 0; j < unit_count; ++j) {
+                if (units[j] == (int)unit) {
+                    *kind = "discover_error";
+                    return error_payload("INVALID_DISCOVERY", "Duplicate Unit IDs are not allowed");
+                }
+            }
+            units[unit_count++] = (int)unit;
+        }
+    } else {
+        for (size_t i = 0; i < w->unit_id_count; ++i) units[unit_count++] = w->unit_ids[i];
+    }
+
+    json_t *observations = json_array();
+    json_t *non_responding = json_array();
+    if (!observations || !non_responding) {
+        if (observations) json_decref(observations);
+        if (non_responding) json_decref(non_responding);
+        *kind = "discover_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate bounded discovery results");
+    }
+
+    for (size_t i = 0; i < unit_count; ++i) {
+        int rc = -1;
+        json_t *values = json_array();
+        if (!values) {
+            json_decref(observations);
+            json_decref(non_responding);
+            *kind = "discover_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to allocate Modbus probe values");
+        }
+
+        if (!connect_modbus(w)) {
+            close_modbus(w);
+            json_decref(values);
+            json_array_append_new(non_responding, json_integer(units[i]));
+            continue;
+        }
+        if (strcmp(w->protocol, "modbus-tcp") == 0
+            && modbus_set_slave(w->modbus, units[i]) == -1) {
+            close_modbus(w);
+            json_decref(values);
+            json_array_append_new(non_responding, json_integer(units[i]));
+            continue;
+        }
+
+        if (function == 1 || function == 2) {
+            uint8_t *bits = (uint8_t *)calloc((size_t)count, 1);
+            if (bits) {
+                if (strcmp(w->protocol, "modbus-rtu") == 0) {
+                    rc = avic_serial_rtu_read(w->serial_rtu, (uint8_t)units[i],
+                        (uint8_t)function, (uint16_t)address, (uint16_t)count, bits, NULL);
+                } else {
+                    rc = function == 1
+                        ? modbus_read_bits(w->modbus, (int)address, (int)count, bits)
+                        : modbus_read_input_bits(w->modbus, (int)address, (int)count, bits);
+                }
+                if (rc == count) {
+                    for (int j = 0; j < rc; ++j)
+                        json_array_append_new(values, json_integer(bits[j] != 0));
+                }
+                free(bits);
+            }
+        } else {
+            uint16_t *registers = (uint16_t *)calloc((size_t)count, sizeof(uint16_t));
+            if (registers) {
+                if (strcmp(w->protocol, "modbus-rtu") == 0) {
+                    rc = avic_serial_rtu_read(w->serial_rtu, (uint8_t)units[i],
+                        (uint8_t)function, (uint16_t)address, (uint16_t)count, NULL, registers);
+                } else {
+                    rc = function == 3
+                        ? modbus_read_registers(w->modbus, (int)address, (int)count, registers)
+                        : modbus_read_input_registers(w->modbus, (int)address, (int)count, registers);
+                }
+                if (rc == count) {
+                    for (int j = 0; j < rc; ++j)
+                        json_array_append_new(values, json_integer(registers[j]));
+                }
+                free(registers);
+            }
+        }
+
+        if (rc != count) {
+            close_modbus(w);
+            json_decref(values);
+            json_array_append_new(non_responding, json_integer(units[i]));
+            continue;
+        }
+
+        char observation_id[37];
+        char protocol_address[512];
+        time_t observed_seconds = time(NULL);
+        if (!make_uuid(observation_id) || observed_seconds < 0
+            || (uint64_t)observed_seconds > UINT64_MAX / 1000u) {
+            json_decref(values);
+            json_decref(observations);
+            json_decref(non_responding);
+            *kind = "discover_error";
+            return error_payload("IDENTITY_OR_CLOCK_FAILED",
+                "Unable to create a stable discovery observation identity or timestamp");
+        }
+        int address_written;
+        if (strcmp(w->protocol, "modbus-tcp") == 0) {
+            address_written = snprintf(protocol_address, sizeof(protocol_address),
+                "%s:%d/unit/%d", w->host, w->port, units[i]);
+        } else {
+            address_written = snprintf(protocol_address, sizeof(protocol_address),
+                "%s/unit/%d", w->serial_port, units[i]);
+        }
+        json_decref(values);
+        if (address_written < 0 || (size_t)address_written >= sizeof(protocol_address)) {
+            json_decref(observations);
+            json_decref(non_responding);
+            *kind = "discover_error";
+            return error_payload("ADDRESS_TOO_LONG", "Modbus discovery address exceeds the bounded model field");
+        }
+
+        json_t *observation = json_pack(
+            "{s:s,s:s,s:s,s:s,s:I,s:i,s:[]}",
+            "id", observation_id,
+            "source_driver_id", w->driver_instance_id,
+            "protocol", "modbus",
+            "protocol_address", protocol_address,
+            "observed_at_unix_ms", (json_int_t)((uint64_t)observed_seconds * 1000u),
+            "confidence_basis_points", 7500);
+        if (!observation || json_array_append_new(observations, observation) != 0) {
+            if (observation) json_decref(observation);
+            json_decref(observations);
+            json_decref(non_responding);
+            *kind = "discover_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append Modbus discovery observation");
+        }
+    }
+
+    *kind = "discover_result";
+    return json_pack("{s:o,s:o,s:i,s:i,s:s}",
+        "observations", observations,
+        "non_responding_unit_ids", non_responding,
+        "tested_unit_count", (int)unit_count,
+        "responding_unit_count", (int)json_array_size(observations),
+        "protocol", "modbus");
 }
 
 static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
@@ -553,7 +739,7 @@ static int process(worker_t *w, json_t *request) {
                     "driver_id", driver_id,
                     "package_version", "0.1.0",
                     "ipc_contract_version", "1.0",
-                    "capabilities", json_pack("[s,s]", "point.read", "diagnostics.read"));
+                    "capabilities", json_pack("[s,s,s]", "point.read", "diagnostics.read", "device.discover"));
             }
         }
     } else if (strcmp(kind, "heartbeat") == 0) {
@@ -595,9 +781,9 @@ static int process(worker_t *w, json_t *request) {
             if (transport_supported(protocol) && strcmp(protocol, "modbus-tcp") == 0
                 && copy_required(w->host, sizeof(w->host), payload, "host")
                 && get_int(payload, "port", &version) && version > 0 && version <= 65535
-                && get_int(payload, "unit_id", &sequence) && sequence >= 0 && sequence <= 247) {
-                w->port = (int)version; w->unit_id = (int)sequence;
-                w->unit_ids[0] = (int)sequence; w->unit_id_count = 1; valid = 1;
+                && get_int(payload, "unit_id", &sequence) && sequence >= 1 && sequence <= 247
+                && parse_unit_ids(w, payload, (int)sequence)) {
+                w->port = (int)version; w->unit_id = w->unit_ids[0]; valid = 1;
             } else if (transport_supported(protocol) && strcmp(protocol, "modbus-rtu") == 0
                 && copy_required(w->serial_port, sizeof(w->serial_port), payload, "serial_port")
                 && get_int(payload, "baud_rate", &version)
@@ -653,6 +839,10 @@ configure_done:
         if (!w->configured) response_payload = error_payload("CONFIGURE_REQUIRED", "Configure worker first");
         else { w->started = 1; response_kind = "status";
                response_payload = json_pack("{s:s,s:b}", "state", "RUNNING", "write_supported", 0); }
+    } else if (strcmp(kind, "discover") == 0) {
+        if (!w->started) response_payload = error_payload("DRIVER_NOT_RUNNING", "Worker is not running");
+        else if (contains_secret_key(payload)) response_payload = error_payload("SECRET_IN_REQUEST", "Secret field rejected");
+        else response_payload = handle_discover(w, payload, &response_kind);
     } else if (strcmp(kind, "read") == 0) {
         if (!w->started) response_payload = error_payload("DRIVER_NOT_RUNNING", "Worker is not running");
         else if (contains_secret_key(payload)) response_payload = error_payload("SECRET_IN_REQUEST", "Secret field rejected");
