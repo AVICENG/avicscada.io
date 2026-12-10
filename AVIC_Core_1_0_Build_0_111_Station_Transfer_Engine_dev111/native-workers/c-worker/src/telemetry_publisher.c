@@ -45,7 +45,7 @@ static int exact_keys(json_t *o,const char *const *keys,size_t n) {
 int avic_modbus_telemetry_publisher_configure(
  avic_modbus_telemetry_publisher **out,json_t *config,const char *worker_id,uint64_t generation) {
  static const char *const tcp_root_keys[]={
-  "protocol","host","port","unit_id","timeout","data_plane","point_bindings"
+  "protocol","host","port","unit_id","unit_ids","timeout","data_plane","point_bindings"
  };
  static const char *const rtu_root_keys[]={
   "protocol","serial_port","baud_rate","unit_id","timeout","parity",
