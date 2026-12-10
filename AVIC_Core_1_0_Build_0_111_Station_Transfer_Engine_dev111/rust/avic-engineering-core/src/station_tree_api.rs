@@ -401,7 +401,7 @@ impl TreeIndex {
             PointOwner::Physical { network_id, driver_id, device_id: owner_device, .. }
                 if network_id == &network.id && driver_id == &driver.id && owner_device == &device.id
         )).collect();
-        self.add(make_node(
+        let mut device_node = make_node(
             device_id.clone(),
             Some(parent.into()),
             TreeNodeKind::Device,
@@ -410,7 +410,9 @@ impl TreeIndex {
             device.revision,
             project.revision,
             ConfigState::Configured,
-        ));
+        );
+        device_node.device_origin = Some(device.origin);
+        self.add(device_node);
         for point in points {
             self.add_point(project, app, station, point, &device_id);
         }
@@ -496,6 +498,7 @@ fn make_node(
         node_id,
         parent_id,
         kind,
+        device_origin: None,
         display_name,
         has_children,
         object_revision,
