@@ -1,52 +1,71 @@
 #define _DEFAULT_SOURCE
 #include "tunneling_transport.h"
 
+#ifdef _WIN32
+#include <windows.h>
+typedef SOCKET test_socket_t;
+typedef int test_socklen_t;
+typedef HANDLE test_thread_t;
+#define TEST_INVALID_SOCKET INVALID_SOCKET
+#define TEST_CLOSE_SOCKET closesocket
+#define TEST_THREAD_CALL WINAPI
+#else
 #include <arpa/inet.h>
-#include <errno.h>
 #include <pthread.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
+typedef int test_socket_t;
+typedef socklen_t test_socklen_t;
+typedef pthread_t test_thread_t;
+#define TEST_INVALID_SOCKET (-1)
+#define TEST_CLOSE_SOCKET close
+#define TEST_THREAD_CALL
+#endif
+
+#include <stdio.h>
+#include <string.h>
 
 static int failures;
 #define CHECK(expr) do { if (!(expr)) { \
-    fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #expr); \
+    fprintf(stderr, "FAIL %s:%d: %s\\n", __FILE__, __LINE__, #expr); \
     ++failures; \
 } } while (0)
 
 typedef struct {
-    int socket_fd;
+    test_socket_t socket_fd;
     uint16_t port;
     int result;
 } knx_gateway_simulator;
 
-static int send_to_peer(int fd, const struct sockaddr_in *peer,
+static int send_to_peer(test_socket_t fd, const struct sockaddr_in *peer,
                         const uint8_t *data, size_t length)
 {
-    ssize_t sent = sendto(fd, data, length, 0,
-        (const struct sockaddr *)peer, (socklen_t)sizeof(*peer));
-    return sent == (ssize_t)length;
+    int sent = (int)sendto(fd, (const char *)data, (int)length, 0,
+        (const struct sockaddr *)peer, (test_socklen_t)sizeof(*peer));
+    return sent == (int)length;
 }
 
-static int receive_from_peer(int fd, uint8_t *buffer, size_t capacity,
-                             struct sockaddr_in *peer, ssize_t *received)
+static int receive_from_peer(test_socket_t fd, uint8_t *buffer, size_t capacity,
+                             struct sockaddr_in *peer, int *received)
 {
-    socklen_t peer_length = (socklen_t)sizeof(*peer);
-    *received = recvfrom(fd, buffer, capacity, 0,
+    test_socklen_t peer_length = (test_socklen_t)sizeof(*peer);
+    *received = (int)recvfrom(fd, (char *)buffer, (int)capacity, 0,
         (struct sockaddr *)peer, &peer_length);
     return *received >= 0;
 }
 
+#ifdef _WIN32
+static DWORD TEST_THREAD_CALL knx_gateway_thread(void *argument)
+#else
 static void *knx_gateway_thread(void *argument)
+#endif
 {
     knx_gateway_simulator *sim = (knx_gateway_simulator *)argument;
     uint8_t datagram[2048], response[64], tpdu[8], cemi[64], tunnel[128];
     size_t tpdu_length = 0, cemi_length = 0, tunnel_length = 0, response_length = 0;
     struct sockaddr_in peer;
-    ssize_t received;
+    int received;
     avic_knxnetip_view packet;
     avic_knx_tunneling_ack ack;
     uint8_t connect_response[20] = {
@@ -76,8 +95,7 @@ static void *knx_gateway_thread(void *argument)
         result = 12;
         goto done;
     }
-    /* Send the same sequence twice: the second packet must be ACKed as a
-       duplicate without replacing the transport-owned TPDU view. */
+    /* Duplicate sequence is ACKed but must not be published twice. */
     if (!send_to_peer(sim->socket_fd, &peer, tunnel, tunnel_length)
         || !send_to_peer(sim->socket_fd, &peer, tunnel, tunnel_length)) {
         result = 13;
@@ -92,14 +110,14 @@ static void *knx_gateway_thread(void *argument)
         }
     }
 
-    /* Sequence 2 is stale: after accepting sequence 0, sequence 1 is expected. */
+    /* Sequence 2 is out of order after sequence 0; the client must discard it
+       without ACK, then continue with the normal disconnect handshake. */
     if (avic_knx_tunnel_request_encode(0x07u, 2u, cemi, cemi_length,
             tunnel, sizeof(tunnel), &tunnel_length) != AVIC_KNX_OK
         || !send_to_peer(sim->socket_fd, &peer, tunnel, tunnel_length)) {
         result = 15;
         goto done;
     }
-
     if (!receive_from_peer(sim->socket_fd, datagram, sizeof(datagram), &peer, &received)
         || avic_knxnetip_decode(datagram, (size_t)received, &packet) != AVIC_KNX_OK
         || packet.service_type != 0x0209u) {
@@ -116,17 +134,46 @@ static void *knx_gateway_thread(void *argument)
 
 done:
     sim->result = result;
-    return NULL;
+    return 0;
+}
+
+static int start_gateway_thread(test_thread_t *thread, knx_gateway_simulator *sim)
+{
+#ifdef _WIN32
+    *thread = CreateThread(NULL, 0, knx_gateway_thread, sim, 0, NULL);
+    return *thread != NULL;
+#else
+    return pthread_create(thread, NULL, knx_gateway_thread, sim) == 0;
+#endif
+}
+
+static int join_gateway_thread(test_thread_t thread)
+{
+#ifdef _WIN32
+    DWORD result = WaitForSingleObject(thread, 5000u);
+    CloseHandle(thread);
+    return result == WAIT_OBJECT_0;
+#else
+    return pthread_join(thread, NULL) == 0;
+#endif
 }
 
 int main(void)
 {
-    int socket_fd = -1;
+#ifdef _WIN32
+    WSADATA winsock_data;
+    if (WSAStartup(MAKEWORD(2, 2), &winsock_data) != 0) return 2;
+#endif
+    test_socket_t socket_fd = TEST_INVALID_SOCKET;
     struct sockaddr_in address;
-    socklen_t address_length = (socklen_t)sizeof(address);
-    struct timeval timeout = {3, 0};
+    test_socklen_t address_length = (test_socklen_t)sizeof(address);
+#ifdef _WIN32
+    DWORD receive_timeout_ms = 3000u;
+#else
+    struct timeval receive_timeout = {3, 0};
+#endif
     knx_gateway_simulator simulator;
-    pthread_t thread;
+    test_thread_t thread;
     avic_knx_tunnel_transport transport;
     avic_knx_cemi_view cemi;
     char source_ip[16] = {0};
@@ -137,25 +184,29 @@ int main(void)
     memset(&simulator, 0, sizeof(simulator));
     avic_knx_tunnel_init(&transport);
     socket_fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    CHECK(socket_fd >= 0);
-    if (socket_fd < 0) goto cleanup;
+    CHECK(socket_fd != TEST_INVALID_SOCKET);
+    if (socket_fd == TEST_INVALID_SOCKET) goto cleanup;
 
     memset(&address, 0, sizeof(address));
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     address.sin_port = 0;
-    CHECK(bind(socket_fd, (struct sockaddr *)&address, sizeof(address)) == 0);
+    CHECK(bind(socket_fd, (struct sockaddr *)&address, (test_socklen_t)sizeof(address)) == 0);
     CHECK(getsockname(socket_fd, (struct sockaddr *)&address, &address_length) == 0);
-    CHECK(setsockopt(socket_fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
+#ifdef _WIN32
+    CHECK(setsockopt(socket_fd, SOL_SOCKET, SO_RCVTIMEO,
+        (const char *)&receive_timeout_ms, (int)sizeof(receive_timeout_ms)) == 0);
+#else
+    CHECK(setsockopt(socket_fd, SOL_SOCKET, SO_RCVTIMEO,
+        (const char *)&receive_timeout, (test_socklen_t)sizeof(receive_timeout)) == 0);
+#endif
     if (failures) goto cleanup;
     simulator.socket_fd = socket_fd;
     simulator.port = ntohs(address.sin_port);
     simulator.result = -1;
 
-    if (pthread_create(&thread, NULL, knx_gateway_thread, &simulator) != 0) {
-        CHECK(0);
-        goto cleanup;
-    }
+    CHECK(start_gateway_thread(&thread, &simulator));
+    if (failures) goto cleanup;
     thread_started = 1;
 
     CHECK(avic_knx_tunnel_open(&transport, "127.0.0.1", simulator.port, 1000u) == 1);
@@ -187,12 +238,15 @@ int main(void)
     avic_knx_tunnel_close(&transport);
 
 cleanup:
-    if (transport.socket_fd != -1) avic_knx_tunnel_close(&transport);
+    if (transport.socket_fd != TEST_INVALID_SOCKET) avic_knx_tunnel_close(&transport);
     if (thread_started) {
-        (void)pthread_join(thread, NULL);
+        CHECK(join_gateway_thread(thread));
         CHECK(simulator.result == 0);
     }
-    if (socket_fd >= 0) close(socket_fd);
+    if (socket_fd != TEST_INVALID_SOCKET) TEST_CLOSE_SOCKET(socket_fd);
+#ifdef _WIN32
+    WSACleanup();
+#endif
     if (failures) {
         fprintf(stderr, "KNX tunneling transport E2E failed: %d\n", failures);
         return 1;
