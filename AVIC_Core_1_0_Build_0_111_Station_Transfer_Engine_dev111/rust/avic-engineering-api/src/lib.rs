@@ -873,11 +873,25 @@ async fn record_discovery_inbox(
 async fn accept_discovered_device(
     Extension(principal): Extension<EngineeringPrincipal>,
     Extension(command): Extension<Arc<DiscoveryCommandContext>>,
-    Path((project_id, application_id, station_id, network_id, driver_id, observation_id)):
-        Path<(String, String, String, String, String, String)>,
+    Path((project_id, application_id, station_id, network_id, driver_id, observation_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+    )>,
     Json(request): Json<AcceptDiscoveredDeviceCommand>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    for id in [&project_id, &application_id, &station_id, &network_id, &driver_id, &observation_id, &request.device_id] {
+    for id in [
+        &project_id,
+        &application_id,
+        &station_id,
+        &network_id,
+        &driver_id,
+        &observation_id,
+        &request.device_id,
+    ] {
         validate_id(id)?;
     }
     if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
@@ -886,12 +900,17 @@ async fn accept_discovered_device(
     require_project_or_station_access(&principal, &project_id, &station_id)?;
     if request.transaction_id.trim().is_empty()
         || request.transaction_id.len() > 128
-        || request.transaction_id.bytes().any(|byte| byte.is_ascii_control())
+        || request
+            .transaction_id
+            .bytes()
+            .any(|byte| byte.is_ascii_control())
         || request.device_name.trim().is_empty()
         || request.device_name.len() > 256
         || request.expected_generation.trim().is_empty()
     {
-        return Err(ApiError::BadRequest("Invalid discovered device acceptance command"));
+        return Err(ApiError::BadRequest(
+            "Invalid discovered device acceptance command",
+        ));
     }
     let accepted_device_id = request.device_id.clone();
     let acceptance = DiscoveredDeviceAcceptance {
@@ -913,7 +932,8 @@ async fn accept_discovered_device(
     let actor = principal.subject;
     let transaction_id = request.transaction_id;
     let task = task::spawn_blocking(move || {
-        store.accept_discovered_device(&transaction_id, &acceptance, &actor, &registry)
+        store
+            .accept_discovered_device(&transaction_id, &acceptance, &actor, &registry)
             .map_err(|_| ApiError::Conflict)
     });
     match time::timeout(Duration::from_secs(10), task).await {
