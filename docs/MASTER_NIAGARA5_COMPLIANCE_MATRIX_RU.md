@@ -2,7 +2,7 @@
 
 **Дата аудита:** 2026-12-10  
 **Кодовый срез протокольного аудита:** `f5393bb7cc346d5ff98e3d351469d4fdd6d44a83`  
-**HEAD с полным green CI:** `13bca0b96fe94639c9926645aa1545a6042ef3d2` (10/10 workflow runs; 27/27 jobs)  
+**HEAD с полным green CI:** `f5393bb7cc346d5ff98e3d351469d4fdd6d44a83` (10/10 workflow runs; 27/27 jobs)  
 **PR:** [#213](https://github.com/AVICENG/avicscada.io/pull/213)  
 **Статус:** рабочая evidence-based оценка; ни один перечисленный драйвер не ACCEPTED.
 
@@ -125,9 +125,9 @@
 
 **Не реализовано в подтверждённом рабочем Worker:** GETNEXT, GETBULK, SET, SNMPv3 security, traps/informs, multi-varbind polling, SecretStore credential delivery, SNMP Agent/server mode и recovery end-to-end. Tridium's SNMP V3 Guide describes Manager and Agent roles, v1/v2/v3, MIB walk and trap handling.
 
-**Следующий gate:** (1) Rust WorkerRegistry provisioning для SNMP с OID → point manifest и runtime allowlist; (2) отдельный credential handoff, привязанный к Worker/DriverInstance/Artifact Generation и не передающий secret в обычном JSON configure envelope; (3) подключение общего Worker Data Plane SDK в SNMP CMake и telemetry publisher; (4) реальный SNMPv2c GET simulator E2E до Station Runtime. После этого GETNEXT/BULK, SNMPv3 и traps/informs отдельными вертикальными срезами.
+**Закрыто на текущем HEAD:** Rust WorkerRegistry provisioning для SNMP с OID → point manifest, runtime allowlist, проверкой OID и duplicate OID/point ID; secret-like поля запрещены в обычном JSON configure envelope. Linux Rust tests подтверждают эти проверки.
 
-### KNXnet/IP — 29.25%
+**Остаётся следующим gate:** (1) отдельный credential handoff, привязанный к Worker/DriverInstance/Artifact Generation и не передающий secret в обычный JSON configure envelope; (2) подключение общего Worker Data Plane SDK в SNMP CMake и telemetry publisher; (3) реальный SNMPv2c GET simulator E2E до Station Runtime. После этого GETNEXT/BULK, SNMPv3 и traps/informs отдельными вертикальными срезами.### KNXnet/IP — 29.25%
 
 **Подтверждено в коде:** отдельный C Worker, routing/tunneling modes, KNXnet/IP codec, cEMI decode, group-address binding и DPT decoding для ограниченного набора типов.
 
@@ -139,7 +139,7 @@
 
 ### Rust Supervisor + Station Runtime — 60.50%
 
-**Подтверждено в коде и тестах:** отдельные Rust Engineering Core/API/Host/Runtime/Security crates; lifecycle, identity, generation/epoch fencing, Worker admission, bounded ingress, Runtime point publication, FBD scheduler и Windows Named Pipe/Linux UDS paths. На exact code HEAD `13bca0b` все 10 Rust Supervisor jobs прошли на Linux и Windows, включая Clippy и Runtime.
+**Подтверждено в коде и тестах:** отдельные Rust Engineering Core/API/Host/Runtime/Security crates; lifecycle, identity, generation/epoch fencing, Worker admission, bounded ingress, Runtime point publication, FBD scheduler и Windows Named Pipe/Linux UDS paths. На exact code HEAD `f5393bb7` все 10 Rust Supervisor jobs прошли на Linux и Windows, включая Clippy и Runtime.
 
 **Открыто:** успешные unit/integration suites не заменяют production deployment acceptance и полный сквозной протокольный data plane для каждого Worker. Нужны реальные сценарии provisioning → Worker READY → protocol exchange → Data Plane → Station Runtime, а также recovery/fencing под отказами.
 
