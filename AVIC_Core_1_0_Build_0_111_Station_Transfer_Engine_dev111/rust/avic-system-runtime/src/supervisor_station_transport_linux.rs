@@ -279,8 +279,32 @@ impl Write for DeadlineUnixStream {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::net::UnixListener;
+    use std::os::unix::net::{UnixListener, UnixStream as StdUnixStream};
     use std::thread;
+
+    #[test]
+    fn poll_readiness_obeys_absolute_deadline() {
+        let (stream, _peer) = StdUnixStream::pair().unwrap();
+        let deadline = Instant::now() + Duration::from_millis(25);
+        let error = poll_until(stream.as_raw_fd(), libc::POLLIN, deadline).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn nonblocking_connector_rejects_missing_socket_without_blocking() {
+        let path = std::env::temp_dir().join(format!(
+            "avic-supervisor-station-transport-missing-{}.sock",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let error = connect_unix_stream(&path, Instant::now() + Duration::from_secs(1))
+            .err()
+            .expect("missing UDS endpoint must be rejected");
+        assert!(matches!(
+            error.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+        ));
+    }
 
     #[test]
     fn connector_accepts_only_the_expected_kernel_peer_identity() {
