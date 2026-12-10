@@ -148,6 +148,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(avic-modbus-tcp-simulator tests/modbus_tcp_simulator.c)
   target_link_libraries(avic-modbus-tcp-simulator PRIVATE ${LIBMODBUS_TARGET})
   target_compile_options(avic-modbus-tcp-simulator PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+  find_library(AVIC_TEST_UUID_LIBRARY NAMES uuid REQUIRED)
+  add_executable(avic-modbus-discovery-ipc-tests tests/test_discovery_ipc.c)
+  target_link_libraries(avic-modbus-discovery-ipc-tests PRIVATE ${JANSSON_TARGET} ${AVIC_TEST_UUID_LIBRARY})
+  target_compile_options(avic-modbus-discovery-ipc-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME modbus-tcp-simulator-discovery-ipc
+    COMMAND avic-modbus-discovery-ipc-tests
+      $<TARGET_FILE:avic-modbus-tcp-c-worker>
+      $<TARGET_FILE:avic-modbus-tcp-simulator>)
+  set_tests_properties(modbus-tcp-simulator-discovery-ipc PROPERTIES TIMEOUT 20)
 endif()
 
 # Compiled-worker lifecycle acceptance is exercised by Rust Host tests.
