@@ -477,15 +477,26 @@ impl TransactionalEngineeringStore {
                 "discovery acceptance generation or project scope conflict".into(),
             ));
         }
-        let application = snapshot.project.applications.iter()
+        let application = snapshot
+            .project
+            .applications
+            .iter()
             .find(|item| item.id == request.application_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot("application not found".into()))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("application not found".into())
+            })?;
         if application.revision != request.expected_application_revision {
-            return Err(EngineeringSnapshotStoreError::InvalidSnapshot("application revision conflict".into()));
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "application revision conflict".into(),
+            ));
         }
-        let document = snapshot.stations.iter_mut()
+        let document = snapshot
+            .stations
+            .iter_mut()
             .find(|item| item.application_id == request.application_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot("station document not found".into()))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("station document not found".into())
+            })?;
         if document.project_id != request.project_id
             || document.revision != request.expected_document_revision
             || document.application_revision != request.expected_application_revision
@@ -495,12 +506,17 @@ impl TransactionalEngineeringStore {
             ));
         }
         let original_document = document.clone();
-        let observation_index = document.discovery_inbox.iter()
-            .position(|item| item.id == request.observation_id
-                && item.source_driver_id == request.driver_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "discovery observation not found for selected driver".into(),
-            ))?;
+        let observation_index = document
+            .discovery_inbox
+            .iter()
+            .position(|item| {
+                item.id == request.observation_id && item.source_driver_id == request.driver_id
+            })
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "discovery observation not found for selected driver".into(),
+                )
+            })?;
         let observation = document.discovery_inbox[observation_index].clone();
         let station = document
             .stations
@@ -510,7 +526,9 @@ impl TransactionalEngineeringStore {
                 EngineeringSnapshotStoreError::InvalidSnapshot("station not found".into())
             })?;
         if station.revision != request.expected_station_revision {
-            return Err(EngineeringSnapshotStoreError::InvalidSnapshot("station revision conflict".into()));
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "station revision conflict".into(),
+            ));
         }
         let network = station
             .networks
@@ -1506,21 +1524,33 @@ mod tests {
             store.clone(),
             registry.clone(),
         );
-        let page = tree.children("p", &crate::tree_api::TreeQuery {
-            parent_id: "application/a/station/s/networks/network/network-1/driver/driver-1".into(),
-            offset: 0,
-            limit: crate::tree_api::DEFAULT_PAGE_SIZE,
-        }).unwrap();
-        assert!(page.nodes.iter().any(|node|
-            node.kind == crate::tree_api::TreeNodeKind::Device
+        let page = tree
+            .children(
+                "p",
+                &crate::tree_api::TreeQuery {
+                    parent_id: "application/a/station/s/networks/network/network-1/driver/driver-1"
+                        .into(),
+                    offset: 0,
+                    limit: crate::tree_api::DEFAULT_PAGE_SIZE,
+                },
+            )
+            .unwrap();
+        assert!(page
+            .nodes
+            .iter()
+            .any(|node| node.kind == crate::tree_api::TreeNodeKind::Device
                 && node.node_id.ends_with("/device/modbus-device-7")
-                && node.display_name == "Modbus Simulator Unit 7"
-        ));
-        let inbox = tree.children("p", &crate::tree_api::TreeQuery {
-            parent_id: "application/a/station/s/discovery-inbox".into(),
-            offset: 0,
-            limit: crate::tree_api::DEFAULT_PAGE_SIZE,
-        }).unwrap();
+                && node.display_name == "Modbus Simulator Unit 7"));
+        let inbox = tree
+            .children(
+                "p",
+                &crate::tree_api::TreeQuery {
+                    parent_id: "application/a/station/s/discovery-inbox".into(),
+                    offset: 0,
+                    limit: crate::tree_api::DEFAULT_PAGE_SIZE,
+                },
+            )
+            .unwrap();
         assert!(inbox.nodes.is_empty());
         fs::remove_dir_all(root).unwrap();
     }
@@ -1531,7 +1561,9 @@ mod tests {
         let (mut snapshot, registry) = fixture();
         add_modbus_device(&mut snapshot);
         let store = TransactionalEngineeringStore::open(&root).unwrap();
-        store.commit("generation-1", None, &snapshot, "engineer", &registry).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
         let inbox = DiscoveryInboxBatch {
             project_id: "p".into(),
             application_id: "a".into(),
@@ -1552,13 +1584,21 @@ mod tests {
                 identity_evidence: vec![],
             }],
         };
-        store.record_discovery_observations("generation-2", &inbox, "engineer", &registry).unwrap();
+        store
+            .record_discovery_observations("generation-2", &inbox, "engineer", &registry)
+            .unwrap();
         let mut acceptance = DiscoveredDeviceAcceptance {
-            project_id: "p".into(), application_id: "a".into(), station_id: "s".into(),
-            network_id: "network-1".into(), driver_id: "wrong-driver".into(),
-            observation_id: "scan-device-1".into(), device_id: "device-new".into(),
-            device_name: "New Device".into(), expected_generation: "generation-2".into(),
-            expected_application_revision: 1, expected_document_revision: 2,
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            network_id: "network-1".into(),
+            driver_id: "wrong-driver".into(),
+            observation_id: "scan-device-1".into(),
+            device_id: "device-new".into(),
+            device_name: "New Device".into(),
+            expected_generation: "generation-2".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 2,
             expected_station_revision: 2,
         };
         assert!(store
@@ -1566,7 +1606,9 @@ mod tests {
             .is_err());
         acceptance.driver_id = "driver-1".into();
         acceptance.expected_station_revision = 1;
-        assert!(store.accept_discovered_device("generation-3", &acceptance, "engineer", &registry).is_err());
+        assert!(store
+            .accept_discovered_device("generation-3", &acceptance, "engineer", &registry)
+            .is_err());
         let (generation, loaded, _) = store.load_current(&registry).unwrap().unwrap();
         assert_eq!(generation, "generation-2");
         assert!(loaded.stations[0]
