@@ -625,12 +625,12 @@ pub fn router_with_transactional_store_and_runtime_registry(
         registry: registry.clone(),
     };
     let tree = EngineeringTreeReadService::new_transactional(store, registry);
-    router_with_runtime_registry(tree, runtimes)
-        .route(
-            "/api/v1/projects/:project_id/discovery/inbox",
-            post(record_discovery_inbox),
-        )
-        .layer(Extension(Arc::new(command)))
+    router_with_runtime_and_supervisor_registries_and_discovery(
+        tree,
+        runtimes,
+        SupervisorWorkerRegistry::new(),
+        Some(Arc::new(command)),
+    )
 }
 
 /// Compose the canonical transactional tree, Station Runtime values, Supervisor
@@ -646,12 +646,12 @@ pub fn router_with_transactional_store_and_supervisor_registry(
         registry: registry.clone(),
     };
     let tree = EngineeringTreeReadService::new_transactional(store, registry);
-    router_with_runtime_and_supervisor_registries(tree, runtimes, supervisors)
-        .route(
-            "/api/v1/projects/:project_id/discovery/inbox",
-            post(record_discovery_inbox),
-        )
-        .layer(Extension(Arc::new(command)))
+    router_with_runtime_and_supervisor_registries_and_discovery(
+        tree,
+        runtimes,
+        supervisors,
+        Some(Arc::new(command)),
+    )
 }
 
 /// Build the Engineering Tree router with explicitly registered live Station
@@ -681,6 +681,20 @@ pub fn router_with_runtime_and_supervisor_registries(
     runtimes: RuntimeStationRegistry,
     supervisors: SupervisorWorkerRegistry,
 ) -> Router {
+    router_with_runtime_and_supervisor_registries_and_discovery(
+        tree,
+        runtimes,
+        supervisors,
+        None,
+    )
+}
+
+fn router_with_runtime_and_supervisor_registries_and_discovery(
+    tree: EngineeringTreeReadService,
+    runtimes: RuntimeStationRegistry,
+    supervisors: SupervisorWorkerRegistry,
+    discovery: Option<Arc<DiscoveryCommandContext>>,
+) -> Router {
     let state = ApiState {
         tree: Arc::new(tree),
         runtimes,
@@ -688,7 +702,7 @@ pub fn router_with_runtime_and_supervisor_registries(
         read_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_READS)),
     };
 
-    Router::new()
+    let mut router = Router::new()
         .route("/api/v1/projects/:project_id/tree/children", get(children))
         .route("/api/v1/projects/:project_id/tree/search", get(search))
         .route(
@@ -706,7 +720,18 @@ pub fn router_with_runtime_and_supervisor_registries(
         .route(
             "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/supervisor/workers",
             get(supervisor_workers),
-        )
+        );
+
+    if let Some(command) = discovery {
+        router = router
+            .route(
+                "/api/v1/projects/:project_id/discovery/inbox",
+                post(record_discovery_inbox),
+            )
+            .layer(Extension(command));
+    }
+
+    router
         .with_state(state)
         .layer(middleware::from_fn(require_authenticated_principal))
 }
