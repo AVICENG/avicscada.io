@@ -13,7 +13,6 @@ pub struct SupervisorEpochLock {
     epoch: u32,
 }
 
-
 impl Drop for SupervisorEpochLock {
     fn drop(&mut self) {
         // Release ownership explicitly after WorkerSupervisor has stopped and
