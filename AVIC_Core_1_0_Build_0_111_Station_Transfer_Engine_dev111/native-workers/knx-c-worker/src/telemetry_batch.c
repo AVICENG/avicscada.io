@@ -35,10 +35,14 @@ json_t *avic_knx_build_telemetry_batch(
 
     value = json_object_get((json_t *)typed_value, "value");
     type = json_object_get((json_t *)typed_value, "value_type");
-    if (!value || !json_is_string(type)
-        || (!json_is_boolean(value) && !json_is_integer(value)
-            && !json_is_real(value)))
+    if (!value || !json_is_string(type)) return NULL;
+    if (strcmp(json_string_value(type), "boolean") == 0) {
+        if (!json_is_boolean(value)) return NULL;
+    } else if (strcmp(json_string_value(type), "number") == 0) {
+        if (!json_is_integer(value) && !json_is_real(value)) return NULL;
+    } else {
         return NULL;
+    }
 
     item = json_object();
     items = json_array();
