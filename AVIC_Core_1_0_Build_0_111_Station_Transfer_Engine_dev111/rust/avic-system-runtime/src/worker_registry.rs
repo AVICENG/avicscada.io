@@ -3,6 +3,7 @@
 //! The registry is loaded once at Host startup. IPC callers can name a registered
 //! worker, but can never supply an executable path, arguments, hashes or scope.
 
+use avic_engineering_core::station_model::DeviceOrigin;
 use crate::driver_instance::{DriverConfigSchema, DriverConfigValueKind, DriverInstanceDescriptor};
 use crate::ipc::WorkerScope;
 use crate::lifecycle::WorkerIdentity;
@@ -24,6 +25,8 @@ pub struct WorkerProfile {
     profile_id: String,
     template_worker_id: String,
     driver_id: String,
+    /// Trusted deployment provenance. Missing metadata fails closed to Unknown.
+    device_origin: DeviceOrigin,
     config_schema: DriverConfigSchema,
 }
 
@@ -39,6 +42,9 @@ impl WorkerProfile {
     }
     pub fn config_schema(&self) -> &DriverConfigSchema {
         &self.config_schema
+    }
+    pub fn device_origin(&self) -> DeviceOrigin {
+        self.device_origin
     }
 
     pub fn validate_instance(&self, descriptor: &DriverInstanceDescriptor) -> io::Result<()> {
@@ -855,16 +861,23 @@ impl WorkerRegistry {
                 let item = entry
                     .as_object()
                     .ok_or_else(|| invalid("profile entry must be an object"))?;
-                require_exact_keys(
-                    item,
-                    &[
-                        "profile_id",
-                        "template_worker_id",
-                        "driver_id",
-                        "config_schema_version",
-                        "config_schema",
-                    ],
-                )?;
+                let mut profile_keys = vec![
+                    "profile_id",
+                    "template_worker_id",
+                    "driver_id",
+                    "config_schema_version",
+                    "config_schema",
+                ];
+                if item.contains_key("device_origin") {
+                    profile_keys.push("device_origin");
+                }
+                require_exact_keys(item, &profile_keys)?;
+                let device_origin = match item.get("device_origin").and_then(|value| value.as_str()) {
+                    None | Some("unknown") => DeviceOrigin::Unknown,
+                    Some("simulator") => DeviceOrigin::Simulator,
+                    Some("real_device") => DeviceOrigin::RealDevice,
+                    Some(_) => return Err(invalid("device_origin must be unknown, simulator or real_device")),
+                };
                 let profile_id = string(item, "profile_id", 128)?;
                 if profile_id.trim().is_empty()
                     || !profile_id.bytes().all(|byte| byte.is_ascii_graphic())
@@ -919,6 +932,7 @@ impl WorkerRegistry {
                         profile_id,
                         template_worker_id,
                         driver_id,
+                        device_origin,
                         config_schema,
                     },
                 );
