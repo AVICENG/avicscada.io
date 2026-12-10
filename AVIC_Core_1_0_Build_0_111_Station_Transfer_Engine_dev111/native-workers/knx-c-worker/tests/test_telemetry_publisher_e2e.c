@@ -236,7 +236,7 @@ int main(void)
     CHECK(publisher != NULL);
     if (!publisher) goto cleanup;
     delivered = avic_knx_telemetry_publish(
-        publisher, 1000u, "1.001", "ahu.supply_fan", sample, "boolean", 0u);
+        publisher, 1000u, "1.001", "ahu.supply_fan", sample, "boolean", "GOOD", 0u);
     CHECK(delivered == 1);
 
 cleanup:
