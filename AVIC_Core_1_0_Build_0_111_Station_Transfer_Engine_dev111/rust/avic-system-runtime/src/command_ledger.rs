@@ -407,8 +407,8 @@ mod tests {
             ledger.reserve(&frame("cmd-1", "corr-1"), &binding(), 1).unwrap();
         }
         let mut bytes = fs::read(&path).unwrap();
-        let position = bytes.iter().rposition(|b| *b == b'1').unwrap();
-        bytes[position] = b'2';
+        let position = bytes.windows(5).position(|window| window == b"cmd-1").unwrap();
+        bytes[position + 4] = b'2';
         fs::write(&path, bytes).unwrap();
         assert!(matches!(
             CommandLedgerStore::open(&path, "station-1"),
