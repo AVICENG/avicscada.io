@@ -112,6 +112,12 @@ jobs:
         if: runner.os == 'Linux'
         run: cmake --build build/bacnet-ip-simulator --target server --parallel 2
 
+      - name: Set up Node.js for BACnet simulator harness
+        if: runner.os == 'Linux'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
       - name: Run BACnet/IP Discovery against pinned simulator
         if: runner.os == 'Linux'
         run: |
