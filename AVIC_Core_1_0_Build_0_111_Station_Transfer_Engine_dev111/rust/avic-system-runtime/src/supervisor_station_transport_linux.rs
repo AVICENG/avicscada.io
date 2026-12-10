@@ -7,7 +7,8 @@ use crate::control_sync::ProcessIdentity;
 use crate::session_auth::SessionContext;
 use crate::supervisor_session_authority::{StationControlIo, StationRuntimeTransportConnector};
 use std::io::{self, Read, Write};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -67,7 +68,7 @@ impl StationRuntimeTransportConnector for LinuxStationRuntimeTransportConnector 
             )
         })?;
         let deadline = Instant::now() + self.config.absolute_deadline;
-        let stream = UnixStream::connect(&self.config.socket_path)?;
+        let stream = connect_unix_stream(&self.config.socket_path, deadline)?;
         let mut peer: libc::ucred = unsafe { std::mem::zeroed() };
         let mut peer_len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
         let result = unsafe {
@@ -98,6 +99,131 @@ impl StationRuntimeTransportConnector for LinuxStationRuntimeTransportConnector 
     }
 }
 
+fn deadline_error() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        "Supervisor Station UDS absolute deadline exceeded",
+    )
+}
+
+/// Wait for descriptor readiness without allowing EINTR or millisecond
+/// rounding to extend the single absolute connection/handshake deadline.
+fn poll_until(fd: libc::c_int, events: i16, deadline: Instant) -> io::Result<i16> {
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(deadline_error());
+        }
+        let millis = remaining
+            .as_millis()
+            .saturating_add(1)
+            .min(i32::MAX as u128) as i32;
+        let mut descriptor = libc::pollfd {
+            fd,
+            events,
+            revents: 0,
+        };
+        let result = unsafe { libc::poll(&mut descriptor, 1, millis) };
+        if result > 0 {
+            if descriptor.revents & libc::POLLNVAL != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "invalid Station Runtime UDS descriptor",
+                ));
+            }
+            return Ok(descriptor.revents);
+        }
+        if result == 0 {
+            return Err(deadline_error());
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
+/// Establish a nonblocking AF_UNIX connection. In particular, connect(2)
+/// itself is covered by the same deadline as all subsequent handshake I/O.
+fn connect_unix_stream(path: &std::path::Path, deadline: Instant) -> io::Result<UnixStream> {
+    let path_bytes = path.as_os_str().as_bytes();
+    let path_c = std::ffi::CString::new(path_bytes).map_err(|_| {
+        io::Error::new(io::ErrorKind::InvalidInput, "UDS path contains a NUL byte")
+    })?;
+    let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    if path_bytes.len() >= address.sun_path.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "UDS path exceeds the platform socket path limit",
+        ));
+    }
+    address.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    for (slot, byte) in address.sun_path.iter_mut().zip(path_c.as_bytes_with_nul()) {
+        *slot = *byte as libc::c_char;
+    }
+    let address_len = (std::mem::offset_of!(libc::sockaddr_un, sun_path)
+        + path_bytes.len()
+        + 1) as libc::socklen_t;
+    let fd = unsafe {
+        libc::socket(
+            libc::AF_UNIX,
+            libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
+            0,
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let stream = unsafe { UnixStream::from_raw_fd(fd) };
+    let result = unsafe {
+        libc::connect(
+            stream.as_raw_fd(),
+            &address as *const _ as *const libc::sockaddr,
+            address_len,
+        )
+    };
+    if result == 0 {
+        return Ok(stream);
+    }
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() != Some(libc::EINPROGRESS)
+        && error.raw_os_error() != Some(libc::EAGAIN)
+    {
+        return Err(error);
+    }
+    let events = poll_until(stream.as_raw_fd(), libc::POLLOUT, deadline)?;
+    if events & libc::POLLNVAL != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid Station Runtime UDS descriptor",
+        ));
+    }
+    let mut socket_error: libc::c_int = 0;
+    let mut socket_error_len = std::mem::size_of_val(&socket_error) as libc::socklen_t;
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_ERROR,
+            &mut socket_error as *mut _ as *mut libc::c_void,
+            &mut socket_error_len,
+        )
+    };
+    if result != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if socket_error_len as usize != std::mem::size_of_val(&socket_error) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected UDS connect error length",
+        ));
+    }
+    if socket_error != 0 {
+        return Err(io::Error::from_raw_os_error(socket_error));
+    }
+    Ok(stream)
+}
+
 struct DeadlineUnixStream {
     stream: UnixStream,
     deadline: Instant,
@@ -105,46 +231,20 @@ struct DeadlineUnixStream {
 
 impl DeadlineUnixStream {
     fn wait_ready(&self, events: i16) -> io::Result<()> {
-        loop {
-            let remaining = self.deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "Supervisor Station UDS absolute deadline exceeded",
-                ));
-            }
-            let millis = remaining
-                .as_millis()
-                .saturating_add(1)
-                .min(i32::MAX as u128) as i32;
-            let mut descriptor = libc::pollfd {
-                fd: self.stream.as_raw_fd(),
-                events,
-                revents: 0,
-            };
-            let result = unsafe { libc::poll(&mut descriptor, 1, millis) };
-            if result > 0 {
-                if descriptor.revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
-                    return Err(io::Error::new(
-                        io::ErrorKind::BrokenPipe,
-                        "Station Runtime UDS peer disconnected",
-                    ));
-                }
-                if descriptor.revents & (events | libc::POLLHUP) != 0 {
-                    return Ok(());
-                }
-            } else if result == 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "Supervisor Station UDS absolute deadline exceeded",
-                ));
-            } else {
-                let error = io::Error::last_os_error();
-                if error.kind() != io::ErrorKind::Interrupted {
-                    return Err(error);
-                }
-            }
+        let revents = poll_until(self.stream.as_raw_fd(), events, self.deadline)?;
+        if revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "Station Runtime UDS peer disconnected",
+            ));
         }
+        if revents & (events | libc::POLLHUP) != 0 {
+            return Ok(());
+        }
+        Err(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "Station Runtime UDS descriptor is not ready",
+        ))
     }
 }
 
