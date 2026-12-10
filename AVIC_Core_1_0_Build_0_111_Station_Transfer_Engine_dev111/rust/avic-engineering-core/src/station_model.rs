@@ -991,6 +991,7 @@ mod tests {
             source_driver_id: "driver-a".into(),
             protocol: ProtocolId("bacnet".into()),
             protocol_address: "device:2002".into(),
+            origin: DeviceOrigin::Unknown,
             observed_at_unix_ms: 1_800_000_000_000,
             confidence_basis_points: 8_500,
             identity_evidence: vec![IdentityEvidence {
@@ -1070,6 +1071,7 @@ mod tests {
             source_driver_id: "driver-a".into(),
             protocol: ProtocolId("modbus".into()),
             protocol_address: "slave:1".into(),
+            origin: DeviceOrigin::Unknown,
             observed_at_unix_ms: 1_800_000_000_000,
             confidence_basis_points: 5_000,
             identity_evidence: vec![],
