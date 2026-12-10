@@ -1698,6 +1698,32 @@ fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
     Ok(())
 }
 
+fn stamp_discovery_observation_origin(
+    observations: &[Value],
+    origin: DeviceOrigin,
+) -> Result<Vec<Value>, &'static str> {
+    let origin = match origin {
+        DeviceOrigin::Unknown => "unknown",
+        DeviceOrigin::Simulator => "simulator",
+        DeviceOrigin::RealDevice => "real_device",
+    };
+    let mut stamped = Vec::with_capacity(observations.len());
+    for observation in observations {
+        let mut observation = observation.clone();
+        let object = observation
+            .as_object_mut()
+            .ok_or("driver_discovery_observation_contract_invalid")?;
+        // The native Worker contract has exactly seven fields. In particular,
+        // it cannot assert or override trusted provenance.
+        if object.len() != 7 || object.contains_key("origin") {
+            return Err("driver_discovery_observation_contract_invalid");
+        }
+        object.insert("origin".to_owned(), Value::String(origin.to_owned()));
+        stamped.push(observation);
+    }
+    Ok(stamped)
+}
+
 impl HostControlRequest {
     /// Parse one JSON body. Unknown envelope/payload fields are rejected so a
     /// newer client cannot silently smuggle unreviewed options into v1.
@@ -2567,20 +2593,8 @@ impl HostControlRequest {
                                                                     })
                                                                 });
                                                                 if valid {
-                                                                    let origin = match device_origin {
-                                                                        DeviceOrigin::Unknown => "unknown",
-                                                                        DeviceOrigin::Simulator => "simulator",
-                                                                        DeviceOrigin::RealDevice => "real_device",
-                                                                    };
-                                                                    let mut trusted_observations = Vec::with_capacity(observations.len());
-                                                                    for observation in observations {
-                                                                        let mut observation = observation.clone();
-                                                                        let object = observation
-                                                                            .as_object_mut()
-                                                                            .ok_or("driver_discovery_observation_contract_invalid")?;
-                                                                        object.insert("origin".to_owned(), Value::String(origin.to_owned()));
-                                                                        trusted_observations.push(observation);
-                                                                    }
+                                                                    let trusted_observations =
+                                                                        stamp_discovery_observation_origin(observations, device_origin)?;
                                                                     Ok(serde_json::json!({
                                                                         "worker_id": worker_id,
                                                                         "runtime_generation": binding.generation,
@@ -5630,6 +5644,44 @@ mod measured_worker_binary_identity_tests {
         assert_eq!(
             verify_measured_worker_executable("not-a-digest", &identity(&"ab".repeat(32))),
             Err("handshake_worker_executable_digest_mismatch")
+        );
+    }
+}
+
+
+#[cfg(test)]
+mod discovery_provenance_tests {
+    use super::*;
+
+    fn worker_observation() -> Value {
+        serde_json::json!({
+            "id": "observation-1",
+            "source_driver_id": "driver-1",
+            "protocol": "modbus",
+            "protocol_address": "127.0.0.1:502/unit/1",
+            "observed_at_unix_ms": 1_800_000_000_000u64,
+            "confidence_basis_points": 10_000,
+            "identity_evidence": []
+        })
+    }
+
+    #[test]
+    fn host_stamps_origin_from_trusted_profile_after_worker_contract_validation() {
+        let stamped = stamp_discovery_observation_origin(
+            &[worker_observation()],
+            DeviceOrigin::Simulator,
+        )
+        .unwrap();
+        assert_eq!(stamped[0]["origin"], "simulator");
+    }
+
+    #[test]
+    fn worker_cannot_claim_or_override_device_origin() {
+        let mut forged = worker_observation();
+        forged["origin"] = Value::String("real_device".into());
+        assert_eq!(
+            stamp_discovery_observation_origin(&[forged], DeviceOrigin::Simulator),
+            Err("driver_discovery_observation_contract_invalid")
         );
     }
 }
