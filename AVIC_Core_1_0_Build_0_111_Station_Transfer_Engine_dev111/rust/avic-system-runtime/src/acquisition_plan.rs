@@ -80,13 +80,21 @@ impl AcquisitionPlanTask {
             return Err(AcquisitionPlanError::ArtifactIdentityMismatch);
         }
         let operation = match &self.operation {
-            AcquisitionPlanOperation::ModbusRead { unit_id, function, address } => {
-                crate::acquisition_scheduler::AcquisitionOperation::ModbusRead {
-                    unit_id: *unit_id, function: *function, address: *address, count: 1,
-                }
-            }
+            AcquisitionPlanOperation::ModbusRead {
+                unit_id,
+                function,
+                address,
+            } => crate::acquisition_scheduler::AcquisitionOperation::ModbusRead {
+                unit_id: *unit_id,
+                function: *function,
+                address: *address,
+                count: 1,
+            },
             AcquisitionPlanOperation::BacnetReadProperty {
-                object_type, object_instance, property_id, array_index,
+                object_type,
+                object_instance,
+                property_id,
+                array_index,
             } => crate::acquisition_scheduler::AcquisitionOperation::BacnetReadProperty {
                 device_instance: bacnet_device_instance
                     .filter(|value| *value <= 4_194_303)
@@ -125,7 +133,9 @@ pub struct StationAcquisitionPlanV1 {
 fn valid_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 fn exact_object<'a>(
@@ -133,11 +143,13 @@ fn exact_object<'a>(
     required: &[&str],
     optional: &[&str],
 ) -> Result<&'a Map<String, Value>, AcquisitionPlanError> {
-    let object = value.as_object().ok_or(AcquisitionPlanError::InvalidSchema("object_required"))?;
+    let object = value
+        .as_object()
+        .ok_or(AcquisitionPlanError::InvalidSchema("object_required"))?;
     if required.iter().any(|key| !object.contains_key(*key))
-        || object.keys().any(|key| {
-            !required.contains(&key.as_str()) && !optional.contains(&key.as_str())
-        })
+        || object
+            .keys()
+            .any(|key| !required.contains(&key.as_str()) && !optional.contains(&key.as_str()))
     {
         return Err(AcquisitionPlanError::InvalidSchema("object_keys_invalid"));
     }
@@ -155,22 +167,29 @@ fn number(object: &Map<String, Value>, key: &str) -> Result<u64, AcquisitionPlan
     object
         .get(key)
         .and_then(Value::as_u64)
-        .ok_or(AcquisitionPlanError::InvalidSchema("unsigned_integer_required"))
+        .ok_or(AcquisitionPlanError::InvalidSchema(
+            "unsigned_integer_required",
+        ))
 }
 
 fn digest_valid(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
 fn binding_for_point<'a>(
     manifest: &'a ResolvedPointManifest,
     point_id: &str,
 ) -> Result<&'a Value, AcquisitionPlanError> {
-    manifest.point_bindings.as_array()
+    manifest
+        .point_bindings
+        .as_array()
         .and_then(|items| {
-            items.iter().find(|item| {
-                item.get("point_id").and_then(Value::as_str) == Some(point_id)
-            })
+            items
+                .iter()
+                .find(|item| item.get("point_id").and_then(Value::as_str) == Some(point_id))
         })
         .ok_or(AcquisitionPlanError::PointNotInManifest)
 }
@@ -187,7 +206,8 @@ pub fn parse_station_acquisition_plan_v1(
     if raw.is_empty() || raw.len() > MAX_STATION_ACQUISITION_PLAN_BYTES {
         return Err(AcquisitionPlanError::TooLarge);
     }
-    let value: Value = serde_json::from_slice(raw).map_err(|_| AcquisitionPlanError::ParseFailed)?;
+    let value: Value =
+        serde_json::from_slice(raw).map_err(|_| AcquisitionPlanError::ParseFailed)?;
     let root = exact_object(
         &value,
         &[
@@ -201,7 +221,9 @@ pub fn parse_station_acquisition_plan_v1(
         &[],
     )?;
     if number(root, "plan_version")? != STATION_ACQUISITION_PLAN_VERSION {
-        return Err(AcquisitionPlanError::InvalidSchema("unsupported_plan_version"));
+        return Err(AcquisitionPlanError::InvalidSchema(
+            "unsupported_plan_version",
+        ));
     }
     let artifact_id = string(root, "artifact_id")?;
     if !valid_id(artifact_id) || !valid_id(expected_artifact_id) {
@@ -243,9 +265,13 @@ pub fn parse_station_acquisition_plan_v1(
         DriverProtocol::ModbusRtu => AcquisitionTransport::ModbusRtu,
         _ => return Err(AcquisitionPlanError::UnsupportedProtocol),
     };
-    let tasks = root.get("tasks").and_then(Value::as_array)
+    let tasks = root
+        .get("tasks")
+        .and_then(Value::as_array)
         .filter(|items| !items.is_empty() && items.len() <= MAX_STATION_ACQUISITION_TASKS)
-        .ok_or(AcquisitionPlanError::InvalidSchema("task_count_out_of_bounds"))?;
+        .ok_or(AcquisitionPlanError::InvalidSchema(
+            "task_count_out_of_bounds",
+        ))?;
     let mut task_ids = BTreeSet::new();
     let mut point_ids = BTreeSet::new();
     let mut parsed = Vec::with_capacity(tasks.len());
@@ -297,7 +323,9 @@ pub fn parse_station_acquisition_plan_v1(
                     &[],
                 )?;
                 if string(op, "kind")? != "modbus_read" {
-                    return Err(AcquisitionPlanError::InvalidSchema("operation_kind_mismatch"));
+                    return Err(AcquisitionPlanError::InvalidSchema(
+                        "operation_kind_mismatch",
+                    ));
                 }
                 let unit_id = u8::try_from(number(op, "unit_id")?)
                     .map_err(|_| AcquisitionPlanError::InvalidSchema("unit_id_invalid"))?;
@@ -306,7 +334,9 @@ pub fn parse_station_acquisition_plan_v1(
                 let address = u16::try_from(number(op, "address")?)
                     .map_err(|_| AcquisitionPlanError::InvalidSchema("address_invalid"))?;
                 if !(1..=247).contains(&unit_id) || !(1..=4).contains(&function) {
-                    return Err(AcquisitionPlanError::InvalidSchema("modbus_read_range_invalid"));
+                    return Err(AcquisitionPlanError::InvalidSchema(
+                        "modbus_read_range_invalid",
+                    ));
                 }
                 if binding.get("unit_id").and_then(Value::as_u64) != Some(u64::from(unit_id))
                     || binding.get("function").and_then(Value::as_u64) != Some(u64::from(function))
@@ -314,7 +344,11 @@ pub fn parse_station_acquisition_plan_v1(
                 {
                     return Err(AcquisitionPlanError::OperationDoesNotMatchManifest);
                 }
-                AcquisitionPlanOperation::ModbusRead { unit_id, function, address }
+                AcquisitionPlanOperation::ModbusRead {
+                    unit_id,
+                    function,
+                    address,
+                }
             }
             AcquisitionTransport::BacnetIp => {
                 let op = exact_object(
@@ -323,7 +357,9 @@ pub fn parse_station_acquisition_plan_v1(
                     &["array_index"],
                 )?;
                 if string(op, "kind")? != "bacnet_read_property" {
-                    return Err(AcquisitionPlanError::InvalidSchema("operation_kind_mismatch"));
+                    return Err(AcquisitionPlanError::InvalidSchema(
+                        "operation_kind_mismatch",
+                    ));
                 }
                 let object_type = u16::try_from(number(op, "object_type")?)
                     .map_err(|_| AcquisitionPlanError::InvalidSchema("object_type_invalid"))?;
@@ -366,7 +402,11 @@ pub fn parse_station_acquisition_plan_v1(
             }
         };
         parsed.push(AcquisitionPlanTask {
-            task_id, driver_instance_id, point_id, transport, operation,
+            task_id,
+            driver_instance_id,
+            point_id,
+            transport,
+            operation,
             interval: Duration::from_millis(interval_ms),
             timeout: Duration::from_millis(timeout_ms),
         });
@@ -421,18 +461,23 @@ pub fn authenticate_and_parse_station_acquisition_plan_v1(
     }
     let envelope: Value = serde_json::from_slice(raw_signature_envelope)
         .map_err(|_| AcquisitionPlanAuthenticationError::InvalidSignatureEnvelope)?;
-    let object = envelope.as_object()
+    let object = envelope
+        .as_object()
         .filter(|value| value.len() == 2)
         .ok_or(AcquisitionPlanAuthenticationError::InvalidSignatureEnvelope)?;
-    let key_id = object.get("key_id").and_then(Value::as_str)
+    let key_id = object
+        .get("key_id")
+        .and_then(Value::as_str)
         .ok_or(AcquisitionPlanAuthenticationError::InvalidSignatureEnvelope)?;
-    let signature_hex = object.get("signature_hex").and_then(Value::as_str)
+    let signature_hex = object
+        .get("signature_hex")
+        .and_then(Value::as_str)
         .ok_or(AcquisitionPlanAuthenticationError::InvalidSignatureEnvelope)?;
     crate::station_artifact_resolver::validate_artifact_identifier(
         key_id,
         "invalid_plan_signing_key_id",
     )
-        .map_err(|_| AcquisitionPlanAuthenticationError::UntrustedSigningKey)?;
+    .map_err(|_| AcquisitionPlanAuthenticationError::UntrustedSigningKey)?;
     if !config.is_key_trusted(key_id) {
         return Err(AcquisitionPlanAuthenticationError::UntrustedSigningKey);
     }
@@ -530,27 +575,26 @@ mod tests {
             "plan_revision": 1,
             "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "tasks": [task]
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     #[test]
     fn modbus_plan_must_match_signed_point_tuple_and_has_explicit_timing() {
-        let manifest = manifest(DriverProtocol::ModbusTcp, json!([{
-            "point_id": "supply_temp", "unit_id": 1, "function": 3, "address": 100
-        }]));
+        let manifest = manifest(
+            DriverProtocol::ModbusTcp,
+            json!([{
+                "point_id": "supply_temp", "unit_id": 1, "function": 3, "address": 100
+            }]),
+        );
         let raw = plan(json!({
             "task_id": "poll-supply-temp", "driver_instance_id": "driver-a",
             "point_id": "supply_temp", "interval_ms": 1000, "timeout_ms": 500,
             "operation": {"kind": "modbus_read", "unit_id": 1, "function": 3, "address": 100}
         }));
-        let parsed = parse_station_acquisition_plan_v1(
-            &raw,
-            "artifact-7",
-            7,
-            &"a".repeat(64),
-            &manifest,
-        )
-        .unwrap();
+        let parsed =
+            parse_station_acquisition_plan_v1(&raw, "artifact-7", 7, &"a".repeat(64), &manifest)
+                .unwrap();
         assert_eq!(parsed.tasks[0].interval, Duration::from_secs(1));
         assert_eq!(parsed.tasks[0].timeout, Duration::from_millis(500));
         assert_eq!(parsed.tasks[0].transport, AcquisitionTransport::ModbusTcp);
@@ -558,24 +602,22 @@ mod tests {
 
     #[test]
     fn bacnet_plan_matches_signed_object_property_and_worker_device_is_not_in_plan() {
-        let manifest = manifest(DriverProtocol::BacnetIp, json!([{
-            "point_id": "supply_temp", "object_type": 2, "object_instance": 17,
-            "property_id": 85, "array_index": 0
-        }]));
+        let manifest = manifest(
+            DriverProtocol::BacnetIp,
+            json!([{
+                "point_id": "supply_temp", "object_type": 2, "object_instance": 17,
+                "property_id": 85, "array_index": 0
+            }]),
+        );
         let raw = plan(json!({
             "task_id": "poll-supply-temp", "driver_instance_id": "driver-a",
             "point_id": "supply_temp", "interval_ms": 2000, "timeout_ms": 1000,
             "operation": {"kind": "bacnet_read_property", "object_type": 2,
                 "object_instance": 17, "property_id": 85, "array_index": 0}
         }));
-        let parsed = parse_station_acquisition_plan_v1(
-            &raw,
-            "artifact-7",
-            7,
-            &"a".repeat(64),
-            &manifest,
-        )
-        .unwrap();
+        let parsed =
+            parse_station_acquisition_plan_v1(&raw, "artifact-7", 7, &"a".repeat(64), &manifest)
+                .unwrap();
         assert!(matches!(
             parsed.tasks[0].operation,
             AcquisitionPlanOperation::BacnetReadProperty { .. }
@@ -585,52 +627,40 @@ mod tests {
 
     #[test]
     fn rejects_manifest_digest_generation_and_point_tuple_mismatch() {
-        let manifest = manifest(DriverProtocol::ModbusTcp, json!([{
-            "point_id": "supply_temp", "unit_id": 1, "function": 3, "address": 100
-        }]));
+        let manifest = manifest(
+            DriverProtocol::ModbusTcp,
+            json!([{
+                "point_id": "supply_temp", "unit_id": 1, "function": 3, "address": 100
+            }]),
+        );
         let raw = plan(json!({
             "task_id": "poll-supply-temp", "driver_instance_id": "driver-a",
             "point_id": "supply_temp", "interval_ms": 1000, "timeout_ms": 500,
             "operation": {"kind": "modbus_read", "unit_id": 1, "function": 3, "address": 101}
         }));
         assert_eq!(
-            parse_station_acquisition_plan_v1(
-                &raw,
-                "artifact-7",
-                7,
-                &"a".repeat(64),
-                &manifest,
-            ),
+            parse_station_acquisition_plan_v1(&raw, "artifact-7", 7, &"a".repeat(64), &manifest,),
             Err(AcquisitionPlanError::OperationDoesNotMatchManifest)
         );
         assert_eq!(
-            parse_station_acquisition_plan_v1(
-                &raw,
-                "artifact-7",
-                8,
-                &"a".repeat(64),
-                &manifest,
-            ),
+            parse_station_acquisition_plan_v1(&raw, "artifact-7", 8, &"a".repeat(64), &manifest,),
             Err(AcquisitionPlanError::GenerationMismatch)
         );
         assert_eq!(
-            parse_station_acquisition_plan_v1(
-                &raw,
-                "artifact-7",
-                7,
-                &"b".repeat(64),
-                &manifest,
-            ),
+            parse_station_acquisition_plan_v1(&raw, "artifact-7", 7, &"b".repeat(64), &manifest,),
             Err(AcquisitionPlanError::ManifestDigestMismatch)
         );
     }
 
     #[test]
     fn rejects_duplicate_tasks_points_and_invalid_timing() {
-        let manifest = manifest(DriverProtocol::ModbusTcp, json!([
-            {"point_id": "p1", "unit_id": 1, "function": 3, "address": 100},
-            {"point_id": "p2", "unit_id": 1, "function": 3, "address": 101}
-        ]));
+        let manifest = manifest(
+            DriverProtocol::ModbusTcp,
+            json!([
+                {"point_id": "p1", "unit_id": 1, "function": 3, "address": 100},
+                {"point_id": "p2", "unit_id": 1, "function": 3, "address": 101}
+            ]),
+        );
         let task = json!({
             "task_id": "poll-p1", "driver_instance_id": "driver-a", "point_id": "p1",
             "interval_ms": 1000, "timeout_ms": 500,
@@ -642,7 +672,8 @@ mod tests {
             "manifest_sha256":
                 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "tasks": [task.clone(), task.clone()]
-        })).unwrap();
+        }))
+        .unwrap();
         assert_eq!(
             parse_station_acquisition_plan_v1(
                 &duplicated,
@@ -680,18 +711,16 @@ mod tests {
                 "interval_ms": 1000, "timeout_ms": 500,
                 "operation": {"kind": "modbus_read", "unit_id": 1, "function": 3, "address": 100}
             }]
-        })).unwrap();
-        let manifest = manifest(DriverProtocol::ModbusTcp, json!([{
-            "point_id": "p1", "unit_id": 1, "function": 3, "address": 100
-        }]));
+        }))
+        .unwrap();
+        let manifest = manifest(
+            DriverProtocol::ModbusTcp,
+            json!([{
+                "point_id": "p1", "unit_id": 1, "function": 3, "address": 100
+            }]),
+        );
         assert_eq!(
-            parse_station_acquisition_plan_v1(
-                &raw,
-                "artifact-7",
-                7,
-                &"a".repeat(64),
-                &manifest,
-            ),
+            parse_station_acquisition_plan_v1(&raw, "artifact-7", 7, &"a".repeat(64), &manifest,),
             Err(AcquisitionPlanError::InvalidSchema("object_keys_invalid"))
         );
     }
