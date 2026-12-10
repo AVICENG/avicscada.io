@@ -13,6 +13,7 @@ pub enum DriverProtocol {
     OpcUa,
     SiemensS7,
     KnxXknx,
+    KnxNetIp,
     Other(String),
 }
 
@@ -182,6 +183,12 @@ mod tests {
             DriverAdmissionGate::evaluate("../bacnet", DriverProtocol::BacnetIp, complete()),
             Err(DriverAdmissionError::InvalidWorkerId)
         );
+    }
+
+    #[test]
+    fn knxnet_ip_is_a_distinct_native_c_protocol_identity() {
+        assert_eq!(parse_protocol("knxnet-ip"), Some(DriverProtocol::KnxNetIp));
+        assert_ne!(parse_protocol("knxnet-ip"), parse_protocol("knx-xknx"));
     }
 
     #[test]
@@ -432,6 +439,7 @@ fn parse_protocol(value: &str) -> Option<DriverProtocol> {
         "opc-ua" => Some(DriverProtocol::OpcUa),
         "siemens-s7" => Some(DriverProtocol::SiemensS7),
         "knx-xknx" => Some(DriverProtocol::KnxXknx),
+        "knxnet-ip" => Some(DriverProtocol::KnxNetIp),
         _ => None,
     }
 }
