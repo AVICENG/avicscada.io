@@ -1478,7 +1478,7 @@ mod tests {
             source_driver_id: "driver-1".into(),
             protocol: ProtocolId("modbus".into()),
             protocol_address: "127.0.0.1:5020/unit/7".into(),
-            origin: crate::station_model::DeviceOrigin::Unknown,
+            origin: crate::station_model::DeviceOrigin::Simulator,
             observed_at_unix_ms: 1_800_000_000_000,
             confidence_basis_points: 9_500,
             identity_evidence: vec![],
@@ -1528,6 +1528,7 @@ mod tests {
         let device = &station.networks[0].drivers[0].devices[1];
         assert_eq!(device.id, "modbus-device-7");
         assert_eq!(device.protocol_address, "127.0.0.1:5020/unit/7");
+        assert_eq!(device.origin, crate::station_model::DeviceOrigin::Simulator);
         assert_eq!(device.verified_identity, None);
         assert_eq!(station.networks[0].revision, 2);
         assert_eq!(station.networks[0].drivers[0].revision, 2);
@@ -1552,7 +1553,8 @@ mod tests {
             .iter()
             .any(|node| node.kind == crate::tree_api::TreeNodeKind::Device
                 && node.node_id.ends_with("/device/modbus-device-7")
-                && node.display_name == "Modbus Simulator Unit 7"));
+                && node.display_name == "Modbus Simulator Unit 7"
+                && node.device_origin == Some(crate::station_model::DeviceOrigin::Simulator)));
         let station_children = tree
             .children(
                 "p",
