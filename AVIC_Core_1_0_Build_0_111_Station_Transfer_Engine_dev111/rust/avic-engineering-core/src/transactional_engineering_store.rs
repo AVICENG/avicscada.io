@@ -374,7 +374,9 @@ impl TransactionalEngineeringStore {
                 ));
             }
         }
-        document.discovery_inbox.extend(batch.observations.iter().cloned());
+        document
+            .discovery_inbox
+            .extend(batch.observations.iter().cloned());
         let expected_station_revision = station.revision;
         station.revision = station.revision.checked_add(1).ok_or_else(|| {
             EngineeringSnapshotStoreError::InvalidSnapshot("station revision overflow".into())
@@ -1220,18 +1222,14 @@ mod tests {
             }],
         };
         store
-            .record_discovery_observations(
-                "generation-2",
-                &batch,
-                "engineer",
-                &registry,
-            )
+            .record_discovery_observations("generation-2", &batch, "engineer", &registry)
             .unwrap();
         let (generation, loaded, _) = store.load_current(&registry).unwrap().unwrap();
         assert_eq!(generation, "generation-2");
         assert_eq!(loaded.stations[0].discovery_inbox.len(), 1);
         assert!(loaded.stations[0].stations[0].networks[0].drivers[0]
-            .devices.is_empty());
+            .devices
+            .is_empty());
 
         let tree = crate::engineering_tree_service::EngineeringTreeReadService::new_transactional(
             store.clone(),
@@ -1272,8 +1270,7 @@ mod tests {
             confidence_basis_points: 10_000,
             identity_evidence: vec![],
         };
-        let make_batch = |driver_id: &str, protocol: &str, generation: &str| {
-            DiscoveryInboxBatch {
+        let make_batch = |driver_id: &str, protocol: &str, generation: &str| DiscoveryInboxBatch {
                 project_id: "p".into(),
                 application_id: "a".into(),
                 station_id: "s".into(),
@@ -1284,27 +1281,35 @@ mod tests {
                 expected_document_revision: 1,
                 expected_station_revision: 1,
                 observations: vec![observation.clone()],
-            }
         };
-        assert!(store.record_discovery_observations(
-            "generation-2",
-            &make_batch("missing-driver", "modbus", "generation-1"),
-            "engineer",
-            &registry,
-        ).is_err());
-        assert!(store.record_discovery_observations(
-            "generation-2",
-            &make_batch("driver-1", "bacnet", "generation-1"),
-            "engineer",
-            &registry,
-        ).is_err());
-        assert!(store.record_discovery_observations(
-            "generation-2",
-            &make_batch("driver-1", "modbus", "stale-generation"),
-            "engineer",
-            &registry,
-        ).is_err());
-        assert_eq!(store.load_current(&registry).unwrap().unwrap().0, "generation-1");
+        assert!(store
+            .record_discovery_observations(
+                "generation-2",
+                &make_batch("missing-driver", "modbus", "generation-1"),
+                "engineer",
+                &registry,
+            )
+            .is_err());
+        assert!(store
+            .record_discovery_observations(
+                "generation-2",
+                &make_batch("driver-1", "bacnet", "generation-1"),
+                "engineer",
+                &registry,
+            )
+            .is_err());
+        assert!(store
+            .record_discovery_observations(
+                "generation-2",
+                &make_batch("driver-1", "modbus", "stale-generation"),
+                "engineer",
+                &registry,
+            )
+            .is_err());
+        assert_eq!(
+            store.load_current(&registry).unwrap().unwrap().0,
+            "generation-1"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
