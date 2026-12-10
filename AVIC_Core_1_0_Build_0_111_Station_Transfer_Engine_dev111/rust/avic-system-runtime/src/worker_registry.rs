@@ -3,11 +3,11 @@
 //! The registry is loaded once at Host startup. IPC callers can name a registered
 //! worker, but can never supply an executable path, arguments, hashes or scope.
 
-use avic_engineering_core::station_model::DeviceOrigin;
 use crate::driver_instance::{DriverConfigSchema, DriverConfigValueKind, DriverInstanceDescriptor};
 use crate::ipc::WorkerScope;
 use crate::lifecycle::WorkerIdentity;
 use crate::{RestartPolicy, WorkerSpec};
+use avic_engineering_core::station_model::DeviceOrigin;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -872,11 +872,16 @@ impl WorkerRegistry {
                     profile_keys.push("device_origin");
                 }
                 require_exact_keys(item, &profile_keys)?;
-                let device_origin = match item.get("device_origin").and_then(|value| value.as_str()) {
+                let device_origin = match item.get("device_origin").and_then(|value| value.as_str())
+                {
                     None | Some("unknown") => DeviceOrigin::Unknown,
                     Some("simulator") => DeviceOrigin::Simulator,
                     Some("real_device") => DeviceOrigin::RealDevice,
-                    Some(_) => return Err(invalid("device_origin must be unknown, simulator or real_device")),
+                    Some(_) => {
+                        return Err(invalid(
+                            "device_origin must be unknown, simulator or real_device",
+                        ))
+                    }
                 };
                 let profile_id = string(item, "profile_id", 128)?;
                 if profile_id.trim().is_empty()
