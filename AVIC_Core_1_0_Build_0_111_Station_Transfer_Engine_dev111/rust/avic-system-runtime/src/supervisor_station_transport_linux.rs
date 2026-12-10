@@ -380,6 +380,48 @@ mod tests {
     }
 
     #[test]
+    fn connector_rejects_reused_runtime_pid_with_wrong_start_token() {
+        let path = std::env::temp_dir().join(format!(
+            "avic-supervisor-station-transport-generation-{}.sock",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        let server = thread::spawn(move || {
+            let (_stream, _) = listener.accept().unwrap();
+        });
+        let config = LinuxStationRuntimeTransportConfig {
+            socket_path: path.clone(),
+            expected_runtime_pid: std::process::id(),
+            expected_runtime_start_token: current_process_start_token().saturating_add(1),
+            expected_runtime_uid: unsafe { libc::geteuid() },
+            expected_runtime_gid: unsafe { libc::getegid() },
+            absolute_deadline: Duration::from_secs(2),
+        };
+        let connector = LinuxStationRuntimeTransportConnector::new(config).unwrap();
+        let context = SessionContext {
+            station_id: "station-1".into(),
+            worker_id: "123e4567-e89b-12d3-a456-426614174000".into(),
+            driver_instance_id: "driver-1".into(),
+            artifact_id: "artifact-1".into(),
+            generation: 1,
+            epoch: 1,
+            session_id: "session-1".into(),
+            control_revision: 1,
+            protocol_version: 1,
+        };
+        let process = ProcessIdentity {
+            pid: std::process::id(),
+            start_token: 1,
+            executable_sha256: "a".repeat(64),
+        };
+        let error = connector.connect(&context, &process).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        server.join().unwrap();
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn connector_rejects_wrong_runtime_pid() {
         let path = std::env::temp_dir().join(format!(
             "avic-supervisor-station-transport-deny-{}.sock",
