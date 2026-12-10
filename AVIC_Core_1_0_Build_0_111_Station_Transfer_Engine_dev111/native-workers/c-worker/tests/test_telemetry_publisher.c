@@ -8,7 +8,7 @@
 
 #ifdef _WIN32
 #define VALID_CONFIG \
-    "{\"protocol\":\"modbus-tcp\",\"host\":\"127.0.0.1\",\"port\":1502,\"unit_id\":1,\"timeout\":2.0,\"data_plane\":{\"endpoint\":\"\\\\\\\\.\\\\pipe\\\\avic-worker-test\",\"expected_server_pid\":1,\"connect_timeout_ms\":1000,\"io_timeout_ms\":1000,\"worker_id\":\"12345678-1234-4234-8234-123456789abc\",\"generation\":9,\"runtime_generation\":99,\"epoch\":99,\"session_id\":\"session-99\",\"expected_server_sid\":\"S-1-5-18\"},\"point_bindings\":[{\"unit_id\":1,\"function\":3,\"address\":10,\"point_id\":\"ahu.supply_temp\"}]}"
+    "{\"protocol\":\"modbus-tcp\",\"host\":\"127.0.0.1\",\"port\":1502,\"unit_id\":7,\"unit_ids\":[7,8],\"timeout\":2.0,\"data_plane\":{\"endpoint\":\"\\\\\\\\.\\\\pipe\\\\avic-worker-test\",\"expected_server_pid\":1,\"connect_timeout_ms\":1000,\"io_timeout_ms\":1000,\"worker_id\":\"12345678-1234-4234-8234-123456789abc\",\"generation\":9,\"runtime_generation\":99,\"epoch\":99,\"session_id\":\"session-99\",\"expected_server_sid\":\"S-1-5-18\"},\"point_bindings\":[{\"unit_id\":1,\"function\":3,\"address\":10,\"point_id\":\"ahu.supply_temp\"}]}"
 #else
 #define VALID_CONFIG \
     "{\"protocol\":\"modbus-tcp\",\"host\":\"127.0.0.1\",\"port\":1502,\"unit_id\":1,\"timeout\":2.0,\"data_plane\":{\"endpoint\":\"/run/avic/station/worker.sock\",\"expected_server_pid\":1,\"connect_timeout_ms\":1000,\"io_timeout_ms\":1000,\"worker_id\":\"12345678-1234-4234-8234-123456789abc\",\"generation\":9,\"runtime_generation\":99,\"epoch\":99,\"session_id\":\"session-99\",\"expected_server_uid\":0,\"expected_server_gid\":0},\"point_bindings\":[{\"unit_id\":1,\"function\":3,\"address\":10,\"point_id\":\"ahu.supply_temp\"}]}"
@@ -50,7 +50,7 @@ static void test_valid_configuration_and_unmapped_point(void)
     json_t *value = json_integer(1234);
     assert(value != NULL);
     /* Unmapped reads are intentionally not sent to Runtime. */
-    assert(avic_modbus_telemetry_publish_read(publisher, 1, 3, 11, value) == 0);
+    assert(avic_modbus_telemetry_publish_read(publisher, 7, 3, 11, value) == 0);
     json_decref(value);
     avic_modbus_telemetry_publisher_destroy(publisher);
     json_decref(config);
