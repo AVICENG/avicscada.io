@@ -118,11 +118,11 @@ impl EngineeringPrincipal {
         if principal.permissions.contains("point.read") || principal.permissions.contains("*") {
             scopes.insert(RUNTIME_READ_SCOPE.to_owned());
         }
-        if principal.permissions.contains("driver.configure")
-            || principal.permissions.contains("driver.install")
-            || principal.permissions.contains("*")
-        {
+        if principal.permissions.contains("driver.read") || principal.permissions.contains("*") {
             scopes.insert(DRIVER_READ_SCOPE.to_owned());
+        }
+        if principal.permissions.contains("driver.configure") || principal.permissions.contains("*") {
+            scopes.insert(DRIVER_CONFIGURE_SCOPE.to_owned());
         }
         Self::new_scoped(
             subject,
