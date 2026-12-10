@@ -595,7 +595,6 @@ mod tests {
     }
 }
 
-
 // ---- Command completion evidence: protocol ACK is not physical readback. ----
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -769,7 +768,9 @@ mod completion_evidence_tests {
     fn ack_alone_never_confirms_physical_state() {
         let mut tracker = tracker();
         assert_eq!(
-            tracker.record_device_result(DeviceWriteResult::Ack).unwrap(),
+            tracker
+                .record_device_result(DeviceWriteResult::Ack)
+                .unwrap(),
             CommandCompletionState::DeviceAcked
         );
     }
@@ -777,7 +778,9 @@ mod completion_evidence_tests {
     #[test]
     fn independent_new_readback_confirms_matching_value() {
         let mut tracker = tracker();
-        tracker.record_device_result(DeviceWriteResult::Ack).unwrap();
+        tracker
+            .record_device_result(DeviceWriteResult::Ack)
+            .unwrap();
         assert_eq!(
             tracker
                 .record_readback(evidence(CommandValue::Number(21.5001)), 0.001)
@@ -791,7 +794,9 @@ mod completion_evidence_tests {
         let mut tracker = tracker();
         tracker.record_device_result(DeviceWriteResult::Ack).unwrap();
         assert_eq!(
-            tracker.record_readback(evidence(CommandValue::Number(20.0)), 0.0).unwrap(),
+            tracker
+                .record_readback(evidence(CommandValue::Number(20.0)), 0.0)
+                .unwrap(),
             CommandCompletionState::ReadbackMismatch
         );
     }
@@ -824,7 +829,9 @@ mod completion_evidence_tests {
     fn nack_and_unknown_outcome_never_confirm() {
         let mut rejected = tracker();
         assert_eq!(
-            rejected.record_device_result(DeviceWriteResult::Nack).unwrap(),
+            rejected
+                .record_device_result(DeviceWriteResult::Nack)
+                .unwrap(),
             CommandCompletionState::DeviceRejected
         );
         let mut unknown = tracker();
@@ -833,6 +840,7 @@ mod completion_evidence_tests {
             CommandCompletionState::OutcomeUnknown
         );
     }
+
     #[test]
     fn bad_quality_and_non_fresh_samples_cannot_confirm() {
         let mut tracker = tracker();
