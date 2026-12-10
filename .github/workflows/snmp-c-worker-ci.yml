@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-2025]
+        os: [ubuntu-24.04, windows-2025]
     defaults:
       run:
         working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111
@@ -80,7 +80,7 @@ jobs:
 
   sanitizer:
     name: SNMP C Worker / ASan + UBSan
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
       run:
