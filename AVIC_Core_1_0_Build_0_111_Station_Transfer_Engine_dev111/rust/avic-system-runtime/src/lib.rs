@@ -2529,17 +2529,15 @@ impl WorkerSupervisor {
                     "protocol command requires an authenticated RUNNING Worker".to_owned(),
                 ));
             }
+            let sequence = worker.outbound_sequence.checked_add(1).ok_or_else(|| {
+                SupervisorError::Ipc("Worker outbound sequence is exhausted".to_owned())
+            })?;
             (
                 worker.spec.expected_scope.clone(),
                 worker.generation.value(),
-                worker.outbound_sequence.saturating_add(1),
+                sequence,
             )
         };
-        if sequence == 0 {
-            return Err(SupervisorError::Ipc(
-                "Worker outbound sequence is exhausted".to_owned(),
-            ));
-        }
         let sent_at = utc_rfc3339_now();
         let message_id = deterministic_uuid(&format!(
             "worker-command:{id}:{generation}:{sequence}:{}:{}",
