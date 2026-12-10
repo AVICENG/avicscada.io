@@ -9,7 +9,11 @@ pub mod ai_point_context;
 pub mod command_admission;
 pub mod command_channel;
 pub mod command_ledger;
+// The authenticated command lane is deliberately staged but not reachable from the
+// public Command Gateway yet. Keep its implementation compiled and tested without
+// treating this incomplete integration seam as a production dispatch API.
 #[cfg(target_os = "linux")]
+#[allow(dead_code)]
 pub mod command_uds;
 pub mod control_protocol;
 pub mod control_sync;
