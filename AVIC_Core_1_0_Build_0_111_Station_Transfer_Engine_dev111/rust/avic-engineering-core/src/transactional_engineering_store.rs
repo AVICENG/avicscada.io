@@ -300,9 +300,9 @@ impl TransactionalEngineeringStore {
             .applications
             .iter()
             .find(|item| item.id == batch.application_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "application not found".into(),
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("application not found".into())
+            })?;
         if application.revision != batch.expected_application_revision {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "application revision conflict".into(),
@@ -312,9 +312,9 @@ impl TransactionalEngineeringStore {
             .stations
             .iter_mut()
             .find(|item| item.application_id == batch.application_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "station document not found".into(),
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("station document not found".into())
+            })?;
         if document.project_id != batch.project_id
             || document.revision != batch.expected_document_revision
             || document.application_revision != batch.expected_application_revision
@@ -328,9 +328,9 @@ impl TransactionalEngineeringStore {
             .stations
             .iter_mut()
             .find(|item| item.id == batch.station_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "station not found".into(),
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("station not found".into())
+            })?;
         if station.revision != batch.expected_station_revision {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "station revision conflict".into(),
@@ -341,16 +341,18 @@ impl TransactionalEngineeringStore {
             .iter()
             .flat_map(|network| network.drivers.iter())
             .find(|driver| driver.id == batch.driver_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "discovery driver does not belong to station".into(),
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "discovery driver does not belong to station".into(),
+                )
+            })?;
         let manifest = document
             .driver_catalog
             .iter()
             .find(|item| item.id == driver.manifest_id && item.version == driver.manifest_version)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "driver manifest not found".into(),
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("driver manifest not found".into())
+            })?;
         if manifest.protocol.0 != batch.protocol {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "discovery protocol does not match driver manifest".into(),
@@ -362,7 +364,10 @@ impl TransactionalEngineeringStore {
             if observation.source_driver_id != batch.driver_id
                 || observation.protocol.0 != batch.protocol
                 || !candidate_ids.insert(observation.id.as_str())
-                || document.discovery_inbox.iter().any(|existing| existing.id == observation.id)
+                || document
+                    .discovery_inbox
+                    .iter()
+                    .any(|existing| existing.id == observation.id)
             {
                 return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                     "discovery observation has wrong source/protocol or duplicate identity".into(),
