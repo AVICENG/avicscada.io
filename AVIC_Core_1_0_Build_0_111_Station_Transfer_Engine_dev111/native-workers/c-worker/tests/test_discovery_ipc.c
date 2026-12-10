@@ -327,7 +327,10 @@ static int run_acceptance(const char *worker_path, const char *simulator_path)
     response = worker_request(worker_input[1], worker_output[0], 7,
         "write", payload);
     if (!response || !response_kind_is(response, "write_result")) {
-        fprintf(stderr, "Modbus Worker failed to write holding register 40001\n");
+        char *diagnostic = response ? json_dumps(response, JSON_COMPACT | JSON_ENSURE_ASCII) : NULL;
+        fprintf(stderr, "Modbus Worker failed to write holding register 40001: %s\n",
+                diagnostic ? diagnostic : "<no response>");
+        free(diagnostic);
         if (response) json_decref(response);
         goto cleanup;
     }
