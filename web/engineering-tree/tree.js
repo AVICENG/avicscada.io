@@ -62,9 +62,15 @@ function createNodeRow(node, depthContainer) {
   const twisty = document.createElement("span"); twisty.className = "twisty"; twisty.textContent = node.has_children ? "▸" : "";
   const icon = document.createElement("span"); icon.className = "node-icon"; icon.textContent = iconFor(node.kind);
   const name = document.createElement("span"); name.className = "node-name"; name.textContent = node.display_name;
+  const originBadge = node.kind === "device" ? document.createElement("span") : null;
+  if (originBadge) {
+    originBadge.className = "device-origin-badge";
+    originBadge.textContent = ({simulator:"SIM",real_device:"REAL",unknown:"UNKNOWN"})[node.device_origin || "unknown"] || "UNKNOWN";
+    originBadge.title = "Provenance from trusted Host Worker profile";
+  }
   const live = document.createElement("span"); live.className = "node-live";
   const menuButton = document.createElement("button"); menuButton.type="button"; menuButton.className="tree-row-menu"; menuButton.textContent="⋮"; menuButton.title=`Действия: ${node.display_name}`; menuButton.setAttribute("aria-label",`Действия: ${node.display_name}`); menuButton.setAttribute("aria-haspopup","menu");
-  row.append(twisty,icon,name,live,menuButton);
+  row.append(twisty,icon,name); if (originBadge) row.append(originBadge); row.append(live,menuButton);
   menuButton.addEventListener("click", event => { event.stopPropagation(); showContextMenu(node,row,event.clientX,event.clientY); });
   menuButton.addEventListener("keydown", event => event.stopPropagation());
   row.addEventListener("contextmenu", event => { event.preventDefault(); showContextMenu(node,row,event.clientX,event.clientY); });
@@ -215,7 +221,7 @@ function addMeta(container, entries) {
 function renderInspector(node) {
   const host=$("inspector-content");host.replaceChildren();
   const dl=document.createElement("dl");dl.className="meta-grid";
-  const entries=[["Name",node.display_name],["Type",node.kind],["Node ID",node.node_id],["Parent",node.parent_id],["Revision",node.object_revision],["State",node.config_state]];
+  const entries=[["Name",node.display_name],["Type",node.kind],["Node ID",node.node_id],["Parent",node.parent_id],["Revision",node.object_revision],["State",node.config_state],["Device origin",node.device_origin]];
   for(const [key,value] of entries){const dt=document.createElement("dt");dt.textContent=key;const dd=document.createElement("dd");dd.textContent=value===null||value===undefined?"—":String(value);dl.append(dt,dd);}
   host.append(dl);
 }
@@ -225,7 +231,7 @@ function renderNodeDetails(node) {
   const icon=document.createElement("span");icon.className="object-icon";icon.textContent=iconFor(node.kind);
   const titles=document.createElement("div");const h=document.createElement("h2");h.textContent=node.display_name;
   const p=document.createElement("p");p.textContent=labelFor(node.kind);titles.append(h,p);heading.append(icon,titles);host.append(heading);
-  addMeta(host,[["Node ID",node.node_id],["Parent ID",node.parent_id],["Kind",node.kind],["Object revision",node.object_revision],["Project revision",node.project_revision],["Configuration",node.config_state],["Capabilities",(node.capabilities||[]).join(", ")]]);
+  addMeta(host,[["Node ID",node.node_id],["Parent ID",node.parent_id],["Kind",node.kind],["Object revision",node.object_revision],["Project revision",node.project_revision],["Configuration",node.config_state],["Device origin",node.device_origin],["Capabilities",(node.capabilities||[]).join(", ")]]);
   if(node.kind==="station") {
     const key=stationKey(node.node_id);
     const cached=key?state.runtimeByStation.get(key):null;
