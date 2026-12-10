@@ -1,8 +1,8 @@
 # Единая матрица соответствия Niagara 5 ↔ AVIC
 
 **Дата аудита:** 2026-12-10  
-**Кодовый срез протокольного аудита:** `a6c757ab1c6294c4d96e14b002b8024357c82e68`  
-**HEAD с полным green CI:** `2f3be8acdcf83abe8f41763b393f2fee4e8d6780` (26/26 check-runs)  
+**Кодовый срез протокольного аудита:** `b366db6a8f26caa6f9eabd17d248e4a090aa6643`  
+**HEAD с полным green CI:** `b366db6a8f26caa6f9eabd17d248e4a090aa6643` (9/9 workflow runs; 25/25 jobs)  
 **PR:** [#213](https://github.com/AVICENG/avicscada.io/pull/213)  
 **Статус:** рабочая evidence-based оценка; ни один перечисленный драйвер не ACCEPTED.
 
@@ -135,22 +135,22 @@
 
 **Следующий gate:** общий Supervisor lifecycle/STOP v1, прямой Worker Data Plane transport, routing/tunneling simulator E2E, DPT coverage и recovery tests.
 
-### Rust Supervisor + Station Runtime — 62.25%
+### Rust Supervisor + Station Runtime — 60.50%
 
-**Подтверждено в коде и тестах:** отдельные Rust Engineering Core/API/Host/Runtime/Security crates; lifecycle, identity, generation/epoch fencing, Worker admission, bounded ingress, Runtime point publication, FBD scheduler и Windows Named Pipe/Linux UDS paths. Windows Named Pipe client переведён на overlapped I/O; Windows Runtime suite на HEAD `a6c757a` прошёл 533 теста без failures.
+**Подтверждено в коде и тестах:** отдельные Rust Engineering Core/API/Host/Runtime/Security crates; lifecycle, identity, generation/epoch fencing, Worker admission, bounded ingress, Runtime point publication, FBD scheduler и Windows Named Pipe/Linux UDS paths. На exact HEAD `b366db6` все 10 Rust Supervisor jobs прошли на Linux и Windows, включая Clippy и Runtime.
 
-**Открыто:** Windows Clippy на этом HEAD выявил один lint в Windows-only test helper `station_artifact_resolver.rs:1903`; текущий exact-HEAD CI поэтому не полностью green. Кроме того, успешные unit/integration suites не заменяют production deployment acceptance и полный сквозной протокольный data plane для каждого Worker.
+**Открыто:** успешные unit/integration suites не заменяют production deployment acceptance и полный сквозной протокольный data plane для каждого Worker. Нужны реальные сценарии provisioning → Worker READY → protocol exchange → Data Plane → Station Runtime, а также recovery/fencing под отказами.
 
-**Следующий gate:** закрыть Clippy, получить полный green exact-HEAD Windows/Linux CI и повторно выполнить BACnet/Modbus/SNMP protocol workflows после исправления Windows compile blocker.
+**Следующий gate:** сквозные BACnet/Modbus/SNMP сценарии с реальным обменом и подтверждением публикации конкретных значений в Station Runtime; отдельно проверить deployment activation и recovery.
 
 ## CI evidence — текущий срез
 
-На exact HEAD `2f3be8a` все **26/26 GitHub check-runs завершились success**:
+На exact HEAD `b366db6` все **9/9 workflow runs и 25/25 jobs завершились success**:
 - Общий `cargo fmt --all -- --check` прошёл на Linux и Windows до сборки.
-- Rust Supervisor: все 10 Linux/Windows jobs прошли; Runtime Windows — 533 passed, 0 failed; Clippy прошёл.
-- BACnet/IP: Linux и Windows прошли, включая проверку C Worker под Rust Supervisor.
-- Modbus TCP + RTU: Linux и Windows прошли.
-- SNMP: Linux и Windows прошли; ASan + UBSan прошли после повторного запуска failed job (первый запуск не установил системные пакеты из-за временной ошибки APT runner).
+- Rust Supervisor: все 10 Linux/Windows jobs прошли; Windows и Linux Clippy/Runtime jobs прошли.
+- BACnet/IP: Linux и Windows прошли. Текущий Rust integration test проверяет безопасный отказ прямого Start без staged provisioning; это не подтверждает BACnet ReadProperty exchange до Station Runtime.
+- Modbus TCP + RTU: Linux и Windows прошли. Modbus Runtime admission test проверяет fail-closed запрет прямого Start; это не является Modbus simulator read E2E.
+- SNMP: Linux, Windows и ASan + UBSan прошли. Это подтверждает текущие модульные тесты/сборку, но не меняет факт: executable `poll` отвечает `not_ready`.
 - KNX: Linux и Windows прошли.
 - C codec: Linux, Windows и ASan + UBSan прошли.
 - HTML5 Engineering Tree, Architecture Gate и Rust-only Release Guard прошли.
