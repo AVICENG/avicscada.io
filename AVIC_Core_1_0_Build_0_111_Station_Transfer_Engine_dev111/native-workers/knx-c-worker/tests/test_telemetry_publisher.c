@@ -44,18 +44,26 @@ int main(void)
     CHECK(config != NULL);
     CHECK(avic_knx_telemetry_publisher_configure(&publisher, config, worker_id, 7u) == 1);
     CHECK(publisher != NULL);
+    json_t *sample = json_true();
+    CHECK(avic_knx_telemetry_publish(
+        publisher, 1001u, "1.001", "ahu.supply_fan", sample, "boolean", 0u) == 0);
+    CHECK(avic_knx_telemetry_publish(
+        publisher, 1000u, "1.001", "ahu.supply_fan", sample, "number", 0u) == -1);
+    json_decref(sample);
     avic_knx_telemetry_publisher_destroy(publisher);
     publisher = NULL;
     CHECK(avic_knx_telemetry_publisher_configure(&publisher, config, worker_id, 8u) == -1);
     CHECK(publisher == NULL);
     json_decref(config);
 
-    config = json_loads(
-        "{\"point_bindings\":[{\"point_id\":\"p1\",\"dpt\":\"1.001\",\"group_address\":1},"
-        "{\"point_id\":\"p2\",\"dpt\":\"1.001\",\"group_address\":1}]}",
-        0, NULL);
+    config = valid_config();
     CHECK(config != NULL);
+    json_t *bindings = json_object_get(config, "point_bindings");
+    CHECK(json_array_append_new(bindings, json_pack(
+        "{s:s,s:s,s:i}", "point_id", "ahu.return_fan", "dpt", "1.001",
+        "group_address", 1000)) == 0);
     CHECK(avic_knx_telemetry_publisher_configure(&publisher, config, worker_id, 7u) == -1);
+    CHECK(publisher == NULL);
     json_decref(config);
 
     config = json_loads("{\"point_bindings\":[]}", 0, NULL);
