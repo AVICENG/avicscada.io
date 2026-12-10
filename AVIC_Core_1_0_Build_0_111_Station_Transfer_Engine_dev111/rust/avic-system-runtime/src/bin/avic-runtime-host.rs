@@ -117,9 +117,13 @@ fn run() -> io::Result<()> {
 
     prepare_private_directory(&state_dir, {
         #[cfg(windows)]
-        { Some(host_sid.as_str()) }
+        {
+            Some(host_sid.as_str())
+        }
         #[cfg(not(windows))]
-        { None }
+        {
+            None
+        }
     })?;
     prepare_private_directory(&runtime_dir, {
         #[cfg(windows)]
@@ -281,10 +285,12 @@ fn prepare_private_directory(path: &Path, service_sid: Option<&str>) -> io::Resu
     }
     #[cfg(windows)]
     {
-        let sid = service_sid.ok_or_else(|| io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "Windows Host directory protection requires the configured service SID",
-        ))?;
+        let sid = service_sid.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Windows Host directory protection requires the configured service SID",
+            )
+        })?;
         avic_system_runtime::station_control_secret_store_windows::verify_host_object_acl(
             path, sid,
         )?;

@@ -469,7 +469,8 @@ impl WorkerRegistry {
         #[cfg(windows)]
         if let Some(sid) = service_sid {
             crate::station_control_secret_store_windows::verify_host_object_acl(
-                &canonical_config, sid,
+                &canonical_config,
+                sid,
             )?;
             let parent = canonical_config
                 .parent()
@@ -559,9 +560,7 @@ impl WorkerRegistry {
         }
         #[cfg(windows)]
         if let Some(sid) = service_sid {
-            crate::station_control_secret_store_windows::verify_host_object_acl(
-                &worker_root, sid,
-            )?;
+            crate::station_control_secret_store_windows::verify_host_object_acl(&worker_root, sid)?;
         }
         #[cfg(unix)]
         {
@@ -632,7 +631,8 @@ impl WorkerRegistry {
             #[cfg(windows)]
             if let Some(sid) = service_sid {
                 crate::station_control_secret_store_windows::verify_host_object_acl(
-                    &executable, sid,
+                    &executable,
+                    sid,
                 )?;
             }
             #[cfg(unix)]

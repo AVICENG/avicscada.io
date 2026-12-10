@@ -432,9 +432,16 @@ fn verify_host_acl(
         return Err(io::Error::from_raw_os_error(status as i32));
     }
     let result = validate_host_security_descriptor(
-        owner, dacl, descriptor, host_sid, system_sid, administrators_sid,
+        owner,
+        dacl,
+        descriptor,
+        host_sid,
+        system_sid,
+        administrators_sid,
     );
-    unsafe { LocalFree(descriptor); }
+    unsafe {
+        LocalFree(descriptor);
+    }
     result
 }
 
@@ -448,8 +455,11 @@ fn validate_host_security_descriptor(
 ) -> io::Result<()> {
     let owner_allowed = [host_sid, system_sid, administrators_sid]
         .iter()
-        .any(|sid| !owner.is_null() && unsafe { IsValidSid(owner) } != 0
-            && unsafe { EqualSid(owner, sid.as_ptr() as *mut _) } != 0);
+        .any(|sid| {
+            !owner.is_null()
+                && unsafe { IsValidSid(owner) } != 0
+                && unsafe { EqualSid(owner, sid.as_ptr() as *mut _) } != 0
+        });
     if !owner_allowed || dacl.is_null() {
         return Err(denied("Host object owner or DACL is not trusted"));
     }
@@ -457,8 +467,17 @@ fn validate_host_security_descriptor(
     let mut descriptor_dacl = std::ptr::null_mut();
     let mut defaulted = 0;
     if unsafe {
-        GetSecurityDescriptorDacl(descriptor, &mut present, &mut descriptor_dacl, &mut defaulted)
-    } == 0 || present == 0 || descriptor_dacl.is_null() || descriptor_dacl != dacl {
+        GetSecurityDescriptorDacl(
+            descriptor,
+            &mut present,
+            &mut descriptor_dacl,
+            &mut defaulted,
+        )
+    } == 0
+        || present == 0
+        || descriptor_dacl.is_null()
+        || descriptor_dacl != dacl
+    {
         return Err(denied("Host object has missing or null DACL"));
     }
     if unsafe { (*dacl).AceCount } == 0 {
@@ -482,7 +501,9 @@ fn validate_host_security_descriptor(
         let is_privileged = unsafe { EqualSid(sid_ptr, system_sid.as_ptr() as *mut _) } != 0
             || unsafe { EqualSid(sid_ptr, administrators_sid.as_ptr() as *mut _) } != 0;
         if !is_host && !is_privileged {
-            return Err(denied("Host object DACL grants access outside Host/SYSTEM/Administrators"));
+            return Err(denied(
+                "Host object DACL grants access outside Host/SYSTEM/Administrators",
+            ));
         }
         if is_host {
             validate_service_ace_mask(allowed.Mask)?;
