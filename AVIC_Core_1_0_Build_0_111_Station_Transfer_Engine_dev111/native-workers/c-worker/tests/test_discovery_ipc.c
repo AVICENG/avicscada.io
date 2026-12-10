@@ -231,7 +231,7 @@ static int run_acceptance(const char *worker_path, const char *simulator_path)
 
     payload = json_pack("{s:s,s:i,s:i,s:i,s:o}",
         "protocol", "modbus-tcp", "function", 3, "address", 0, "count", 2,
-        "unit_ids", json_pack("[i]", 8));
+        "unit_ids", json_pack("[i]", 9));
     response = worker_request(worker_input[1], worker_output[0], 4,
         "discover", payload);
     if (!response || !response_kind_is(response, "discover_error")) {
