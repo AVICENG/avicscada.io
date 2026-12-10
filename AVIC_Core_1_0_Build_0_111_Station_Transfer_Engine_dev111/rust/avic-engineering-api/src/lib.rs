@@ -1641,6 +1641,51 @@ mod tests {
         )
     }
 
+    struct FakeDiscoveryHostClient;
+
+    impl HostControlRequestClient for FakeDiscoveryHostClient {
+        fn request(&self, body: Vec<u8>, _timeout: Duration) -> io::Result<Vec<u8>> {
+            let request: serde_json::Value = serde_json::from_slice(&body)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            if request.get("operation").and_then(serde_json::Value::as_str)
+                != Some("discover_driver_instance")
+                || request
+                    .pointer("/payload/probe/protocol")
+                    .and_then(serde_json::Value::as_str)
+                    != Some("modbus-tcp")
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unexpected Supervisor discovery request",
+                ));
+            }
+            let request_id = request
+                .get("request_id")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing request_id"))?;
+            serde_json::to_vec(&serde_json::json!({
+                "contract": HOST_CONTROL_CONTRACT,
+                "version": HOST_CONTROL_MUTATION_VERSION,
+                "request_id": request_id,
+                "ok": true,
+                "result": {
+                    "worker_id": "12345678-1234-4234-8234-123456789abc",
+                    "runtime_generation": 9,
+                    "observations": [{
+                        "id": "http-modbus-observation-1",
+                        "source_driver_id": "driver-modbus",
+                        "protocol": "modbus",
+                        "protocol_address": "127.0.0.1:15020/unit/7",
+                        "observed_at_unix_ms": 1800000000000u64,
+                        "confidence_basis_points": 5000,
+                        "identity_evidence": []
+                    }]
+                }
+            }))
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+        }
+    }
+
     fn authorized(router: Router) -> Router {
         let principal = EngineeringPrincipal::new(
             "test-engineer",
@@ -1665,7 +1710,27 @@ mod tests {
                     .method("POST")
                     .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-modbus/discovery/inbox")
                     .header("content-type", "application/json")
-                    .body(Body::from("{}"))
+                    .body(Body::from(serde_json::json!({
+                        "transaction_id": "http-discovery-unauthorized",
+                        "batch": {
+                            "project_id": "site-a",
+                            "application_id": "scada-app",
+                            "station_id": "station-a",
+                            "driver_id": "driver-modbus",
+                            "protocol": "modbus",
+                            "expected_generation": "http-fixture-generation-1",
+                            "expected_application_revision": 1,
+                            "expected_document_revision": 1,
+                            "expected_station_revision": 1,
+                            "observations": []
+                        },
+                        "probe": {
+                            "protocol": "modbus-tcp",
+                            "function": 3,
+                            "address": 0,
+                            "count": 2
+                        }
+                    }).to_string()))
                     .unwrap(),
             )
             .await
@@ -1710,6 +1775,12 @@ mod tests {
                 "expected_document_revision": 1,
                 "expected_station_revision": 1,
                 "observations": []
+            },
+            "probe": {
+                "protocol": "modbus-tcp",
+                "function": 3,
+                "address": 0,
+                "count": 2
             }
         });
         let response = app
@@ -1728,12 +1799,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn discovery_inbox_accepts_revision_fenced_observations_for_configurator() {
-        let (app, _root) = fixture_router();
-        let principal = EngineeringPrincipal::new(
+    async fn discovery_inbox_accepts_only_active_worker_observations_and_persists_them() {
+        let supervisors = SupervisorWorkerRegistry::new();
+        supervisors
+            .register(
+                SupervisorStationKey {
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    station_id: "station-a".into(),
+                },
+                "host-a",
+                std::sync::Arc::new(FakeDiscoveryHostClient),
+            )
+            .unwrap();
+        let (app, _root) = fixture_router_with_supervisors(supervisors);
+        let principal = EngineeringPrincipal::new_scoped(
             "driver-engineer",
-            [DRIVER_CONFIGURE_SCOPE.to_owned()],
+            [TREE_READ_SCOPE.to_owned(), DRIVER_CONFIGURE_SCOPE.to_owned()],
+            ["host-a".to_owned()],
             ["site-a".to_owned()],
+            Vec::<(String, String)>::new(),
         );
         let body = serde_json::json!({
             "transaction_id": "http-discovery-generation-2",
@@ -1747,19 +1832,18 @@ mod tests {
                 "expected_application_revision": 1,
                 "expected_document_revision": 1,
                 "expected_station_revision": 1,
-                "observations": [{
-                    "id": "scan-modbus-1",
-                    "source_driver_id": "driver-modbus",
-                    "protocol": "modbus",
-                    "protocol_address": "127.0.0.1:15020/unit/7",
-                    "observed_at_unix_ms": 1800000000000u64,
-                    "confidence_basis_points": 10000,
-                    "identity_evidence": []
-                }]
+                "observations": []
+            },
+            "probe": {
+                "protocol": "modbus-tcp",
+                "function": 3,
+                "address": 0,
+                "count": 2
             }
         });
         let response = app
-            .layer(Extension(principal))
+            .clone()
+            .layer(Extension(principal.clone()))
             .oneshot(
                 HttpRequest::builder()
                     .method("POST")
@@ -1774,8 +1858,10 @@ mod tests {
         let payload = to_bytes(response.into_body(), 4096).await.unwrap();
         let accepted: serde_json::Value = serde_json::from_slice(&payload).unwrap();
         assert_eq!(accepted["accepted"], 1);
-        assert_eq!(accepted["driver_id"], "driver-modbus");
+        assert_eq!(accepted["persisted"], true);
+        assert_eq!(accepted["runtime_generation"], 9);
     }
+
     #[tokio::test]
     async fn supervisor_inventory_is_project_scoped_and_uses_the_host_control_owner() {
         let runtime = avic_system_runtime::host_control_runtime::HostControlRuntime::start(|| {
