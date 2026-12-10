@@ -1324,7 +1324,7 @@ fn request_supervisor_discovery(
     if observations.len() > 256
         || observations.iter().any(|observation| {
             observation.source_driver_id != request.driver_instance_id
-                || observation.protocol != request.expected_protocol
+                || observation.protocol.0 != request.expected_protocol
         })
     {
         return Err(ApiError::Conflict);
