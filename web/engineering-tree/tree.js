@@ -273,15 +273,14 @@ async function loadDriverInterface(node,host,note) {
       const discoveryButton=document.createElement("button");
       discoveryButton.type="button";
       discoveryButton.className="discovery-action";
-      discoveryButton.textContent="Discover devices · read only";
+      const t=workbenchI18n[workbenchLanguage];
+      discoveryButton.textContent=t.discoverDevices;
       const discoveryHint=document.createElement("p");
       discoveryHint.className="discovery-hint";
-      discoveryHint.textContent=protocol==="bacnet"
-        ?"BACnet/IP Who-Is/I-Am. Кандидаты появятся в Discovery Inbox; конфигурация Station не изменяется."
-        :"Modbus read-only probe: FC03, address 0, 2 registers, configured primary Unit ID. Кандидаты появятся в Discovery Inbox; запись в устройство не выполняется.";
+      discoveryHint.textContent=protocol==="bacnet"?t.discoverBacnetHint:t.discoverModbusHint;
       discoveryButton.addEventListener("click",async()=>{
         discoveryButton.disabled=true;
-        discoveryButton.textContent="Discovery running…";
+        discoveryButton.textContent=t.discoverRunning;
         try {
           const probe=protocol==="bacnet"
             ?{low_device_instance:0,high_device_instance:4194303,timeout_ms:10000,max_devices:128}
@@ -296,19 +295,19 @@ async function loadDriverInterface(node,host,note) {
           if(!isCurrentView(viewEpoch) || state.projectId!==projectId) return;
           if(result.accepted>0) {
             await openProject(projectId);
-            setStatus("Discovery завершён: "+result.accepted+" кандидатов добавлено в Discovery Inbox.",true);
+            setStatus(t.discoverSuccess.replace("{count}",String(result.accepted)),true);
           } else {
-            discoveryHint.textContent="Ответов на пробный запрос нет. Проверьте интерфейс, endpoint, Unit ID и диапазон адресов.";
-            discoveryButton.textContent="Повторить Discovery";
-            setStatus("Discovery завершён: кандидаты не обнаружены.",true);
+            discoveryHint.textContent=t.discoverNoResponse;
+            discoveryButton.textContent=t.retryDiscovery;
+            setStatus(t.discoverNoCandidates,true);
           }
         } catch(error) {
           if(!isAbortError(error) && isCurrentView(viewEpoch) && state.projectId===projectId) {
             discoveryHint.textContent=error.status===403
-              ?"Нет права engineering.driver.configure для Discovery."
-              :"Discovery не выполнен: "+error.message;
-            discoveryButton.textContent="Повторить Discovery";
-            setStatus("Discovery не выполнен.",true);
+              ?t.discoverForbidden
+              :t.discoverFailed.replace("{error}",error.message);
+            discoveryButton.textContent=t.retryDiscovery;
+            setStatus(t.discoverFailed.replace("{error}",error.message),true);
           }
         } finally {
           discoveryButton.disabled=false;
@@ -513,7 +512,15 @@ const workbenchI18n = {
     refreshRuntime:"Обновить Runtime", bottom:["Консоль","Проверка","События","Задачи"],
     search:"Поиск объектов…", emptyTitle:"Рабочая область пуста", emptyBody:"Выберите объект в дереве навигации, чтобы открыть его свойства.",
     noSelection:"Объект не выбран", inspectorHint:"Сведения об объекте и его конфигурации.",
-    language:"EN", navResize:"Изменить ширину дерева", inspectorResize:"Изменить ширину инспектора", bottomResize:"Изменить высоту нижней панели"
+    language:"EN", navResize:"Изменить ширину дерева", inspectorResize:"Изменить ширину инспектора", bottomResize:"Изменить высоту нижней панели",
+    discoverDevices:"Обнаружить устройства · только чтение", discoverRunning:"Идёт обнаружение…", retryDiscovery:"Повторить обнаружение",
+    discoverBacnetHint:"BACnet/IP Who-Is/I-Am. Кандидаты появятся в Discovery Inbox; конфигурация станции не изменяется.",
+    discoverModbusHint:"Проба Modbus только на чтение: FC03, адрес 0, 2 регистра, основной Unit ID драйвера. Записи в устройство нет.",
+    discoverNoResponse:"Ответов нет. Проверьте интерфейс, endpoint, Unit ID и диапазон адресов.",
+    discoverNoCandidates:"Обнаружение завершено: кандидаты не найдены.",
+    discoverSuccess:"Обнаружение завершено: {count} кандидатов добавлено в Discovery Inbox.",
+    discoverForbidden:"Недостаточно прав: требуется engineering.driver.configure.",
+    discoverFailed:"Не удалось выполнить Discovery: {error}"
   },
   en: {
     menus:["File","Edit","Search","Bookmarks","Tools","Window","Help"],
@@ -522,7 +529,15 @@ const workbenchI18n = {
     refreshRuntime:"Refresh Runtime", bottom:["Console","Validation","Events","Jobs"],
     search:"Search objects…", emptyTitle:"Workspace is empty", emptyBody:"Select an object in the navigation tree to open its Property Sheet.",
     noSelection:"No object selected", inspectorHint:"Object details and configuration.",
-    language:"RU", navResize:"Resize navigation tree", inspectorResize:"Resize inspector", bottomResize:"Resize bottom panel"
+    language:"RU", navResize:"Resize navigation tree", inspectorResize:"Resize inspector", bottomResize:"Resize bottom panel",
+    discoverDevices:"Discover devices · read only", discoverRunning:"Discovery running…", retryDiscovery:"Retry Discovery",
+    discoverBacnetHint:"BACnet/IP Who-Is/I-Am. Candidates appear in Discovery Inbox; Station configuration is unchanged.",
+    discoverModbusHint:"Read-only Modbus probe: FC03, address 0, 2 registers, the driver's configured primary Unit ID. No device writes are performed.",
+    discoverNoResponse:"No response. Check the interface, endpoint, Unit ID, and address range.",
+    discoverNoCandidates:"Discovery completed: no candidates found.",
+    discoverSuccess:"Discovery completed: {count} candidate(s) added to Discovery Inbox.",
+    discoverForbidden:"Permission denied: engineering.driver.configure is required.",
+    discoverFailed:"Discovery failed: {error}"
   }
 };
 let workbenchLanguage = localStorage.getItem("avic-workbench-language") === "en" ? "en" : "ru";
