@@ -1100,6 +1100,8 @@ mod tests {
         let root = root();
         let (mut snapshot, registry) = fixture();
         add_modbus_device(&mut snapshot);
+        let original_device_count =
+            snapshot.stations[0].stations[0].networks[0].drivers[0].devices.len();
         let store = TransactionalEngineeringStore::open(&root).unwrap();
         store
             .commit("generation-1", None, &snapshot, "engineer", &registry)
@@ -1227,9 +1229,12 @@ mod tests {
         let (generation, loaded, _) = store.load_current(&registry).unwrap().unwrap();
         assert_eq!(generation, "generation-2");
         assert_eq!(loaded.stations[0].discovery_inbox.len(), 1);
-        assert!(loaded.stations[0].stations[0].networks[0].drivers[0]
-            .devices
-            .is_empty());
+        assert_eq!(
+            loaded.stations[0].stations[0].networks[0].drivers[0]
+                .devices
+                .len(),
+            original_device_count
+        );
 
         let tree = crate::engineering_tree_service::EngineeringTreeReadService::new_transactional(
             store.clone(),
