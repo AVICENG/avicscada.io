@@ -137,7 +137,7 @@
 
 ### Rust Supervisor + Station Runtime — 60.50%
 
-**Подтверждено в коде и тестах:** отдельные Rust Engineering Core/API/Host/Runtime/Security crates; lifecycle, identity, generation/epoch fencing, Worker admission, bounded ingress, Runtime point publication, FBD scheduler и Windows Named Pipe/Linux UDS paths. На exact HEAD `b366db6` все 10 Rust Supervisor jobs прошли на Linux и Windows, включая Clippy и Runtime.
+**Подтверждено в коде и тестах:** отдельные Rust Engineering Core/API/Host/Runtime/Security crates; lifecycle, identity, generation/epoch fencing, Worker admission, bounded ingress, Runtime point publication, FBD scheduler и Windows Named Pipe/Linux UDS paths. На exact code HEAD `13bca0b` все 10 Rust Supervisor jobs прошли на Linux и Windows, включая Clippy и Runtime.
 
 **Открыто:** успешные unit/integration suites не заменяют production deployment acceptance и полный сквозной протокольный data plane для каждого Worker. Нужны реальные сценарии provisioning → Worker READY → protocol exchange → Data Plane → Station Runtime, а также recovery/fencing под отказами.
 
@@ -145,7 +145,7 @@
 
 ## CI evidence — текущий срез
 
-На exact HEAD `b366db6` все **9/9 workflow runs и 25/25 jobs завершились success**:
+На exact code HEAD `13bca0b` все **9/9 workflow runs и 25/25 jobs завершились success**:
 - Общий `cargo fmt --all -- --check` прошёл на Linux и Windows до сборки.
 - Rust Supervisor: все 10 Linux/Windows jobs прошли; Windows и Linux Clippy/Runtime jobs прошли.
 - BACnet/IP: Linux и Windows прошли сборку Worker, codec tests и проверку Worker под Rust Supervisor; Linux дополнительно собрал pinned simulator. Текущий CI не подтверждает полноценный BACnet ReadProperty exchange с admission конкретного значения в Station Runtime.
@@ -156,6 +156,16 @@
 - HTML5 Engineering Tree, Architecture Gate и Rust-only Release Guard прошли.
 
 Зелёный CI подтверждает сборку и проверенные сценарии, но не меняет функциональные ограничения в строках матрицы: например, SNMP Worker всё ещё отвечает `not_ready` на `poll`, поэтому SNMP не становится operational driver от успешной компиляции и unit tests.
+
+## Python removal evidence
+
+На tree snapshot PR #213 от commit `b1948fc383f29a0b763b7eaf78c4b2e10ffc7bd8` проверены все **825 tracked files**:
+- `.py`, `.pyc`, `.pyd`: 0;
+- `pyproject.toml`, `requirements*.txt`, `setup.py`, `setup.cfg`, `tox.ini`, `pytest.ini`: 0;
+- `.whl` и Python executables: 0.
+- В diff PR #213 все 383 изменённых Python-файла имеют статус `removed`; `pyproject.toml` также удалён.
+
+Это подтверждает удаление Python исходников и Python packaging manifests из текущего Git tree данного PR. Release Guard дополнительно проверяет staging directory. Дальнейшие изменения обязаны сохранять запрет на возврат Python в целевой продукт; не следует путать это с утверждением, что любая внешняя dev-машина или сторонний CI runner не использует Python вне AVIC deliverable.
 
 ## Обязательные общие правила
 
