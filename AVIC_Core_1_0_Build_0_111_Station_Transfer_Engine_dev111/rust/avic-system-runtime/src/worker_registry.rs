@@ -1380,6 +1380,7 @@ mod registry_load_tests {
             "profile_id": "modbus-tcp-v1",
             "template_worker_id": "logical-worker-1",
             "driver_id": "modbus-tcp",
+            "device_origin": "simulator",
             "config_schema_version": 1,
             "config_schema": {
                 "protocol": "string",
@@ -1435,6 +1436,7 @@ mod registry_load_tests {
         let profile = registry.profile("modbus-tcp-v1").unwrap();
         assert_eq!(profile.template_worker_id(), "logical-worker-1");
         assert_eq!(profile.driver_id(), "modbus-tcp");
+        assert_eq!(profile.device_origin(), DeviceOrigin::Simulator);
         let descriptor = DriverInstanceDescriptor::parse(&serde_json::json!({
             "profile_id": "modbus-tcp-v1",
             "installation_id": "install-1",
