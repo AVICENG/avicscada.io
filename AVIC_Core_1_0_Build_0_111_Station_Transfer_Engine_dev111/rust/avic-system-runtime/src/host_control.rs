@@ -2449,6 +2449,99 @@ impl HostControlRequest {
                     Err(_) => Err("supervisor_error"),
                 }
             }
+            HostControlOperation::DiscoverDriverInstance {
+                installation_id,
+                project_id,
+                station_id,
+                driver_instance_id,
+                probe,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, _)) = instance_state.as_ref() {
+                    match table.get(
+                        &installation_id,
+                        &project_id,
+                        &station_id,
+                        &driver_instance_id,
+                    ) {
+                        Some(record) if record.state == HostInstanceState::Active => {
+                            let worker_id = record.prepared.spec.id.clone();
+                            match supervisor.status(&worker_id) {
+                                Ok(status) if status.state == crate::WorkerState::Running => {
+                                    match supervisor.runtime_binding(&worker_id) {
+                                        Ok(binding) => match supervisor.request_worker_command(
+                                            &worker_id,
+                                            "discover",
+                                            probe.clone(),
+                                            Duration::from_secs(15),
+                                        ) {
+                                            Ok(frame) => {
+                                                let response = crate::ipc::IpcEnvelope::parse(&frame)
+                                                    .map_err(|_| "driver_discovery_response_invalid");
+                                                match response {
+                                                    Ok(response) if response.kind == "discover_result" => {
+                                                        let observations = response.payload
+                                                            .get("observations")
+                                                            .and_then(Value::as_array)
+                                                            .ok_or("driver_discovery_observations_missing");
+                                                        match observations {
+                                                            Ok(observations) if observations.len() <= 256 => {
+                                                                let expected_protocol = if probe
+                                                                    .get("protocol")
+                                                                    .and_then(Value::as_str)
+                                                                    .is_some()
+                                                                {
+                                                                    "modbus"
+                                                                } else {
+                                                                    "bacnet"
+                                                                };
+                                                                let valid = observations.iter().all(|observation| {
+                                                                    observation.as_object().is_some_and(|object| {
+                                                                        object.len() == 7
+                                                                            && object.get("id").and_then(Value::as_str).is_some_and(|value| !value.is_empty())
+                                                                            && object.get("source_driver_id").and_then(Value::as_str) == Some(driver_instance_id.as_str())
+                                                                            && object.get("protocol").and_then(Value::as_str) == Some(expected_protocol)
+                                                                            && object.get("protocol_address").and_then(Value::as_str).is_some_and(|value| !value.is_empty())
+                                                                            && object.get("observed_at_unix_ms").and_then(Value::as_u64).is_some_and(|value| value > 0)
+                                                                            && object.get("confidence_basis_points").and_then(Value::as_u64).is_some_and(|value| value <= 10_000)
+                                                                            && object.get("identity_evidence").and_then(Value::as_array).is_some()
+                                                                    })
+                                                                });
+                                                                if valid {
+                                                                    Ok(serde_json::json!({
+                                                                        "worker_id": worker_id,
+                                                                        "runtime_generation": binding.generation,
+                                                                        "observations": observations
+                                                                    }))
+                                                                } else {
+                                                                    Err("driver_discovery_observation_contract_invalid")
+                                                                }
+                                                            }
+                                                            Ok(_) => Err("driver_discovery_result_limit_exceeded"),
+                                                            Err(error) => Err(error),
+                                                        }
+                                                    }
+                                                    Ok(_) => Err("driver_discovery_worker_rejected"),
+                                                    Err(error) => Err(error),
+                                                }
+                                            }
+                                            Err(_) => Err("driver_discovery_command_failed"),
+                                        },
+                                        Err(_) => Err("driver_discovery_runtime_binding_unavailable"),
+                                    }
+                                }
+                                Ok(_) => Err("driver_instance_worker_not_running"),
+                                Err(_) => Err("driver_instance_worker_not_found"),
+                            }
+                        }
+                        Some(_) => Err("driver_instance_not_active"),
+                        None => Err("driver_instance_not_registered"),
+                    }
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
             HostControlOperation::StartWorker { .. } => {
                 // Legacy registry-ID start bypasses signed Station artifacts,
                 // Runtime admission and the staged READY/handshake barrier.
