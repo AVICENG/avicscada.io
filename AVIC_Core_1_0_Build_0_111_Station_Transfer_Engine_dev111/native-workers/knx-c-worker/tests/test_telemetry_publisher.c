@@ -47,7 +47,7 @@ int main(void)
     json_t *sample = json_true();
     /* Unmapped group addresses and point IDs are ignored, never published. */
     CHECK(avic_knx_telemetry_publish(
-        publisher, 1001u, "1.001", "ahu.supply_fan", sample, "boolean", 0u) == 0);
+        publisher, 1001u, "1.001", "ahu.supply_fan", sample, "boolean", "GOOD", 0u) == 0);
     CHECK(avic_knx_telemetry_publish(
         publisher, 1000u, "1.001", "ahu.return_fan", sample, "boolean", 0u) == 0);
     /* A mapped DPT with the wrong AVIC value type is rejected. */
