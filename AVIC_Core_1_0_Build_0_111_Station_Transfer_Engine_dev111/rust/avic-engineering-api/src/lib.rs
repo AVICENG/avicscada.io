@@ -1565,6 +1565,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn discovery_inbox_rejects_station_or_driver_route_scope_mismatch() {
+        let (app, _root) = fixture_router();
+        let principal = EngineeringPrincipal::new(
+            "driver-engineer",
+            [DRIVER_CONFIGURE_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
+        let body = serde_json::json!({
+            "transaction_id": "http-discovery-scope-mismatch",
+            "batch": {
+                "project_id": "site-a",
+                "application_id": "scada-app",
+                "station_id": "station-a",
+                "driver_id": "driver-modbus",
+                "protocol": "modbus",
+                "expected_generation": "http-fixture-generation-1",
+                "expected_application_revision": 1,
+                "expected_document_revision": 1,
+                "expected_station_revision": 1,
+                "observations": []
+            }
+        });
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-other/discovery/inbox")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
     async fn discovery_inbox_accepts_revision_fenced_observations_for_configurator() {
         let (app, _root) = fixture_router();
         let principal = EngineeringPrincipal::new(
