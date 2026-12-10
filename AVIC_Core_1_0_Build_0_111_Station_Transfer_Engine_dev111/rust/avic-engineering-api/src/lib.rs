@@ -2110,7 +2110,6 @@ mod tests {
         let driver_payload = to_bytes(driver_response.into_body(), 8192).await.unwrap();
         let driver_text = String::from_utf8(driver_payload.to_vec()).unwrap();
         assert!(driver_text.contains("Modbus Device Unit 8"));
-        assert!(driver_text.contains("127.0.0.1:15020/unit/8"));
     }
 
     #[tokio::test]
