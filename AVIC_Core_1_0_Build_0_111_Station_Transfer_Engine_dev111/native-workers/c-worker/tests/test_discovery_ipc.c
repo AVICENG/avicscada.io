@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include <jansson.h>
+#include <modbus.h>
 #include <uuid/uuid.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -142,6 +143,33 @@ static void stop_child(pid_t child)
     (void)waitpid(child, &status, 0);
 }
 
+static int verify_register_readback(const char *host, int port, int unit_id,
+                                   int address, uint16_t expected)
+{
+    modbus_t *client = modbus_new_tcp(host, port);
+    if (!client) return 0;
+    struct timeval response_timeout = { 2, 0 };
+    if (modbus_set_response_timeout(client, response_timeout.tv_sec,
+                                    response_timeout.tv_usec) == -1
+        || modbus_connect(client) == -1
+        || modbus_set_slave(client, unit_id) == -1) {
+        modbus_free(client);
+        return 0;
+    }
+    uint16_t actual = 0;
+    int count = modbus_read_registers(client, address, 1, &actual);
+    modbus_close(client);
+    modbus_free(client);
+    if (count != 1 || actual != expected) {
+        fprintf(stderr, "Independent Modbus readback mismatch: expected=%u actual=%u count=%d\n",
+                (unsigned)expected, (unsigned)actual, count);
+        return 0;
+    }
+    printf("Modbus simulator independent readback: PASS (Unit ID %d, holding register %d = %u)\n",
+           unit_id, address, (unsigned)actual);
+    return 1;
+}
+
 static int run_acceptance(const char *worker_path, const char *simulator_path)
 {
     int worker_input[2] = { -1, -1 };
@@ -278,13 +306,40 @@ static int run_acceptance(const char *worker_path, const char *simulator_path)
     }
     puts("Modbus TCP simulator -> C Worker discovery: PASS (Unit ID 7, FC03, address 0, count 2)");
 
+    payload = json_pack("{s:s,s:s,s:i,s:i,s:i,s:i,s:s,s:i}",
+        "protocol", "modbus-tcp", "host", "127.0.0.1",
+        "port", 15020, "unit_id", 9, "timeout_ms", 2000,
+        "function", 6, "point_id", "sim/holding/40001", "value", 231);
+    response = worker_request(worker_input[1], worker_output[0], 6,
+        "write", payload);
+    if (!response || !response_kind_is(response, "write_error")) {
+        fprintf(stderr, "Modbus Worker accepted a write to an out-of-scope Unit ID\n");
+        if (response) json_decref(response);
+        goto cleanup;
+    }
+    json_decref(response);
+
+    payload = json_pack("{s:s,s:s,s:i,s:i,s:i,s:i,s:s,s:i}",
+        "protocol", "modbus-tcp", "host", "127.0.0.1",
+        "port", 15020, "unit_id", 7, "timeout_ms", 2000,
+        "function", 6, "point_id", "sim/holding/40001", "value", 231);
+    response = worker_request(worker_input[1], worker_output[0], 7,
+        "write", payload);
+    if (!response || !response_kind_is(response, "write_result")) {
+        fprintf(stderr, "Modbus Worker failed to write holding register 40001\n");
+        if (response) json_decref(response);
+        goto cleanup;
+    }
+    json_decref(response);
+    puts("Modbus TCP simulator <- C Worker write: PASS (Unit ID 7, FC06, address 0, value 231)");
+
     uuid_t attempt_uuid;
     char attempt_id[37];
     uuid_generate_random(attempt_uuid);
     uuid_unparse_lower(attempt_uuid, attempt_id);
     payload = json_pack("{s:i,s:s}", "stop_version", 1,
         "lifecycle_attempt_id", attempt_id);
-    response = worker_request(worker_input[1], worker_output[0], 6,
+    response = worker_request(worker_input[1], worker_output[0], 8,
         "stop", payload);
     if (!response || !response_kind_is(response, "stop_ack")) {
         fprintf(stderr, "Modbus Worker STOP v1 acknowledgement failed\n");
@@ -310,6 +365,8 @@ cleanup:
             stop_child(worker);
         }
     }
+    if (result == 0 && !verify_register_readback("127.0.0.1", 15020, 7, 0, 231))
+        result = 1;
     if (simulator > 0) stop_child(simulator);
     return result;
 }
