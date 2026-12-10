@@ -1,14 +1,17 @@
 # Установка AVIC Runtime Host как Windows Service
 
-Статус: инструкция для DEV345; installer и автоматическое ACL provisioning ещё не поставляются.
+Статус: инструкция для DEV345; Host проверяет ACL при старте, но installer и автоматическое ACL provisioning ещё не поставляются.
 
 ## Требования
 
 - Отдельная локальная учётная запись Host service и отдельная учётная запись AVIC Core.
 - Обе учётные записи должны иметь постоянные User SID. На текущем этапе Named Pipe listener сравнивает TokenUser SID; membership-only service SID из TokenGroups пока не используется.
-- Каталог реестра и файл конфигурации доступны на чтение только Host account и администраторам.
-- Worker executables расположены в выделенном каталоге, доступном Host account на чтение/исполнение, без права записи у Core.
-- State directory доступен на запись только Host account.
+- Владелец Host-managed файлов/каталогов — Host account, SYSTEM или локальные Administrators.
+- DACL каждого Host-managed объекта должен быть явным (без inherited ACE) и содержать только allow ACE для Host account, SYSTEM и локальных Administrators.
+- Host account получает необходимые рабочие права, но не WRITE_DAC/WRITE_OWNER; SYSTEM и Administrators могут иметь полный контроль.
+- Core account и любые другие пользователи не должны иметь ACE на Registry, Worker binaries, state directory, runtime directory, generation ledger или watchdog journal.
+- Worker executables находятся непосредственно в одном выделенном worker_root каталоге; вложенные пути не поддерживаются проверкой ACL текущей версии.
+- State directory доступен Host account на запись; runtime directory защищён тем же ACL-контрактом.
 
 ## Регистрация службы
 

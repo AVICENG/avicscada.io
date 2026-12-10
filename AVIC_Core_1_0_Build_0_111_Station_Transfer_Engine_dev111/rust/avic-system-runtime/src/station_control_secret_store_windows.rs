@@ -395,11 +395,102 @@ fn verify_service_acl_handle(handle: *mut c_void, service_sid: &[u8]) -> io::Res
     result
 }
 
-/// Verify a Host-owned filesystem object against the explicit service-only ACL
-/// contract. The SID must come from trusted service startup configuration.
-pub fn verify_service_object_acl(path: &Path, service_sid: &str) -> io::Result<()> {
-    let sid = parse_sid(service_sid)?;
-    verify_service_acl(path, &sid)
+/// Verify Host-managed files/directories. Unlike the credential store, Host
+/// data permits explicit SYSTEM and local Administrators ACEs. The configured
+/// Host account remains the owner/primary writer; Core and other principals
+/// are rejected. The ACL must be explicit (no inherited ACEs).
+pub fn verify_host_object_acl(path: &Path, service_sid: &str) -> io::Result<()> {
+    let host_sid = parse_sid(service_sid)?;
+    let system_sid = parse_sid("S-1-5-18")?;
+    let administrators_sid = parse_sid("S-1-5-32-544")?;
+    verify_host_acl(path, &host_sid, &system_sid, &administrators_sid)
+}
+
+fn verify_host_acl(
+    path: &Path,
+    host_sid: &[u8],
+    system_sid: &[u8],
+    administrators_sid: &[u8],
+) -> io::Result<()> {
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut owner = std::ptr::null_mut();
+    let mut dacl = std::ptr::null_mut();
+    let mut descriptor = std::ptr::null_mut();
+    let status = unsafe {
+        GetNamedSecurityInfoW(
+            wide.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            &mut dacl,
+            std::ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    if status != 0 {
+        return Err(io::Error::from_raw_os_error(status as i32));
+    }
+    let result = validate_host_security_descriptor(
+        owner, dacl, descriptor, host_sid, system_sid, administrators_sid,
+    );
+    unsafe { LocalFree(descriptor); }
+    result
+}
+
+fn validate_host_security_descriptor(
+    owner: *mut c_void,
+    dacl: *mut windows_sys::Win32::Security::ACL,
+    descriptor: *mut c_void,
+    host_sid: &[u8],
+    system_sid: &[u8],
+    administrators_sid: &[u8],
+) -> io::Result<()> {
+    let owner_allowed = [host_sid, system_sid, administrators_sid]
+        .iter()
+        .any(|sid| !owner.is_null() && unsafe { IsValidSid(owner) } != 0
+            && unsafe { EqualSid(owner, sid.as_ptr() as *mut _) } != 0);
+    if !owner_allowed || dacl.is_null() {
+        return Err(denied("Host object owner or DACL is not trusted"));
+    }
+    let mut present = 0;
+    let mut descriptor_dacl = std::ptr::null_mut();
+    let mut defaulted = 0;
+    if unsafe {
+        GetSecurityDescriptorDacl(descriptor, &mut present, &mut descriptor_dacl, &mut defaulted)
+    } == 0 || present == 0 || descriptor_dacl.is_null() || descriptor_dacl != dacl {
+        return Err(denied("Host object has missing or null DACL"));
+    }
+    if unsafe { (*dacl).AceCount } == 0 {
+        return Err(denied("Host object DACL is empty"));
+    }
+    for index in 0..unsafe { (*dacl).AceCount } {
+        let mut ace = std::ptr::null_mut();
+        if unsafe { GetAce(dacl, index as u32, &mut ace) } == 0 || ace.is_null() {
+            return Err(denied("Host object DACL ACE could not be inspected"));
+        }
+        let header = unsafe { &*(ace as *const ACE_HEADER) };
+        if header.AceType != ACCESS_ALLOWED_ACE_TYPE as u8 || header.AceFlags & 0x10 != 0 {
+            return Err(denied("Host object DACL has unsupported or inherited ACE"));
+        }
+        let allowed = unsafe { &*(ace as *const ACCESS_ALLOWED_ACE) };
+        let sid_ptr = &allowed.SidStart as *const u32 as *mut _;
+        if unsafe { IsValidSid(sid_ptr) } == 0 {
+            return Err(denied("Host object DACL contains invalid SID"));
+        }
+        let is_host = unsafe { EqualSid(sid_ptr, host_sid.as_ptr() as *mut _) } != 0;
+        let is_privileged = unsafe { EqualSid(sid_ptr, system_sid.as_ptr() as *mut _) } != 0
+            || unsafe { EqualSid(sid_ptr, administrators_sid.as_ptr() as *mut _) } != 0;
+        if !is_host && !is_privileged {
+            return Err(denied("Host object DACL grants access outside Host/SYSTEM/Administrators"));
+        }
+        if is_host {
+            validate_service_ace_mask(allowed.Mask)?;
+        } else if allowed.Mask == 0 {
+            return Err(denied("Host object privileged ACE has empty access mask"));
+        }
+    }
+    Ok(())
 }
 
 fn verify_service_acl(path: &Path, service_sid: &[u8]) -> io::Result<()> {

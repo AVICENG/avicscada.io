@@ -468,13 +468,13 @@ impl WorkerRegistry {
         }
         #[cfg(windows)]
         if let Some(sid) = service_sid {
-            crate::station_control_secret_store_windows::verify_service_object_acl(
+            crate::station_control_secret_store_windows::verify_host_object_acl(
                 &canonical_config, sid,
             )?;
             let parent = canonical_config
                 .parent()
                 .ok_or_else(|| invalid("registry parent missing"))?;
-            crate::station_control_secret_store_windows::verify_service_object_acl(parent, sid)?;
+            crate::station_control_secret_store_windows::verify_host_object_acl(parent, sid)?;
         }
         #[cfg(unix)]
         {
@@ -539,6 +539,7 @@ impl WorkerRegistry {
             .ok_or_else(|| invalid("worker_root must be a relative path"))?;
         let worker_root_path = Path::new(worker_root_value);
         if worker_root_path.is_absolute()
+            || worker_root_path.components().count() != 1
             || worker_root_path
                 .components()
                 .any(|c| !matches!(c, Component::Normal(_)))
@@ -558,7 +559,7 @@ impl WorkerRegistry {
         }
         #[cfg(windows)]
         if let Some(sid) = service_sid {
-            crate::station_control_secret_store_windows::verify_service_object_acl(
+            crate::station_control_secret_store_windows::verify_host_object_acl(
                 &worker_root, sid,
             )?;
         }
@@ -613,6 +614,7 @@ impl WorkerRegistry {
                     .ok_or_else(|| invalid("executable must be a relative path"))?,
             );
             if relative_executable.is_absolute()
+                || relative_executable.components().count() != 1
                 || relative_executable
                     .components()
                     .any(|c| !matches!(c, Component::Normal(_)))
@@ -629,7 +631,7 @@ impl WorkerRegistry {
             }
             #[cfg(windows)]
             if let Some(sid) = service_sid {
-                crate::station_control_secret_store_windows::verify_service_object_acl(
+                crate::station_control_secret_store_windows::verify_host_object_acl(
                     &executable, sid,
                 )?;
             }

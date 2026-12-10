@@ -285,7 +285,7 @@ fn prepare_private_directory(path: &Path, service_sid: Option<&str>) -> io::Resu
             io::ErrorKind::PermissionDenied,
             "Windows Host directory protection requires the configured service SID",
         ))?;
-        avic_system_runtime::station_control_secret_store_windows::verify_service_object_acl(
+        avic_system_runtime::station_control_secret_store_windows::verify_host_object_acl(
             path, sid,
         )?;
     }
