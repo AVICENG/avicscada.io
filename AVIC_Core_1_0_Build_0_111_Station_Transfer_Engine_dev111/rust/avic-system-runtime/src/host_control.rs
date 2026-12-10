@@ -3,7 +3,6 @@
 //! DEV340-B starts with read-only operations. Mutations are gated until the
 //! trusted driver catalog, client authentication and platform ACL layers exist.
 
-use avic_engineering_core::station_model::DeviceOrigin;
 use crate::control_sync::{BindingDescriptor, ProcessIdentity};
 use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
 use crate::driver_instance::DriverInstanceDescriptor;
@@ -14,6 +13,7 @@ use crate::session_auth::VerifiedSession;
 use crate::station_control_service::StationMonotonicClock;
 use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding};
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
+use avic_engineering_core::station_model::DeviceOrigin;
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 
@@ -5649,7 +5649,6 @@ mod measured_worker_binary_identity_tests {
     }
 }
 
-
 #[cfg(test)]
 mod discovery_provenance_tests {
     use super::*;
@@ -5668,11 +5667,9 @@ mod discovery_provenance_tests {
 
     #[test]
     fn host_stamps_origin_from_trusted_profile_after_worker_contract_validation() {
-        let stamped = stamp_discovery_observation_origin(
-            &[worker_observation()],
-            DeviceOrigin::Simulator,
-        )
-        .unwrap();
+        let stamped =
+            stamp_discovery_observation_origin(&[worker_observation()], DeviceOrigin::Simulator)
+                .unwrap();
         assert_eq!(stamped[0]["origin"], "simulator");
     }
 
