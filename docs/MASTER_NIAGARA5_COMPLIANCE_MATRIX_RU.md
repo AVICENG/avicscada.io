@@ -2,7 +2,7 @@
 
 **Дата аудита:** 2026-12-10  
 **Кодовый срез протокольного аудита:** `868183a6b5c8e0a56a64c5df90b54498ed2b0dc3`  
-**HEAD KNX CI:** `868183a6b5c8e0a56a64c5df90b54498ed2b0dc3` (KNX Windows + Linux jobs green; полный PR CI на момент обновления ещё выполняется)  
+**HEAD с полным green CI:** `868183a6b5c8e0a56a64c5df90b54498ed2b0dc3` (10/10 workflow runs; 27/27 jobs)  
 **PR:** [#213](https://github.com/AVICENG/avicscada.io/pull/213)  
 **Статус:** рабочая evidence-based оценка; ни один перечисленный драйвер не ACCEPTED.
 
@@ -169,7 +169,7 @@
 
 ## Python removal evidence
 
-На exact code HEAD `98ab3bf2b757259e1add416e9fe07a63eccd6c98` проверены все **832 tracked files**:
+На exact code HEAD `98ab3bf2b757259e1add416e9fe07a63eccd6c98` проверены все **833 tracked files**:
 - `.py`, `.pyc`, `.pyd`: 0;
 - `pyproject.toml`, `requirements*.txt`, `setup.py`, `setup.cfg`, `tox.ini`, `pytest.ini`: 0;
 - `.whl` и Python package archives: 0;
