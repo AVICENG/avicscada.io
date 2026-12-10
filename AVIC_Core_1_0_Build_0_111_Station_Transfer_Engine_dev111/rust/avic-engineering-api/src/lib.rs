@@ -1780,6 +1780,7 @@ mod tests {
                                         name: "AVIC Modbus Simulator".into(),
                                         revision: 1,
                                         protocol_address: "127.0.0.1:15020/unit/7".into(),
+                                        origin: avic_engineering_core::station_model::DeviceOrigin::Unknown,
                                         verified_identity: None,
                                     }],
                                 }],
