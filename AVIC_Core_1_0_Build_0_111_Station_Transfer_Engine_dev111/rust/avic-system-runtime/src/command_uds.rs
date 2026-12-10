@@ -12,6 +12,7 @@ use crate::command_channel::{
     CommandDeviceResult, CommandDispatchFrame, TrustedCommandBinding,
 };
 use crate::control_sync::ProcessIdentity;
+use crate::station_runtime::{RuntimeCommandLedgerError, StationRuntime};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
@@ -50,6 +51,7 @@ pub enum CommandUdsError {
     UnexpectedEof,
     Io(io::ErrorKind),
     Channel(CommandChannelError),
+    RuntimeAdmission(RuntimeCommandLedgerError),
 }
 
 impl std::fmt::Display for CommandUdsError {
@@ -151,7 +153,20 @@ impl CommandUdsServer {
     /// Accept one connection from the provisioned Worker, authenticate the
     /// kernel peer credentials and pinned process identity, send one command,
     /// and validate the exact correlated ACK/NACK response.
-    pub fn dispatch_one(
+    pub fn dispatch_from_runtime(
+        &self,
+        runtime: &mut StationRuntime,
+        frame: &CommandDispatchFrame,
+        now_monotonic_ns: u64,
+    ) -> Result<(u64, CommandDeviceResult), CommandUdsError> {
+        let reservation = runtime
+            .reserve_command_before_dispatch(frame, &self.binding, now_monotonic_ns)
+            .map_err(CommandUdsError::RuntimeAdmission)?;
+        let result = self.dispatch_reserved(frame, now_monotonic_ns)?;
+        Ok((reservation, result))
+    }
+
+    fn dispatch_reserved(
         &self,
         frame: &CommandDispatchFrame,
         now_monotonic_ns: u64,
@@ -163,7 +178,8 @@ impl CommandUdsServer {
         {
             return Err(CommandUdsError::ProcessIdentityMismatch);
         }
-        let deadline = Instant::now() + self.io_timeout;
+        let started = Instant::now();
+        let deadline = started + self.io_timeout;
         let (mut stream, _) = loop {
             match self.listener.accept() {
                 Ok(pair) => break pair,
@@ -188,9 +204,15 @@ impl CommandUdsServer {
         {
             return Err(CommandUdsError::ProcessIdentityMismatch);
         }
-        let remaining = deadline.saturating_duration_since(Instant::now());
+        let elapsed_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        let current_monotonic_ns = now_monotonic_ns.saturating_add(elapsed_ns);
+        frame.validate(&self.binding, current_monotonic_ns)
+            .map_err(CommandUdsError::Channel)?;
+        let deadline_remaining_ns = frame.deadline_monotonic_ns.saturating_sub(current_monotonic_ns);
+        let remaining = deadline.saturating_duration_since(Instant::now())
+            .min(Duration::from_nanos(deadline_remaining_ns));
         if remaining.is_zero() {
-            return Err(CommandUdsError::AcceptTimeout);
+            return Err(CommandUdsError::Channel(CommandChannelError::DeadlineExpired));
         }
         stream.set_read_timeout(Some(remaining)).map_err(io_error)?;
         stream.set_write_timeout(Some(remaining)).map_err(io_error)?;
@@ -200,6 +222,10 @@ impl CommandUdsServer {
             .map_err(CommandUdsError::Channel)?
             .ok_or(CommandUdsError::UnexpectedEof)?;
         result.validate_for(frame).map_err(CommandUdsError::Channel)?;
+        let elapsed_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        if now_monotonic_ns.saturating_add(elapsed_ns) >= frame.deadline_monotonic_ns {
+            return Err(CommandUdsError::Channel(CommandChannelError::DeadlineExpired));
+        }
         Ok(result)
     }
 
