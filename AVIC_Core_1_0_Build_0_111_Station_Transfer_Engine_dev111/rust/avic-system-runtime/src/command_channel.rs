@@ -477,6 +477,7 @@ mod tests {
                 value: ModbusWriteValue::Register(42),
             });
             f.command_id = format!("cmd-{index}");
+            f.correlation_id = format!("corr-{index}");
             guard.reserve(&f, &trusted, 100).unwrap();
         }
         let mut next = frame(ProtocolWrite::Modbus {
