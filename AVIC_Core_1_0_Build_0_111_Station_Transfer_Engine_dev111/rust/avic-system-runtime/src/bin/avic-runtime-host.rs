@@ -127,9 +127,13 @@ fn run() -> io::Result<()> {
     })?;
     prepare_private_directory(&runtime_dir, {
         #[cfg(windows)]
-        { Some(host_sid.as_str()) }
+        {
+            Some(host_sid.as_str())
+        }
         #[cfg(not(windows))]
-        { None }
+        {
+            None
+        }
     })?;
     #[cfg(windows)]
     let registry = WorkerRegistry::load_for_service(&config_path, config_digest, &host_sid)?;
