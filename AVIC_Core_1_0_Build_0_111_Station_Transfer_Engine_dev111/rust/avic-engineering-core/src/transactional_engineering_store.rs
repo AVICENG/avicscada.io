@@ -1271,16 +1271,16 @@ mod tests {
             identity_evidence: vec![],
         };
         let make_batch = |driver_id: &str, protocol: &str, generation: &str| DiscoveryInboxBatch {
-                project_id: "p".into(),
-                application_id: "a".into(),
-                station_id: "s".into(),
-                driver_id: driver_id.into(),
-                protocol: protocol.into(),
-                expected_generation: generation.into(),
-                expected_application_revision: 1,
-                expected_document_revision: 1,
-                expected_station_revision: 1,
-                observations: vec![observation.clone()],
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: driver_id.into(),
+            protocol: protocol.into(),
+            expected_generation: generation.into(),
+            expected_application_revision: 1,
+            expected_document_revision: 1,
+            expected_station_revision: 1,
+            observations: vec![observation.clone()],
         };
         assert!(store
             .record_discovery_observations(
