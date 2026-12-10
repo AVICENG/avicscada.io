@@ -1430,6 +1430,33 @@ mod registry_load_tests {
 
     #[cfg(unix)]
     #[test]
+    fn missing_profile_origin_defaults_to_unknown_and_invalid_origin_is_rejected() {
+        let (directory, _, config_path) = fixture_with_profiles();
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+        document["profiles"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("device_origin");
+        let bytes = serde_json::to_vec(&document).unwrap();
+        fs::write(&config_path, &bytes).unwrap();
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let registry = WorkerRegistry::load(&config_path, &digest).unwrap();
+        assert_eq!(
+            registry.profile("modbus-tcp-v1").unwrap().device_origin(),
+            DeviceOrigin::Unknown
+        );
+
+        document["profiles"][0]["device_origin"] = serde_json::json!("guessed_from_ip");
+        let bytes = serde_json::to_vec(&document).unwrap();
+        fs::write(&config_path, &bytes).unwrap();
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        assert!(WorkerRegistry::load(&config_path, &digest).is_err());
+        cleanup_fixture(&directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn loads_profile_only_from_trusted_native_template_and_validates_exact_schema() {
         let (directory, digest, config_path) = fixture_with_profiles();
         let registry = WorkerRegistry::load(&config_path, &digest).unwrap();
