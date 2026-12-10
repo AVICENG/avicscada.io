@@ -134,6 +134,7 @@ pub struct CommandLedgerRecovery {
     pub truncated_incomplete_tail: bool,
 }
 
+#[derive(Debug)]
 pub struct CommandLedgerStore {
     path: PathBuf,
     station_id: String,
