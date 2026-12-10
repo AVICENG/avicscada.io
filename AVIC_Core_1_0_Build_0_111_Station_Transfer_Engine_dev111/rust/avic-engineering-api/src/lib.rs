@@ -1,4 +1,4 @@
-//! Authenticated, read-only HTTP surface for the AVIC Engineering Tree.
+//! Authenticated Engineering HTTP surface for the AVIC Tree and scoped discovery commands.
 //!
 //! This crate deliberately provides a router, not a public network listener.
 //! A trusted host must authenticate the user and inject EngineeringPrincipal
@@ -118,7 +118,11 @@ impl EngineeringPrincipal {
         if principal.permissions.contains("point.read") || principal.permissions.contains("*") {
             scopes.insert(RUNTIME_READ_SCOPE.to_owned());
         }
-        if principal.permissions.contains("driver.read") || principal.permissions.contains("*") {
+        if principal.permissions.contains("driver.read")
+            || principal.permissions.contains("driver.configure")
+            || principal.permissions.contains("driver.install")
+            || principal.permissions.contains("*")
+        {
             scopes.insert(DRIVER_READ_SCOPE.to_owned());
         }
         if principal.permissions.contains("driver.configure") || principal.permissions.contains("*") {
@@ -629,8 +633,8 @@ pub fn router_with_transactional_store_and_runtime_registry(
         .layer(Extension(Arc::new(command)))
 }
 
-/// Compose the canonical transactional tree, Station Runtime values and
-/// read-only Supervisor inventory under one authenticated Engineering API.
+/// Compose the canonical transactional tree, Station Runtime values, Supervisor
+/// inventory and RBAC-protected discovery inbox commands under one Engineering API.
 pub fn router_with_transactional_store_and_supervisor_registry(
     store: TransactionalEngineeringStore,
     registry: BlockTypeRegistry,
