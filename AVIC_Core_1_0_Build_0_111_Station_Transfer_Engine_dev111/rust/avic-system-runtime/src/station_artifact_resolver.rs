@@ -1900,7 +1900,7 @@ mod windows_trust_io {
             })
             .expect("Windows test runner must provide SystemDrive or USERPROFILE");
         let drive = drive.to_string_lossy();
-        let drive = drive.trim_end_matches(|character| character == '\\' || character == '/');
+        let drive = drive.trim_end_matches(['\\', '/']);
         let path = std::path::PathBuf::from(format!(
             "{drive}\\avic-windows-trust-{label}-{}-{nonce}-{sequence}",
             std::process::id()

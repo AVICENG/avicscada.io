@@ -1,0 +1,147 @@
+# Единая матрица соответствия Niagara 5 ↔ AVIC
+
+**Дата аудита:** 2026-12-10  
+**Проверенный HEAD:** `a6c757ab1c6294c4d96e14b002b8024357c82e68`  
+**PR:** [#213](https://github.com/AVICENG/avicscada.io/pull/213)  
+**Статус:** рабочая evidence-based оценка; ни один перечисленный драйвер не ACCEPTED.
+
+Этот документ — единый источник readiness для протокольного фундамента AVIC. Все новые работы по BACnet, Modbus, SNMP, KNX и Rust Supervisor/Station Runtime должны обновлять эту матрицу. Старые DEV-аудиты являются историческими доказательствами, но не заменяют текущую оценку.
+
+## Правила оценки
+
+Каждый показатель оценивается только по проверенному коду, интеграции, тестам и эксплуатационной документации. План, TODO, архитектурная схема, заглушка или успешная компиляция сами по себе не получают credit за функциональную реализацию.
+
+| Измерение | Вес |
+|---|---:|
+| Архитектура и контракт | 10% |
+| Реализация в коде | 35% |
+| Интеграция C Worker → Rust Supervisor → Station Runtime | 25% |
+| Функциональные и регрессионные тесты | 20% |
+| Документация и эксплуатация | 10% |
+| **Итого** | **100%** |
+
+Итог = сумма (оценка измерения × его вес). 100% разрешено ставить только после полной реализации, сквозной интеграции, функциональных/регрессионных тестов и эксплуатационной документации на Windows и Linux. Любая оценка ниже 100% означает NOT ACCEPTED.
+
+## Текущая матрица
+
+| Компонент | Архитектура | Код | Интеграция | Тесты | Документация | Готовность | Статус |
+|---|---:|---:|---:|---:|---:|---:|---|
+| BACnet/IP | 80% | 55% | 35% | 35% | 60% | **49.00%** | PARTIAL / NOT ACCEPTED |
+| Modbus TCP | 85% | 55% | 40% | 40% | 60% | **51.75%** | PARTIAL / NOT ACCEPTED |
+| Modbus RTU | 85% | 50% | 25% | 30% | 50% | **43.25%** | PARTIAL / NOT ACCEPTED |
+| BACnet MS/TP | 50% | 5% | 0% | 15% | 40% | **13.75%** | CONFIG FOUNDATION / NOT OPERATIONAL |
+| SNMP | 75% | 20% | 0% | 60% | 45% | **31.00%** | MODULES ONLY / NOT OPERATIONAL |
+| KNXnet/IP | 65% | 35% | 0% | 30% | 45% | **29.25%** | PARTIAL / DATA-PLANE GAP |
+| Rust Supervisor + Station Runtime | 90% | 65% | 45% | 60% | 55% | **62.25%** | FOUNDATION / NOT ACCEPTED |
+
+Оценки — консервативный текущий инженерный срез по перечисленным ниже фактам. Они не означают, что соответствующий процент функций Niagara уже доступен конечному пользователю.
+
+## Проверенные факты и открытые разрывы
+
+### BACnet/IP — 49.00%
+
+**Подтверждено в коде:**
+- Who-Is/I-Am discovery с ограничением диапазона и размера результата, сбором Device Instance, Max APDU, segmentation, Vendor ID и обнаружением конфликтующих Device Instance.
+- ReadProperty с корреляцией Invoke ID, адреса источника, Object Type/Instance, Property ID и Array Index.
+- Обработка ACK, Error, Abort, Reject и TSM timeout.
+- Декодирование typed application value и передача успешного чтения через BACnet telemetry publisher в Worker Data Plane.
+- Отдельный BACnet/IP C Worker; BACnet MS/TP не включён в этот datalink.
+
+**Не подтверждено / отсутствует:**
+- ReadPropertyMultiple (RPM), COV subscription lifecycle, подтверждённое восстановление COV после reconnect, WriteProperty.
+- Реальное чтение BACnet Status_Flags. В текущем telemetry path в publisher передаётся ноль, а batch quality выставляется GOOD; это не является фактической оценкой состояния BACnet-объекта.
+- Сквозной simulator exchange, который выполняет реальный C Worker read под Rust Supervisor и подтверждает admission конкретного значения в Station Runtime.
+- Полный набор segmentation, BBMD/Foreign Device, load, reconnect и late-response acceptance.
+
+**Следующий gate:** реальный BACnet/IP simulator E2E через Supervisor и Runtime; затем RPM, COV/recovery, отдельная модель communication quality и object Status_Flags.
+
+### Modbus TCP — 51.75%
+
+**Подтверждено в коде:**
+- Отдельный TCP executable и compile-time транспортная граница.
+- Чтение FC01/02/03/04 через libmodbus.
+- Проверка endpoint, Unit ID, timeout, function, address/count и диапазонов.
+- Сопоставление считанных значений с point bindings и передача одного read как atomic telemetry batch в Runtime.
+- Deterministic TCP simulator с тестовыми holding registers и coil.
+
+**Не подтверждено / отсутствует:**
+- FC05/06/15/16/23 и безопасный write path. Запись отключена; её нельзя включать в обход Rust Command Engine.
+- Автоматический polling scheduler с Fast/Normal/Slow, группировкой запросов, приоритетами и load accounting.
+- Реальный тест, в котором скомпилированный Modbus TCP Worker читает simulator и доставляет значение в Station Runtime под Supervisor. Наличие simulator и проверка его bind/serve не равны такому тесту.
+- Структурированная диагностика Modbus exception code отдельно от транспортной ошибки; сейчас ошибки чтения сводятся к errno-сообщению, а transport закрывается на общем failure path.
+
+**Следующий gate:** worker-to-simulator functional E2E, MBAP transaction/exception/timeout/reconnect tests; затем Command Engine mediated writes и FC23.
+
+### Modbus RTU — 43.25%
+
+**Подтверждено в коде:**
+- Отдельный RTU executable.
+- FC01/02/03/04 read-only, CRC16, проверка Unit ID/function/byte count, exception frame detection.
+- Унаследованный serial handle; Worker не открывает физический порт по произвольному пути.
+- Межкадровая пауза t3.5 и управляемое RTS направление.
+- Linux PTY test выполняет один реальный FC03 request/response и проверяет CRC/значение.
+
+**Не подтверждено / отсутствует:**
+- Полный Windows virtual-COM request/response acceptance. Текущий Windows test подтверждает отказ при отсутствии унаследованного handle, а не физический RTU exchange.
+- Единый absolute deadline на всю транзакцию: отдельные write/drain/read участки имеют собственные timeout окна.
+- Проверка inter-character t1.5 gap и более полная матрица framing/noise/CRC/late-response.
+- FC05/06/15/16/23 и безопасный command path; запись отключена до Rust Command Engine.
+- Hardware acceptance на RS-485 адаптерах, включая polarity/RTS timing и unplug/replug.
+
+**Следующий gate:** unified transaction deadline, RTU timing/fault suite на Linux PTY и Windows virtual COM, затем physical RS-485 acceptance.
+
+### BACnet MS/TP — 13.75%
+
+**Подтверждено:** отдельный target и pinned BACnet Stack/configuration foundation.
+
+**Критический разрыв:** текущий `src/main.c` не является operational Worker: обычный запуск завершается fail-closed; нет рабочего token/service loop, Poll For Master, Reply To Poll For Master, RS-485 lifecycle, Rust serial lease, Supervisor IPC и Runtime telemetry ingress. Тест, ожидающий fail-closed exit, не является тестом работающего MS/TP драйвера.
+
+**Следующий gate:** отдельная полноценная реализация MS/TP C Worker с bounded token/FSM loop, RS-485 HAL, Rust-owned serial lease, Supervisor lifecycle и прямым Data Plane ingress; затем virtual COM/PTY и hardware acceptance.
+
+### SNMP — 31.00%
+
+**Подтверждено в отдельных модулях:**
+- SNMPv2c GET BER encoder и single-varbind response decoder.
+- UDP transport с deadline, peer validation, bounded datagram handling и native error classification.
+- Отдельные request-ID, retry, retry-gate, poll-queue и c-ares resolver modules с unit tests/sanitizer coverage.
+
+**Критический разрыв:** исполняемый `main.c` на `poll` возвращает `not_ready`. CMake Worker executable линкует BER codec и UDP transport, но не связывает poll queue/request-ID/retry/resolver modules в рабочий acquisition path. Нет SNMP Worker Data Plane publisher и подтверждённого C Worker → Rust Supervisor → Station Runtime telemetry cycle.
+
+**Не реализовано в подтверждённом рабочем Worker:** GETNEXT, GETBULK, SET, SNMPv3 security, traps/informs, multi-varbind polling, SecretStore credential delivery и recovery end-to-end.
+
+**Следующий gate:** общий Worker IPC/READY/STOP контракт и Data Plane ingress; безопасная credential delivery из Rust SecretStore; затем реальный SNMPv2c GET polling и telemetry E2E. После этого GETNEXT/BULK, SNMPv3 и traps/informs отдельными вертикальными срезами.
+
+### KNXnet/IP — 29.25%
+
+**Подтверждено в коде:** отдельный C Worker, routing/tunneling modes, KNXnet/IP codec, cEMI decode, group-address binding и DPT decoding для ограниченного набора типов.
+
+**Критический разрыв:** CMake executable не подключает общий Worker Data Plane SDK/transport. Полученные telegrams возвращаются через control IPC как сообщения Worker; это не подтверждает прямую телеметрию в Rust Station Runtime. CTest в текущем target сосредоточен на codec, а не на end-to-end tunneling/routing и Runtime ingress.
+
+**Следующий gate:** общий Supervisor lifecycle/STOP v1, прямой Worker Data Plane transport, routing/tunneling simulator E2E, DPT coverage и recovery tests.
+
+### Rust Supervisor + Station Runtime — 62.25%
+
+**Подтверждено в коде и тестах:** отдельные Rust Engineering Core/API/Host/Runtime/Security crates; lifecycle, identity, generation/epoch fencing, Worker admission, bounded ingress, Runtime point publication, FBD scheduler и Windows Named Pipe/Linux UDS paths. Windows Named Pipe client переведён на overlapped I/O; Windows Runtime suite на HEAD `a6c757a` прошёл 533 теста без failures.
+
+**Открыто:** Windows Clippy на этом HEAD выявил один lint в Windows-only test helper `station_artifact_resolver.rs:1903`; текущий exact-HEAD CI поэтому не полностью green. Кроме того, успешные unit/integration suites не заменяют production deployment acceptance и полный сквозной протокольный data plane для каждого Worker.
+
+**Следующий gate:** закрыть Clippy, получить полный green exact-HEAD Windows/Linux CI и повторно выполнить BACnet/Modbus/SNMP protocol workflows после исправления Windows compile blocker.
+
+## CI evidence — текущий срез
+
+- HEAD `a6c757a`: общий `cargo fmt --all -- --check` прошёл на Linux и Windows.
+- Rust Runtime Windows: 533 passed, 0 failed; Clippy завершился failure из-за `clippy::manual-pattern-char-comparison` в Windows-only test helper.
+- Остальные Rust Supervisor jobs завершились success.
+- Rust-only Release Guard завершился success.
+- Предыдущий протокольный CI срез `f9ac1a8`: SNMP Linux/Windows и ASan/UBSan прошли; BACnet/Modbus Linux прошли; их Windows Supervisor integration jobs остановились на общей compile error `PIPE_READMODE_BYTE`, которая исправлена в `a6c757a`. Повторный протокольный Windows integration run на новом exact HEAD ещё требуется.
+
+## Обязательные общие правила
+
+1. C Worker выполняет только protocol I/O; единственный владелец process lifecycle — Rust Supervisor.
+2. Control Plane и Data Plane разделены. Supervisor не является hot telemetry proxy.
+3. Телеметрия идёт напрямую C Worker → Rust Station Runtime по общему authenticated Worker Data Plane v1.
+4. Любой write идёт только через Rust Command Gateway/Engine: LEASE → ARB → VALID; ACK/NACK не подменяет физический readback.
+5. Generation/Epoch/Session/sequence fencing обязательны; stale responses не могут мутировать актуальные points.
+6. Ни один driver не получает ACCEPTED из-за наличия исходника, CMake target, unit tests или simulator startup.
+7. Изменения BACnet, Modbus, SNMP, KNX и Supervisor обязаны обновлять эту матрицу на каждом затронутом HEAD.
+
