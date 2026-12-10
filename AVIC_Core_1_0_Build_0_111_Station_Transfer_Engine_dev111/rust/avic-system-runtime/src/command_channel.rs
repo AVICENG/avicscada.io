@@ -51,9 +51,7 @@ pub const COMMAND_SESSION_MAX_RESERVED_IDS: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandReplayGuard {
-    worker_id: String,
-    generation: u64,
-    fencing_epoch: u64,
+    binding: TrustedCommandBinding,
     reserved_command_ids: std::collections::BTreeSet<String>,
     reserved_correlation_ids: std::collections::BTreeSet<String>,
 }
@@ -64,9 +62,7 @@ impl CommandReplayGuard {
             return Err(CommandChannelError::InvalidGenerationOrEpoch);
         }
         Ok(Self {
-            worker_id: binding.worker_id.clone(),
-            generation: binding.generation,
-            fencing_epoch: binding.fencing_epoch,
+            binding: binding.clone(),
             reserved_command_ids: std::collections::BTreeSet::new(),
             reserved_correlation_ids: std::collections::BTreeSet::new(),
         })
@@ -80,10 +76,7 @@ impl CommandReplayGuard {
         binding: &TrustedCommandBinding,
         now_ns: u64,
     ) -> Result<(), CommandChannelError> {
-        if binding.worker_id != self.worker_id
-            || binding.generation != self.generation
-            || binding.fencing_epoch != self.fencing_epoch
-        {
+        if binding != &self.binding {
             return Err(CommandChannelError::BindingMismatch);
         }
         frame.validate(binding, now_ns)?;
@@ -297,6 +290,13 @@ mod tests {
         assert_eq!(guard.reserve(&f, &trusted, 100), Ok(()));
         assert_eq!(guard.reserved_count(), 1);
         assert_eq!(guard.reserve(&f, &trusted, 100), Err(CommandChannelError::CommandReplay));
+        let mut replaced_lease = trusted.clone();
+        replaced_lease.lease_id = "lease-replaced".into();
+        let mut fresh_command = f.clone();
+        fresh_command.command_id = "cmd-new".into();
+        fresh_command.correlation_id = "corr-new".into();
+        fresh_command.lease_id = replaced_lease.lease_id.clone();
+        assert_eq!(guard.reserve(&fresh_command, &replaced_lease, 100), Err(CommandChannelError::BindingMismatch));
 
         let mut expired = f.clone();
         expired.command_id = "cmd-expired".into();
