@@ -617,7 +617,7 @@ pub enum CommandCompletionState {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReadbackEvidence {
     pub value: CommandValue,
-    pub source_id_matches: bool,
+    pub source_id: String,
     pub generation: u64,
     pub sequence: u64,
     pub quality_good: bool,
@@ -630,6 +630,7 @@ pub enum CompletionEvidenceError {
     ReadbackBeforeDeviceAck,
     WrongSource,
     GenerationMismatch,
+    InvalidSource,
     StaleSequence,
     BadQuality,
     NotFresh,
@@ -644,6 +645,7 @@ pub struct CommandCompletionTracker {
     pub state: CommandCompletionState,
     pub expected_value: CommandValue,
     pub expected_generation: u64,
+    pub expected_source_id: String,
     pub baseline_sequence: u64,
 }
 
@@ -651,15 +653,21 @@ impl CommandCompletionTracker {
     pub fn new(
         expected_value: CommandValue,
         expected_generation: u64,
+        expected_source_id: impl Into<String>,
         baseline_sequence: u64,
     ) -> Result<Self, CompletionEvidenceError> {
+        let expected_source_id = expected_source_id.into();
         if expected_generation == 0 {
             return Err(CompletionEvidenceError::GenerationMismatch);
+        }
+        if expected_source_id.trim().is_empty() {
+            return Err(CompletionEvidenceError::InvalidSource);
         }
         Ok(Self {
             state: CommandCompletionState::Dispatched,
             expected_value,
             expected_generation,
+            expected_source_id,
             baseline_sequence,
         })
     }
@@ -692,7 +700,7 @@ impl CommandCompletionTracker {
         if !numeric_tolerance.is_finite() || numeric_tolerance < 0.0 {
             return Err(CompletionEvidenceError::InvalidTolerance);
         }
-        if !evidence.source_id_matches {
+        if evidence.source_id != self.expected_source_id {
             return Err(CompletionEvidenceError::WrongSource);
         }
         if evidence.generation != self.expected_generation {
@@ -743,13 +751,13 @@ mod completion_evidence_tests {
     use super::*;
 
     fn tracker() -> CommandCompletionTracker {
-        CommandCompletionTracker::new(CommandValue::Number(21.5), 7, 40).unwrap()
+        CommandCompletionTracker::new(CommandValue::Number(21.5), 7, "worker:ahu-1", 40).unwrap()
     }
 
     fn evidence(value: CommandValue) -> ReadbackEvidence {
         ReadbackEvidence {
             value,
-            source_id_matches: true,
+            source_id: "worker:ahu-1".to_owned(),
             generation: 7,
             sequence: 41,
             quality_good: true,
@@ -797,7 +805,7 @@ mod completion_evidence_tests {
             Err(CompletionEvidenceError::StaleSequence)
         );
         let mut sample = evidence(CommandValue::Number(21.5));
-        sample.source_id_matches = false;
+        sample.source_id = "worker:other".to_owned();
         assert_eq!(
             tracker.record_readback(sample, 0.0),
             Err(CompletionEvidenceError::WrongSource)
