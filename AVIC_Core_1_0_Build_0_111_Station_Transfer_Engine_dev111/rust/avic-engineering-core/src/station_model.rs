@@ -123,6 +123,17 @@ impl TransportBinding {
     }
 }
 
+/// Provenance is assigned by trusted Host provisioning, never inferred from
+/// an address, device name, or Worker-supplied discovery payload.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceOrigin {
+    #[default]
+    Unknown,
+    Simulator,
+    RealDevice,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Device {
@@ -131,6 +142,9 @@ pub struct Device {
     pub revision: u64,
     /// Protocol-native address, scoped to this driver instance.
     pub protocol_address: String,
+    /// Provenance from the trusted Worker profile; legacy records remain unknown.
+    #[serde(default)]
+    pub origin: DeviceOrigin,
     /// None means identity is unknown. The core never guesses it.
     pub verified_identity: Option<VerifiedDeviceIdentity>,
 }
@@ -249,6 +263,10 @@ pub struct DiscoveryObservation {
     pub source_driver_id: String,
     pub protocol: ProtocolId,
     pub protocol_address: String,
+    /// Injected by the trusted Host after validating the Worker response.
+    /// Older observations intentionally deserialize as Unknown.
+    #[serde(default)]
+    pub origin: DeviceOrigin,
     pub observed_at_unix_ms: u64,
     pub confidence_basis_points: u16,
     pub identity_evidence: Vec<IdentityEvidence>,
@@ -810,6 +828,7 @@ mod tests {
                             name: "AHU Controller".into(),
                             revision: 1,
                             protocol_address: "device:1001".into(),
+                            origin: DeviceOrigin::Unknown,
                             verified_identity: None,
                         }],
                     }],
