@@ -180,7 +180,9 @@ impl PreparedWorkerInstance {
                         .get("object_type")
                         .and_then(serde_json::Value::as_u64)
                         .filter(|value| *value <= u32::MAX as u64)
-                        .ok_or_else(|| invalid("Data Plane point binding object_type is invalid"))?;
+                        .ok_or_else(|| {
+                            invalid("Data Plane point binding object_type is invalid")
+                        })?;
                     let object_instance = object
                         .get("object_instance")
                         .and_then(serde_json::Value::as_u64)
@@ -192,7 +194,9 @@ impl PreparedWorkerInstance {
                         .get("property_id")
                         .and_then(serde_json::Value::as_u64)
                         .filter(|value| *value <= u32::MAX as u64)
-                        .ok_or_else(|| invalid("Data Plane point binding property_id is invalid"))?;
+                        .ok_or_else(|| {
+                            invalid("Data Plane point binding property_id is invalid")
+                        })?;
                     let array_index = object
                         .get("array_index")
                         .map(|value| {
@@ -1137,8 +1141,14 @@ mod tests {
 
     #[test]
     fn validates_snmp_oid_arc_ranges_and_canonical_form() {
-        assert_eq!(parse_snmp_oid("1.3.6.1.2.1.1.3.0"), Some(vec![1, 3, 6, 1, 2, 1, 1, 3, 0]));
-        assert_eq!(parse_snmp_oid(".1.3.6.1.2.1.1.3.0"), Some(vec![1, 3, 6, 1, 2, 1, 1, 3, 0]));
+        assert_eq!(
+            parse_snmp_oid("1.3.6.1.2.1.1.3.0"),
+            Some(vec![1, 3, 6, 1, 2, 1, 1, 3, 0])
+        );
+        assert_eq!(
+            parse_snmp_oid(".1.3.6.1.2.1.1.3.0"),
+            Some(vec![1, 3, 6, 1, 2, 1, 1, 3, 0])
+        );
         for invalid_oid in [
             "",
             ".",
@@ -1474,7 +1484,14 @@ mod registry_load_tests {
         assert!(duplicate
             .inject_data_plane_provisioning(data_plane_descriptor.clone(), duplicate_manifest)
             .is_err());
-        assert!(!duplicate.spec.initial_config.as_ref().unwrap().as_object().unwrap().contains_key("data_plane"));
+        assert!(!duplicate
+            .spec
+            .initial_config
+            .as_ref()
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("data_plane"));
 
         let mut secret_field = registry.prepare_instance(&instance_descriptor).unwrap();
         let secret_manifest = serde_json::json!([{
@@ -1485,7 +1502,14 @@ mod registry_load_tests {
         assert!(secret_field
             .inject_data_plane_provisioning(data_plane_descriptor, secret_manifest)
             .is_err());
-        assert!(!secret_field.spec.initial_config.as_ref().unwrap().as_object().unwrap().contains_key("point_bindings"));
+        assert!(!secret_field
+            .spec
+            .initial_config
+            .as_ref()
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("point_bindings"));
         cleanup_fixture(&directory);
     }
 
