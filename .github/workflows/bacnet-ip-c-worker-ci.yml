@@ -116,7 +116,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
-          simulator="$(find build/bacnet-ip-simulator -type f -name server -perm -111 -print -quit)"
+          simulator="$(find build/bacnet-ip-simulator -type f -name bacserv -perm -111 -print -quit)"
           test -n "$simulator"
           interface_name="$(ip -o route get 1.1.1.1 | awk '{print $5; exit}')"
           test -n "$interface_name"
