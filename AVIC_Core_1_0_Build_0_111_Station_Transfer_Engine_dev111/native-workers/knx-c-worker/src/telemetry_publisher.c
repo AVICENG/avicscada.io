@@ -227,6 +227,7 @@ int avic_knx_telemetry_publish(
     const char *point_id,
     const json_t *value,
     const char *value_type,
+    const char *quality,
     uint32_t status_flags)
 {
     json_t *typed_value = NULL;
@@ -245,11 +246,18 @@ int avic_knx_telemetry_publish(
     int found = 0;
 
     if (!publisher || !valid_text(point_id, MAX_POINT_ID)
-        || !valid_text(dpt, 15u) || !value || !valid_text(value_type, 16u))
+        || !valid_text(dpt, 15u) || !value || !valid_text(value_type, 16u)
+        || !quality)
         return -1;
-    if ((strcmp(dpt, "1.001") == 0 && strcmp(value_type, "boolean") != 0)
-        || (strcmp(dpt, "1.001") != 0 && strcmp(value_type, "number") != 0))
+    if (strcmp(quality, "GOOD") == 0) {
+        if ((strcmp(dpt, "1.001") == 0 && strcmp(value_type, "boolean") != 0)
+            || (strcmp(dpt, "1.001") != 0 && strcmp(value_type, "number") != 0))
+            return -1;
+    } else if ((strcmp(quality, "UNCERTAIN") != 0 && strcmp(quality, "BAD") != 0
+                && strcmp(quality, "COMM_LOST") != 0)
+               || strcmp(value_type, "null") != 0 || !json_is_null(value)) {
         return -1;
+    }
     for (size_t i = 0; i < publisher->binding_count; ++i) {
         if (publisher->bindings[i].group_address == group_address
             && strcmp(publisher->bindings[i].dpt, dpt) == 0
@@ -269,8 +277,8 @@ int avic_knx_telemetry_publish(
         || json_object_set_new(typed_value, "value_type", json_string(value_type)) != 0)
         goto fail;
     sequence = publisher->next_sequence++;
-    batch = avic_knx_build_telemetry_batch(point_id, typed_value, sequence, 0u,
-                                            status_flags);
+    batch = avic_knx_build_telemetry_batch(point_id, typed_value, quality,
+                                            sequence, 0u, status_flags);
     if (!batch) goto fail;
     payload = json_dumps(batch, JSON_COMPACT | JSON_ENSURE_ASCII);
     if (!payload) goto fail;
