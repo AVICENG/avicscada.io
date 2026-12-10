@@ -591,6 +591,7 @@ pub fn provision_driver_instance_transaction(
         "modbus-tcp" => Some(DriverProtocol::ModbusTcp),
         "modbus-rtu" => Some(DriverProtocol::ModbusRtu),
         "bacnet-ip" => Some(DriverProtocol::BacnetIp),
+        "knxnet-ip" => Some(DriverProtocol::KnxNetIp),
         _ => None,
     };
     if expected_protocol.as_ref() != Some(&resolved.protocol) {
@@ -870,12 +871,14 @@ impl StagedStartDriverInstance {
         }
         let protocol = match prepared.spec.expected_identity.driver_id.as_str() {
             "bacnet-ip" => DriverProtocol::BacnetIp,
+            "knxnet-ip" => DriverProtocol::KnxNetIp,
             "modbus-tcp" => DriverProtocol::ModbusTcp,
             "modbus-rtu" => DriverProtocol::ModbusRtu,
             _ => return Err("driver_instance_protocol_profile_mismatch"),
         };
         let protocol_name = match protocol {
             DriverProtocol::BacnetIp => "bacnet-ip",
+            DriverProtocol::KnxNetIp => "knxnet-ip",
             DriverProtocol::ModbusTcp => "modbus-tcp",
             DriverProtocol::ModbusRtu => "modbus-rtu",
             _ => return Err("driver_instance_protocol_profile_mismatch"),
