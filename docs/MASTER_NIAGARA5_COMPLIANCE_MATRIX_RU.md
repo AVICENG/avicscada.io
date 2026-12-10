@@ -1,8 +1,8 @@
 # Единая матрица соответствия Niagara 5 ↔ AVIC
 
 **Дата аудита:** 2026-12-10  
-**Кодовый срез протокольного аудита:** `32e89e5436dd46b5370ae14e70ff5556b6b957ee`  
-**HEAD с полным green CI:** `32e89e5436dd46b5370ae14e70ff5556b6b957ee` (10/10 workflow runs; 27/27 jobs)  
+**Кодовый срез протокольного аудита:** `98ab3bf2b757259e1add416e9fe07a63eccd6c98`  
+**HEAD с полным green CI:** `98ab3bf2b757259e1add416e9fe07a63eccd6c98` (10/10 workflow runs; 27/27 jobs)  
 **PR:** [#213](https://github.com/AVICENG/avicscada.io/pull/213)  
 **Статус:** рабочая evidence-based оценка; ни один перечисленный драйвер не ACCEPTED.
 
@@ -133,17 +133,19 @@
 
 **Подтверждено в коде и текущих проверках:**
 - Отдельный C Worker с routing/tunneling modes, KNXnet/IP codec, cEMI decode, group-address binding и DPT decoding для 1.001, 5.001, 9.001 и 14.000.
-- KNX CMake подключает общий `worker-data-plane-v1` SDK. Для привязанных точек C publisher формирует `TELEMETRY_BATCH`, передаёт его напрямую по Linux UDS / Windows Named Pipe, использует sequence + correlation ID, bounded retry и проверяет ACK/NACK, Worker ID и Station Generation. При отказе Runtime ingress telegram не выдаётся как принятая точка.
-- Rust WorkerRegistry принимает KNX manifest `group_address + dpt + point_id`, проверяет поддерживаемые DPT, уникальность group address / point ID и generation-fenced Data Plane descriptor. Host Control распознаёт отдельный `KnxNetIp` protocol identity и staged-start для `knxnet-ip`.
-- CTest проверяет telemetry batch, descriptor/manifest validation, несовпадение group address и DPT/value type, дубли group address и пустой manifest. Linux и Windows C Worker CI прошли; Linux дополнительно прошёл ASan/UBSan.
+- KNX CMake подключает общий `worker-data-plane-v1` SDK. Для привязанных точек C publisher формирует `TELEMETRY_BATCH`, передаёт его напрямую по Linux UDS / Windows Named Pipe, использует sequence + correlation ID, bounded retry и проверяет ACK/NACK, Worker ID и Artifact Generation. При отказе Runtime ingress telegram не выдаётся как принятая точка.
+- WorkerRegistry принимает KNX manifest `group_address + dpt + point_id`, проверяет поддерживаемые DPT, уникальность group address / point ID, лимит 4096 точек и generation-fenced Data Plane descriptor. Host Control распознаёт отдельный `KnxNetIp` protocol identity и staged-start для `knxnet-ip`.
+- Quality передаётся явно: KNX poll path публикует `GOOD` и `BAD` (с null вместо недостоверного значения); общий publisher/payload contract и Rust decoder также поддерживают `UNCERTAIN` и `COMM_LOST`. Источник времени в KNX telegram не подтверждён, поэтому `source_timestamp_ns` передаётся как null.
+- Конфигурация fail-closed: перед reconfigure старый профиль сбрасывается, а tunneling TPDU копируется в transport-owned storage, чтобы исключить возврат view на временный stack buffer.
+- CTest проверяет telemetry batch, descriptor/manifest validation, DPT/value-type mismatch, дубли group address и пустой manifest. Linux UDS publisher E2E проверяет полный frame/payload/ACK round-trip с тестовым ingress. Linux и Windows C Worker CI прошли; Linux дополнительно прошёл ASan/UBSan.
 
-**Критический разрыв:** пока нет KNX simulator E2E, который доказывает полный реальный путь CONNECT / routing datagram → cEMI → DPT → C telemetry publisher → Rust Station Runtime point admission и ACK. Нынешние CTest и SDK transport tests проверяют компоненты отдельно, а не полный KNX-to-Runtime сценарий. DPT coverage ограничен четырьмя типами; исходная временная метка KNX telegram сейчас неизвестна и передаётся как null. Публикуются только GOOD samples; полная передача source-quality transitions ещё не реализована. Write path остаётся закрытым с `COMMAND_PATH_NOT_CONNECTED` до интеграции Rust Command Engine.
+**Критический разрыв:** пока нет KNX simulator E2E, который запускает сам C Worker и доказывает полный реальный путь CONNECT / routing datagram → cEMI → DPT → C telemetry publisher → Rust Station Runtime point admission и ACK. Нынешний UDS E2E подтверждает publisher-to-ingress transport с тестовым ACK, но не реальный KNX-to-Rust Runtime сценарий. DPT coverage ограничен четырьмя типами. `UNCERTAIN` и `COMM_LOST` пока не формируются KNX poll path при деградации связи. Write path остаётся закрытым с `COMMAND_PATH_NOT_CONNECTED` до интеграции Rust Command Engine.
 
 **Следующий gate:** (1) simulator E2E отдельно для routing и tunneling до ACK Station Runtime; (2) тесты malformed cEMI, duplicate/stale sequence, peer validation, disconnect/reconnect, retry exhaustion и quality transitions; (3) расширение DPT coverage с типизированными границами/ошибками; (4) только после этого KNX write path через Rust Command Engine, строго LEASE → ARB → VALID и с отдельным физическим readback. Процент готовности остаётся 29.25%, пока этот gate не принят.
 
 ### Rust Supervisor + Station Runtime — 60.50%
 
-**Подтверждено в коде и тестах:** отдельные Rust Engineering Core/API/Host/Runtime/Security crates; lifecycle, identity, generation/epoch fencing, Worker admission, bounded ingress, Runtime point publication, FBD scheduler и Windows Named Pipe/Linux UDS paths. На exact code HEAD `32e89e54` все 10 Rust Supervisor jobs прошли на Linux и Windows, включая cargo fmt, tests и Clippy.
+**Подтверждено в коде и тестах:** отдельные Rust Engineering Core/API/Host/Runtime/Security crates; lifecycle, identity, generation/epoch fencing, Worker admission, bounded ingress, Runtime point publication, FBD scheduler и Windows Named Pipe/Linux UDS paths. На exact code HEAD `98ab3bf2` все 10 Rust Supervisor jobs прошли на Linux и Windows, включая cargo fmt, tests и Clippy.
 
 **Открыто:** успешные unit/integration suites не заменяют production deployment acceptance и полный сквозной протокольный data plane для каждого Worker. Нужны реальные сценарии provisioning → Worker READY → protocol exchange → Data Plane → Station Runtime, а также recovery/fencing под отказами.
 
@@ -151,13 +153,13 @@
 
 ## CI evidence — текущий срез
 
-На exact code HEAD `32e89e54` все **10/10 workflow runs и 27/27 jobs завершились success**:
+На exact code HEAD `98ab3bf2` все **10/10 workflow runs и 27/27 jobs завершились success**:
 - Общий `cargo fmt --all -- --check` прошёл на Linux и Windows до сборки.
 - Rust Supervisor: все 10 Linux/Windows jobs прошли; Windows и Linux Clippy/Runtime jobs прошли.
 - BACnet/IP: Linux и Windows прошли сборку Worker, codec tests и проверку Worker под Rust Supervisor; Linux дополнительно собрал pinned simulator. Текущий CI не подтверждает полноценный BACnet ReadProperty exchange с admission конкретного значения в Station Runtime.
 - Modbus TCP + RTU: Linux и Windows прошли сборку обоих executables, CTest acceptance, staged-start Worker build и fault-injection rollback tests. Проверка fail-closed activation без Runtime Data Plane не является Modbus simulator read E2E до Station Runtime.
 - SNMP: Linux, Windows UCRT64 и ASan + UBSan прошли на exact HEAD. Это подтверждает сборку/модульные тесты, но не меняет факт: executable `poll` отвечает `not_ready`.
-- KNX: Linux и Windows прошли сборку и CTest telemetry batch/publisher validation; Linux дополнительно прошёл ASan + UBSan. Это ещё не KNX routing/tunneling → Runtime simulator E2E.
+- KNX: Linux и Windows прошли сборку и CTest; Linux дополнительно прошёл UDS publisher E2E с проверкой telemetry payload + ACK и ASan + UBSan. Это ещё не KNX C Worker routing/tunneling → настоящий Rust Station Runtime simulator E2E.
 - C codec: Linux, Windows и ASan + UBSan прошли.
 - HTML5 Engineering Tree, Architecture Gate и Rust-only Release Guard прошли.
 
@@ -165,7 +167,7 @@
 
 ## Python removal evidence
 
-На exact code HEAD `32e89e5436dd46b5370ae14e70ff5556b6b957ee` проверены все **831 tracked files**:
+На exact code HEAD `98ab3bf2b757259e1add416e9fe07a63eccd6c98` проверены все **831 tracked files**:
 - `.py`, `.pyc`, `.pyd`: 0;
 - `pyproject.toml`, `requirements*.txt`, `setup.py`, `setup.cfg`, `tox.ini`, `pytest.ini`: 0;
 - `.whl` и Python executables: 0.
