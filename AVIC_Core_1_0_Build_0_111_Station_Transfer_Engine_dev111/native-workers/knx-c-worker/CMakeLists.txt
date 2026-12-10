@@ -73,6 +73,37 @@ if(BUILD_TESTING)
     target_link_libraries(avic-knx-codec-tests PRIVATE m)
   endif()
   add_test(NAME knxnetip-codec COMMAND avic-knx-codec-tests)
+
+  add_executable(avic-knx-telemetry-batch-tests
+    tests/test_telemetry_batch.c src/telemetry_batch.c)
+  target_link_libraries(avic-knx-telemetry-batch-tests PRIVATE ${JANSSON_TARGET})
+  target_include_directories(avic-knx-telemetry-batch-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  if(MSVC)
+    target_compile_options(avic-knx-telemetry-batch-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-knx-telemetry-batch-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME knx-telemetry-batch COMMAND avic-knx-telemetry-batch-tests)
+
+  add_executable(avic-knx-telemetry-publisher-tests
+    tests/test_telemetry_publisher.c src/telemetry_publisher.c src/telemetry_batch.c)
+  target_include_directories(avic-knx-telemetry-publisher-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../worker-data-plane-v1/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../worker-data-plane-v1/transport)
+  if(WIN32)
+    target_link_libraries(avic-knx-telemetry-publisher-tests PRIVATE
+      ${JANSSON_TARGET} avic_worker_named_pipe_client)
+    target_compile_options(avic-knx-telemetry-publisher-tests PRIVATE /W4 /WX)
+  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(avic-knx-telemetry-publisher-tests PRIVATE
+      ${JANSSON_TARGET} avic_worker_uds_client)
+    target_compile_options(avic-knx-telemetry-publisher-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME knx-telemetry-publisher COMMAND avic-knx-telemetry-publisher-tests)
 endif()
 
 option(AVIC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
