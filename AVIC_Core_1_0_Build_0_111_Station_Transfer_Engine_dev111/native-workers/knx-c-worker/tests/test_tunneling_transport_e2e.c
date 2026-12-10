@@ -28,7 +28,7 @@ typedef pthread_t test_thread_t;
 
 static int failures;
 #define CHECK(expr) do { if (!(expr)) { \
-    fprintf(stderr, "FAIL %s:%d: %s\\n", __FILE__, __LINE__, #expr); \
+    fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #expr); \
     ++failures; \
 } } while (0)
 
