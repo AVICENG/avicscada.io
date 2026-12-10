@@ -1264,7 +1264,7 @@ mod tests {
                     name: "Simulator".into(),
                     revision: 1,
                     protocol_address: "127.0.0.1:5020/unit/1".into(),
-                    origin: avic_engineering_core::station_model::DeviceOrigin::Unknown,
+                    origin: crate::station_model::DeviceOrigin::Unknown,
                     verified_identity: None,
                 }],
             }],
