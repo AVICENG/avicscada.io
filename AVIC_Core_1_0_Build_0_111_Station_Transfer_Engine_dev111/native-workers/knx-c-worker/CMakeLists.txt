@@ -108,7 +108,7 @@ endif()
 
 option(AVIC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-  foreach(target avic-knx-codec avic-knx-c-worker avic-knx-codec-tests)
+  foreach(target avic-knx-codec avic-knx-c-worker avic-knx-codec-tests avic-knx-telemetry-batch-tests avic-knx-telemetry-publisher-tests)
     target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(${target} PRIVATE -fsanitize=address,undefined)
   endforeach()
