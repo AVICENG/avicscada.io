@@ -2,6 +2,10 @@ cmake_minimum_required(VERSION 3.20)
 project(avic_knx_c_worker VERSION 0.1.0 LANGUAGES C)
 include(CTest)
 
+# KNX uses the same protocol-agnostic v1 frame and OS transport as other C Workers.
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../worker-data-plane-v1
+  ${CMAKE_CURRENT_BINARY_DIR}/worker-data-plane-v1)
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -33,8 +37,17 @@ else()
   target_compile_options(avic-knx-codec PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
-add_executable(avic-knx-c-worker src/main.c src/tunneling_transport.c)
-target_link_libraries(avic-knx-c-worker PRIVATE avic-knx-codec ${JANSSON_TARGET})
+add_executable(avic-knx-c-worker
+  src/main.c src/tunneling_transport.c src/telemetry_batch.c src/telemetry_publisher.c)
+target_link_libraries(avic-knx-c-worker PRIVATE
+  avic-knx-codec ${JANSSON_TARGET} avic_worker_data_v1 avic_worker_retry)
+if(WIN32)
+  target_link_libraries(avic-knx-c-worker PRIVATE avic_worker_named_pipe_client)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_link_libraries(avic-knx-c-worker PRIVATE avic_worker_uds_client)
+else()
+  message(FATAL_ERROR "KNX Worker Data Plane v1 supports Linux and Windows only")
+endif()
 if(WIN32)
   target_link_libraries(avic-knx-c-worker PRIVATE ws2_32 Rpcrt4)
 else()
