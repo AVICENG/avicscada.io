@@ -41,7 +41,7 @@ pub struct CommandUdsConfig {
     pub io_timeout: Duration,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum CommandUdsError {
     InvalidConfiguration,
     UnsafeRuntimeDirectory,
@@ -235,7 +235,7 @@ impl CommandUdsServer {
         };
         let peer =
             peer_credentials(&stream).map_err(|_| CommandUdsError::PeerCredentialsUnavailable)?;
-        if peer.pid != self.worker_process.pid
+        if u32::try_from(peer.pid).ok() != Some(self.worker_process.pid)
             || peer.uid != self.worker_uid
             || peer.gid != self.worker_gid
         {
