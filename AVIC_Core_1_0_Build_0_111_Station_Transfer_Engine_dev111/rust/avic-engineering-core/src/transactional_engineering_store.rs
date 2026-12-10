@@ -101,7 +101,8 @@ pub struct PhysicalPointAcceptanceBatch {
     pub points: Vec<PhysicalPointCandidate>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DiscoveryInboxBatch {
     pub project_id: String,
     pub application_id: String,
