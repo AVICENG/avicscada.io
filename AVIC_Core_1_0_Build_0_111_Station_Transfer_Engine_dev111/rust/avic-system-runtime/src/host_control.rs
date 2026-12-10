@@ -647,7 +647,10 @@ pub fn provision_driver_instance_transaction(
         plan.artifact_id != manifest_id
             || plan.artifact_generation != resolved.artifact_generation
             || resolved.verified_manifest_sha256.as_deref() != Some(plan.manifest_sha256.as_str())
-            || plan.tasks.iter().any(|task| task.driver_instance_id != driver_instance_id)
+            || plan
+                .tasks
+                .iter()
+                .any(|task| task.driver_instance_id != driver_instance_id)
     }) {
         return Err("driver_instance_acquisition_plan_identity_mismatch");
     }
@@ -1404,7 +1407,9 @@ impl StagedStartDriverInstance {
         // Only after Worker reached Running and the exact ACTIVE binding was
         // attached do we register signed cyclic reads in the Station scheduler.
         if let Some(plan) = self.manifest.acquisition_plan.clone() {
-            let binding = self.active_binding.clone()
+            let binding = self
+                .active_binding
+                .clone()
                 .ok_or("driver_instance_active_binding_missing")?;
             let needs_bacnet_device = plan.tasks.iter().any(|task| {
                 matches!(
@@ -1413,18 +1418,18 @@ impl StagedStartDriverInstance {
                 )
             });
             let bacnet_device_instance = if needs_bacnet_device {
-                self.prepared.spec.initial_config.as_ref()
+                self.prepared
+                    .spec
+                    .initial_config
+                    .as_ref()
                     .and_then(|config| config.get("device_instance"))
                     .and_then(Value::as_u64)
                     .and_then(|value| u32::try_from(value).ok())
             } else {
                 None
             };
-            deps.runtime_client.register_acquisition_plan(
-                plan,
-                binding,
-                bacnet_device_instance,
-            )?;
+            deps.runtime_client
+                .register_acquisition_plan(plan, binding, bacnet_device_instance)?;
         }
 
         if table
