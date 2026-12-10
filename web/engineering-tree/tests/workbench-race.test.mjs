@@ -242,7 +242,12 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
   const network = `${station}/networks/network/sim-network`;
   const driver = `${network}/driver/sim-driver`;
   const device = `${driver}/device/sim-device`;
+  const discoveryInbox = `${station}/discovery-inbox`;
+  const observation = `${discoveryInbox}/observation/sim-discovery-1`;
   const pointId = "point/sim-app/sim-station/modbus.holding.40001";
+  let discoveryAccepted = false;
+  let discoveryPosts = 0;
+  let discoveryProbe = null;
   const makeNode = (node_id, parent_id, kind, display_name, has_children) => ({
     node_id, parent_id, kind, display_name, has_children,
     object_revision: 1, project_revision: 1, config_state: "configured", capabilities: [],
@@ -277,7 +282,13 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     }
     if (url.pathname.endsWith("/tree/children")) {
       const parent = url.searchParams.get("parent_id");
-      const nodes = children.get(parent) || [];
+      let nodes = children.get(parent) || [];
+      if(parent === station && discoveryAccepted) {
+        nodes = [...nodes, makeNode(discoveryInbox, station, "discovery_inbox_folder", "Discovery Inbox", true)];
+      }
+      if(parent === discoveryInbox && discoveryAccepted) {
+        nodes = [makeNode(observation, discoveryInbox, "discovery_observation", "modbus · 127.0.0.1:15020/unit/7", false)];
+      }
       response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
       response.end(JSON.stringify({ parent_id: parent, offset: 0, limit: 100, total: nodes.length, nodes }));
       return;
@@ -285,6 +296,36 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     if (url.pathname.endsWith("/tree/breadcrumbs")) {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify([]));
+      return;
+    }
+    if (url.pathname === "/api/v1/projects/sim/applications/sim-app/stations/sim-station/networks/sim-network/drivers/sim-driver") {
+      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      response.end(JSON.stringify({
+        network_name: "Modbus TCP Network", network_id: "sim-network",
+        network_revision: 1, application_revision: 1, station_revision: 1,
+        network_kind: "ip",
+        manifest: { protocol: "modbus", supported_transports: ["ip"] },
+        driver: {
+          id: "sim-driver", manifest_id: "modbus-tcp", manifest_version: 1, revision: 1,
+          transport: { kind: "ip", host: "127.0.0.1", port: 15020 }, devices: [],
+        },
+        points: [],
+      }));
+      return;
+    }
+    if (url.pathname.endsWith("/supervisor/workers")) {
+      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      response.end(JSON.stringify({ runtime_state: "empty", workers: [] }));
+      return;
+    }
+    if (url.pathname.endsWith("/discovery/inbox") && request.method === "POST") {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      discoveryProbe = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      discoveryAccepted = true;
+      discoveryPosts += 1;
+      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      response.end(JSON.stringify({ accepted: 1, persisted: true, generation: "generation-5" }));
       return;
     }
     if (url.pathname.endsWith("/runtime/points")) {
@@ -323,6 +364,21 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     const pointRow = page.locator(".tree-row").filter({ hasText: "Supply Air Temperature" });
     await pointRow.waitFor({ state: "visible" });
     await expectText(pointRow, /21\.5 good/);
+
+    // Exercise the Workbench discovery action and verify that the accepted
+    // candidate is surfaced in the Discovery Inbox branch after refresh.
+    await page.locator(".tree-row").filter({ hasText: "Modbus TCP C Worker" }).first().click();
+    const discoverButton = page.locator(".discovery-action");
+    await discoverButton.waitFor({ state: "visible" });
+    await discoverButton.click();
+    await page.waitForFunction(() => Array.from(document.querySelectorAll(".tree-row")).some(row => row.textContent.includes("Discovery Inbox")));
+    assert.equal(discoveryPosts, 1, "Workbench must submit one scoped discovery command");
+    assert.equal(discoveryProbe.probe.protocol, "modbus-tcp");
+    assert.equal(discoveryProbe.probe.function, 3);
+    const visibleTree = await page.locator("#tree-root").innerText();
+    assert.match(visibleTree, /Discovery Inbox/);
+    assert.match(visibleTree, /127\.0\.0\.1:15020\/unit\/7/);
+
     await mkdir("test-results", { recursive: true });
     await page.screenshot({ path: "test-results/modbus-simulator-workbench.png", fullPage: true });
     assert.deepEqual(errors, []);
