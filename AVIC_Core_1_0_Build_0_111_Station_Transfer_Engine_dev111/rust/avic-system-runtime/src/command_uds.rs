@@ -7,9 +7,10 @@
 //! the command in StationRuntime before invoking dispatch_one.
 #![cfg(target_os = "linux")]
 
+use crate::command_admission::{AdmittedCommand, CommandValue};
 use crate::command_channel::{
-    write_command_frame, read_device_result_frame, CommandChannelError,
-    CommandDeviceResult, CommandDispatchFrame, TrustedCommandBinding,
+    write_command_frame, read_device_result_frame, BacnetWriteValue, CommandChannelError,
+    CommandDeviceResult, CommandDispatchFrame, ModbusWriteValue, ProtocolWrite, TrustedCommandBinding,
 };
 use crate::control_sync::ProcessIdentity;
 use crate::station_runtime::{RuntimeCommandLedgerError, StationRuntime};
@@ -153,12 +154,26 @@ impl CommandUdsServer {
     /// Accept one connection from the provisioned Worker, authenticate the
     /// kernel peer credentials and pinned process identity, send one command,
     /// and validate the exact correlated ACK/NACK response.
-    pub fn dispatch_from_runtime(
+    /// Internal-only until the public Command Gateway wires RBAC, LEASE → ARB → VALID,
+    /// interlocks, audit and physical-write acceptance gates. The admission result
+    /// must be produced by the Runtime Command Engine for this exact frame.
+    pub(crate) fn dispatch_from_runtime(
         &self,
         runtime: &mut StationRuntime,
+        admitted: &AdmittedCommand,
         frame: &CommandDispatchFrame,
         now_monotonic_ns: u64,
     ) -> Result<(u64, CommandDeviceResult), CommandUdsError> {
+        if admitted.command_id != frame.command_id
+            || admitted.lease_id != frame.lease_id
+            || admitted.station_id != frame.station_id
+            || admitted.point_id != frame.point_id
+            || admitted.generation != frame.generation
+            || admitted.fencing_epoch != frame.fencing_epoch
+            || !admitted_value_matches_protocol(admitted.value, &frame.operation)
+        {
+            return Err(CommandUdsError::Channel(CommandChannelError::BindingMismatch));
+        }
         let reservation = runtime
             .reserve_command_before_dispatch(frame, &self.binding, now_monotonic_ns)
             .map_err(CommandUdsError::RuntimeAdmission)?;
@@ -231,6 +246,30 @@ impl CommandUdsServer {
 
     pub fn socket_path(&self) -> &Path { &self.socket_path }
     pub fn binding(&self) -> &TrustedCommandBinding { &self.binding }
+}
+
+fn admitted_value_matches_protocol(value: CommandValue, operation: &ProtocolWrite) -> bool {
+    match (value, operation) {
+        (CommandValue::Boolean(expected), ProtocolWrite::Modbus {
+            value: ModbusWriteValue::Coil(actual), function_code: 5, ..
+        }) => expected == *actual,
+        (CommandValue::Unsigned(expected), ProtocolWrite::Modbus {
+            value: ModbusWriteValue::Register(actual), function_code: 6, ..
+        }) => expected <= u16::MAX as u64 && expected as u16 == *actual,
+        (CommandValue::Boolean(expected), ProtocolWrite::BacnetWriteProperty {
+            value: BacnetWriteValue::Boolean(actual), ..
+        }) => expected == *actual,
+        (CommandValue::Signed(expected), ProtocolWrite::BacnetWriteProperty {
+            value: BacnetWriteValue::Signed(actual), ..
+        }) => expected == *actual,
+        (CommandValue::Unsigned(expected), ProtocolWrite::BacnetWriteProperty {
+            value: BacnetWriteValue::Unsigned(actual), ..
+        }) => expected == *actual,
+        (CommandValue::Number(expected), ProtocolWrite::BacnetWriteProperty {
+            value: BacnetWriteValue::Real(actual), ..
+        }) => expected.is_finite() && expected == *actual,
+        _ => false,
+    }
 }
 
 fn peer_credentials(stream: &UnixStream) -> io::Result<libc::ucred> {
