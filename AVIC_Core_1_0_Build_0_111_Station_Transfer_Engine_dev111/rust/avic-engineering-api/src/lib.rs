@@ -125,7 +125,8 @@ impl EngineeringPrincipal {
         {
             scopes.insert(DRIVER_READ_SCOPE.to_owned());
         }
-        if principal.permissions.contains("driver.configure") || principal.permissions.contains("*") {
+        if principal.permissions.contains("driver.configure") || principal.permissions.contains("*")
+        {
             scopes.insert(DRIVER_CONFIGURE_SCOPE.to_owned());
         }
         Self::new_scoped(
@@ -424,7 +425,6 @@ impl Drop for RegisteredStationRuntimeNode {
 }
 
 #[derive(Clone)]
-#[derive(Clone)]
 struct DiscoveryCommandContext {
     store: TransactionalEngineeringStore,
     registry: BlockTypeRegistry,
@@ -682,12 +682,7 @@ pub fn router_with_runtime_and_supervisor_registries(
     runtimes: RuntimeStationRegistry,
     supervisors: SupervisorWorkerRegistry,
 ) -> Router {
-    router_with_runtime_and_supervisor_registries_and_discovery(
-        tree,
-        runtimes,
-        supervisors,
-        None,
-    )
+    router_with_runtime_and_supervisor_registries_and_discovery(tree, runtimes, supervisors, None)
 }
 
 fn router_with_runtime_and_supervisor_registries_and_discovery(
@@ -741,7 +736,12 @@ async fn record_discovery_inbox(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
     Extension(command): Extension<Arc<DiscoveryCommandContext>>,
-    Path((project_id, application_id, station_id, driver_id)): Path<(String, String, String, String)>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
     Json(request): Json<DiscoveryInboxCommand>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     validate_id(&project_id)?;
@@ -770,7 +770,9 @@ async fn record_discovery_inbox(
             .any(|byte| byte.is_ascii_control())
         || !request.probe.is_object()
     {
-        return Err(ApiError::BadRequest("Invalid discovery transaction or probe"));
+        return Err(ApiError::BadRequest(
+            "Invalid discovery transaction or probe",
+        ));
     }
 
     let key = SupervisorStationKey {
@@ -798,20 +800,21 @@ async fn record_discovery_inbox(
     let store = command.store.clone();
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
-        let (worker_id, runtime_generation, observations) =
-            request_supervisor_discovery(
-                client,
-                &installation_id,
-                &project_id,
-                &station_id,
-                &driver_id,
-                &probe,
-                &request_id,
-                &batch.protocol.0,
-            )?;
+        let (worker_id, runtime_generation, observations) = request_supervisor_discovery(
+            client,
+            &installation_id,
+            &project_id,
+            &station_id,
+            &driver_id,
+            &probe,
+            &request_id,
+            &batch.protocol.0,
+        )?;
         let accepted_count = observations.len();
         if accepted_count > 256 {
-            return Err(ApiError::BadRequest("Discovery result exceeds the bounded observation limit"));
+            return Err(ApiError::BadRequest(
+                "Discovery result exceeds the bounded observation limit",
+            ));
         }
         if accepted_count > 0 {
             batch.observations = observations;
@@ -829,18 +832,23 @@ async fn record_discovery_inbox(
         ))
     });
     match time::timeout(Duration::from_secs(20), task).await {
-        Ok(Ok(Ok((worker_id, runtime_generation, accepted_count, generation, station, driver)))) => {
-            Ok(Json(serde_json::json!({
-                "accepted": accepted_count,
-                "persisted": accepted_count > 0,
-                "worker_id": worker_id,
-                "runtime_generation": runtime_generation,
-                "project_id": response_project_id,
-                "station_id": station,
-                "driver_id": driver,
-                "generation": generation
-            })))
-        }
+        Ok(Ok(Ok((
+            worker_id,
+            runtime_generation,
+            accepted_count,
+            generation,
+            station,
+            driver,
+        )))) => Ok(Json(serde_json::json!({
+            "accepted": accepted_count,
+            "persisted": accepted_count > 0,
+            "worker_id": worker_id,
+            "runtime_generation": runtime_generation,
+            "project_id": response_project_id,
+            "station_id": station,
+            "driver_id": driver,
+            "generation": generation
+        }))),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_join_error)) => Err(ApiError::Internal),
         Err(_elapsed) => Err(ApiError::Unavailable),
@@ -1214,11 +1222,13 @@ fn request_supervisor_discovery(
         .map_err(|_| ApiError::Unavailable)?;
     let response: serde_json::Value =
         serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
-    if response.get("contract").and_then(serde_json::Value::as_str)
-        != Some(HOST_CONTROL_CONTRACT)
+    if response.get("contract").and_then(serde_json::Value::as_str) != Some(HOST_CONTROL_CONTRACT)
         || response.get("version").and_then(serde_json::Value::as_u64)
             != Some(HOST_CONTROL_MUTATION_VERSION)
-        || response.get("request_id").and_then(serde_json::Value::as_str) != Some(request_id)
+        || response
+            .get("request_id")
+            .and_then(serde_json::Value::as_str)
+            != Some(request_id)
         || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
     {
         return Err(ApiError::Unavailable);
@@ -1815,7 +1825,10 @@ mod tests {
         let (app, _root) = fixture_router_with_supervisors(supervisors);
         let principal = EngineeringPrincipal::new_scoped(
             "driver-engineer",
-            [TREE_READ_SCOPE.to_owned(), DRIVER_CONFIGURE_SCOPE.to_owned()],
+            [
+                TREE_READ_SCOPE.to_owned(),
+                DRIVER_CONFIGURE_SCOPE.to_owned(),
+            ],
             ["host-a".to_owned()],
             ["site-a".to_owned()],
             Vec::<(String, String)>::new(),
