@@ -17,7 +17,7 @@ static json_t *valid_config(void)
 #ifdef _WIN32
     return json_loads(
         "{\"bindings\":[{\"point_id\":\"ahu.supply_fan\",\"dpt\":\"1.001\",\"group_address\":1000}],"
-        "\"data_plane\":{\"endpoint\":\"\\\\.\\pipe\\avic-worker-runtime\","
+        "\"data_plane\":{\"endpoint\":\"runtime-pipe\","
         "\"expected_server_pid\":1,\"connect_timeout_ms\":1000,\"io_timeout_ms\":1000,"
         "\"worker_id\":\"11111111-1111-4111-8111-111111111111\",\"generation\":7,"
         "\"runtime_generation\":7,\"epoch\":7,\"session_id\":\"session-7\","
