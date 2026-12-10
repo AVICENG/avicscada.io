@@ -1,0 +1,47 @@
+name: BACnet MS/TP C Worker
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-mstp-c-worker/**"
+      - ".github/workflows/bacnet-mstp-c-worker.yml"
+  push:
+    branches:
+      - "work/**"
+    paths:
+      - "AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-mstp-c-worker/**"
+      - ".github/workflows/bacnet-mstp-c-worker.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.os }} CMake / CTest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure
+        shell: bash
+        run: |
+          cmake -S AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-mstp-c-worker \
+            -B build/bacnet-mstp \
+            -DBUILD_TESTING=ON \
+            ${{ runner.os == 'Linux' && '-DAVIC_ENABLE_SANITIZERS=ON' || '' }}
+
+      - name: Build
+        run: cmake --build build/bacnet-mstp --config Release --parallel 2
+
+      - name: Test
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+        run: ctest --test-dir build/bacnet-mstp -C Release --output-on-failure
