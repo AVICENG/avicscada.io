@@ -43,6 +43,8 @@ typedef struct {
     unsigned pending_read_index;
     unsigned pending_write_index;
     unsigned pending_count;
+    /* cemi.tpdu returned by poll must outlive the function's receive buffer. */
+    uint8_t last_rx_tpdu[AVIC_KNX_CEMI_MAX_TPDU];
 } avic_knx_tunnel_transport;
 
 void avic_knx_tunnel_init(avic_knx_tunnel_transport *transport);
