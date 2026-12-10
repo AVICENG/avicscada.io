@@ -40,7 +40,8 @@ pub struct TrustedCommandBinding {
 pub enum CommandChannelError {
     InvalidVersion, InvalidIdentifier, InvalidGenerationOrEpoch, DeadlineExpired,
     BindingMismatch, InvalidModbusWrite, InvalidBacnetWrite, ResponseBindingMismatch,
-    CommandReplay, ReplayCapacityExceeded,\n    InvalidDeviceResult, FrameTooLarge, InvalidJson, StreamIo,
+    CommandReplay, ReplayCapacityExceeded,
+    InvalidDeviceResult, FrameTooLarge, InvalidJson, StreamIo,
 }
 
 /// Fail-closed per-session command replay guard. Reserve before any bytes are
@@ -261,7 +262,7 @@ mod tests {
     use super::*;
     fn binding() -> TrustedCommandBinding {
         TrustedCommandBinding { worker_id:"worker-modbus-1".into(), driver_instance_id:"driver-1".into(),
-            station_id:"station-1".into(), artifact_id:"artifact-9".into(), generation:7, fencing_epoch:3 }
+            station_id:"station-1".into(), artifact_id:"artifact-9".into(), lease_id:"lease-1".into(), generation:7, fencing_epoch:3 }
     }
     fn frame(operation: ProtocolWrite) -> CommandDispatchFrame {
         CommandDispatchFrame { protocol_major:1, protocol_minor:0, command_id:"cmd-1".into(),
