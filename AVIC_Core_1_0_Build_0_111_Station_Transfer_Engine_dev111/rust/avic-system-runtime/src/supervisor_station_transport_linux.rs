@@ -125,6 +125,11 @@ fn poll_until(fd: libc::c_int, events: i16, deadline: Instant) -> io::Result<i16
         };
         let result = unsafe { libc::poll(&mut descriptor, 1, millis) };
         if result > 0 {
+            // poll() rounds its millisecond timeout up; readiness arriving
+            // after the absolute deadline must not be accepted.
+            if Instant::now() >= deadline {
+                return Err(deadline_error());
+            }
             if descriptor.revents & libc::POLLNVAL != 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -147,9 +152,8 @@ fn poll_until(fd: libc::c_int, events: i16, deadline: Instant) -> io::Result<i16
 /// itself is covered by the same deadline as all subsequent handshake I/O.
 fn connect_unix_stream(path: &std::path::Path, deadline: Instant) -> io::Result<UnixStream> {
     let path_bytes = path.as_os_str().as_bytes();
-    let path_c = std::ffi::CString::new(path_bytes).map_err(|_| {
-        io::Error::new(io::ErrorKind::InvalidInput, "UDS path contains a NUL byte")
-    })?;
+    let path_c = std::ffi::CString::new(path_bytes)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "UDS path contains a NUL byte"))?;
     let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
     if path_bytes.len() >= address.sun_path.len() {
         return Err(io::Error::new(
@@ -161,9 +165,8 @@ fn connect_unix_stream(path: &std::path::Path, deadline: Instant) -> io::Result<
     for (slot, byte) in address.sun_path.iter_mut().zip(path_c.as_bytes_with_nul()) {
         *slot = *byte as libc::c_char;
     }
-    let address_len = (std::mem::offset_of!(libc::sockaddr_un, sun_path)
-        + path_bytes.len()
-        + 1) as libc::socklen_t;
+    let address_len = (std::mem::offset_of!(libc::sockaddr_un, sun_path) + path_bytes.len() + 1)
+        as libc::socklen_t;
     let fd = unsafe {
         libc::socket(
             libc::AF_UNIX,
@@ -188,6 +191,7 @@ fn connect_unix_stream(path: &std::path::Path, deadline: Instant) -> io::Result<
     let error = io::Error::last_os_error();
     if error.raw_os_error() != Some(libc::EINPROGRESS)
         && error.raw_os_error() != Some(libc::EAGAIN)
+        && error.kind() != io::ErrorKind::Interrupted
     {
         return Err(error);
     }
