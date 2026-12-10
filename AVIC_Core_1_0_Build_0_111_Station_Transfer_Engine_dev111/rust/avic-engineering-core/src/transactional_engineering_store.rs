@@ -1100,9 +1100,6 @@ mod tests {
         let root = root();
         let (mut snapshot, registry) = fixture();
         add_modbus_device(&mut snapshot);
-        let original_device_count = snapshot.stations[0].stations[0].networks[0].drivers[0]
-            .devices
-            .len();
         let store = TransactionalEngineeringStore::open(&root).unwrap();
         store
             .commit("generation-1", None, &snapshot, "engineer", &registry)
