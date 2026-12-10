@@ -76,29 +76,35 @@ int main(int argc, char **argv) {
            port);
     fflush(stdout);
 
-    int client_socket = modbus_tcp_accept(context, &server_socket);
-    if (client_socket == -1 && !stopping) {
-        fprintf(stderr, "modbus_tcp_accept failed: %s\n", modbus_strerror(errno));
-        close(server_socket);
-        modbus_mapping_free(mapping);
-        modbus_free(context);
-        return 1;
-    }
-
-    uint8_t query[MODBUS_TCP_MAX_ADU_LENGTH];
-    while (!stopping && client_socket != -1) {
-        int received = modbus_receive(context, query);
-        if (received > 0) {
-            if (modbus_reply(context, query, received, mapping) == -1) {
-                if (!stopping) {
-                    fprintf(stderr, "modbus_reply failed: %s\n", modbus_strerror(errno));
-                    break;
-                }
+    while (!stopping) {
+        int client_socket = modbus_tcp_accept(context, &server_socket);
+        if (client_socket == -1) {
+            if (!stopping) {
+                fprintf(stderr, "modbus_tcp_accept failed: %s\n", modbus_strerror(errno));
+                close(server_socket);
+                modbus_mapping_free(mapping);
+                modbus_free(context);
+                return 1;
             }
-        } else if (!stopping) {
-            fprintf(stderr, "Modbus client disconnected: %s\n", modbus_strerror(errno));
             break;
         }
+
+        uint8_t query[MODBUS_TCP_MAX_ADU_LENGTH];
+        while (!stopping) {
+            int received = modbus_receive(context, query);
+            if (received > 0) {
+                if (modbus_reply(context, query, received, mapping) == -1) {
+                    if (!stopping)
+                        fprintf(stderr, "modbus_reply failed: %s\n", modbus_strerror(errno));
+                    break;
+                }
+            } else {
+                if (!stopping)
+                    fprintf(stderr, "Modbus client disconnected: %s\n", modbus_strerror(errno));
+                break;
+            }
+        }
+        modbus_close(context);
     }
 
     modbus_close(context);
