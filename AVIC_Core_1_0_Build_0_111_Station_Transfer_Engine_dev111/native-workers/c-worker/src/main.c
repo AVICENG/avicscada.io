@@ -475,7 +475,7 @@ static json_t *handle_discover(worker_t *w, json_t *payload, const char **kind) 
         char protocol_address[512];
         time_t observed_seconds = time(NULL);
         if (!make_uuid(observation_id) || observed_seconds < 0
-            || (uint64_t)observed_seconds > UINT64_MAX / 1000u) {
+            || (uint64_t)observed_seconds > (uint64_t)INT64_MAX / 1000u) {
             json_decref(observations);
             json_decref(non_responding);
             *kind = "discover_error";
