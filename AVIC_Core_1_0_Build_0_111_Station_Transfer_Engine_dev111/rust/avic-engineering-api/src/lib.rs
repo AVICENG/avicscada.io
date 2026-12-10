@@ -1288,8 +1288,7 @@ fn request_supervisor_discovery(
         .map_err(|_| ApiError::Unavailable)?;
     let response: serde_json::Value =
         serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
-    if response.get("contract").and_then(serde_json::Value::as_str)
-        != Some(HOST_CONTROL_CONTRACT)
+    if response.get("contract").and_then(serde_json::Value::as_str) != Some(HOST_CONTROL_CONTRACT)
         || response.get("version").and_then(serde_json::Value::as_u64)
             != Some(HOST_CONTROL_MUTATION_VERSION)
         || response
