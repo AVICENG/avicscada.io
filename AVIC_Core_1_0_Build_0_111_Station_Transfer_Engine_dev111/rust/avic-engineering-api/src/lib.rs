@@ -13,13 +13,13 @@
 use avic_engineering_core::{
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
-    station_model::{DriverInstance, DriverManifest, NetworkKind, Point},
+    station_model::{DiscoveryObservation, DriverInstance, DriverManifest, NetworkKind, Point},
     transactional_engineering_store::{DiscoveryInboxBatch, TransactionalEngineeringStore},
     tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
     BlockTypeRegistry,
 };
 use avic_system_runtime::{
-    host_control::{HOST_CONTROL_CONTRACT, HOST_CONTROL_VERSION},
+    host_control::{HOST_CONTROL_CONTRACT, HOST_CONTROL_MUTATION_VERSION, HOST_CONTROL_VERSION},
     host_control_runtime::HostControlRequestClient,
     station_control_service::{StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
     station_runtime::{PointQuality, StationRuntimeState},
@@ -435,6 +435,7 @@ struct DiscoveryCommandContext {
 struct DiscoveryInboxCommand {
     transaction_id: String,
     batch: DiscoveryInboxBatch,
+    probe: serde_json::Value,
 }
 
 struct ApiState {
@@ -737,6 +738,7 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
 }
 
 async fn record_discovery_inbox(
+    State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
     Extension(command): Extension<Arc<DiscoveryCommandContext>>,
     Path((project_id, application_id, station_id, driver_id)): Path<(String, String, String, String)>,
@@ -753,9 +755,10 @@ async fn record_discovery_inbox(
         || request.batch.application_id != application_id
         || request.batch.station_id != station_id
         || request.batch.driver_id != driver_id
+        || !request.batch.observations.is_empty()
     {
         return Err(ApiError::BadRequest(
-            "Discovery route scope does not match the command batch",
+            "Discovery route scope must match and observations must come from the active Worker",
         ));
     }
     require_project_or_station_access(&principal, &project_id, &station_id)?;
@@ -765,31 +768,81 @@ async fn record_discovery_inbox(
             .transaction_id
             .bytes()
             .any(|byte| byte.is_ascii_control())
+        || !request.probe.is_object()
     {
-        return Err(ApiError::BadRequest("Invalid discovery transaction identifier"));
+        return Err(ApiError::BadRequest("Invalid discovery transaction or probe"));
     }
-    let accepted_count = request.batch.observations.len();
+
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+        return Err(ApiError::Forbidden);
+    }
+
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let request_id = next_supervisor_request_id();
+    let transaction_id = request.transaction_id;
+    let probe = request.probe;
+    let mut batch = request.batch;
     let actor = principal.subject;
     let store = command.store.clone();
     let registry = command.registry.clone();
-    let transaction_id = request.transaction_id;
-    let batch = request.batch;
-    let response_station_id = batch.station_id.clone();
-    let response_driver_id = batch.driver_id.clone();
-    let response_generation = batch.expected_generation.clone();
     let task = task::spawn_blocking(move || {
-        store.record_discovery_observations(&transaction_id, &batch, &actor, &registry)
+        let (worker_id, runtime_generation, observations) =
+            request_supervisor_discovery(
+                client,
+                &installation_id,
+                &project_id,
+                &station_id,
+                &driver_id,
+                &probe,
+                &request_id,
+                &batch.protocol.0,
+            )?;
+        let accepted_count = observations.len();
+        if accepted_count > 256 {
+            return Err(ApiError::BadRequest("Discovery result exceeds the bounded observation limit"));
+        }
+        if accepted_count > 0 {
+            batch.observations = observations;
+            store
+                .record_discovery_observations(&transaction_id, &batch, &actor, &registry)
+                .map_err(|_| ApiError::Conflict)?;
+        }
+        Ok::<_, ApiError>((
+            worker_id,
+            runtime_generation,
+            accepted_count,
+            batch.expected_generation,
+            batch.station_id,
+            batch.driver_id,
+        ))
     });
-    match task.await {
-        Ok(Ok(_manifest)) => Ok(Json(serde_json::json!({
-            "accepted": accepted_count,
-            "project_id": project_id,
-            "station_id": response_station_id,
-            "driver_id": response_driver_id,
-            "generation": response_generation
-        }))),
-        Ok(Err(_)) => Err(ApiError::Conflict),
-        Err(_) => Err(ApiError::Internal),
+    match time::timeout(Duration::from_secs(20), task).await {
+        Ok(Ok(Ok((worker_id, runtime_generation, accepted_count, generation, station, driver)))) => {
+            Ok(Json(serde_json::json!({
+                "accepted": accepted_count,
+                "persisted": accepted_count > 0,
+                "worker_id": worker_id,
+                "runtime_generation": runtime_generation,
+                "project_id": project_id,
+                "station_id": station,
+                "driver_id": driver,
+                "generation": generation
+            })))
+        }
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_join_error)) => Err(ApiError::Internal),
+        Err(_elapsed) => Err(ApiError::Unavailable),
     }
 }
 async fn require_authenticated_principal(request: Request<Body>, next: Next) -> Response {
