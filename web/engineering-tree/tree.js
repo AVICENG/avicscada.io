@@ -66,6 +66,7 @@ function createNodeRow(node, depthContainer) {
   if (originBadge) {
     originBadge.className = "device-origin-badge";
     originBadge.textContent = ({simulator:"SIM",real_device:"REAL",unknown:"UNKNOWN"})[node.device_origin || "unknown"] || "UNKNOWN";
+    originBadge.dataset.origin = node.device_origin || "unknown";
     originBadge.title = "Provenance from trusted Host Worker profile";
   }
   const live = document.createElement("span"); live.className = "node-live";
