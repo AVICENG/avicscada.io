@@ -28,6 +28,22 @@ static int u32(json_t *o,const char *k,uint32_t *v) {
  json_int_t n=json_integer_value(x); if(n<0||(uint64_t)n>UINT32_MAX) return 0;
  *v=(uint32_t)n; return 1;
 }
+static int configured_unit_id(json_t *config, uint32_t unit_id) {
+ json_t *items=json_object_get(config,"unit_ids");
+ if(!items) {
+  uint32_t configured=0;
+  return u32(config,"unit_id",&configured)&&configured==unit_id;
+ }
+ if(!json_is_array(items)||json_array_size(items)==0||json_array_size(items)>247)return 0;
+ for(size_t i=0;i<json_array_size(items);i++) {
+  json_t *item=json_array_get(items,i);
+  if(!json_is_integer(item))return 0;
+  json_int_t value=json_integer_value(item);
+  if(value<1||value>247)return 0;
+  if((uint32_t)value==unit_id)return 1;
+ }
+ return 0;
+}
 static int text_ok(const char *s,size_t max) {
  if(!s||!*s||strlen(s)>max) return 0;
  for(const unsigned char *p=(const unsigned char*)s;*p;p++) if(*p<0x20||*p==0x7f) return 0;
@@ -109,6 +125,7 @@ int avic_modbus_telemetry_publisher_configure(
      ||!u32(b,"unit_id",&p->bindings[i].unit_id)||p->bindings[i].unit_id<1||p->bindings[i].unit_id>247
      ||!u32(b,"function",&p->bindings[i].function)||p->bindings[i].function<1||p->bindings[i].function>4
      ||!u32(b,"address",&p->bindings[i].address)||p->bindings[i].address>65535
+     ||!configured_unit_id(config,p->bindings[i].unit_id)
      ||!text_ok(id,MAX_POINT_ID)){avic_modbus_telemetry_publisher_destroy(p);return -1;}
   memcpy(p->bindings[i].point_id,id,strlen(id)+1);
   for(size_t j=0;j<i;j++)if((p->bindings[j].unit_id==p->bindings[i].unit_id
