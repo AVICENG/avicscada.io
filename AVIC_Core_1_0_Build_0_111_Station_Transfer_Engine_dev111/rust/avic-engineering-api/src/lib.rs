@@ -893,6 +893,7 @@ async fn accept_discovered_device(
     {
         return Err(ApiError::BadRequest("Invalid discovered device acceptance command"));
     }
+    let accepted_device_id = request.device_id.clone();
     let acceptance = DiscoveredDeviceAcceptance {
         project_id: project_id.clone(),
         application_id,
@@ -918,7 +919,7 @@ async fn accept_discovered_device(
     match time::timeout(Duration::from_secs(10), task).await {
         Ok(Ok(Ok(manifest))) => Ok(Json(serde_json::json!({
             "accepted": true,
-            "device_id": request.device_id,
+            "device_id": accepted_device_id,
             "generation": manifest.transaction_id,
             "identity_verified": false
         }))),
