@@ -801,16 +801,17 @@ async fn record_discovery_inbox(
     let store = command.store.clone();
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
-        let (worker_id, runtime_generation, observations) = request_supervisor_discovery(
-            client,
-            &installation_id,
-            &project_id,
-            &station_id,
-            &driver_id,
-            &probe,
-            &request_id,
-            &batch.protocol,
-        )?;
+        let (worker_id, runtime_generation, observations) =
+            request_supervisor_discovery(SupervisorDiscoveryRequest {
+                client,
+                installation_id,
+                project_id,
+                station_id,
+                driver_instance_id: driver_id,
+                probe,
+                request_id,
+                expected_protocol: batch.protocol.clone(),
+            })?;
         let accepted_count = observations.len();
         if accepted_count > 256 {
             return Err(ApiError::BadRequest(
@@ -1194,42 +1195,48 @@ fn next_supervisor_request_id() -> String {
     )
 }
 
-fn request_supervisor_discovery(
+struct SupervisorDiscoveryRequest {
     client: Arc<dyn HostControlRequestClient>,
-    installation_id: &str,
-    project_id: &str,
-    station_id: &str,
-    driver_instance_id: &str,
-    probe: &serde_json::Value,
-    request_id: &str,
-    expected_protocol: &str,
+    installation_id: String,
+    project_id: String,
+    station_id: String,
+    driver_instance_id: String,
+    probe: serde_json::Value,
+    request_id: String,
+    expected_protocol: String,
+}
+
+fn request_supervisor_discovery(
+    request: SupervisorDiscoveryRequest,
 ) -> Result<(String, u64, Vec<DiscoveryObservation>), ApiError> {
     let body = serde_json::to_vec(&serde_json::json!({
         "contract": HOST_CONTROL_CONTRACT,
         "version": HOST_CONTROL_MUTATION_VERSION,
-        "request_id": request_id,
+        "request_id": request.request_id,
         "operation": "discover_driver_instance",
         "payload": {
-            "installation_id": installation_id,
-            "project_id": project_id,
-            "station_id": station_id,
-            "driver_instance_id": driver_instance_id,
-            "probe": probe
+            "installation_id": request.installation_id,
+            "project_id": request.project_id,
+            "station_id": request.station_id,
+            "driver_instance_id": request.driver_instance_id,
+            "probe": request.probe
         }
     }))
     .map_err(|_| ApiError::Internal)?;
-    let response = client
+    let response = request
+        .client
         .request(body, Duration::from_secs(17))
         .map_err(|_| ApiError::Unavailable)?;
     let response: serde_json::Value =
         serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
-    if response.get("contract").and_then(serde_json::Value::as_str) != Some(HOST_CONTROL_CONTRACT)
+    if response.get("contract").and_then(serde_json::Value::as_str)
+        != Some(HOST_CONTROL_CONTRACT)
         || response.get("version").and_then(serde_json::Value::as_u64)
             != Some(HOST_CONTROL_MUTATION_VERSION)
         || response
             .get("request_id")
             .and_then(serde_json::Value::as_str)
-            != Some(request_id)
+            != Some(request.request_id.as_str())
         || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
     {
         return Err(ApiError::Unavailable);
@@ -1258,8 +1265,8 @@ fn request_supervisor_discovery(
         serde_json::from_value(observations_value).map_err(|_| ApiError::Unavailable)?;
     if observations.len() > 256
         || observations.iter().any(|observation| {
-            observation.source_driver_id != driver_instance_id
-                || observation.protocol.0 != expected_protocol
+            observation.source_driver_id != request.driver_instance_id
+                || observation.protocol != request.expected_protocol
         })
     {
         return Err(ApiError::Conflict);
