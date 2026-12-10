@@ -631,6 +631,8 @@ pub enum CompletionEvidenceError {
     WrongSource,
     GenerationMismatch,
     StaleSequence,
+    BadQuality,
+    NotFresh,
     InvalidTolerance,
     TerminalState,
 }
@@ -699,8 +701,11 @@ impl CommandCompletionTracker {
         if evidence.sequence <= self.baseline_sequence {
             return Err(CompletionEvidenceError::StaleSequence);
         }
-        if !evidence.quality_good || !evidence.fresh {
-            return Err(CompletionEvidenceError::StaleSequence);
+        if !evidence.quality_good {
+            return Err(CompletionEvidenceError::BadQuality);
+        }
+        if !evidence.fresh {
+            return Err(CompletionEvidenceError::NotFresh);
         }
 
         let matches = match (self.expected_value, evidence.value) {
