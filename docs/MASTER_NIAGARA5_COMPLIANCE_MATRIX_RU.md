@@ -167,7 +167,7 @@
 
 ## Python removal evidence
 
-На exact code HEAD `98ab3bf2b757259e1add416e9fe07a63eccd6c98` проверены все **831 tracked files**:
+На exact code HEAD `98ab3bf2b757259e1add416e9fe07a63eccd6c98` проверены все **832 tracked files**:
 - `.py`, `.pyc`, `.pyd`: 0;
 - `pyproject.toml`, `requirements*.txt`, `setup.py`, `setup.cfg`, `tox.ini`, `pytest.ini`: 0;
 - `.whl` и Python executables: 0.
