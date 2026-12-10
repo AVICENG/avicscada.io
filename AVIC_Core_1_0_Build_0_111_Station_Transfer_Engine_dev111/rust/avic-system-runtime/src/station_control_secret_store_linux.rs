@@ -148,15 +148,20 @@ impl LinuxStationControlSecretStore {
                 ));
             }
             file.write_all(&bytes)?;
-            file.sync_all()
+            file.sync_all()?;
+            // Persist the directory entry as well as file contents. Without
+            // this, a power loss can discard the new name after provision
+            // already returned success.
+            self.root.sync_all()
         })();
         bytes.zeroize();
         if result.is_err() {
             // The file was created relative to the pinned directory FD; unlink
-            // that exact name without following symlinks.
+            // that exact name without following symlinks, then persist cleanup.
             unsafe {
                 libc::unlinkat(self.root.as_raw_fd(), filename.as_ptr(), 0);
             }
+            let _ = self.root.sync_all();
         }
         result
     }
