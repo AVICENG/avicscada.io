@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_BINDINGS 512u
+#define MAX_BINDINGS 4096u
 #define MAX_ENDPOINT 240u
 #define MAX_POINT_ID 128u
 #define RETRY_ATTEMPTS 3u
