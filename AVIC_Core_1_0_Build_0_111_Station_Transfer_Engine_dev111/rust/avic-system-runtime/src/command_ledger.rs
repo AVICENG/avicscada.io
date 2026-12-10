@@ -400,6 +400,23 @@ mod tests {
     }
 
     #[test]
+    fn complete_record_checksum_corruption_fails_closed() {
+        let path = test_path("corrupt");
+        {
+            let (mut ledger, _) = CommandLedgerStore::open(&path, "station-1").unwrap();
+            ledger.reserve(&frame("cmd-1", "corr-1"), &binding(), 1).unwrap();
+        }
+        let mut bytes = fs::read(&path).unwrap();
+        let position = bytes.iter().rposition(|b| *b == b'1').unwrap();
+        bytes[position] = b'2';
+        fs::write(&path, bytes).unwrap();
+        assert!(matches!(
+            CommandLedgerStore::open(&path, "station-1"),
+            Err(CommandLedgerError::CorruptRecord)
+        ));
+    }
+
+    #[test]
     fn expired_command_is_not_reserved() {
         let path = test_path("expired");
         let (mut ledger, _) = CommandLedgerStore::open(&path, "station-1").unwrap();
