@@ -188,3 +188,37 @@
 6. Ни один driver не получает ACCEPTED из-за наличия исходника, CMake target, unit tests или simulator startup.
 7. Изменения BACnet, Modbus, SNMP, KNX и Supervisor обязаны обновлять эту матрицу на каждом затронутом HEAD.
 
+
+## Обязательный двунаправленный acceptance gate BACnet / Modbus
+
+**Статус на текущем HEAD:** REQUIREMENT RECORDED / E2E NOT IMPLEMENTED / PHYSICAL WRITE DISABLED. Этот раздел задаёт обязательный критерий; он не является свидетельством уже работающего write path и не повышает readiness.
+
+Каждый из BACnet/IP, Modbus TCP и Modbus RTU должен пройти отдельный полный round-trip с независимым simulator state:
+
+1. **Device → AVIC (read):** simulator хранит исходное значение; реальный C Worker выполняет протокольный read; Rust Supervisor подтверждает доверенную Worker session; Worker Data Plane доставляет sample непосредственно в Station Runtime; Runtime принимает его с правильными Point ID, Source ID, Generation, sequence, timestamp и Quality; Rust API и HTML Tree показывают именно принятое значение и качество.
+2. **AVIC → Device (write):** оператор изменяет writable point в HTML; Rust Command Engine выполняет LEASE → ARB → VALID; typed command направляется по отдельному authenticated command lane нужному C Worker; Worker проверяет session/generation/manifest binding и выполняет разрешённую протокольную запись. Никакого прямого browser/API → Worker или Supervisor hot-path dispatch.
+3. **Device → AVIC (readback):** после DEVICE_ACK выполняется новое независимое чтение из simulator/device. Только sample с sequence новее последнего принятого до dispatch, верными Source ID/Generation, допустимыми Quality/Freshness и совпадающим typed value переводит команду в READBACK_CONFIRMED. Иначе — READBACK_MISMATCH, OUTCOME_UNKNOWN или соответствующее fail-closed состояние.
+4. **UI evidence:** HTML показывает requested value, command state, DEVICE_ACK/NACK, отдельное readback value, readback quality и время; визуально не смешивает ACK с подтверждённым состоянием оборудования.
+
+### Обязательные положительные и отрицательные сценарии
+
+- Read начального значения из simulator и отображение в HTML Tree.
+- Write нового значения из HTML через Rust Command Engine и изменение независимого состояния simulator.
+- Readback отдельной транзакцией; доказательство, что значение пришло из simulator, а не из локального UI echo, кэша или command ACK.
+- DEVICE_NACK / Modbus exception / BACnet Error, Abort или Reject: команда не становится READBACK_CONFIRMED.
+- Write ACK без изменения значения устройства: READBACK_MISMATCH после deadline.
+- Потеря ответа после потенциального dispatch: OUTCOME_UNKNOWN; никакого слепого автоматического повтора.
+- Expired/revoked lease, неверный scope, плохое или stale quality, interlock false, generation/epoch mismatch: dispatch не происходит, состояние устройства не меняется.
+- Повторный, устаревший или чужой Source ID / Generation sample не подтверждает команду.
+- Disconnect/reconnect: качество COMM_LOST/STALE и recovery проверяются отдельно; старый sample не подтверждает новую команду.
+- Для Modbus проверить FC05/06/15/16 по типу coil/register, Unit ID, address, range и endian/scaling; для BACnet проверить WriteProperty object/property/index/datatype и priority/relinquish semantics.
+
+### Условия зачёта
+
+- Отдельный CTest/integration suite для BACnet и Modbus; запуск в Linux и Windows, где поддержан соответствующий transport simulator.
+- Тесты должны запускать именно собранный C Worker и реальный Rust Station Runtime ingress/Command Engine, а не тестовый ingress stub.
+- Simulator хранит состояние устройства отдельно от AVIC и предоставляет независимое наблюдение после write.
+- Сохраняются артефакты теста: requested value, protocol transaction/result, DEVICE_ACK/NACK, readback sample sequence/value/quality, итоговый command state.
+- До полного прохождения gate физическая запись остаётся отключённой (SIMULATION_ONLY / fail-closed). Наличие UI-кнопки или тестового simulator write не разрешает production write.
+- Readiness BACnet/Modbus увеличивается только после exact-HEAD CI и доказанного round-trip; этот документ сам по себе не меняет проценты.
+
