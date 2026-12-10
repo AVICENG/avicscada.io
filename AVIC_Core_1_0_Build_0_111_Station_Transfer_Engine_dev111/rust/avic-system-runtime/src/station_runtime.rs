@@ -463,7 +463,7 @@ impl StationRuntime {
             return Err(StationAcquisitionError::ManifestIdentityMismatch);
         }
 
-        let mut inserted = Vec::with_capacity(plan.tasks.len());
+        let mut inserted: Vec<String> = Vec::with_capacity(plan.tasks.len());
         for descriptor in &plan.tasks {
             let task = descriptor
                 .to_scheduler_task(binding, bacnet_device_instance, now)
