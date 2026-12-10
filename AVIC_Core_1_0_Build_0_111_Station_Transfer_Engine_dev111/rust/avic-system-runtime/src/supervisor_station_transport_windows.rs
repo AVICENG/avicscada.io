@@ -247,6 +247,18 @@ struct DeadlineNamedPipeIo {
     deadline: Instant,
 }
 impl DeadlineNamedPipeIo {
+    /// Cancel one pending request and wait until the kernel has finished using
+    /// its OVERLAPPED structure. GetOverlappedResult(wait=TRUE) also handles the
+    /// race where CancelIoEx reports that the request already completed.
+    fn cancel_and_drain(&self, overlapped: &OVERLAPPED) {
+        let pipe = self.pipe.as_raw_handle() as HANDLE;
+        unsafe {
+            CancelIoEx(pipe, overlapped);
+            let mut ignored = 0u32;
+            GetOverlappedResult(pipe, overlapped, &mut ignored, 1);
+        }
+    }
+
     fn transfer(&self, buffer: *mut u8, len: u32, write: bool) -> io::Result<usize> {
         if len == 0 {
             return Ok(0);
@@ -294,17 +306,20 @@ impl DeadlineNamedPipeIo {
             .min(u32::MAX as u128 - 1) as u32;
         let wait = unsafe { WaitForSingleObject(event.as_raw_handle() as HANDLE, millis) };
         if wait == WAIT_TIMEOUT {
-            unsafe {
-                CancelIoEx(pipe, &overlapped);
-                WaitForSingleObject(event.as_raw_handle() as HANDLE, u32::MAX);
-            }
+            // Cancellation is asynchronous. Keep OVERLAPPED and its event alive
+            // until the kernel confirms that the operation has completed.
+            self.cancel_and_drain(&overlapped);
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "Station Runtime handshake deadline exceeded",
             ));
         }
         if wait != WAIT_OBJECT_0 {
-            return Err(io::Error::last_os_error());
+            let wait_error = io::Error::last_os_error();
+            // A failed wait does not imply that the I/O was cancelled. Drain
+            // the request before the stack-owned OVERLAPPED/event are dropped.
+            self.cancel_and_drain(&overlapped);
+            return Err(wait_error);
         }
         if unsafe { GetOverlappedResult(pipe, &overlapped, &mut transferred, 0) } == 0 {
             return Err(io::Error::last_os_error());
