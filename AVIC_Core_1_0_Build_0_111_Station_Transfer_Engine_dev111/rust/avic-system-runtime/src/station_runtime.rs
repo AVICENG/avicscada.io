@@ -451,11 +451,7 @@ impl StationRuntime {
             .count();
         if existing == plan.tasks.len() && existing > 0 {
             self.acquisition_scheduler
-                .activate_worker_session(
-                    binding.worker_id(),
-                    binding.epoch(),
-                    binding.session_id(),
-                )
+                .activate_worker_session(binding.worker_id(), binding.epoch(), binding.session_id())
                 .map_err(StationAcquisitionError::Scheduler)?;
             return Ok(());
         }
