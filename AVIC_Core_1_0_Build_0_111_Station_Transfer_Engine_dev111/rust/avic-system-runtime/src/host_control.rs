@@ -1654,7 +1654,7 @@ fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
         }
         if let Some(units) = object.get("unit_ids") {
             let units = units.as_array().ok_or(HostControlError::InvalidPayload)?;
-            if units.is_empty() || units.len() > 247 {
+            if units.len() != 1 {
                 return Err(HostControlError::InvalidPayload);
             }
             let mut seen = std::collections::BTreeSet::new();
@@ -2268,7 +2268,7 @@ mod tests {
                 "driver_instance_id": "modbus-main",
                 "probe": {
                     "protocol": "modbus-tcp",
-                    "unit_ids": [7, 8],
+                    "unit_ids": [7],
                     "function": 3,
                     "address": 0,
                     "count": 2
