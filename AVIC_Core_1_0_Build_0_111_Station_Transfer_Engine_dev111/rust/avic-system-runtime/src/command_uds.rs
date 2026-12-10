@@ -87,7 +87,8 @@ pub struct CommandUdsServer {
 
 impl CommandUdsServer {
     /// Bind only from trusted provisioning data. Socket parent must already
-    /// exist, be canonical, and be private to the Runtime Host service.
+    /// exist, be canonical, owned by Host UID, and group-searchable only by the
+    /// provisioned Worker GID (0710); the socket is group-connectable (0660).
     pub fn bind(config: CommandUdsConfig) -> Result<Self, CommandUdsError> {
         if !config.socket_path.is_absolute()
             || config
@@ -128,7 +129,9 @@ impl CommandUdsServer {
         let path_metadata = fs::symlink_metadata(parent).map_err(io_error)?;
         if !metadata.is_dir()
             || metadata.uid() != config.host_uid
-            || metadata.mode() & 0o077 != 0
+            || metadata.gid() != config.worker_gid
+            || metadata.mode() & 0o007 != 0
+            || metadata.mode() & 0o010 == 0
             || metadata.dev() != path_metadata.dev()
             || metadata.ino() != path_metadata.ino()
         {
@@ -138,10 +141,21 @@ impl CommandUdsServer {
             return Err(CommandUdsError::SocketAlreadyExists);
         }
         let listener = UnixListener::bind(&config.socket_path).map_err(io_error)?;
-        fs::set_permissions(&config.socket_path, fs::Permissions::from_mode(0o600))
+        let socket_c = std::ffi::CString::new(config.socket_path.as_os_str().as_encoded_bytes())
+            .map_err(|_| CommandUdsError::InvalidConfiguration)?;
+        if unsafe { libc::chown(socket_c.as_ptr(), config.host_uid, config.worker_gid) } != 0 {
+            let error = io::Error::last_os_error();
+            let _ = fs::remove_file(&config.socket_path);
+            return Err(io_error(error));
+        }
+        fs::set_permissions(&config.socket_path, fs::Permissions::from_mode(0o660))
             .map_err(io_error)?;
         let socket = fs::symlink_metadata(&config.socket_path).map_err(io_error)?;
-        if !socket.file_type().is_socket() || socket.uid() != config.host_uid {
+        if !socket.file_type().is_socket()
+            || socket.uid() != config.host_uid
+            || socket.gid() != config.worker_gid
+            || socket.mode() & 0o007 != 0
+        {
             let _ = fs::remove_file(&config.socket_path);
             return Err(CommandUdsError::UnsafeRuntimeDirectory);
         }
@@ -380,7 +394,7 @@ mod tests {
             std::env::temp_dir().join(format!("avic-command-uds-{}-{}", std::process::id(), 73));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o710)).unwrap();
         let config = CommandUdsConfig {
             socket_path: root.join("worker-1.command.sock"),
             host_uid: unsafe { libc::geteuid() },
