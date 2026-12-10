@@ -497,15 +497,27 @@ static json_t *handle_discover(worker_t *w, json_t *payload, const char **kind) 
             return error_payload("ADDRESS_TOO_LONG", "Modbus discovery address exceeds the bounded model field");
         }
 
-        json_t *observation = json_pack(
-            "{s:s,s:s,s:s,s:s,s:I,s:i,s:[]}",
-            "id", observation_id,
-            "source_driver_id", w->driver_instance_id,
-            "protocol", "modbus",
-            "protocol_address", protocol_address,
-            "observed_at_unix_ms", (json_int_t)((uint64_t)observed_seconds * 1000u),
-            "confidence_basis_points", 7500);
-        if (!observation || json_array_append_new(observations, observation) != 0) {
+        json_t *observation = json_object();
+        json_t *identity_evidence = json_array();
+        int observation_ok = observation != NULL && identity_evidence != NULL;
+        if (observation_ok) {
+            observation_ok =
+                json_object_set_new(observation, "id", json_string(observation_id)) == 0
+                && json_object_set_new(observation, "source_driver_id",
+                    json_string(w->driver_instance_id)) == 0
+                && json_object_set_new(observation, "protocol", json_string("modbus")) == 0
+                && json_object_set_new(observation, "protocol_address",
+                    json_string(protocol_address)) == 0
+                && json_object_set_new(observation, "observed_at_unix_ms",
+                    json_integer((json_int_t)((uint64_t)observed_seconds * 1000u))) == 0
+                && json_object_set_new(observation, "confidence_basis_points",
+                    json_integer(7500)) == 0
+                && json_object_set_new(observation, "identity_evidence",
+                    identity_evidence) == 0;
+            if (observation_ok) identity_evidence = NULL;
+        }
+        if (identity_evidence) json_decref(identity_evidence);
+        if (!observation_ok || json_array_append_new(observations, observation) != 0) {
             if (observation) json_decref(observation);
             json_decref(observations);
             json_decref(non_responding);
