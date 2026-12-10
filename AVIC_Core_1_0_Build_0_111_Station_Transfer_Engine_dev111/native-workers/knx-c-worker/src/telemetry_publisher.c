@@ -247,6 +247,9 @@ int avic_knx_telemetry_publish(
     if (!publisher || !valid_text(point_id, MAX_POINT_ID)
         || !valid_text(dpt, 15u) || !value || !valid_text(value_type, 16u))
         return -1;
+    if ((strcmp(dpt, "1.001") == 0 && strcmp(value_type, "boolean") != 0)
+        || (strcmp(dpt, "1.001") != 0 && strcmp(value_type, "number") != 0))
+        return -1;
     for (size_t i = 0; i < publisher->binding_count; ++i) {
         if (publisher->bindings[i].group_address == group_address
             && strcmp(publisher->bindings[i].dpt, dpt) == 0
