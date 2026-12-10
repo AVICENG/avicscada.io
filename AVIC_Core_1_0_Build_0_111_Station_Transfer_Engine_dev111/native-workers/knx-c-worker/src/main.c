@@ -316,15 +316,28 @@ static void stop_socket(worker_t *worker)
     worker->reconnect_attempts = 0u;
     worker->reconnect_at_ms = 0u;
 }
-static void destroy_worker(worker_t *worker)
+static void reset_configuration(worker_t *worker)
 {
     if (worker == NULL) return;
-    stop_socket(worker);
     free(worker->bindings);
     worker->bindings = NULL;
     worker->binding_count = 0;
     avic_knx_telemetry_publisher_destroy(worker->telemetry);
     worker->telemetry = NULL;
+    worker->configured = 0;
+    worker->mode[0] = 0;
+    worker->local_port = 0u;
+    worker->remote_host[0] = 0;
+    worker->remote_port = 0u;
+    worker->connect_timeout_ms = 0u;
+    worker->multicast[0] = 0;
+}
+
+static void destroy_worker(worker_t *worker)
+{
+    if (worker == NULL) return;
+    stop_socket(worker);
+    reset_configuration(worker);
 }
 
 static int start_tunneling(worker_t *worker)
@@ -633,7 +646,12 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
         json_int_t port;
         if (!worker->ready || worker->started || mode == NULL) {
             reply_payload = error_payload("INVALID_CONFIGURATION", "READY Worker and explicit routing/tunneling mode are required");
-        } else if (strcmp(mode, "routing") == 0) {
+        } else {
+            /* A failed reconfiguration must never leave the previous profile startable. */
+            reset_configuration(worker);
+        }
+        if (worker->ready && !worker->started && mode != NULL &&
+            strcmp(mode, "routing") == 0) {
             struct in_addr group_address;
             if (!intval(payload, "local_port", &port) || port < 1 || port > 65535 ||
                 !parse_point_bindings(worker, payload) ||
@@ -643,8 +661,6 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
                 reply_payload = error_payload("INVALID_CONFIGURATION",
                     "Routing requires local_port 1..65535 and a valid KNX multicast IPv4 group");
             } else {
-                avic_knx_telemetry_publisher_destroy(worker->telemetry);
-                worker->telemetry = NULL;
                 int telemetry_status = avic_knx_telemetry_publisher_configure(
                     &worker->telemetry, payload, worker->worker_id, worker->generation);
                 if (telemetry_status < 0) {
@@ -660,7 +676,8 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
                 reply_payload = json_pack("{s:b,s:s,s:s,s:i}", "configured", 1,
                     "mode", "routing", "multicast", worker->multicast, "local_port", (int)worker->local_port);
             }
-        } else if (strcmp(mode, "tunneling") == 0) {
+        } else if (worker->ready && !worker->started && mode != NULL &&
+                   strcmp(mode, "tunneling") == 0) {
             struct in_addr remote_address;
             json_int_t remote_port, connect_timeout;
             if (remote_host == NULL || strlen(remote_host) >= sizeof(worker->remote_host) ||
@@ -672,8 +689,6 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
                 reply_payload = error_payload("INVALID_CONFIGURATION",
                     "Tunneling requires remote_host IPv4, remote_port 1..65535 and connect_timeout_ms 100..10000");
             } else {
-                avic_knx_telemetry_publisher_destroy(worker->telemetry);
-                worker->telemetry = NULL;
                 int telemetry_status = avic_knx_telemetry_publisher_configure(
                     &worker->telemetry, payload, worker->worker_id, worker->generation);
                 if (telemetry_status < 0) {
