@@ -14,7 +14,7 @@ use avic_engineering_core::{
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
     station_model::{DriverInstance, DriverManifest, NetworkKind, Point},
-    transactional_engineering_store::TransactionalEngineeringStore,
+    transactional_engineering_store::{DiscoveryInboxBatch, TransactionalEngineeringStore},
     tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
     BlockTypeRegistry,
 };
@@ -31,7 +31,7 @@ use axum::{
     http::{header, HeaderName, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
     Extension, Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -50,6 +50,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const TREE_READ_SCOPE: &str = "engineering.tree.read";
 const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
 const DRIVER_READ_SCOPE: &str = "engineering.driver.read";
+const DRIVER_CONFIGURE_SCOPE: &str = "engineering.driver.configure";
 const MAX_RUNTIME_POINT_IDS: usize = MAX_POINT_SNAPSHOT_PAGE;
 const MAX_REGISTERED_RUNTIME_STATIONS: usize = 4_096;
 
@@ -419,6 +420,19 @@ impl Drop for RegisteredStationRuntimeNode {
 }
 
 #[derive(Clone)]
+#[derive(Clone)]
+struct DiscoveryCommandContext {
+    store: TransactionalEngineeringStore,
+    registry: BlockTypeRegistry,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DiscoveryInboxCommand {
+    transaction_id: String,
+    batch: DiscoveryInboxBatch,
+}
+
 struct ApiState {
     tree: Arc<EngineeringTreeReadService>,
     runtimes: RuntimeStationRegistry,
