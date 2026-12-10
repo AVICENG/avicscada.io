@@ -425,24 +425,14 @@ static json_t *handle_discover(worker_t *w, json_t *payload, const char **kind) 
 
     for (size_t i = 0; i < unit_count; ++i) {
         int rc = -1;
-        json_t *values = json_array();
-        if (!values) {
-            json_decref(observations);
-            json_decref(non_responding);
-            *kind = "discover_error";
-            return error_payload("OUT_OF_MEMORY", "Unable to allocate Modbus probe values");
-        }
-
         if (!connect_modbus(w)) {
             close_modbus(w);
-            json_decref(values);
             json_array_append_new(non_responding, json_integer(units[i]));
             continue;
         }
         if (strcmp(w->protocol, "modbus-tcp") == 0
             && modbus_set_slave(w->modbus, units[i]) == -1) {
             close_modbus(w);
-            json_decref(values);
             json_array_append_new(non_responding, json_integer(units[i]));
             continue;
         }
@@ -458,10 +448,6 @@ static json_t *handle_discover(worker_t *w, json_t *payload, const char **kind) 
                         ? modbus_read_bits(w->modbus, (int)address, (int)count, bits)
                         : modbus_read_input_bits(w->modbus, (int)address, (int)count, bits);
                 }
-                if (rc == count) {
-                    for (int j = 0; j < rc; ++j)
-                        json_array_append_new(values, json_integer(bits[j] != 0));
-                }
                 free(bits);
             }
         } else {
@@ -475,17 +461,12 @@ static json_t *handle_discover(worker_t *w, json_t *payload, const char **kind) 
                         ? modbus_read_registers(w->modbus, (int)address, (int)count, registers)
                         : modbus_read_input_registers(w->modbus, (int)address, (int)count, registers);
                 }
-                if (rc == count) {
-                    for (int j = 0; j < rc; ++j)
-                        json_array_append_new(values, json_integer(registers[j]));
-                }
                 free(registers);
             }
         }
 
         if (rc != count) {
             close_modbus(w);
-            json_decref(values);
             json_array_append_new(non_responding, json_integer(units[i]));
             continue;
         }
@@ -510,7 +491,6 @@ static json_t *handle_discover(worker_t *w, json_t *payload, const char **kind) 
             address_written = snprintf(protocol_address, sizeof(protocol_address),
                 "%s/unit/%d", w->serial_port, units[i]);
         }
-        json_decref(values);
         if (address_written < 0 || (size_t)address_written >= sizeof(protocol_address)) {
             json_decref(observations);
             json_decref(non_responding);
