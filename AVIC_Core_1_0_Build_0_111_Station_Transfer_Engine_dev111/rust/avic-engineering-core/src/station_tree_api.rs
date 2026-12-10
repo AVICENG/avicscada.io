@@ -722,6 +722,7 @@ mod tests {
                             name: "AHU Controller".into(),
                             revision: 1,
                             protocol_address: "device:1001".into(),
+                            origin: avic_engineering_core::station_model::DeviceOrigin::Unknown,
                             verified_identity: None,
                         }],
                     }],
@@ -785,6 +786,7 @@ mod tests {
                 source_driver_id: "driver-a".into(),
                 protocol: ProtocolId("bacnet".into()),
                 protocol_address: "device:2002".into(),
+                origin: crate::station_model::DeviceOrigin::Unknown,
                 observed_at_unix_ms: 1_800_000_000_000,
                 confidence_basis_points: 8_000,
                 identity_evidence: vec![IdentityEvidence {
