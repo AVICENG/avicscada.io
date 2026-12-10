@@ -570,6 +570,7 @@ impl TransactionalEngineeringStore {
             name: request.device_name.clone(),
             revision: 1,
             protocol_address: observation.protocol_address.clone(),
+            origin: observation.origin,
             verified_identity: None,
         });
         driver.revision = driver.revision.checked_add(1).ok_or_else(|| {
