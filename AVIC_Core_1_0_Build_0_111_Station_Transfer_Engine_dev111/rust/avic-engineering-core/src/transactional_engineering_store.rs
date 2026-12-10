@@ -1549,17 +1549,20 @@ mod tests {
             .any(|node| node.kind == crate::tree_api::TreeNodeKind::Device
                 && node.node_id.ends_with("/device/modbus-device-7")
                 && node.display_name == "Modbus Simulator Unit 7"));
-        let inbox = tree
+        let station_children = tree
             .children(
                 "p",
                 &crate::tree_api::TreeQuery {
-                    parent_id: "application/a/station/s/discovery-inbox".into(),
+                    parent_id: "application/a/station/s".into(),
                     offset: 0,
                     limit: crate::tree_api::DEFAULT_PAGE_SIZE,
                 },
             )
             .unwrap();
-        assert!(inbox.nodes.is_empty());
+        assert!(!station_children
+            .nodes
+            .iter()
+            .any(|node| node.kind == crate::tree_api::TreeNodeKind::DiscoveryInboxFolder));
         fs::remove_dir_all(root).unwrap();
     }
 
