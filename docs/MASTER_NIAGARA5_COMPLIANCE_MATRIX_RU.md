@@ -2,7 +2,7 @@
 
 **Дата аудита:** 2026-12-10  
 **Кодовый срез протокольного аудита:** `32e89e5436dd46b5370ae14e70ff5556b6b957ee`  
-**HEAD с полным green CI:** `f5393bb7cc346d5ff98e3d351469d4fdd6d44a83` (10/10 workflow runs; 27/27 jobs)  
+**HEAD с полным green CI:** `32e89e5436dd46b5370ae14e70ff5556b6b957ee` (10/10 workflow runs; 27/27 jobs)  
 **PR:** [#213](https://github.com/AVICENG/avicscada.io/pull/213)  
 **Статус:** рабочая evidence-based оценка; ни один перечисленный драйвер не ACCEPTED.
 
@@ -127,7 +127,9 @@
 
 **Закрыто на текущем HEAD:** Rust WorkerRegistry provisioning для SNMP с OID → point manifest, runtime allowlist, проверкой OID и duplicate OID/point ID; secret-like поля запрещены в обычном JSON configure envelope. Linux Rust tests подтверждают эти проверки.
 
-**Остаётся следующим gate:** (1) отдельный credential handoff, привязанный к Worker/DriverInstance/Artifact Generation и не передающий secret в обычный JSON configure envelope; (2) подключение общего Worker Data Plane SDK в SNMP CMake и telemetry publisher; (3) реальный SNMPv2c GET simulator E2E до Station Runtime. После этого GETNEXT/BULK, SNMPv3 и traps/informs отдельными вертикальными срезами.### KNXnet/IP — 29.25%
+**Остаётся следующим gate:** (1) отдельный credential handoff, привязанный к Worker/DriverInstance/Artifact Generation и не передающий secret в обычный JSON configure envelope; (2) подключение общего Worker Data Plane SDK в SNMP CMake и telemetry publisher; (3) реальный SNMPv2c GET simulator E2E до Station Runtime. После этого GETNEXT/BULK, SNMPv3 и traps/informs отдельными вертикальными срезами.
+
+### KNXnet/IP — 29.25%
 
 **Подтверждено в коде и текущих проверках:**
 - Отдельный C Worker с routing/tunneling modes, KNXnet/IP codec, cEMI decode, group-address binding и DPT decoding для 1.001, 5.001, 9.001 и 14.000.
