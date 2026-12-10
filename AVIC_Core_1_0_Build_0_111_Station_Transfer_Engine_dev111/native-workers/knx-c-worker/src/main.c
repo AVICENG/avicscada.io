@@ -30,6 +30,7 @@ typedef int socket_t;
 #endif
 #include "knxnetip_codec.h"
 #include "tunneling_transport.h"
+#include "telemetry_publisher.h"
 
 #define MAX_CONTROL_FRAME (1024u * 1024u)
 #define DEFAULT_KNX_PORT 3671u
@@ -63,6 +64,7 @@ typedef struct {
     unsigned reconnect_attempts;
     uint64_t reconnect_at_ms;
     avic_knx_tunnel_transport tunnel;
+    avic_knx_telemetry_publisher *telemetry;
     point_binding_t bindings[MAX_KNX_POINT_BINDINGS];
     size_t binding_count;
 } worker_t;
@@ -407,6 +409,25 @@ static json_t *make_telegram_payload(const worker_t *worker, const avic_knx_cemi
     return payload;
 }
 
+static int publish_telegram(worker_t *worker,
+                            const avic_knx_cemi_view *cemi,
+                            const json_t *payload)
+{
+    const char *quality = strval((json_t *)payload, "quality");
+    const char *point_id = strval((json_t *)payload, "point_id");
+    const char *dpt = strval((json_t *)payload, "dpt");
+    json_t *value = json_object_get((json_t *)payload, "value");
+    const char *value_type;
+
+    if (!quality || strcmp(quality, "GOOD") != 0) return 1;
+    if (!worker->telemetry || !cemi || !cemi->destination_is_group
+        || !point_id || !dpt || !value)
+        return 0;
+    value_type = strcmp(dpt, "1.001") == 0 ? "boolean" : "number";
+    return avic_knx_telemetry_publish(worker->telemetry,
+        cemi->destination_address, dpt, point_id, value, value_type, 0u) == 1;
+}
+
 static json_t *poll_routing(worker_t *worker, unsigned timeout_ms, const char **kind)
 {
     fd_set read_set; struct timeval timeout; uint8_t datagram[AVIC_KNXNETIP_MAX_DATAGRAM];
@@ -443,8 +464,15 @@ static json_t *poll_routing(worker_t *worker, unsigned timeout_ms, const char **
     }
     char peer_text[INET_ADDRSTRLEN] = {0};
     (void)inet_ntop(AF_INET, &peer.sin_addr, peer_text, sizeof(peer_text));
+    json_t *telegram = make_telegram_payload(worker, &cemi, peer_text);
+    if (!telegram || !publish_telegram(worker, &cemi, telegram)) {
+        if (telegram) json_decref(telegram);
+        *kind = "poll_error";
+        return error_payload("DATA_PLANE_PUBLISH_FAILED",
+            "KNX telemetry was not admitted by the Rust Station Runtime ingress");
+    }
     *kind = "telegram";
-    return make_telegram_payload(worker, &cemi, peer_text);
+    return telegram;
 }
 
 static json_t *poll_tunneling(worker_t *worker, unsigned timeout_ms, const char **kind)
@@ -499,8 +527,15 @@ static json_t *poll_tunneling(worker_t *worker, unsigned timeout_ms, const char 
         return error_payload("TUNNEL_FRAME_REJECTED",
             "KNX tunneling frame failed peer, channel, sequence or cEMI validation");
     }
+    json_t *telegram = make_telegram_payload(worker, &cemi, source_ip);
+    if (!telegram || !publish_telegram(worker, &cemi, telegram)) {
+        if (telegram) json_decref(telegram);
+        *kind = "poll_error";
+        return error_payload("DATA_PLANE_PUBLISH_FAILED",
+            "KNX telemetry was not admitted by the Rust Station Runtime ingress");
+    }
     *kind = "telegram";
-    return make_telegram_payload(worker, &cemi, source_ip);
+    return telegram;
 }
 
 static int process(worker_t *worker, json_t *request, int *exit_after)
@@ -560,6 +595,15 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
                 reply_payload = error_payload("INVALID_CONFIGURATION",
                     "Routing requires local_port 1..65535 and a valid KNX multicast IPv4 group");
             } else {
+                avic_knx_telemetry_publisher_destroy(worker->telemetry);
+                worker->telemetry = NULL;
+                int telemetry_status = avic_knx_telemetry_publisher_configure(
+                    &worker->telemetry, payload, worker->worker_id, worker->generation);
+                if (telemetry_status < 0) {
+                    reply_payload = error_payload("INVALID_DATA_PLANE",
+                        "KNX point bindings require a valid generation-fenced Worker Data Plane descriptor");
+                    goto configure_done;
+                }
                 worker->local_port = (unsigned)port;
                 (void)snprintf(worker->multicast, sizeof(worker->multicast), "%s",
                     multicast == NULL ? DEFAULT_MULTICAST : multicast);
@@ -580,6 +624,15 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
                 reply_payload = error_payload("INVALID_CONFIGURATION",
                     "Tunneling requires remote_host IPv4, remote_port 1..65535 and connect_timeout_ms 100..10000");
             } else {
+                avic_knx_telemetry_publisher_destroy(worker->telemetry);
+                worker->telemetry = NULL;
+                int telemetry_status = avic_knx_telemetry_publisher_configure(
+                    &worker->telemetry, payload, worker->worker_id, worker->generation);
+                if (telemetry_status < 0) {
+                    reply_payload = error_payload("INVALID_DATA_PLANE",
+                        "KNX point bindings require a valid generation-fenced Worker Data Plane descriptor");
+                    goto configure_done;
+                }
                 (void)snprintf(worker->remote_host, sizeof(worker->remote_host), "%s", remote_host);
                 worker->remote_port = (unsigned)remote_port;
                 worker->connect_timeout_ms = (unsigned)connect_timeout;
@@ -649,6 +702,7 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
     } else {
         reply_payload = error_payload("UNKNOWN_COMMAND", "Unsupported KNX Worker command");
     }
+configure_done:
     if (reply_payload == NULL) return 0;
     json_t *reply = make_response(worker, request, reply_kind, reply_payload);
     if (reply == NULL) return 0;
@@ -687,6 +741,8 @@ int main(int argc, char **argv)
         }
     }
     stop_socket(&worker);
+    avic_knx_telemetry_publisher_destroy(worker.telemetry);
+    worker.telemetry = NULL;
 #ifdef _WIN32
     WSACleanup();
 #endif
