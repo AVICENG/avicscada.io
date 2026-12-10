@@ -511,14 +511,18 @@ static json_t *handle_discover(worker_t *w, json_t *payload, const char **kind) 
                 && json_object_set_new(observation, "observed_at_unix_ms",
                     json_integer((json_int_t)((uint64_t)observed_seconds * 1000u))) == 0
                 && json_object_set_new(observation, "confidence_basis_points",
-                    json_integer(7500)) == 0
-                && json_object_set_new(observation, "identity_evidence",
-                    identity_evidence) == 0;
-            if (observation_ok) identity_evidence = NULL;
+                    json_integer(5000)) == 0;
+            if (observation_ok) {
+                int evidence_status = json_object_set_new(
+                    observation, "identity_evidence", identity_evidence);
+                identity_evidence = NULL;
+                observation_ok = evidence_status == 0;
+            }
         }
         if (identity_evidence) json_decref(identity_evidence);
-        if (!observation_ok || json_array_append_new(observations, observation) != 0) {
-            if (observation) json_decref(observation);
+        int append_status = observation_ok ? json_array_append(observations, observation) : -1;
+        if (observation) json_decref(observation);
+        if (!observation_ok || append_status != 0) {
             json_decref(observations);
             json_decref(non_responding);
             *kind = "discover_error";
