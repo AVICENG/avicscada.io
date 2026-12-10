@@ -244,10 +244,13 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
   const device = `${driver}/device/sim-device`;
   const discoveryInbox = `${station}/discovery-inbox`;
   const observation = `${discoveryInbox}/observation/sim-discovery-1`;
+  const acceptedDevice = `${driver}/device/accepted-device`;
   const pointId = "point/sim-app/sim-station/modbus.holding.40001";
   let discoveryAccepted = false;
+  let deviceAdded = false;
   let discoveryPosts = 0;
   let discoveryProbe = null;
+  let acceptancePayload = null;
   const makeNode = (node_id, parent_id, kind, display_name, has_children) => ({
     node_id, parent_id, kind, display_name, has_children,
     object_revision: 1, project_revision: 1, config_state: "configured", capabilities: [],
@@ -283,11 +286,14 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     if (url.pathname.endsWith("/tree/children")) {
       const parent = url.searchParams.get("parent_id");
       let nodes = children.get(parent) || [];
-      if(parent === station && discoveryAccepted) {
+      if(parent === station && discoveryAccepted && !deviceAdded) {
         nodes = [...nodes, makeNode(discoveryInbox, station, "discovery_inbox_folder", "Discovery Inbox", true)];
       }
-      if(parent === discoveryInbox && discoveryAccepted) {
+      if(parent === discoveryInbox && discoveryAccepted && !deviceAdded) {
         nodes = [makeNode(observation, discoveryInbox, "discovery_observation", "modbus · 127.0.0.1:15020/unit/7", false)];
+      }
+      if(parent === driver && deviceAdded) {
+        nodes = [...nodes, makeNode(acceptedDevice, driver, "device", "modbus · 127.0.0.1:15020/unit/7", false)];
       }
       response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
       response.end(JSON.stringify({ parent_id: parent, offset: 0, limit: 100, total: nodes.length, nodes }));
@@ -325,7 +331,23 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
       discoveryAccepted = true;
       discoveryPosts += 1;
       response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-      response.end(JSON.stringify({ accepted: 1, persisted: true, generation: "generation-5" }));
+      response.end(JSON.stringify({
+        accepted: 1, persisted: true, generation: "generation-5",
+        application_revision: 1, document_revision: 2, station_revision: 2,
+        observation_ids: ["sim-discovery-1"],
+      }));
+      return;
+    }
+    if (url.pathname.endsWith("/discovery/sim-discovery-1/accept") && request.method === "POST") {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      acceptancePayload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      deviceAdded = true;
+      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      response.end(JSON.stringify({
+        accepted: true, device_id: acceptancePayload.device_id,
+        generation: "generation-6", identity_verified: false,
+      }));
       return;
     }
     if (url.pathname.endsWith("/runtime/points")) {
@@ -379,6 +401,19 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     const visibleTree = await page.locator("#tree-root").innerText();
     assert.match(visibleTree, /Discovery Inbox/);
     assert.match(visibleTree, /127\.0\.0\.1:15020\/unit\/7/);
+
+    await page.locator(".tree-row").filter({ hasText: "127.0.0.1:15020/unit/7" }).click();
+    const addDeviceButton = page.locator(".accept-discovery-action");
+    await addDeviceButton.waitFor({ state: "visible" });
+    await addDeviceButton.click();
+    await page.waitForFunction(() => Array.from(document.querySelectorAll(".tree-row")).some(row => row.textContent.includes("127.0.0.1:15020/unit/7")));
+    assert.equal(deviceAdded, true, "Workbench must submit Match/Add and refresh the canonical Driver branch");
+    assert.equal(acceptancePayload.expected_generation, "generation-5");
+    assert.equal(acceptancePayload.expected_application_revision, 1);
+    assert.equal(acceptancePayload.expected_document_revision, 2);
+    assert.equal(acceptancePayload.expected_station_revision, 2);
+    assert.match(acceptancePayload.device_id, /^device-/);
+    assert.equal(acceptancePayload.device_name, "modbus · 127.0.0.1:15020/unit/7");
 
     await mkdir("test-results", { recursive: true });
     await page.screenshot({ path: "test-results/modbus-simulator-workbench.png", fullPage: true });
