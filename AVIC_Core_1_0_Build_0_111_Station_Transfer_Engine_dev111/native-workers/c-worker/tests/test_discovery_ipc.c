@@ -199,9 +199,16 @@ static int run_acceptance(const char *worker_path, const char *simulator_path)
     }
     json_decref(response);
 
-    payload = json_pack("{s:s,s:s,s:i,s:i,s:f}",
-        "protocol", "modbus-tcp", "host", "127.0.0.1",
-        "port", 15020, "unit_id", 7, "timeout", 2.0);
+    payload = json_object();
+    if (!payload
+        || json_object_set_new(payload, "protocol", json_string("modbus-tcp")) != 0
+        || json_object_set_new(payload, "host", json_string("127.0.0.1")) != 0
+        || json_object_set_new(payload, "port", json_integer(15020)) != 0
+        || json_object_set_new(payload, "unit_id", json_integer(7)) != 0
+        || json_object_set_new(payload, "timeout", json_real(2.0)) != 0) {
+        if (payload) json_decref(payload);
+        goto cleanup;
+    }
     response = worker_request(worker_input[1], worker_output[0], 2,
         "configure", payload);
     if (!response || !response_kind_is(response, "configured")) {
@@ -231,8 +238,8 @@ static int run_acceptance(const char *worker_path, const char *simulator_path)
     }
 
     json_t *body = json_object_get(response, "payload");
-    json_t *observations = json_object_get(body, "observations");
-    json_t *non_responding = json_object_get(body, "non_responding_unit_ids");
+    json_t *observations = body ? json_object_get(body, "observations") : NULL;
+    json_t *non_responding = body ? json_object_get(body, "non_responding_unit_ids") : NULL;
     json_t *candidate = json_is_array(observations)
         ? json_array_get(observations, 0) : NULL;
     const char *address = candidate
