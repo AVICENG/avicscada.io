@@ -832,11 +832,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            scheduler.activate_worker_session(
-                "worker-rebind",
-                12,
-                "session-worker-rebind-third",
-            ),
+            scheduler.activate_worker_session("worker-rebind", 12, "session-worker-rebind-third",),
             Err(AcquisitionSchedulerError::WorkerEpochNotAdvanced),
         );
 
