@@ -13,6 +13,8 @@ pub mod ingress_journal;
 #[path = "ingress_journal_store.rs"]
 pub mod ingress_journal_store;
 
+use crate::command_channel::{CommandDispatchFrame, TrustedCommandBinding};
+use crate::command_ledger::{CommandLedgerError, CommandLedgerRecovery, CommandLedgerStore};
 use crate::control_protocol::{
     ControlEnvelope, ControlMessageType, ControlProtocolError, CONTROL_PROTOCOL_VERSION,
 };
@@ -199,10 +201,26 @@ pub enum RuntimeTransitionError {
     DeploymentIdentityMismatch,
 }
 
+
+/// Errors returned by the Station-owned durable command reservation boundary.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RuntimeCommandLedgerError {
+    InvalidRuntimeState(StationRuntimeState),
+    NotConfigured,
+    StationOrGenerationMismatch,
+    Ledger(CommandLedgerError),
+}
+
+impl From<CommandLedgerError> for RuntimeCommandLedgerError {
+    fn from(value: CommandLedgerError) -> Self { Self::Ledger(value) }
+}
+
 /// Single-writer Point/Signal state owned by one Station Runtime instance.
 /// Mutation requires &mut self; readers obtain consistent cloned snapshots.
 #[derive(Debug)]
 pub struct StationRuntime {
+    /// Durable command ID/correlation reservations; owned by this Station Runtime.
+    command_ledger: Option<CommandLedgerStore>,
     station_id: String,
     generation: u64,
     /// Set once from the sealed verified Manifest set before activation.
@@ -255,6 +273,7 @@ impl StationRuntime {
             return Err(RuntimeTransitionError::InvalidGeneration);
         }
         Ok(Self {
+            command_ledger: None,
             station_id,
             generation,
             deployment_identity: None,
@@ -520,6 +539,47 @@ impl StationRuntime {
             self.points.insert(point_id, point);
         }
         Ok(result)
+    }
+
+    /// Attach the durable command ledger before activation. The path must be
+    /// supplied by trusted Host configuration, never by an API request.
+    pub fn attach_command_ledger(
+        &mut self,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<CommandLedgerRecovery, RuntimeCommandLedgerError> {
+        if self.state != StationRuntimeState::Prepared || self.command_ledger.is_some() {
+            return Err(RuntimeCommandLedgerError::InvalidRuntimeState(self.state));
+        }
+        let (ledger, recovery) = CommandLedgerStore::open(path, self.station_id.clone())?;
+        self.command_ledger = Some(ledger);
+        Ok(recovery)
+    }
+
+    /// Persist and sync the command reservation before the caller may write
+    /// any bytes to an authenticated Worker command transport.
+    pub fn reserve_command_before_dispatch(
+        &mut self,
+        frame: &CommandDispatchFrame,
+        binding: &TrustedCommandBinding,
+        now_monotonic_ns: u64,
+    ) -> Result<u64, RuntimeCommandLedgerError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(RuntimeCommandLedgerError::InvalidRuntimeState(self.state));
+        }
+        if binding.station_id != self.station_id
+            || binding.generation != self.generation
+            || frame.station_id != self.station_id
+            || frame.generation != self.generation
+        {
+            return Err(RuntimeCommandLedgerError::StationOrGenerationMismatch);
+        }
+        let ledger = self.command_ledger.as_mut()
+            .ok_or(RuntimeCommandLedgerError::NotConfigured)?;
+        Ok(ledger.reserve(frame, binding, now_monotonic_ns)?)
+    }
+
+    pub fn command_reservation_count(&self) -> Option<usize> {
+        self.command_ledger.as_ref().map(CommandLedgerStore::reservation_count)
     }
 
     pub fn station_id(&self) -> &str {
@@ -2493,6 +2553,97 @@ mod tests {
             runtime.apply_supervisor_control_frame(session_id, &stale_revoke, 104),
             Err(RuntimeControlError::UnknownSession(session_id.to_owned()))
         );
+    }
+
+    #[test]
+    fn station_runtime_durably_reserves_command_before_dispatch() {
+        use crate::command_channel::{ModbusWriteValue, ProtocolWrite, COMMAND_CHANNEL_MAJOR};
+        use std::fs;
+
+        let path = std::env::temp_dir().join(format!(
+            "avic-station-command-ledger-{}-{}.jsonl",
+            std::process::id(),
+            901
+        ));
+        let _ = fs::remove_file(&path);
+        let mut runtime = StationRuntime::new("station-a", 7).unwrap();
+        let recovery = runtime.attach_command_ledger(&path).unwrap();
+        assert_eq!(recovery.reservation_count, 0);
+        assert_eq!(
+            runtime.reserve_command_before_dispatch(
+                &CommandDispatchFrame {
+                    protocol_major: COMMAND_CHANNEL_MAJOR,
+                    protocol_minor: 0,
+                    command_id: "cmd-runtime-1".into(),
+                    correlation_id: "corr-runtime-1".into(),
+                    worker_id: "worker-1".into(),
+                    driver_instance_id: "driver-1".into(),
+                    station_id: "station-a".into(),
+                    artifact_id: "artifact-1".into(),
+                    lease_id: "lease-1".into(),
+                    point_id: "ahu.sat".into(),
+                    generation: 7,
+                    fencing_epoch: 3,
+                    deadline_monotonic_ns: 10_000,
+                    operation: ProtocolWrite::Modbus {
+                        unit_id: 1,
+                        function_code: 6,
+                        address: 10,
+                        value: ModbusWriteValue::Register(123),
+                    },
+                },
+                &TrustedCommandBinding {
+                    worker_id: "worker-1".into(),
+                    driver_instance_id: "driver-1".into(),
+                    station_id: "station-a".into(),
+                    artifact_id: "artifact-1".into(),
+                    lease_id: "lease-1".into(),
+                    generation: 7,
+                    fencing_epoch: 3,
+                },
+                1,
+            ),
+            Err(RuntimeCommandLedgerError::InvalidRuntimeState(StationRuntimeState::Prepared))
+        );
+        runtime.start().unwrap();
+        let frame = CommandDispatchFrame {
+            protocol_major: COMMAND_CHANNEL_MAJOR,
+            protocol_minor: 0,
+            command_id: "cmd-runtime-1".into(),
+            correlation_id: "corr-runtime-1".into(),
+            worker_id: "worker-1".into(),
+            driver_instance_id: "driver-1".into(),
+            station_id: "station-a".into(),
+            artifact_id: "artifact-1".into(),
+            lease_id: "lease-1".into(),
+            point_id: "ahu.sat".into(),
+            generation: 7,
+            fencing_epoch: 3,
+            deadline_monotonic_ns: 10_000,
+            operation: ProtocolWrite::Modbus {
+                unit_id: 1,
+                function_code: 6,
+                address: 10,
+                value: ModbusWriteValue::Register(123),
+            },
+        };
+        let binding = TrustedCommandBinding {
+            worker_id: "worker-1".into(),
+            driver_instance_id: "driver-1".into(),
+            station_id: "station-a".into(),
+            artifact_id: "artifact-1".into(),
+            lease_id: "lease-1".into(),
+            generation: 7,
+            fencing_epoch: 3,
+        };
+        assert_eq!(runtime.reserve_command_before_dispatch(&frame, &binding, 1), Ok(1));
+        assert_eq!(runtime.command_reservation_count(), Some(1));
+        assert_eq!(
+            runtime.reserve_command_before_dispatch(&frame, &binding, 1),
+            Err(RuntimeCommandLedgerError::Ledger(CommandLedgerError::DuplicateCommand))
+        );
+        drop(runtime);
+        let _ = fs::remove_file(&path);
     }
 
     #[test]
