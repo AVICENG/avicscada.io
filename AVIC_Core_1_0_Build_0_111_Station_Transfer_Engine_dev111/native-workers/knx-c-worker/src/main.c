@@ -452,13 +452,28 @@ static int publish_telegram(worker_t *worker,
     json_t *value = json_object_get((json_t *)payload, "value");
     const char *value_type;
 
-    if (!quality || strcmp(quality, "GOOD") != 0) return 1;
+    const char *publish_quality;
+    if (!quality) return 0;
+    if (strcmp(quality, "NOT_BOUND") == 0 || strcmp(quality, "NO_VALUE") == 0)
+        return 1;
     if (!worker->telemetry || !cemi || !cemi->destination_is_group
-        || !point_id || !dpt || !value)
+        || !point_id || !dpt)
         return 0;
-    value_type = strcmp(dpt, "1.001") == 0 ? "boolean" : "number";
+    if (strcmp(quality, "GOOD") == 0) {
+        if (!value) return 0;
+        value_type = strcmp(dpt, "1.001") == 0 ? "boolean" : "number";
+        publish_quality = "GOOD";
+    } else if (strcmp(quality, "BAD_VALUE") == 0
+               || strcmp(quality, "UNSUPPORTED_DPT") == 0) {
+        value = json_null();
+        value_type = "null";
+        publish_quality = "BAD";
+    } else {
+        return 0;
+    }
     return avic_knx_telemetry_publish(worker->telemetry,
-        cemi->destination_address, dpt, point_id, value, value_type, 0u) == 1;
+        cemi->destination_address, dpt, point_id, value, value_type,
+        publish_quality, 0u) == 1;
 }
 
 static json_t *poll_routing(worker_t *worker, unsigned timeout_ms, const char **kind)
