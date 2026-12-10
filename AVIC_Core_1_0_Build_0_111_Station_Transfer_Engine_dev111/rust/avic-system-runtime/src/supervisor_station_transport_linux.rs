@@ -1,7 +1,8 @@
 //! Linux Supervisor -> Station Runtime authenticated UDS transport.
 //!
-//! The connector verifies kernel SO_PEERCRED before returning a stream and
-//! applies one absolute deadline to the complete handshake I/O lifetime.
+//! The connector verifies kernel SO_PEERCRED and the Runtime process start
+//! token before returning a stream, and applies one absolute deadline to the
+//! complete handshake I/O lifetime.
 
 use crate::control_sync::ProcessIdentity;
 use crate::session_auth::SessionContext;
@@ -17,6 +18,8 @@ use std::time::{Duration, Instant};
 pub struct LinuxStationRuntimeTransportConfig {
     pub socket_path: PathBuf,
     pub expected_runtime_pid: u32,
+    /// Linux /proc starttime token captured from the trusted Runtime process.
+    pub expected_runtime_start_token: u64,
     pub expected_runtime_uid: u32,
     pub expected_runtime_gid: u32,
     pub absolute_deadline: Duration,
@@ -26,6 +29,7 @@ impl LinuxStationRuntimeTransportConfig {
     fn validate(&self) -> io::Result<()> {
         if !self.socket_path.is_absolute()
             || self.expected_runtime_pid == 0
+            || self.expected_runtime_start_token == 0
             || self.absolute_deadline.is_zero()
             || self.absolute_deadline > Duration::from_secs(30)
         {
@@ -92,6 +96,20 @@ impl StationRuntimeTransportConnector for LinuxStationRuntimeTransportConnector 
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "Station Runtime SO_PEERCRED identity mismatch",
+            ));
+        }
+        // SO_PEERCRED pins the peer PID/UID/GID at connect time. Bind that PID
+        // to the expected kernel starttime as well, so PID reuse cannot satisfy
+        // the Runtime identity check.
+        let runtime_identity = ProcessIdentity {
+            pid: peer.pid as u32,
+            start_token: self.config.expected_runtime_start_token,
+            executable_sha256: "0".repeat(64),
+        };
+        if !crate::process_host::verify_process_start_token(&runtime_identity)? {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station Runtime process-generation identity mismatch",
             ));
         }
         stream.set_nonblocking(true)?;
@@ -286,6 +304,17 @@ mod tests {
     use std::os::unix::net::{UnixListener, UnixStream as StdUnixStream};
     use std::thread;
 
+    fn current_process_start_token() -> u64 {
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", std::process::id())).unwrap();
+        let close = stat.rfind(')').unwrap();
+        stat[close + 1..]
+            .split_whitespace()
+            .nth(19)
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
+
     #[test]
     fn poll_readiness_obeys_absolute_deadline() {
         let (stream, _peer) = StdUnixStream::pair().unwrap();
@@ -323,6 +352,7 @@ mod tests {
         let config = LinuxStationRuntimeTransportConfig {
             socket_path: path.clone(),
             expected_runtime_pid: std::process::id(),
+            expected_runtime_start_token: current_process_start_token(),
             expected_runtime_uid: unsafe { libc::geteuid() },
             expected_runtime_gid: unsafe { libc::getegid() },
             absolute_deadline: Duration::from_secs(2),
@@ -363,6 +393,7 @@ mod tests {
         let config = LinuxStationRuntimeTransportConfig {
             socket_path: path.clone(),
             expected_runtime_pid: std::process::id().saturating_add(1),
+            expected_runtime_start_token: current_process_start_token(),
             expected_runtime_uid: unsafe { libc::geteuid() },
             expected_runtime_gid: unsafe { libc::getegid() },
             absolute_deadline: Duration::from_secs(2),
