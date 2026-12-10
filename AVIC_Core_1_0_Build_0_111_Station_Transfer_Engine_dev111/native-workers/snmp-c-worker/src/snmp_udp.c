@@ -23,6 +23,7 @@ static void close_socket(avic_socket s) { closesocket(s); }
 #include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/select.h>
 #include <sys/uio.h>
 #include <sys/time.h>
 #include <sys/types.h>
@@ -40,20 +41,6 @@ static uint64_t monotonic_milliseconds(void) {
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0u;
     return (uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u;
-#endif
-}
-
-static int set_receive_timeout(avic_socket socket_handle, uint32_t timeout_ms) {
-#ifdef _WIN32
-    DWORD timeout = (DWORD)timeout_ms;
-    return setsockopt(socket_handle, SOL_SOCKET, SO_RCVTIMEO,
-                      (const char *)&timeout, (int)sizeof(timeout));
-#else
-    struct timeval timeout;
-    timeout.tv_sec = (time_t)(timeout_ms / 1000u);
-    timeout.tv_usec = (suseconds_t)((timeout_ms % 1000u) * 1000u);
-    return setsockopt(socket_handle, SOL_SOCKET, SO_RCVTIMEO,
-                      &timeout, sizeof(timeout));
 #endif
 }
 
@@ -361,7 +348,8 @@ avic_snmp_udp_status avic_snmp_udp_exchange(avic_snmp_udp *t,
     for (;;) {
         struct sockaddr_storage source;
         uint64_t remaining_ms;
-        uint32_t receive_timeout_ms;
+        struct timeval wait_timeout;
+        fd_set read_fds;
 #ifdef _WIN32
         int source_length = (int)sizeof(source);
 #else
@@ -379,13 +367,39 @@ avic_snmp_udp_status avic_snmp_udp_exchange(avic_snmp_udp *t,
             return AVIC_SNMP_UDP_TIMEOUT;
         }
         remaining_ms = deadline_ms - now_ms;
-        receive_timeout_ms = remaining_ms > UINT32_MAX
-            ? UINT32_MAX : (uint32_t)remaining_ms;
-        if (receive_timeout_ms == 0u) receive_timeout_ms = 1u;
-        if (set_receive_timeout(s, receive_timeout_ms) != 0) {
-            t->last_native_error = (int32_t)socket_error();
-            return AVIC_SNMP_UDP_IO_ERROR;
+        wait_timeout.tv_sec = (time_t)(remaining_ms / 1000u);
+        wait_timeout.tv_usec = (suseconds_t)((remaining_ms % 1000u) * 1000u);
+        FD_ZERO(&read_fds);
+        FD_SET(s, &read_fds);
+#ifdef _WIN32
+        {
+            int ready = select(0, &read_fds, NULL, NULL, &wait_timeout);
+            if (ready == SOCKET_ERROR) {
+                int error = socket_error();
+                t->last_native_error = (int32_t)error;
+                if (error == WSAEINTR) continue;
+                return AVIC_SNMP_UDP_IO_ERROR;
+            }
+            if (ready == 0) {
+                t->last_native_error = WSAETIMEDOUT;
+                return AVIC_SNMP_UDP_TIMEOUT;
+            }
         }
+#else
+        {
+            int ready = select(s + 1, &read_fds, NULL, NULL, &wait_timeout);
+            if (ready < 0) {
+                int error = socket_error();
+                if (error == EINTR) continue;
+                t->last_native_error = (int32_t)error;
+                return AVIC_SNMP_UDP_IO_ERROR;
+            }
+            if (ready == 0) {
+                t->last_native_error = ETIMEDOUT;
+                return AVIC_SNMP_UDP_TIMEOUT;
+            }
+        }
+#endif
         memset(&source, 0, sizeof(source));
 #ifdef _WIN32
         received = recvfrom(s, (char *)datagram, (int)sizeof(datagram), 0,
@@ -399,8 +413,8 @@ avic_snmp_udp_status avic_snmp_udp_exchange(avic_snmp_udp *t,
                 count_rejected_peer(t);
                 continue;
             }
-            return (error == WSAETIMEDOUT || error == WSAEWOULDBLOCK)
-                ? AVIC_SNMP_UDP_TIMEOUT : AVIC_SNMP_UDP_IO_ERROR;
+            if (error == WSAEINTR || error == WSAEWOULDBLOCK) continue;
+            return AVIC_SNMP_UDP_IO_ERROR;
         }
 #else
         memset(&message, 0, sizeof(message));
@@ -413,9 +427,10 @@ avic_snmp_udp_status avic_snmp_udp_exchange(avic_snmp_udp *t,
         received = recvmsg(s, &message, MSG_TRUNC);
         if (received < 0) {
             int error = socket_error();
+            if (error == EINTR || error == EAGAIN || error == EWOULDBLOCK)
+                continue;
             t->last_native_error = (int32_t)error;
-            return (error == EAGAIN || error == EWOULDBLOCK || error == ETIMEDOUT)
-                ? AVIC_SNMP_UDP_TIMEOUT : AVIC_SNMP_UDP_IO_ERROR;
+            return AVIC_SNMP_UDP_IO_ERROR;
         }
         if (!same_peer(&expected_peer, &source)) {
             count_rejected_peer(t);

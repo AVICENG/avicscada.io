@@ -1639,8 +1639,8 @@ mod windows_trust_io {
 
                 // Keep explicit broad-principal detection as a stable,
                 // more-specific diagnostic for the common insecure ACL case.
-                let broad =
-                    sid_equal_bounded(sid_ptr, sids.users) || sid_equal_bounded(sid_ptr, sids.world);
+                let broad = sid_equal_bounded(sid_ptr, sids.users)
+                    || sid_equal_bounded(sid_ptr, sids.world);
                 if is_forbidden_broad_principal_with_mask(mask, broad, forbidden_mask) {
                     return Err(ArtifactResolveError::InvalidTrustConfig(
                         "windows_acl_broad_principal_write_access",
