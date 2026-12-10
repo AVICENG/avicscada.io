@@ -2542,7 +2542,7 @@ impl WorkerSupervisor {
         }
         let sent_at = utc_rfc3339_now();
         let message_id = deterministic_uuid(&format!(
-            "worker-command:{id}:{sequence}:{}:{}",
+            "worker-command:{id}:{generation}:{sequence}:{}:{}",
             sent_at, self.supervisor_epoch
         ));
         let body = serde_json::to_vec(&serde_json::json!({
