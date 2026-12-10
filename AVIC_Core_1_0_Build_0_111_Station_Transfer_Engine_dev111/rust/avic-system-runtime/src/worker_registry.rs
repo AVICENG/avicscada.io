@@ -1134,6 +1134,27 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         assert!(parse_runtime_profile("python").is_err());
     }
+
+    #[test]
+    fn validates_snmp_oid_arc_ranges_and_canonical_form() {
+        assert_eq!(parse_snmp_oid("1.3.6.1.2.1.1.3.0"), Some(vec![1, 3, 6, 1, 2, 1, 1, 3, 0]));
+        assert_eq!(parse_snmp_oid(".1.3.6.1.2.1.1.3.0"), Some(vec![1, 3, 6, 1, 2, 1, 1, 3, 0]));
+        for invalid_oid in [
+            "",
+            ".",
+            "1",
+            "3.6.1",
+            "1.40.6",
+            "1..3",
+            "1.03.6",
+            "1.-3.6",
+            "1.3.4294967296",
+            "2.4294967295.1",
+            "1.3.6.1.2.1.1.3.0.1.2.3.4.5.6.7.8.9.10.11.12.13.14.15.16.17.18.19.20.21.22.23.24.25.26.27.28.29.30.31.32.33.34.35.36.37.38.39.40.41.42.43.44.45.46.47.48.49.50.51.52.53.54.55.56.57.58.59.60.61.62.63.64",
+        ] {
+            assert!(parse_snmp_oid(invalid_oid).is_none(), "{invalid_oid}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1336,6 +1357,38 @@ mod registry_load_tests {
     }
 
     #[cfg(unix)]
+    fn fixture_with_snmp_profile() -> (PathBuf, String, PathBuf) {
+        let (directory, _, config_path) = fixture(serde_json::json!({
+            "protocol": "snmp",
+            "host": "127.0.0.1",
+            "port": 161,
+            "timeout_ms": 1000,
+            "security_profile_id": "device-auth-01"
+        }));
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+        document["version"] = serde_json::json!(2);
+        document["workers"][0]["identity"]["driver_id"] = serde_json::json!("snmp");
+        document["profiles"] = serde_json::json!([{
+            "profile_id": "snmp-v2c-v1",
+            "template_worker_id": "logical-worker-1",
+            "driver_id": "snmp",
+            "config_schema_version": 1,
+            "config_schema": {
+                "protocol": "string",
+                "host": "string",
+                "port": "unsigned_integer",
+                "timeout_ms": "unsigned_integer",
+                "security_profile_id": "string"
+            }
+        }]);
+        let bytes = serde_json::to_vec(&document).unwrap();
+        fs::write(&config_path, &bytes).unwrap();
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        (directory, digest, config_path)
+    }
+
+    #[cfg(unix)]
     #[test]
     fn loads_profile_only_from_trusted_native_template_and_validates_exact_schema() {
         let (directory, digest, config_path) = fixture_with_profiles();
@@ -1361,6 +1414,67 @@ mod registry_load_tests {
         }))
         .unwrap();
         profile.validate_instance(&descriptor).unwrap();
+        cleanup_fixture(&directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn provisions_snmp_oid_manifest_and_rejects_duplicate_or_malformed_oids() {
+        let (directory, digest, config_path) = fixture_with_snmp_profile();
+        let registry = WorkerRegistry::load(&config_path, &digest).unwrap();
+        let descriptor = DriverInstanceDescriptor::parse(&serde_json::json!({
+            "profile_id": "snmp-v2c-v1",
+            "installation_id": "install-snmp",
+            "project_id": "project-snmp",
+            "station_id": "station-snmp",
+            "driver_instance_id": "snmp-device-1",
+            "generation": 7,
+            "config_schema_version": 1,
+            "config": {
+                "protocol": "snmp",
+                "host": "127.0.0.1",
+                "port": 161,
+                "timeout_ms": 1000,
+                "security_profile_id": "device-auth-01"
+            }
+        }))
+        .unwrap();
+        let mut prepared = registry.prepare_instance(&descriptor).unwrap();
+        let descriptor = serde_json::json!({
+            "endpoint": "/run/avic/station/worker.sock",
+            "expected_server_pid": std::process::id(),
+            "expected_server_uid": unsafe { libc::geteuid() },
+            "expected_server_gid": unsafe { libc::getegid() },
+            "connect_timeout_ms": 1000,
+            "io_timeout_ms": 2000,
+            "worker_id": prepared.spec.expected_scope.worker_id.clone(),
+            "generation": 12,
+            "runtime_generation": 99,
+            "epoch": 99,
+            "session_id": "session-snmp-99"
+        });
+        let manifest = serde_json::json!([
+            {"oid": "1.3.6.1.2.1.1.3.0", "point_id": "system.uptime"},
+            {"oid": "1.3.6.1.2.1.1.5.0", "point_id": "system.name"}
+        ]);
+        let allowlist = prepared
+            .inject_data_plane_provisioning(descriptor.clone(), manifest.clone())
+            .unwrap();
+        assert_eq!(allowlist, vec!["system.name", "system.uptime"]);
+        assert_eq!(
+            prepared.spec.initial_config.as_ref().unwrap()["point_bindings"],
+            manifest
+        );
+
+        let mut duplicate = registry.prepare_instance(&descriptor_for_snmp(&registry)).unwrap();
+        let duplicate_manifest = serde_json::json!([
+            {"oid": "1.3.6.1.2.1.1.3.0", "point_id": "system.uptime"},
+            {"oid": ".1.3.6.1.2.1.1.3.0", "point_id": "system.uptime.alias"}
+        ]);
+        assert!(duplicate
+            .inject_data_plane_provisioning(descriptor, duplicate_manifest)
+            .is_err());
+        assert!(!duplicate.spec.initial_config.as_ref().unwrap().as_object().unwrap().contains_key("data_plane"));
         cleanup_fixture(&directory);
     }
 
