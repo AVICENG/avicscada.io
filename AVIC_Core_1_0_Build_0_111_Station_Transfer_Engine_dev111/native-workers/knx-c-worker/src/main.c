@@ -35,7 +35,7 @@ typedef int socket_t;
 #define MAX_CONTROL_FRAME (1024u * 1024u)
 #define DEFAULT_KNX_PORT 3671u
 #define DEFAULT_MULTICAST "224.0.23.12"
-#define MAX_KNX_POINT_BINDINGS 512u
+#define MAX_KNX_POINT_BINDINGS 4096u
 
 typedef struct {
     char point_id[129];
@@ -65,7 +65,7 @@ typedef struct {
     uint64_t reconnect_at_ms;
     avic_knx_tunnel_transport tunnel;
     avic_knx_telemetry_publisher *telemetry;
-    point_binding_t bindings[MAX_KNX_POINT_BINDINGS];
+    point_binding_t *bindings;
     size_t binding_count;
 } worker_t;
 
@@ -177,35 +177,57 @@ static int copy_scope(worker_t *worker, json_t *request)
 static int parse_point_bindings(worker_t *worker, json_t *configuration)
 {
     json_t *items = json_object_get(configuration, "point_bindings");
-    worker->binding_count = 0;
-    if (items == NULL) return 1;
-    if (!json_is_array(items) || json_array_size(items) > MAX_KNX_POINT_BINDINGS) return 0;
-    size_t count = json_array_size(items);
+    point_binding_t *bindings = NULL;
+    size_t count = 0;
+
+    if (items == NULL) {
+        free(worker->bindings);
+        worker->bindings = NULL;
+        worker->binding_count = 0;
+        return 1;
+    }
+    if (!json_is_array(items) || json_array_size(items) > MAX_KNX_POINT_BINDINGS)
+        return 0;
+
+    count = json_array_size(items);
+    if (count > 0) {
+        bindings = (point_binding_t *)calloc(count, sizeof(*bindings));
+        if (bindings == NULL) return 0;
+    }
     for (size_t i = 0; i < count; ++i) {
         json_t *item = json_array_get(items, i);
         const char *point_id;
         const char *dpt;
         json_int_t group_address;
-        if (!json_is_object(item)) return 0;
+        if (!json_is_object(item)) goto fail;
         point_id = strval(item, "point_id");
         dpt = strval(item, "dpt");
         if (point_id == NULL || point_id[0] == 0 ||
-            strlen(point_id) >= sizeof(worker->bindings[0].point_id) ||
-            dpt == NULL || strlen(dpt) >= sizeof(worker->bindings[0].dpt) ||
+            strlen(point_id) >= sizeof(bindings[0].point_id) ||
+            dpt == NULL || strlen(dpt) >= sizeof(bindings[0].dpt) ||
             !intval(item, "group_address", &group_address) ||
             group_address < 0 || group_address > 65535 ||
             (strcmp(dpt, "1.001") != 0 && strcmp(dpt, "5.001") != 0 &&
-             strcmp(dpt, "9.001") != 0 && strcmp(dpt, "14.000") != 0)) return 0;
-        for (size_t j = 0; j < worker->binding_count; ++j) {
-            if (worker->bindings[j].group_address == (uint16_t)group_address ||
-                strcmp(worker->bindings[j].point_id, point_id) == 0) return 0;
+             strcmp(dpt, "9.001") != 0 && strcmp(dpt, "14.000") != 0))
+            goto fail;
+        for (size_t j = 0; j < i; ++j) {
+            if (bindings[j].group_address == (uint16_t)group_address ||
+                strcmp(bindings[j].point_id, point_id) == 0)
+                goto fail;
         }
-        point_binding_t *binding = &worker->bindings[worker->binding_count++];
-        (void)snprintf(binding->point_id, sizeof(binding->point_id), "%s", point_id);
-        (void)snprintf(binding->dpt, sizeof(binding->dpt), "%s", dpt);
-        binding->group_address = (uint16_t)group_address;
+        (void)snprintf(bindings[i].point_id, sizeof(bindings[i].point_id), "%s", point_id);
+        (void)snprintf(bindings[i].dpt, sizeof(bindings[i].dpt), "%s", dpt);
+        bindings[i].group_address = (uint16_t)group_address;
     }
+
+    free(worker->bindings);
+    worker->bindings = bindings;
+    worker->binding_count = count;
     return 1;
+
+fail:
+    free(bindings);
+    return 0;
 }
 
 static const point_binding_t *find_point_binding(const worker_t *worker, uint16_t group_address)
@@ -741,6 +763,9 @@ int main(int argc, char **argv)
         }
     }
     stop_socket(&worker);
+    free(worker.bindings);
+    worker.bindings = NULL;
+    worker.binding_count = 0;
     avic_knx_telemetry_publisher_destroy(worker.telemetry);
     worker.telemetry = NULL;
 #ifdef _WIN32
