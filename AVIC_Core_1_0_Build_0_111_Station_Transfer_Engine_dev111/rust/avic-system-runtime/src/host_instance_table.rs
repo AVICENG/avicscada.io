@@ -1181,7 +1181,7 @@ mod tests {
                     point_ids: vec!["ahu.supply_temp".into()],
                     fbd_input_bindings: Vec::new(),
                     serial_config: None,
-                        acquisition_plan: None,
+                    acquisition_plan: None,
                 },
             )
             .unwrap();
@@ -1537,7 +1537,7 @@ mod tests {
                         point_ids: vec!["ahu.supply_temp".into()],
                         fbd_input_bindings: Vec::new(),
                         serial_config: None,
-                    acquisition_plan: None,
+                        acquisition_plan: None,
                     },
                 )
                 .unwrap();
