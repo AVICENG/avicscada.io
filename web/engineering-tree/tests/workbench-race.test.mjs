@@ -406,7 +406,7 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     const addDeviceButton = page.locator(".accept-discovery-action");
     await addDeviceButton.waitFor({ state: "visible" });
     await addDeviceButton.click();
-    await page.waitForFunction(() => Array.from(document.querySelectorAll(".tree-row")).some(row => row.textContent.includes("127.0.0.1:15020/unit/7")));
+    await page.waitForFunction(() => Array.from(document.querySelectorAll(".tree-row")).some(row => row.dataset.nodeId.endsWith("/device/accepted-device")));
     assert.equal(deviceAdded, true, "Workbench must submit Match/Add and refresh the canonical Driver branch");
     assert.equal(acceptancePayload.expected_generation, "generation-5");
     assert.equal(acceptancePayload.expected_application_revision, 1);
