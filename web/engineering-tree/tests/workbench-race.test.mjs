@@ -365,8 +365,9 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     await pointRow.waitFor({ state: "visible" });
     await expectText(pointRow, /21\.5 good/);
 
-    // Exercise the Workbench discovery action and verify that the accepted
-    // candidate is surfaced in the Discovery Inbox branch after refresh.
+    // The HTTP fixture models a candidate persisted by Rust Engineering API.
+    // Simulator -> C Worker transport is covered separately by the native CTest.
+    // Verify that the Workbench discovery action reveals the persisted Inbox row.
     await page.locator(".tree-row").filter({ hasText: "Modbus TCP C Worker" }).first().click();
     const discoverButton = page.locator(".discovery-action");
     await discoverButton.waitFor({ state: "visible" });
