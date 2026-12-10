@@ -9,8 +9,9 @@
 
 use crate::command_admission::{AdmittedCommand, CommandValue};
 use crate::command_channel::{
-    write_command_frame, read_device_result_frame, BacnetWriteValue, CommandChannelError,
-    CommandDeviceResult, CommandDispatchFrame, ModbusWriteValue, ProtocolWrite, TrustedCommandBinding,
+    read_device_result_frame, write_command_frame, BacnetWriteValue, CommandChannelError,
+    CommandDeviceResult, CommandDispatchFrame, ModbusWriteValue, ProtocolWrite,
+    TrustedCommandBinding,
 };
 use crate::control_sync::ProcessIdentity;
 use crate::station_runtime::{RuntimeCommandLedgerError, StationRuntime};
@@ -89,13 +90,20 @@ impl CommandUdsServer {
     /// exist, be canonical, and be private to the Runtime Host service.
     pub fn bind(config: CommandUdsConfig) -> Result<Self, CommandUdsError> {
         if !config.socket_path.is_absolute()
-            || config.socket_path.components().any(|part| matches!(part, Component::ParentDir))
+            || config
+                .socket_path
+                .components()
+                .any(|part| matches!(part, Component::ParentDir))
             || config.io_timeout.is_zero()
             || config.io_timeout > MAX_COMMAND_TIMEOUT
             || config.worker_process.pid == 0
             || config.worker_process.start_token == 0
             || config.worker_process.executable_sha256.len() != 64
-            || !config.worker_process.executable_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+            || !config
+                .worker_process
+                .executable_sha256
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit())
             || config.binding.worker_id.trim().is_empty()
             || config.binding.station_id.trim().is_empty()
             || config.binding.generation == 0
@@ -103,7 +111,10 @@ impl CommandUdsServer {
         {
             return Err(CommandUdsError::InvalidConfiguration);
         }
-        let parent = config.socket_path.parent().ok_or(CommandUdsError::InvalidConfiguration)?;
+        let parent = config
+            .socket_path
+            .parent()
+            .ok_or(CommandUdsError::InvalidConfiguration)?;
         let canonical_parent = fs::canonicalize(parent).map_err(io_error)?;
         if canonical_parent.as_path() != parent {
             return Err(CommandUdsError::UnsafeRuntimeDirectory);
@@ -172,7 +183,9 @@ impl CommandUdsServer {
             || admitted.fencing_epoch != frame.fencing_epoch
             || !admitted_value_matches_protocol(admitted.value, &frame.operation)
         {
-            return Err(CommandUdsError::Channel(CommandChannelError::BindingMismatch));
+            return Err(CommandUdsError::Channel(
+                CommandChannelError::BindingMismatch,
+            ));
         }
         let reservation = runtime
             .reserve_command_before_dispatch(frame, &self.binding, now_monotonic_ns)
@@ -186,11 +199,10 @@ impl CommandUdsServer {
         frame: &CommandDispatchFrame,
         now_monotonic_ns: u64,
     ) -> Result<CommandDeviceResult, CommandUdsError> {
-        frame.validate(&self.binding, now_monotonic_ns)
+        frame
+            .validate(&self.binding, now_monotonic_ns)
             .map_err(CommandUdsError::Channel)?;
-        if !crate::process_host::verify_process_identity(&self.worker_process)
-            .map_err(io_error)?
-        {
+        if !crate::process_host::verify_process_identity(&self.worker_process).map_err(io_error)? {
             return Err(CommandUdsError::ProcessIdentityMismatch);
         }
         let started = Instant::now();
@@ -207,67 +219,108 @@ impl CommandUdsServer {
                 Err(error) => return Err(io_error(error)),
             }
         };
-        let peer = peer_credentials(&stream).map_err(|_| CommandUdsError::PeerCredentialsUnavailable)?;
+        let peer =
+            peer_credentials(&stream).map_err(|_| CommandUdsError::PeerCredentialsUnavailable)?;
         if peer.pid != self.worker_process.pid
             || peer.uid != self.worker_uid
             || peer.gid != self.worker_gid
         {
             return Err(CommandUdsError::PeerIdentityMismatch);
         }
-        if !crate::process_host::verify_process_identity(&self.worker_process)
-            .map_err(io_error)?
-        {
+        if !crate::process_host::verify_process_identity(&self.worker_process).map_err(io_error)? {
             return Err(CommandUdsError::ProcessIdentityMismatch);
         }
         let elapsed_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         let current_monotonic_ns = now_monotonic_ns.saturating_add(elapsed_ns);
-        frame.validate(&self.binding, current_monotonic_ns)
+        frame
+            .validate(&self.binding, current_monotonic_ns)
             .map_err(CommandUdsError::Channel)?;
-        let deadline_remaining_ns = frame.deadline_monotonic_ns.saturating_sub(current_monotonic_ns);
-        let remaining = deadline.saturating_duration_since(Instant::now())
+        let deadline_remaining_ns = frame
+            .deadline_monotonic_ns
+            .saturating_sub(current_monotonic_ns);
+        let remaining = deadline
+            .saturating_duration_since(Instant::now())
             .min(Duration::from_nanos(deadline_remaining_ns));
         if remaining.is_zero() {
-            return Err(CommandUdsError::Channel(CommandChannelError::DeadlineExpired));
+            return Err(CommandUdsError::Channel(
+                CommandChannelError::DeadlineExpired,
+            ));
         }
         stream.set_read_timeout(Some(remaining)).map_err(io_error)?;
-        stream.set_write_timeout(Some(remaining)).map_err(io_error)?;
+        stream
+            .set_write_timeout(Some(remaining))
+            .map_err(io_error)?;
         write_command_frame(&mut stream, frame).map_err(CommandUdsError::Channel)?;
         stream.flush().map_err(io_error)?;
         let result = read_device_result_frame(&mut stream)
             .map_err(CommandUdsError::Channel)?
             .ok_or(CommandUdsError::UnexpectedEof)?;
-        result.validate_for(frame).map_err(CommandUdsError::Channel)?;
+        result
+            .validate_for(frame)
+            .map_err(CommandUdsError::Channel)?;
         let elapsed_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         if now_monotonic_ns.saturating_add(elapsed_ns) >= frame.deadline_monotonic_ns {
-            return Err(CommandUdsError::Channel(CommandChannelError::DeadlineExpired));
+            return Err(CommandUdsError::Channel(
+                CommandChannelError::DeadlineExpired,
+            ));
         }
         Ok(result)
     }
 
-    pub fn socket_path(&self) -> &Path { &self.socket_path }
-    pub fn binding(&self) -> &TrustedCommandBinding { &self.binding }
+    pub fn socket_path(&self) -> &Path {
+        &self.socket_path
+    }
+    pub fn binding(&self) -> &TrustedCommandBinding {
+        &self.binding
+    }
 }
 
 fn admitted_value_matches_protocol(value: CommandValue, operation: &ProtocolWrite) -> bool {
     match (value, operation) {
-        (CommandValue::Boolean(expected), ProtocolWrite::Modbus {
-            value: ModbusWriteValue::Coil(actual), function_code: 5, ..
-        }) => expected == *actual,
-        (CommandValue::Unsigned(expected), ProtocolWrite::Modbus {
-            value: ModbusWriteValue::Register(actual), function_code: 6, ..
-        }) => expected <= u16::MAX as u64 && expected as u16 == *actual,
-        (CommandValue::Boolean(expected), ProtocolWrite::BacnetWriteProperty {
-            value: BacnetWriteValue::Boolean(actual), ..
-        }) => expected == *actual,
-        (CommandValue::Signed(expected), ProtocolWrite::BacnetWriteProperty {
-            value: BacnetWriteValue::Signed(actual), ..
-        }) => expected == *actual,
-        (CommandValue::Unsigned(expected), ProtocolWrite::BacnetWriteProperty {
-            value: BacnetWriteValue::Unsigned(actual), ..
-        }) => expected == *actual,
-        (CommandValue::Number(expected), ProtocolWrite::BacnetWriteProperty {
-            value: BacnetWriteValue::Real(actual), ..
-        }) => expected.is_finite() && expected == *actual,
+        (
+            CommandValue::Boolean(expected),
+            ProtocolWrite::Modbus {
+                value: ModbusWriteValue::Coil(actual),
+                function_code: 5,
+                ..
+            },
+        ) => expected == *actual,
+        (
+            CommandValue::Unsigned(expected),
+            ProtocolWrite::Modbus {
+                value: ModbusWriteValue::Register(actual),
+                function_code: 6,
+                ..
+            },
+        ) => expected <= u16::MAX as u64 && expected as u16 == *actual,
+        (
+            CommandValue::Boolean(expected),
+            ProtocolWrite::BacnetWriteProperty {
+                value: BacnetWriteValue::Boolean(actual),
+                ..
+            },
+        ) => expected == *actual,
+        (
+            CommandValue::Signed(expected),
+            ProtocolWrite::BacnetWriteProperty {
+                value: BacnetWriteValue::Signed(actual),
+                ..
+            },
+        ) => expected == *actual,
+        (
+            CommandValue::Unsigned(expected),
+            ProtocolWrite::BacnetWriteProperty {
+                value: BacnetWriteValue::Unsigned(actual),
+                ..
+            },
+        ) => expected == *actual,
+        (
+            CommandValue::Number(expected),
+            ProtocolWrite::BacnetWriteProperty {
+                value: BacnetWriteValue::Real(actual),
+                ..
+            },
+        ) => expected.is_finite() && expected == *actual,
         _ => false,
     }
 }
@@ -323,9 +376,8 @@ mod tests {
 
     #[test]
     fn command_endpoint_requires_private_host_directory_and_exact_binding() {
-        let root = std::env::temp_dir().join(format!(
-            "avic-command-uds-{}-{}", std::process::id(), 73
-        ));
+        let root =
+            std::env::temp_dir().join(format!("avic-command-uds-{}-{}", std::process::id(), 73));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();

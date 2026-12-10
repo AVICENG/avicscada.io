@@ -792,7 +792,9 @@ mod completion_evidence_tests {
     #[test]
     fn ack_without_device_change_is_readback_mismatch() {
         let mut tracker = tracker();
-        tracker.record_device_result(DeviceWriteResult::Ack).unwrap();
+        tracker
+            .record_device_result(DeviceWriteResult::Ack)
+            .unwrap();
         assert_eq!(
             tracker
                 .record_readback(evidence(CommandValue::Number(20.0)), 0.0)
@@ -804,7 +806,9 @@ mod completion_evidence_tests {
     #[test]
     fn stale_foreign_or_bad_samples_cannot_confirm() {
         let mut tracker = tracker();
-        tracker.record_device_result(DeviceWriteResult::Ack).unwrap();
+        tracker
+            .record_device_result(DeviceWriteResult::Ack)
+            .unwrap();
         let mut sample = evidence(CommandValue::Number(21.5));
         sample.sequence = 40;
         assert_eq!(
@@ -844,7 +848,9 @@ mod completion_evidence_tests {
     #[test]
     fn bad_quality_and_non_fresh_samples_cannot_confirm() {
         let mut tracker = tracker();
-        tracker.record_device_result(DeviceWriteResult::Ack).unwrap();
+        tracker
+            .record_device_result(DeviceWriteResult::Ack)
+            .unwrap();
         let mut sample = evidence(CommandValue::Number(21.5));
         sample.quality_good = false;
         assert_eq!(

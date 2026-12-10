@@ -201,7 +201,6 @@ pub enum RuntimeTransitionError {
     DeploymentIdentityMismatch,
 }
 
-
 /// Errors returned by the Station-owned durable command reservation boundary.
 #[derive(Debug, PartialEq, Eq)]
 pub enum RuntimeCommandLedgerError {
@@ -212,7 +211,9 @@ pub enum RuntimeCommandLedgerError {
 }
 
 impl From<CommandLedgerError> for RuntimeCommandLedgerError {
-    fn from(value: CommandLedgerError) -> Self { Self::Ledger(value) }
+    fn from(value: CommandLedgerError) -> Self {
+        Self::Ledger(value)
+    }
 }
 
 /// Single-writer Point/Signal state owned by one Station Runtime instance.
@@ -573,13 +574,17 @@ impl StationRuntime {
         {
             return Err(RuntimeCommandLedgerError::StationOrGenerationMismatch);
         }
-        let ledger = self.command_ledger.as_mut()
+        let ledger = self
+            .command_ledger
+            .as_mut()
             .ok_or(RuntimeCommandLedgerError::NotConfigured)?;
         Ok(ledger.reserve(frame, binding, now_monotonic_ns)?)
     }
 
     pub fn command_reservation_count(&self) -> Option<usize> {
-        self.command_ledger.as_ref().map(CommandLedgerStore::reservation_count)
+        self.command_ledger
+            .as_ref()
+            .map(CommandLedgerStore::reservation_count)
     }
 
     pub fn station_id(&self) -> &str {
@@ -2603,7 +2608,9 @@ mod tests {
                 },
                 1,
             ),
-            Err(RuntimeCommandLedgerError::InvalidRuntimeState(StationRuntimeState::Prepared))
+            Err(RuntimeCommandLedgerError::InvalidRuntimeState(
+                StationRuntimeState::Prepared
+            ))
         );
         runtime.start().unwrap();
         let frame = CommandDispatchFrame {
@@ -2636,11 +2643,16 @@ mod tests {
             generation: 7,
             fencing_epoch: 3,
         };
-        assert_eq!(runtime.reserve_command_before_dispatch(&frame, &binding, 1), Ok(1));
+        assert_eq!(
+            runtime.reserve_command_before_dispatch(&frame, &binding, 1),
+            Ok(1)
+        );
         assert_eq!(runtime.command_reservation_count(), Some(1));
         assert_eq!(
             runtime.reserve_command_before_dispatch(&frame, &binding, 1),
-            Err(RuntimeCommandLedgerError::Ledger(CommandLedgerError::DuplicateCommand))
+            Err(RuntimeCommandLedgerError::Ledger(
+                CommandLedgerError::DuplicateCommand
+            ))
         );
         drop(runtime);
         let _ = fs::remove_file(&path);
