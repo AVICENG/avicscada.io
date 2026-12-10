@@ -12,7 +12,7 @@ permissions:
 jobs:
   architecture-gate:
     name: architecture-gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Validate mandatory architecture review in PR body
         env:
