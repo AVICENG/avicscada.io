@@ -160,7 +160,10 @@ impl HostControlRequestClient for NamedPipeHostControlClient {
         write_host_control_frame(&mut frame, &body)?;
         write_pipe_nonblocking(&mut file, &frame, deadline)?;
         #[cfg(test)]
-        eprintln!("AVIC named-pipe client trace: request frame written bytes={}", frame.len());
+        eprintln!(
+            "AVIC named-pipe client trace: request frame written bytes={}",
+            frame.len()
+        );
         let header = read_pipe_exact_nonblocking(&mut file, 4, deadline)?;
         let length =
             u32::from_be_bytes(header.try_into().expect("four-byte frame header")) as usize;
