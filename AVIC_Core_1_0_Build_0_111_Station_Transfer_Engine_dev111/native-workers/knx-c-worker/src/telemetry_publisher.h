@@ -19,6 +19,8 @@ int avic_knx_telemetry_publisher_configure(
  * failure. ACK is ingress admission, not physical readback. */
 int avic_knx_telemetry_publish(
     avic_knx_telemetry_publisher *publisher,
+    uint16_t group_address,
+    const char *dpt,
     const char *point_id,
     const json_t *value,
     const char *value_type,
