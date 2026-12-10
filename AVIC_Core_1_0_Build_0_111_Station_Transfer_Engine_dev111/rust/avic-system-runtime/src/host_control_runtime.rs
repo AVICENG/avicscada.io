@@ -5,17 +5,20 @@
 //! submit bounded bodies through this queue. The WorkerSupervisor is moved
 //! into one dedicated thread and is never shared with connection threads.
 
+use crate::acquisition_dispatch::{AcquisitionDispatch, WorkerReadProfile};
+use crate::acquisition_scheduler::AcquisitionTransport;
 use crate::host_control::{
     host_control_error_response_bytes, HostControlError, HostControlOperation,
     HostControlProvisioningDeps, HostControlRequest, StagedStartDriverInstance,
     MAX_HOST_CONTROL_FRAME_BYTES,
 };
 use crate::host_generation_ledger::HostGenerationLedger;
-
 use crate::host_instance_table::HostInstanceState;
+use crate::host_instance_table::HostInstanceTable;
 use crate::ipc::IpcEnvelope;
 use crate::worker_registry::WorkerRegistry;
 use crate::WorkerSupervisor;
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
