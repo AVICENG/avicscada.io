@@ -10,6 +10,8 @@ use crate::ipc::WorkerScope;
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
 
 pub const MAX_STATION_MANIFEST_BYTES: usize = 1024 * 1024;
 pub const STATION_MANIFEST_VERSION: u64 = 1;
@@ -250,7 +252,6 @@ fn unix_file_exists_at(
     parent_fd: std::os::fd::RawFd,
     name: &str,
 ) -> Result<bool, ArtifactResolveError> {
-    use std::os::unix::ffi::OsStrExt;
     let name = std::ffi::CString::new(name.as_bytes())
         .map_err(|_| ArtifactResolveError::InvalidIdentifier("invalid_artifact_file_name"))?;
     let mut metadata = unsafe { std::mem::zeroed::<libc::stat>() };
