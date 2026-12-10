@@ -96,6 +96,10 @@ static int receive_and_ack(int client)
         goto done;
     }
     item = json_array_get(items, 0);
+    if (!json_is_object(item)) {
+        result = 27;
+        goto done;
+    }
     {
         json_t *point_id = json_object_get(item, "point_id");
         json_t *value = json_object_get(item, "value");
