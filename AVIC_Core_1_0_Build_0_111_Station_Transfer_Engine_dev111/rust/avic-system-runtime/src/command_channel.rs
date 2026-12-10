@@ -1,6 +1,7 @@
 //! Typed, bounded command-channel v1 wire contract only.
 //! No IPC endpoint, peer authentication, dispatch, or physical write is implemented.
 use serde::{Deserialize, Serialize};
+use std::io::{Read, Write};
 pub const COMMAND_CHANNEL_MAJOR: u16 = 1;
 pub const COMMAND_CHANNEL_MINOR: u16 = 0;
 pub const COMMAND_CHANNEL_MAX_FRAME_BYTES: usize = 64 * 1024;
