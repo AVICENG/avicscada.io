@@ -96,15 +96,24 @@ static int receive_and_ack(int client)
         goto done;
     }
     item = json_array_get(items, 0);
-    if (strcmp(json_string_value(json_object_get(item, "point_id")),
-               "ahu.supply_fan") != 0
-        || !json_is_true(json_object_get(item, "value"))
-        || strcmp(json_string_value(json_object_get(item, "quality")), "GOOD") != 0
-        || json_integer_value(json_object_get(item, "sequence")) != 1
-        || !json_is_null(json_object_get(item, "source_timestamp_ns"))
-        || json_integer_value(json_object_get(item, "status_flags")) != 0) {
-        result = 27;
-        goto done;
+    {
+        json_t *point_id = json_object_get(item, "point_id");
+        json_t *value = json_object_get(item, "value");
+        json_t *quality = json_object_get(item, "quality");
+        json_t *sequence = json_object_get(item, "sequence");
+        json_t *source_timestamp = json_object_get(item, "source_timestamp_ns");
+        json_t *status_flags = json_object_get(item, "status_flags");
+        if (!json_is_string(point_id)
+            || strcmp(json_string_value(point_id), "ahu.supply_fan") != 0
+            || !json_is_true(value)
+            || !json_is_string(quality)
+            || strcmp(json_string_value(quality), "GOOD") != 0
+            || !json_is_integer(sequence) || json_integer_value(sequence) != 1
+            || !json_is_null(source_timestamp)
+            || !json_is_integer(status_flags) || json_integer_value(status_flags) != 0) {
+            result = 27;
+            goto done;
+        }
     }
 
     memset(&ack, 0, sizeof(ack));
@@ -128,7 +137,7 @@ done:
     return result;
 }
 
-static pid_t start_runtime_ingress(const char *path, int ready_fd)
+static pid_t start_runtime_ingress(const char *path)
 {
     int ready_pipe[2];
     pid_t pid;
@@ -171,7 +180,6 @@ static pid_t start_runtime_ingress(const char *path, int ready_fd)
             return -1;
         }
     }
-    (void)ready_fd;
     return pid;
 }
 
@@ -186,13 +194,12 @@ int main(void)
     json_t *data_plane = NULL;
     json_t *sample = json_true();
     pid_t server;
-    int ready_fd = -1;
     int status = 0;
 
     CHECK(created != NULL);
     if (!created) return 1;
     (void)snprintf(endpoint, sizeof(endpoint), "%s/runtime.sock", directory);
-    server = start_runtime_ingress(endpoint, ready_fd);
+    server = start_runtime_ingress(endpoint);
     CHECK(server > 0);
     if (server <= 0) goto cleanup;
 
