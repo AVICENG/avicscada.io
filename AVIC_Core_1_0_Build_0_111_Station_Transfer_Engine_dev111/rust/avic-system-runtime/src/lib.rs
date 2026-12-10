@@ -9,6 +9,8 @@ pub mod ai_point_context;
 pub mod command_admission;
 pub mod command_channel;
 pub mod command_ledger;
+#[cfg(target_os = "linux")]
+pub mod command_uds;
 pub mod control_protocol;
 pub mod control_sync;
 pub mod critical_event_journal;
