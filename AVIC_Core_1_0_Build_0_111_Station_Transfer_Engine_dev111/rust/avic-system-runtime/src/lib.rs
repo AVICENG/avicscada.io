@@ -2515,7 +2515,8 @@ impl WorkerSupervisor {
             || timeout > Duration::from_secs(30)
         {
             return Err(SupervisorError::Ipc(
-                "Worker command kind, payload or deadline is outside the approved contract".to_owned(),
+                "Worker command kind, payload or deadline is outside the approved contract"
+                    .to_owned(),
             ));
         }
         let (scope, generation, sequence) = {
@@ -2560,9 +2561,9 @@ impl WorkerSupervisor {
             "correlation_id": null,
             "payload": payload
         }))
-        .map_err(|error| SupervisorError::Ipc(format!(
-            "Worker command serialization failed: {error}"
-        )))?;
+        .map_err(|error| {
+            SupervisorError::Ipc(format!("Worker command serialization failed: {error}"))
+        })?;
         self.send_frame_with_timeout(id, &body, timeout)?;
         let deadline = Instant::now() + timeout;
         loop {
@@ -2581,14 +2582,16 @@ impl WorkerSupervisor {
                         continue;
                     }
                     return Err(SupervisorError::Ipc(
-                        "Worker returned an unexpected response while Discovery was outstanding".to_owned(),
+                        "Worker returned an unexpected response while Discovery was outstanding"
+                            .to_owned(),
                     ));
                 }
                 None => {
                     let events = self.watchdog_tick();
-                    if events.iter().any(|event| {
-                        event.worker_id == id && event.action == WatchdogAction::Fault
-                    }) {
+                    if events
+                        .iter()
+                        .any(|event| event.worker_id == id && event.action == WatchdogAction::Fault)
+                    {
                         return Err(SupervisorError::Ipc(
                             "Worker watchdog reported a fault during Discovery".to_owned(),
                         ));
