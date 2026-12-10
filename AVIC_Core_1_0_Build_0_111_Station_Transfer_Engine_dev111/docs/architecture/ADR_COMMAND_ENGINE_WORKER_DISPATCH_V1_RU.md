@@ -211,3 +211,12 @@ Command Channel использует отдельный versioned framing namesp
 В `rust/avic-system-runtime/src/command_channel.rs` trusted binding теперь включает точный `lease_id`; команда с иным Lease отклоняется до dispatch. Добавлен `CommandReplayGuard`: Command ID резервируется до записи байтов в транспорт, повторный ID отклоняется, при исчерпании лимита 4096 резервирований guard fail-closed без вытеснения старых ID. Резервирование не снимается при timeout или неопределённом результате, чтобы не допустить слепой повтор физической операции.
 
 **Ограничение:** guard пока является отдельной тестируемой primitive и не связан с production Lease Manager, durable journal или OS command endpoints. Перезапуск процесса создаёт новый in-memory guard; устойчивость replay protection между перезапусками должна обеспечиваться Runtime-owned durable command ledger до включения физической записи.
+
+
+## Durable command reservation ledger — implemented slice
+
+Добавлен `rust/avic-system-runtime/src/command_ledger.rs` и экспорт `command_ledger` из Runtime crate. `CommandLedgerStore` открывает абсолютный Host-configured путь, берёт exclusive file lock, проверяет regular file и Station ID, ограничивает журнал 64 MiB / 1 000 000 записей, хранит записи append-only с SHA-256 checksum и вызывает `sync_all` до возврата успешного reservation. Каждая запись фиксирует Station, Command ID, Correlation ID, Worker, Driver Instance, Artifact, Lease, Generation и Fencing Epoch. Повтор любого Command ID или Correlation ID после перезапуска блокируется. Незавершённый хвост последней записи обрезается; повреждённая завершённая запись, несовпадение Station или невозможность lock приводят к fail-closed. Ошибка append/sync отравляет handle до reopen/recovery.
+
+Unit tests добавлены на restart/replay, duplicate correlation, exclusive lock и Station binding, truncated tail recovery и expired deadline. Эти тесты ещё требуют CI-подтверждения на Linux и Windows.
+
+**Ограничение:** ledger пока отдельная persistence primitive. Он ещё не подключён к production Command Engine/Lease Manager/IPC dispatcher и не заменяет in-memory replay guard в фактическом dispatch path. Durable reservation сам по себе не даёт разрешения на физическую запись. Для полного acceptance нужны Linux/Windows recovery tests, fault injection вокруг write/sync, и wiring в Station Runtime до любых байтов транспорта.
