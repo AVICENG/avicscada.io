@@ -384,10 +384,10 @@ static json_t *handle_discover(worker_t *w, json_t *payload, const char **kind) 
     }
 
     if (requested_units) {
-        if (!json_is_array(requested_units) || json_array_size(requested_units) == 0
+        if (!json_is_array(requested_units) || json_array_size(requested_units) != 1
             || json_array_size(requested_units) > w->unit_id_count) {
             *kind = "discover_error";
-            return error_payload("INVALID_DISCOVERY", "unit_ids must be a non-empty subset of configured Unit IDs");
+            return error_payload("INVALID_DISCOVERY", "Each bounded discovery command probes exactly one configured Unit ID");
         }
         size_t n;
         json_t *item;
@@ -411,7 +411,7 @@ static json_t *handle_discover(worker_t *w, json_t *payload, const char **kind) 
             units[unit_count++] = (int)unit;
         }
     } else {
-        for (size_t i = 0; i < w->unit_id_count; ++i) units[unit_count++] = w->unit_ids[i];
+        units[unit_count++] = w->unit_id;
     }
 
     json_t *observations = json_array();
