@@ -398,7 +398,7 @@ static json_t *handle_discover(worker_t *w, json_t *payload, const char **kind) 
             }
             json_int_t unit = json_integer_value(item);
             if (unit < 1 || unit > 247 || !unit_id_allowed(w, (int)unit)) {
-                *kind = "DISCOVERY_UNIT_OUT_OF_SCOPE";
+                *kind = "discover_error";
                 return error_payload("DISCOVERY_UNIT_OUT_OF_SCOPE",
                     "Discovery cannot probe a Unit ID outside the Supervisor configuration");
             }
