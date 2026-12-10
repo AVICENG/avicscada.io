@@ -204,3 +204,10 @@ Command Channel использует отдельный versioned framing namesp
 В `rust/avic-system-runtime/src/command_admission.rs` добавлен изолированный `CommandCompletionTracker` с unit tests. Он фиксирует различие `DEVICE_ACK` / `DEVICE_NACK` и независимого readback, принимает только sample с точным Source ID, ожидаемой Generation, sequence выше baseline, GOOD quality и fresh=true; числовое значение сверяется с заданным tolerance. Несовпадение становится `READBACK_MISMATCH`; timeout после dispatch может быть отмечен `OUTCOME_UNKNOWN`.
 
 **Ограничение:** это пока чистая тестируемая state-machine primitive. Она не подключена к production Command Gateway, authenticated command channel, BACnet WriteProperty или Modbus FC05/06/15/16, не вызывает Worker и не изменяет Point Runtime. Поэтому это не production dispatch, не двунаправленный E2E и не основание включать физическую запись или повышать readiness. Следующий обязательный этап — подключение tracker к единому Runtime-owned command lifecycle и отдельному bounded command channel с correlation ID, session/Artifact/Generation fencing.
+
+
+## Implementation slice — lease binding and replay fence
+
+В `rust/avic-system-runtime/src/command_channel.rs` trusted binding теперь включает точный `lease_id`; команда с иным Lease отклоняется до dispatch. Добавлен `CommandReplayGuard`: Command ID резервируется до записи байтов в транспорт, повторный ID отклоняется, при исчерпании лимита 4096 резервирований guard fail-closed без вытеснения старых ID. Резервирование не снимается при timeout или неопределённом результате, чтобы не допустить слепой повтор физической операции.
+
+**Ограничение:** guard пока является отдельной тестируемой primitive и не связан с production Lease Manager, durable journal или OS command endpoints. Перезапуск процесса создаёт новый in-memory guard; устойчивость replay protection между перезапусками должна обеспечиваться Runtime-owned durable command ledger до включения физической записи.
