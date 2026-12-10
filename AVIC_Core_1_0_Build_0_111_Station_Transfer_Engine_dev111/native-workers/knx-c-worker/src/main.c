@@ -176,7 +176,7 @@ static int copy_scope(worker_t *worker, json_t *request)
 }
 static int parse_point_bindings(worker_t *worker, json_t *configuration)
 {
-    json_t *items = json_object_get(configuration, "bindings");
+    json_t *items = json_object_get(configuration, "point_bindings");
     worker->binding_count = 0;
     if (items == NULL) return 1;
     if (!json_is_array(items) || json_array_size(items) > MAX_KNX_POINT_BINDINGS) return 0;
