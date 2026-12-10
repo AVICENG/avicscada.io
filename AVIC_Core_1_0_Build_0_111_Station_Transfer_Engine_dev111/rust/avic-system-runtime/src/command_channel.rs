@@ -34,13 +34,71 @@ pub struct CommandDispatchFrame {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrustedCommandBinding {
     pub worker_id: String, pub driver_instance_id: String, pub station_id: String,
-    pub artifact_id: String, pub generation: u64, pub fencing_epoch: u64,
+    pub artifact_id: String, pub lease_id: String, pub generation: u64, pub fencing_epoch: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandChannelError {
     InvalidVersion, InvalidIdentifier, InvalidGenerationOrEpoch, DeadlineExpired,
-    BindingMismatch, InvalidModbusWrite, InvalidBacnetWrite, ResponseBindingMismatch,\n    InvalidDeviceResult, FrameTooLarge, InvalidJson, StreamIo,
+    BindingMismatch, InvalidModbusWrite, InvalidBacnetWrite, ResponseBindingMismatch,
+    CommandReplay, ReplayCapacityExceeded,\n    InvalidDeviceResult, FrameTooLarge, InvalidJson, StreamIo,
 }
+
+/// Fail-closed per-session command replay guard. Reserve before any bytes are
+/// written: if delivery becomes ambiguous, the same command ID cannot be
+/// dispatched again on this session. A full guard refuses new commands.
+pub const COMMAND_SESSION_MAX_RESERVED_IDS: usize = 4096;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandReplayGuard {
+    worker_id: String,
+    generation: u64,
+    fencing_epoch: u64,
+    reserved_command_ids: std::collections::BTreeSet<String>,
+}
+
+impl CommandReplayGuard {
+    pub fn new(binding: &TrustedCommandBinding) -> Result<Self, CommandChannelError> {
+        if binding.worker_id.is_empty() || binding.generation == 0 || binding.fencing_epoch == 0 {
+            return Err(CommandChannelError::InvalidGenerationOrEpoch);
+        }
+        Ok(Self {
+            worker_id: binding.worker_id.clone(),
+            generation: binding.generation,
+            fencing_epoch: binding.fencing_epoch,
+            reserved_command_ids: std::collections::BTreeSet::new(),
+        })
+    }
+
+    /// Validate against the current trusted lease/session binding and reserve
+    /// the command ID before transport dispatch. Never release on timeout.
+    pub fn reserve(
+        &mut self,
+        frame: &CommandDispatchFrame,
+        binding: &TrustedCommandBinding,
+        now_ns: u64,
+    ) -> Result<(), CommandChannelError> {
+        if binding.worker_id != self.worker_id
+            || binding.generation != self.generation
+            || binding.fencing_epoch != self.fencing_epoch
+        {
+            return Err(CommandChannelError::BindingMismatch);
+        }
+        frame.validate(binding, now_ns)?;
+        if self.reserved_command_ids.contains(&frame.command_id) {
+            return Err(CommandChannelError::CommandReplay);
+        }
+        if self.reserved_command_ids.len() >= COMMAND_SESSION_MAX_RESERVED_IDS {
+            return Err(CommandChannelError::ReplayCapacityExceeded);
+        }
+        self.reserved_command_ids.insert(frame.command_id.clone());
+        Ok(())
+    }
+
+    pub fn reserved_count(&self) -> usize {
+        self.reserved_command_ids.len()
+    }
+}
+
 impl CommandDispatchFrame {
     pub fn validate(&self, binding: &TrustedCommandBinding, now_ns: u64) -> Result<(), CommandChannelError> {
         if self.protocol_major != COMMAND_CHANNEL_MAJOR || self.protocol_minor > COMMAND_CHANNEL_MINOR {
@@ -58,7 +116,8 @@ impl CommandDispatchFrame {
         if self.deadline_monotonic_ns <= now_ns { return Err(CommandChannelError::DeadlineExpired); }
         if self.worker_id != binding.worker_id || self.driver_instance_id != binding.driver_instance_id
             || self.station_id != binding.station_id || self.artifact_id != binding.artifact_id
-            || self.generation != binding.generation || self.fencing_epoch != binding.fencing_epoch {
+            || self.lease_id != binding.lease_id || self.generation != binding.generation
+            || self.fencing_epoch != binding.fencing_epoch {
             return Err(CommandChannelError::BindingMismatch);
         }
         match &self.operation {
@@ -210,6 +269,57 @@ mod tests {
             station_id:"station-1".into(), artifact_id:"artifact-9".into(), lease_id:"lease-1".into(),
             point_id:"ahu.fan.enable".into(), generation:7, fencing_epoch:3, deadline_monotonic_ns:500, operation }
     }
+    #[test]
+    fn command_requires_exact_lease_binding() {
+        let mut trusted = binding();
+        trusted.lease_id = "lease-other".into();
+        let f = frame(ProtocolWrite::Modbus {
+            unit_id: 1, function_code: 6, address: 17,
+            value: ModbusWriteValue::Register(42),
+        });
+        assert_eq!(f.validate(&trusted, 100), Err(CommandChannelError::BindingMismatch));
+    }
+
+    #[test]
+    fn replay_guard_reserves_before_dispatch_and_fails_closed() {
+        let trusted = binding();
+        let mut guard = CommandReplayGuard::new(&trusted).unwrap();
+        let f = frame(ProtocolWrite::Modbus {
+            unit_id: 1, function_code: 6, address: 17,
+            value: ModbusWriteValue::Register(42),
+        });
+        assert_eq!(guard.reserve(&f, &trusted, 100), Ok(()));
+        assert_eq!(guard.reserved_count(), 1);
+        assert_eq!(guard.reserve(&f, &trusted, 100), Err(CommandChannelError::CommandReplay));
+
+        let mut expired = f.clone();
+        expired.command_id = "cmd-expired".into();
+        expired.deadline_monotonic_ns = 100;
+        assert_eq!(guard.reserve(&expired, &trusted, 100), Err(CommandChannelError::DeadlineExpired));
+        assert_eq!(guard.reserved_count(), 1);
+    }
+
+    #[test]
+    fn replay_guard_rejects_capacity_exhaustion_without_eviction() {
+        let trusted = binding();
+        let mut guard = CommandReplayGuard::new(&trusted).unwrap();
+        for index in 0..COMMAND_SESSION_MAX_RESERVED_IDS {
+            let mut f = frame(ProtocolWrite::Modbus {
+                unit_id: 1, function_code: 6, address: 17,
+                value: ModbusWriteValue::Register(42),
+            });
+            f.command_id = format!("cmd-{index}");
+            guard.reserve(&f, &trusted, 100).unwrap();
+        }
+        let mut next = frame(ProtocolWrite::Modbus {
+            unit_id: 1, function_code: 6, address: 17,
+            value: ModbusWriteValue::Register(42),
+        });
+        next.command_id = "cmd-over-capacity".into();
+        assert_eq!(guard.reserve(&next, &trusted, 100), Err(CommandChannelError::ReplayCapacityExceeded));
+        assert_eq!(guard.reserved_count(), COMMAND_SESSION_MAX_RESERVED_IDS);
+    }
+
     #[test] fn modbus_coil_frame_round_trips_and_binds() {
         let f=frame(ProtocolWrite::Modbus {unit_id:1,function_code:5,address:17,value:ModbusWriteValue::Coil(true)});
         let decoded=CommandDispatchFrame::decode(&f.encode().unwrap()).unwrap();
