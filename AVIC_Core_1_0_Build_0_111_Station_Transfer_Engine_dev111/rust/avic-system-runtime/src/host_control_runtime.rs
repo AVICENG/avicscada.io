@@ -11,13 +11,10 @@ use crate::host_control::{
     MAX_HOST_CONTROL_FRAME_BYTES,
 };
 use crate::host_generation_ledger::HostGenerationLedger;
-use crate::host_instance_table::HostInstanceTable;
-use crate::worker_registry::WorkerRegistry;
-use crate::acquisition_dispatch::{AcquisitionDispatch, WorkerReadProfile};
-use crate::acquisition_scheduler::AcquisitionTransport;
+
 use crate::host_instance_table::HostInstanceState;
 use crate::ipc::IpcEnvelope;
-use serde_json::Value;
+use crate::worker_registry::WorkerRegistry;
 use crate::WorkerSupervisor;
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -741,9 +738,7 @@ fn configured_timeout_ms(config: &Value) -> Option<u32> {
         return None;
     }
     let millis = (seconds * 1000.0).round();
-    u32::try_from(millis as u64)
-        .ok()
-        .filter(|value| *value > 0)
+    u32::try_from(millis as u64).ok().filter(|value| *value > 0)
 }
 
 fn worker_read_profile(
@@ -756,9 +751,7 @@ fn worker_read_profile(
         .initial_config
         .as_ref()
         .ok_or("worker_initial_config_missing")?;
-    let object = config
-        .as_object()
-        .ok_or("worker_initial_config_invalid")?;
+    let object = config.as_object().ok_or("worker_initial_config_invalid")?;
 
     match transport {
         AcquisitionTransport::BacnetIp => {
@@ -888,9 +881,7 @@ fn worker_read_profile(
                 timeout_ms,
             })
         }
-        AcquisitionTransport::BacnetMstp => {
-            Err("bacnet_mstp_worker_transport_not_operational")
-        }
+        AcquisitionTransport::BacnetMstp => Err("bacnet_mstp_worker_transport_not_operational"),
     }
 }
 
@@ -960,10 +951,9 @@ fn pump_acquisition_dispatch(
                             );
                         }
                         Err(error) => {
-                            let _ = deps.runtime_client.reject_acquisition_job(
-                                &job.task_id,
-                                job.dispatch_sequence,
-                            );
+                            let _ = deps
+                                .runtime_client
+                                .reject_acquisition_job(&job.task_id, job.dispatch_sequence);
                             eprintln!("AVIC acquisition dispatch rejected: {error}");
                         }
                     }
