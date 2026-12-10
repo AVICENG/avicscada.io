@@ -1006,6 +1006,19 @@ mod tests {
     }
 
     #[test]
+    fn legacy_device_json_without_origin_deserializes_as_unknown() {
+        let device: Device = serde_json::from_value(serde_json::json!({
+            "id": "legacy-device",
+            "name": "Legacy Device",
+            "revision": 1,
+            "protocol_address": "device:1001",
+            "verified_identity": null
+        }))
+        .unwrap();
+        assert_eq!(device.origin, DeviceOrigin::Unknown);
+    }
+
+    #[test]
     fn rejects_direction_access_mismatch() {
         let mut document = fixture();
         document.stations[0].points[0].access = PointAccess::WriteOnly;
