@@ -302,8 +302,7 @@ mod tests {
         ));
         let _ = std::fs::remove_file(&path);
         let error = connect_unix_stream(&path, Instant::now() + Duration::from_secs(1))
-            .err()
-            .expect("missing UDS endpoint must be rejected");
+            .expect_err("missing UDS endpoint must be rejected");
         assert!(matches!(
             error.kind(),
             io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
