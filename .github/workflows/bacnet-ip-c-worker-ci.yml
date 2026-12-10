@@ -111,3 +111,14 @@ jobs:
       - name: Build pinned BACnet/IP simulator
         if: runner.os == 'Linux'
         run: cmake --build build/bacnet-ip-simulator --target server --parallel 2
+
+      - name: Run BACnet/IP Discovery against pinned simulator
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          simulator="$(find build/bacnet-ip-simulator -type f -name server -perm -111 -print -quit)"
+          test -n "$simulator"
+          interface_name="$(ip -o route get 1.1.1.1 | awk '{print $5; exit}')"
+          test -n "$interface_name"
+          node AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker/tests/discovery_simulator_e2e.mjs \
+            build/bacnet-ip-worker/avic-bacnet-c-worker "$simulator" "$interface_name"
