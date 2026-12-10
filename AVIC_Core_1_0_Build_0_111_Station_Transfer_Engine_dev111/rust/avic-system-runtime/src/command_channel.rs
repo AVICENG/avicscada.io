@@ -487,6 +487,7 @@ mod tests {
             value: ModbusWriteValue::Register(42),
         });
         next.command_id = "cmd-over-capacity".into();
+        next.correlation_id = "corr-over-capacity".into();
         assert_eq!(
             guard.reserve(&next, &trusted, 100),
             Err(CommandChannelError::ReplayCapacityExceeded)
