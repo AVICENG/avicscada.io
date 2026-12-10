@@ -724,7 +724,6 @@ fn run_dispatcher_with_watchdog<F>(
     // Dropping Supervisor here stops all owned workers on its sole owner thread.
 }
 
-
 #[derive(Clone)]
 struct PendingAcquisitionRead {
     dispatch: AcquisitionDispatch,
