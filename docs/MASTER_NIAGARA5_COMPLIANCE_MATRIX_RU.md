@@ -1,8 +1,8 @@
 # Единая матрица соответствия Niagara 5 ↔ AVIC
 
 **Дата аудита:** 2026-12-10  
-**Кодовый срез протокольного аудита:** `98ab3bf2b757259e1add416e9fe07a63eccd6c98`  
-**HEAD с полным green CI:** `98ab3bf2b757259e1add416e9fe07a63eccd6c98` (10/10 workflow runs; 27/27 jobs)  
+**Кодовый срез протокольного аудита:** `868183a6b5c8e0a56a64c5df90b54498ed2b0dc3`  
+**HEAD KNX CI:** `868183a6b5c8e0a56a64c5df90b54498ed2b0dc3` (KNX Windows + Linux jobs green; полный PR CI на момент обновления ещё выполняется)  
 **PR:** [#213](https://github.com/AVICENG/avicscada.io/pull/213)  
 **Статус:** рабочая evidence-based оценка; ни один перечисленный драйвер не ACCEPTED.
 
@@ -136,12 +136,13 @@
 - KNX CMake подключает общий `worker-data-plane-v1` SDK. Для привязанных точек C publisher формирует `TELEMETRY_BATCH`, передаёт его напрямую по Linux UDS / Windows Named Pipe, использует sequence + correlation ID, bounded retry и проверяет ACK/NACK, Worker ID и Station Generation.
 - Rust WorkerRegistry принимает KNX manifest `group_address + dpt + point_id`, проверяет поддерживаемые DPT, уникальность group address / point ID и generation-fenced Data Plane descriptor. Host Control распознаёт отдельный `KnxNetIp` protocol identity и staged-start для `knxnet-ip`.
 - C Worker передаёт GOOD для корректных значений и BAD + null для привязанной точки при ошибке DPT decode; Rust Worker Payload Decoder явно отображает BAD в PointQuality::Bad. Непривязанные адреса и APCI без значения не публикуются.
-- Неудачная повторная конфигурация теперь сначала очищает старый профиль, поэтому старые bindings/publisher не остаются startable после ошибки. Tunneling TPDU копируется в память transport object, а не возвращается указателем на локальный datagram buffer.
-- Exact-HEAD KNX CI прошёл: Windows UCRT64 6/6 CTest; Linux 7/7 CTest, включая UDS publisher E2E; Linux ASan + UBSan 7/7.
+- Неудачная повторная конфигурация очищает старый профиль; tunneling TPDU копируется в память transport object, а не возвращается указателем на локальный datagram buffer.
+- Добавлен Linux KNX tunneling simulator E2E: реальный C transport открывает UDP-сессию с локальным gateway simulator, проходит CONNECT, принимает cEMI/TPDU, проверяет сохранность TPDU после возврата из poll и stack clobber, подтверждает duplicate sequence ACK без повторной публикации, отбрасывает out-of-order sequence без ACK и штатно выполняет DISCONNECT.
+- Exact-HEAD KNX CI на `868183a6` прошёл: Windows UCRT64 6/6 CTest; Linux 8/8 CTest; Linux ASan + UBSan 8/8 CTest. В обоих Linux наборах присутствуют UDS publisher E2E и tunneling simulator E2E.
 
-**Критический разрыв:** UDS publisher E2E использует тестовый ingress stub, который проверяет frame, identity, generation, payload и ACK; это не полноценный Station Runtime. Отдельный KNX simulator E2E для CONNECT / tunneling и routing до admission конкретной точки в Rust Station Runtime ещё не выполнен. Исправление времени жизни TPDU прошло сборку, но ещё не имеет отдельного transport E2E regression test. DPT coverage ограничен четырьмя типами; исходная временная метка KNX telegram неизвестна и передаётся как null. BAD quality передаётся для ошибок декодирования, но COMM_LOST / UNCERTAIN transitions и полноценная диагностика источника ещё не подключены. Write path остаётся закрытым с `COMMAND_PATH_NOT_CONNECTED` до интеграции Rust Command Engine.
+**Критический разрыв:** оба E2E пока не подтверждают admission реального KNX telegram в настоящий Rust Station Runtime: UDS publisher E2E использует тестовый ingress stub, tunneling simulator проверяет KNX UDP/cEMI transport. Отдельный routing simulator → Rust Station Runtime E2E отсутствует. DPT coverage ограничен четырьмя типами; исходная временная метка KNX telegram неизвестна и передаётся как null. BAD quality передаётся для ошибок декодирования, но COMM_LOST / UNCERTAIN transitions при разрыве и восстановлении tunneling ещё не подключены. Write path остаётся закрытым с `COMMAND_PATH_NOT_CONNECTED` до интеграции Rust Command Engine.
 
-**Следующий gate:** (1) simulator E2E отдельно для routing и tunneling до ACK Station Runtime; (2) regression test для устойчивого срока жизни TPDU после возврата из tunnel poll; (3) malformed cEMI, duplicate/stale sequence, peer validation, disconnect/reconnect, retry exhaustion и quality transitions; (4) расширение DPT coverage с типизированными границами/ошибками; (5) только после этого KNX write path через Rust Command Engine, строго LEASE → ARB → VALID и с отдельным физическим readback. Процент готовности остаётся 29.25%, пока этот gate не принят.
+**Следующий gate:** (1) KNX routing и tunneling simulator E2E до admission конкретной точки в Rust Station Runtime; (2) тесты malformed cEMI, peer spoofing/endpoint validation, duplicate/out-of-order sequence, disconnect/reconnect, retry exhaustion и COMM_LOST → UNCERTAIN → GOOD quality transitions; (3) расширение DPT coverage с типизированными границами/ошибками; (4) только после этого KNX write path через Rust Command Engine, строго LEASE → ARB → VALID и с отдельным физическим readback. Процент готовности остаётся 29.25%, пока этот gate не принят.
 
 ### Rust Supervisor + Station Runtime — 60.50%
 
@@ -160,7 +161,7 @@
 - Modbus TCP + RTU: Linux и Windows прошли сборку executables, CTest acceptance, staged-start Worker build и fault-injection rollback tests; это не является Modbus simulator read E2E до Station Runtime.
 - BACnet MS/TP: Linux и Windows foundation CI прошли.
 - SNMP: Linux, Windows UCRT64 и ASan + UBSan прошли; Windows CTest 10/10. Это подтверждает сборку/модульные тесты, но не меняет факт: executable `poll` отвечает `not_ready`, SNMP Worker Data Plane publisher и telemetry cycle отсутствуют.
-- KNX: Windows UCRT64 6/6 CTest; Linux 7/7 CTest, включая UDS publisher E2E; Linux ASan + UBSan 7/7. E2E подтверждает UDS frame/ACK с тестовым ingress stub, но не admission в настоящем Station Runtime.
+- KNX: Windows UCRT64 6/6 CTest; Linux 8/8 CTest и Linux ASan + UBSan 8/8. Оба Linux набора включают UDS publisher E2E и KNX tunneling gateway simulator E2E; admission в настоящий Station Runtime пока не доказан.
 - Общий Worker Data Plane SDK: Linux, Windows и ASan + UBSan прошли.
 - HTML5 Engineering Tree, Architecture Gate и Rust-only Release Guard прошли.
 
