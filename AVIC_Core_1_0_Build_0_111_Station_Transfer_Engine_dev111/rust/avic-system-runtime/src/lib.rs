@@ -2570,7 +2570,8 @@ impl WorkerSupervisor {
             if remaining.is_zero() {
                 return Err(SupervisorError::DeadlineExceeded);
             }
-            match self.receive_frame(id, remaining)? {
+            let poll_timeout = remaining.min(Duration::from_millis(100));
+            match self.receive_frame(id, poll_timeout)? {
                 Some(frame) => {
                     let response = IpcEnvelope::parse(&frame).map_err(SupervisorError::Ipc)?;
                     if response.correlation_id.as_deref() == Some(message_id.as_str()) {
@@ -2583,7 +2584,16 @@ impl WorkerSupervisor {
                         "Worker returned an unexpected response while Discovery was outstanding".to_owned(),
                     ));
                 }
-                None => return Err(SupervisorError::DeadlineExceeded),
+                None => {
+                    let events = self.watchdog_tick();
+                    if events.iter().any(|event| {
+                        event.worker_id == id && event.action == WatchdogAction::Fault
+                    }) {
+                        return Err(SupervisorError::Ipc(
+                            "Worker watchdog reported a fault during Discovery".to_owned(),
+                        ));
+                    }
+                }
             }
         }
     }
