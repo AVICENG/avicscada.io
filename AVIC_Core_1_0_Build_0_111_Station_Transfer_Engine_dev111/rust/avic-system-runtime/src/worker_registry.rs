@@ -184,14 +184,11 @@ impl PreparedWorkerInstance {
                         .and_then(serde_json::Value::as_u64)
                         .filter(|value| *value <= u16::MAX as u64)
                         .ok_or_else(|| invalid("KNX point binding group_address is invalid"))?;
-                    let dpt = object
+                    object
                         .get("dpt")
                         .and_then(serde_json::Value::as_str)
-                        .filter(|value| {
-                            matches!(*value, "1.001" | "5.001" | "9.001" | "14.000")
-                        })
+                        .filter(|value| matches!(*value, "1.001" | "5.001" | "9.001" | "14.000"))
                         .ok_or_else(|| invalid("KNX point binding DPT is unsupported"))?;
-                    let _ = dpt;
                     (group_address, 0, 0, 0)
                 } else {
                     let object_type = object
@@ -1859,8 +1856,13 @@ mod registry_load_tests {
             .inject_data_plane_provisioning(knx_descriptor.clone(), duplicate_knx_manifest)
             .is_err());
         assert!(!duplicate_knx_group
-            .spec.initial_config.as_ref().unwrap()
-            .as_object().unwrap().contains_key("data_plane"));
+            .spec
+            .initial_config
+            .as_ref()
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("data_plane"));
 
         let mut unsupported_knx_dpt = registry.prepare_instance(&descriptor).unwrap();
         unsupported_knx_dpt.spec.initial_config.as_mut().unwrap()["protocol"] =
