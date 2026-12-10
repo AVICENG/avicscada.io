@@ -830,7 +830,10 @@ mod tests {
             "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a";
         for (origin, expected) in [
             (crate::station_model::DeviceOrigin::Simulator, "simulator"),
-            (crate::station_model::DeviceOrigin::RealDevice, "real_device"),
+            (
+                crate::station_model::DeviceOrigin::RealDevice,
+                "real_device",
+            ),
         ] {
             let mut station = station_fixture();
             station.stations[0].networks[0].drivers[0].devices[0].origin = origin;
@@ -850,7 +853,10 @@ mod tests {
                 .find(|node| node.kind == TreeNodeKind::Device)
                 .expect("canonical Device node must be present");
             assert_eq!(device.device_origin, Some(origin));
-            assert_eq!(serde_json::to_value(device).unwrap()["device_origin"], expected);
+            assert_eq!(
+                serde_json::to_value(device).unwrap()["device_origin"],
+                expected
+            );
         }
     }
 
