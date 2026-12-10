@@ -147,12 +147,15 @@ int main(void)
     CHECK(bind(socket_fd, (struct sockaddr *)&address, sizeof(address)) == 0);
     CHECK(getsockname(socket_fd, (struct sockaddr *)&address, &address_length) == 0);
     CHECK(setsockopt(socket_fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
+    if (failures) goto cleanup;
     simulator.socket_fd = socket_fd;
     simulator.port = ntohs(address.sin_port);
     simulator.result = -1;
 
-    CHECK(pthread_create(&thread, NULL, knx_gateway_thread, &simulator) == 0);
-    if (failures) goto cleanup;
+    if (pthread_create(&thread, NULL, knx_gateway_thread, &simulator) != 0) {
+        CHECK(0);
+        goto cleanup;
+    }
     thread_started = 1;
 
     CHECK(avic_knx_tunnel_open(&transport, "127.0.0.1", simulator.port, 1000u) == 1);
