@@ -1,8 +1,8 @@
 # Единая матрица соответствия Niagara 5 ↔ AVIC
 
 **Дата аудита:** 2026-12-10  
-**Кодовый срез протокольного аудита:** `b366db6a8f26caa6f9eabd17d248e4a090aa6643`  
-**HEAD с полным green CI:** `b366db6a8f26caa6f9eabd17d248e4a090aa6643` (9/9 workflow runs; 25/25 jobs)  
+**Кодовый срез протокольного аудита:** `13bca0b96fe94639c9926645aa1545a6042ef3d2`  
+**HEAD с полным green CI:** `13bca0b96fe94639c9926645aa1545a6042ef3d2` (9/9 workflow runs; 25/25 jobs)  
 **PR:** [#213](https://github.com/AVICENG/avicscada.io/pull/213)  
 **Статус:** рабочая evidence-based оценка; ни один перечисленный драйвер не ACCEPTED.
 
@@ -148,8 +148,8 @@
 На exact HEAD `b366db6` все **9/9 workflow runs и 25/25 jobs завершились success**:
 - Общий `cargo fmt --all -- --check` прошёл на Linux и Windows до сборки.
 - Rust Supervisor: все 10 Linux/Windows jobs прошли; Windows и Linux Clippy/Runtime jobs прошли.
-- BACnet/IP: Linux и Windows прошли. Текущий Rust integration test проверяет безопасный отказ прямого Start без staged provisioning; это не подтверждает BACnet ReadProperty exchange до Station Runtime.
-- Modbus TCP + RTU: Linux и Windows прошли. Modbus Runtime admission test проверяет fail-closed запрет прямого Start; это не является Modbus simulator read E2E.
+- BACnet/IP: Linux и Windows прошли сборку Worker, codec tests и проверку Worker под Rust Supervisor; Linux дополнительно собрал pinned simulator. Текущий CI не подтверждает полноценный BACnet ReadProperty exchange с admission конкретного значения в Station Runtime.
+- Modbus TCP + RTU: Linux и Windows прошли сборку обоих executables, CTest acceptance, staged-start Worker build и fault-injection rollback tests. Проверка fail-closed activation без Runtime Data Plane не является Modbus simulator read E2E до Station Runtime.
 - SNMP: Linux, Windows и ASan + UBSan прошли. Это подтверждает текущие модульные тесты/сборку, но не меняет факт: executable `poll` отвечает `not_ready`.
 - KNX: Linux и Windows прошли.
 - C codec: Linux, Windows и ASan + UBSan прошли.
