@@ -1875,6 +1875,7 @@ mod tests {
                         "source_driver_id": "driver-modbus",
                         "protocol": "modbus",
                         "protocol_address": "127.0.0.1:15020/unit/8",
+                        "origin": "simulator",
                         "observed_at_unix_ms": 1800000000000u64,
                         "confidence_basis_points": 5000,
                         "identity_evidence": []
@@ -2111,6 +2112,7 @@ mod tests {
         let driver_payload = to_bytes(driver_response.into_body(), 8192).await.unwrap();
         let driver_text = String::from_utf8(driver_payload.to_vec()).unwrap();
         assert!(driver_text.contains("Modbus Device Unit 8"));
+        assert!(driver_text.contains("\"device_origin\":\"simulator\""));
     }
 
     #[tokio::test]
