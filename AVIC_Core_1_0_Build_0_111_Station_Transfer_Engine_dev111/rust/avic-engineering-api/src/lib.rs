@@ -1789,18 +1789,6 @@ mod tests {
                     .header("content-type", "application/json")
                     .body(Body::from(serde_json::json!({
                         "transaction_id": "http-discovery-unauthorized",
-                        "batch": {
-                            "project_id": "site-a",
-                            "application_id": "scada-app",
-                            "station_id": "station-a",
-                            "driver_id": "driver-modbus",
-                            "protocol": "modbus",
-                            "expected_generation": "http-fixture-generation-1",
-                            "expected_application_revision": 1,
-                            "expected_document_revision": 1,
-                            "expected_station_revision": 1,
-                            "observations": []
-                        },
                         "probe": {
                             "protocol": "modbus-tcp",
                             "function": 3,
@@ -1832,27 +1820,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn discovery_inbox_rejects_station_or_driver_route_scope_mismatch() {
-        let (app, _root) = fixture_router();
-        let principal = EngineeringPrincipal::new(
+    async fn discovery_inbox_rejects_unknown_driver_route_scope() {
+        let supervisors = SupervisorWorkerRegistry::new();
+        supervisors
+            .register(
+                SupervisorStationKey {
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    station_id: "station-a".into(),
+                },
+                "host-a",
+                std::sync::Arc::new(FakeDiscoveryHostClient),
+            )
+            .unwrap();
+        let (app, _root) = fixture_router_with_supervisors(supervisors);
+        let principal = EngineeringPrincipal::new_scoped(
             "driver-engineer",
             [DRIVER_CONFIGURE_SCOPE.to_owned()],
+            ["host-a".to_owned()],
             ["site-a".to_owned()],
+            Vec::<(String, String)>::new(),
         );
         let body = serde_json::json!({
             "transaction_id": "http-discovery-scope-mismatch",
-            "batch": {
-                "project_id": "site-a",
-                "application_id": "scada-app",
-                "station_id": "station-a",
-                "driver_id": "driver-modbus",
-                "protocol": "modbus",
-                "expected_generation": "http-fixture-generation-1",
-                "expected_application_revision": 1,
-                "expected_document_revision": 1,
-                "expected_station_revision": 1,
-                "observations": []
-            },
             "probe": {
                 "protocol": "modbus-tcp",
                 "function": 3,
@@ -1872,7 +1862,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
@@ -1902,18 +1892,6 @@ mod tests {
         );
         let body = serde_json::json!({
             "transaction_id": "http-discovery-generation-2",
-            "batch": {
-                "project_id": "site-a",
-                "application_id": "scada-app",
-                "station_id": "station-a",
-                "driver_id": "driver-modbus",
-                "protocol": "modbus",
-                "expected_generation": "http-fixture-generation-1",
-                "expected_application_revision": 1,
-                "expected_document_revision": 1,
-                "expected_station_revision": 1,
-                "observations": []
-            },
             "probe": {
                 "protocol": "modbus-tcp",
                 "function": 3,
