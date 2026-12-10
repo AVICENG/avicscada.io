@@ -139,6 +139,23 @@ async function toggleNode(node, wrap, row, twisty) {
   if (!isCurrentView(epoch)) return;
   children.hidden=false; row.setAttribute("aria-expanded","true"); twisty.textContent="▾"; state.expanded.add(node.node_id);
 }
+async function expandTreeNode(nodeId) {
+  const node=state.nodes.get(nodeId);
+  const row=Array.from(document.querySelectorAll(".tree-row")).find(item=>item.dataset.nodeId===nodeId);
+  if(!node || !row || !node.has_children) return false;
+  if(!state.expanded.has(nodeId)) {
+    await toggleNode(node,row.parentElement,row,row.querySelector(".twisty"));
+  }
+  return true;
+}
+async function revealDiscoveryInbox(projectId,appId,stationId) {
+  const applicationNode="application/"+appId;
+  const stationNode=applicationNode+"/station/"+stationId;
+  await expandTreeNode("project/"+projectId+"/applications");
+  await expandTreeNode(applicationNode);
+  await expandTreeNode(stationNode);
+  await expandTreeNode(stationNode+"/discovery-inbox");
+}
 function hideContextMenu() {
   const menu=$("tree-context-menu"); menu.hidden=true; menu.replaceChildren();
 }
@@ -295,6 +312,7 @@ async function loadDriverInterface(node,host,note) {
           if(!isCurrentView(viewEpoch) || state.projectId!==projectId) return;
           if(result.accepted>0) {
             await openProject(projectId);
+            await revealDiscoveryInbox(projectId,appId,stationId);
             setStatus(t.discoverSuccess.replace("{count}",String(result.accepted)),true);
           } else {
             discoveryHint.textContent=t.discoverNoResponse;
