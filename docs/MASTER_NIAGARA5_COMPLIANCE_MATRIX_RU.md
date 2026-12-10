@@ -125,7 +125,7 @@
 
 **Не реализовано в подтверждённом рабочем Worker:** GETNEXT, GETBULK, SET, SNMPv3 security, traps/informs, multi-varbind polling, SecretStore credential delivery, SNMP Agent/server mode и recovery end-to-end. Tridium's SNMP V3 Guide describes Manager and Agent roles, v1/v2/v3, MIB walk and trap handling.
 
-**Следующий gate:** общий Worker IPC/READY/STOP контракт и Data Plane ingress; безопасная credential delivery из Rust SecretStore; затем реальный SNMPv2c GET polling и telemetry E2E. После этого GETNEXT/BULK, SNMPv3 и traps/informs отдельными вертикальными срезами.
+**Следующий gate:** (1) Rust WorkerRegistry provisioning для SNMP с OID → point manifest и runtime allowlist; (2) отдельный credential handoff, привязанный к Worker/DriverInstance/Artifact Generation и не передающий secret в обычном JSON configure envelope; (3) подключение общего Worker Data Plane SDK в SNMP CMake и telemetry publisher; (4) реальный SNMPv2c GET simulator E2E до Station Runtime. После этого GETNEXT/BULK, SNMPv3 и traps/informs отдельными вертикальными срезами.
 
 ### KNXnet/IP — 29.25%
 
