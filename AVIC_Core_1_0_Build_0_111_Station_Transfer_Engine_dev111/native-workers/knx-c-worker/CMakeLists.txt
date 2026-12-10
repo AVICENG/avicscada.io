@@ -123,7 +123,19 @@ if(BUILD_TESTING)
     target_compile_options(avic-knx-telemetry-e2e-tests PRIVATE
       -Wall -Wextra -Wpedantic -Werror)
     add_test(NAME knx-telemetry-publisher-uds-e2e
-      COMMAND avic-knx-telemetry-e2e-tests)
+      COMMAND avic-knx-telemetry-e2e-tests avic-knx-tunneling-transport-e2e-tests)
+
+    find_package(Threads REQUIRED)
+    add_executable(avic-knx-tunneling-transport-e2e-tests
+      tests/test_tunneling_transport_e2e.c src/tunneling_transport.c)
+    target_include_directories(avic-knx-tunneling-transport-e2e-tests PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(avic-knx-tunneling-transport-e2e-tests PRIVATE
+      avic-knx-codec Threads::Threads)
+    target_compile_options(avic-knx-tunneling-transport-e2e-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+    add_test(NAME knx-tunneling-transport-simulator-e2e
+      COMMAND avic-knx-tunneling-transport-e2e-tests)
   endif()
 endif()
 
