@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <signal.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -199,6 +200,7 @@ int main(void)
     json_t *sample = json_true();
     pid_t server;
     int status = 0;
+    int delivered = 0;
 
     CHECK(created != NULL);
     if (!created) return 1;
@@ -233,8 +235,9 @@ int main(void)
         &publisher, config, WORKER_ID, 7u) == 1);
     CHECK(publisher != NULL);
     if (!publisher) goto cleanup;
-    CHECK(avic_knx_telemetry_publish(
-        publisher, 1000u, "1.001", "ahu.supply_fan", sample, "boolean", 0u) == 1);
+    delivered = avic_knx_telemetry_publish(
+        publisher, 1000u, "1.001", "ahu.supply_fan", sample, "boolean", 0u);
+    CHECK(delivered == 1);
 
 cleanup:
     avic_knx_telemetry_publisher_destroy(publisher);
@@ -243,7 +246,10 @@ cleanup:
     if (data_plane) json_decref(data_plane);
     if (config) json_decref(config);
     if (server > 0) {
-        if (waitpid(server, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
+        if (!delivered) (void)kill(server, SIGTERM);
+        if (waitpid(server, &status, 0) < 0
+            || !WIFEXITED(status)
+            || (delivered && WEXITSTATUS(status) != 0))
             ++failures;
     }
     (void)unlink(endpoint);
