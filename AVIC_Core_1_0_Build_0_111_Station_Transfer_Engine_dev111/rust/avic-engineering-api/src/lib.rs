@@ -434,7 +434,6 @@ struct DiscoveryCommandContext {
 #[serde(deny_unknown_fields)]
 struct DiscoveryInboxCommand {
     transaction_id: String,
-    batch: DiscoveryInboxBatch,
     probe: serde_json::Value,
 }
 
@@ -752,16 +751,6 @@ async fn record_discovery_inbox(
     if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
         return Err(ApiError::Forbidden);
     }
-    if request.batch.project_id != project_id
-        || request.batch.application_id != application_id
-        || request.batch.station_id != station_id
-        || request.batch.driver_id != driver_id
-        || !request.batch.observations.is_empty()
-    {
-        return Err(ApiError::BadRequest(
-            "Discovery route scope must match and observations must come from the active Worker",
-        ));
-    }
     require_project_or_station_access(&principal, &project_id, &station_id)?;
     if request.transaction_id.trim().is_empty()
         || request.transaction_id.len() > 128
@@ -795,12 +784,19 @@ async fn record_discovery_inbox(
     let request_id = next_supervisor_request_id();
     let transaction_id = request.transaction_id;
     let probe = request.probe;
-    let mut batch = request.batch;
     let actor = principal.subject;
     let response_project_id = project_id.clone();
     let store = command.store.clone();
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
+        let mut batch = current_discovery_batch(
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
+        )?;
         let (worker_id, runtime_generation, observations) =
             request_supervisor_discovery(SupervisorDiscoveryRequest {
                 client,
@@ -1193,6 +1189,69 @@ fn next_supervisor_request_id() -> String {
         std::process::id(),
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     )
+}
+
+fn current_discovery_batch(
+    store: &TransactionalEngineeringStore,
+    registry: &BlockTypeRegistry,
+    project_id: &str,
+    application_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+) -> Result<DiscoveryInboxBatch, ApiError> {
+    let (generation, snapshot, _actor) = store
+        .load_current(registry)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::NotFound)?;
+    if snapshot.project.id != project_id {
+        return Err(ApiError::NotFound);
+    }
+    let application = snapshot
+        .project
+        .applications
+        .iter()
+        .find(|application| application.id == application_id)
+        .ok_or(ApiError::NotFound)?;
+    let document = snapshot
+        .stations
+        .iter()
+        .find(|document| {
+            document.project_id == project_id && document.application_id == application_id
+        })
+        .ok_or(ApiError::NotFound)?;
+    if document.application_revision != application.revision {
+        return Err(ApiError::Conflict);
+    }
+    let station = document
+        .stations
+        .iter()
+        .find(|station| station.id == station_id)
+        .ok_or(ApiError::NotFound)?;
+    let driver = station
+        .networks
+        .iter()
+        .flat_map(|network| network.drivers.iter())
+        .find(|driver| driver.id == driver_instance_id)
+        .ok_or(ApiError::NotFound)?;
+    let manifest = document
+        .driver_catalog
+        .iter()
+        .find(|manifest| {
+            manifest.id == driver.manifest_id && manifest.version == driver.manifest_version
+        })
+        .ok_or(ApiError::Conflict)?;
+    Ok(DiscoveryInboxBatch {
+        project_id: project_id.to_owned(),
+        application_id: application_id.to_owned(),
+        station_id: station_id.to_owned(),
+        driver_id: driver_instance_id.to_owned(),
+        protocol: manifest.protocol.0.clone(),
+        expected_generation: generation,
+        expected_application_revision: application.revision,
+        expected_document_revision: document.revision,
+        expected_station_revision: station.revision,
+        observations: Vec::new(),
+    })
 }
 
 struct SupervisorDiscoveryRequest {
