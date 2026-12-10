@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { projectId: "", selected: null, runtimeByStation: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
+const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
@@ -241,6 +241,7 @@ function renderNodeDetails(node) {
     const title=document.createElement("h3"); title.className="section-title"; title.textContent="Network Interface"; host.append(title);
     const note=document.createElement("p"); note.className="notice"; note.textContent="Драйверы и устройства отображаются только если они сохранены в Station-модели. Параметры транспорта и состояние канала показываются после подключения соответствующего Rust API."; host.append(note);
   }
+  if(node.kind==="discovery_observation") renderDiscoveryObservation(node,host);
   if(node.kind==="point") {
     const match=node.node_id.match(/^point\/([^/]+)\/([^/]+)\/(.+)$/);
     const runtime=match?state.runtimeByStation.get(`${match[1]}::${match[2]}`):null;
@@ -250,6 +251,86 @@ function renderNodeDetails(node) {
     else note.textContent="Live snapshot отсутствует или ещё не запрошен. Выберите родительскую Station и обновите Runtime.";
     host.append(note);
   }
+}
+function renderDiscoveryObservation(node,host) {
+  const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)\/discovery-inbox\/observation\/([^/]+)$/);
+  if(!match) return;
+  const [,appId,stationId,observationId]=match;
+  const context=state.discoveryContexts.get(observationId);
+  const title=document.createElement("h3");
+  title.className="section-title";
+  title.textContent="Discovery candidate";
+  host.append(title);
+  const note=document.createElement("p");
+  note.className="notice";
+  note.textContent=context
+    ?"Проверьте адрес и добавьте найденное устройство в выбранную Network/Driver. Идентичность останется непроверенной до отдельной процедуры подтверждения."
+    :"Контекст сканирования этой сессии отсутствует. Повторите Discovery для соответствующего драйвера, чтобы получить свежие Generation и Revision.";
+  host.append(note);
+  if(!context || context.projectId!==state.projectId || context.appId!==appId || context.stationId!==stationId) return;
+  const button=document.createElement("button");
+  button.type="button";
+  button.className="accept-discovery-action";
+  button.textContent="Match / Add Device";
+  button.addEventListener("click",async()=>{
+    button.disabled=true;
+    button.textContent="Добавление…";
+    const transactionId=globalThis.crypto?.randomUUID
+      ?globalThis.crypto.randomUUID()
+      :("accept-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2));
+    const deviceId=globalThis.crypto?.randomUUID
+      ?"device-"+globalThis.crypto.randomUUID()
+      :("device-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2));
+    const deviceName=node.display_name;
+    try {
+      const result=await postJson(
+        "/api/v1/projects/"+encodeURIComponent(context.projectId)
+          +"/applications/"+encodeURIComponent(context.appId)
+          +"/stations/"+encodeURIComponent(context.stationId)
+          +"/networks/"+encodeURIComponent(context.networkId)
+          +"/drivers/"+encodeURIComponent(context.driverId)
+          +"/discovery/"+encodeURIComponent(observationId)+"/accept",
+        {
+          transaction_id:transactionId,
+          device_id:deviceId,
+          device_name:deviceName,
+          expected_generation:context.generation,
+          expected_application_revision:context.applicationRevision,
+          expected_document_revision:context.documentRevision,
+          expected_station_revision:context.stationRevision
+        }
+      );
+      if(result.accepted!==true || result.identity_verified!==false) {
+        throw new Error("Rust API не подтвердил ожидаемый результат Match/Add");
+      }
+      state.discoveryContexts.delete(observationId);
+      await openProject(context.projectId);
+      await revealDriverDevice(context.projectId,context.appId,context.stationId,context.networkId,context.driverId);
+      setStatus("Device добавлен в каноническую Station-модель · Identity not verified",true);
+    } catch(error) {
+      if(!isAbortError(error)) {
+        note.textContent=error.status===409
+          ?"Конфигурация изменилась после Discovery. Обновите драйвер и выполните сканирование повторно."
+          :"Не удалось добавить устройство: "+error.message;
+        button.textContent="Повторить Match / Add";
+        button.disabled=false;
+      }
+    }
+  });
+  host.append(button);
+}
+async function revealDriverDevice(projectId,appId,stationId,networkId,driverId) {
+  const applicationNode="application/"+appId;
+  const stationNode=applicationNode+"/station/"+stationId;
+  const networksNode=stationNode+"/networks";
+  const networkNode=networksNode+"/network/"+networkId;
+  const driverNode=networkNode+"/driver/"+driverId;
+  await expandTreeNode("project/"+projectId+"/applications");
+  await expandTreeNode(applicationNode);
+  await expandTreeNode(stationNode);
+  await expandTreeNode(networksNode);
+  await expandTreeNode(networkNode);
+  await expandTreeNode(driverNode);
 }
 async function loadDriverInterface(node,host,note) {
   const projectId = state.projectId;
@@ -311,6 +392,15 @@ async function loadDriverInterface(node,host,note) {
           );
           if(!isCurrentView(viewEpoch) || state.projectId!==projectId) return;
           if(result.accepted>0) {
+            for(const observationId of result.observation_ids||[]) {
+              state.discoveryContexts.set(observationId,{
+                projectId,appId,stationId,networkId,driverId,
+                generation:result.generation,
+                applicationRevision:result.application_revision,
+                documentRevision:result.document_revision,
+                stationRevision:result.station_revision
+              });
+            }
             await openProject(projectId);
             await revealDiscoveryInbox(projectId,appId,stationId);
             setStatus(t.discoverSuccess.replace("{count}",String(result.accepted)),true);
