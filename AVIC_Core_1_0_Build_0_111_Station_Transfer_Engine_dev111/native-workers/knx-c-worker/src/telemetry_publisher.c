@@ -45,11 +45,11 @@ static int exact_keys(json_t *object, const char *const *keys, size_t count)
     json_t *value;
     json_object_foreach(object, key, value) {
         (void)value;
-        const point_binding *matched = NULL;
+        int found = 0;
         for (size_t i = 0; i < count; ++i) {
             if (strcmp(key, keys[i]) == 0) { found = 1; break; }
         }
-        if (!matched) return 0;
+        if (!found) return 0;
     }
     return 1;
 }
@@ -254,7 +254,7 @@ int avic_knx_telemetry_publish(
         if (publisher->bindings[i].group_address == group_address
             && strcmp(publisher->bindings[i].dpt, dpt) == 0
             && strcmp(publisher->bindings[i].point_id, point_id) == 0) {
-            matched = &publisher->bindings[i];
+            found = 1;
             break;
         }
     }
