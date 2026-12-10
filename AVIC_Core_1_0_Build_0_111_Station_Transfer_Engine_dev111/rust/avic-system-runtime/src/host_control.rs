@@ -1632,7 +1632,10 @@ fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
     if let Some(protocol) = object.get("protocol").and_then(Value::as_str) {
         if !matches!(protocol, "modbus-tcp" | "modbus-rtu")
             || object.keys().any(|key| {
-                !matches!(key.as_str(), "protocol" | "unit_ids" | "function" | "address" | "count")
+                !matches!(
+                    key.as_str(),
+                    "protocol" | "unit_ids" | "function" | "address" | "count"
+                )
             })
             || !["protocol", "function", "address", "count"]
                 .iter()
@@ -1669,9 +1672,14 @@ fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
     }
 
     if object.len() != 4
-        || !["low_device_instance", "high_device_instance", "timeout_ms", "max_devices"]
-            .iter()
-            .all(|key| object.contains_key(*key))
+        || ![
+            "low_device_instance",
+            "high_device_instance",
+            "timeout_ms",
+            "max_devices",
+        ]
+        .iter()
+        .all(|key| object.contains_key(*key))
     {
         return Err(HostControlError::InvalidPayload);
     }
