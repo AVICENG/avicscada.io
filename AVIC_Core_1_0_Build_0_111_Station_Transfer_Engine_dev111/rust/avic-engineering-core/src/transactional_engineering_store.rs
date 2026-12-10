@@ -1410,6 +1410,135 @@ mod tests {
     }
 
     #[test]
+    fn match_add_promotes_only_selected_discovery_candidate_and_keeps_identity_unverified() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_modbus_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store.commit("generation-1", None, &snapshot, "engineer", &registry).unwrap();
+
+        let observation = DiscoveryObservation {
+            id: "scan-device-1".into(),
+            source_driver_id: "driver-1".into(),
+            protocol: ProtocolId("modbus".into()),
+            protocol_address: "127.0.0.1:5020/unit/7".into(),
+            observed_at_unix_ms: 1_800_000_000_000,
+            confidence_basis_points: 9_500,
+            identity_evidence: vec![],
+        };
+        let inbox = DiscoveryInboxBatch {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            protocol: "modbus".into(),
+            expected_generation: "generation-1".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 1,
+            expected_station_revision: 1,
+            observations: vec![observation],
+        };
+        store.record_discovery_observations("generation-2", &inbox, "engineer", &registry).unwrap();
+
+        let acceptance = DiscoveredDeviceAcceptance {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            network_id: "network-1".into(),
+            driver_id: "driver-1".into(),
+            observation_id: "scan-device-1".into(),
+            device_id: "modbus-device-7".into(),
+            device_name: "Modbus Simulator Unit 7".into(),
+            expected_generation: "generation-2".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 2,
+            expected_station_revision: 2,
+        };
+        store.accept_discovered_device("generation-3", &acceptance, "engineer", &registry).unwrap();
+
+        let (generation, loaded, actor) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-3");
+        assert_eq!(actor, "engineer");
+        assert!(loaded.stations[0].discovery_inbox.is_empty());
+        let document = &loaded.stations[0];
+        let station = &document.stations[0];
+        assert_eq!(document.revision, 3);
+        assert_eq!(station.revision, 3);
+        let device = &station.networks[0].drivers[0].devices[1];
+        assert_eq!(device.id, "modbus-device-7");
+        assert_eq!(device.protocol_address, "127.0.0.1:5020/unit/7");
+        assert_eq!(device.verified_identity, None);
+
+        let tree = crate::engineering_tree_service::EngineeringTreeReadService::new_transactional(
+            store.clone(), registry.clone()
+        );
+        let page = tree.children("p", &crate::tree_api::TreeQuery {
+            parent_id: "application/a/station/s/networks/network/network-1/driver/driver-1".into(),
+            offset: 0,
+            limit: crate::tree_api::DEFAULT_PAGE_SIZE,
+        }).unwrap();
+        assert!(page.nodes.iter().any(|node|
+            node.kind == crate::tree_api::TreeNodeKind::Device
+                && node.node_id.ends_with("/device/modbus-device-7")
+                && node.display_name == "Modbus Simulator Unit 7"
+        ));
+        let inbox = tree.children("p", &crate::tree_api::TreeQuery {
+            parent_id: "application/a/station/s/discovery-inbox".into(),
+            offset: 0,
+            limit: crate::tree_api::DEFAULT_PAGE_SIZE,
+        }).unwrap();
+        assert!(inbox.nodes.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn match_add_rejects_wrong_driver_or_stale_revisions_without_mutation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_modbus_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store.commit("generation-1", None, &snapshot, "engineer", &registry).unwrap();
+        let inbox = DiscoveryInboxBatch {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            protocol: "modbus".into(),
+            expected_generation: "generation-1".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 1,
+            expected_station_revision: 1,
+            observations: vec![DiscoveryObservation {
+                id: "scan-device-1".into(),
+                source_driver_id: "driver-1".into(),
+                protocol: ProtocolId("modbus".into()),
+                protocol_address: "127.0.0.1:5020/unit/7".into(),
+                observed_at_unix_ms: 1_800_000_000_000,
+                confidence_basis_points: 9_500,
+                identity_evidence: vec![],
+            }],
+        };
+        store.record_discovery_observations("generation-2", &inbox, "engineer", &registry).unwrap();
+        let mut acceptance = DiscoveredDeviceAcceptance {
+            project_id: "p".into(), application_id: "a".into(), station_id: "s".into(),
+            network_id: "network-1".into(), driver_id: "wrong-driver".into(),
+            observation_id: "scan-device-1".into(), device_id: "device-new".into(),
+            device_name: "New Device".into(), expected_generation: "generation-2".into(),
+            expected_application_revision: 1, expected_document_revision: 2,
+            expected_station_revision: 2,
+        };
+        assert!(store.accept_discovered_device("generation-3", &acceptance, "engineer", &registry).is_err());
+        acceptance.driver_id = "driver-1".into();
+        acceptance.expected_station_revision = 1;
+        assert!(store.accept_discovered_device("generation-3", &acceptance, "engineer", &registry).is_err());
+        let (generation, loaded, _) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-2");
+        assert!(loaded.stations[0].discovery_inbox.iter().any(|item| item.id == "scan-device-1"));
+        assert_eq!(loaded.stations[0].stations[0].networks[0].drivers[0].devices.len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn discovery_inbox_rejects_wrong_driver_protocol_and_stale_generation() {
         let root = root();
         let (mut snapshot, registry) = fixture();
