@@ -270,7 +270,7 @@ function renderDiscoveryObservation(node,host) {
   if(!context || context.projectId!==state.projectId || context.appId!==appId || context.stationId!==stationId) return;
   const button=document.createElement("button");
   button.type="button";
-  button.className="accept-discovery-action";
+  button.className="secondary-button accept-discovery-action";
   button.textContent="Match / Add Device";
   button.addEventListener("click",async()=>{
     button.disabled=true;
