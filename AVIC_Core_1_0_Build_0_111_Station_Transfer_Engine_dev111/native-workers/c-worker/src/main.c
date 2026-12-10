@@ -662,17 +662,29 @@ static json_t *handle_write(worker_t *w, json_t *payload, const char **kind) {
     }
     const char *host = get_string(payload, "host");
     if (!host || strcmp(host, w->host) != 0
-        || !get_int(payload, "port", &port) || port != w->port
-        || !get_int(payload, "unit_id", &unit) || unit < 1 || unit > 247
-        || !unit_id_allowed(w, (int)unit)
-        || !get_int(payload, "timeout_ms", &timeout) || timeout != w->timeout_ms
-        || !get_int(payload, "function", &function)
+        || !get_int(payload, "port", &port) || port != w->port) {
+        *kind = "write_error";
+        return error_payload("WRITE_ENDPOINT_MISMATCH", "Write endpoint does not match the configured Modbus TCP host and port");
+    }
+    if (!get_int(payload, "unit_id", &unit) || unit < 1 || unit > 247
+        || !unit_id_allowed(w, (int)unit)) {
+        *kind = "write_error";
+        return error_payload("WRITE_UNIT_ID_NOT_ALLOWED", "Write Unit ID is outside the configured device scope");
+    }
+    if (!get_int(payload, "timeout_ms", &timeout) || timeout != w->timeout_ms) {
+        *kind = "write_error";
+        return error_payload("WRITE_TIMEOUT_MISMATCH", "Write timeout does not match the configured Worker timeout");
+    }
+    if (!get_int(payload, "function", &function)
         || !get_int(payload, "address", &address)
-        || address < 0 || address > 65535
-        || !point_id || !*point_id || strlen(point_id) > 128
+        || address < 0 || address > 65535) {
+        *kind = "write_error";
+        return error_payload("INVALID_WRITE_ADDRESS", "Write function or address is missing or out of range");
+    }
+    if (!point_id || !*point_id || strlen(point_id) > 128
         || strpbrk(point_id, "\r\n\t") != NULL) {
         *kind = "write_error";
-        return error_payload("INVALID_WRITE", "Write parameters do not match the configured endpoint, Unit ID, timeout or point identity");
+        return error_payload("INVALID_POINT_ID", "Write point identity is missing or invalid");
     }
     if (function != 5 && function != 6) {
         *kind = "write_error";
