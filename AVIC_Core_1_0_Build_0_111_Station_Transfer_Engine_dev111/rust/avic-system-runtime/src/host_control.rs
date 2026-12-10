@@ -4667,6 +4667,10 @@ pub(crate) mod provisioning_fault_injection_tests {
         assert!(record.active_session.is_none());
         assert!(!table.endpoint_descriptor_attached(INSTALL, PROJECT, STATION, INSTANCE));
 
+        // Release all staged-start and Supervisor resources before reopening
+        // the generation ledger to verify crash recovery.
+        drop(transaction);
+        drop(supervisor);
         // An interrupted Host generation is recovered fail-closed as
         // Quarantined; the live table above remains Prepared for same-process retry.
         drop(ledger);

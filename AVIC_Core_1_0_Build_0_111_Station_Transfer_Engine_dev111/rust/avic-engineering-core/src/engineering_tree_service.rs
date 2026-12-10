@@ -282,7 +282,10 @@ mod tests {
         FbdGraph,
     };
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    static FIXTURE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
     fn fixture() -> (BlockTypeRegistry, SystemProject, PathBuf) {
         let registry = standard_logic_block_registry().unwrap();
@@ -306,8 +309,11 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
+        // Windows CI clock granularity can make concurrent tests observe the
+        // same timestamp. A process-local atomic suffix guarantees isolation.
+        let sequence = FIXTURE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(
-            "avic-tree-read-service-{}-{unique}",
+            "avic-tree-read-service-{}-{unique}-{sequence}",
             std::process::id()
         ));
         (registry, project, root)

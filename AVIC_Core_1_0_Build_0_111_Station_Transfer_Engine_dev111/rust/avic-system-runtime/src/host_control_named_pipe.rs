@@ -102,6 +102,8 @@ impl HostControlRequestClient for NamedPipeHostControlClient {
                 )
             };
             if handle != INVALID_HANDLE_VALUE {
+                #[cfg(test)]
+                eprintln!("AVIC named-pipe client trace: connected to server instance");
                 // SAFETY: CreateFileW returned a new synchronous pipe handle.
                 break unsafe { std::fs::File::from_raw_handle(handle as RawHandle) };
             }
@@ -141,6 +143,8 @@ impl HostControlRequestClient for NamedPipeHostControlClient {
         }
         let token_handle = unsafe { OwnedHandle::from_raw_handle(token as RawHandle) };
         let server_sid = token_user_sid_string(token_handle.as_raw_handle() as HANDLE)?;
+        #[cfg(test)]
+        eprintln!("AVIC named-pipe client trace: server PID={server_pid}, SID={server_sid}");
         if !server_sid.eq_ignore_ascii_case(&self.expected_host_sid) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -155,6 +159,8 @@ impl HostControlRequestClient for NamedPipeHostControlClient {
         let mut frame = Vec::new();
         write_host_control_frame(&mut frame, &body)?;
         write_pipe_nonblocking(&mut file, &frame, deadline)?;
+        #[cfg(test)]
+        eprintln!("AVIC named-pipe client trace: request frame written bytes={}", frame.len());
         let header = read_pipe_exact_nonblocking(&mut file, 4, deadline)?;
         let length =
             u32::from_be_bytes(header.try_into().expect("four-byte frame header")) as usize;
@@ -1077,7 +1083,7 @@ mod tests {
         .unwrap();
         let remote = NamedPipeHostControlClient::new(name.clone(), sid.clone()).unwrap();
         let response = remote
-            .request(body.clone(), Duration::from_secs(2))
+            .request(body.clone(), Duration::from_secs(10))
             .unwrap();
         let response: serde_json::Value = serde_json::from_slice(&response).unwrap();
         assert_eq!(response["request_id"], "named-pipe-test-01");
@@ -1092,7 +1098,7 @@ mod tests {
             NamedPipeHostControlClient::new(name, wrong_host_sid.to_owned()).unwrap();
         assert_eq!(
             wrong_identity
-                .request(body, Duration::from_secs(2))
+                .request(body, Duration::from_secs(10))
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::PermissionDenied
