@@ -352,7 +352,62 @@ static int valid_bacnet_discover_keys(json_t *payload) {
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
 
-static json_t *do_discover(json_t *p, const char **kind) {
+static json_t *make_bacnet_discovery_observation(
+    const worker_t *w,
+    const discovery_entry_t *entry,
+    const char *protocol_address,
+    uint64_t observed_at_unix_ms)
+{
+    char observation_id[37];
+    char vendor_value[16];
+    if (!make_uuid(observation_id)) return NULL;
+    int vendor_length = snprintf(vendor_value, sizeof(vendor_value), "%u",
+        (unsigned)entry->vendor_id);
+    if (vendor_length < 0 || (size_t)vendor_length >= sizeof(vendor_value)) return NULL;
+
+    json_t *observation = json_object();
+    json_t *evidence = json_array();
+    json_t *vendor_evidence = json_object();
+    if (!observation || !evidence || !vendor_evidence) {
+        if (observation) json_decref(observation);
+        if (evidence) json_decref(evidence);
+        if (vendor_evidence) json_decref(vendor_evidence);
+        return NULL;
+    }
+
+    int ok =
+        json_object_set_new(vendor_evidence, "id", json_string("bacnet.vendor_id")) == 0
+        && json_object_set_new(vendor_evidence, "field",
+            json_string("vendor_identifier")) == 0
+        && json_object_set_new(vendor_evidence, "value", json_string(vendor_value)) == 0
+        && json_object_set_new(vendor_evidence, "source",
+            json_string("bacnet.i_am")) == 0;
+    if (ok) ok = json_array_append(evidence, vendor_evidence) == 0;
+    json_decref(vendor_evidence);
+
+    if (ok) {
+        ok =
+            json_object_set_new(observation, "id", json_string(observation_id)) == 0
+            && json_object_set_new(observation, "source_driver_id",
+                json_string(w->driver_instance_id)) == 0
+            && json_object_set_new(observation, "protocol", json_string("bacnet")) == 0
+            && json_object_set_new(observation, "protocol_address",
+                json_string(protocol_address)) == 0
+            && json_object_set_new(observation, "observed_at_unix_ms",
+                json_integer((json_int_t)observed_at_unix_ms)) == 0
+            && json_object_set_new(observation, "confidence_basis_points",
+                json_integer(entry->address_conflict ? 2500 : 9000)) == 0
+            && json_object_set(observation, "identity_evidence", evidence) == 0;
+    }
+    json_decref(evidence);
+    if (!ok) {
+        json_decref(observation);
+        return NULL;
+    }
+    return observation;
+}
+
+static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
     json_int_t low, high, timeout, maximum;
     if (!valid_bacnet_discover_keys(p) ||
         !intval(p, "low_device_instance", &low) ||
@@ -417,7 +472,14 @@ static json_t *do_discover(json_t *p, const char **kind) {
     elapsed_ms = (unsigned)(total_elapsed > (uint64_t)UINT_MAX ? UINT_MAX : total_elapsed);
 
     json_t *devices = json_array();
-    if (!devices) { *kind = "discover_error"; return error_payload("OUT_OF_MEMORY", "Unable to allocate discovery result"); }
+    json_t *observations = json_array();
+    unsigned unsupported_source_count = 0;
+    if (!devices || !observations) {
+        if (devices) json_decref(devices);
+        if (observations) json_decref(observations);
+        *kind = "discover_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate discovery result");
+    }
     for (unsigned i = 0; i < discovery_count; ++i) {
         const discovery_entry_t *entry = &discovery_entries[i];
         char mac_hex[MAX_MAC_LEN * 2u + 1u] = {0};
@@ -439,14 +501,50 @@ static json_t *do_discover(json_t *p, const char **kind) {
         if (!device || json_array_append_new(devices, device) != 0) {
             if (device) json_decref(device);
             json_decref(devices);
+            json_decref(observations);
             *kind = "discover_error";
             return error_payload("OUT_OF_MEMORY", "Unable to build bounded discovery result");
         }
+
+        /* BACnet/IP source MAC is IPv4 octets followed by the UDP port. */
+        if (entry->source.mac_len != 6u) {
+            unsupported_source_count++;
+            continue;
+        }
+        char protocol_address[96];
+        int address_length = snprintf(protocol_address, sizeof(protocol_address),
+            "%u.%u.%u.%u:%u/device-instance/%u",
+            (unsigned)entry->source.mac[0], (unsigned)entry->source.mac[1],
+            (unsigned)entry->source.mac[2], (unsigned)entry->source.mac[3],
+            ((unsigned)entry->source.mac[4] << 8) | (unsigned)entry->source.mac[5],
+            (unsigned)entry->device_instance);
+        time_t observed_seconds = time(NULL);
+        if (address_length < 0 || (size_t)address_length >= sizeof(protocol_address)
+            || observed_seconds < 0
+            || (uint64_t)observed_seconds > UINT64_MAX / 1000u) {
+            json_decref(devices);
+            json_decref(observations);
+            *kind = "discover_error";
+            return error_payload("DISCOVERY_IDENTITY_FAILED",
+                "BACnet/IP discovery source address or wall-clock timestamp is invalid");
+        }
+        json_t *observation = make_bacnet_discovery_observation(
+            w, entry, protocol_address, (uint64_t)observed_seconds * 1000u);
+        if (!observation || json_array_append(observations, observation) != 0) {
+            if (observation) json_decref(observation);
+            json_decref(devices);
+            json_decref(observations);
+            *kind = "discover_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to build BACnet discovery observation");
+        }
+        json_decref(observation);
     }
     *kind = "discover_result";
-    return json_pack("{s:o,s:i,s:i,s:b,s:b}",
-        "devices", devices, "elapsed_ms", (int)elapsed_ms,
+    return json_pack("{s:o,s:o,s:i,s:i,s:i,s:b,s:b}",
+        "devices", devices, "observations", observations,
+        "elapsed_ms", (int)elapsed_ms,
         "response_count", (int)discovery_count,
+        "unsupported_source_count", (int)unsupported_source_count,
         "complete", !discovery_overflow, "overflow", discovery_overflow != 0);
 }
 
@@ -638,7 +736,7 @@ static int process(worker_t *w,json_t *r) {
     } else if(!strcmp(kind,"discover")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
-        else out=do_discover(p,&out_kind);
+        else out=do_discover(w,p,&out_kind);
     } else if(!strcmp(kind,"read")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
