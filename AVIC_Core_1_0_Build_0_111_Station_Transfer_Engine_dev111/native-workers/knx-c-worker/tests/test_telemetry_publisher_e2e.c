@@ -246,10 +246,10 @@ cleanup:
     if (data_plane) json_decref(data_plane);
     if (config) json_decref(config);
     if (server > 0) {
-        if (!delivered) (void)kill(server, SIGTERM);
+        if (delivered != 1) (void)kill(server, SIGTERM);
         if (waitpid(server, &status, 0) < 0
             || !WIFEXITED(status)
-            || (delivered && WEXITSTATUS(status) != 0))
+            || (delivered == 1 && WEXITSTATUS(status) != 0))
             ++failures;
     }
     (void)unlink(endpoint);
