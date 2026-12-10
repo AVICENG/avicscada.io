@@ -1,8 +1,8 @@
 # Единая матрица соответствия Niagara 5 ↔ AVIC
 
 **Дата аудита:** 2026-12-10  
-**Кодовый срез протокольного аудита:** `13bca0b96fe94639c9926645aa1545a6042ef3d2`  
-**HEAD с полным green CI:** `13bca0b96fe94639c9926645aa1545a6042ef3d2` (9/9 workflow runs; 25/25 jobs)  
+**Кодовый срез протокольного аудита:** `f5393bb7cc346d5ff98e3d351469d4fdd6d44a83`  
+**HEAD с полным green CI:** `13bca0b96fe94639c9926645aa1545a6042ef3d2` (10/10 workflow runs; 27/27 jobs)  
 **PR:** [#213](https://github.com/AVICENG/avicscada.io/pull/213)  
 **Статус:** рабочая evidence-based оценка; ни один перечисленный драйвер не ACCEPTED.
 
@@ -131,9 +131,11 @@
 
 **Подтверждено в коде:** отдельный C Worker, routing/tunneling modes, KNXnet/IP codec, cEMI decode, group-address binding и DPT decoding для ограниченного набора типов.
 
-**Критический разрыв:** CMake executable не подключает общий Worker Data Plane SDK/transport. Полученные telegrams возвращаются через control IPC как сообщения Worker; это не подтверждает прямую телеметрию в Rust Station Runtime. CTest в текущем target сосредоточен на codec, а не на end-to-end tunneling/routing и Runtime ingress.
+**Подтверждено в текущем executable:** routing и tunneling poll обрабатывают KNXnet/IP datagrams, проверяют cEMI, sequence/channel/peer, выполняют tunnel ACK, keepalive и bounded reconnect backoff; есть group-address bindings и DPT decode для 1.001, 5.001, 9.001 и 14.000. Дубликат tunnel sequence ACK-ится без повторной публикации в control path.
 
-**Следующий gate:** общий Supervisor lifecycle/STOP v1, прямой Worker Data Plane transport, routing/tunneling simulator E2E, DPT coverage и recovery tests.
+**Критический разрыв:** KNX CMake не подключает общий `worker-data-plane-v1` SDK и transport; `main.c` формирует `telegram` как обычный JSON ответ по `avic.driver.ipc`, а не `TELEMETRY_BATCH` в прямой Worker → Station Runtime ingress. `CTest` в KNX target запускает только codec tests; нет routing/tunneling simulator E2E и подтверждённого Runtime point admission. Write path явно закрыт с `COMMAND_PATH_NOT_CONNECTED`, что правильно до интеграции Rust Command Engine.
+
+**Следующий gate:** (1) добавить KNX telemetry batch/publisher по общему Worker Data Plane v1 с проверкой worker_id/generation/session/peer identity и ACK/NACK; (2) включить Linux UDS и Windows Named Pipe transport через общий SDK; (3) simulator E2E: CONNECT/tunneling ACK → cEMI group telegram → DPT decode → Runtime admission; (4) routing multicast receive tests, duplicate/stale sequence, disconnect/reconnect, malformed frames и bounded retry; (5) только затем интегрировать KNX writes через Rust Command Engine — без прямого обхода LEASE → ARB → VALID.
 
 ### Rust Supervisor + Station Runtime — 60.50%
 
@@ -145,13 +147,13 @@
 
 ## CI evidence — текущий срез
 
-На exact code HEAD `13bca0b` все **9/9 workflow runs и 25/25 jobs завершились success**:
+На exact code HEAD `f5393bb7` все **10/10 workflow runs и 27/27 jobs завершились success**:
 - Общий `cargo fmt --all -- --check` прошёл на Linux и Windows до сборки.
 - Rust Supervisor: все 10 Linux/Windows jobs прошли; Windows и Linux Clippy/Runtime jobs прошли.
 - BACnet/IP: Linux и Windows прошли сборку Worker, codec tests и проверку Worker под Rust Supervisor; Linux дополнительно собрал pinned simulator. Текущий CI не подтверждает полноценный BACnet ReadProperty exchange с admission конкретного значения в Station Runtime.
 - Modbus TCP + RTU: Linux и Windows прошли сборку обоих executables, CTest acceptance, staged-start Worker build и fault-injection rollback tests. Проверка fail-closed activation без Runtime Data Plane не является Modbus simulator read E2E до Station Runtime.
-- SNMP: Linux, Windows и ASan + UBSan прошли. Это подтверждает текущие модульные тесты/сборку, но не меняет факт: executable `poll` отвечает `not_ready`.
-- KNX: Linux и Windows прошли.
+- SNMP: Linux, Windows UCRT64 и ASan + UBSan прошли на exact HEAD. Это подтверждает сборку/модульные тесты, но не меняет факт: executable `poll` отвечает `not_ready`.
+- KNX: Linux и Windows прошли сборку и текущие codec tests; это не является KNX routing/tunneling → Runtime simulator E2E.
 - C codec: Linux, Windows и ASan + UBSan прошли.
 - HTML5 Engineering Tree, Architecture Gate и Rust-only Release Guard прошли.
 
