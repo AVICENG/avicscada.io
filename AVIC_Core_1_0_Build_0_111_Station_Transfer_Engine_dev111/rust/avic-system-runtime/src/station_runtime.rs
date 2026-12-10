@@ -581,6 +581,14 @@ impl StationRuntime {
         Ok(ledger.reserve(frame, binding, now_monotonic_ns)?)
     }
 
+    /// Host startup preflight: command dispatch is unavailable until the
+    /// Station-specific journal has been opened, recovered and exclusively locked.
+    pub fn command_ledger_ready(&self) -> bool {
+        self.command_ledger
+            .as_ref()
+            .is_some_and(|ledger| !ledger.is_poisoned())
+    }
+
     pub fn command_reservation_count(&self) -> Option<usize> {
         self.command_ledger
             .as_ref()
@@ -2647,6 +2655,7 @@ mod tests {
             runtime.reserve_command_before_dispatch(&frame, &binding, 1),
             Ok(1)
         );
+        assert!(runtime.command_ledger_ready());
         assert_eq!(runtime.command_reservation_count(), Some(1));
         assert_eq!(
             runtime.reserve_command_before_dispatch(&frame, &binding, 1),
