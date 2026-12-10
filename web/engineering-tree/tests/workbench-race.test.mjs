@@ -371,7 +371,7 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     const discoverButton = page.locator(".discovery-action");
     await discoverButton.waitFor({ state: "visible" });
     await discoverButton.click();
-    await page.waitForFunction(() => Array.from(document.querySelectorAll(".tree-row")).some(row => row.textContent.includes("Discovery Inbox")));
+    await page.waitForFunction(() => Array.from(document.querySelectorAll(".tree-row")).some(row => row.textContent.includes("127.0.0.1:15020/unit/7")));
     assert.equal(discoveryPosts, 1, "Workbench must submit one scoped discovery command");
     assert.equal(discoveryProbe.probe.protocol, "modbus-tcp");
     assert.equal(discoveryProbe.probe.function, 3);
