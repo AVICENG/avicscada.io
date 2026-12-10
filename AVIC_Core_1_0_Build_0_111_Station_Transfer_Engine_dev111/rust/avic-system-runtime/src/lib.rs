@@ -2294,7 +2294,9 @@ impl WorkerSupervisor {
         response_timeout: Duration,
     ) -> Result<QueuedFrameReceipt, SupervisorError> {
         if response_timeout.is_zero() {
-            return Err(SupervisorError::Ipc("response timeout must be non-zero".to_owned()));
+            return Err(SupervisorError::Ipc(
+                "response timeout must be non-zero".to_owned(),
+            ));
         }
         if body.is_empty() || body.len() > MAX_IPC_FRAME_BYTES {
             return Err(SupervisorError::Ipc(
@@ -2441,13 +2443,7 @@ impl WorkerSupervisor {
         );
         let message_id = deterministic_uuid(&seed);
         let frame = dispatch
-            .encode_ipc_read_request(
-                &scope,
-                profile,
-                &message_id,
-                sequence,
-                &utc_rfc3339_now(),
-            )
+            .encode_ipc_read_request(&scope, profile, &message_id, sequence, &utc_rfc3339_now())
             .map_err(|error| {
                 SupervisorError::Ipc(format!("acquisition request rejected: {error:?}"))
             })?;
