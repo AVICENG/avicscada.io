@@ -307,10 +307,10 @@ static int run_acceptance(const char *worker_path, const char *simulator_path)
     }
     puts("Modbus TCP simulator -> C Worker discovery: PASS (Unit ID 7, FC03, address 0, count 2)");
 
-    payload = json_pack("{s:s,s:s,s:i,s:i,s:i,s:i,s:s,s:i}",
+    payload = json_pack("{s:s,s:s,s:i,s:i,s:i,s:i,s:i,s:s,s:i}",
         "protocol", "modbus-tcp", "host", "127.0.0.1",
         "port", 15020, "unit_id", 9, "timeout_ms", 2000,
-        "function", 6, "point_id", "sim/holding/40001", "value", 231);
+        "function", 6, "address", 0, "point_id", "sim/holding/40001", "value", 231);
     response = worker_request(worker_input[1], worker_output[0], 6,
         "write", payload);
     if (!response || !response_kind_is(response, "write_error")) {
@@ -320,10 +320,10 @@ static int run_acceptance(const char *worker_path, const char *simulator_path)
     }
     json_decref(response);
 
-    payload = json_pack("{s:s,s:s,s:i,s:i,s:i,s:i,s:s,s:i}",
+    payload = json_pack("{s:s,s:s,s:i,s:i,s:i,s:i,s:i,s:s,s:i}",
         "protocol", "modbus-tcp", "host", "127.0.0.1",
         "port", 15020, "unit_id", 7, "timeout_ms", 2000,
-        "function", 6, "point_id", "sim/holding/40001", "value", 231);
+        "function", 6, "address", 0, "point_id", "sim/holding/40001", "value", 231);
     response = worker_request(worker_input[1], worker_output[0], 7,
         "write", payload);
     if (!response || !response_kind_is(response, "write_result")) {
