@@ -521,7 +521,7 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
         time_t observed_seconds = time(NULL);
         if (address_length < 0 || (size_t)address_length >= sizeof(protocol_address)
             || observed_seconds < 0
-            || (uint64_t)observed_seconds > UINT64_MAX / 1000u) {
+            || (uint64_t)observed_seconds > (uint64_t)INT64_MAX / 1000u) {
             json_decref(devices);
             json_decref(observations);
             *kind = "discover_error";
