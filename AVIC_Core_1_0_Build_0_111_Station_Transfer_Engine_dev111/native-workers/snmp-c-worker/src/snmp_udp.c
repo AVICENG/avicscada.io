@@ -368,7 +368,7 @@ avic_snmp_udp_status avic_snmp_udp_exchange(avic_snmp_udp *t,
         }
         remaining_ms = deadline_ms - now_ms;
         wait_timeout.tv_sec = (time_t)(remaining_ms / 1000u);
-        wait_timeout.tv_usec = (suseconds_t)((remaining_ms % 1000u) * 1000u);
+        wait_timeout.tv_usec = (long)((remaining_ms % 1000u) * 1000u);
         FD_ZERO(&read_fds);
         FD_SET(s, &read_fds);
 #ifdef _WIN32

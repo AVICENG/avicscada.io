@@ -1671,6 +1671,21 @@ mod windows_trust_io {
             "could not disable inherited test ACLs: {}",
             String::from_utf8_lossy(&inheritance.stderr)
         );
+        // Elevated Windows runners may create objects with BUILTIN\\Administrators
+        // as the default owner. The production trust policy intentionally does
+        // not accept that owner for an artifact root, so make this isolated test
+        // fixture owned by the exact process SID before any child files exist.
+        let owner = format!("*{process_sid}");
+        let set_owner = Command::new("icacls.exe")
+            .arg(path)
+            .args(["/setowner", &owner])
+            .output()
+            .expect("icacls.exe must be available on the Windows test runner");
+        assert!(
+            set_owner.status.success(),
+            "could not set protected test trust-root owner to {process_sid}: {}",
+            String::from_utf8_lossy(&set_owner.stderr)
+        );
         // Windows CI runners may expose an explicit Authenticated Users
         // append ACE on the temp root even after inheritance is disabled.
         // Remove that grant from this test-only trust fixture; production

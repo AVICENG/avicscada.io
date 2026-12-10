@@ -505,7 +505,10 @@ fn connection_worker(
     let pipe_handle = pipe.as_raw_handle() as HANDLE;
     while !shutdown.load(Ordering::Acquire) {
         match connect_pipe(pipe_handle, shutdown_event) {
-            Ok(()) => {}
+            Ok(()) => {
+                #[cfg(test)]
+                eprintln!("AVIC named-pipe test trace: listener accepted a client connection");
+            }
             Err(error)
                 if error.kind() == io::ErrorKind::Interrupted
                     && shutdown.load(Ordering::Acquire) =>
@@ -520,10 +523,24 @@ fn connection_worker(
             // ERROR_BROKEN_PIPE (109) is also returned by GetOverlappedResult
             // when a client disconnects while ConnectNamedPipe is pending.
             Err(error) if matches!(error.raw_os_error(), Some(109 | 232 | 233)) => {
+                #[cfg(test)]
+                eprintln!(
+                    "AVIC named-pipe test trace: transient connect disconnect raw={:?}",
+                    error.raw_os_error()
+                );
                 unsafe { DisconnectNamedPipe(pipe_handle) };
                 continue;
             }
-            Err(error) => return Err(error),
+            Err(error) => {
+                #[cfg(test)]
+                eprintln!(
+                    "AVIC named-pipe test trace: listener connect failed kind={:?}, raw={:?}, message={}",
+                    error.kind(),
+                    error.raw_os_error(),
+                    error
+                );
+                return Err(error);
+            }
         }
 
         if let Err(error) = serve_one_request(
@@ -595,12 +612,22 @@ fn serve_one_request(
     // Windows only permits reliable named-pipe client impersonation after the
     // client has written to the pipe. Read one strictly bounded, deadline-
     // limited frame first, but do not parse or dispatch it before SID auth.
-    let body = match read_host_control_frame(&mut io)? {
-        Some(body) => body,
-        None => {
+    let body = match read_host_control_frame(&mut io) {
+        Ok(Some(body)) => body,
+        Ok(None) => {
             #[cfg(test)]
             eprintln!("AVIC named-pipe test trace: peer closed before request frame");
             return Ok(());
+        }
+        Err(error) => {
+            #[cfg(test)]
+            eprintln!(
+                "AVIC named-pipe test trace: request frame read failed kind={:?}, raw={:?}, message={}",
+                error.kind(),
+                error.raw_os_error(),
+                error
+            );
+            return Err(error);
         }
     };
     #[cfg(test)]
