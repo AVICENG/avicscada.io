@@ -10,8 +10,8 @@
 //! after their authenticated deployment/activation sequence has completed.
 
 use avic_engineering_api::{
-    router_with_transactional_store_and_runtime_registry, EngineeringPrincipal,
-    RuntimeStationRegistry,
+    router_with_transactional_store_runtime_registry_and_host_resources, EngineeringPrincipal,
+    HostResourceInventoryProvider, RuntimeStationRegistry,
 };
 use avic_engineering_core::{
     transactional_engineering_store::{
@@ -35,6 +35,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::Arc,
+    time::Duration,
 };
 use tokio::net::TcpListener;
 
@@ -107,6 +108,7 @@ pub struct EngineeringHost {
     store: TransactionalEngineeringStore,
     registry: BlockTypeRegistry,
     runtimes: RuntimeStationRegistry,
+    host_resources: Option<Arc<dyn HostResourceInventoryProvider>>,
     authenticator: Arc<dyn EngineeringAuthenticator>,
     audit: Arc<AuditChain>,
     bind_addr: SocketAddr,
@@ -147,6 +149,7 @@ impl EngineeringHost {
             store,
             registry,
             runtimes: RuntimeStationRegistry::new(),
+            host_resources: None,
             authenticator,
             audit,
             bind_addr: config.bind_addr,
@@ -173,12 +176,57 @@ impl EngineeringHost {
         self.runtimes.clone()
     }
 
+    /// Attach the Runtime Host inventory bridge. The supplied provider must use
+    /// the OS-authenticated local Host Control transport, never a client secret.
+    pub fn with_host_resource_provider(
+        mut self,
+        provider: Arc<dyn HostResourceInventoryProvider>,
+    ) -> Self {
+        self.host_resources = Some(provider);
+        self
+    }
+
+    /// Configure the Linux Engineering Host to query the local Runtime Host UDS.
+    #[cfg(target_os = "linux")]
+    pub fn with_runtime_host_socket(
+        self,
+        socket_path: impl Into<PathBuf>,
+        request_timeout: Duration,
+    ) -> std::io::Result<Self> {
+        let config = avic_system_runtime::host_control_remote::RemoteHostControlConfig::new(
+            socket_path,
+            request_timeout,
+        )?;
+        let provider = RuntimeHostResourceProviderLinux {
+            client: avic_system_runtime::host_control_remote::RemoteHostControlClient::new(config),
+        };
+        Ok(self.with_host_resource_provider(Arc::new(provider)))
+    }
+
+    /// Configure the Windows Engineering Host to query the local Runtime Host pipe.
+    #[cfg(windows)]
+    pub fn with_runtime_host_pipe(
+        self,
+        pipe_name: impl Into<String>,
+        request_timeout: Duration,
+    ) -> std::io::Result<Self> {
+        let config = avic_system_runtime::host_control_named_pipe::RemoteNamedPipeHostControlConfig::new(
+            pipe_name,
+            request_timeout,
+        )?;
+        let provider = RuntimeHostResourceProviderWindows {
+            client: avic_system_runtime::host_control_named_pipe::RemoteNamedPipeHostControlClient::new(config),
+        };
+        Ok(self.with_host_resource_provider(Arc::new(provider)))
+    }
+
     /// Build the authenticated, read-only Engineering API router.
     pub fn router(&self) -> Router {
-        router_with_transactional_store_and_runtime_registry(
+        router_with_transactional_store_runtime_registry_and_host_resources(
             self.store.clone(),
             self.registry.clone(),
             self.runtimes.clone(),
+            self.host_resources.clone(),
         )
         .route("/", get(workbench_index))
         .route("/tree.css", get(workbench_stylesheet))
@@ -202,6 +250,35 @@ impl EngineeringHost {
             .with_graceful_shutdown(shutdown_signal())
             .await
             .map_err(EngineeringHostError::Serve)
+    }
+}
+
+
+#[cfg(target_os = "linux")]
+struct RuntimeHostResourceProviderLinux {
+    client: avic_system_runtime::host_control_remote::RemoteHostControlClient,
+}
+
+#[cfg(target_os = "linux")]
+impl HostResourceInventoryProvider for RuntimeHostResourceProviderLinux {
+    fn list_host_resources(
+        &self,
+    ) -> std::io::Result<avic_system_runtime::host_resource_inventory::HostResourceInventory> {
+        self.client.list_host_resources()
+    }
+}
+
+#[cfg(windows)]
+struct RuntimeHostResourceProviderWindows {
+    client: avic_system_runtime::host_control_named_pipe::RemoteNamedPipeHostControlClient,
+}
+
+#[cfg(windows)]
+impl HostResourceInventoryProvider for RuntimeHostResourceProviderWindows {
+    fn list_host_resources(
+        &self,
+    ) -> std::io::Result<avic_system_runtime::host_resource_inventory::HostResourceInventory> {
+        self.client.list_host_resources()
     }
 }
 

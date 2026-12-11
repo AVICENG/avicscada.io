@@ -10,18 +10,20 @@
 use crate::host_control::HostControlRequest;
 use crate::host_control_runtime::{HostControlClient, HostControlSubmitError};
 use crate::host_control_transport::{read_host_control_frame, write_host_control_frame};
-use serde_json::json;
+use crate::host_resource_inventory::HostResourceInventory;
+use serde_json::{json, Value};
 use std::io::{self, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_IO_PENDING,
-    ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE, HLOCAL, INVALID_HANDLE_VALUE,
+    WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -30,11 +32,12 @@ use windows_sys::Win32::Security::{
     GetTokenInformation, RevertToSelf, TokenUser, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED,
+    CreateFileW, ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED,
+    OPEN_EXISTING,
 };
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient,
-    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+    WaitNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
     CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcessToken, OpenThreadToken, SetEvent,
@@ -689,6 +692,167 @@ impl Write for PipeDeadlineIo {
     }
 }
 
+/// Read-only Engineering Host client for the authenticated local Runtime Host pipe.
+/// Runtime Host authenticates this process by its Windows token SID; no credentials are sent.
+#[derive(Clone, Debug)]
+pub struct RemoteNamedPipeHostControlConfig {
+    pub pipe_name: String,
+    pub request_timeout: Duration,
+}
+
+impl RemoteNamedPipeHostControlConfig {
+    pub fn new(pipe_name: impl Into<String>, request_timeout: Duration) -> io::Result<Self> {
+        let config = Self {
+            pipe_name: pipe_name.into(),
+            request_timeout,
+        };
+        const PREFIX: &str = r"\\.\pipe\avic-runtime-host-";
+        let suffix = config.pipe_name.strip_prefix(PREFIX).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "pipe name must use the local AVIC Runtime Host prefix",
+            )
+        })?;
+        if suffix.is_empty()
+            || suffix.len() > 96
+            || !suffix
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+            || config.request_timeout.is_zero()
+            || config.request_timeout > Duration::from_secs(30)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "named-pipe client configuration is outside its bounds",
+            ));
+        }
+        Ok(config)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct RemoteNamedPipeHostControlClient {
+    config: RemoteNamedPipeHostControlConfig,
+}
+
+impl RemoteNamedPipeHostControlClient {
+    pub fn new(config: RemoteNamedPipeHostControlConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn list_host_resources(&self) -> io::Result<HostResourceInventory> {
+        const MAX_FRAME_BYTES: usize = 64 * 1024;
+        let request_id = format!(
+            "engineering-host-{}-{}",
+            std::process::id(),
+            NEXT_REMOTE_REQUEST_ID.fetch_add(1, Ordering::Relaxed)
+        );
+        let body = serde_json::to_vec(&serde_json::json!({
+            "contract": crate::host_control::HOST_CONTROL_CONTRACT,
+            "version": crate::host_control::HOST_CONTROL_VERSION,
+            "request_id": request_id,
+            "operation": "list_host_resources",
+            "payload": {}
+        }))
+        .map_err(|_| io::Error::other("Host Control request serialization failed"))?;
+        if body.is_empty() || body.len() > MAX_FRAME_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Host Control request exceeds frame bounds",
+            ));
+        }
+        let deadline = Instant::now() + self.config.request_timeout;
+        let remaining_ms = deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+            .saturating_add(1)
+            .min(u32::MAX as u128 - 1) as u32;
+        let pipe_name: Vec<u16> = self
+            .config
+            .pipe_name
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        if unsafe { WaitNamedPipeW(pipe_name.as_ptr(), remaining_ms) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let raw_pipe = unsafe {
+            CreateFileW(
+                pipe_name.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                0,
+                ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_OVERLAPPED,
+                ptr::null_mut(),
+            )
+        };
+        if raw_pipe == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: CreateFileW returned a new owned handle to the local pipe.
+        let pipe = unsafe { OwnedHandle::from_raw_handle(raw_pipe as RawHandle) };
+        let shutdown_event = create_event()?;
+        let mut transport = PipeDeadlineIo {
+            pipe: pipe.as_raw_handle() as HANDLE,
+            shutdown_event: shutdown_event.as_raw_handle() as HANDLE,
+            deadline,
+        };
+        write_host_control_frame(&mut transport, &body)?;
+        transport.flush()?;
+        let response_bytes = read_host_control_frame(&mut transport)?.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "Runtime Host closed without a response",
+            )
+        })?;
+        let response: Value = serde_json::from_slice(&response_bytes).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Runtime Host response is not JSON",
+            )
+        })?;
+        let object = response.as_object().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Runtime Host response is not an object",
+            )
+        })?;
+        if object.get("contract").and_then(Value::as_str)
+            != Some(crate::host_control::HOST_CONTROL_CONTRACT)
+            || object.get("version").and_then(Value::as_u64)
+                != Some(crate::host_control::HOST_CONTROL_VERSION)
+            || object.get("request_id").and_then(Value::as_str) != Some(request_id.as_str())
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Runtime Host response envelope does not match the request",
+            ));
+        }
+        if object.get("ok").and_then(Value::as_bool) != Some(true) {
+            let code = object
+                .get("error")
+                .and_then(Value::as_object)
+                .and_then(|error| error.get("code"))
+                .and_then(Value::as_str)
+                .unwrap_or("host_control_request_failed");
+            return Err(io::Error::other(format!(
+                "Runtime Host rejected request: {code}"
+            )));
+        }
+        let result = object.get("result").cloned().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "Runtime Host result is missing")
+        })?;
+        serde_json::from_value(result).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Runtime Host inventory schema is invalid",
+            )
+        })
+    }
+}
+
+static NEXT_REMOTE_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 fn current_process_sid() -> io::Result<String> {
     let mut token: HANDLE = ptr::null_mut();
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
@@ -703,6 +867,35 @@ fn current_process_sid() -> io::Result<String> {
 mod tests {
     use super::*;
     use std::fs::File;
+
+    #[test]
+    fn remote_client_config_rejects_non_local_pipe_and_unbounded_timeout() {
+        assert!(RemoteNamedPipeHostControlConfig::new(
+            r"\\server\pipe\avic-runtime-host-test",
+            Duration::from_secs(1)
+        )
+        .is_err());
+        assert!(RemoteNamedPipeHostControlConfig::new(
+            r"\\.\pipe\avic-runtime-host-test",
+            Duration::from_secs(31)
+        )
+        .is_err());
+        assert!(RemoteNamedPipeHostControlConfig::new(
+            r"\\.\pipe\avic-runtime-host-test",
+            Duration::ZERO
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn remote_client_config_accepts_bounded_local_pipe() {
+        let config = RemoteNamedPipeHostControlConfig::new(
+            r"\\.\pipe\avic-runtime-host-engineering",
+            Duration::from_secs(5),
+        )
+        .expect("valid local pipe client configuration");
+        assert_eq!(config.request_timeout, Duration::from_secs(5));
+    }
 
     fn config(pipe_name: String, allowed_client_sids: Vec<String>) -> NamedPipeHostControlConfig {
         let sid = current_process_sid().unwrap();

@@ -25,6 +25,7 @@ use avic_system_runtime::{
     station_control_service::{StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
     station_runtime::{PointQuality, StationRuntimeState},
     station_runtime_node::StationRuntimeNode,
+    host_resource_inventory::HostResourceInventory,
 };
 use axum::{
     body::Body,
@@ -58,6 +59,7 @@ const TREE_READ_SCOPE: &str = "engineering.tree.read";
 const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
 const DRIVER_READ_SCOPE: &str = "engineering.driver.read";
 const DISCOVERY_READ_SCOPE: &str = "engineering.discovery.read";
+const HOST_RESOURCES_READ_SCOPE: &str = "engineering.host.resources.read";
 const MAX_RUNTIME_POINT_IDS: usize = MAX_POINT_SNAPSHOT_PAGE;
 const MAX_REGISTERED_RUNTIME_STATIONS: usize = 4_096;
 
@@ -265,10 +267,17 @@ impl Drop for RegisteredStationRuntimeNode {
     }
 }
 
+/// Read-only bridge to the Runtime Host inventory. Implementations must use the
+/// authenticated local Host Control transport; this API never enumerates devices itself.
+pub trait HostResourceInventoryProvider: Send + Sync + 'static {
+    fn list_host_resources(&self) -> io::Result<HostResourceInventory>;
+}
+
 #[derive(Clone)]
 struct ApiState {
     tree: Arc<EngineeringTreeReadService>,
     runtimes: RuntimeStationRegistry,
+    host_resources: Option<Arc<dyn HostResourceInventoryProvider>>,
     read_slots: Arc<Semaphore>,
 }
 
@@ -430,6 +439,17 @@ pub fn router_with_transactional_store_and_runtime_registry(
     router_with_runtime_registry(tree, runtimes)
 }
 
+/// Compose the canonical transactional store, Runtime registry and Host inventory bridge.
+pub fn router_with_transactional_store_runtime_registry_and_host_resources(
+    store: TransactionalEngineeringStore,
+    registry: BlockTypeRegistry,
+    runtimes: RuntimeStationRegistry,
+    host_resources: Option<Arc<dyn HostResourceInventoryProvider>>,
+) -> Router {
+    let tree = EngineeringTreeReadService::new_transactional(store, registry);
+    router_with_runtime_registry_and_host_resources(tree, runtimes, host_resources)
+}
+
 /// Build the v1 read-only Engineering Tree router.
 ///
 /// The parent HTTP host must put a validated EngineeringPrincipal in request
@@ -456,9 +476,19 @@ pub fn router_with_runtime_registry(
     tree: EngineeringTreeReadService,
     runtimes: RuntimeStationRegistry,
 ) -> Router {
+    router_with_runtime_registry_and_host_resources(tree, runtimes, None)
+}
+
+/// Build the Workbench API with an optional authenticated Runtime Host inventory bridge.
+pub fn router_with_runtime_registry_and_host_resources(
+    tree: EngineeringTreeReadService,
+    runtimes: RuntimeStationRegistry,
+    host_resources: Option<Arc<dyn HostResourceInventoryProvider>>,
+) -> Router {
     let state = ApiState {
         tree: Arc::new(tree),
         runtimes,
+        host_resources,
         read_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_READS)),
     };
 
@@ -485,6 +515,10 @@ pub fn router_with_runtime_registry(
         .route(
             "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/discovery/inbox",
             get(discovery_inbox),
+        )
+        .route(
+            "/api/v1/projects/:project_id/host/resources",
+            get(host_resources),
         )
         .with_state(state)
         .layer(middleware::from_fn(require_tree_read_scope))
@@ -652,6 +686,32 @@ async fn breadcrumbs(
     .map(Json)
 }
 
+
+async fn host_resources(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path(project_id): Path<String>,
+) -> Result<Json<HostResourceInventory>, ApiError> {
+    validate_id(&project_id)?;
+    require_project_access(&principal, &project_id)?;
+    if !principal.scopes.contains(HOST_RESOURCES_READ_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    let provider = state.host_resources.ok_or(ApiError::Unavailable)?;
+    let permit = state
+        .read_slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiError::Unavailable)?;
+    let task = task::spawn_blocking(move || {
+        let _permit = permit;
+        provider.list_host_resources()
+    });
+    match time::timeout(READ_TIMEOUT, task).await {
+        Ok(Ok(Ok(inventory))) => Ok(Json(inventory)),
+        Ok(Ok(Err(_))) | Ok(Err(_)) | Err(_) => Err(ApiError::Unavailable),
+    }
+}
 
 async fn network_interface(
     State(state): State<ApiState>,
@@ -1048,6 +1108,12 @@ mod tests {
     }
 
     fn fixture_router() -> (Router, TempDir) {
+        fixture_router_with_host_resources(None)
+    }
+
+    fn fixture_router_with_host_resources(
+        host_resources: Option<Arc<dyn HostResourceInventoryProvider>>,
+    ) -> (Router, TempDir) {
         let root = tempdir().unwrap();
         let registry = standard_logic_block_registry().unwrap();
         let project = SystemProject {
@@ -1113,7 +1179,26 @@ mod tests {
             .commit("test-initial", None, &snapshot, "test-engineer", &registry)
             .unwrap();
         let service = EngineeringTreeReadService::new_transactional(store, registry);
-        (router(service), root)
+        (
+            router_with_runtime_registry_and_host_resources(
+                service,
+                RuntimeStationRegistry::new(),
+                host_resources,
+            ),
+            root,
+        )
+    }
+
+    struct TestHostResourceInventoryProvider;
+
+    impl HostResourceInventoryProvider for TestHostResourceInventoryProvider {
+        fn list_host_resources(&self) -> io::Result<HostResourceInventory> {
+            Ok(HostResourceInventory {
+                schema_version: 1,
+                network_adapters: Vec::new(),
+                serial_ports: Vec::new(),
+            })
+        }
     }
 
     fn authorized(router: Router) -> Router {
@@ -1123,6 +1208,101 @@ mod tests {
             ["site-a".to_owned()],
         );
         router.layer(Extension(principal))
+    }
+
+    #[tokio::test]
+    async fn host_resource_inventory_fails_closed_when_provider_is_not_configured() {
+        let (app, _root) = fixture_router();
+        let principal = EngineeringPrincipal::new(
+            "engineer",
+            [
+                TREE_READ_SCOPE.to_owned(),
+                HOST_RESOURCES_READ_SCOPE.to_owned(),
+            ],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/host/resources")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    }
+
+    #[tokio::test]
+    async fn host_resource_inventory_requires_scope_and_project_grant() {
+        let (app, _root) = fixture_router_with_host_resources(Some(Arc::new(
+            TestHostResourceInventoryProvider,
+        )));
+        let without_scope = EngineeringPrincipal::new(
+            "engineer",
+            [TREE_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
+        let denied = app
+            .clone()
+            .layer(Extension(without_scope))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/host/resources")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+        let without_project = EngineeringPrincipal::new(
+            "engineer",
+            [
+                TREE_READ_SCOPE.to_owned(),
+                HOST_RESOURCES_READ_SCOPE.to_owned(),
+            ],
+            ["another-project".to_owned()],
+        );
+        let denied = app
+            .clone()
+            .layer(Extension(without_project))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/host/resources")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+        let allowed = EngineeringPrincipal::new(
+            "engineer",
+            [
+                TREE_READ_SCOPE.to_owned(),
+                HOST_RESOURCES_READ_SCOPE.to_owned(),
+            ],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(allowed))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/host/resources")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let inventory: HostResourceInventory = serde_json::from_slice(&body).unwrap();
+        assert_eq!(inventory.schema_version, 1);
+        assert!(inventory.network_adapters.is_empty());
+        assert!(inventory.serial_ports.is_empty());
     }
 
     #[tokio::test]
