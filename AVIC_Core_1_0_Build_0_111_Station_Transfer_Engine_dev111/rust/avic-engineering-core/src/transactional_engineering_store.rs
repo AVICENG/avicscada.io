@@ -261,10 +261,41 @@ impl TransactionalEngineeringStore {
             .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
                 "Discovery Inbox Station document does not exist".into(),
             ))?;
-        if !document.stations.iter().any(|station| station.id == station_id) {
-            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+        let station = document
+            .stations
+            .iter()
+            .find(|station| station.id == station_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
                 "Discovery Inbox Station does not exist".into(),
-            ));
+            ))?;
+        // Never allow a caller to attach observations to an unrelated or
+        // merely syntactically valid DriverInstance ID. The source must be a
+        // configured driver in this exact Station and its protocol must match
+        // the Station's versioned driver manifest.
+        for observation in observations {
+            let driver = station
+                .networks
+                .iter()
+                .flat_map(|network| network.drivers.iter())
+                .find(|driver| driver.id == observation.source_driver_id)
+                .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Discovery observation source DriverInstance does not belong to Station".into(),
+                ))?;
+            let manifest = document
+                .driver_catalog
+                .iter()
+                .find(|manifest| {
+                    manifest.id == driver.manifest_id
+                        && manifest.version == driver.manifest_version
+                })
+                .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Discovery observation source DriverInstance manifest is missing".into(),
+                ))?;
+            if manifest.protocol != observation.protocol {
+                return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Discovery observation protocol does not match source DriverInstance".into(),
+                ));
+            }
         }
         let mut inserted = 0usize;
         for observation in observations {
@@ -316,7 +347,8 @@ impl TransactionalEngineeringStore {
             ))?
             .as_millis();
         let sequence = DISCOVERY_TRANSACTION_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let transaction_id = format!("discovery-{now_ms}-{sequence}");
+        let process_id = std::process::id();
+        let transaction_id = format!("discovery-{now_ms}-{process_id}-{sequence}");
         let manifest = self.commit(
             &transaction_id,
             Some(&parent),
