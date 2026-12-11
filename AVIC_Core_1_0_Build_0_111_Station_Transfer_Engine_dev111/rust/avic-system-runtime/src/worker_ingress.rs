@@ -1622,6 +1622,7 @@ mod tests {
     fn endpoint_activation_requires_exact_worker_artifact_runtime_and_live_lease() {
         let binding = TrustedWorkerIngressBinding {
             worker_id: "worker-test".into(),
+            driver_instance_id: "driver-test".into(),
             session_id: "session-9".into(),
             generation: 17,
             epoch: 9,
