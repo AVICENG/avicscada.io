@@ -3949,6 +3949,83 @@ mod tests {
     }
 
     #[test]
+    fn supervisor_dispatches_typed_read_to_authenticated_worker_and_validates_reply() {
+        let mut supervisor = WorkerSupervisor::new();
+        let mut spec = fixture_spec("acquisition-read", true);
+        let test_worker = crate::host_generation_ledger::test_worker_path();
+        let test_worker_sha256 = format!(
+            "{:x}",
+            Sha256::digest(std::fs::read(&test_worker).expect("read test Worker"))
+        );
+        spec.executable = test_worker;
+        spec.expected_executable_sha256 = test_worker_sha256.clone();
+        spec.expected_identity.executable_sha256 = test_worker_sha256;
+        spec.expected_identity.capabilities = ["test.lifecycle".to_owned()].into_iter().collect();
+        spec.args.clear();
+        spec.initial_config = Some(serde_json::json!({"protocol":"modbus-tcp"}));
+        supervisor.start(spec.clone()).unwrap();
+
+        let startup_deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let _ = supervisor.watchdog_tick();
+            if supervisor.status("acquisition-read").unwrap().state == WorkerState::Running {
+                break;
+            }
+            assert!(
+                Instant::now() < startup_deadline,
+                "test Worker did not complete authenticated startup"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        let job = crate::acquisition_scheduler::AcquisitionJob {
+            station_id: spec.expected_scope.station_id.clone(),
+            generation: 77,
+            epoch: supervisor.generation("acquisition-read").unwrap(),
+            task_id: "ahu-supply-temperature".into(),
+            worker_id: spec.expected_scope.worker_id.clone(),
+            driver_instance_id: spec.expected_scope.driver_instance_id.clone(),
+            worker_session_id: "active-session-1".into(),
+            transport: crate::acquisition_scheduler::AcquisitionTransport::ModbusTcp,
+            point_ids: vec!["ahu.supply-temperature".into()],
+            operation: crate::acquisition_scheduler::AcquisitionOperation::ModbusRead {
+                unit_id: 7,
+                function: 3,
+                address: 0,
+                count: 2,
+            },
+            dispatch_sequence: 1,
+            timeout: Duration::from_secs(2),
+            deadline: Instant::now() + Duration::from_secs(2),
+        };
+        let dispatch = crate::acquisition_dispatch::AcquisitionDispatch::try_from(&job).unwrap();
+        let reply = supervisor
+            .request_worker_read(
+                &dispatch,
+                &crate::acquisition_dispatch::WorkerReadProfile::ModbusTcp {
+                    host: "127.0.0.1".into(),
+                    port: 502,
+                    configured_unit_id: 7,
+                    timeout_ms: 1_000,
+                },
+            )
+            .expect("typed acquisition read must receive a correlated Worker reply");
+
+        assert_eq!(reply.dispatch.generation, 77);
+        assert_eq!(reply.dispatch.worker_epoch, 1);
+        assert_eq!(reply.worker_sequence, 4);
+        match reply.outcome {
+            crate::acquisition_dispatch::AcquisitionReadOutcome::Result(payload) => {
+                assert_eq!(payload["result"]["values"], serde_json::json!([215, 650]));
+            }
+            crate::acquisition_dispatch::AcquisitionReadOutcome::Error(payload) => {
+                panic!("test Worker rejected acquisition read: {payload}");
+            }
+        }
+        supervisor.stop("acquisition-read").unwrap();
+    }
+
+    #[test]
     fn production_registry_worker_rejects_legacy_initialized_downgrade() {
         let mut supervisor = WorkerSupervisor::new();
         let mut spec = fixture_spec("ready-downgrade", true);
