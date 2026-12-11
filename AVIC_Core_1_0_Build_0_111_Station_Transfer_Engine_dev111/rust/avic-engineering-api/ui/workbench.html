@@ -153,27 +153,52 @@
  const context=stationContext(node),parts=node.node_id.split("/"),marker=parts.indexOf("networks");
  if(!context||marker<0||parts[marker+1]!=="network"||parts[marker+3]!=="driver"){setConnection(false,"Не удалось определить Network/Driver scope");return}
  const networkId=parts[marker+2],driverId=parts[marker+4];
- const url='/api/v1/projects/'+encodeURIComponent(state.project)+'/applications/'+encodeURIComponent(context.applicationId)+'/stations/'+encodeURIComponent(context.stationId)+'/networks/'+encodeURIComponent(networkId)+'/drivers/'+encodeURIComponent(driverId);
+ const base='/api/v1/projects/'+encodeURIComponent(state.project)+'/applications/'+encodeURIComponent(context.applicationId)+'/stations/'+encodeURIComponent(context.stationId);
+ const driverUrl=base+'/networks/'+encodeURIComponent(networkId)+'/drivers/'+encodeURIComponent(driverId);
+ const runtimeUrl=base+'/runtime/points';
  $("activeTab").textContent="Point Manager";
- $("canvas").innerHTML='<div class="discovery-panel"><h2>Point Manager</h2><p>Загрузка канонического каталога точек драйвера…</p></div>';
+ $("canvas").innerHTML='<div class="discovery-panel"><h2>Point Manager</h2><p>Загрузка конфигурации и Runtime snapshot…</p></div>';
  try{
-  let details=await request(url),points=Array.isArray(details.points)?details.points:[];
+  let details=await request(driverUrl),points=Array.isArray(details.points)?details.points:[];
+  let runtimeSnapshot=null,runtimeError=null;
+  const loadRuntime=async()=>{try{runtimeSnapshot=await request(runtimeUrl);runtimeError=null}catch(error){runtimeSnapshot=null;runtimeError=error.message}};
+  await loadRuntime();
+  const liveById=()=>new Map((runtimeSnapshot?.points||[]).map(item=>[item.point_id,item.value]));
   const typeLabel=p=>p.value_type?(String(p.value_type.scalar||"—")+"/"+String(p.value_type.dimension||"—")):"—";
   const ownerLabel=p=>p.owner?.kind||"—";
+  const qualityLabel=q=>({good:"Good",uncertain:"Uncertain",bad:"Bad",comm_lost:"CommLost"}[q]||q||"—");
   const render=()=>{
-   const q=($("pm-search")?.value||"").trim().toLowerCase();
+   const q=($("pm-search")?.value||"").trim().toLowerCase(),live=liveById();
    const rows=points.filter(p=>[p.id,p.name,p.direction,p.access].some(v=>String(v||"").toLowerCase().includes(q)));
    $("pm-count").textContent=String(points.length);
-   $("pm-rows").innerHTML=rows.length?rows.map((p,i)=>'<tr data-point="'+i+'"><td>'+esc(p.name||"—")+'</td><td class="mono">'+esc(p.id)+'</td><td>'+esc(typeLabel(p))+'</td><td>'+esc(p.value_type?.unit_code||"—")+'</td><td>'+esc(p.direction||"—")+'</td><td>'+esc(p.access||"—")+'</td><td>'+esc(ownerLabel(p))+'</td></tr>').join(""):'<tr><td colspan="7" class="dm-empty">Точки по заданному фильтру не найдены.</td></tr>';
    $("pm-visible").textContent=String(rows.length);
-   $("pm-rows").querySelectorAll("tr[data-point]").forEach(row=>row.addEventListener("click",()=>{const p=rows[Number(row.dataset.point)];$("pm-rows").querySelectorAll("tr").forEach(x=>x.classList.remove("selected"));row.classList.add("selected");switchDock("inspector");const el=$("inspector");if(el){el.innerHTML='<div class="inspector-section"><div class="inspector-title">Point Properties</div>'+[['Name',p.name],['Point ID',p.id],['Type',typeLabel(p)],['Units',p.value_type?.unit_code],['Direction',p.direction],['Access',p.access],['Owner',JSON.stringify(p.owner)],['Quality semantics',p.quality_semantics],['Revision',p.revision]].map(([k,v])=>'<div class="property"><span class="key">'+esc(k)+'</span><span class="value">'+esc(v??"—")+'</span></div>').join("")+'</div>')} }));
+   $("pm-runtime-state").textContent=runtimeSnapshot?("Runtime "+runtimeSnapshot.runtime_state+" · Generation "+(runtimeSnapshot.generation??"—")):("Runtime: "+(runtimeError||"недоступен"));
+   $("pm-rows").innerHTML=rows.length?rows.map((p,i)=>{
+    const value=live.get(p.id),quality=value?.quality,flags=value?.status_flags;
+    return '<tr data-point="'+i+'"><td>'+esc(p.name||"—")+'</td><td class="mono">'+esc(p.id)+'</td><td>'+esc(typeLabel(p))+'</td><td>'+esc(p.value_type?.unit_code||"—")+'</td><td class="pm-value">'+esc(formatValue(value?.value))+'</td><td><span class="quality '+esc(quality||"")+'">'+esc(qualityLabel(quality))+'</span></td><td>'+esc(flags===undefined?"—":"0x"+Number(flags).toString(16).toUpperCase())+'</td><td>'+esc(p.direction||"—")+'</td><td>'+esc(p.access||"—")+'</td><td>'+esc(value?.source_id||"—")+'</td><td>'+esc(formatNs(value?.receive_timestamp_ns))+'</td></tr>'
+   }).join(""):'<tr><td colspan="11" class="dm-empty">Точки по заданному фильтру не найдены.</td></tr>';
+   $("pm-rows").querySelectorAll("tr[data-point]").forEach(row=>row.addEventListener("click",()=>{
+    const p=rows[Number(row.dataset.point)],v=live.get(p.id);
+    $("pm-rows").querySelectorAll("tr").forEach(x=>x.classList.remove("selected"));row.classList.add("selected");
+    switchDock("inspector");const el=$("inspector");
+    if(el){el.innerHTML='<div class="inspector-section"><div class="inspector-title">Point Properties</div>'+[
+     ["Name",p.name],["Point ID",p.id],["Type",typeLabel(p)],["Units",p.value_type?.unit_code],["Direction",p.direction],["Access",p.access],["Owner",JSON.stringify(p.owner)],["Quality semantics",p.quality_semantics],["Revision",p.revision]
+    ].map(([k,val])=>'<div class="property"><span class="key">'+esc(k)+'</span><span class="value">'+esc(val??"—")+'</span></div>').join("")+'</div><div class="inspector-section"><div class="inspector-title">Runtime</div>'+[
+     ["Value",formatValue(v?.value)],["Quality",qualityLabel(v?.quality)],["Source",v?.source_id],["Source time",formatNs(v?.source_timestamp_ns)],["Receive time",formatNs(v?.receive_timestamp_ns)],["Generation",v?.generation],["Status flags",v?.status_flags]
+    ].map(([k,val])=>'<div class="property"><span class="key">'+esc(k)+'</span><span class="value">'+esc(val??"—")+'</span></div>').join("")+'</div>'}
+   }));
   };
-  $("canvas").innerHTML='<div class="dm-shell"><div class="dm-heading"><div><div class="dm-eyebrow">STATION / NETWORK / DRIVER</div><h2>Point Manager</h2><p>Каталог инженерных точек — типы, единицы, направление и права доступа.</p></div><div class="dm-driver-state"><span class="dot ok"></span><span>'+esc(details.driver.name)+' · '+esc(details.manifest?.protocol||"")+'</span></div></div>'+
-   '<div class="dm-toolbar"><div class="dm-context"><span>Сеть</span><strong>'+esc(details.network_name)+'</strong><span class="dm-sep">/</span><span>Точки в базе</span><strong id="pm-count">'+points.length+'</strong></div><div class="dm-actions"><input id="pm-search" class="dm-filter" type="search" placeholder="Фильтр точек…"><button id="pm-refresh">Обновить</button></div></div>'+
-   '<section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Database · Points</strong><small>Каноническая конфигурация из Rust Engineering API</small></div><span class="dm-count" id="pm-visible">'+points.length+'</span></div><div class="dm-table-wrap"><table class="dm-table"><thead><tr><th>Имя</th><th>Point ID</th><th>Тип</th><th>Ед.</th><th>Направление</th><th>Доступ</th><th>Владелец</th></tr></thead><tbody id="pm-rows"></tbody></table></div><div class="dm-footnote">Выберите точку, чтобы открыть Property Sheet в нижнем инспекторе. Обнаружение и добавление новых точек не показываются как доступные операции, пока для них нет подтверждённого API C Worker → Rust.</div></section></div>';
+  $("canvas").innerHTML='<div class="dm-shell"><div class="dm-heading"><div><div class="dm-eyebrow">STATION / NETWORK / DRIVER</div><h2>Point Manager</h2><p>Канонический каталог точек и read-only значения Station Runtime.</p></div><div class="dm-driver-state"><span class="dot ok"></span><span>'+esc(details.driver.name)+' · '+esc(details.manifest?.protocol||"")+'</span></div></div>'+
+   '<div class="dm-toolbar"><div class="dm-context"><span>Сеть</span><strong>'+esc(details.network_name)+'</strong><span class="dm-sep">/</span><span>Точек в базе</span><strong id="pm-count">'+points.length+'</strong></div><div class="dm-actions"><input id="pm-search" class="dm-filter" type="search" placeholder="Фильтр точек…"><button id="pm-refresh">Обновить</button></div></div>'+
+   '<section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Database · Points</strong><small>Конфигурация + Runtime overlay; значения не изменяют конфигурацию</small></div><span class="dm-count" id="pm-visible">'+points.length+'</span></div><div class="dm-table-wrap"><table class="dm-table"><thead><tr><th>Имя</th><th>Point ID</th><th>Тип</th><th>Ед.</th><th>Значение</th><th>Quality</th><th>Flags</th><th>Направление</th><th>Доступ</th><th>Источник</th><th>Обновлено</th></tr></thead><tbody id="pm-rows"></tbody></table></div><div class="dm-footnote"><span id="pm-runtime-state">Runtime: —</span> · Только чтение. Команды записи здесь не предлагаются до подключения Command Gateway → Supervisor → C Worker → независимый Readback.</div></section></div>';
   render();
   $("pm-search").addEventListener("input",render);
-  $("pm-refresh").addEventListener("click",async()=>{const b=$("pm-refresh");b.disabled=true;try{details=await request(url);points=Array.isArray(details.points)?details.points:[];render();setConnection(true,"Point Manager обновлён")}catch(error){setConnection(false,error.message)}finally{b.disabled=false}});
+  $("pm-refresh").addEventListener("click",async()=>{
+   const b=$("pm-refresh");b.disabled=true;
+   try{const [fresh]=await Promise.all([request(driverUrl),loadRuntime()]);details=fresh;points=Array.isArray(details.points)?details.points:[];render();setConnection(true,"Point Manager обновлён")}
+   catch(error){setConnection(false,error.message)}
+   finally{b.disabled=false}
+  });
  }catch(error){$("canvas").innerHTML='<div class="discovery-panel"><h2>Point Manager</h2><p class="discovery-error">'+esc(error.message)+'</p></div>'}
 }
 async function showDiscoveryPanel(node){
