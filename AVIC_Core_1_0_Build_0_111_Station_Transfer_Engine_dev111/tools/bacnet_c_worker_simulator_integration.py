@@ -10,8 +10,6 @@ import socket
 import struct
 import subprocess
 import sys
-import tempfile
-import threading
 import time
 from pathlib import Path
 from uuid import uuid4
@@ -70,63 +68,6 @@ def exchange(process: subprocess.Popen[bytes], scope: dict, sequence: int,
     return response
 
 
-def recv_exact(connection: socket.socket, length: int) -> bytes:
-    chunks = bytearray()
-    while len(chunks) < length:
-        chunk = connection.recv(length - len(chunks))
-        if not chunk:
-            raise RuntimeError("Worker closed Data Plane socket before full frame")
-        chunks.extend(chunk)
-    return bytes(chunks)
-
-
-def data_plane_ack(listener: socket.socket, expected_pid: int,
-                   expected_worker_id: str) -> dict:
-    listener.settimeout(5)
-    connection, _ = listener.accept()
-    with connection:
-        credentials = connection.getsockopt(
-            socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")
-        )
-        peer_pid, peer_uid, peer_gid = struct.unpack("3i", credentials)
-        if (peer_pid, peer_uid, peer_gid) != (expected_pid, os.getuid(), os.getgid()):
-            raise RuntimeError(
-                f"Data Plane peer credentials mismatch: {(peer_pid, peer_uid, peer_gid)}"
-            )
-        header = recv_exact(connection, 108)
-        magic, major, minor, header_size, kind, flags, payload_size = struct.unpack(
-            ">IHHHHII", header[:20]
-        )
-        worker_id = header[20:84].split(b"\\0", 1)[0].decode("ascii")
-        generation, sequence, correlation = struct.unpack(">QQQ", header[84:108])
-        if (magic, major, minor, header_size, kind, flags) != (
-            0x4156574B, 1, 0, 108, 3, 0
-        ):
-            raise RuntimeError("invalid BACnet Worker Data Plane frame header")
-        if worker_id != expected_worker_id or generation != 1 or sequence == 0:
-            raise RuntimeError("BACnet Worker Data Plane identity/fence mismatch")
-        if payload_size <= 0 or payload_size > 1_048_576:
-            raise RuntimeError("invalid BACnet Worker telemetry payload length")
-        payload = json.loads(recv_exact(connection, payload_size))
-        if payload.get("schema_version") != 1:
-            raise RuntimeError("unsupported BACnet telemetry schema")
-        items = payload.get("items")
-        if not isinstance(items, list) or len(items) != 1:
-            raise RuntimeError("expected exactly one BACnet telemetry item")
-        item = items[0]
-        if (item.get("point_id") != "bacnet.device_name"
-                or item.get("quality") != "GOOD"
-                or item.get("sequence") != sequence
-                or "value" not in item):
-            raise RuntimeError(f"BACnet telemetry item failed validation: {item}")
-        reply = bytearray(108)
-        struct.pack_into(">IHHHHII", reply, 0, 0x4156574B, 1, 0, 108, 5, 0, 0)
-        reply[20:20 + len(worker_id)] = worker_id.encode("ascii")
-        struct.pack_into(">QQQ", reply, 84, generation, sequence, correlation)
-        connection.sendall(reply)
-        return item
-
-
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--server", required=True, type=Path)
@@ -148,8 +89,6 @@ def main() -> int:
         text=True,
     )
     worker_process = None
-    data_plane_listener = None
-    data_plane_directory = None
     try:
         time.sleep(0.75)
         if server_process.poll() is not None:
@@ -172,37 +111,12 @@ def main() -> int:
             [str(worker)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, env=worker_env, bufsize=0,
         )
-        data_plane_directory = tempfile.TemporaryDirectory(prefix="avic-bacnet-dp-")
-        os.chmod(data_plane_directory.name, 0o700)
-        endpoint = str(Path(data_plane_directory.name) / "station.sock")
-        data_plane_listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        data_plane_listener.bind(endpoint)
-        os.chmod(endpoint, 0o600)
-        data_plane_listener.listen(1)
-
         r = exchange(worker_process, scope, 1, "initialize", {})
         assert r["kind"] == "initialized", r
         r = exchange(worker_process, scope, 2, "configure", {
             "protocol": "bacnet-ip", "host": local_ipv4, "port": 47808,
             "local_port": local_port, "device_instance": 123,
             "timeout_ms": 3000,
-            "data_plane": {
-                "endpoint": endpoint,
-                "expected_server_pid": os.getpid(),
-                "connect_timeout_ms": 1000,
-                "io_timeout_ms": 1000,
-                "worker_id": scope["worker_id"],
-                "generation": 1,
-                "runtime_generation": 7,
-                "epoch": 7,
-                "session_id": "bacnet-simulator-session",
-                "expected_server_uid": os.getuid(),
-                "expected_server_gid": os.getgid(),
-            },
-            "point_bindings": [{
-                "object_type": 8, "object_instance": 123,
-                "property_id": 77, "point_id": "bacnet.device_name",
-            }],
         })
         assert r["kind"] == "configured", r
         r = exchange(worker_process, scope, 3, "start", {})
@@ -283,37 +197,18 @@ def main() -> int:
         assert oversized_index["payload"].get("code") == "INVALID_READ", oversized_index
         print("read_uint32_overflow_array_index_rejected=passed")
 
-        # The pinned bacserv returns a real ReadProperty ACK. The real BACnet
-        # C Worker must decode it, publish the mapped point over the authenticated
-        # UDS Data Plane contract, and wait for an identity/fence-matched ACK.
-        probe_errors: list[BaseException] = []
-        probe_items: list[dict] = []
-
-        def run_data_plane_probe() -> None:
-            try:
-                probe_items.append(data_plane_ack(
-                    data_plane_listener, worker_process.pid, scope["worker_id"]
-                ))
-            except BaseException as exc:
-                probe_errors.append(exc)
-
-        probe_thread = threading.Thread(target=run_data_plane_probe, daemon=True)
-        probe_thread.start()
+        # The pinned bacserv returns a real ReadProperty ACK (verified in
+        # its server log). This transport-only harness intentionally does not
+        # host a trusted Station Runtime Data Plane listener. The Worker must
+        # therefore reject publication after decoding, rather than report a
+        # successful acquisition with values that Runtime never admitted.
         ack = exchange(worker_process, scope, 14, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
             "object_instance": 123, "property_id": 77, "timeout_ms": 3000,
         })
-        probe_thread.join(timeout=6)
-        if probe_thread.is_alive():
-            raise RuntimeError("BACnet Worker did not complete Data Plane delivery")
-        if probe_errors:
-            raise RuntimeError(f"BACnet Data Plane admission probe failed: {probe_errors[0]}")
-        if ack["kind"] != "read_result" or ack["payload"].get("telemetry_delivery") != "ingress_admitted":
-            raise RuntimeError(f"BACnet ReadProperty was not admitted by Data Plane: {ack}")
-        if len(probe_items) != 1:
-            raise RuntimeError("BACnet Data Plane probe did not receive exactly one point")
-        print("actual_bacnet_c_worker_read_property_to_authenticated_uds_delivery=passed")
-        print(f"bacnet_telemetry_point={probe_items[0]['point_id']}")
+        if ack["kind"] != "read_error" or ack["payload"].get("code") != "TELEMETRY_INGRESS_REJECTED":
+            raise RuntimeError(f"ReadProperty response was not fail-closed at Runtime ingress: {ack}")
+        print("actual_c_worker_read_property_ack_decoded_runtime_ingress_rejected=passed")
 
         indexed = exchange(worker_process, scope, 15, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
@@ -353,10 +248,6 @@ def main() -> int:
         worker_process = None
         return 0
     finally:
-        if data_plane_listener is not None:
-            data_plane_listener.close()
-        if data_plane_directory is not None:
-            data_plane_directory.cleanup()
         if worker_process is not None and worker_process.poll() is None:
             worker_process.kill()
             worker_process.wait(timeout=5)
