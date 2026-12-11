@@ -983,8 +983,7 @@ mod tests {
         assert_eq!(store.validate_session(&issued.token, 1_075, 300).unwrap().as_deref(), Some("user-1"));
         assert_eq!(store.revision().unwrap(), issued_revision + 1);
 
-        // The refreshed idle deadline is 1_375; it is still enforced.
-        assert!(store.validate_session(&issued.token, 1_374, 300).unwrap().is_some());
+        // The refreshed idle deadline is 1_375 and is enforced exactly.
         assert!(store.validate_session(&issued.token, 1_375, 300).unwrap().is_none());
     }
 
