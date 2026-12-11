@@ -531,13 +531,16 @@ pub struct HostControlProvisioningDeps {
 
 /// Production sink backed by the canonical transactional Engineering Store.
 pub struct TransactionalDiscoveryObservationSink {
-    store: Arc<avic_engineering_core::transactional_engineering_store::TransactionalEngineeringStore>,
+    store:
+        Arc<avic_engineering_core::transactional_engineering_store::TransactionalEngineeringStore>,
     registry: Arc<avic_engineering_core::BlockTypeRegistry>,
 }
 
 impl TransactionalDiscoveryObservationSink {
     pub fn new(
-        store: Arc<avic_engineering_core::transactional_engineering_store::TransactionalEngineeringStore>,
+        store: Arc<
+            avic_engineering_core::transactional_engineering_store::TransactionalEngineeringStore,
+        >,
         registry: Arc<avic_engineering_core::BlockTypeRegistry>,
     ) -> Self {
         Self { store, registry }
@@ -568,10 +571,7 @@ impl DiscoveryObservationSink for TransactionalDiscoveryObservationSink {
 
 impl HostControlProvisioningDeps {
     /// Attach the canonical transactional Discovery Inbox sink.
-    pub fn with_discovery_sink(
-        mut self,
-        sink: Arc<dyn DiscoveryObservationSink>,
-    ) -> Self {
+    pub fn with_discovery_sink(mut self, sink: Arc<dyn DiscoveryObservationSink>) -> Self {
         self.discovery_sink = Some(sink);
         self
     }
