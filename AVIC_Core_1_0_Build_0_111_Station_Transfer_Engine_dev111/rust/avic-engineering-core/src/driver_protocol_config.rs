@@ -330,7 +330,7 @@ mod tests {
     }
 
     #[test]
-    fn typed_settings_must_match_canonical_manifest_protocol() {
+    fn typed_settings_reject_transport_mismatch() {
         let config = DriverProtocolConfiguration::ModbusTcp(ModbusTcpSettings {
             tcp_port: 502,
             connect_timeout_ms: 2_000,
