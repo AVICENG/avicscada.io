@@ -1100,6 +1100,7 @@ mod tests {
             EngineeringConfigurationSnapshot, TransactionalEngineeringStore,
         },
     };
+    use avic_security_core::identity_store::IdentityStore;
     use avic_system_runtime::{
         station_control_service::{StationMonotonicClock, StationRuntimeControlService},
         station_runtime::StationRuntime,
@@ -1107,6 +1108,73 @@ mod tests {
     use axum::{body::to_bytes, http::Request as HttpRequest};
     use tempfile::{tempdir, TempDir};
     use tower::ServiceExt;
+
+
+    #[tokio::test]
+    async fn role_assignment_endpoint_requires_persisted_role_assign_authority() {
+        let (app, _root) = fixture_router_with_role_management();
+        let principal = EngineeringPrincipal::new(
+            "actor-1",
+            Vec::<String>::new(),
+            Vec::<String>::new(),
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/users/target-1/roles")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"role_id":"engineer"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    }
+
+    #[tokio::test]
+    async fn role_assignment_endpoint_rejects_client_supplied_actor_metadata() {
+        let (app, _root) = fixture_router_with_role_management();
+        let principal = EngineeringPrincipal::new(
+            "actor-1",
+            Vec::<String>::new(),
+            Vec::<String>::new(),
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/users/target-1/roles")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"role_id":"engineer","assigned_by":"system_administrator"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn role_assignment_endpoint_rejects_missing_authenticated_identity() {
+        let (app, _root) = fixture_router_with_role_management();
+        let response = app
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/users/target-1/roles")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"role_id":"engineer"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
 
     #[tokio::test]
     async fn authenticated_workbench_route_serves_native_html_shell() {
@@ -1181,7 +1249,7 @@ mod tests {
         assert!(html.contains("production Runtime Host ещё не подключил durable Discovery sink"));
     }
 
-    fn fixture_router() -> (Router, TempDir) {
+    fn fixture_tree() -> (EngineeringTreeReadService, TempDir) {
         let root = tempdir().unwrap();
         let registry = standard_logic_block_registry().unwrap();
         let project = SystemProject {
@@ -1247,7 +1315,31 @@ mod tests {
             .commit("test-initial", None, &snapshot, "test-engineer", &registry)
             .unwrap();
         let service = EngineeringTreeReadService::new_transactional(store, registry);
-        (router(service), root)
+        (service, root)
+    }
+
+    fn fixture_router() -> (Router, TempDir) {
+        let (tree, root) = fixture_tree();
+        (router(tree), root)
+    }
+
+    fn fixture_router_with_role_management() -> (Router, TempDir) {
+        let (tree, root) = fixture_tree();
+        let identity = IdentityStore::open(
+            root.path().join("identity").join("identity.json"),
+        ).unwrap();
+        identity.create_user(
+            "actor-1",
+            "actor.one",
+            "Actor One",
+            "IndustrialPassword2026!",
+            "2026-12-11T00:00:00Z",
+        ).unwrap();
+        let role_management = RoleManagementService::new(identity);
+        (
+            router_with_role_management_service(tree, RuntimeStationRegistry::new(), role_management),
+            root,
+        )
     }
 
     fn authorized(router: Router) -> Router {
