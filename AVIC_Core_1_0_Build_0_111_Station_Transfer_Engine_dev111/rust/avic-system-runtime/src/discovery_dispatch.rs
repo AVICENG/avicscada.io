@@ -450,3 +450,54 @@ mod tests {
         );
     }
 }
+
+
+#[cfg(test)]
+mod engineering_observation_mapping_tests {
+    use super::*;
+
+    #[test]
+    fn maps_only_protocol_evidence_and_keeps_retry_ids_stable() {
+        let reply = ValidatedDiscoveryReply {
+            devices: vec![serde_json::json!({
+                "device_instance": 1001,
+                "vendor_id": 42,
+                "source_network": 0,
+                "source_mac_hex": "0A0A0A02BAC0",
+                "source_mac_length": 6,
+                "source_address_hex": "",
+                "max_apdu": 1476,
+                "segmentation": 0,
+                "address_conflict": false
+            })],
+            complete: true,
+            overflow: false,
+            elapsed_ms: 125,
+        };
+        let first = to_engineering_observations(
+            &reply,
+            "bacnet-driver-1",
+            "request-123",
+            1_800_000_000_000,
+        )
+        .unwrap();
+        let retry = to_engineering_observations(
+            &reply,
+            "bacnet-driver-1",
+            "request-123",
+            1_800_000_000_000,
+        )
+        .unwrap();
+        assert_eq!(first, retry);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].protocol, ProtocolId("bacnet".into()));
+        assert!(first[0].protocol_address.contains("device:1001"));
+        assert_eq!(first[0].identity_evidence.len(), 1);
+        assert_eq!(
+            first[0].identity_evidence[0].field,
+            IdentityField::VendorIdentifier
+        );
+        assert_eq!(first[0].identity_evidence[0].value, "42");
+        assert_eq!(first[0].identity_evidence[0].source, "bacnet-i-am");
+    }
+}
