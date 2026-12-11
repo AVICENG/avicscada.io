@@ -320,11 +320,31 @@ mod tests {
         store.assign_role(assignment(
             "target-engineer", "target-1", "engineer", "bootstrap",
         )).unwrap();
+
+        store.create_user(
+            "other-project-user",
+            "other.project",
+            "Other Project User",
+            "IndustrialPassword2026!",
+            "2026-12-11T00:00:00Z",
+        ).unwrap();
+        let mut other_project_assignment = assignment(
+            "other-project-engineer",
+            "other-project-user",
+            "engineer",
+            "bootstrap",
+        );
+        other_project_assignment.project_id = Some("project-2".into());
+        store.assign_role(other_project_assignment).unwrap();
+
         let users = service.list_project_users("actor-1", "project-1").unwrap();
-        assert_eq!(users.len(), 1);
-        assert_eq!(users[0].user.user_id, "target-1");
-        assert_eq!(users[0].roles.len(), 1);
-        assert_eq!(users[0].roles[0].role_id, "engineer");
+        assert_eq!(users.len(), 2);
+        let actor = users.iter().find(|entry| entry.user.user_id == "actor-1").unwrap();
+        let target = users.iter().find(|entry| entry.user.user_id == "target-1").unwrap();
+        assert!(users.iter().all(|entry| entry.user.user_id != "other-project-user"));
+        assert_eq!(actor.roles.len(), 2);
+        assert_eq!(target.roles.len(), 1);
+        assert_eq!(target.roles[0].role_id, "engineer");
     }
 
     #[test]
