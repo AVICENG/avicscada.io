@@ -186,6 +186,33 @@ mod tests {
     }
 
     #[test]
+    fn enumerates_current_host_resources_without_opening_them() {
+        let inventory = enumerate_host_resources().expect("host inventory enumeration must succeed");
+        assert_eq!(inventory.schema_version, HOST_RESOURCE_INVENTORY_SCHEMA_VERSION);
+
+        let network_ids = inventory
+            .network_adapters
+            .iter()
+            .map(|resource| resource.resource_id.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        let serial_ids = inventory
+            .serial_ports
+            .iter()
+            .map(|resource| resource.resource_id.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(network_ids.len(), inventory.network_adapters.len());
+        assert_eq!(serial_ids.len(), inventory.serial_ports.len());
+        assert!(inventory
+            .network_adapters
+            .windows(2)
+            .all(|pair| pair[0].display_name <= pair[1].display_name));
+        assert!(inventory
+            .serial_ports
+            .windows(2)
+            .all(|pair| pair[0].port_name <= pair[1].port_name));
+    }
+
+    #[test]
     fn inventory_schema_version_is_explicit() {
         assert_eq!(HOST_RESOURCE_INVENTORY_SCHEMA_VERSION, 1);
     }
