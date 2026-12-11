@@ -151,51 +151,40 @@
  const context=stationContext(node),parts=node.node_id.split("/"),marker=parts.indexOf("networks");
  if(!context||marker<0||parts[marker+1]!=="network"||parts[marker+3]!=="driver"){setConnection(false,"Не удалось определить Network/Driver scope");return}
  const networkId=parts[marker+2],driverId=parts[marker+4];
- const base='/api/v1/projects/'+encodeURIComponent(state.project)+'/applications/'+encodeURIComponent(context.applicationId)+'/stations/'+encodeURIComponent(context.stationId);
+ const base='/api/v1/projects/'+encodeURIComponent(state.project)+'/';
+ const stationNodeId="application/"+context.applicationId+"/station/"+context.stationId;
  $("activeTab").textContent="Device Manager";
- $("canvas").innerHTML='<div class="discovery-panel"><div class="dm-heading"><div><div class="dm-eyebrow">NIAGARA-STYLE DRIVER MANAGER</div><h2>Device Manager</h2><p>Обнаружение устройств и проверка записей до их принятия в конфигурацию станции.</p></div><div class="dm-driver-state"><span class="dot warn"></span><span>Загрузка драйвера…</span></div></div></div>';
+ $("canvas").innerHTML='<div class="dm-shell"><div class="dm-heading"><div><div class="dm-eyebrow">NIAGARA-STYLE DRIVER MANAGER</div><h2>Device Manager</h2><p>Загрузка реальных записей Engineering Tree…</p></div></div></div>';
  try{
-  const details=await request(base+'/networks/'+encodeURIComponent(networkId)+'/drivers/'+encodeURIComponent(driverId));
-  const protocol=details.manifest?.protocol||"";
-  let probe;
-  if(protocol==="modbus-tcp")probe={protocol:"modbus-tcp",function:3,address:0,count:1};
-  else if(protocol==="bacnet-ip")probe={low_device_instance:0,high_device_instance:4194303,timeout_ms:1000,max_devices:16};
-  else throw new Error("Discovery UI пока поддерживает BACnet/IP и Modbus TCP; профиль: "+protocol);
+  const detailsUrl=base+'applications/'+encodeURIComponent(context.applicationId)+'/stations/'+encodeURIComponent(context.stationId)+'/networks/'+encodeURIComponent(networkId)+'/drivers/'+encodeURIComponent(driverId);
+  const childrenUrl=base+'tree/children?limit=200&parent_id=';
+  const [details,driverPage,stationPage]=await Promise.all([
+   request(detailsUrl),
+   request(childrenUrl+encodeURIComponent(node.node_id)),
+   request(childrenUrl+encodeURIComponent(stationNodeId))
+  ]);
+  const inboxFolder=(stationPage.nodes||[]).find(item=>item.kind==="discovery_inbox_folder");
   let observations=[];
-  let points=Array.isArray(details.points)?details.points:[];
-  const renderRows=()=>{
-   const found=$("dm-discovered-rows"),database=$("dm-database-rows");
-   if(found)found.innerHTML=observations.length?observations.map((id,i)=>'<tr><td class="dm-index">'+(i+1)+'</td><td class="mono">'+esc(id)+'</td><td><span class="dm-state pending">Входящее наблюдение</span></td><td>Требует проверки</td></tr>').join(""):'<tr><td colspan="4" class="dm-empty">Нажмите Discover для поиска. Результаты появятся только после ответа C Worker.</td></tr>';
-   if(database)database.innerHTML=points.length?points.map(p=>'<tr><td class="mono">'+esc(p.id)+'</td><td>'+esc(p.name||"—")+'</td><td>'+esc(p.direction||"—")+'</td><td>'+esc(p.access||"—")+'</td></tr>').join(""):'<tr><td colspan="4" class="dm-empty">В конфигурации драйвера пока нет точек.</td></tr>';
-   if($("dm-found-count"))$("dm-found-count").textContent=String(observations.length);
-   if($("dm-db-count"))$("dm-db-count").textContent=String(points.length);
-  };
+  if(inboxFolder){
+   const inboxPage=await request(childrenUrl+encodeURIComponent(inboxFolder.node_id));
+   observations=(inboxPage.nodes||[]).filter(item=>item.kind==="discovery_observation");
+  }
+  const devices=(driverPage.nodes||[]).filter(item=>item.kind==="device");
+  [...observations,...devices].forEach(item=>state.nodes.set(item.node_id,item));
+  const observationRows=observations.map((item,index)=>'<tr data-node-id="'+esc(item.node_id)+'"><td>'+String(index+1)+'</td><td>'+esc(item.display_name)+'</td><td class="mono">'+esc(item.node_id)+'</td><td>'+esc(item.config_state||"observation")+'</td></tr>').join("");
+  const deviceRows=devices.map(item=>'<tr data-node-id="'+esc(item.node_id)+'"><td>'+esc(item.display_name)+'</td><td class="mono">'+esc(item.node_id)+'</td><td>'+esc(item.config_state||"configured")+'</td></tr>').join("");
   $("canvas").innerHTML='<div class="dm-shell">'+
-   '<div class="dm-heading"><div><div class="dm-eyebrow">STATION / NETWORK / DRIVER</div><h2>Device Manager</h2><p>Двухпанельный режим обнаружения и сверки — по модели Niagara 5.</p></div><div class="dm-driver-state"><span class="dot ok"></span><span>'+esc(details.driver.name)+' · '+esc(protocol)+'</span></div></div>'+
-   '<div class="dm-toolbar"><div class="dm-context"><span>Сеть</span><strong>'+esc(details.network_name)+'</strong><span class="dm-sep">/</span><span>Драйвер</span><strong>'+esc(details.driver.name)+'</strong></div><div class="dm-actions"><button id="dm-refresh">Обновить</button><button id="dm-discover" class="dm-primary">⌕ Discover</button></div></div>'+
+   '<div class="dm-heading"><div><div class="dm-eyebrow">STATION / NETWORK / DRIVER</div><h2>Device Manager</h2><p>Двухпанельный режим Discovered / Database по модели Niagara 5.</p></div><div class="dm-driver-state"><span class="dot ok"></span><span>'+esc(details.driver.name)+' · '+esc(details.manifest?.protocol||"protocol unknown")+'</span></div></div>'+
+   '<div class="dm-toolbar"><div class="dm-context"><span>Сеть</span><strong>'+esc(details.network_name)+'</strong><span class="dm-sep">/</span><span>Драйвер</span><strong>'+esc(details.driver.name)+'</strong></div><div class="dm-actions"><button id="dm-refresh">Обновить</button><button id="dm-discover" disabled title="В текущем Host Control / C Worker ещё нет операции Discovery Probe">⌕ Discover</button><button disabled title="Нужно отдельное подтверждаемое Rust-командой принятие Observation">Add</button><button disabled title="Нужно отдельное typed Match command">Match</button></div></div>'+
    '<div class="dm-columns">'+
-    '<section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Discovered</strong><small>Новые наблюдения от устройства / сети</small></div><span class="dm-count" id="dm-found-count">0</span></div><div class="dm-table-wrap"><table class="dm-table"><thead><tr><th>#</th><th>Observation ID</th><th>Состояние</th><th>Действие</th></tr></thead><tbody id="dm-discovered-rows"><tr><td colspan="4" class="dm-empty">Нажмите Discover для начала поиска.</td></tr></tbody></table></div><div class="dm-footnote">Наблюдения сначала попадают во входящие. Автоматическое добавление устройств отключено.</div></section>'+
-    '<section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Database</strong><small>Точки, уже описанные в конфигурации драйвера</small></div><span class="dm-count" id="dm-db-count">'+points.length+'</span></div><div class="dm-table-wrap"><table class="dm-table"><thead><tr><th>Point ID</th><th>Имя</th><th>Направление</th><th>Доступ</th></tr></thead><tbody id="dm-database-rows"></tbody></table></div><div class="dm-footnote">Существующая конфигурация не изменяется во время Discovery.</div></section>'+
+    '<section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Discovered</strong><small>Наблюдения из Station Discovery Inbox — не принятые устройства</small></div><span class="dm-count">'+observations.length+'</span></div><div class="dm-table-wrap"><table class="dm-table"><thead><tr><th>#</th><th>Observation</th><th>Canonical ID</th><th>Состояние</th></tr></thead><tbody>'+(observationRows||'<tr><td colspan="4" class="dm-empty">Во входящих станции пока нет наблюдений.</td></tr>')+'</tbody></table></div><div class="dm-footnote">Наблюдения не создают Device автоматически. Сведения об изготовителе и модели показываются только при наличии доказательств.</div></section>'+
+    '<section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Database</strong><small>Сконфигурированные устройства этого драйвера</small></div><span class="dm-count">'+devices.length+'</span></div><div class="dm-table-wrap"><table class="dm-table"><thead><tr><th>Устройство</th><th>Canonical ID</th><th>Состояние</th></tr></thead><tbody>'+(deviceRows||'<tr><td colspan="3" class="dm-empty">В базе пока нет сконфигурированных устройств.</td></tr>')+'</tbody></table></div><div class="dm-footnote">Это записи конфигурации Station, а не значения Runtime.</div></section>'+
    '</div>'+
-   '<details class="dm-advanced"><summary>Параметры протокольного поиска · Advanced</summary><div class="dm-advanced-body"><label for="discoveryProbe">Ограниченный probe (JSON)</label><textarea class="discovery-probe" id="discoveryProbe" spellcheck="false">'+esc(JSON.stringify(probe,null,2))+'</textarea><p>Параметры проверяются Rust API и C Worker. Не меняйте диапазон без необходимости.</p></div></details>'+
-   '<div class="dm-result" id="discoveryResult" role="status">Готов к обнаружению. Источник результата — C Worker; неподтверждённые характеристики устройства не подставляются.</div></div>';
-  renderRows();
-  $("dm-refresh").addEventListener("click",async()=>{try{const fresh=await request(base+'/networks/'+encodeURIComponent(networkId)+'/drivers/'+encodeURIComponent(driverId));points=fresh.points||[];renderRows();setConnection(true,"База драйвера обновлена")}catch(error){setConnection(false,error.message)}});
-  $("dm-discover").addEventListener("click",async()=>{
-   const result=$("discoveryResult"),run=$("dm-discover");run.disabled=true;result.className="dm-result";result.textContent="Опрос C Worker…";
-   try{
-    const probeValue=JSON.parse($("discoveryProbe").value);if(!probeValue||typeof probeValue!=="object"||Array.isArray(probeValue))throw new Error("Probe должен быть JSON-объектом");
-    const transactionId=crypto.randomUUID();
-    const response=await fetch(base+'/drivers/'+encodeURIComponent(driverId)+'/discovery/inbox',{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({transaction_id:transactionId,probe:probeValue})});
-    const payload=await response.json();if(!response.ok)throw new Error(payload.message||payload.error||("API "+response.status));
-    observations=(payload.observation_ids||[]).slice();renderRows();
-    result.textContent="Worker: "+payload.worker_id+" · Generation: "+payload.runtime_generation+" · Принято наблюдений: "+payload.accepted;
-    if(payload.accepted>0){result.textContent+=". Наблюдения сохранены во входящих станции. Они ещё не являются принятыми устройствами.";await openProject()}
-    else result.textContent+=". Ответивших устройств не обнаружено.";
-    setConnection(true,"Discovery завершён");
-   }catch(error){result.className="dm-result dm-error";result.textContent=error.message;setConnection(false,error.message)}finally{run.disabled=false}
-  });
- }catch(error){$("canvas").innerHTML='<div class="discovery-panel"><h2>Device Manager</h2><p class="discovery-error">'+esc(error.message)+'</p></div>'}
+   '<div class="dm-result" role="status">Просмотр подключён к Rust Engineering Tree. Запуск сетевого поиска пока недоступен: операция Discovery Probe ещё не реализована в Supervisor Host Control и C Worker IPC. Никакие тестовые результаты не подставляются.</div></div>';
+  $("dm-refresh").addEventListener("click",()=>showDiscoveryPanel(node));
+  $("canvas").querySelectorAll("[data-node-id]").forEach(row=>row.addEventListener("click",()=>{const selected=state.nodes.get(row.dataset.nodeId);if(selected)selectNode(selected)}));
+  applyLanguage();
+ }catch(error){$("canvas").innerHTML='<div class="discovery-panel"><h2>Device Manager</h2><p class="discovery-error">'+esc(error.message)+'</p></div>';setConnection(false,error.message)}
 }
 document.addEventListener("click",e=>{if(!e.target.closest("#contextMenu")&&!e.target.closest(".node-more"))$("contextMenu").hidden=true});
  $("contextMenu").addEventListener("click",async e=>{const action=e.target.dataset.action;if(!action)return;const node=state.nodes.get($("contextMenu").dataset.nodeId);$("contextMenu").hidden=true;if(!node)return;if(action==="open"||action==="inspect")selectNode(node);if(action==="discover")showDiscoveryPanel(node);if(action==="copy"){try{await navigator.clipboard.writeText(node.node_id);setConnection(true,"ID скопирован")}catch(_){setConnection(false,"Копирование недоступно в этом контексте")}}});
