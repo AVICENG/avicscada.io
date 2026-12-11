@@ -59,8 +59,8 @@ pub fn authorize_role_assignment(
 
     let scope_is_complete = match scope {
         Scope::Installation => installation_id.is_some(),
-        Scope::Project => installation_id.is_some() && project_id.is_some(),
-        Scope::Station => installation_id.is_some() && project_id.is_some() && station_id.is_some(),
+        Scope::Project => project_id.is_some(),
+        Scope::Station => project_id.is_some() && station_id.is_some(),
     };
     if !scope_is_complete {
         return Err(RoleDelegationDenied::MissingScope);
