@@ -6,3 +6,4 @@
 pub mod audit;
 pub mod identity;
 pub mod rbac;
+pub mod object_permissions;
