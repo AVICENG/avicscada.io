@@ -240,9 +240,14 @@ impl EngineeringTreeReadService {
         let security = document.validate()
             .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
         let results = search_with_station_resources(
-            &snapshot.project, &snapshot.stations, text, MAX_PAGE_SIZE
-        ).map_err(EngineeringTreeReadError::Projection)?;
-        Ok(results.into_iter()
+            &snapshot.project,
+            &snapshot.stations,
+            text,
+            MAX_PAGE_SIZE,
+        )
+        .map_err(EngineeringTreeReadError::Projection)?;
+        Ok(results
+            .into_iter()
             .filter(|node| can_read_tree_object(&security, role_ids, &node.node_id))
             .take(limit)
             .collect())
@@ -271,10 +276,13 @@ impl EngineeringTreeReadService {
         }
         let security = document.validate()
             .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
-        let crumbs = breadcrumbs_with_station_resources(
-            &snapshot.project, &snapshot.stations, node_id
-        ).map_err(EngineeringTreeReadError::Projection)?;
-        if crumbs.iter().all(|node| can_read_tree_object(&security, role_ids, &node.node_id)) {
+        let crumbs =
+            breadcrumbs_with_station_resources(&snapshot.project, &snapshot.stations, node_id)
+                .map_err(EngineeringTreeReadError::Projection)?;
+        if crumbs
+            .iter()
+            .all(|node| can_read_tree_object(&security, role_ids, &node.node_id))
+        {
             Ok(crumbs)
         } else {
             Err(EngineeringTreeReadError::AccessDenied)
@@ -877,13 +885,16 @@ fn can_read_tree_object(
     role_ids: &BTreeSet<String>,
     object_id: &str,
 ) -> bool {
-    security.objects.authorize(
-        &security.policy,
-        role_ids,
-        object_id,
-        "name",
-        NiagaraPermissionAction::Read,
-    ).is_ok()
+    security
+        .objects
+        .authorize(
+            &security.policy,
+            role_ids,
+            object_id,
+            "name",
+            NiagaraPermissionAction::Read,
+        )
+        .is_ok()
 }
 
 #[cfg(test)]
@@ -898,7 +909,8 @@ mod niagara_tree_authorization_tests {
 
     fn security() -> ValidatedNiagaraSecurity {
         NiagaraSecurityDocument {
-            schema_version: avic_security_core::niagara_security_document::NIAGARA_SECURITY_SCHEMA_VERSION,
+            schema_version:
+                avic_security_core::niagara_security_document::NIAGARA_SECURITY_SCHEMA_VERSION,
             categories: vec![CategoryDefinition {
                 id: "tree".into(),
                 parent_id: None,
@@ -912,10 +924,7 @@ mod niagara_tree_authorization_tests {
             objects: vec![ObjectSecurityDescriptor {
                 object_id: "application/app/station/main".into(),
                 category_ids: vec!["tree".into()],
-                slot_levels: BTreeMap::from([(
-                    "name".into(),
-                    NiagaraPermissionLevel::Operator,
-                )]),
+                slot_levels: BTreeMap::from([("name".into(), NiagaraPermissionLevel::Operator)]),
             }],
         }
         .validate()
