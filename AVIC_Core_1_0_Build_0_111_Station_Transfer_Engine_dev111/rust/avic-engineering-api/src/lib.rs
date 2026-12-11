@@ -21,6 +21,10 @@ use avic_engineering_core::{
     tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
     BlockTypeRegistry,
 };
+use avic_security_core::{
+    identity_store::{IdentityStoreError, RoleAssignment},
+    role_management::{RoleManagementError, RoleManagementService},
+};
 use avic_system_runtime::{
     station_control_service::{StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
     station_runtime::{PointQuality, StationRuntimeState},
@@ -32,7 +36,7 @@ use axum::{
     http::{header, HeaderName, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
-    routing::get,
+    routing::{delete, get, post},
     Extension, Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -269,6 +273,7 @@ impl Drop for RegisteredStationRuntimeNode {
 struct ApiState {
     tree: Arc<EngineeringTreeReadService>,
     runtimes: RuntimeStationRegistry,
+    role_management: Option<RoleManagementService>,
     read_slots: Arc<Semaphore>,
 }
 
