@@ -2419,4 +2419,211 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
         let _ = fs::remove_file(executable);
     }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn c_worker_telemetry_is_admitted_and_published_by_active_station_runtime() {
+        use crate::control_sync::{BindingDescriptor, ProcessIdentity};
+        use crate::driver_admission::{
+            test_complete_evidence, DriverAdmissionGate, DriverProtocol,
+        };
+        use crate::process_host::WorkerProcess;
+        use crate::session_auth::{
+            create_supervisor_proof, verify_supervisor_proof, SessionContext,
+        };
+        use crate::station_runtime::{PointQuality, StationRuntime};
+        use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits};
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::process::Command;
+
+        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let sdk = manifest.join("../../native-workers/worker-data-plane-v1");
+        let executable =
+            std::env::temp_dir().join(format!("avic-c-uds-trusted-e2e-{}", std::process::id()));
+        let compile = Command::new("cc")
+            .arg("-std=c11")
+            .arg("-Wall")
+            .arg("-Wextra")
+            .arg("-Wpedantic")
+            .arg("-Werror")
+            .arg("-I")
+            .arg(sdk.join("include"))
+            .arg("-I")
+            .arg(sdk.join("transport"))
+            .arg("-o")
+            .arg(&executable)
+            .arg(sdk.join("tests/rust_uds_e2e_client.c"))
+            .arg(sdk.join("src/avic_worker_data_v1.c"))
+            .arg(sdk.join("transport/avic_worker_uds_client.c"))
+            .arg(sdk.join("transport/avic_worker_retry.c"))
+            .output()
+            .expect("compile the C Worker Data Plane client");
+        assert!(
+            compile.status.success(),
+            "C helper compile failed: {}",
+            String::from_utf8_lossy(&compile.stderr)
+        );
+
+        let dir = private_test_dir("trusted-positive-e2e");
+        let path = dir.join("bacnet-a.sock");
+        let mut child = WorkerProcess::spawn(
+            &executable,
+            &[path.as_os_str().to_os_string()],
+        )
+        .expect("start the C Worker Data Plane client");
+        let identity: ProcessIdentity = child
+            .process_identity()
+            .expect("capture the live C Worker process identity");
+        let peer = PeerIdentity {
+            pid: child.id(),
+            uid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getegid() },
+        };
+
+        let mut runtime = StationRuntime::new("site-a", 1).unwrap();
+        runtime.start().unwrap();
+        let descriptor = BindingDescriptor {
+            station_id: "site-a".into(),
+            worker_id: "bacnet-a".into(),
+            driver_instance_id: "bacnet-segment-a".into(),
+            artifact_id: "artifact-1".into(),
+            capability_digest: [0x33; 32],
+            generation: 1,
+            epoch: 7,
+            session_id: "session-bacnet-a".into(),
+            control_revision: 1,
+            protocol_version: 1,
+            lease_duration_ms: 1_000,
+        };
+        let context = SessionContext {
+            station_id: descriptor.station_id.clone(),
+            worker_id: descriptor.worker_id.clone(),
+            driver_instance_id: descriptor.driver_instance_id.clone(),
+            artifact_id: descriptor.artifact_id.clone(),
+            generation: descriptor.generation,
+            epoch: descriptor.epoch,
+            session_id: descriptor.session_id.clone(),
+            control_revision: descriptor.control_revision,
+            protocol_version: descriptor.protocol_version,
+        };
+        let secret = [0x5a; 32];
+        let supervisor_nonce = [0x11; 32];
+        let runtime_nonce = [0x22; 32];
+        let proof = create_supervisor_proof(
+            "runtime-test-key-v1",
+            &secret,
+            &context,
+            &supervisor_nonce,
+            &runtime_nonce,
+        )
+        .unwrap();
+        let verified = verify_supervisor_proof(
+            "runtime-test-key-v1",
+            &secret,
+            &context,
+            &supervisor_nonce,
+            &runtime_nonce,
+            &proof,
+        )
+        .unwrap();
+        let bindings = runtime.control_bindings_mut();
+        bindings.prepare(descriptor).unwrap();
+        bindings
+            .authenticate_session("session-bacnet-a", verified)
+            .unwrap();
+        bindings
+            .process_started("session-bacnet-a", identity.clone())
+            .unwrap();
+        bindings
+            .worker_ready("session-bacnet-a", &identity)
+            .unwrap();
+        bindings.activate("session-bacnet-a", 100).unwrap();
+        let binding = runtime
+            .active_worker_ingress_binding("bacnet-a", 101)
+            .expect("Runtime issues a trusted binding only after ACTIVE lease");
+
+        let mut hub = WorkerIngressHub::new(WorkerIngressLimits {
+            max_workers: 1,
+            per_worker: WorkerLaneLimits {
+                max_items: 4,
+                max_bytes: 4096,
+            },
+            total_items: 4,
+            total_bytes: 4096,
+        })
+        .unwrap();
+        let approval = DriverAdmissionGate::evaluate(
+            "bacnet-a",
+            DriverProtocol::BacnetIp,
+            test_complete_evidence(),
+        )
+        .unwrap();
+        hub.register_worker_with_point_allowlist(
+            approval,
+            "trusted:bacnet-site-a",
+            vec!["ahu.supply_temp".to_owned()],
+        )
+        .unwrap();
+
+        let endpoint = WorkerUdsEndpoint::bind(
+            &path,
+            "bacnet-a",
+            "trusted:bacnet-site-a",
+            peer,
+            1,
+            Duration::from_secs(3),
+        )
+        .unwrap();
+
+        let stdout = child.take_stdout().unwrap();
+        let mut reader = BufReader::new(stdout);
+        let mut pid_line = String::new();
+        reader.read_line(&mut pid_line).unwrap();
+        assert_eq!(pid_line.trim().parse::<u32>().unwrap(), child.id());
+        let mut stdin = child.take_stdin().unwrap();
+        writeln!(stdin, "go").unwrap();
+        drop(stdin);
+
+        let (actual, header, _, count) = endpoint
+            .receive_and_enqueue_trusted(
+                &mut hub,
+                &mut runtime,
+                &binding,
+                101,
+                1_000,
+                1_001,
+            )
+            .expect("authenticated C Worker telemetry must be admitted");
+        assert_eq!(actual, peer);
+        assert_eq!(header.worker_id, "bacnet-a");
+        assert_eq!(header.station_generation, 1);
+        assert_eq!(count, 1);
+        assert_eq!(hub.stats().queued_items, 1);
+
+        let mut child_output = String::new();
+        reader.read_to_string(&mut child_output).unwrap();
+        let exit = child.wait().unwrap();
+        assert_eq!(exit.code(), Some(0), "C client failed: {child_output}");
+        assert_eq!(child_output.trim(), "0 0");
+
+        assert!(matches!(
+            hub.publish_next(&mut runtime, 102),
+            crate::worker_ingress::WorkerPublishOutcome::Published { worker_id }
+                if worker_id == "bacnet-a"
+        ));
+        let point = runtime
+            .point_snapshot("ahu.supply_temp")
+            .expect("admitted telemetry must reach canonical Station Runtime point state");
+        assert_eq!(point.value, serde_json::Value::from(22.25));
+        assert_eq!(point.quality, PointQuality::Good);
+        assert_eq!(point.generation, 1);
+        assert_eq!(point.sequence, 1);
+        assert_eq!(hub.stats().queued_items, 0);
+        assert_eq!(hub.lane_stats("bacnet-a").unwrap().published, 1);
+
+        drop(endpoint);
+        fs::remove_dir_all(dir).unwrap();
+        let _ = fs::remove_file(executable);
+    }
+
 }
