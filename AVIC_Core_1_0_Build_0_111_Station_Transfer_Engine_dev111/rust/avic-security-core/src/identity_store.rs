@@ -29,6 +29,7 @@ const DATABASE_SCHEMA_VERSION: u16 = 1;
 const MAX_DATABASE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_USERS: usize = 100_000;
 const MAX_ROLE_ASSIGNMENTS: usize = 500_000;
+const MAX_SESSIONS: usize = 500_000;
 const MAX_IDENTIFIER_BYTES: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -353,10 +354,17 @@ impl IdentityStore {
         validate_timestamp(timestamp)?;
         let _lock = StoreLock::acquire(&self.path)?;
         let mut database = self.load_unlocked()?;
-        let user = database.users.get_mut(user_id).ok_or(IdentityStoreError::UserNotFound)?;
-        user.enabled = enabled;
-        user.updated_at = timestamp.to_owned();
-        let summary = summarize(user);
+        let summary = {
+            let user = database.users.get_mut(user_id).ok_or(IdentityStoreError::UserNotFound)?;
+            user.enabled = enabled;
+            user.updated_at = timestamp.to_owned();
+            summarize(user)
+        };
+        if !enabled {
+            for session in database.sessions.values_mut().filter(|session| session.user_id == user_id && session.revoked_at_unix.is_none()) {
+                session.revoked_at_unix = Some(0);
+            }
+        }
         self.commit_unlocked(database)?;
         Ok(summary)
     }
@@ -444,6 +452,139 @@ impl IdentityStore {
             }
         }
         Ok(ScopedPrincipal { user_id: user_id.to_owned(), grants })
+    }
+
+    /// Issue a high-entropy opaque session token. Only its SHA-256 digest is persisted.
+    pub fn create_session(
+        &self,
+        user_id: &str,
+        now_unix: u64,
+        idle_ttl_secs: u64,
+        absolute_ttl_secs: u64,
+    ) -> Result<IssuedSession, IdentityStoreError> {
+        validate_identifier("user_id", user_id)?;
+        if idle_ttl_secs == 0 || absolute_ttl_secs == 0 || idle_ttl_secs > absolute_ttl_secs {
+            return Err(IdentityStoreError::InvalidField("session_ttl"));
+        }
+        let idle_expires_at_unix = now_unix.checked_add(idle_ttl_secs)
+            .ok_or(IdentityStoreError::InvalidField("session_ttl"))?;
+        let absolute_expires_at_unix = now_unix.checked_add(absolute_ttl_secs)
+            .ok_or(IdentityStoreError::InvalidField("session_ttl"))?;
+        let mut token_bytes = [0u8; 32];
+        let mut session_bytes = [0u8; 16];
+        OsRng.fill_bytes(&mut token_bytes);
+        OsRng.fill_bytes(&mut session_bytes);
+        let token = hex_encode(&token_bytes);
+        let session_id = hex_encode(&session_bytes);
+        let token_sha256 = hex_encode(&Sha256::digest(token.as_bytes()));
+
+        let _lock = StoreLock::acquire(&self.path)?;
+        let mut database = self.load_unlocked()?;
+        let user = database.users.get(user_id).ok_or(IdentityStoreError::UserNotFound)?;
+        if !user.enabled {
+            return Err(IdentityStoreError::UserDisabled);
+        }
+        database.sessions.retain(|_, session| {
+            session.revoked_at_unix.is_none()
+                && session.idle_expires_at_unix > now_unix
+                && session.absolute_expires_at_unix > now_unix
+        });
+        if database.sessions.len() >= MAX_SESSIONS {
+            return Err(IdentityStoreError::InvalidField("session_capacity"));
+        }
+        database.sessions.insert(session_id.clone(), SessionRecord {
+            session_id: session_id.clone(),
+            user_id: user_id.to_owned(),
+            token_sha256,
+            created_at_unix: now_unix,
+            last_seen_at_unix: now_unix,
+            idle_expires_at_unix,
+            absolute_expires_at_unix,
+            revoked_at_unix: None,
+        });
+        self.commit_unlocked(database)?;
+        Ok(IssuedSession {
+            token,
+            session_id,
+            user_id: user_id.to_owned(),
+            created_at_unix: now_unix,
+            idle_expires_at_unix,
+            absolute_expires_at_unix,
+        })
+    }
+
+    /// Validate a bearer token, sliding the idle timeout but never the absolute expiry.
+    pub fn validate_session(
+        &self,
+        token: &str,
+        now_unix: u64,
+        idle_ttl_secs: u64,
+    ) -> Result<Option<String>, IdentityStoreError> {
+        if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) || idle_ttl_secs == 0 {
+            return Ok(None);
+        }
+        let token_sha256 = hex_encode(&Sha256::digest(token.as_bytes()));
+        let _lock = StoreLock::acquire(&self.path)?;
+        let mut database = self.load_unlocked()?;
+        let matching_id = database.sessions.iter().find_map(|(id, session)| {
+            let equal = session.token_sha256.as_bytes().ct_eq(token_sha256.as_bytes());
+            bool::from(equal).then(|| id.clone())
+        });
+        let Some(session_id) = matching_id else { return Ok(None); };
+        let Some(session) = database.sessions.get(&session_id) else {
+            return Err(IdentityStoreError::Corrupt("matched session disappeared"));
+        };
+        if session.revoked_at_unix.is_some()
+            || session.idle_expires_at_unix <= now_unix
+            || session.absolute_expires_at_unix <= now_unix
+        {
+            return Ok(None);
+        }
+        let user_id = session.user_id.clone();
+        let absolute_expiry = session.absolute_expires_at_unix;
+        let user = database.users.get(&user_id).ok_or(IdentityStoreError::Corrupt("session user missing"))?;
+        if !user.enabled { return Ok(None); }
+        let next_idle = now_unix.checked_add(idle_ttl_secs)
+            .ok_or(IdentityStoreError::InvalidField("session_ttl"))?
+            .min(absolute_expiry);
+        let session = database.sessions.get_mut(&session_id).expect("matched session exists");
+        session.last_seen_at_unix = now_unix;
+        session.idle_expires_at_unix = next_idle;
+        self.commit_unlocked(database)?;
+        Ok(Some(user_id))
+    }
+
+    pub fn revoke_session(&self, token: &str, now_unix: u64) -> Result<bool, IdentityStoreError> {
+        if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Ok(false);
+        }
+        let token_sha256 = hex_encode(&Sha256::digest(token.as_bytes()));
+        let _lock = StoreLock::acquire(&self.path)?;
+        let mut database = self.load_unlocked()?;
+        let matching_id = database.sessions.iter().find_map(|(id, session)| {
+            let equal = session.token_sha256.as_bytes().ct_eq(token_sha256.as_bytes());
+            bool::from(equal).then(|| id.clone())
+        });
+        let Some(session_id) = matching_id else { return Ok(false); };
+        let session = database.sessions.get_mut(&session_id).expect("matched session exists");
+        if session.revoked_at_unix.is_some() { return Ok(false); }
+        session.revoked_at_unix = Some(now_unix);
+        self.commit_unlocked(database)?;
+        Ok(true)
+    }
+
+    pub fn revoke_user_sessions(&self, user_id: &str, now_unix: u64) -> Result<usize, IdentityStoreError> {
+        validate_identifier("user_id", user_id)?;
+        let _lock = StoreLock::acquire(&self.path)?;
+        let mut database = self.load_unlocked()?;
+        if !database.users.contains_key(user_id) { return Err(IdentityStoreError::UserNotFound); }
+        let mut revoked = 0;
+        for session in database.sessions.values_mut().filter(|session| session.user_id == user_id && session.revoked_at_unix.is_none()) {
+            session.revoked_at_unix = Some(now_unix);
+            revoked += 1;
+        }
+        if revoked > 0 { self.commit_unlocked(database)?; }
+        Ok(revoked)
     }
 
     pub fn role_assignments_for_user(
