@@ -93,7 +93,6 @@ pub struct ModbusTcpSettings {
     pub connect_timeout_ms: u32,
     pub response_timeout_ms: u32,
     pub retries: u8,
-    pub max_in_flight_requests: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,7 +108,6 @@ pub enum DriverProtocolConfigError {
     InvalidRegistrationTtl,
     InvalidTimeout,
     InvalidRetryCount,
-    InvalidInFlightLimit,
 }
 
 impl DriverProtocolConfiguration {
@@ -149,7 +147,7 @@ fn validate_bacnet_ip(settings: &BacnetIpSettings) -> Result<(), DriverProtocolC
     if settings.udp_port == 0 {
         return Err(DriverProtocolConfigError::InvalidUdpPort);
     }
-    if settings.network_number.is_some_and(|number| number == 0 || number == u16::MAX) {
+    if settings.network_number.is_some_and(|number| number == u16::MAX) {
         return Err(DriverProtocolConfigError::InvalidNetworkNumber);
     }
     if settings.bbmd.is_some() && settings.foreign_device_registration.is_some() {
@@ -182,9 +180,6 @@ fn validate_modbus_tcp(settings: &ModbusTcpSettings) -> Result<(), DriverProtoco
     }
     if settings.retries > 10 {
         return Err(DriverProtocolConfigError::InvalidRetryCount);
-    }
-    if settings.max_in_flight_requests == 0 || settings.max_in_flight_requests > 256 {
-        return Err(DriverProtocolConfigError::InvalidInFlightLimit);
     }
     Ok(())
 }
@@ -278,7 +273,6 @@ mod tests {
             connect_timeout_ms: 2_000,
             response_timeout_ms: 1_000,
             retries: 2,
-            max_in_flight_requests: 16,
         };
         assert_eq!(
             DriverProtocolConfiguration::ModbusTcp(settings.clone())
@@ -301,7 +295,6 @@ mod tests {
             connect_timeout_ms: 2_000,
             response_timeout_ms: 1_000,
             retries: 1,
-            max_in_flight_requests: 8,
         });
         assert_eq!(
             config.validate(TransportKind::Serial),
