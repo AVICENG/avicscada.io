@@ -226,20 +226,20 @@
   const details=await request(url),driver=details.driver||{},manifest=details.manifest||{};
   const runtime=details.supervisor_runtime||details.worker_runtime||details.runtime||{};
   const supported=Array.isArray(details.supported_transports)?details.supported_transports:(Array.isArray(manifest.supported_transports)?manifest.supported_transports:[]);
-  const devices=Array.isArray(details.devices)?details.devices:[];
+  const devices=Array.isArray(details.devices)?details.devices:(Array.isArray(driver.devices)?driver.devices:[]);
   const points=Array.isArray(details.points)?details.points:[];
   const physical=Array.isArray(details.physical_points)?details.physical_points:[];
   const protocol=String(manifest.protocol||driver.protocol||"").toLowerCase();
-  const cfg=details.protocol_configuration||details.configuration||{};
+  const protocolConfig=details.protocol_configuration||details.configuration||{};\n  const cfg=protocolConfig.settings||protocolConfig;
   const hasValue=v=>v!==undefined&&v!==null&&v!=="";
   const val=(key)=>hasValue(cfg[key])?(typeof cfg[key]==="object"?JSON.stringify(cfg[key]):String(cfg[key])):"Не предоставлено Rust API";
   const field=(label,value,source="Canonical Rust API")=>'<div class="property dm-property"><span class="key">'+esc(label)+'</span><span class="value">'+esc(value===undefined||value===null||value===""?"—":typeof value==="object"?JSON.stringify(value):String(value))+'</span><span class="dm-source">'+esc(source)+'</span></div>';
   const fields=(items)=>items.map(([label,key])=>field(label,val(key),hasValue(cfg[key])?"Configured model":"Waiting for typed NetworkConfig API")).join("");
   const protocolTabs=protocol.includes("bacnet")?[
-   {id:"bacnet-ip",label:"BACnet/IP",fields:[["Local Device Object ID","local_device_instance"],["BACnet Network Number","network_number"],["Adapter / NIC","adapter_id"],["UDP Port","udp_port"],["IP Device Type","ip_device_type"],["BBMD Address","bbmd"],["Foreign Device TTL","foreign_device_ttl"],["Enabled","enabled"]]},
+   {id:"bacnet-ip",label:"BACnet/IP",fields:[["Local Device Object ID","local_device_instance"],["BACnet Network Number","network_number"],["Adapter / NIC","adapter_id"],["UDP Port","udp_port"],["Max APDU Length","max_apdu_length"],["Segmentation","segmentation"],["IP Device Type","ip_device_type"],["BBMD Address / UDP Port","bbmd"],["Foreign Device Registration","foreign_device_registration"],["Enabled","enabled"]]},
    {id:"bacnet-mstp",label:"BACnet MS/TP",fields:[["Serial Interface","serial_port"],["Baud Rate","baud_rate"],["Local MS/TP MAC","local_mac"],["Network Number","network_number"],["Max Master","max_master"],["Max Info Frames","max_info_frames"],["Port Lease","port_lease"],["Enabled","enabled"]]}
   ]:protocol.includes("modbus")?[
-   {id:"modbus-tcp",label:"Modbus TCP",fields:[["Host / IP","host"],["TCP Port","tcp_port"],["Unit ID Policy","unit_id_policy"],["Connect Timeout (ms)","connect_timeout_ms"],["Response Timeout (ms)","response_timeout_ms"],["Retry Count","retry_count"],["Retry Backoff","retry_backoff"],["Poll Group","poll_group"]]},
+   {id:"modbus-tcp",label:"Modbus TCP",fields:[["Host / IP","host"],["TCP Port","tcp_port"],["Unit ID Policy","unit_id_policy"],["Connect Timeout (ms)","connect_timeout_ms"],["Response Timeout (ms)","response_timeout_ms"],["Retry Count","retries"],["Retry Backoff","retry_backoff"],["Poll Group","poll_group"]]},
    {id:"modbus-rtu",label:"Modbus RTU",fields:[["Serial Interface","serial_port"],["Baud Rate","baud_rate"],["Data Bits","data_bits"],["Parity","parity"],["Stop Bits","stop_bits"],["Response Timeout (ms)","response_timeout_ms"],["Inter-message Delay","inter_message_delay_ms"],["Unit ID","unit_id"],["Byte / Word Order","byte_word_order"]]}
   ]:[
    {id:"bacnet-ip",label:"BACnet/IP",fields:[["Local Device Object ID","local_device_instance"],["Network Number","network_number"],["Adapter / NIC","adapter_id"],["UDP Port","udp_port"],["BBMD / Foreign Device","bbmd"]]},
