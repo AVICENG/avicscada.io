@@ -432,6 +432,32 @@ fn run_dispatcher_with_watchdog<F>(
 
     'dispatcher: loop {
         let mut watchdog_events = watchdog_tick(&mut supervisor);
+        let fenced_workers: std::collections::BTreeSet<String> = watchdog_events
+            .iter()
+            .filter(|event| {
+                !matches!(
+                    event.action,
+                    crate::WatchdogAction::HeartbeatSent
+                        | crate::WatchdogAction::ProcessSpawned
+                )
+            })
+            .map(|event| event.worker_id.clone())
+            .collect();
+        let fenced_discoveries: Vec<(String, String)> = pending_discoveries
+            .keys()
+            .filter(|(worker_id, _)| fenced_workers.contains(worker_id))
+            .cloned()
+            .collect();
+        for key in fenced_discoveries {
+            if let Some(entry) = pending_discoveries.remove(&key) {
+                send_discovery_error(
+                    &entry.response,
+                    &entry.request_id,
+                    entry.version,
+                    "worker_session_fenced",
+                );
+            }
+        }
         let mut endpoint_fence_failure = None;
         if let Some(deps) = provisioning_deps.as_ref() {
             for event in &watchdog_events {
