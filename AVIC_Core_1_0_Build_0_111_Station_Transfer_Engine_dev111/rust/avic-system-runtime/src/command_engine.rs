@@ -429,14 +429,20 @@ impl CommandEngine {
             });
         }
         let matches = record.request.value == value;
-        let record = self.records.get_mut(command_id).ok_or(CommandReject::UnknownCommand)?;
+        let record = self
+            .records
+            .get_mut(command_id)
+            .ok_or(CommandReject::UnknownCommand)?;
         record.readback_value = Some(value.clone());
         record.outcome = if matches {
             CommandOutcome::ReadbackMatched { sequence }
         } else {
             CommandOutcome::ReadbackMismatch { sequence }
         };
-        let point = self.points.get_mut(point_id).ok_or(CommandReject::UnknownPoint)?;
+        let point = self
+            .points
+            .get_mut(point_id)
+            .ok_or(CommandReject::UnknownPoint)?;
         point.sequence = sequence;
         point.observed_value = Some(value);
         point.quality = CommandQuality::Good;
@@ -642,6 +648,10 @@ mod tests {
             engine.outcome("cmd-1").unwrap().outcome,
             CommandOutcome::ReadbackMatched { sequence: 12 }
         );
+        let point = engine.points.get("ahu.supply_fan.enable").unwrap();
+        assert_eq!(point.sequence, 12);
+        assert_eq!(point.observed_value, Some(json!(true)));
+        assert_eq!(point.quality, CommandQuality::Good);
     }
 
     #[test]
