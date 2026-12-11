@@ -683,6 +683,7 @@ async fn driver_interface(
     }))
 }
 
+/// Read-only evidence endpoint; commissioning and matching use separate typed commands.
 async fn discovery_inbox(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
