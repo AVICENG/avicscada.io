@@ -439,12 +439,14 @@ static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
             w->telemetry, (uint32_t)unit, (uint32_t)function,
             (uint32_t)address, values);
         /* One Modbus read becomes one atomic Runtime telemetry batch. */
-        if (delivered < 0 || delivered == 2) {
+        if (delivered != 1) {
             close_modbus(w);
             json_decref(values);
             *kind = "read_error";
             return error_payload("TELEMETRY_PUBLISH_FAILED",
-                "Runtime rejected or did not admit the approved Modbus batch");
+                delivered == 0
+                    ? "No approved Modbus point binding matched the acquired register range"
+                    : "Runtime rejected or did not admit the approved Modbus batch");
         }
     }
     if (rc != count) {
