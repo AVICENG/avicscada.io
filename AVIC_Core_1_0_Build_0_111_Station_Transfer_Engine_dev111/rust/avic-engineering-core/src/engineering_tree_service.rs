@@ -237,7 +237,6 @@ impl EngineeringTreeReadService {
         Ok(Some(observations))
     }
 
-
     /// Resolve one configured Network and its typed host-resource selection
     /// from a single committed Project/Station snapshot.
     pub fn station_network_details(
@@ -521,7 +520,6 @@ mod tests {
         drop(service);
         std::fs::remove_dir_all(root).unwrap();
     }
-
 
     #[test]
     fn station_network_details_returns_typed_configuration_and_revisions() {
