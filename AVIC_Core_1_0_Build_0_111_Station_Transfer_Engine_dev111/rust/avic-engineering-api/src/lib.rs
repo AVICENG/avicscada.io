@@ -1193,8 +1193,6 @@ mod tests {
             Vec::<String>::new(),
         );
         let response = app
-            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
-            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -1234,7 +1232,6 @@ mod tests {
             Vec::<String>::new(),
         );
         let response = app
-            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
