@@ -25,6 +25,18 @@
 @media(max-width:850px){.dm-columns{grid-template-columns:1fr}.dm-shell{padding:12px}.dm-toolbar{align-items:flex-start;flex-direction:column}.dm-context{flex-wrap:wrap}}
 
 .dm-filter{width:min(230px,35vw);padding:7px 8px;border:1px solid var(--line);border-radius:4px;background:#fff;font-size:11px}.dm-table tr.selected{background:#e8edf3!important;color:#183d60}.dm-table tbody tr[data-point]{cursor:pointer}
+
+/* Niagara-style Driver Manager navigation and truthful field provenance. */
+.dm-tabs{display:flex;gap:4px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--line);margin:10px 0 14px;padding:0 0 7px}
+.dm-tab{border:1px solid transparent;border-radius:4px;background:transparent;color:var(--muted);padding:8px 12px;font:inherit;font-size:12px;cursor:pointer}
+.dm-tab:hover{background:#edf2f7;color:#24384b}
+.dm-tab.active{background:#e8eef5;border-color:#c5d1dd;color:#173b5b;font-weight:650;box-shadow:inset 0 -2px #315d82}
+.dm-tab-panel{min-height:180px}
+.dm-property{display:grid;grid-template-columns:minmax(150px,1fr) minmax(150px,1.3fr) minmax(130px,.9fr);gap:10px;align-items:center}
+.dm-source{font-size:10px;color:#778594;text-align:right}
+.dm-result{line-height:1.55}
+.dm-tab:focus-visible{outline:2px solid #477ba5;outline-offset:2px}
+@media(max-width:760px){.dm-property{grid-template-columns:1fr;gap:3px}.dm-source{text-align:left}.dm-tab{padding:7px 8px}}
 </style>
 </head>
 <body>
@@ -209,26 +221,62 @@
  const base="/api/v1/projects/"+encodeURIComponent(state.project)+"/applications/"+encodeURIComponent(context.applicationId)+"/stations/"+encodeURIComponent(context.stationId);
  const url=base+"/networks/"+encodeURIComponent(networkId)+"/drivers/"+encodeURIComponent(driverId);
  $("activeTab").textContent="Driver Manager";
- $("canvas").innerHTML='<div class="dm-shell"><div class="dm-heading"><div><div class="dm-eyebrow">STATION / NETWORK / DRIVER</div><h2>Driver Manager</h2><p>Загрузка профиля драйвера из канонического Rust Engineering API…</p></div></div></div>';
+ $("canvas").innerHTML='<div class="dm-shell"><div class="dm-heading"><div><div class="dm-eyebrow">STATION / NETWORK / DRIVER</div><h2>Driver Manager</h2><p>Загрузка канонического профиля драйвера…</p></div></div></div>';
  try{
   const details=await request(url),driver=details.driver||{},manifest=details.manifest||{};
   const runtime=details.supervisor_runtime||details.worker_runtime||details.runtime||{};
   const supported=Array.isArray(details.supported_transports)?details.supported_transports:(Array.isArray(manifest.supported_transports)?manifest.supported_transports:[]);
-  const physical=Array.isArray(details.physical_points)?details.physical_points:[];
   const devices=Array.isArray(details.devices)?details.devices:[];
   const points=Array.isArray(details.points)?details.points:[];
-  const field=(label,value)=>'<div class="property"><span class="key">'+esc(label)+'</span><span class="value">'+esc(value===undefined||value===null||value===""?"—":typeof value==="object"?JSON.stringify(value):String(value))+'</span></div>';
-  $("canvas").innerHTML='<div class="dm-shell"><div class="dm-heading"><div><div class="dm-eyebrow">STATION / NETWORK / DRIVER</div><h2>Driver Manager</h2><p>Профиль, транспорт, состав устройств и состояние Worker. Панель только читает подтверждённые данные Rust API.</p></div><div class="dm-driver-state"><span class="dot"></span><span>'+esc(driver.name||node.display_name)+' · '+esc(manifest.protocol||"protocol unknown")+'</span></div></div>'+
-   '<div class="dm-toolbar"><div class="dm-context"><span>Сеть</span><strong>'+esc(details.network_name||networkId)+'</strong><span class="dm-sep">/</span><span>Driver ID</span><strong>'+esc(driver.id||driverId)+'</strong></div><div class="dm-actions"><button id="driver-refresh">Обновить</button><button id="driver-devices">Device Manager</button><button id="driver-points">Point Manager</button></div></div>'+
-   '<div class="dm-columns"><section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Driver Properties</strong><small>Manifest и конфигурация транспортного профиля</small></div></div><div class="inspector-section">' +
-   field("Driver",driver.name||node.display_name)+field("Driver ID",driver.id||driverId)+field("Revision",driver.revision??node.object_revision)+field("Protocol",manifest.protocol)+field("Manifest version",manifest.version)+field("Transport",details.transport??manifest.transport)+field("Supported transports",supported.join(", ")||"—")+field("Network",details.network_name||networkId)+'</div></section>'+
-   '<section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Inventory & Diagnostics</strong><small>Счётчики и снимок состояния без управляющих команд</small></div></div><div class="inspector-section">' +
-   field("Configured devices",devices.length)+field("Physical points",physical.length)+field("Driver points",points.length)+field("Runtime",runtime.state||runtime.status||"not reported")+field("Generation",runtime.generation)+field("Epoch",runtime.epoch)+field("Lease",runtime.lease_state||runtime.lease)+field("Last error",runtime.last_error)+field("Runtime details",runtime)+'</div></section></div>'+
-   '<div class="dm-result" role="status">Read-only Driver Manager. Start/Stop, transport changes and commissioning remain unavailable until typed Rust Supervisor commands, authorization, generation fencing, CAS and audit are connected.</div></div>';
+  const physical=Array.isArray(details.physical_points)?details.physical_points:[];
+  const protocol=String(manifest.protocol||driver.protocol||"").toLowerCase();
+  const cfg=details.protocol_configuration||details.configuration||{};
+  const hasValue=v=>v!==undefined&&v!==null&&v!=="";
+  const val=(key)=>hasValue(cfg[key])?(typeof cfg[key]==="object"?JSON.stringify(cfg[key]):String(cfg[key])):"Не предоставлено Rust API";
+  const field=(label,value,source="Canonical Rust API")=>'<div class="property dm-property"><span class="key">'+esc(label)+'</span><span class="value">'+esc(value===undefined||value===null||value===""?"—":typeof value==="object"?JSON.stringify(value):String(value))+'</span><span class="dm-source">'+esc(source)+'</span></div>';
+  const fields=(items)=>items.map(([label,key])=>field(label,val(key),hasValue(cfg[key])?"Configured model":"Waiting for typed NetworkConfig API")).join("");
+  const protocolTabs=protocol.includes("bacnet")?[
+   {id:"bacnet-ip",label:"BACnet/IP",fields:[["Local Device Object ID","local_device_instance"],["BACnet Network Number","network_number"],["Adapter / NIC","adapter_id"],["UDP Port","udp_port"],["IP Device Type","ip_device_type"],["BBMD Address","bbmd"],["Foreign Device TTL","foreign_device_ttl"],["Enabled","enabled"]]},
+   {id:"bacnet-mstp",label:"BACnet MS/TP",fields:[["Serial Interface","serial_port"],["Baud Rate","baud_rate"],["Local MS/TP MAC","local_mac"],["Network Number","network_number"],["Max Master","max_master"],["Max Info Frames","max_info_frames"],["Port Lease","port_lease"],["Enabled","enabled"]]}
+  ]:protocol.includes("modbus")?[
+   {id:"modbus-tcp",label:"Modbus TCP",fields:[["Host / IP","host"],["TCP Port","tcp_port"],["Unit ID Policy","unit_id_policy"],["Connect Timeout (ms)","connect_timeout_ms"],["Response Timeout (ms)","response_timeout_ms"],["Retry Count","retry_count"],["Retry Backoff","retry_backoff"],["Poll Group","poll_group"]]},
+   {id:"modbus-rtu",label:"Modbus RTU",fields:[["Serial Interface","serial_port"],["Baud Rate","baud_rate"],["Data Bits","data_bits"],["Parity","parity"],["Stop Bits","stop_bits"],["Response Timeout (ms)","response_timeout_ms"],["Inter-message Delay","inter_message_delay_ms"],["Unit ID","unit_id"],["Byte / Word Order","byte_word_order"]]}
+  ]:[
+   {id:"bacnet-ip",label:"BACnet/IP",fields:[["Local Device Object ID","local_device_instance"],["Network Number","network_number"],["Adapter / NIC","adapter_id"],["UDP Port","udp_port"],["BBMD / Foreign Device","bbmd"]]},
+   {id:"bacnet-mstp",label:"BACnet MS/TP",fields:[["Serial Interface","serial_port"],["Baud Rate","baud_rate"],["Local MAC","local_mac"],["Max Master","max_master"]]},
+   {id:"modbus-tcp",label:"Modbus TCP",fields:[["Host / IP","host"],["TCP Port","tcp_port"],["Unit ID Policy","unit_id_policy"],["Response Timeout","response_timeout_ms"]]},
+   {id:"modbus-rtu",label:"Modbus RTU",fields:[["Serial Interface","serial_port"],["Baud Rate","baud_rate"],["Parity","parity"],["Stop Bits","stop_bits"]]}
+  ];
+  const tabs=[{id:"general",label:"General"},...protocolTabs,{id:"devices",label:"Devices"}, {id:"points",label:"Points"}, {id:"diagnostics",label:"Diagnostics"}];
+  const panelContent={
+   general:'<div class="dm-columns"><section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Driver Identity</strong><small>Каноническая идентичность и версия манифеста</small></div></div><div class="inspector-section">'+
+    field("Driver Name",driver.name||node.display_name)+field("Driver ID",driver.id||driverId)+field("Revision",driver.revision??node.object_revision)+field("Protocol",manifest.protocol||"Not reported")+field("Manifest ID",driver.manifest_id)+field("Manifest Version",driver.manifest_version??manifest.version)+field("Supported Transports",supported.join(", ")||"Not reported")+field("Network",details.network_name||networkId)+field("Network ID",networkId)+field("Transport Binding",driver.transport||details.transport)+'</div></section>'+
+    '<section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Capabilities & Lifecycle</strong><small>Только подтверждённые возможности и данные Runtime</small></div></div><div class="inspector-section">'+
+    field("Configured Devices",devices.length)+field("Physical Points",physical.length)+field("Driver Points",points.length)+field("Runtime State",runtime.state||runtime.status||"Not reported")+field("Generation",runtime.generation)+field("Epoch",runtime.epoch)+field("Lease State",runtime.lease_state||runtime.lease)+field("Last Error",runtime.last_error)+'</div></section></div>',
+   devices:'<section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Configured Devices</strong><small>Устройства из канонической Station-модели</small></div><span class="dm-count">'+devices.length+'</span></div><div class="dm-table-wrap"><table class="dm-table"><thead><tr><th>Device</th><th>Device ID</th><th>Protocol Address</th><th>Revision</th><th>Verified Identity</th></tr></thead><tbody>'+(devices.length?devices.map(d=>'<tr><td>'+esc(d.name||"—")+'</td><td>'+esc(d.id||"—")+'</td><td>'+esc(d.protocol_address||"—")+'</td><td>'+esc(d.revision??"—")+'</td><td>'+esc(d.verified_identity||"Not verified")+'</td></tr>').join(""):'<tr><td colspan="5" class="dm-empty">Configured Device records are not returned by the current Driver Interface DTO.</td></tr>')+'</tbody></table></div><div class="dm-result">Device discovery and commissioning are separate workflows. Discover / Add / Match stay gated by production Host Owner composition and typed authorized commands.</div></section>',
+   points:'<section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Driver Point Inventory</strong><small>Точки драйвера; live values открываются в Point Manager</small></div><span class="dm-count">'+points.length+'</span></div><div class="dm-table-wrap"><table class="dm-table"><thead><tr><th>Point</th><th>Point ID</th><th>Direction</th><th>Access</th><th>Type / Unit</th><th>Quality</th><th>Source Binding</th></tr></thead><tbody>'+(points.length?points.map(p=>'<tr><td>'+esc(p.name||"—")+'</td><td>'+esc(p.id||"—")+'</td><td>'+esc(p.direction||"—")+'</td><td>'+esc(p.access||"—")+'</td><td>'+esc((p.value_type?.scalar||"—")+" / "+(p.value_type?.unit_code||"—"))+'</td><td>'+esc(p.quality_semantics||"—")+'</td><td>'+esc(p.owner?.source_binding||"—")+'</td></tr>').join(""):'<tr><td colspan="7" class="dm-empty">No driver points returned by the current API.</td></tr>')+'</tbody></table></div><div class="dm-actions"><button id="driver-open-point-manager">Open Point Manager</button></div></section>',
+   diagnostics:'<div class="dm-columns"><section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Supervisor / Worker Diagnostics</strong><small>Данные должны поступать из Rust Supervisor; браузер их не вычисляет</small></div></div><div class="inspector-section">'+
+    field("Lifecycle",runtime.state||runtime.status||"Not reported")+field("Process Identity",runtime.pid||runtime.process_id)+field("Generation",runtime.generation)+field("Epoch",runtime.epoch)+field("Lease",runtime.lease_state||runtime.lease)+field("Requests",runtime.request_count)+field("Successful Transactions",runtime.success_count)+field("Timeouts",runtime.timeout_count)+field("Retries",runtime.retry_count)+field("Last Successful Transaction",runtime.last_success)+field("Last Error",runtime.last_error)+field("Correlation ID",runtime.correlation_id)+'</div></section><section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Diagnostic Availability</strong><small>Не подменять отсутствие телеметрии фиктивными показателями</small></div></div><div class="inspector-section">'+field("Supervisor telemetry",Object.keys(runtime).length?"Partial data received":"Not reported by Rust Supervisor")+field("Freshness","No source timestamp in current DTO")+field("Worker lifecycle commands","Unavailable — typed Supervisor command API pending")+field("Port inventory","Unavailable — host inventory API pending")+'</div></section></div>'
+  };
+  protocolTabs.forEach(tab=>{panelContent[tab.id]='<section class="dm-table-panel"><div class="dm-panel-head"><div><strong>'+esc(tab.label)+' Property Sheet</strong><small>Значения показываются только при наличии в канонической конфигурации</small></div><span class="dm-count">'+tab.fields.filter(([,key])=>hasValue(cfg[key])).length+' / '+tab.fields.length+'</span></div><div class="inspector-section">'+fields(tab.fields)+'</div><div class="dm-result">Read-only reference sheet. Editing is disabled until typed Station configuration, validation, authorization, revision/CAS, audit and Apply/readback are implemented.</div></section>'});
+  const tabMarkup=tabs.map((tab,index)=>'<button class="dm-tab'+(index===0?' active':'')+'" type="button" role="tab" aria-selected="'+(index===0?'true':'false')+'" data-driver-tab="'+esc(tab.id)+'">'+esc(tab.label)+'</button>').join("");
+  $("canvas").innerHTML='<div class="dm-shell"><div class="dm-heading"><div><div class="dm-eyebrow">STATION / NETWORK / DRIVER</div><h2>Driver Manager</h2><p>Полная структура менеджера драйвера: идентичность, транспортные Property Sheets, устройства, точки и диагностика.</p></div><div class="dm-driver-state"><span class="dot warn"></span><span>'+esc(driver.name||node.display_name)+' · '+esc(manifest.protocol||"protocol unknown")+'</span></div></div>'+
+   '<div class="dm-toolbar"><div class="dm-context"><span>Station</span><strong>'+esc(context.stationId)+'</strong><span class="dm-sep">/</span><span>Network</span><strong>'+esc(details.network_name||networkId)+'</strong><span class="dm-sep">/</span><span>Driver</span><strong>'+esc(driver.id||driverId)+'</strong></div><div class="dm-actions"><button id="driver-refresh">Refresh</button><button id="driver-discover">Discover…</button><button id="driver-open-devices">Device Manager</button><button id="driver-open-points">Point Manager</button></div></div>'+
+   '<nav class="dm-tabs" role="tablist" aria-label="Driver Manager sections">'+tabMarkup+'</nav><div id="driver-tab-panel" class="dm-tab-panel" role="tabpanel">'+panelContent.general+'</div>'+
+   '<div class="dm-result" role="status">Read-only manager shell. Active operations are limited to verified read/navigation endpoints. Configuration writes, lifecycle commands and commissioning remain disabled until Rust command contracts are implemented.</div></div>';
+  const panel=$("driver-tab-panel");
+  $("canvas").querySelectorAll("[data-driver-tab]").forEach(button=>button.addEventListener("click",()=>{
+   $("canvas").querySelectorAll("[data-driver-tab]").forEach(item=>{const active=item===button;item.classList.toggle("active",active);item.setAttribute("aria-selected",String(active))});
+   panel.innerHTML=panelContent[button.dataset.driverTab]||panelContent.general;
+   const pointButton=$("driver-open-point-manager");if(pointButton)pointButton.addEventListener("click",()=>showPointManagerPanel(node));
+  }));
   $("driver-refresh").addEventListener("click",()=>showDriverManagerPanel(node));
-  $("driver-devices").addEventListener("click",()=>showDiscoveryPanel(node));
-  $("driver-points").addEventListener("click",()=>showPointManagerPanel(node));
+  $("driver-open-devices").addEventListener("click",()=>showDiscoveryPanel(node));
+  $("driver-open-points").addEventListener("click",()=>showPointManagerPanel(node));
+  $("driver-discover").disabled=true;
+  $("driver-discover").title="Discover remains disabled until the production Runtime Host has a durable Discovery sink and typed Host Control route.";
   const inspector=$("inspector");if(inspector){inspector.innerHTML='<div class="inspector-section"><div class="inspector-title">Driver Property Sheet</div>'+field("Name",driver.name||node.display_name)+field("Driver ID",driver.id||driverId)+field("Protocol",manifest.protocol)+field("Transport",details.transport??manifest.transport)+field("Revision",driver.revision??node.object_revision)+'</div>'}
+  const pointButton=$("driver-open-point-manager");if(pointButton)pointButton.addEventListener("click",()=>showPointManagerPanel(node));
   applyLanguage();
  }catch(error){$("canvas").innerHTML='<div class="discovery-panel"><h2>Driver Manager</h2><p class="discovery-error">'+esc(error.message)+'</p></div>';setConnection(false,error.message)}
  }
