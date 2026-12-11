@@ -393,7 +393,7 @@ impl IdentityStore {
         Ok(record.verify(password))
     }
 
-    pub fn assign_role(
+    pub(crate) fn assign_role(
         &self,
         assignment: RoleAssignment,
     ) -> Result<(), IdentityStoreError> {
@@ -416,7 +416,7 @@ impl IdentityStore {
         self.commit_unlocked(database)
     }
 
-    pub fn revoke_role(&self, assignment_id: &str) -> Result<(), IdentityStoreError> {
+    pub(crate) fn revoke_role(&self, assignment_id: &str) -> Result<(), IdentityStoreError> {
         validate_identifier("assignment_id", assignment_id)?;
         let _lock = StoreLock::acquire(&self.path)?;
         let mut database = self.load_unlocked()?;
