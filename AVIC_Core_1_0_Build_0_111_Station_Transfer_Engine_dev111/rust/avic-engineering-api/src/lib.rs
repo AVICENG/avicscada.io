@@ -95,6 +95,19 @@ impl EngineeringPrincipal {
     }
 }
 
+/// Host assertion that the request passed the configured CSRF validation.
+/// The HTTP host must validate the session-bound CSRF token and Origin before
+/// inserting this marker; browser input cannot create request extensions.
+#[derive(Clone, Debug)]
+pub struct EngineeringCsrfValidated(());
+
+impl EngineeringCsrfValidated {
+    /// Construct only after successful host-side CSRF validation.
+    pub fn from_verified_host() -> Self {
+        Self(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RuntimeStationKey {
     pub project_id: String,
@@ -514,12 +527,15 @@ fn router_with_services(
         )
         .route_layer(middleware::from_fn(require_tree_read_scope));
 
-    let role_routes = if state.role_management.is_some() {
-        Router::new()
+    let (role_read_routes, role_mutation_routes) = if state.role_management.is_some() {
+        let read = Router::new()
             .route(
                 "/api/v1/projects/:project_id/users",
                 get(list_project_users),
             )
+            .route_layer(middleware::from_fn(require_authenticated_identity));
+
+        let mutations = Router::new()
             .route(
                 "/api/v1/projects/:project_id/users/:user_id/enabled",
                 patch(set_project_user_enabled),
@@ -536,14 +552,17 @@ fn router_with_services(
                 "/api/v1/projects/:project_id/stations/:station_id/users/:user_id/roles",
                 post(assign_station_role),
             )
-            .route_layer(middleware::from_fn(require_authenticated_identity))
+            .route_layer(middleware::from_fn(require_csrf_validation))
+            .route_layer(middleware::from_fn(require_authenticated_identity));
+        (read, mutations)
     } else {
-        Router::new()
+        (Router::new(), Router::new())
     };
 
     Router::new()
         .merge(read_routes)
-        .merge(role_routes)
+        .merge(role_read_routes)
+        .merge(role_mutation_routes)
         .with_state(state)
 }
 
@@ -563,6 +582,13 @@ async fn require_authenticated_identity(request: Request<Body>, next: Next) -> R
         Some(principal) if !principal.subject.trim().is_empty() => secured(next.run(request).await),
         _ => secured(ApiError::Unauthorized.into_response()),
     }
+}
+
+async fn require_csrf_validation(request: Request<Body>, next: Next) -> Response {
+    if request.extensions().get::<EngineeringCsrfValidated>().is_none() {
+        return secured(ApiError::Forbidden.into_response());
+    }
+    secured(next.run(request).await)
 }
 
 #[derive(Deserialize)]
