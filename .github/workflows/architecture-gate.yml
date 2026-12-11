@@ -32,7 +32,7 @@ jobs:
       - name: Export test Worker path
         shell: bash
         run: |
-          worker="${{ github.workspace }}/AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/target/debug/avic-host-test-worker"
+          worker="${{ github.workspace }}/AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/target/debug/avic-host-test-worker"
           test -x "$worker"
           echo "AVIC_HOST_TEST_WORKER_PATH=$worker" >> "$GITHUB_ENV"
       - name: Rust formatting
