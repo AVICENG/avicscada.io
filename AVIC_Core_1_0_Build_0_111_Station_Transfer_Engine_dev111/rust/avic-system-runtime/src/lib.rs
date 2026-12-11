@@ -818,15 +818,23 @@ impl ManagedWorker {
                 }
             };
 
-            let is_internal_heartbeat_ack = serde_json::from_slice::<serde_json::Value>(&frame)
+            let internal_kind = serde_json::from_slice::<serde_json::Value>(&frame)
                 .ok()
                 .and_then(|value| {
                     value
                         .get("kind")
                         .and_then(serde_json::Value::as_str)
-                        .map(|kind| kind == "heartbeat_ack")
-                })
-                .unwrap_or(false);
+                        .map(str::to_owned)
+                });
+            let is_internal_heartbeat_ack = internal_kind.as_deref() == Some("heartbeat_ack");
+            // READY/configured/RUNNING status frames are lifecycle handshakes.
+            // accept_inbound_frame has already authenticated their scope,
+            // generation, sequence and startup correlation; they must not be
+            // exposed later as application replies to discovery/acquisition.
+            let is_internal_lifecycle_ack = matches!(
+                internal_kind.as_deref(),
+                Some("ready" | "configured" | "status")
+            );
             match self.accept_inbound_frame(&frame) {
                 Ok(()) => {}
                 Err(SupervisorError::DeadlineExceeded) => {
@@ -844,7 +852,7 @@ impl ManagedWorker {
                 }
             }
 
-            if is_internal_heartbeat_ack {
+            if is_internal_heartbeat_ack || is_internal_lifecycle_ack {
                 continue;
             }
             if self.inbound_mailbox.len() >= INBOUND_MAILBOX_CAPACITY
