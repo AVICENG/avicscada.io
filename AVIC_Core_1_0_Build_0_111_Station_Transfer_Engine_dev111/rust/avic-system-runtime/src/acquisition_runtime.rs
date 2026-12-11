@@ -9,6 +9,7 @@
 use crate::acquisition_dispatch::{AcquisitionDispatch, AcquisitionReadOutcome, WorkerReadProfile};
 use crate::acquisition_plan::{
     authenticate_and_parse_station_acquisition_plan_v1, AcquisitionPlanAuthenticationError,
+    AcquisitionPlanError,
 };
 use crate::acquisition_scheduler::{
     AcquisitionJob, AcquisitionScheduler, AcquisitionSchedulerError,
@@ -23,6 +24,7 @@ use std::time::Instant;
 #[derive(Debug)]
 pub enum AcquisitionRuntimeError {
     Authentication(AcquisitionPlanAuthenticationError),
+    Plan(AcquisitionPlanError),
     Scheduler(AcquisitionSchedulerError),
     BindingMismatch,
     NoTasksForBinding,
@@ -33,6 +35,12 @@ pub enum AcquisitionRuntimeError {
 impl From<AcquisitionPlanAuthenticationError> for AcquisitionRuntimeError {
     fn from(value: AcquisitionPlanAuthenticationError) -> Self {
         Self::Authentication(value)
+    }
+}
+
+impl From<AcquisitionPlanError> for AcquisitionRuntimeError {
+    fn from(value: AcquisitionPlanError) -> Self {
+        Self::Plan(value)
     }
 }
 
@@ -86,9 +94,10 @@ impl StationAcquisitionRuntime {
         bacnet_device_instance: Option<u32>,
         now: Instant,
     ) -> Result<usize, AcquisitionRuntimeError> {
-        let identity = manifest.identity.as_ref().ok_or(
-            AcquisitionRuntimeError::BindingMismatch,
-        )?;
+        let identity = manifest
+            .identity
+            .as_ref()
+            .ok_or(AcquisitionRuntimeError::BindingMismatch)?;
         if identity.station_id != self.scheduler_station_id()
             || identity.driver_instance_id != binding.driver_instance_id()
             || identity.generation != binding.generation()
