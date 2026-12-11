@@ -439,6 +439,17 @@ pub fn router_with_transactional_store_and_runtime_registry(
     router_with_runtime_registry(tree, runtimes)
 }
 
+/// Compose the canonical transactional store, Runtime registry and Host inventory bridge.
+pub fn router_with_transactional_store_runtime_registry_and_host_resources(
+    store: TransactionalEngineeringStore,
+    registry: BlockTypeRegistry,
+    runtimes: RuntimeStationRegistry,
+    host_resources: Option<Arc<dyn HostResourceInventoryProvider>>,
+) -> Router {
+    let tree = EngineeringTreeReadService::new_transactional(store, registry);
+    router_with_runtime_registry_and_host_resources(tree, runtimes, host_resources)
+}
+
 /// Build the v1 read-only Engineering Tree router.
 ///
 /// The parent HTTP host must put a validated EngineeringPrincipal in request
