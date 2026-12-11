@@ -11,7 +11,7 @@ use crate::point_dependency_index::{
 };
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
 use crate::station_model::{
-    decode_station_document, encode_station_document, StationDomainDocument,
+    decode_station_document, encode_station_document, DiscoveryObservation, StationDomainDocument,
 };
 use crate::transaction_manifest::{
     ResourceSnapshot, TransactionManifest, TransactionManifestStore, TransactionStoreError,
@@ -20,10 +20,14 @@ use crate::BlockTypeRegistry;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const SNAPSHOT_SCHEMA_VERSION: u16 = 1;
 const PROJECT_RESOURCE: &str = "project";
 const MAX_BINDINGS: usize = 100_000;
+const MAX_DISCOVERY_INBOX_OBSERVATIONS: usize = 10_000;
+static DISCOVERY_TRANSACTION_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -217,6 +221,88 @@ impl TransactionalEngineeringStore {
                 .cmp(&(&right.application_id, &right.station_id))
         });
         Ok(Some(compiled))
+    }
+
+    /// Append validated protocol observations to one Station Inbox and publish
+    /// them as a new immutable configuration generation. Duplicate observation
+    /// IDs are idempotent. The expected-parent commit is the concurrency fence:
+    /// if another engineering writer commits first, this operation fails closed
+    /// and the caller must reload and reconcile rather than overwrite that edit.
+    pub fn append_discovery_observations(
+        &self,
+        project_id: &str,
+        application_id: &str,
+        station_id: &str,
+        observations: &[DiscoveryObservation],
+        registry: &BlockTypeRegistry,
+    ) -> Result<String, EngineeringSnapshotStoreError> {
+        if observations.is_empty() {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Discovery Inbox append requires at least one observation".into(),
+            ));
+        }
+        if observations.len() > MAX_DISCOVERY_INBOX_OBSERVATIONS {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Discovery Inbox batch exceeds its bounded limit".into(),
+            ));
+        }
+        let (parent, mut snapshot, _previous_actor) = self
+            .load_current(registry)?
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Discovery Inbox requires an existing committed configuration".into(),
+            ))?;
+        let document = snapshot
+            .stations
+            .iter_mut()
+            .find(|document| {
+                document.project_id == project_id
+                    && document.application_id == application_id
+            })
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Discovery Inbox Station document does not exist".into(),
+            ))?;
+        if !document.stations.iter().any(|station| station.id == station_id) {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Discovery Inbox Station does not exist".into(),
+            ));
+        }
+        let mut inserted = 0usize;
+        for observation in observations {
+            if document.discovery_inbox.iter().any(|existing| existing.id == observation.id) {
+                continue;
+            }
+            document.discovery_inbox.push(observation.clone());
+            inserted += 1;
+        }
+        if inserted == 0 {
+            return Ok(parent);
+        }
+        if document.discovery_inbox.len() > MAX_DISCOVERY_INBOX_OBSERVATIONS {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Discovery Inbox capacity reached; explicit retention is required".into(),
+            ));
+        }
+        document.revision = document.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station document revision overflow".into(),
+            )
+        })?;
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "system clock is before Unix epoch".into(),
+            ))?
+            .as_millis();
+        let sequence = DISCOVERY_TRANSACTION_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let transaction_id = format!("discovery-{now_ms}-{sequence}");
+        let manifest = self.commit(
+            &transaction_id,
+            Some(&parent),
+            &snapshot,
+            "runtime-discovery-ingest",
+            registry,
+        )?;
+        Ok(manifest.transaction_id)
     }
 
     pub fn verify(&self) -> Result<(), EngineeringSnapshotStoreError> {
