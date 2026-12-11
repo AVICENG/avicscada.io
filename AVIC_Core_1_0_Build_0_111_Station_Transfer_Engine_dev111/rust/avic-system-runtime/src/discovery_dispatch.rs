@@ -134,7 +134,9 @@ pub fn validate_bacnet_discovery_reply(
                     && value.len() % 2 == 0
                     && value.bytes().all(|byte| byte.is_ascii_hexdigit())
             })
-            && mac_length.is_some_and(|value| value <= 6)
+            && mac_length.is_some_and(|length| {
+                length <= 6 && mac.is_some_and(|value| value.len() == length as usize * 2)
+            })
             && address.is_some_and(|value| {
                 value.len() <= 2 * 6
                     && value.len() % 2 == 0
