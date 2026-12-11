@@ -781,6 +781,54 @@ mod tests {
         );
     }
 
+    fn fill_command_history(engine: &mut CommandEngine, terminal_first: bool) {
+        for index in 0..MAX_TRACKED_COMMANDS {
+            let id = format!("history-{index}");
+            let outcome = if index == 0 && terminal_first {
+                CommandOutcome::DeviceNack
+            } else {
+                CommandOutcome::Dispatched
+            };
+            let command = request(&id);
+            engine.idempotency.insert(command.idempotency_key.clone(), id.clone());
+            engine.records.insert(
+                id.clone(),
+                CommandRecord {
+                    request: command,
+                    outcome,
+                    device_acknowledgement: None,
+                    readback_value: None,
+                },
+            );
+            engine.record_order.push_back(id);
+        }
+    }
+
+    #[test]
+    fn terminal_history_is_evicted_with_its_idempotency_key() {
+        let mut engine = engine();
+        fill_command_history(&mut engine, true);
+        assert_eq!(engine.records.len(), MAX_TRACKED_COMMANDS);
+        assert_eq!(engine.submit(request("fresh-command"), 100), Ok(()));
+        assert!(!engine.records.contains_key("history-0"));
+        assert!(!engine.idempotency.contains_key("idem-history-0"));
+        assert!(engine.records.contains_key("history-1"));
+        assert_eq!(engine.records.len(), MAX_TRACKED_COMMANDS);
+    }
+
+    #[test]
+    fn history_saturation_never_evicts_active_commands() {
+        let mut engine = engine();
+        fill_command_history(&mut engine, false);
+        assert_eq!(
+            engine.submit(request("fresh-command"), 100),
+            Err(CommandReject::QueueFull)
+        );
+        assert_eq!(engine.records.len(), MAX_TRACKED_COMMANDS);
+        assert!(engine.records.contains_key("history-0"));
+        assert!(engine.idempotency.contains_key("idem-history-0"));
+    }
+
     #[test]
     fn bounded_queue_rejects_overflow() {
         let mut engine = engine();
