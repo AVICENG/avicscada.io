@@ -105,7 +105,9 @@ impl TransactionalEngineeringStore {
         let mut resources = encode_snapshot(snapshot, actor, registry)?;
         // Ordinary engineering edits must preserve the security document. It
         // is a resource in the same manifest, never a sidecar file.
-        if let Some(current) = self.inner.load_current()
+        if let Some(current) = self
+            .inner
+            .load_current()
             .map_err(EngineeringSnapshotStoreError::Transaction)?
         {
             if let Some(security) = current.resources.get(NIAGARA_SECURITY_RESOURCE) {
@@ -134,9 +136,9 @@ impl TransactionalEngineeringStore {
         if actor.trim().is_empty() {
             return Err(EngineeringSnapshotStoreError::InvalidActor);
         }
-        let security_bytes = security
-            .encode()
-            .map_err(|error| EngineeringSnapshotStoreError::SecurityDocument(format!("{error:?}")))?;
+        let security_bytes = security.encode().map_err(|error| {
+            EngineeringSnapshotStoreError::SecurityDocument(format!("{error:?}"))
+        })?;
         let mut resources = encode_snapshot(snapshot, actor, registry)?;
         resources.push(ResourceSnapshot {
             resource_id: NIAGARA_SECURITY_RESOURCE.into(),
@@ -157,7 +159,9 @@ impl TransactionalEngineeringStore {
     pub fn load_current_security_document(
         &self,
     ) -> Result<Option<NiagaraSecurityDocument>, EngineeringSnapshotStoreError> {
-        let Some(manifest) = self.inner.load_current()
+        let Some(manifest) = self
+            .inner
+            .load_current()
             .map_err(EngineeringSnapshotStoreError::Transaction)?
         else {
             return Ok(None);
@@ -165,7 +169,11 @@ impl TransactionalEngineeringStore {
         let Some(resource) = manifest.resources.get(NIAGARA_SECURITY_RESOURCE) else {
             return Ok(None);
         };
-        if resource.revision != u64::from(avic_security_core::niagara_security_document::NIAGARA_SECURITY_SCHEMA_VERSION) {
+        if resource.revision
+            != u64::from(
+                avic_security_core::niagara_security_document::NIAGARA_SECURITY_SCHEMA_VERSION,
+            )
+        {
             return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
                 "Niagara security resource revision mismatch".into(),
             ));
@@ -182,7 +190,12 @@ impl TransactionalEngineeringStore {
         &self,
         registry: &BlockTypeRegistry,
     ) -> Result<
-        Option<(String, EngineeringConfigurationSnapshot, String, Option<NiagaraSecurityDocument>)>,
+        Option<(
+            String,
+            EngineeringConfigurationSnapshot,
+            String,
+            Option<NiagaraSecurityDocument>,
+        )>,
         EngineeringSnapshotStoreError,
     > {
         let Some(manifest) = self.inner.load_current()
@@ -191,7 +204,9 @@ impl TransactionalEngineeringStore {
             return Ok(None);
         };
         let snapshot = decode_snapshot(&manifest, registry)?;
-        let metadata = manifest.resources.get("metadata")
+        let metadata = manifest
+            .resources
+            .get("metadata")
             .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("metadata".into()))?;
         let meta: EngineeringSnapshotMetadata = serde_json::from_slice(&metadata.bytes)
             .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
@@ -209,13 +224,20 @@ impl TransactionalEngineeringStore {
                         "Niagara security resource revision mismatch".into(),
                     ));
                 }
-                Some(NiagaraSecurityDocument::decode(&resource.bytes).map_err(|error| {
-                    EngineeringSnapshotStoreError::SecurityDocument(format!("{error:?}"))
-                })?)
+                Some(
+                    NiagaraSecurityDocument::decode(&resource.bytes).map_err(|error| {
+                        EngineeringSnapshotStoreError::SecurityDocument(format!("{error:?}"))
+                    })?,
+                )
             }
             None => None,
         };
-        Ok(Some((manifest.transaction_id, snapshot, meta.actor, security)))
+        Ok(Some((
+            manifest.transaction_id,
+            snapshot,
+            meta.actor,
+            security,
+        )))
     }
 
     /// One-time import of a caller-supplied, already-consistent legacy snapshot.
@@ -709,9 +731,11 @@ fn decode_snapshot(
     }
 
     if let Some(security) = manifest.resources.get(NIAGARA_SECURITY_RESOURCE) {
-        if security.revision != u64::from(
-            avic_security_core::niagara_security_document::NIAGARA_SECURITY_SCHEMA_VERSION,
-        ) {
+        if security.revision
+            != u64::from(
+                avic_security_core::niagara_security_document::NIAGARA_SECURITY_SCHEMA_VERSION,
+            )
+        {
             return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
                 "Niagara security resource revision mismatch".into(),
             ));
@@ -988,10 +1012,7 @@ mod tests {
             objects: vec![ObjectSecurityDescriptor {
                 object_id: "project/p/application/a/station/s".into(),
                 category_ids: vec!["components".into()],
-                slot_levels: BTreeMap::from([(
-                    "name".into(),
-                    NiagaraPermissionLevel::Operator,
-                )]),
+                slot_levels: BTreeMap::from([("name".into(), NiagaraPermissionLevel::Operator)]),
             }],
         }
     }
