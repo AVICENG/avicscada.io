@@ -113,7 +113,10 @@ pub enum DriverProtocolConfigError {
 impl DriverProtocolConfiguration {
     pub fn validate(&self, transport: TransportKind) -> Result<(), DriverProtocolConfigError> {
         match self {
-            Self::Unconfigured { protocol_id, transport: configured_transport } => {
+            Self::Unconfigured {
+                protocol_id,
+                transport: configured_transport,
+            } => {
                 if protocol_id.trim().is_empty()
                     || protocol_id.len() > 128
                     || !protocol_id
@@ -147,7 +150,10 @@ fn validate_bacnet_ip(settings: &BacnetIpSettings) -> Result<(), DriverProtocolC
     if settings.udp_port == 0 {
         return Err(DriverProtocolConfigError::InvalidUdpPort);
     }
-    if settings.network_number.is_some_and(|number| number == u16::MAX) {
+    if settings
+        .network_number
+        .is_some_and(|number| number == u16::MAX)
+    {
         return Err(DriverProtocolConfigError::InvalidNetworkNumber);
     }
     if settings.bbmd.is_some() && settings.foreign_device_registration.is_some() {
@@ -222,8 +228,7 @@ mod tests {
             foreign_device_registration: None,
         };
         assert_eq!(
-            DriverProtocolConfiguration::BacnetIp(settings.clone())
-                .validate(TransportKind::Ip),
+            DriverProtocolConfiguration::BacnetIp(settings.clone()).validate(TransportKind::Ip),
             Ok(())
         );
 
@@ -234,8 +239,7 @@ mod tests {
             registration_ttl_seconds: 300,
         });
         assert_eq!(
-            DriverProtocolConfiguration::BacnetIp(conflicting)
-                .validate(TransportKind::Ip),
+            DriverProtocolConfiguration::BacnetIp(conflicting).validate(TransportKind::Ip),
             Err(DriverProtocolConfigError::ConflictingBacnetBbmdModes)
         );
     }
@@ -275,8 +279,7 @@ mod tests {
             retries: 2,
         };
         assert_eq!(
-            DriverProtocolConfiguration::ModbusTcp(settings.clone())
-                .validate(TransportKind::Ip),
+            DriverProtocolConfiguration::ModbusTcp(settings.clone()).validate(TransportKind::Ip),
             Ok(())
         );
 
