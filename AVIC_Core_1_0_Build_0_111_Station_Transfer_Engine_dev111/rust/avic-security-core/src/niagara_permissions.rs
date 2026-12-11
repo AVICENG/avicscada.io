@@ -78,7 +78,7 @@ pub enum NiagaraAccessDenied { MissingGrant, UnknownObjectCategory }
 pub struct NiagaraPermissionPolicy { catalog: CategoryCatalog, grants: Vec<NiagaraRoleGrant> }
 
 impl NiagaraPermissionPolicy {
-    pub fn new(
+    /// Ensure object descriptors and role grants use the exact same trusted category hierarchy.\n    pub fn uses_category_catalog(&self, catalog: &CategoryCatalog) -> bool {\n        self.catalog == *catalog\n    }\n\n    pub fn new(
         catalog: CategoryCatalog,
         grants: impl IntoIterator<Item = NiagaraRoleGrant>,
     ) -> Result<Self, NiagaraPolicyBuildError> {
