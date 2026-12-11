@@ -1911,7 +1911,7 @@ impl HostControlRequest {
                         .map(str::to_owned)
                         .ok_or(HostControlError::InvalidPayload)
                 };
-            HostControlOperation::StopDriverInstance {
+                HostControlOperation::StopDriverInstance {
                     installation_id: identifier("installation_id")?,
                     project_id: identifier("project_id")?,
                     station_id: identifier("station_id")?,
@@ -5294,7 +5294,6 @@ mod measured_worker_binary_identity_tests {
     }
 }
 
-
 #[cfg(test)]
 mod bacnet_discovery_host_control_tests {
     use super::*;
@@ -5356,7 +5355,10 @@ mod bacnet_discovery_host_control_tests {
         let mut supervisor = crate::WorkerSupervisor::new();
         let response: Value = serde_json::from_slice(&request.dispatch(&mut supervisor)).unwrap();
         assert_eq!(response["ok"], false);
-        assert_eq!(response["error"]["code"], "discovery_requires_owner_dispatch");
+        assert_eq!(
+            response["error"]["code"],
+            "discovery_requires_owner_dispatch"
+        );
         assert_eq!(supervisor.worker_count(), 0);
     }
 }
