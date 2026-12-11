@@ -10,7 +10,7 @@ use crate::acquisition_scheduler::AcquisitionTransport;
 use crate::host_control::{
     host_control_error_response_bytes, host_control_success_response_bytes, HostControlError, HostControlOperation,
     HostControlProvisioningDeps, HostControlRequest, StagedStartDriverInstance,
-    MAX_HOST_CONTROL_FRAME_BYTES,
+    MAX_HOST_CONTROL_FRAME_BYTES, MAX_HOST_CONTROL_RESPONSE_BYTES,
 };
 use crate::host_generation_ledger::HostGenerationLedger;
 use crate::host_instance_table::HostInstanceState;
@@ -1110,7 +1110,16 @@ fn pump_acquisition_dispatch(
                             "elapsed_ms": reply.elapsed_ms,
                             "generation": entry.generation,
                         });
-                        host_control_success_response_bytes(&entry.request_id, entry.version, value)
+                        let bytes = host_control_success_response_bytes(&entry.request_id, entry.version, value);
+                        if bytes.len() <= MAX_HOST_CONTROL_RESPONSE_BYTES {
+                            bytes
+                        } else {
+                            host_control_error_response_bytes(
+                                &entry.request_id,
+                                entry.version,
+                                "discovery_response_too_large",
+                            )
+                        }
                     }
                     Err(code) => host_control_error_response_bytes(
                         &entry.request_id,
