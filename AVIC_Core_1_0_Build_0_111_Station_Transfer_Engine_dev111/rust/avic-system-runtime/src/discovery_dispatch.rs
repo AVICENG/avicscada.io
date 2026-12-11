@@ -61,9 +61,10 @@ pub fn validate_bacnet_discovery_reply(
     expected_scope: &WorkerScope,
     expected_generation: u64,
     request_message_id: &str,
-    max_devices: u32,
+    request: &BacnetDiscoveryRequest,
 ) -> Result<ValidatedDiscoveryReply, &'static str> {
-    if !(1..=BACNET_DISCOVERY_MAX_DEVICES).contains(&max_devices) {
+    request.validate().map_err(|_| "invalid_discovery_request")?;
+    if !(1..=BACNET_DISCOVERY_MAX_DEVICES).contains(&request.max_devices) {
         return Err("invalid_discovery_device_limit");
     }
     let envelope = IpcEnvelope::parse(body).map_err(|_| "invalid_ipc_envelope")?;
@@ -87,7 +88,7 @@ pub fn validate_bacnet_discovery_reply(
         .get("devices")
         .and_then(Value::as_array)
         .ok_or("discovery_devices_missing")?;
-    if devices.len() > max_devices as usize {
+    if devices.len() > request.max_devices as usize {
         return Err("discovery_result_exceeds_requested_limit");
     }
     let response_count = payload
@@ -120,7 +121,10 @@ pub fn validate_bacnet_discovery_reply(
         let mac_length = device.get("source_mac_length").and_then(Value::as_u64);
         let address = device.get("source_address_hex").and_then(Value::as_str);
         let shape_valid = device.is_object()
-            && instance.is_some_and(|value| value <= u64::from(BACNET_MAX_DEVICE_INSTANCE))
+            && instance.is_some_and(|value| {
+                value >= u64::from(request.low_device_instance)
+                    && value <= u64::from(request.high_device_instance)
+            })
             && vendor.is_some_and(|value| value <= u16::MAX as u64)
             && network.is_some_and(|value| value <= u16::MAX as u64)
             && mac.is_some_and(|value| value.len() <= 2 * 6 && value.len() % 2 == 0 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
@@ -194,7 +198,8 @@ mod tests {
             "response_count":1,"complete":true,"overflow":false,"elapsed_ms":125
         });
         let bytes = reply("discover_result", 7, "123e4567-e89b-12d3-a456-426614174002", payload);
-        let accepted = validate_bacnet_discovery_reply(&bytes, &scope, 7, "123e4567-e89b-12d3-a456-426614174002", 8).unwrap();
+        let request = BacnetDiscoveryRequest { low_device_instance: 0, high_device_instance: 2000, timeout_ms: 1000, max_devices: 8 };
+        let accepted = validate_bacnet_discovery_reply(&bytes, &scope, 7, "123e4567-e89b-12d3-a456-426614174002", &request).unwrap();
         assert_eq!(accepted.devices.len(), 1);
         assert!(accepted.complete);
         assert_eq!(accepted.elapsed_ms, 125);
@@ -205,12 +210,14 @@ mod tests {
         let scope = scope();
         let payload = serde_json::json!({"devices":[],"response_count":0,"complete":true,"overflow":false,"elapsed_ms":1});
         let bytes = reply("discover_result", 6, "123e4567-e89b-12d3-a456-426614174002", payload.clone());
-        assert_eq!(validate_bacnet_discovery_reply(&bytes, &scope, 7, "123e4567-e89b-12d3-a456-426614174002", 8), Err("discovery_generation_mismatch"));
+        let request = BacnetDiscoveryRequest { low_device_instance: 0, high_device_instance: 100, timeout_ms: 1000, max_devices: 8 };
+        assert_eq!(validate_bacnet_discovery_reply(&bytes, &scope, 7, "123e4567-e89b-12d3-a456-426614174002", &request), Err("discovery_generation_mismatch"));
         let bytes = reply("discover_result", 7, "123e4567-e89b-12d3-a456-426614174003", payload);
-        assert_eq!(validate_bacnet_discovery_reply(&bytes, &scope, 7, "123e4567-e89b-12d3-a456-426614174002", 8), Err("discovery_correlation_mismatch"));
+        assert_eq!(validate_bacnet_discovery_reply(&bytes, &scope, 7, "123e4567-e89b-12d3-a456-426614174002", &request), Err("discovery_correlation_mismatch"));
         let devices = (0..2).map(|id| serde_json::json!({"device_instance":id,"max_apdu":1476,"segmentation":0,"vendor_id":1,"source_network":0,"source_mac_hex":"7F000001BAC0","source_mac_length":6,"source_address_hex":"","address_conflict":false})).collect::<Vec<_>>();
         let payload = serde_json::json!({"devices":devices,"response_count":2,"complete":true,"overflow":false,"elapsed_ms":1});
         let bytes = reply("discover_result", 7, "123e4567-e89b-12d3-a456-426614174002", payload);
-        assert_eq!(validate_bacnet_discovery_reply(&bytes, &scope, 7, "123e4567-e89b-12d3-a456-426614174002", 1), Err("discovery_result_exceeds_requested_limit"));
+        let small_limit = BacnetDiscoveryRequest { max_devices: 1, ..request };
+        assert_eq!(validate_bacnet_discovery_reply(&bytes, &scope, 7, "123e4567-e89b-12d3-a456-426614174002", &small_limit), Err("discovery_result_exceeds_requested_limit"));
     }
 }
