@@ -911,6 +911,15 @@ mod tests {
                 &registry,
             )
             .unwrap();
+        let station_scoped_retry = store
+            .append_discovery_observations_for_station(
+                "p",
+                "s",
+                std::slice::from_ref(&observation),
+                &registry,
+            )
+            .unwrap();
+        assert_eq!(station_scoped_retry, generation);
         assert_ne!(generation, "generation-1");
         let (_, committed, actor) = store.load_current(&registry).unwrap().unwrap();
         assert_eq!(actor, "runtime-discovery-ingest");
