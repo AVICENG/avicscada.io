@@ -749,6 +749,21 @@ mod tests {
     }
 
     #[test]
+    fn late_device_ack_is_fenced_after_generation_activation() {
+        let mut engine = engine();
+        engine.submit(request("cmd-1"), 100).unwrap();
+        engine.take_next_for_dispatch(101).unwrap();
+        engine.activate_generation(8, 4).unwrap();
+        assert_eq!(
+            engine.record_device_acknowledgement("cmd-1", DeviceAcknowledgement::Ack),
+            Err(CommandReject::StaleGeneration {
+                expected: 8,
+                received: 7,
+            })
+        );
+    }
+
+    #[test]
     fn generation_activation_marks_queued_commands_rejected() {
         let mut engine = engine();
         engine.submit(request("cmd-1"), 100).unwrap();
