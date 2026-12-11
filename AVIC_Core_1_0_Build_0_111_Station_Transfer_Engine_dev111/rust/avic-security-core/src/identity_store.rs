@@ -7,7 +7,7 @@
 
 use crate::{
     identity::{hash_password, PasswordHashRecord},
-    rbac::{role_permissions, AuthorizationService, Grant, Principal, Scope},
+    rbac::{role_permissions, Scope},
 };
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -169,6 +169,74 @@ impl Drop for StoreLock {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopedPermissionGrant {
+    pub permission_id: String,
+    pub scope: RoleAssignmentScope,
+    pub installation_id: Option<String>,
+    pub project_id: Option<String>,
+    pub station_id: Option<String>,
+}
+
+/// Effective authorization that preserves the scope of every role permission.
+/// Unlike the legacy Principal permission set, this cannot promote a Station
+/// permission to Project scope merely because another assignment covers a project.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopedPrincipal {
+    pub user_id: String,
+    grants: Vec<ScopedPermissionGrant>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopedAccessDenied {
+    MissingPermission,
+    ScopeDenied,
+}
+
+impl ScopedPrincipal {
+    pub fn require(
+        &self,
+        permission_id: &str,
+        scope: Scope,
+        installation_id: Option<&str>,
+        project_id: Option<&str>,
+        station_id: Option<&str>,
+    ) -> Result<(), ScopedAccessDenied> {
+        if permission_id.trim().is_empty() {
+            return Err(ScopedAccessDenied::MissingPermission);
+        }
+        let allowed = self.grants.iter().any(|grant| {
+            let has_permission = grant.permission_id == permission_id || grant.permission_id == "*";
+            if !has_permission { return false; }
+            let installation_matches = grant.installation_id.as_deref().is_none_or(|id| {
+                id == "*" || installation_id == Some(id)
+            });
+            match scope {
+                Scope::Installation => grant.scope == RoleAssignmentScope::Installation
+                    && installation_matches && installation_id.is_some(),
+                Scope::Project => installation_matches && project_id.is_some()
+                    && match grant.scope {
+                        RoleAssignmentScope::Installation => true,
+                        RoleAssignmentScope::Project => grant.project_id.as_deref()
+                            .is_some_and(|id| id == "*" || project_id == Some(id)),
+                        RoleAssignmentScope::Station => false,
+                    },
+                Scope::Station => installation_matches && project_id.is_some() && station_id.is_some()
+                    && match grant.scope {
+                        RoleAssignmentScope::Installation => true,
+                        RoleAssignmentScope::Project => grant.project_id.as_deref()
+                            .is_some_and(|id| id == "*" || project_id == Some(id)),
+                        RoleAssignmentScope::Station => {
+                            grant.project_id.as_deref().is_some_and(|id| id == "*" || project_id == Some(id))
+                                && grant.station_id.as_deref().is_some_and(|id| id == "*" || station_id == Some(id))
+                        }
+                    },
+            }
+        });
+        if allowed { Ok(()) } else { Err(ScopedAccessDenied::ScopeDenied) }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct IdentityStore {
     path: PathBuf,
@@ -319,7 +387,9 @@ impl IdentityStore {
 
     /// Build effective permissions exclusively from persisted assignments.
     /// No role IDs, scopes or object ancestry are accepted from the client.
-    pub fn principal_for_user(&self, user_id: &str) -> Result<Principal, IdentityStoreError> {
+    /// Build effective permissions exclusively from persisted assignments.
+    /// Permission IDs remain attached to their assignment scope at all times.
+    pub fn principal_for_user(&self, user_id: &str) -> Result<ScopedPrincipal, IdentityStoreError> {
         validate_identifier("user_id", user_id)?;
         let _lock = StoreLock::acquire(&self.path)?;
         let database = self.load_unlocked()?;
@@ -331,33 +401,16 @@ impl IdentityStore {
         let mut grants = Vec::new();
         for assignment in database.role_assignments.values().filter(|item| item.user_id == user_id) {
             for permission_id in role_permissions(&assignment.role_id) {
-                let (installation_id, project_id, station_id) = match assignment.scope {
-                    RoleAssignmentScope::Installation => (
-                        Some(assignment.installation_id.clone().expect("validated scope")),
-                        None,
-                        None,
-                    ),
-                    RoleAssignmentScope::Project => (
-                        assignment.installation_id.clone(),
-                        Some(assignment.project_id.clone().expect("validated scope")),
-                        None,
-                    ),
-                    RoleAssignmentScope::Station => (
-                        assignment.installation_id.clone(),
-                        Some(assignment.project_id.clone().expect("validated scope")),
-                        Some(assignment.station_id.clone().expect("validated scope")),
-                    ),
-                };
-                grants.push(Grant {
+                grants.push(ScopedPermissionGrant {
                     permission_id: (*permission_id).to_owned(),
-                    installation_id,
-                    project_id,
-                    station_id,
+                    scope: assignment.scope,
+                    installation_id: assignment.installation_id.clone(),
+                    project_id: assignment.project_id.clone(),
+                    station_id: assignment.station_id.clone(),
                 });
             }
         }
-        Principal::from_roles_and_grants(user_id.to_owned(), Vec::<String>::new(), grants)
-            .map_err(|_| IdentityStoreError::Corrupt("principal construction failed"))
+        Ok(ScopedPrincipal { user_id: user_id.to_owned(), grants })
     }
 
     pub fn role_assignments_for_user(
@@ -659,9 +712,8 @@ mod tests {
         create_user(&store);
         store.assign_role(assignment(RoleAssignmentScope::Project)).unwrap();
         let principal = store.principal_for_user("user-1").unwrap();
-        let auth = AuthorizationService;
-        assert!(auth.require(&principal, "point.read", Scope::Project, None, Some("project-1"), None).is_ok());
-        assert!(auth.require(&principal, "point.read", Scope::Project, None, Some("project-2"), None).is_err());
+        assert!(principal.require("point.read", Scope::Project, None, Some("project-1"), None).is_ok());
+        assert!(principal.require("point.read", Scope::Project, None, Some("project-2"), None).is_err());
     }
 
     #[test]
@@ -670,10 +722,9 @@ mod tests {
         create_user(&store);
         store.assign_role(assignment(RoleAssignmentScope::Station)).unwrap();
         let principal = store.principal_for_user("user-1").unwrap();
-        let auth = AuthorizationService;
-        assert!(auth.require(&principal, "point.read", Scope::Station, None, Some("project-1"), Some("station-1")).is_ok());
-        assert!(auth.require(&principal, "point.read", Scope::Station, None, Some("project-1"), Some("station-2")).is_err());
-        assert!(auth.require(&principal, "point.read", Scope::Project, None, Some("project-1"), None).is_err());
+        assert!(principal.require("point.read", Scope::Station, None, Some("project-1"), Some("station-1")).is_ok());
+        assert!(principal.require("point.read", Scope::Station, None, Some("project-1"), Some("station-2")).is_err());
+        assert!(principal.require("point.read", Scope::Project, None, Some("project-1"), None).is_err());
     }
 
     #[test]
