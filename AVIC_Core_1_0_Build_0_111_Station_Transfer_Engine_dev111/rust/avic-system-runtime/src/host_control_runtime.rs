@@ -836,6 +836,14 @@ fn run_dispatcher_with_watchdog<F>(
             )));
         }
     }
+    for (_key, entry) in pending_discoveries {
+        send_discovery_error(
+            &entry.response,
+            &entry.request_id,
+            entry.version,
+            "host_shutdown",
+        );
+    }
     // Dropping Supervisor here stops all owned workers on its sole owner thread.
 }
 
