@@ -23,7 +23,7 @@ use avic_engineering_core::{
 };
 use avic_security_core::{
     identity_store::{IdentityStoreError, RoleAssignment},
-    role_management::{RoleManagementError, RoleManagementService},
+    role_management::{ProjectUserSummary, RoleManagementError, RoleManagementService},
 };
 use avic_system_runtime::{
     station_control_service::{StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
@@ -36,7 +36,7 @@ use axum::{
     http::{header, HeaderName, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, patch, post},
     Extension, Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -517,6 +517,14 @@ fn router_with_services(
     let role_routes = if state.role_management.is_some() {
         Router::new()
             .route(
+                "/api/v1/projects/:project_id/users",
+                get(list_project_users),
+            )
+            .route(
+                "/api/v1/projects/:project_id/users/:user_id/enabled",
+                patch(set_project_user_enabled),
+            )
+            .route(
                 "/api/v1/projects/:project_id/users/:user_id/roles",
                 post(assign_project_role),
             )
@@ -555,6 +563,42 @@ async fn require_authenticated_identity(request: Request<Body>, next: Next) -> R
         Some(principal) if !principal.subject.trim().is_empty() => secured(next.run(request).await),
         _ => secured(ApiError::Unauthorized.into_response()),
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetUserEnabledRequest {
+    enabled: bool,
+}
+
+async fn list_project_users(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path(project_id): Path<String>,
+) -> Result<Json<Vec<ProjectUserSummary>>, ApiError> {
+    validate_id(&project_id)?;
+    let service = state.role_management.as_ref().ok_or(ApiError::Unavailable)?;
+    let users = service.list_project_users(&principal.subject, &project_id)
+        .map_err(map_role_management_error)?;
+    Ok(Json(users))
+}
+
+async fn set_project_user_enabled(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, user_id)): Path<(String, String)>,
+    Json(request): Json<SetUserEnabledRequest>,
+) -> Result<Json<avic_security_core::identity_store::UserSummary>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&user_id)?;
+    let service = state.role_management.as_ref().ok_or(ApiError::Unavailable)?;
+    let user = service.set_project_user_enabled(
+        &principal.subject,
+        &user_id,
+        &project_id,
+        request.enabled,
+    ).map_err(map_role_management_error)?;
+    Ok(Json(user))
 }
 
 #[derive(Deserialize)]
