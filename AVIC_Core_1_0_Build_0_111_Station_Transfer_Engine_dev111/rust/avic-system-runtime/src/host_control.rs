@@ -2659,6 +2659,36 @@ mod dispatch_tests {
     }
 
     #[test]
+    fn parses_only_bounded_bacnet_discovery_host_control_requests() {
+        let payload = serde_json::json!({
+            "installation_id":"install-1",
+            "project_id":"project-1",
+            "station_id":"station-1",
+            "driver_instance_id":"bacnet-1",
+            "low_device_instance":0,
+            "high_device_instance":4194303,
+            "timeout_ms":10000,
+            "max_devices":128
+        });
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "contract":HOST_CONTROL_CONTRACT,
+            "version":HOST_CONTROL_MUTATION_VERSION,
+            "request_id":"discovery-01",
+            "operation":"discover_bacnet",
+            "payload":payload
+        })).unwrap();
+        let parsed = HostControlRequest::parse(&bytes).unwrap();
+        assert!(matches!(parsed.operation, HostControlOperation::DiscoverBacnet { .. }));
+
+        let mut invalid: Value = serde_json::from_slice(&bytes).unwrap();
+        invalid["payload"]["timeout_ms"] = Value::from(99);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&invalid).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+    }
+
+    #[test]
     fn dispatches_ping_and_empty_inventory_with_correlated_responses() {
         let mut supervisor = crate::WorkerSupervisor::new();
         let ping_bytes = request("ping", serde_json::json!({})).dispatch(&mut supervisor);
