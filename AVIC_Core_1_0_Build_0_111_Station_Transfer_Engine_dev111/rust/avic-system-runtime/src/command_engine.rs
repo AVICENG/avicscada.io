@@ -72,6 +72,7 @@ pub enum CommandOutcome {
     ReadbackMatched { sequence: u64 },
     ReadbackMismatch { sequence: u64 },
     Expired,
+    TimedOut,
     RejectedBeforeDispatch(CommandReject),
 }
 
@@ -446,6 +447,24 @@ impl CommandEngine {
         None
     }
 
+    /// Mark an in-flight command timed out. Late ACK/readback is rejected
+    /// because the command is no longer in an acknowledgement-waiting state.
+    pub fn expire_inflight(
+        &mut self,
+        command_id: &str,
+        now_monotonic_ns: u64,
+    ) -> Result<(), CommandReject> {
+        let record = self.records.get_mut(command_id).ok_or(CommandReject::UnknownCommand)?;
+        if !matches!(record.outcome, CommandOutcome::Dispatched | CommandOutcome::DeviceAck) {
+            return Err(CommandReject::InvalidTransition);
+        }
+        if now_monotonic_ns < record.request.deadline_monotonic_ns {
+            return Err(CommandReject::InvalidDeadline);
+        }
+        record.outcome = CommandOutcome::TimedOut;
+        Ok(())
+    }
+
     pub fn record_device_acknowledgement(
         &mut self,
         command_id: &str,
@@ -558,6 +577,7 @@ fn is_terminal(outcome: &CommandOutcome) -> bool {
             | CommandOutcome::ReadbackMatched { .. }
             | CommandOutcome::ReadbackMismatch { .. }
             | CommandOutcome::Expired
+            | CommandOutcome::TimedOut
             | CommandOutcome::RejectedBeforeDispatch(_)
     )
 }
@@ -788,6 +808,27 @@ mod tests {
             engine.outcome("cmd-1").unwrap().outcome,
             CommandOutcome::RejectedBeforeDispatch(CommandReject::PointQualityNotGood)
         );
+    }
+
+    #[test]
+    fn in_flight_timeout_rejects_late_ack_and_readback() {
+        let mut engine = engine();
+        engine.submit(request("cmd-timeout"), 100).unwrap();
+        engine.take_next_for_dispatch(101).unwrap();
+        assert_eq!(
+            engine.expire_inflight("cmd-timeout", 8_999),
+            Err(CommandReject::InvalidDeadline)
+        );
+        engine.expire_inflight("cmd-timeout", 9_000).unwrap();
+        assert_eq!(
+            engine.record_device_acknowledgement("cmd-timeout", DeviceAcknowledgement::Ack),
+            Err(CommandReject::InvalidTransition)
+        );
+        assert_eq!(
+            engine.record_readback("cmd-timeout", "ahu.supply_fan.enable", 7, json!(true), 12),
+            Err(CommandReject::InvalidTransition)
+        );
+        assert_eq!(engine.outcome("cmd-timeout").unwrap().outcome, CommandOutcome::TimedOut);
     }
 
     #[test]
