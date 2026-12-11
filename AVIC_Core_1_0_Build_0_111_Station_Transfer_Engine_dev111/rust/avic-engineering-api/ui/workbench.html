@@ -158,7 +158,14 @@
  $("canvas").innerHTML='<div class="dm-shell"><div class="dm-heading"><div><div class="dm-eyebrow">STATION / NETWORK</div><h2>Network Manager</h2><p>Загрузка структуры сети и привязанных драйверов из канонического Rust Engineering API…</p></div></div></div>';
  try{
   const page=await request(childrenUrl);
-  const drivers=(page.nodes||[]).filter(item=>item.kind==="driver_instance");
+  const collected=(page.nodes||[]).slice();
+  let frontier=collected.filter(item=>item.has_children&&item.kind!=="driver_instance");
+  for(let depth=0;depth<3&&frontier.length;depth++){
+   const childPages=await Promise.all(frontier.map(item=>request("/api/v1/projects/"+encodeURIComponent(state.project)+"/tree/children?limit=200&parent_id="+encodeURIComponent(item.node_id))));
+   frontier=[];
+   for(const childPage of childPages)for(const child of childPage.nodes||[]){collected.push(child);if(child.has_children&&child.kind!=="driver_instance")frontier.push(child)}
+  }
+  const drivers=collected.filter(item=>item.kind==="driver_instance");
   drivers.forEach(item=>state.nodes.set(item.node_id,item));
   const details=await Promise.all(drivers.map(async driver=>{
    const p=driver.node_id.split("/"),i=p.indexOf("networks");
