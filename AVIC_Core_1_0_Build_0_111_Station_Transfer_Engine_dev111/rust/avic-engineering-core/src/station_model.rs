@@ -442,10 +442,8 @@ pub fn validate_station_document(
                     });
                 }
                 validate_transport(&driver.transport, &driver.id)?;
-                let protocol_configuration = driver
-                    .protocol_configuration
-                    .as_ref()
-                    .ok_or_else(|| {
+                let protocol_configuration =
+                    driver.protocol_configuration.as_ref().ok_or_else(|| {
                         StationModelError::MissingDriverProtocolConfiguration(driver.id.clone())
                     })?;
                 protocol_configuration
@@ -687,9 +685,7 @@ pub fn decode_station_document(bytes: &[u8]) -> Result<StationDomainDocument, St
     }
 }
 
-fn migrate_station_v1_to_v2(
-    document: &mut StationDomainDocument,
-) -> Result<(), StationModelError> {
+fn migrate_station_v1_to_v2(document: &mut StationDomainDocument) -> Result<(), StationModelError> {
     for station in &mut document.stations {
         for network in &mut station.networks {
             for driver in &mut network.drivers {
@@ -704,12 +700,10 @@ fn migrate_station_v1_to_v2(
                         driver_id: driver.id.clone(),
                         manifest_id: driver.manifest_id.clone(),
                     })?;
-                driver.protocol_configuration = Some(
-                    DriverProtocolConfiguration::Unconfigured {
-                        protocol_id: manifest.protocol.0.clone(),
-                        transport: driver.transport.kind(),
-                    },
-                );
+                driver.protocol_configuration = Some(DriverProtocolConfiguration::Unconfigured {
+                    protocol_id: manifest.protocol.0.clone(),
+                    transport: driver.transport.kind(),
+                });
             }
         }
     }
@@ -883,12 +877,10 @@ mod tests {
                             host: "10.0.0.10".into(),
                             port: 47808,
                         },
-                        protocol_configuration: Some(
-                            DriverProtocolConfiguration::Unconfigured {
-                                protocol_id: "bacnet".into(),
-                                transport: TransportKind::Ip,
-                            },
-                        ),
+                        protocol_configuration: Some(DriverProtocolConfiguration::Unconfigured {
+                            protocol_id: "bacnet".into(),
+                            transport: TransportKind::Ip,
+                        }),
                         devices: vec![Device {
                             id: "device-a".into(),
                             name: "AHU Controller".into(),
@@ -1000,16 +992,15 @@ mod tests {
     #[test]
     fn driver_protocol_configuration_must_match_manifest_and_transport() {
         let mut document = fixture();
-        document.stations[0].networks[0].drivers[0].protocol_configuration = Some(
-            DriverProtocolConfiguration::ModbusTcp(
+        document.stations[0].networks[0].drivers[0].protocol_configuration =
+            Some(DriverProtocolConfiguration::ModbusTcp(
                 crate::driver_protocol_config::ModbusTcpSettings {
                     tcp_port: 502,
                     connect_timeout_ms: 2_000,
                     response_timeout_ms: 1_000,
                     retries: 1,
                 },
-            ),
-        );
+            ));
         assert!(matches!(
             validate_station_document(&document),
             Err(StationModelError::InvalidDriverProtocolConfiguration(message))
