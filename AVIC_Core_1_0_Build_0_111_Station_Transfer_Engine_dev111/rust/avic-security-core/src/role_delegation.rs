@@ -144,9 +144,8 @@ mod tests {
         forged.assigned_by = "someone-else".into();
         assert_eq!(authorize_role_assignment(&actor, &forged), Err(RoleDelegationDenied::ActorMismatch));
 
-        let mut self_assignment = assignment("actor-1", "engineer");
+        let self_assignment = assignment("actor-1", "engineer");
         assert_eq!(authorize_role_assignment(&actor, &self_assignment), Err(RoleDelegationDenied::SelfAssignment));
-        self_assignment.assigned_by = "actor-1".into();
     }
 
     #[test]
