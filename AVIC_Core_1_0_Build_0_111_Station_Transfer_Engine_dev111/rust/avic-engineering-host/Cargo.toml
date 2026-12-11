@@ -8,6 +8,7 @@ description = "Fail-closed Rust composition root for the AVIC Engineering Workbe
 [dependencies]
 avic-engineering-api = { path = "../avic-engineering-api" }
 avic-engineering-core = { path = "../avic-engineering-core" }
+avic-system-runtime = { path = "../avic-system-runtime" }
 avic-security-core = { path = "../avic-security-core" }
 serde_json = "1"
 axum = { version = "0.7", features = ["json"] }
