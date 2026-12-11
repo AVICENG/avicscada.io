@@ -78,7 +78,7 @@ impl ObjectPermissionPolicy {
                 continue;
             }
             let applies = grant.object_id.as_deref()
-                .map_or(true, |target| targets.contains(target));
+                .is_none_or(|target| targets.contains(target));
             if !applies { continue; }
             match grant.effect {
                 GrantEffect::Deny => return Err(ObjectAccessDenied::ExplicitDeny),
