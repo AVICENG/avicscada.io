@@ -1269,6 +1269,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn discovery_inbox_requires_explicit_scope_and_returns_only_station_observations() {
+        let (app, _root) = fixture_router();
+        let response = app
+            .layer(Extension(EngineeringPrincipal::new(
+                "viewer",
+                [TREE_READ_SCOPE.to_owned()],
+                ["site-a".to_owned()],
+            )))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/discovery/inbox")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+        let (app, _root) = fixture_router();
+        let response = app
+            .layer(Extension(EngineeringPrincipal::new(
+                "discovery-reader",
+                [TREE_READ_SCOPE.to_owned(), DISCOVERY_READ_SCOPE.to_owned()],
+                ["site-a".to_owned()],
+            )))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/discovery/inbox")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let observations: Vec<DiscoveryObservation> = serde_json::from_slice(&body).unwrap();
+        assert!(observations.is_empty());
+    }
+
+    #[tokio::test]
     async fn invalid_pagination_is_rejected_at_http_boundary() {
         let (app, _root) = fixture_router();
         let response = authorized(app)
