@@ -113,15 +113,23 @@ pub fn validate_bacnet_discovery_reply(
         .and_then(Value::as_u64)
         .ok_or("discovery_elapsed_time_missing")?;
     for device in devices {
-        if !device.is_object()
-            || device.get("device_instance").and_then(Value::as_u64).is_none()
-            || device.get("vendor_id").and_then(Value::as_u64).is_none()
-            || device.get("source_network").and_then(Value::as_u64).is_none()
-            || device.get("source_mac_hex").and_then(Value::as_str).is_none()
-            || device.get("source_mac_length").and_then(Value::as_u64).is_none()
-            || device.get("source_address_hex").and_then(Value::as_str).is_none()
-            || device.get("address_conflict").and_then(Value::as_bool).is_none()
-        {
+        let instance = device.get("device_instance").and_then(Value::as_u64);
+        let vendor = device.get("vendor_id").and_then(Value::as_u64);
+        let network = device.get("source_network").and_then(Value::as_u64);
+        let mac = device.get("source_mac_hex").and_then(Value::as_str);
+        let mac_length = device.get("source_mac_length").and_then(Value::as_u64);
+        let address = device.get("source_address_hex").and_then(Value::as_str);
+        let shape_valid = device.is_object()
+            && instance.is_some_and(|value| value <= u64::from(BACNET_MAX_DEVICE_INSTANCE))
+            && vendor.is_some_and(|value| value <= u16::MAX as u64)
+            && network.is_some_and(|value| value <= u16::MAX as u64)
+            && mac.is_some_and(|value| value.len() <= 2 * 6 && value.len() % 2 == 0 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            && mac_length.is_some_and(|value| value <= 6)
+            && address.is_some_and(|value| value.len() <= 2 * 6 && value.len() % 2 == 0 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            && device.get("max_apdu").and_then(Value::as_u64).is_some()
+            && device.get("segmentation").and_then(Value::as_u64).is_some()
+            && device.get("address_conflict").and_then(Value::as_bool).is_some();
+        if !shape_valid {
             return Err("discovery_device_observation_invalid");
         }
     }
