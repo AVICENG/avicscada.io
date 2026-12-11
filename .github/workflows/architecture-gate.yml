@@ -18,7 +18,7 @@ jobs:
       - name: Reject Python source and bytecode
         shell: bash
         run: |
-          found="$(find . -type f \\( -name '*.py' -o -name '*.pyi' -o -name '*.pyc' \\) -print -quit)"
+          found="$(find . -type f \( -name '*.py' -o -name '*.pyi' -o -name '*.pyc' \) -print -quit)"
           if [ -n "$found" ]; then
             echo "Forbidden Python source remains: $found"
             exit 1
