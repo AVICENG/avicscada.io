@@ -50,8 +50,9 @@ pub struct CommandPointState {
     pub quality: CommandQuality,
     pub writable: bool,
     pub interlock_permitted: bool,
-    /// Highest priority currently owning the point. Equal priority is only
-    /// accepted for the same owner; a lower priority cannot displace it.
+    /// Highest priority currently owning the point (lower numeric value wins,
+    /// matching BACnet priority semantics). Equal priority is only accepted
+    /// for the same owner.
     pub winning_priority: Option<u8>,
     pub winning_owner: Option<String>,
 }
@@ -284,7 +285,7 @@ impl CommandEngine {
             return Err(CommandReject::InterlockDenied);
         }
         if let Some(priority) = point.winning_priority {
-            if request.priority < priority
+            if request.priority > priority
                 || (request.priority == priority
                     && point.winning_owner.as_deref() != Some(request.owner_id.as_str()))
             {
@@ -364,7 +365,7 @@ impl CommandEngine {
                         return Err(CommandReject::InterlockDenied);
                     }
                     if let Some(priority) = point.winning_priority {
-                        if record.request.priority < priority
+                        if record.request.priority > priority
                             || (record.request.priority == priority
                                 && point.winning_owner.as_deref()
                                     != Some(record.request.owner_id.as_str()))
@@ -610,7 +611,7 @@ mod tests {
     fn rejects_lower_priority_owner() {
         let mut engine = engine();
         let point = engine.points.get_mut("ahu.supply_fan.enable").unwrap();
-        point.winning_priority = Some(9);
+        point.winning_priority = Some(4);
         point.winning_owner = Some("safety".into());
         assert_eq!(
             engine.submit(request("cmd-1"), 100),
@@ -712,9 +713,11 @@ mod tests {
     #[test]
     fn higher_priority_command_fences_older_queued_command() {
         let mut engine = engine();
-        engine.submit(request("cmd-low"), 100).unwrap();
+        let mut low = request("cmd-low");
+        low.priority = 9;
+        engine.submit(low, 100).unwrap();
         let mut high = request("cmd-high");
-        high.priority = 9;
+        high.priority = 8;
         engine.submit(high, 100).unwrap();
         let next = engine.take_next_for_dispatch(101).unwrap();
         assert_eq!(next.request.command_id, "cmd-high");
