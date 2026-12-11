@@ -10,6 +10,9 @@ use crate::{
     rbac::{role_permissions, Scope},
 };
 use fs2::FileExt;
+use rand_core::{OsRng, RngCore};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -61,6 +64,30 @@ pub struct UserSummary {
     pub updated_at: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IssuedSession {
+    /// Opaque bearer token; returned only at issuance and never persisted.
+    pub token: String,
+    pub session_id: String,
+    pub user_id: String,
+    pub created_at_unix: u64,
+    pub idle_expires_at_unix: u64,
+    pub absolute_expires_at_unix: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SessionRecord {
+    session_id: String,
+    user_id: String,
+    token_sha256: String,
+    created_at_unix: u64,
+    last_seen_at_unix: u64,
+    idle_expires_at_unix: u64,
+    absolute_expires_at_unix: u64,
+    revoked_at_unix: Option<u64>,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct UserRecord {
@@ -81,6 +108,8 @@ struct IdentityDatabase {
     revision: u64,
     users: BTreeMap<String, UserRecord>,
     role_assignments: BTreeMap<String, RoleAssignment>,
+    #[serde(default)]
+    sessions: BTreeMap<String, SessionRecord>,
 }
 
 impl Default for IdentityDatabase {
@@ -90,6 +119,7 @@ impl Default for IdentityDatabase {
             revision: 0,
             users: BTreeMap::new(),
             role_assignments: BTreeMap::new(),
+            sessions: BTreeMap::new(),
         }
     }
 }
