@@ -256,4 +256,77 @@ document.addEventListener("click",e=>{if(!e.target.closest("#contextMenu")&&!e.t
  const params=new URLSearchParams(location.search);if(params.get("project")){$("projectId").value=params.get("project");openProject()}
 })();
 </script>
+
+<script>
+/* AVIC_DRIVER_MANAGER_TABLE_UX
+ * Shared Niagara-style table behavior for the existing Workbench managers.
+ * This is presentation-only: it never creates or submits engineering commands.
+ */
+(()=> {
+ const sortState=new WeakMap();
+ const textOf=(row,index)=>row.cells[index]?.textContent?.trim()||"";
+ const compare=(a,b)=>{
+   const na=Number(a.replace(/[, ]/g,"")),nb=Number(b.replace(/[, ]/g,""));
+   if(a!==""&&b!==""&&Number.isFinite(na)&&Number.isFinite(nb))return na-nb;
+   const ta=Date.parse(a),tb=Date.parse(b);
+   if(Number.isFinite(ta)&&Number.isFinite(tb))return ta-tb;
+   return a.localeCompare(b,undefined,{numeric:true,sensitivity:"base"});
+ };
+ function sortTable(table,index){
+   const prior=sortState.get(table),direction=prior?.index===index&&prior.direction==="asc"?"desc":"asc";
+   const body=table.tBodies[0];if(!body)return;
+   const rows=Array.from(body.rows).filter(row=>!row.querySelector(".dm-empty"));
+   rows.sort((a,b)=>compare(textOf(a,index),textOf(b,index))*(direction==="asc"?1:-1));
+   rows.forEach(row=>body.appendChild(row));
+   sortState.set(table,{index,direction});
+   table.querySelectorAll("thead th").forEach((th,i)=>{
+     th.setAttribute("aria-sort",i===index?(direction==="asc"?"ascending":"descending"):"none");
+     const indicator=th.querySelector(".dm-sort-indicator");
+     if(indicator)indicator.textContent=i===index?(direction==="asc"?" ▲":" ▼"):"";
+   });
+ }
+ function addSearch(shell){
+   const toolbar=shell.querySelector(".dm-toolbar"),actions=toolbar?.querySelector(".dm-actions");
+   if(!toolbar||!actions||shell.querySelector("#dm-global-filter"))return;
+   const input=document.createElement("input");
+   input.id="dm-global-filter";input.className="dm-filter";input.type="search";
+   input.placeholder="Фильтр по всем столбцам…";input.setAttribute("aria-label","Фильтр по всем столбцам");
+   input.style.width="min(250px,32vw)";
+   actions.prepend(input);
+   input.addEventListener("input",()=>{
+     const query=input.value.trim().toLocaleLowerCase();
+     shell.querySelectorAll(".dm-table tbody").forEach(body=>{
+       let visible=0,total=0;
+       body.querySelectorAll("tr").forEach(row=>{
+         if(row.querySelector(".dm-empty"))return;
+         total++;
+         const match=!query||row.textContent.toLocaleLowerCase().includes(query);
+         row.hidden=!match;if(match)visible++;
+       });
+       const panel=body.closest(".dm-table-panel");
+       const count=panel?.querySelector(".dm-panel-head .dm-count");
+       if(count){count.textContent=query?visible+" / "+total:String(total);count.title=query?"Показано / всего":"Всего строк"}
+     });
+   });
+ }
+ function enhance(root){
+   root.querySelectorAll(".dm-shell").forEach(addSearch);
+   root.querySelectorAll(".dm-table,.watch-table").forEach(table=>{
+     table.querySelectorAll("thead th").forEach((th,index)=>{
+       if(th.dataset.sortReady==="1")return;
+       th.dataset.sortReady="1";th.tabIndex=0;th.style.cursor="pointer";
+       th.setAttribute("title","Сортировать по этому столбцу");
+       th.setAttribute("aria-sort","none");
+       const indicator=document.createElement("span");indicator.className="dm-sort-indicator";indicator.setAttribute("aria-hidden","true");th.appendChild(indicator);
+       th.addEventListener("click",()=>sortTable(table,index));
+       th.addEventListener("keydown",event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();sortTable(table,index)}});
+     });
+   });
+ }
+ const canvas=document.getElementById("canvas");
+ if(!canvas)return;
+ enhance(canvas);
+ new MutationObserver(()=>enhance(canvas)).observe(canvas,{childList:true,subtree:true});
+})();
+</script>
 </body></html>
