@@ -931,7 +931,7 @@ mod tests {
             committed.stations[0].discovery_inbox,
             vec![observation.clone()]
         );
-        assert!(committed.stations[0].networks[0].drivers[0]
+        assert!(committed.stations[0].stations[0].networks[0].drivers[0]
             .devices
             .is_empty());
         assert_eq!(committed.stations[0].revision, 2);
