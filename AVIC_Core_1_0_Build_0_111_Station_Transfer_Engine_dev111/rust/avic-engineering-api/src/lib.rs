@@ -549,6 +549,92 @@ async fn require_tree_read_scope(request: Request<Body>, next: Next) -> Response
     secured(next.run(request).await)
 }
 
+async fn require_authenticated_identity(request: Request<Body>, next: Next) -> Response {
+    match request.extensions().get::<EngineeringPrincipal>() {
+        Some(principal) if !principal.subject.trim().is_empty() => secured(next.run(request).await),
+        _ => secured(ApiError::Unauthorized.into_response()),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateRoleRequest {
+    role_id: String,
+}
+
+fn map_role_management_error(error: RoleManagementError) -> ApiError {
+    match error {
+        RoleManagementError::Denied(_) => ApiError::Forbidden,
+        RoleManagementError::Store(IdentityStoreError::UserNotFound
+            | IdentityStoreError::AssignmentNotFound) => ApiError::NotFound,
+        RoleManagementError::Store(IdentityStoreError::AssignmentAlreadyExists) => ApiError::Conflict,
+        RoleManagementError::Store(IdentityStoreError::UnknownRole) => {
+            ApiError::BadRequest("Unknown role identifier")
+        }
+        RoleManagementError::Store(IdentityStoreError::InvalidField(_)) => {
+            ApiError::BadRequest("Invalid role assignment")
+        }
+        RoleManagementError::Store(IdentityStoreError::UserDisabled) => ApiError::Forbidden,
+        RoleManagementError::Store(_) => ApiError::Internal,
+    }
+}
+
+async fn assign_project_role(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, user_id)): Path<(String, String)>,
+    Json(request): Json<CreateRoleRequest>,
+) -> Result<(StatusCode, Json<RoleAssignment>), ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&user_id)?;
+    let service = state.role_management.as_ref().ok_or(ApiError::Unavailable)?;
+    let assignment = service.assign_project_role(
+        &principal.subject,
+        &user_id,
+        &request.role_id,
+        &project_id,
+    ).map_err(map_role_management_error)?;
+    Ok((StatusCode::CREATED, Json(assignment)))
+}
+
+async fn assign_station_role(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, station_id, user_id)): Path<(String, String, String)>,
+    Json(request): Json<CreateRoleRequest>,
+) -> Result<(StatusCode, Json<RoleAssignment>), ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&station_id)?;
+    validate_id(&user_id)?;
+    let service = state.role_management.as_ref().ok_or(ApiError::Unavailable)?;
+    let assignment = service.assign_station_role(
+        &principal.subject,
+        &user_id,
+        &request.role_id,
+        &project_id,
+        &station_id,
+    ).map_err(map_role_management_error)?;
+    Ok((StatusCode::CREATED, Json(assignment)))
+}
+
+async fn revoke_project_role(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, user_id, assignment_id)): Path<(String, String, String)>,
+) -> Result<StatusCode, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&user_id)?;
+    validate_id(&assignment_id)?;
+    let service = state.role_management.as_ref().ok_or(ApiError::Unavailable)?;
+    service.revoke_role_in_project(
+        &principal.subject,
+        &user_id,
+        &project_id,
+        &assignment_id,
+    ).map_err(map_role_management_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 fn secured(mut response: Response) -> Response {
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
