@@ -113,10 +113,22 @@ impl NiagaraPermissionPolicy {
             inherited_categories.extend(ancestry);
         }
         let allowed = self.grants.iter().any(|grant| {
-            role_ids.contains(&grant.role_id)
-                && inherited_categories.contains(&grant.category_id)
-                && grant.level == slot_level
-                && grant.action == action
+            if !role_ids.contains(&grant.role_id)
+                || !inherited_categories.contains(&grant.category_id)
+            {
+                return false;
+            }
+
+            // Niagara's Admin capability includes the corresponding Operator
+            // capability. Admin Write also includes Read at both levels.
+            let level_matches = grant.level == slot_level
+                || grant.level == NiagaraPermissionLevel::Admin
+                    && slot_level == NiagaraPermissionLevel::Operator;
+            let action_matches = grant.action == action
+                || grant.level == NiagaraPermissionLevel::Admin
+                    && grant.action == NiagaraPermissionAction::Write
+                    && action == NiagaraPermissionAction::Read;
+            level_matches && action_matches
         });
         if allowed { Ok(()) } else { Err(NiagaraAccessDenied::MissingGrant) }
     }
