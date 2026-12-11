@@ -26,6 +26,8 @@ pub enum ObjectCatalogBuildError {
     EmptyCategoryId,
     EmptySlotName,
     MissingCategory,
+    UnknownCategory,
+    DuplicateCategory,
     MissingSlots,
     DuplicateObjectId,
 }
@@ -45,6 +47,7 @@ pub struct ObjectSlotSecurityCatalog {
 impl ObjectSlotSecurityCatalog {
     /// Build once from a trusted canonical engineering snapshot.
     pub fn new(
+        categories: &crate::niagara_permissions::CategoryCatalog,
         descriptors: impl IntoIterator<Item = ObjectSecurityDescriptor>,
     ) -> Result<Self, ObjectCatalogBuildError> {
         let mut objects = BTreeMap::new();
@@ -57,6 +60,15 @@ impl ObjectSlotSecurityCatalog {
             }
             if descriptor.category_ids.iter().any(|id| id.trim().is_empty()) {
                 return Err(ObjectCatalogBuildError::EmptyCategoryId);
+            }
+            let mut unique_categories = BTreeSet::new();
+            for category_id in &descriptor.category_ids {
+                if !unique_categories.insert(category_id) {
+                    return Err(ObjectCatalogBuildError::DuplicateCategory);
+                }
+                if categories.ancestry(category_id).is_err() {
+                    return Err(ObjectCatalogBuildError::UnknownCategory);
+                }
             }
             if descriptor.slot_levels.is_empty() {
                 return Err(ObjectCatalogBuildError::MissingSlots);
@@ -103,12 +115,15 @@ mod tests {
         CategoryCatalog, CategoryDefinition, NiagaraRoleGrant,
     };
 
-    fn policy() -> NiagaraPermissionPolicy {
-        let categories = CategoryCatalog::new([
+    fn category_catalog() -> CategoryCatalog {
+        CategoryCatalog::new([
             CategoryDefinition { id: "components".into(), parent_id: None },
             CategoryDefinition { id: "points".into(), parent_id: Some("components".into()) },
-        ]).unwrap();
-        NiagaraPermissionPolicy::new(categories, [
+        ]).unwrap()
+    }
+
+    fn policy() -> NiagaraPermissionPolicy {
+        NiagaraPermissionPolicy::new(category_catalog(), [
             NiagaraRoleGrant {
                 role_id: "operator".into(),
                 category_id: "components".into(),
@@ -125,7 +140,8 @@ mod tests {
     }
 
     fn catalog() -> ObjectSlotSecurityCatalog {
-        ObjectSlotSecurityCatalog::new([ObjectSecurityDescriptor {
+        let categories = category_catalog();
+        ObjectSlotSecurityCatalog::new(&categories, [ObjectSecurityDescriptor {
             object_id: "station-1/point-1".into(),
             category_ids: vec!["points".into()],
             slot_levels: BTreeMap::from([
@@ -175,7 +191,8 @@ mod tests {
 
     #[test]
     fn malformed_descriptors_are_rejected() {
-        assert_eq!(ObjectSlotSecurityCatalog::new([ObjectSecurityDescriptor {
+        let categories = category_catalog();
+        assert_eq!(ObjectSlotSecurityCatalog::new(&categories, [ObjectSecurityDescriptor {
             object_id: "object".into(),
             category_ids: vec![],
             slot_levels: BTreeMap::from([("value".into(), NiagaraPermissionLevel::Operator)]),
@@ -188,13 +205,33 @@ mod tests {
     }
 
     #[test]
+    fn unknown_and_duplicate_categories_are_rejected() {
+        let categories = category_catalog();
+        let descriptor = ObjectSecurityDescriptor {
+            object_id: "object".into(),
+            category_ids: vec!["not-in-catalog".into()],
+            slot_levels: BTreeMap::from([("value".into(), NiagaraPermissionLevel::Operator)]),
+        };
+        assert_eq!(ObjectSlotSecurityCatalog::new(&categories, [descriptor]),
+            Err(ObjectCatalogBuildError::UnknownCategory));
+        let descriptor = ObjectSecurityDescriptor {
+            object_id: "object".into(),
+            category_ids: vec!["points".into(), "points".into()],
+            slot_levels: BTreeMap::from([("value".into(), NiagaraPermissionLevel::Operator)]),
+        };
+        assert_eq!(ObjectSlotSecurityCatalog::new(&categories, [descriptor]),
+            Err(ObjectCatalogBuildError::DuplicateCategory));
+    }
+
+    #[test]
     fn duplicate_object_descriptors_are_rejected() {
         let descriptor = ObjectSecurityDescriptor {
             object_id: "object".into(),
             category_ids: vec!["points".into()],
             slot_levels: BTreeMap::from([("value".into(), NiagaraPermissionLevel::Operator)]),
         };
-        assert_eq!(ObjectSlotSecurityCatalog::new([descriptor.clone(), descriptor]),
+        let categories = category_catalog();
+        assert_eq!(ObjectSlotSecurityCatalog::new(&categories, [descriptor.clone(), descriptor]),
             Err(ObjectCatalogBuildError::DuplicateObjectId));
     }
 }
