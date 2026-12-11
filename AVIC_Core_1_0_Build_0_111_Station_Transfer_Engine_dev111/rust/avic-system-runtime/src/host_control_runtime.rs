@@ -542,6 +542,7 @@ fn run_dispatcher_with_watchdog<F>(
                 instance_table,
                 deps,
                 &mut pending_acquisition_reads,
+                &mut pending_discoveries,
             );
         }
 
@@ -903,6 +904,7 @@ fn pump_acquisition_dispatch(
     table: &crate::host_instance_table::HostInstanceTable,
     deps: &HostControlProvisioningDeps,
     pending: &mut BTreeMap<(String, String), PendingAcquisitionRead>,
+    pending_discoveries: &mut BTreeMap<(String, String), PendingDiscovery>,
 ) {
     if table.has_active_acquisition_plan() {
         match deps.runtime_client.expire_acquisition_jobs() {
@@ -976,10 +978,32 @@ fn pump_acquisition_dispatch(
         }
     }
 
-    let workers: std::collections::BTreeSet<String> = pending
+    let now = Instant::now();
+    let expired: Vec<(String, String)> = pending_discoveries
+        .iter()
+        .filter(|(_, entry)| now >= entry.deadline)
+        .map(|(key, _)| key.clone())
+        .collect();
+    for key in expired {
+        if let Some(entry) = pending_discoveries.remove(&key) {
+            let bytes = host_control_error_response_bytes(
+                &entry.request_id,
+                entry.version,
+                "discovery_deadline_exceeded",
+            );
+            let _ = entry.response.send(Ok(bytes));
+        }
+    }
+
+    let mut workers: std::collections::BTreeSet<String> = pending
         .keys()
         .map(|(worker_id, _)| worker_id.clone())
         .collect();
+    workers.extend(
+        pending_discoveries
+            .keys()
+            .map(|(worker_id, _)| worker_id.clone()),
+    );
     for worker_id in workers {
         while let Ok(Some(body)) = supervisor.receive_frame(&worker_id, Duration::ZERO) {
             let envelope = match IpcEnvelope::parse(&body) {
@@ -990,6 +1014,34 @@ fn pump_acquisition_dispatch(
                 continue;
             };
             let key = (worker_id.clone(), correlation_id.to_owned());
+            if let Some(entry) = pending_discoveries.remove(&key) {
+                let result = crate::discovery_dispatch::validate_bacnet_discovery_reply(
+                    &body,
+                    &entry.expected_scope,
+                    entry.generation,
+                    correlation_id,
+                    entry.max_devices,
+                );
+                let response = match result {
+                    Ok(reply) => {
+                        let value = serde_json::json!({
+                            "devices": reply.devices,
+                            "complete": reply.complete,
+                            "overflow": reply.overflow,
+                            "elapsed_ms": reply.elapsed_ms,
+                            "generation": entry.generation,
+                        });
+                        host_control_success_response_bytes(&entry.request_id, entry.version, value)
+                    }
+                    Err(code) => host_control_error_response_bytes(
+                        &entry.request_id,
+                        entry.version,
+                        code,
+                    ),
+                };
+                let _ = entry.response.send(Ok(response));
+                continue;
+            }
             let Some(entry) = pending.get(&key).cloned() else {
                 continue;
             };
