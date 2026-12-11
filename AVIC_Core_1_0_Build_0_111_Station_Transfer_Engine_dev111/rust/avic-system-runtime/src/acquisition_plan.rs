@@ -500,9 +500,9 @@ pub fn authenticate_and_parse_station_acquisition_plan_v1(
         .identity
         .as_ref()
         .map(|identity| identity.artifact_id.as_str())
-        .ok_or_else(|| {
-            AcquisitionPlanAuthenticationError::Plan(AcquisitionPlanError::ArtifactIdentityMissing)
-        })?;
+        .ok_or(AcquisitionPlanAuthenticationError::Plan(
+            AcquisitionPlanError::ArtifactIdentityMissing,
+        ))?;
     parse_station_acquisition_plan_v1(
         raw_plan_bytes,
         artifact_id,
