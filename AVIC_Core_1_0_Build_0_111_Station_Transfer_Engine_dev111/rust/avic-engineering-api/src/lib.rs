@@ -957,8 +957,9 @@ mod tests {
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
         standard_logic_block_registry,
         station_model::{
-            Point, PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
-            ScalarType, Station, StationDomainDocument, UnitDimension,
+            Network, NetworkConfiguration, NetworkIpConfiguration, NetworkKind, Point,
+            PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics, ScalarType,
+            Station, StationDomainDocument, UnitDimension,
             STATION_MODEL_SCHEMA_VERSION,
         },
         transactional_engineering_store::{
@@ -1076,7 +1077,16 @@ mod tests {
                     id: "station-a".into(),
                     name: "Main Station".into(),
                     revision: 1,
-                    networks: vec![],
+                    networks: vec![Network {
+                        id: "network-a".into(),
+                        name: "BACnet IP".into(),
+                        revision: 7,
+                        kind: NetworkKind::Ip,
+                        configuration: Some(NetworkConfiguration::Ip(NetworkIpConfiguration {
+                            adapter_id: Some("adapter-host-a".into()),
+                        })),
+                        drivers: vec![],
+                    }],
                     points: vec![Point {
                         id: "space.temp".into(),
                         name: "Space Temperature".into(),
@@ -1200,6 +1210,60 @@ mod tests {
             .oneshot(
                 HttpRequest::builder()
                     .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/runtime/points")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+
+    #[tokio::test]
+    async fn network_interface_returns_persisted_typed_configuration() {
+        let (app, _root) = fixture_router();
+        let principal = EngineeringPrincipal::new(
+            "engineer-a",
+            [TREE_READ_SCOPE.to_owned(), DRIVER_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/networks/network-a")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["network_id"], "network-a");
+        assert_eq!(value["network_revision"], 7);
+        assert_eq!(value["network_kind"], "ip");
+        assert_eq!(value["configuration"]["kind"], "ip");
+        assert_eq!(
+            value["configuration"]["settings"]["adapter_id"],
+            "adapter-host-a"
+        );
+        assert_eq!(value["station_revision"], 1);
+    }
+
+    #[tokio::test]
+    async fn network_interface_requires_driver_read_scope() {
+        let (app, _root) = fixture_router();
+        let principal = EngineeringPrincipal::new(
+            "engineer-a",
+            [TREE_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/networks/network-a")
                     .body(Body::empty())
                     .unwrap(),
             )
