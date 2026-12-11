@@ -861,6 +861,7 @@ mod tests {
                 name: "BACnet/IP".into(),
                 revision: 1,
                 kind: crate::station_model::NetworkKind::Ip,
+                configuration: None,
                 drivers: vec![crate::station_model::DriverInstance {
                     id: "driver-a".into(),
                     name: "BACnet Driver".into(),
