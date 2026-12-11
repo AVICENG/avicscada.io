@@ -26,7 +26,7 @@ typedef pthread_t test_thread;
 #define THREAD_RETURN void *
 #define TEST_INVALID_SOCKET (-1)
 #endif
-typedef struct { uint16_t port; test_socket socket; } server_state;
+typedef struct { uint16_t port; test_socket socket; int completed_stages; } server_state;
 static int make_server(server_state *state) {
     struct sockaddr_in addr;
 #ifdef _WIN32
@@ -60,6 +60,20 @@ static int make_server(server_state *state) {
     state->socket = s;
     return 1;
 }
+static int wait_for_packet(test_socket socket_value) {
+    fd_set read_set;
+    struct timeval timeout;
+    FD_ZERO(&read_set);
+    FD_SET(socket_value, &read_set);
+    timeout.tv_sec = 3;
+    timeout.tv_usec = 0;
+#ifdef _WIN32
+    return select(0, &read_set, NULL, NULL, &timeout) > 0;
+#else
+    return select(socket_value + 1, &read_set, NULL, NULL, &timeout) > 0;
+#endif
+}
+
 static THREAD_RETURN server_main(void *arg) {
     server_state *state = (server_state *)arg;
     test_socket s = state->socket;
@@ -68,14 +82,19 @@ static THREAD_RETURN server_main(void *arg) {
         struct sockaddr_in peer;
 #ifdef _WIN32
         int peer_len = (int)sizeof(peer);
-        int n = recvfrom(s, (char *)buf, (int)sizeof(buf), 0,
-                         (struct sockaddr *)&peer, &peer_len);
+        int n;
+        if (!wait_for_packet(s)) break;
+        n = recvfrom(s, (char *)buf, (int)sizeof(buf), 0,
+                     (struct sockaddr *)&peer, &peer_len);
 #else
         socklen_t peer_len = (socklen_t)sizeof(peer);
-        ssize_t n = recvfrom(s, buf, sizeof(buf), 0,
-                             (struct sockaddr *)&peer, &peer_len);
+        ssize_t n;
+        if (!wait_for_packet(s)) break;
+        n = recvfrom(s, buf, sizeof(buf), 0,
+                     (struct sockaddr *)&peer, &peer_len);
 #endif
         if (n <= 0) break;
+        state->completed_stages++;
         if (stage == 0 || stage == 1) {
             const uint8_t reply[] = {0x30,0x2d,0x02,0x01,0x01,0x04,0x06,'p','u','b','l','i','c',0xa2,0x20,0x02,0x01,0x2a,0x02,0x01,0x00,0x02,0x01,0x00,0x30,0x15,0x30,0x13,0x06,0x08,0x2b,0x06,0x01,0x02,0x01,0x01,0x03,0x00,0x43,0x07,1,2,3,4,5,6,7};
             if (n < 2 || buf[0] != 0x30u) break;
@@ -201,11 +220,13 @@ int main(void) {
                                   response, sizeof(response),
                                   &response_length) == AVIC_SNMP_UDP_INVALID_ARGUMENT);
 #ifdef _WIN32
-    (void)WaitForSingleObject(thread, 4000);
+    assert(WaitForSingleObject(thread, 15000) == WAIT_OBJECT_0);
     CloseHandle(thread);
+    assert(server.completed_stages == 4);
     WSACleanup();
 #else
-    (void)pthread_join(thread, NULL);
+    assert(pthread_join(thread, NULL) == 0);
+    assert(server.completed_stages == 4);
 #endif
     puts("SNMP UDP loopback integration tests passed");
     return 0;
