@@ -171,6 +171,9 @@ impl EngineeringTreeReadService {
         query: &TreeQuery,
         role_ids: &BTreeSet<String>,
     ) -> Result<TreePage, EngineeringTreeReadError> {
+        if query.limit == 0 || query.limit > MAX_PAGE_SIZE {
+            return Err(EngineeringTreeReadError::Projection(TreeError::InvalidPageSize));
+        }
         let EngineeringTreeStore::Transactional(store) = &self.store else {
             return Err(EngineeringTreeReadError::MissingSecurityDocument);
         };
