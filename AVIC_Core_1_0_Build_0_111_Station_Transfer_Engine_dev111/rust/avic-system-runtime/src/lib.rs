@@ -7,10 +7,10 @@
 
 pub mod ai_point_context;
 pub mod control_protocol;
-pub mod discovery_dispatch;
 pub mod control_sync;
 pub mod critical_event_journal;
 pub mod critical_event_store;
+pub mod discovery_dispatch;
 pub mod driver_admission;
 pub mod driver_instance;
 mod epoch;
