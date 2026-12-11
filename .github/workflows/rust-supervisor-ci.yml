@@ -5,6 +5,10 @@ on:
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/**'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-core/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-host/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-security-core/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/Cargo.toml'
       - '.github/workflows/rust-supervisor-ci.yml'
 
 permissions:
@@ -22,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-2025]
+        os: [ubuntu-24.04, windows-2025]
     defaults:
       run:
         working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime
@@ -31,6 +35,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Check formatting (entire Rust workspace)
+        run: cargo fmt --manifest-path ../Cargo.toml --all -- --check
       - name: Build Windows C Named Pipe end-to-end helper
         if: runner.os == 'Windows'
         shell: pwsh
@@ -47,7 +53,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          target_dir="$(cargo metadata --format-version 1 --no-deps | python -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+          target_dir="$(cargo metadata --format-version 1 --no-deps | jq -r '.target_directory')"
           worker="$target_dir/debug/avic-host-test-worker"
           test -x "$worker"
           echo "AVIC_HOST_TEST_WORKER_PATH=$worker" >> "$GITHUB_ENV"
@@ -59,9 +65,76 @@ jobs:
           $worker = Join-Path $metadata.target_directory "debug/avic-host-test-worker.exe"
           if (-not (Test-Path $worker -PathType Leaf)) { throw "Staged-start test Worker not found: $worker" }
           "AVIC_HOST_TEST_WORKER_PATH=$worker" >> $env:GITHUB_ENV
+      - name: Run Rust tests
+        run: cargo test --all-targets
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+  rust-engineering-api:
+    name: Rust Engineering API / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - name: Check formatting
         run: cargo fmt -- --check
-      - name: Run Rust tests
+      - name: Run API and Runtime integration tests
+        run: cargo test --all-targets
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+  rust-security-core:
+    name: Rust Security Core / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-security-core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Check formatting
+        run: cargo fmt -- --check
+      - name: Run Security Core tests
+        run: cargo test --all-targets
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+  rust-engineering-host:
+    name: Rust Engineering Host / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-host
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Check formatting
+        run: cargo fmt -- --check
+      - name: Run Engineering Host tests
         run: cargo test --all-targets
       - name: Run Clippy
         run: cargo clippy --all-targets -- -D warnings
@@ -73,7 +146,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-2025]
+        os: [ubuntu-24.04, windows-2025]
     defaults:
       run:
         working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-core
