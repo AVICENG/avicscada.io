@@ -908,6 +908,29 @@ struct PendingDiscovery {
     deadline: Instant,
 }
 
+fn persist_validated_discovery_reply(
+    sink: Option<&dyn crate::host_control::DiscoveryObservationSink>,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    correlation_id: &str,
+    reply: &crate::discovery_dispatch::ValidatedDiscoveryReply,
+    observed_at_unix_ms: u64,
+) -> Result<usize, &'static str> {
+    let sink = sink.ok_or("discovery_persistence_unavailable")?;
+    let observations = crate::discovery_dispatch::to_engineering_observations(
+        reply,
+        driver_instance_id,
+        correlation_id,
+        observed_at_unix_ms,
+    )
+    .map_err(|_| "discovery_observation_mapping_failed")?;
+    if !observations.is_empty() {
+        sink.append(project_id, station_id, &observations)?;
+    }
+    Ok(observations.len())
+}
+
 fn send_discovery_error(
     response: &SyncSender<Result<Vec<u8>, HostControlError>>,
     request_id: &str,
@@ -1216,25 +1239,15 @@ fn pump_acquisition_dispatch(
                         let persisted = observed_at_unix_ms
                             .ok_or("discovery_observation_clock_unavailable")
                             .and_then(|observed_at| {
-                                crate::discovery_dispatch::to_engineering_observations(
-                                    &reply,
-                                    &entry.driver_instance_id,
-                                    correlation_id,
-                                    observed_at,
-                                )
-                                .map_err(|_| "discovery_observation_mapping_failed")
-                            })
-                            .and_then(|observations| {
-                                let sink = deps
-                                    .discovery_sink
-                                    .as_ref()
-                                    .ok_or("discovery_persistence_unavailable")?;
-                                sink.append(
+                                persist_validated_discovery_reply(
+                                    deps.discovery_sink.as_deref(),
                                     &entry.project_id,
                                     &entry.station_id,
-                                    &observations,
-                                )?;
-                                Ok(observations.len())
+                                    &entry.driver_instance_id,
+                                    correlation_id,
+                                    &reply,
+                                    observed_at,
+                                )
                             });
                         match persisted {
                             Ok(persisted_count) => {
@@ -1637,5 +1650,107 @@ mod tests {
         let response: Value = serde_json::from_slice(&next).unwrap();
         assert_eq!(response["ok"], true);
         runtime.shutdown().unwrap();
+    }
+}
+
+
+#[cfg(test)]
+mod discovery_persistence_tests {
+    use super::*;
+    use avic_engineering_core::station_model::DiscoveryObservation;
+    use std::sync::Mutex;
+
+    struct RecordingSink {
+        observations: Mutex<Vec<DiscoveryObservation>>,
+        fail: bool,
+    }
+
+    impl crate::host_control::DiscoveryObservationSink for RecordingSink {
+        fn append(
+            &self,
+            _project_id: &str,
+            _station_id: &str,
+            observations: &[DiscoveryObservation],
+        ) -> Result<(), &'static str> {
+            if self.fail {
+                return Err("discovery_inbox_commit_failed");
+            }
+            self.observations.lock().unwrap().extend_from_slice(observations);
+            Ok(())
+        }
+    }
+
+    fn reply() -> crate::discovery_dispatch::ValidatedDiscoveryReply {
+        crate::discovery_dispatch::ValidatedDiscoveryReply {
+            devices: vec![serde_json::json!({
+                "device_instance": 1001,
+                "vendor_id": 42,
+                "source_network": 0,
+                "source_mac_hex": "0A0A0A02BAC0",
+                "source_mac_length": 6,
+                "source_address_hex": "",
+                "max_apdu": 1476,
+                "segmentation": 0,
+                "address_conflict": false
+            })],
+            complete: true,
+            overflow: false,
+            elapsed_ms: 10,
+        }
+    }
+
+    #[test]
+    fn validated_reply_is_persisted_before_success_count_is_returned() {
+        let sink = RecordingSink {
+            observations: Mutex::new(Vec::new()),
+            fail: false,
+        };
+        let count = persist_validated_discovery_reply(
+            Some(&sink),
+            "project-1",
+            "station-1",
+            "bacnet-driver-1",
+            "correlation-1",
+            &reply(),
+            1_800_000_000_000,
+        )
+        .unwrap();
+        assert_eq!(count, 1);
+        let saved = sink.observations.lock().unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].source_driver_id, "bacnet-driver-1");
+        assert_eq!(saved[0].identity_evidence[0].value, "42");
+    }
+
+    #[test]
+    fn missing_or_failing_sink_never_reports_persisted_observations() {
+        assert_eq!(
+            persist_validated_discovery_reply(
+                None,
+                "project-1",
+                "station-1",
+                "bacnet-driver-1",
+                "correlation-1",
+                &reply(),
+                1_800_000_000_000,
+            ),
+            Err("discovery_persistence_unavailable")
+        );
+        let sink = RecordingSink {
+            observations: Mutex::new(Vec::new()),
+            fail: true,
+        };
+        assert_eq!(
+            persist_validated_discovery_reply(
+                Some(&sink),
+                "project-1",
+                "station-1",
+                "bacnet-driver-1",
+                "correlation-1",
+                &reply(),
+                1_800_000_000_000,
+            ),
+            Err("discovery_inbox_commit_failed")
+        );
     }
 }
