@@ -81,6 +81,7 @@ pub enum CommandReject {
     InvalidGeneration,
     InvalidEpoch,
     InvalidDeadline,
+    InvalidPriority,
     DuplicateCommandId,
     DuplicateIdempotencyKey,
     MissingLease,
@@ -240,6 +241,9 @@ impl CommandEngine {
         }
         if request.deadline_monotonic_ns <= now_monotonic_ns {
             return Err(CommandReject::InvalidDeadline);
+        }
+        if !(1..=16).contains(&request.priority) {
+            return Err(CommandReject::InvalidPriority);
         }
         if self.records.contains_key(&request.command_id) {
             return Err(CommandReject::DuplicateCommandId);
@@ -604,6 +608,23 @@ mod tests {
         assert_eq!(
             engine.submit(request("cmd-1"), 100),
             Err(CommandReject::InterlockDenied)
+        );
+    }
+
+    #[test]
+    fn rejects_priority_outside_niagara_bacnet_range() {
+        let mut engine = engine();
+        let mut command = request("cmd-1");
+        command.priority = 0;
+        assert_eq!(
+            engine.submit(command, 100),
+            Err(CommandReject::InvalidPriority)
+        );
+        let mut command = request("cmd-2");
+        command.priority = 17;
+        assert_eq!(
+            engine.submit(command, 100),
+            Err(CommandReject::InvalidPriority)
         );
     }
 
