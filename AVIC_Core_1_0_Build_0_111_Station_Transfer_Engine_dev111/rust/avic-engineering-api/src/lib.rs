@@ -969,6 +969,8 @@ mod tests {
         assert!(html.contains("data-driver-tab"));
         assert!(html.contains("Property Sheet"));
         assert!(html.contains("driver.protocol_configuration"));
+        assert!(html.contains("hasProtocolConfig"));
+        assert!(html.contains("Station v2 configuration not returned by API"));
         assert!(html.contains("Explicitly Unconfigured"));
         assert!(html.contains("Typed Station v2 configuration"));
         assert!(html.contains("Typed BACnet MS/TP settings are not implemented in Station v2"));
