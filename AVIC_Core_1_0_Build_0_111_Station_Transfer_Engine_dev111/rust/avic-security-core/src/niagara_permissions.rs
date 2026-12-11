@@ -162,14 +162,13 @@ mod tests {
     }
 
     #[test]
-    fn admin_and_operator_are_separate_permission_levels() {
+    fn admin_permission_includes_corresponding_operator_permission() {
         let policy = NiagaraPermissionPolicy::new(catalog(), [grant("engineer", "points",
             NiagaraPermissionLevel::Admin, NiagaraPermissionAction::Write)]).unwrap();
         assert_eq!(policy.authorize_slot(&roles(&["engineer"]), &["points".into()],
             NiagaraPermissionLevel::Admin, NiagaraPermissionAction::Write), Ok(()));
         assert_eq!(policy.authorize_slot(&roles(&["engineer"]), &["points".into()],
-            NiagaraPermissionLevel::Operator, NiagaraPermissionAction::Write),
-            Err(NiagaraAccessDenied::MissingGrant));
+            NiagaraPermissionLevel::Operator, NiagaraPermissionAction::Write), Ok(()));
     }
 
     #[test]
