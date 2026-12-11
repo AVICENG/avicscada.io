@@ -98,10 +98,16 @@ impl RemoteHostControlClient {
             )
         })?;
         let response: Value = serde_json::from_slice(&response).map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, "Runtime Host response is not JSON")
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Runtime Host response is not JSON",
+            )
         })?;
         let object = response.as_object().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "Runtime Host response is not an object")
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Runtime Host response is not an object",
+            )
         })?;
         if object.get("contract").and_then(Value::as_str)
             != Some(crate::host_control::HOST_CONTROL_CONTRACT)
@@ -121,14 +127,13 @@ impl RemoteHostControlClient {
                 .and_then(|error| error.get("code"))
                 .and_then(Value::as_str)
                 .unwrap_or("host_control_request_failed");
-            return Err(io::Error::other(format!("Runtime Host rejected request: {code}")));
+            return Err(io::Error::other(format!(
+                "Runtime Host rejected request: {code}"
+            )));
         }
-        object
-            .get("result")
-            .cloned()
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, "Runtime Host result is missing")
-            })
+        object.get("result").cloned().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "Runtime Host result is missing")
+        })
     }
 }
 
@@ -165,7 +170,10 @@ fn read_frame(stream: &mut UnixStream) -> io::Result<Option<Vec<u8>>> {
     let mut body = vec![0; length];
     stream.read_exact(&mut body)?;
     std::str::from_utf8(&body).map_err(|_| {
-        io::Error::new(io::ErrorKind::InvalidData, "Runtime Host response is not UTF-8")
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Runtime Host response is not UTF-8",
+        )
     })?;
     Ok(Some(body))
 }
@@ -186,11 +194,8 @@ mod tests {
 
     #[test]
     fn config_accepts_absolute_socket_and_bounded_timeout() {
-        let config = RemoteHostControlConfig::new(
-            "/run/avic/runtime.sock",
-            Duration::from_secs(5),
-        )
-        .expect("valid remote Host Control configuration");
+        let config = RemoteHostControlConfig::new("/run/avic/runtime.sock", Duration::from_secs(5))
+            .expect("valid remote Host Control configuration");
         assert_eq!(config.socket_path, PathBuf::from("/run/avic/runtime.sock"));
         assert_eq!(config.request_timeout, Duration::from_secs(5));
     }
