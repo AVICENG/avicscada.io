@@ -58,7 +58,7 @@
     </section>
   </section>
 </main>
-<div class="context-menu" id="contextMenu" hidden><button data-action="open">Открыть</button><button data-action="inspect">Свойства</button><button id="driverManagerAction" data-action="driver-manager" hidden>Driver Manager…</button><button id="discoverAction" data-action="discover" hidden>Обнаружить устройства…</button><button id="pointManagerAction" data-action="point-manager" hidden>Point Manager…</button><button data-action="copy">Копировать ID</button></div>
+<div class="context-menu" id="contextMenu" hidden><button data-action="open">Открыть</button><button data-action="inspect">Свойства</button><button id="networkManagerAction" data-action="network-manager" hidden>Network Manager…</button><button id="driverManagerAction" data-action="driver-manager" hidden>Driver Manager…</button><button id="discoverAction" data-action="discover" hidden>Обнаружить устройства…</button><button id="pointManagerAction" data-action="point-manager" hidden>Point Manager…</button><button data-action="copy">Копировать ID</button></div>
 <footer class="status"><span><i class="dot" id="connectionDot"></i><span id="connectionText">API не подключён</span></span><span id="projectStatus">Проект: —</span><span class="spacer"></span><span>AVIC Workbench · HTML5</span><span id="version">Engineering API v1</span></footer>
 </div>
 <script>
@@ -148,7 +148,53 @@
    renderInspector(node);if(state.dockTab==="watch")loadWatch();
    applyLanguage();
  }
- function showContextMenu(node,x,y){const menu=$("contextMenu");menu.hidden=false;menu.dataset.nodeId=node.node_id;$("driverManagerAction").hidden=node.kind!=="driver_instance";$("discoverAction").hidden=node.kind!=="driver_instance";$("pointManagerAction").hidden=node.kind!=="driver_instance";menu.style.left=Math.min(x,innerWidth-205)+"px";menu.style.top=Math.min(y,innerHeight-145)+"px"}
+ function showContextMenu(node,x,y){const menu=$("contextMenu");menu.hidden=false;menu.dataset.nodeId=node.node_id;$("networkManagerAction").hidden=node.kind!=="network";$("driverManagerAction").hidden=node.kind!=="driver_instance";$("discoverAction").hidden=node.kind!=="driver_instance";$("pointManagerAction").hidden=node.kind!=="driver_instance";menu.style.left=Math.min(x,innerWidth-205)+"px";menu.style.top=Math.min(y,innerHeight-145)+"px"}
+ async function showNetworkManagerPanel(node){
+ const context=stationContext(node),parts=node.node_id.split("/"),marker=parts.indexOf("networks");
+ if(!context||marker<0||parts[marker+1]!=="network"||!parts[marker+2]){setConnection(false,"Не удалось определить Network/Station scope");return}
+ const networkId=parts[marker+2];
+ const childrenUrl="/api/v1/projects/"+encodeURIComponent(state.project)+"/tree/children?limit=200&parent_id="+encodeURIComponent(node.node_id);
+ $("activeTab").textContent="Network Manager";
+ $("canvas").innerHTML='<div class="dm-shell"><div class="dm-heading"><div><div class="dm-eyebrow">STATION / NETWORK</div><h2>Network Manager</h2><p>Загрузка структуры сети и привязанных драйверов из канонического Rust Engineering API…</p></div></div></div>';
+ try{
+  const page=await request(childrenUrl);
+  const drivers=(page.nodes||[]).filter(item=>item.kind==="driver_instance");
+  drivers.forEach(item=>state.nodes.set(item.node_id,item));
+  const details=await Promise.all(drivers.map(async driver=>{
+   const p=driver.node_id.split("/"),i=p.indexOf("networks");
+   if(i<0||!p[i+2]||p[i+3]!=="drivers"||!p[i+4])return{node:driver,error:"Не удалось разобрать Driver identity"};
+   const url="/api/v1/projects/"+encodeURIComponent(state.project)+"/applications/"+encodeURIComponent(context.applicationId)+"/stations/"+encodeURIComponent(context.stationId)+"/networks/"+encodeURIComponent(networkId)+"/drivers/"+encodeURIComponent(p[i+4]);
+   try{return{node:driver,details:await request(url)}}catch(error){return{node:driver,error:error.message}}
+  }));
+  const first=details.find(item=>item.details)?.details;
+  const networkName=first?.network_name||node.display_name;
+  const networkKind=first?.network_kind||"Not reported by current API";
+  const networkRevision=first?.network_revision??node.object_revision;
+  const escValue=v=>esc(v===undefined||v===null||v===""?"—":typeof v==="object"?JSON.stringify(v):String(v));
+  const rows=details.map((item,index)=>{
+   const d=item.details,manifest=d?.manifest||{};
+   return '<tr data-driver-node="'+esc(item.node.node_id)+'"><td>'+String(index+1)+'</td><td>'+esc(item.node.display_name)+'</td><td>'+escValue(manifest.protocol)+'</td><td>'+escValue(manifest.version)+'</td><td>'+escValue(manifest.transport)+'</td><td>'+(item.error?'<span class="quality bad">'+esc(item.error)+'</span>':'<span class="quality good">Read OK</span>')+'</td></tr>';
+  }).join("");
+  const sections=[
+   ["BACnet/IP","Local Device Object ID","BACnet Network Number","Adapter / NIC","UDP Port","IP Device Type","BBMD Address","BDT / Foreign Device TTL"],
+   ["BACnet MS/TP","Serial Port","Network Number","Baud Rate","Local MAC","Max Master","Max Info Frames","Port Lease"],
+   ["Modbus TCP","Host / IP","TCP Port","Unit ID Policy","Connect Timeout","Response Timeout","Retry / Backoff","Poll Group"],
+   ["Modbus RTU","Serial Port","Baud Rate","Data Bits","Parity","Stop Bits","Response Timeout","Turnaround / Inter-message Delay"]
+  ];
+  const missing=sections.map(([title,...fields])=>'<section class="dm-table-panel"><div class="dm-panel-head"><div><strong>'+esc(title)+'</strong><small>Поля настройки из Niagara reference — API-модель ещё не предоставляет эти значения</small></div><span class="dm-count">0 / '+fields.length+'</span></div><div class="inspector-section">'+fields.map(field=>'<div class="property"><span class="key">'+esc(field)+'</span><span class="value">Не предоставлено Rust Network Configuration API</span></div>').join("")+'</div></section>').join("");
+  $("canvas").innerHTML='<div class="dm-shell"><div class="dm-heading"><div><div class="dm-eyebrow">STATION / NETWORK</div><h2>Network Manager</h2><p>Сетевой объект, драйверы и конфигурационные секции по модели Niagara 5. Значения не подменяются локальными полями.</p></div><div class="dm-driver-state"><span class="dot warn"></span><span>Network configuration API pending</span></div></div>'+
+   '<div class="dm-toolbar"><div class="dm-context"><span>Station</span><strong>'+esc(context.stationId)+'</strong><span class="dm-sep">/</span><span>Network</span><strong>'+esc(networkName)+'</strong></div><div class="dm-actions"><button id="network-refresh">Обновить</button><button id="network-diagnostics" disabled title="Нет Network Diagnostics API">Diagnostics</button></div></div>'+
+   '<div class="dm-columns"><section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Network Property Sheet · Identity</strong><small>Подтверждённые поля канонического дерева</small></div></div><div class="inspector-section">'+
+   '<div class="property"><span class="key">Name</span><span class="value">'+esc(networkName)+'</span></div><div class="property"><span class="key">Network ID</span><span class="value">'+esc(networkId)+'</span></div><div class="property"><span class="key">Kind</span><span class="value">'+esc(networkKind)+'</span></div><div class="property"><span class="key">Object revision</span><span class="value">'+esc(networkRevision)+'</span></div><div class="property"><span class="key">Parent Station</span><span class="value">'+esc(context.stationId)+'</span></div></div></section>'+
+   '<section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Driver Instances</strong><small>Драйверы, привязанные к этой сети</small></div><span class="dm-count">'+drivers.length+'</span></div><div class="dm-table-wrap"><table class="dm-table"><thead><tr><th>#</th><th>Driver</th><th>Protocol</th><th>Manifest</th><th>Transport</th><th>API</th></tr></thead><tbody>'+(rows||'<tr><td colspan="6" class="dm-empty">Драйверы в этой сети не найдены.</td></tr>')+'</tbody></table></div></section></div>'+
+   '<div class="dm-panel-head"><div><strong>Transport Property Sheets</strong><small>Поля ниже отражают обязательную матрицу настроек; фактические значения пока не возвращаются API.</small></div></div><div class="dm-columns">'+missing+'</div>'+
+   '<div class="dm-result dm-error" role="status">Редактирование и Save/Apply намеренно не предлагаются: в текущем Engineering API отсутствуют typed Network Configuration read/write endpoints, порт-инвентарь и команды применения. Это блокирующая зависимость, а не сохранение в браузере.</div></div>';
+  $("network-refresh").addEventListener("click",()=>showNetworkManagerPanel(node));
+  $("canvas").querySelectorAll("[data-driver-node]").forEach(row=>row.addEventListener("click",()=>{const selected=state.nodes.get(row.dataset.driverNode);if(selected)showDriverManagerPanel(selected)}));
+  const inspector=$("inspector");if(inspector){inspector.innerHTML='<div class="inspector-section"><div class="inspector-title">Network Property Sheet</div><div class="property"><span class="key">Name</span><span class="value">'+esc(networkName)+'</span></div><div class="property"><span class="key">Network ID</span><span class="value">'+esc(networkId)+'</span></div><div class="property"><span class="key">Kind</span><span class="value">'+esc(networkKind)+'</span></div><div class="property"><span class="key">Revision</span><span class="value">'+esc(networkRevision)+'</span></div></div>'}
+  applyLanguage();
+ }catch(error){$("canvas").innerHTML='<div class="discovery-panel"><h2>Network Manager</h2><p class="discovery-error">'+esc(error.message)+'</p></div>';setConnection(false,error.message)}
+ }
  async function showDriverManagerPanel(node){
  const context=stationContext(node),parts=node.node_id.split("/"),marker=parts.indexOf("networks");
  if(!context||marker<0||parts[marker+1]!=="network"||parts[marker+3]!=="driver"){setConnection(false,"Не удалось определить Network/Driver scope");return}
@@ -269,7 +315,7 @@ async function showDiscoveryPanel(node){
  }catch(error){$("canvas").innerHTML='<div class="discovery-panel"><h2>Device Manager</h2><p class="discovery-error">'+esc(error.message)+'</p></div>';setConnection(false,error.message)}
 }
 document.addEventListener("click",e=>{if(!e.target.closest("#contextMenu")&&!e.target.closest(".node-more"))$("contextMenu").hidden=true});
- $("contextMenu").addEventListener("click",async e=>{const action=e.target.dataset.action;if(!action)return;const node=state.nodes.get($("contextMenu").dataset.nodeId);$("contextMenu").hidden=true;if(!node)return;if(action==="open"||action==="inspect")selectNode(node);if(action==="driver-manager")showDriverManagerPanel(node);if(action==="discover")showDiscoveryPanel(node);if(action==="point-manager")showPointManagerPanel(node);if(action==="copy"){try{await navigator.clipboard.writeText(node.node_id);setConnection(true,"ID скопирован")}catch(_){setConnection(false,"Копирование недоступно в этом контексте")}}});
+ $("contextMenu").addEventListener("click",async e=>{const action=e.target.dataset.action;if(!action)return;const node=state.nodes.get($("contextMenu").dataset.nodeId);$("contextMenu").hidden=true;if(!node)return;if(action==="open"||action==="inspect")selectNode(node);if(action==="network-manager")showNetworkManagerPanel(node);if(action==="driver-manager")showDriverManagerPanel(node);if(action==="discover")showDiscoveryPanel(node);if(action==="point-manager")showPointManagerPanel(node);if(action==="copy"){try{await navigator.clipboard.writeText(node.node_id);setConnection(true,"ID скопирован")}catch(_){setConnection(false,"Копирование недоступно в этом контексте")}}});
  async function openProject(){
    const id=$("projectId").value.trim();if(!id)return;
    state.project=id;state.nodes.clear();state.expanded.clear();state.selected=null;state.station=null;state.watchRequestId++;
