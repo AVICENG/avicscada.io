@@ -718,8 +718,8 @@ mod tests {
         create_user(&store);
         store.assign_role(assignment(RoleAssignmentScope::Project)).unwrap();
         let principal = store.principal_for_user("user-1").unwrap();
-        assert!(principal.require("point.read", Scope::Project, None, Some("project-1"), None).is_ok());
-        assert!(principal.require("point.read", Scope::Project, None, Some("project-2"), None).is_err());
+        assert!(principal.require("point.read", Scope::Project, Some("installation-1"), Some("project-1"), None).is_ok());
+        assert!(principal.require("point.read", Scope::Project, Some("installation-1"), Some("project-2"), None).is_err());
     }
 
     #[test]
@@ -728,9 +728,9 @@ mod tests {
         create_user(&store);
         store.assign_role(assignment(RoleAssignmentScope::Station)).unwrap();
         let principal = store.principal_for_user("user-1").unwrap();
-        assert!(principal.require("point.read", Scope::Station, None, Some("project-1"), Some("station-1")).is_ok());
-        assert!(principal.require("point.read", Scope::Station, None, Some("project-1"), Some("station-2")).is_err());
-        assert!(principal.require("point.read", Scope::Project, None, Some("project-1"), None).is_err());
+        assert!(principal.require("point.read", Scope::Station, Some("installation-1"), Some("project-1"), Some("station-1")).is_ok());
+        assert!(principal.require("point.read", Scope::Station, Some("installation-1"), Some("project-1"), Some("station-2")).is_err());
+        assert!(principal.require("point.read", Scope::Project, Some("installation-1"), Some("project-1"), None).is_err());
     }
 
     #[test]
@@ -747,9 +747,9 @@ mod tests {
         let principal = store.principal_for_user("user-1").unwrap();
         // viewer has point.read at Project scope, but logic.edit comes only
         // from the Station engineer assignment and must remain Station-scoped.
-        assert!(principal.require("point.read", Scope::Project, None, Some("project-1"), None).is_ok());
-        assert!(principal.require("logic.edit", Scope::Project, None, Some("project-1"), None).is_err());
-        assert!(principal.require("logic.edit", Scope::Station, None, Some("project-1"), Some("station-1")).is_ok());
+        assert!(principal.require("point.read", Scope::Project, Some("installation-1"), Some("project-1"), None).is_ok());
+        assert!(principal.require("logic.edit", Scope::Project, Some("installation-1"), Some("project-1"), None).is_err());
+        assert!(principal.require("logic.edit", Scope::Station, Some("installation-1"), Some("project-1"), Some("station-1")).is_ok());
     }
 
     #[test]
