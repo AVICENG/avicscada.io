@@ -704,6 +704,21 @@ fn run_dispatcher_with_watchdog<F>(
                                     );
                                     continue;
                                 };
+                                if pending_discoveries
+                                    .keys()
+                                    .any(|(pending_worker, _)| pending_worker == &worker_id)
+                                    || pending_acquisition_reads
+                                        .keys()
+                                        .any(|(pending_worker, _)| pending_worker == &worker_id)
+                                {
+                                    send_discovery_error(
+                                        &response,
+                                        &request_id,
+                                        version,
+                                        "bacnet_discovery_worker_busy",
+                                    );
+                                    continue;
+                                }
                                 if supervisor.generation(&worker_id).ok() != Some(generation) {
                                     send_discovery_error(
                                         &response,
@@ -1029,6 +1044,15 @@ fn pump_acquisition_dispatch(
         match deps.runtime_client.poll_acquisition_jobs(8) {
             Ok(jobs) => {
                 for job in jobs {
+                    if pending_discoveries
+                        .keys()
+                        .any(|(pending_worker, _)| pending_worker == &job.worker_id)
+                    {
+                        let _ = deps
+                            .runtime_client
+                            .reject_acquisition_job(&job.task_id, job.dispatch_sequence);
+                        continue;
+                    }
                     let result = (|| {
                         let record = table
                             .get_by_worker_id(&job.worker_id)
