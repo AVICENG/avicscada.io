@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub const DEFAULT_COMMAND_QUEUE_CAPACITY: usize = 256;
+pub const MAX_TRACKED_COMMANDS: usize = 4096;
 pub const MAX_COMMAND_ID_BYTES: usize = 128;
 pub const MAX_POINT_ID_BYTES: usize = 128;
 pub const MAX_OWNER_ID_BYTES: usize = 128;
@@ -267,8 +268,12 @@ impl CommandEngine {
                 return Err(CommandReject::PriorityLost);
             }
         }
-        if self.queue.len() >= self.queue_capacity {
+        if self.queue.len() >= self.queue_capacity || self.records.len() >= MAX_TRACKED_COMMANDS {
             return Err(CommandReject::QueueFull);
+        }
+        if let Some(point) = self.points.get_mut(&request.point_id) {
+            point.winning_priority = Some(request.priority);
+            point.winning_owner = Some(request.owner_id.clone());
         }
         let command_id = request.command_id.clone();
         self.idempotency.insert(request.idempotency_key.clone(), command_id.clone());
