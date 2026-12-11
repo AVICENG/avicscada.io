@@ -187,8 +187,12 @@ mod tests {
 
     #[test]
     fn enumerates_current_host_resources_without_opening_them() {
-        let inventory = enumerate_host_resources().expect("host inventory enumeration must succeed");
-        assert_eq!(inventory.schema_version, HOST_RESOURCE_INVENTORY_SCHEMA_VERSION);
+        let inventory =
+            enumerate_host_resources().expect("host inventory enumeration must succeed");
+        assert_eq!(
+            inventory.schema_version,
+            HOST_RESOURCE_INVENTORY_SCHEMA_VERSION
+        );
 
         let network_ids = inventory
             .network_adapters
