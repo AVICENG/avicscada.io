@@ -250,7 +250,7 @@ impl AcquisitionDispatch {
             "station_id": scope.station_id,
             "driver_instance_id": scope.driver_instance_id,
             "worker_id": scope.worker_id,
-            "generation": self.generation,
+            "generation": self.worker_epoch,
             "sequence": ipc_sequence,
             "sent_at": sent_at_utc,
             "correlation_id": null,
@@ -264,7 +264,7 @@ impl AcquisitionDispatch {
         let parsed =
             IpcEnvelope::parse(&bytes).map_err(|_| AcquisitionDispatchError::InvalidTimestamp)?;
         parsed
-            .validate_outbound_request(scope, self.generation, ipc_sequence - 1)
+            .validate_outbound_request(scope, self.worker_epoch, ipc_sequence - 1)
             .map_err(|_| AcquisitionDispatchError::InvalidEnvelopeIdentity)?;
         Ok(bytes)
     }
@@ -423,11 +423,11 @@ impl AcquisitionDispatch {
         body: &[u8],
         scope: &WorkerScope,
         request_message_id: &str,
-        expected_generation: u64,
+        expected_worker_epoch: u64,
         previous_worker_sequence: u64,
     ) -> Result<AcquisitionReadReply, AcquisitionDispatchError> {
         if !valid_uuid(request_message_id)
-            || self.generation != expected_generation
+            || self.worker_epoch != expected_worker_epoch
             || self.station_id != scope.station_id
             || self.driver_instance_id != scope.driver_instance_id
             || self.worker_id != scope.worker_id
@@ -440,7 +440,7 @@ impl AcquisitionDispatch {
             .validate_scope(scope)
             .map_err(|_| AcquisitionDispatchError::StaleReadReply)?;
         envelope
-            .validate_fence(expected_generation, previous_worker_sequence)
+            .validate_fence(expected_worker_epoch, previous_worker_sequence)
             .map_err(|_| AcquisitionDispatchError::StaleReadReply)?;
         let mut outstanding = BTreeSet::new();
         outstanding.insert(request_message_id.to_owned());
@@ -813,7 +813,7 @@ mod tests {
             "kind": "read_result", "installation_id": "install-1",
             "project_id": "project-1", "station_id": "station-1",
             "driver_instance_id": "driver-1",
-            "worker_id": task.worker_id, "generation": 9, "sequence": 8,
+            "worker_id": task.worker_id, "generation": 4, "sequence": 8,
             "sent_at": "2026-12-07T12:00:01Z",
             "correlation_id": request_id,
             "payload": {"transport_ok": true, "result": {"values": [21, 22]}}
@@ -823,7 +823,7 @@ mod tests {
                 &serde_json::to_vec(&response).unwrap(),
                 &scope,
                 request_id,
-                9,
+                4,
                 7,
             )
             .unwrap();
@@ -859,17 +859,17 @@ mod tests {
             "kind": "read_error", "installation_id": "install-1",
             "project_id": "project-1", "station_id": "station-1",
             "driver_instance_id": "driver-1", "worker_id": task.worker_id,
-            "generation": 9, "sequence": 8, "sent_at": "2026-12-07T12:00:01Z",
+            "generation": 4, "sequence": 8, "sent_at": "2026-12-07T12:00:01Z",
             "correlation_id": request_id, "payload": {"code": "TIMEOUT"}
         });
         let mut stale = base.clone();
-        stale["generation"] = json!(8);
+        stale["generation"] = json!(3);
         assert_eq!(
             dispatch.validate_read_reply(
                 &serde_json::to_vec(&stale).unwrap(),
                 &scope,
                 request_id,
-                9,
+                4,
                 7
             ),
             Err(AcquisitionDispatchError::StaleReadReply)
@@ -935,6 +935,24 @@ mod tests {
             Err(AcquisitionDispatchError::InvalidEnvelopeScope)
         );
         scope.station_id = "station-1".into();
+        let encoded = dispatch
+            .encode_ipc_read_request(
+                &scope,
+                &WorkerReadProfile::ModbusTcp {
+                    host: "10.10.10.2".into(),
+                    port: 502,
+                    configured_unit_id: 1,
+                    timeout_ms: 2000,
+                },
+                "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d6",
+                2,
+                "2026-12-07T12:00:00Z",
+            )
+            .unwrap();
+        let encoded_envelope = IpcEnvelope::parse(&encoded).unwrap();
+        assert_eq!(encoded_envelope.generation, 4);
+        assert_ne!(encoded_envelope.generation, dispatch.generation);
+        assert_eq!(encoded_envelope.sequence, 2);
         assert_eq!(
             dispatch.encode_ipc_read_request(
                 &scope,
