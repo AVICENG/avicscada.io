@@ -999,12 +999,12 @@ fn pump_acquisition_dispatch(
             match validated {
                 Ok(reply) => {
                     let reservation_result = match reply.outcome {
-                        AcquisitionReadOutcome::Result(_) => deps
-                            .runtime_client
-                            .complete_acquisition_job(
+                        AcquisitionReadOutcome::Result(_) => {
+                            deps.runtime_client.complete_acquisition_job(
                                 &reply.dispatch.task_id,
                                 reply.dispatch.dispatch_sequence,
-                            ),
+                            )
+                        }
                         AcquisitionReadOutcome::Error(_) => {
                             eprintln!(
                                 "AVIC acquisition protocol read failed; releasing reservation for the next scheduled cycle"
