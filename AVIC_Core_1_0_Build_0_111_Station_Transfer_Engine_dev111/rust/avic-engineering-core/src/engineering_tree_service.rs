@@ -18,7 +18,7 @@ use crate::tree_api::{
 };
 use crate::{
     station_model::{
-        DiscoveryObservation, DriverInstance, DriverManifest, Network, Point, PointOwner,
+        DiscoveryObservation, DriverInstance, DriverManifest, Network, NetworkConfiguration, Point, PointOwner,
     },
     BlockTypeRegistry,
 };
@@ -38,6 +38,16 @@ pub struct StationPointCatalog {
     pub application_revision: u64,
     pub station_revision: u64,
     pub point_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StationNetworkDetails {
+    pub project_id: String,
+    pub application_id: String,
+    pub station_id: String,
+    pub application_revision: u64,
+    pub station_revision: u64,
+    pub network: Network,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -224,6 +234,46 @@ impl EngineeringTreeReadService {
                 .then_with(|| left.id.cmp(&right.id))
         });
         Ok(Some(observations))
+    }
+
+
+    /// Resolve one configured Network and its typed host-resource selection
+    /// from a single committed Project/Station snapshot.
+    pub fn station_network_details(
+        &self,
+        project_id: &str,
+        application_id: &str,
+        station_id: &str,
+        network_id: &str,
+    ) -> Result<Option<StationNetworkDetails>, EngineeringTreeReadError> {
+        let snapshot = self.load_snapshot(project_id)?;
+        let Some(document) = snapshot.station_documents.iter().find(|document| {
+            document.project_id == project_id && document.application_id == application_id
+        }) else {
+            return Ok(None);
+        };
+        let Some(station) = document
+            .stations
+            .iter()
+            .find(|station| station.id == station_id)
+        else {
+            return Ok(None);
+        };
+        let Some(network) = station
+            .networks
+            .iter()
+            .find(|network| network.id == network_id)
+        else {
+            return Ok(None);
+        };
+        Ok(Some(StationNetworkDetails {
+            project_id: document.project_id.clone(),
+            application_id: document.application_id.clone(),
+            station_id: station.id.clone(),
+            application_revision: document.application_revision,
+            station_revision: station.revision,
+            network: network.clone(),
+        }))
     }
 
     /// Resolve one configured Driver and its exact manifest from one persisted
