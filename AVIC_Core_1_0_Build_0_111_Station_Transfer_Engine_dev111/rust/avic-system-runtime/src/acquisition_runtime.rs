@@ -28,7 +28,6 @@ pub enum AcquisitionRuntimeError {
     NoTasksForBinding,
     ProfileUnavailable,
     Dispatch(String),
-    SupervisorStop(String),
 }
 
 impl From<AcquisitionPlanAuthenticationError> for AcquisitionRuntimeError {
@@ -198,15 +197,10 @@ impl StationAcquisitionRuntime {
             }
             Err(error) => {
                 // A failed correlated IPC exchange is uncertain. Expire the
-                // reservation, keep the Worker blocked, and request a confirmed
-                // Supervisor stop before any replacement session can be used.
+                // reservation and keep the Worker blocked. Do not stop it here:
+                // Host lifecycle must first revoke the ACTIVE Station binding,
+                // then perform Supervisor STOP and OS reap in the required order.
                 let _ = self.scheduler.expire_overdue(job.deadline);
-                self.bindings.remove(&job.worker_id);
-                supervisor
-                    .stop(&job.worker_id)
-                    .map_err(|stop_error| {
-                        AcquisitionRuntimeError::SupervisorStop(format!("{stop_error:?}"))
-                    })?;
                 report.worker_faulted = true;
                 return Err(AcquisitionRuntimeError::Dispatch(format!("{error:?}")));
             }
