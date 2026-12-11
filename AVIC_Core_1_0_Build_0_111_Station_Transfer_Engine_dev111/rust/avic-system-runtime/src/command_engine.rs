@@ -222,7 +222,10 @@ impl CommandEngine {
             }) else {
                 break;
             };
-            let command_id = self.record_order.remove(index).expect("record index exists");
+            let command_id = self
+                .record_order
+                .remove(index)
+                .expect("record index exists");
             if let Some(record) = self.records.remove(&command_id) {
                 self.idempotency.remove(&record.request.idempotency_key);
             }
@@ -468,8 +471,14 @@ impl CommandEngine {
         command_id: &str,
         now_monotonic_ns: u64,
     ) -> Result<(), CommandReject> {
-        let record = self.records.get_mut(command_id).ok_or(CommandReject::UnknownCommand)?;
-        if !matches!(record.outcome, CommandOutcome::Dispatched | CommandOutcome::DeviceAck) {
+        let record = self
+            .records
+            .get_mut(command_id)
+            .ok_or(CommandReject::UnknownCommand)?;
+        if !matches!(
+            record.outcome,
+            CommandOutcome::Dispatched | CommandOutcome::DeviceAck
+        ) {
             return Err(CommandReject::InvalidTransition);
         }
         if now_monotonic_ns < record.request.deadline_monotonic_ns {
@@ -790,7 +799,9 @@ mod tests {
                 CommandOutcome::Dispatched
             };
             let command = request(&id);
-            engine.idempotency.insert(command.idempotency_key.clone(), id.clone());
+            engine
+                .idempotency
+                .insert(command.idempotency_key.clone(), id.clone());
             engine.records.insert(
                 id.clone(),
                 CommandRecord {
@@ -898,7 +909,10 @@ mod tests {
             engine.record_readback("cmd-timeout", "ahu.supply_fan.enable", 7, json!(true), 12),
             Err(CommandReject::InvalidTransition)
         );
-        assert_eq!(engine.outcome("cmd-timeout").unwrap().outcome, CommandOutcome::TimedOut);
+        assert_eq!(
+            engine.outcome("cmd-timeout").unwrap().outcome,
+            CommandOutcome::TimedOut
+        );
     }
 
     #[test]
