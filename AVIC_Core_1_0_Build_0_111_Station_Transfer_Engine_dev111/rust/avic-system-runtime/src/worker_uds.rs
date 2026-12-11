@@ -2466,8 +2466,9 @@ mod tests {
 
         let dir = private_test_dir("trusted-positive-e2e");
         let path = dir.join("bacnet-a.sock");
-        let mut child = WorkerProcess::spawn(&executable, &[path.as_os_str().to_os_string()])
-            .expect("start the C Worker Data Plane client");
+        let (mut child, _containment) =
+            WorkerProcess::spawn(&executable, &[path.as_os_str().to_os_string()])
+                .expect("start the C Worker Data Plane client");
         let identity: ProcessIdentity = child
             .process_identity()
             .expect("capture the live C Worker process identity");
