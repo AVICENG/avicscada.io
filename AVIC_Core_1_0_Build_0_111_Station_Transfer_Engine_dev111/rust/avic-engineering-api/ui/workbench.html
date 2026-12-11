@@ -206,7 +206,6 @@ async function showDiscoveryPanel(node){
  if(!context||marker<0||parts[marker+1]!=="network"||parts[marker+3]!=="driver"){setConnection(false,"Не удалось определить Network/Driver scope");return}
  const networkId=parts[marker+2],driverId=parts[marker+4];
  const base='/api/v1/projects/'+encodeURIComponent(state.project)+'/';
- const stationNodeId="application/"+context.applicationId+"/station/"+context.stationId;
  $("activeTab").textContent="Device Manager";
  $("canvas").innerHTML='<div class="dm-shell"><div class="dm-heading"><div><div class="dm-eyebrow">NIAGARA-STYLE DRIVER MANAGER</div><h2>Device Manager</h2><p>Загрузка реальных записей Engineering Tree…</p></div></div></div>';
  try{
