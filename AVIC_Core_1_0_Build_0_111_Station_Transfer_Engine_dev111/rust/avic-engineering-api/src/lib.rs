@@ -953,6 +953,14 @@ mod tests {
         assert!(html.contains("treeCollapsed"));
         assert!(html.contains("dockCollapsed"));
         assert!(html.contains("localStorage.setItem"));
+        assert!(html.contains("networkManagerAction"));
+        assert!(html.contains("function showNetworkManagerPanel"));
+        assert!(html.contains("BACnet/IP"));
+        assert!(html.contains("BACnet MS/TP"));
+        assert!(html.contains("Modbus TCP"));
+        assert!(html.contains("Modbus RTU"));
+        assert!(html.contains("Network configuration API pending"));
+        assert!(html.contains("typed Network Configuration read/write endpoints"));
     }
 
     fn fixture_router() -> (Router, TempDir) {
