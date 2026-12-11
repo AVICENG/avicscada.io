@@ -201,7 +201,16 @@ impl CommandEngine {
         }
         self.generation = generation;
         self.epoch = epoch;
-        self.queue.clear();
+        while let Some(command_id) = self.queue.pop_front() {
+            if let Some(record) = self.records.get_mut(&command_id) {
+                record.outcome = CommandOutcome::RejectedBeforeDispatch(
+                    CommandReject::StaleGeneration {
+                        expected: generation,
+                        received: record.request.generation,
+                    },
+                );
+            }
+        }
         self.leases.clear();
         self.points.clear();
         Ok(())
@@ -336,6 +345,9 @@ impl CommandEngine {
                             received: record.request.generation,
                         });
                     }
+                    if record.request.epoch != self.epoch {
+                        return Err(CommandReject::InvalidEpoch);
+                    }
                     if point.sequence != record.request.expected_point_sequence {
                         return Err(CommandReject::StalePointSequence {
                             expected: point.sequence,
@@ -383,6 +395,15 @@ impl CommandEngine {
             .ok_or(CommandReject::UnknownCommand)?;
         if record.outcome != CommandOutcome::Dispatched {
             return Err(CommandReject::InvalidTransition);
+        }
+        if record.request.generation != self.generation {
+            return Err(CommandReject::StaleGeneration {
+                expected: self.generation,
+                received: record.request.generation,
+            });
+        }
+        if record.request.epoch != self.epoch {
+            return Err(CommandReject::InvalidEpoch);
         }
         record.device_acknowledgement = Some(acknowledgement);
         record.outcome = match acknowledgement {
@@ -686,6 +707,35 @@ mod tests {
         assert_eq!(point.sequence, 12);
         assert_eq!(point.observed_value, Some(json!(true)));
         assert_eq!(point.quality, CommandQuality::Good);
+    }
+
+    #[test]
+    fn higher_priority_command_fences_older_queued_command() {
+        let mut engine = engine();
+        engine.submit(request("cmd-low"), 100).unwrap();
+        let mut high = request("cmd-high");
+        high.priority = 9;
+        engine.submit(high, 100).unwrap();
+        let next = engine.take_next_for_dispatch(101).unwrap();
+        assert_eq!(next.request.command_id, "cmd-high");
+        assert_eq!(
+            engine.outcome("cmd-low").unwrap().outcome,
+            CommandOutcome::RejectedBeforeDispatch(CommandReject::PriorityLost)
+        );
+    }
+
+    #[test]
+    fn generation_activation_marks_queued_commands_rejected() {
+        let mut engine = engine();
+        engine.submit(request("cmd-1"), 100).unwrap();
+        engine.activate_generation(8, 4).unwrap();
+        assert_eq!(
+            engine.outcome("cmd-1").unwrap().outcome,
+            CommandOutcome::RejectedBeforeDispatch(CommandReject::StaleGeneration {
+                expected: 8,
+                received: 7,
+            })
+        );
     }
 
     #[test]
