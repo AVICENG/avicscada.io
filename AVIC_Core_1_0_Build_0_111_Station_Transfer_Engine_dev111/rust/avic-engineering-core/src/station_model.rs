@@ -998,6 +998,26 @@ mod tests {
     }
 
     #[test]
+    fn driver_protocol_configuration_must_match_manifest_and_transport() {
+        let mut document = fixture();
+        document.stations[0].networks[0].drivers[0].protocol_configuration = Some(
+            DriverProtocolConfiguration::ModbusTcp(
+                crate::driver_protocol_config::ModbusTcpSettings {
+                    tcp_port: 502,
+                    connect_timeout_ms: 2_000,
+                    response_timeout_ms: 1_000,
+                    retries: 1,
+                },
+            ),
+        );
+        assert!(matches!(
+            validate_station_document(&document),
+            Err(StationModelError::InvalidDriverProtocolConfiguration(message))
+                if message.contains("ProtocolMismatch")
+        ));
+    }
+
+    #[test]
     fn schema_v2_rejects_missing_protocol_configuration() {
         let mut value = serde_json::to_value(fixture()).unwrap();
         value["stations"][0]["networks"][0]["drivers"][0]
