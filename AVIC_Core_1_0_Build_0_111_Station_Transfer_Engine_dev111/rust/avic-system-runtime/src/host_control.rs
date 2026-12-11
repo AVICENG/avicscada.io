@@ -2488,9 +2488,7 @@ impl HostControlRequest {
                 // state machine. Direct dispatch must never block or bypass it.
                 Err("staged_start_dispatch_required")
             }
-            HostControlOperation::DiscoverBacnet { .. } => {
-                Err("discovery_requires_owner_dispatch")
-            }
+            HostControlOperation::DiscoverBacnet { .. } => Err("discovery_requires_owner_dispatch"),
             HostControlOperation::StopDriverInstance {
                 installation_id,
                 project_id,
@@ -2676,9 +2674,13 @@ mod dispatch_tests {
             "request_id":"discovery-01",
             "operation":"discover_bacnet",
             "payload":payload
-        })).unwrap();
+        }))
+        .unwrap();
         let parsed = HostControlRequest::parse(&bytes).unwrap();
-        assert!(matches!(parsed.operation, HostControlOperation::DiscoverBacnet { .. }));
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::DiscoverBacnet { .. }
+        ));
 
         let mut invalid: Value = serde_json::from_slice(&bytes).unwrap();
         invalid["payload"]["timeout_ms"] = Value::from(99);
