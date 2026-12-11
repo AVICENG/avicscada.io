@@ -10,7 +10,7 @@ use crate::host_resource_inventory::HostResourceInventory;
 use serde_json::Value;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -87,7 +87,7 @@ impl RemoteHostControlClient {
             ));
         }
 
-        let mut stream = UnixStream::connect(Path::new(&self.config.socket_path))?;
+        let mut stream = UnixStream::connect(&self.config.socket_path)?;
         stream.set_read_timeout(Some(self.config.request_timeout))?;
         stream.set_write_timeout(Some(self.config.request_timeout))?;
         write_frame(&mut stream, &body)?;
@@ -126,7 +126,7 @@ impl RemoteHostControlClient {
         object
             .get("result")
             .cloned()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Runtime Host result is missing"))
+            .ok_or_else(|| {\n                io::Error::new(io::ErrorKind::InvalidData, "Runtime Host result is missing")\n            })
     }
 }
 
@@ -176,7 +176,10 @@ mod tests {
     fn config_rejects_relative_paths_and_unbounded_timeouts() {
         assert!(RemoteHostControlConfig::new("runtime.sock", Duration::from_secs(1)).is_err());
         assert!(RemoteHostControlConfig::new("/run/avic/runtime.sock", Duration::ZERO).is_err());
-        assert!(RemoteHostControlConfig::new("/run/avic/runtime.sock", Duration::from_secs(31)).is_err());
+        assert!(
+            RemoteHostControlConfig::new("/run/avic/runtime.sock", Duration::from_secs(31))
+                .is_err()
+        );
     }
 
     #[test]
@@ -188,5 +191,35 @@ mod tests {
         .expect("valid remote Host Control configuration");
         assert_eq!(config.socket_path, PathBuf::from("/run/avic/runtime.sock"));
         assert_eq!(config.request_timeout, Duration::from_secs(5));
+    }
+
+    #[test]
+    fn framed_request_round_trips_over_local_socket() {
+        let (mut writer, mut reader) = UnixStream::pair().expect("socket pair");
+        let body = br#"{"operation":"list_host_resources"}"#;
+        write_frame(&mut writer, body).expect("write bounded frame");
+        assert_eq!(
+            read_frame(&mut reader).expect("read bounded frame"),
+            Some(body.to_vec())
+        );
+    }
+
+    #[test]
+    fn frame_reader_rejects_oversized_response_before_allocation() {
+        let (mut writer, mut reader) = UnixStream::pair().expect("socket pair");
+        writer
+            .write_all(&((MAX_FRAME_BYTES as u32) + 1).to_be_bytes())
+            .expect("write oversized length");
+        let error = read_frame(&mut reader).expect_err("oversized frame must fail");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn frame_reader_rejects_truncated_header() {
+        let (mut writer, mut reader) = UnixStream::pair().expect("socket pair");
+        writer.write_all(&[0, 0]).expect("write partial header");
+        drop(writer);
+        let error = read_frame(&mut reader).expect_err("truncated header must fail");
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
     }
 }
