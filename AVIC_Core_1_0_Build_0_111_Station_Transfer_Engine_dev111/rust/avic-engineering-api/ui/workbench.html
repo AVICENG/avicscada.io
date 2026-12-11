@@ -212,11 +212,12 @@ async function showDiscoveryPanel(node){
   const detailsUrl=base+'applications/'+encodeURIComponent(context.applicationId)+'/stations/'+encodeURIComponent(context.stationId)+'/networks/'+encodeURIComponent(networkId)+'/drivers/'+encodeURIComponent(driverId);
   const childrenUrl=base+'tree/children?limit=200&parent_id=';
   const inboxUrl=base+'applications/'+encodeURIComponent(context.applicationId)+'/stations/'+encodeURIComponent(context.stationId)+'/discovery/inbox';
-  const [details,driverPage,observations]=await Promise.all([
+  const [details,driverPage,inboxObservations]=await Promise.all([
    request(detailsUrl),
    request(childrenUrl+encodeURIComponent(node.node_id)),
    request(inboxUrl)
   ]);
+  const observations=(inboxObservations||[]).filter(item=>item.source_driver_id===driverId);
   const devices=(driverPage.nodes||[]).filter(item=>item.kind==="device");
   devices.forEach(item=>state.nodes.set(item.node_id,item));
   const observationRows=observations.map((item,index)=>{
