@@ -18,7 +18,8 @@ use crate::tree_api::{
 };
 use crate::{
     station_model::{
-        DiscoveryObservation, DriverInstance, DriverManifest, Network, NetworkConfiguration, Point, PointOwner,
+        DiscoveryObservation, DriverInstance, DriverManifest, Network, NetworkConfiguration, Point,
+        PointOwner,
     },
     BlockTypeRegistry,
 };
@@ -517,6 +518,54 @@ mod tests {
             breadcrumbs.last().unwrap().node_id,
             "application/scada-app/station/station-a"
         );
+        drop(service);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+
+    #[test]
+    fn station_network_details_returns_typed_configuration_and_revisions() {
+        let (registry, project, root) = fixture();
+        let store = DurableProjectStore::open(&root).unwrap();
+        store.create(project, "engineer-a", &registry).unwrap();
+        let mut document = station_fixture();
+        document.stations[0].networks.push(Network {
+            id: "network-a".into(),
+            name: "BACnet IP".into(),
+            revision: 7,
+            kind: NetworkKind::Ip,
+            configuration: Some(NetworkConfiguration::Ip(
+                crate::station_model::NetworkIpConfiguration {
+                    adapter_id: Some("adapter-host-a".into()),
+                },
+            )),
+            drivers: vec![],
+        });
+        store
+            .create_station_domain(document, "engineer-a", &registry)
+            .unwrap();
+        let service = EngineeringTreeReadService::new(store, registry);
+
+        let details = service
+            .station_network_details("site-a", "scada-app", "station-a", "network-a")
+            .unwrap()
+            .unwrap();
+        assert_eq!(details.application_revision, 1);
+        assert_eq!(details.station_revision, 1);
+        assert_eq!(details.network.revision, 7);
+        assert_eq!(
+            details.network.configuration,
+            Some(NetworkConfiguration::Ip(
+                crate::station_model::NetworkIpConfiguration {
+                    adapter_id: Some("adapter-host-a".into()),
+                }
+            ))
+        );
+        assert!(service
+            .station_network_details("site-a", "scada-app", "station-a", "missing")
+            .unwrap()
+            .is_none());
+
         drop(service);
         std::fs::remove_dir_all(root).unwrap();
     }
