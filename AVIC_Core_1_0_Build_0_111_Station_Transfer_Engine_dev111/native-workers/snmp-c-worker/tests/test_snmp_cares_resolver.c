@@ -55,7 +55,7 @@ static void test_absolute_deadline_cancels_and_drains(void) {
     memset(&result, 0, sizeof(result));
     result.resolver = &resolver;
     assert(avic_snmp_cares_resolver_init(&resolver, 12u, 13u) == AVIC_SNMP_CARES_OK);
-    assert(avic_snmp_cares_resolver_submit(&resolver, "deadline.invalid", &token,
+    assert(avic_snmp_cares_resolver_submit(&resolver, "127.0.0.1", &token,
                                            on_result, &result) == AVIC_SNMP_CARES_OK);
     assert(avic_snmp_cares_resolver_step(&resolver, 0u) == AVIC_SNMP_CARES_CANCELLED);
     assert(result.called == 1);
