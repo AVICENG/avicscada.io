@@ -58,7 +58,7 @@
     </section>
   </section>
 </main>
-<div class="context-menu" id="contextMenu" hidden><button data-action="open">Открыть</button><button data-action="inspect">Свойства</button><button id="discoverAction" data-action="discover" hidden>Обнаружить устройства…</button><button id="pointManagerAction" data-action="point-manager" hidden>Point Manager…</button><button data-action="copy">Копировать ID</button></div>
+<div class="context-menu" id="contextMenu" hidden><button data-action="open">Открыть</button><button data-action="inspect">Свойства</button><button id="driverManagerAction" data-action="driver-manager" hidden>Driver Manager…</button><button id="discoverAction" data-action="discover" hidden>Обнаружить устройства…</button><button id="pointManagerAction" data-action="point-manager" hidden>Point Manager…</button><button data-action="copy">Копировать ID</button></div>
 <footer class="status"><span><i class="dot" id="connectionDot"></i><span id="connectionText">API не подключён</span></span><span id="projectStatus">Проект: —</span><span class="spacer"></span><span>AVIC Workbench · HTML5</span><span id="version">Engineering API v1</span></footer>
 </div>
 <script>
@@ -148,7 +148,37 @@
    renderInspector(node);if(state.dockTab==="watch")loadWatch();
    applyLanguage();
  }
- function showContextMenu(node,x,y){const menu=$("contextMenu");menu.hidden=false;menu.dataset.nodeId=node.node_id;$("discoverAction").hidden=node.kind!=="driver_instance";$("pointManagerAction").hidden=node.kind!=="driver_instance";menu.style.left=Math.min(x,innerWidth-205)+"px";menu.style.top=Math.min(y,innerHeight-145)+"px"}
+ function showContextMenu(node,x,y){const menu=$("contextMenu");menu.hidden=false;menu.dataset.nodeId=node.node_id;$("driverManagerAction").hidden=node.kind!=="driver_instance";$("discoverAction").hidden=node.kind!=="driver_instance";$("pointManagerAction").hidden=node.kind!=="driver_instance";menu.style.left=Math.min(x,innerWidth-205)+"px";menu.style.top=Math.min(y,innerHeight-145)+"px"}
+ async function showDriverManagerPanel(node){
+ const context=stationContext(node),parts=node.node_id.split("/"),marker=parts.indexOf("networks");
+ if(!context||marker<0||parts[marker+1]!=="network"||parts[marker+3]!=="driver"){setConnection(false,"Не удалось определить Network/Driver scope");return}
+ const networkId=parts[marker+2],driverId=parts[marker+4];
+ const base="/api/v1/projects/"+encodeURIComponent(state.project)+"/applications/"+encodeURIComponent(context.applicationId)+"/stations/"+encodeURIComponent(context.stationId);
+ const url=base+"/networks/"+encodeURIComponent(networkId)+"/drivers/"+encodeURIComponent(driverId);
+ $("activeTab").textContent="Driver Manager";
+ $("canvas").innerHTML='<div class="dm-shell"><div class="dm-heading"><div><div class="dm-eyebrow">STATION / NETWORK / DRIVER</div><h2>Driver Manager</h2><p>Загрузка профиля драйвера из канонического Rust Engineering API…</p></div></div></div>';
+ try{
+  const details=await request(url),driver=details.driver||{},manifest=details.manifest||{};
+  const runtime=details.supervisor_runtime||details.worker_runtime||details.runtime||{};
+  const supported=Array.isArray(details.supported_transports)?details.supported_transports:(Array.isArray(manifest.supported_transports)?manifest.supported_transports:[]);
+  const physical=Array.isArray(details.physical_points)?details.physical_points:[];
+  const devices=Array.isArray(details.devices)?details.devices:[];
+  const points=Array.isArray(details.points)?details.points:[];
+  const field=(label,value)=>'<div class="property"><span class="key">'+esc(label)+'</span><span class="value">'+esc(value===undefined||value===null||value===""?"—":typeof value==="object"?JSON.stringify(value):String(value))+'</span></div>';
+  $("canvas").innerHTML='<div class="dm-shell"><div class="dm-heading"><div><div class="dm-eyebrow">STATION / NETWORK / DRIVER</div><h2>Driver Manager</h2><p>Профиль, транспорт, состав устройств и состояние Worker. Панель только читает подтверждённые данные Rust API.</p></div><div class="dm-driver-state"><span class="dot"></span><span>'+esc(driver.name||node.display_name)+' · '+esc(manifest.protocol||"protocol unknown")+'</span></div></div>'+
+   '<div class="dm-toolbar"><div class="dm-context"><span>Сеть</span><strong>'+esc(details.network_name||networkId)+'</strong><span class="dm-sep">/</span><span>Driver ID</span><strong>'+esc(driver.id||driverId)+'</strong></div><div class="dm-actions"><button id="driver-refresh">Обновить</button><button id="driver-devices">Device Manager</button><button id="driver-points">Point Manager</button></div></div>'+
+   '<div class="dm-columns"><section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Driver Properties</strong><small>Manifest и конфигурация транспортного профиля</small></div></div><div class="inspector-section">' +
+   field("Driver",driver.name||node.display_name)+field("Driver ID",driver.id||driverId)+field("Revision",driver.revision??node.object_revision)+field("Protocol",manifest.protocol)+field("Manifest version",manifest.version)+field("Transport",details.transport??manifest.transport)+field("Supported transports",supported.join(", ")||"—")+field("Network",details.network_name||networkId)+'</div></section>'+
+   '<section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Inventory & Diagnostics</strong><small>Счётчики и снимок состояния без управляющих команд</small></div></div><div class="inspector-section">' +
+   field("Configured devices",devices.length)+field("Physical points",physical.length)+field("Driver points",points.length)+field("Runtime",runtime.state||runtime.status||"not reported")+field("Generation",runtime.generation)+field("Epoch",runtime.epoch)+field("Lease",runtime.lease_state||runtime.lease)+field("Last error",runtime.last_error)+field("Runtime details",runtime)+'</div></section></div>'+
+   '<div class="dm-result" role="status">Read-only Driver Manager. Start/Stop, transport changes and commissioning remain unavailable until typed Rust Supervisor commands, authorization, generation fencing, CAS and audit are connected.</div></div>';
+  $("driver-refresh").addEventListener("click",()=>showDriverManagerPanel(node));
+  $("driver-devices").addEventListener("click",()=>showDiscoveryPanel(node));
+  $("driver-points").addEventListener("click",()=>showPointManagerPanel(node));
+  const inspector=$("inspector");if(inspector){inspector.innerHTML='<div class="inspector-section"><div class="inspector-title">Driver Property Sheet</div>'+field("Name",driver.name||node.display_name)+field("Driver ID",driver.id||driverId)+field("Protocol",manifest.protocol)+field("Transport",details.transport??manifest.transport)+field("Revision",driver.revision??node.object_revision)+'</div>'}
+  applyLanguage();
+ }catch(error){$("canvas").innerHTML='<div class="discovery-panel"><h2>Driver Manager</h2><p class="discovery-error">'+esc(error.message)+'</p></div>';setConnection(false,error.message)}
+ }
  async function showPointManagerPanel(node){
  const context=stationContext(node),parts=node.node_id.split("/"),marker=parts.indexOf("networks");
  if(!context||marker<0||parts[marker+1]!=="network"||parts[marker+3]!=="driver"){setConnection(false,"Не удалось определить Network/Driver scope");return}
@@ -239,7 +269,7 @@ async function showDiscoveryPanel(node){
  }catch(error){$("canvas").innerHTML='<div class="discovery-panel"><h2>Device Manager</h2><p class="discovery-error">'+esc(error.message)+'</p></div>';setConnection(false,error.message)}
 }
 document.addEventListener("click",e=>{if(!e.target.closest("#contextMenu")&&!e.target.closest(".node-more"))$("contextMenu").hidden=true});
- $("contextMenu").addEventListener("click",async e=>{const action=e.target.dataset.action;if(!action)return;const node=state.nodes.get($("contextMenu").dataset.nodeId);$("contextMenu").hidden=true;if(!node)return;if(action==="open"||action==="inspect")selectNode(node);if(action==="discover")showDiscoveryPanel(node);if(action==="point-manager")showPointManagerPanel(node);if(action==="copy"){try{await navigator.clipboard.writeText(node.node_id);setConnection(true,"ID скопирован")}catch(_){setConnection(false,"Копирование недоступно в этом контексте")}}});
+ $("contextMenu").addEventListener("click",async e=>{const action=e.target.dataset.action;if(!action)return;const node=state.nodes.get($("contextMenu").dataset.nodeId);$("contextMenu").hidden=true;if(!node)return;if(action==="open"||action==="inspect")selectNode(node);if(action==="driver-manager")showDriverManagerPanel(node);if(action==="discover")showDiscoveryPanel(node);if(action==="point-manager")showPointManagerPanel(node);if(action==="copy"){try{await navigator.clipboard.writeText(node.node_id);setConnection(true,"ID скопирован")}catch(_){setConnection(false,"Копирование недоступно в этом контексте")}}});
  async function openProject(){
    const id=$("projectId").value.trim();if(!id)return;
    state.project=id;state.nodes.clear();state.expanded.clear();state.selected=null;state.station=null;state.watchRequestId++;
