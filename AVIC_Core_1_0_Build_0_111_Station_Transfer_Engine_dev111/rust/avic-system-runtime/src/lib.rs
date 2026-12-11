@@ -5,6 +5,9 @@
 //! Protocol codecs remain separate, versioned C Worker components; physical
 //! commands are admitted only through the dedicated Command Gateway/Engine.
 
+pub mod acquisition_dispatch;
+pub mod acquisition_plan;
+pub mod acquisition_scheduler;
 pub mod ai_point_context;
 pub mod command_admission;
 pub mod command_channel;
