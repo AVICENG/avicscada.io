@@ -8,14 +8,14 @@
 use crate::acquisition_dispatch::{AcquisitionDispatch, AcquisitionReadOutcome, WorkerReadProfile};
 use crate::acquisition_scheduler::AcquisitionTransport;
 use crate::host_control::{
-    host_control_error_response_bytes, HostControlError, HostControlOperation,
+    host_control_error_response_bytes, host_control_success_response_bytes, HostControlError, HostControlOperation,
     HostControlProvisioningDeps, HostControlRequest, StagedStartDriverInstance,
     MAX_HOST_CONTROL_FRAME_BYTES,
 };
 use crate::host_generation_ledger::HostGenerationLedger;
 use crate::host_instance_table::HostInstanceState;
 use crate::host_instance_table::HostInstanceTable;
-use crate::ipc::IpcEnvelope;
+use crate::ipc::{IpcEnvelope, WorkerScope};
 use crate::worker_registry::WorkerRegistry;
 use crate::WorkerSupervisor;
 use serde_json::Value;
@@ -428,6 +428,7 @@ fn run_dispatcher_with_watchdog<F>(
     let mut pending_starts: BTreeMap<String, PendingStart> = BTreeMap::new();
     let mut pending_acquisition_reads: BTreeMap<(String, String), PendingAcquisitionRead> =
         BTreeMap::new();
+    let mut pending_discoveries: BTreeMap<(String, String), PendingDiscovery> = BTreeMap::new();
 
     'dispatcher: loop {
         let mut watchdog_events = watchdog_tick(&mut supervisor);
@@ -728,6 +729,16 @@ fn run_dispatcher_with_watchdog<F>(
 struct PendingAcquisitionRead {
     dispatch: AcquisitionDispatch,
     request_message_id: String,
+    deadline: Instant,
+}
+
+struct PendingDiscovery {
+    request_id: String,
+    version: u64,
+    response: SyncSender<Result<Vec<u8>, HostControlError>>,
+    expected_scope: WorkerScope,
+    generation: u64,
+    max_devices: u32,
     deadline: Instant,
 }
 
