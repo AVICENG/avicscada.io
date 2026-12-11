@@ -871,6 +871,12 @@ mod tests {
                         host: "127.0.0.1".into(),
                         port: 47808,
                     },
+                    protocol_configuration: Some(
+                        crate::driver_protocol_config::DriverProtocolConfiguration::Unconfigured {
+                            protocol_id: "bacnet".into(),
+                            transport: crate::station_model::TransportKind::Ip,
+                        },
+                    ),
                     devices: vec![],
                 }],
             });
