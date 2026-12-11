@@ -205,12 +205,11 @@ impl CommandEngine {
         self.epoch = epoch;
         while let Some(command_id) = self.queue.pop_front() {
             if let Some(record) = self.records.get_mut(&command_id) {
-                record.outcome = CommandOutcome::RejectedBeforeDispatch(
-                    CommandReject::StaleGeneration {
+                record.outcome =
+                    CommandOutcome::RejectedBeforeDispatch(CommandReject::StaleGeneration {
                         expected: generation,
                         received: record.request.generation,
-                    },
-                );
+                    });
             }
         }
         self.leases.clear();
