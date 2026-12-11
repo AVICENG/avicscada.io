@@ -9,7 +9,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const STATION_MODEL_SCHEMA_VERSION: u16 = 1;
+use crate::driver_protocol_config::DriverProtocolConfiguration;
+
+pub const STATION_MODEL_SCHEMA_VERSION: u16 = 2;
 pub const MAX_STATION_ENTITIES: usize = 100_000;
 pub const MAX_MODEL_ID_BYTES: usize = 128;
 pub const MAX_STATION_DOCUMENT_BYTES: usize = 32 * 1024 * 1024;
@@ -102,6 +104,10 @@ pub struct DriverInstance {
     pub manifest_id: String,
     pub manifest_version: u16,
     pub transport: TransportBinding,
+    /// Protocol-specific settings are explicit and separate from the generic transport endpoint.
+    /// None is accepted only as a legacy decode state and rejected by v2 validation.
+    #[serde(default)]
+    pub protocol_configuration: Option<DriverProtocolConfiguration>,
     pub devices: Vec<Device>,
 }
 
@@ -303,6 +309,8 @@ pub enum StationModelError {
         driver_id: String,
     },
     InvalidTransport(String),
+    MissingDriverProtocolConfiguration(String),
+    InvalidDriverProtocolConfiguration(String),
     InvalidDeviceAddress(String),
     ConflictingDeviceAddress {
         driver_id: String,
@@ -434,6 +442,18 @@ pub fn validate_station_document(
                     });
                 }
                 validate_transport(&driver.transport, &driver.id)?;
+                let protocol_configuration =
+                    driver.protocol_configuration.as_ref().ok_or_else(|| {
+                        StationModelError::MissingDriverProtocolConfiguration(driver.id.clone())
+                    })?;
+                protocol_configuration
+                    .validate_for_manifest(&manifest.protocol.0, transport)
+                    .map_err(|error| {
+                        StationModelError::InvalidDriverProtocolConfiguration(format!(
+                            "{}: {:?}",
+                            driver.id, error
+                        ))
+                    })?;
                 let mut addresses = BTreeSet::new();
                 for device in &driver.devices {
                     validate_identity(&mut ids, &device.id, &device.name, device.revision)?;
@@ -629,14 +649,66 @@ pub fn encode_station_document(
 }
 
 /// Decode untrusted Station configuration and validate all canonical links.
+///
+/// Schema v1 is migrated deterministically in memory. Legacy driver settings are
+/// never inferred from generic host/port values: each becomes explicit
+/// Unconfigured(protocol_id, transport). Reads do not rewrite stored files;
+/// the next authorized CAS commit persists the v2 representation.
 pub fn decode_station_document(bytes: &[u8]) -> Result<StationDomainDocument, StationModelError> {
     if bytes.len() > MAX_STATION_DOCUMENT_BYTES {
         return Err(StationModelError::DocumentTooLarge);
     }
-    let document: StationDomainDocument = serde_json::from_slice(bytes)
+    let header: serde_json::Value = serde_json::from_slice(bytes)
         .map_err(|error| StationModelError::Serialization(error.to_string()))?;
-    validate_station_document(&document)?;
-    Ok(document)
+    let schema_version = header
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|value| u16::try_from(value).ok())
+        .ok_or_else(|| {
+            StationModelError::Serialization("missing or invalid Station schema_version".into())
+        })?;
+    match schema_version {
+        1 => {
+            let mut document: StationDomainDocument = serde_json::from_value(header)
+                .map_err(|error| StationModelError::Serialization(error.to_string()))?;
+            migrate_station_v1_to_v2(&mut document)?;
+            validate_station_document(&document)?;
+            Ok(document)
+        }
+        STATION_MODEL_SCHEMA_VERSION => {
+            let document: StationDomainDocument = serde_json::from_value(header)
+                .map_err(|error| StationModelError::Serialization(error.to_string()))?;
+            validate_station_document(&document)?;
+            Ok(document)
+        }
+        version => Err(StationModelError::UnsupportedSchema(version)),
+    }
+}
+
+fn migrate_station_v1_to_v2(document: &mut StationDomainDocument) -> Result<(), StationModelError> {
+    for station in &mut document.stations {
+        for network in &mut station.networks {
+            for driver in &mut network.drivers {
+                let manifest = document
+                    .driver_catalog
+                    .iter()
+                    .find(|manifest| {
+                        manifest.id == driver.manifest_id
+                            && manifest.version == driver.manifest_version
+                    })
+                    .ok_or_else(|| StationModelError::UnknownManifest {
+                        driver_id: driver.id.clone(),
+                        manifest_id: driver.manifest_id.clone(),
+                    })?;
+                driver.protocol_configuration = Some(DriverProtocolConfiguration::Unconfigured {
+                    protocol_id: manifest.protocol.0.clone(),
+                    transport: driver.transport.kind(),
+                });
+            }
+        }
+    }
+    document.schema_version = STATION_MODEL_SCHEMA_VERSION;
+    Ok(())
 }
 
 fn validate_identity(
@@ -805,6 +877,10 @@ mod tests {
                             host: "10.0.0.10".into(),
                             port: 47808,
                         },
+                        protocol_configuration: Some(DriverProtocolConfiguration::Unconfigured {
+                            protocol_id: "bacnet".into(),
+                            transport: TransportKind::Ip,
+                        }),
                         devices: vec![Device {
                             id: "device-a".into(),
                             name: "AHU Controller".into(),
@@ -870,6 +946,94 @@ mod tests {
             }],
             discovery_inbox: vec![],
         }
+    }
+
+    #[test]
+    fn dispatch_rejects_unknown_schema_before_payload_deserialization() {
+        let mut value = serde_json::to_value(fixture()).unwrap();
+        value["schema_version"] = serde_json::json!(3);
+        value["stations"] = serde_json::json!("not-a-station-array");
+        let bytes = serde_json::to_vec(&value).unwrap();
+        assert_eq!(
+            decode_station_document(&bytes),
+            Err(StationModelError::UnsupportedSchema(3))
+        );
+    }
+
+    #[test]
+    fn schema_v1_migrates_to_explicit_unconfigured_without_guessing_settings() {
+        let original = fixture();
+        let mut value = serde_json::to_value(&original).unwrap();
+        value["schema_version"] = serde_json::json!(1);
+        value["stations"][0]["networks"][0]["drivers"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("protocol_configuration");
+        let bytes = serde_json::to_vec(&value).unwrap();
+
+        let migrated = decode_station_document(&bytes).unwrap();
+        assert_eq!(migrated.schema_version, STATION_MODEL_SCHEMA_VERSION);
+        assert_eq!(
+            migrated.stations[0].networks[0].drivers[0].protocol_configuration,
+            Some(DriverProtocolConfiguration::Unconfigured {
+                protocol_id: "bacnet".into(),
+                transport: TransportKind::Ip,
+            })
+        );
+        assert_eq!(migrated.stations[0].points, original.stations[0].points);
+        assert_eq!(
+            migrated.stations[0].networks[0].drivers[0].devices,
+            original.stations[0].networks[0].drivers[0].devices
+        );
+        let encoded = encode_station_document(&migrated).unwrap();
+        assert_eq!(decode_station_document(&encoded).unwrap(), migrated);
+    }
+
+    #[test]
+    fn driver_protocol_configuration_must_match_manifest_and_transport() {
+        let mut document = fixture();
+        document.stations[0].networks[0].drivers[0].protocol_configuration =
+            Some(DriverProtocolConfiguration::ModbusTcp(
+                crate::driver_protocol_config::ModbusTcpSettings {
+                    tcp_port: 502,
+                    connect_timeout_ms: 2_000,
+                    response_timeout_ms: 1_000,
+                    retries: 1,
+                },
+            ));
+        assert!(matches!(
+            validate_station_document(&document),
+            Err(StationModelError::InvalidDriverProtocolConfiguration(message))
+                if message.contains("ProtocolMismatch")
+        ));
+    }
+
+    #[test]
+    fn schema_v2_rejects_missing_protocol_configuration() {
+        let mut value = serde_json::to_value(fixture()).unwrap();
+        value["stations"][0]["networks"][0]["drivers"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("protocol_configuration");
+        let bytes = serde_json::to_vec(&value).unwrap();
+        assert!(matches!(
+            decode_station_document(&bytes),
+            Err(StationModelError::MissingDriverProtocolConfiguration(id)) if id == "driver-a"
+        ));
+    }
+
+    #[test]
+    fn dispatch_rejects_missing_or_non_integer_schema_header() {
+        let missing = br#"{"project_id":"p"}"#;
+        assert!(matches!(
+            decode_station_document(missing),
+            Err(StationModelError::Serialization(_))
+        ));
+        let invalid = br#"{"schema_version":"1"}"#;
+        assert!(matches!(
+            decode_station_document(invalid),
+            Err(StationModelError::Serialization(_))
+        ));
     }
 
     #[test]
