@@ -959,6 +959,10 @@ mod tests {
         assert!(html.contains("BACnet MS/TP"));
         assert!(html.contains("Modbus TCP"));
         assert!(html.contains("Modbus RTU"));
+        assert!(html.contains("Protocol Property Sheets"));
+        assert!(html.contains("Configuration owner"));
+        assert!(html.contains("Настройки принадлежат Driver Instance"));
+        assert!(!html.contains("Transport Property Sheets"));
         assert!(html.contains("Network configuration API pending"));
         assert!(html.contains("typed Network Configuration read/write endpoints"));
         assert!(html.contains("function showDriverManagerPanel"));
