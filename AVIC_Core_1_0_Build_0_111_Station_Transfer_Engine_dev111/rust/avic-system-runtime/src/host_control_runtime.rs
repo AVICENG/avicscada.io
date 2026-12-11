@@ -717,7 +717,7 @@ fn run_dispatcher_with_watchdog<F>(
                                                 response,
                                                 expected_scope,
                                                 generation,
-                                                max_devices: discovery_request.max_devices,
+                                                request: discovery_request,
                                                 deadline,
                                             },
                                         );
@@ -808,7 +808,7 @@ struct PendingDiscovery {
     response: SyncSender<Result<Vec<u8>, HostControlError>>,
     expected_scope: WorkerScope,
     generation: u64,
-    max_devices: u32,
+    request: crate::discovery_dispatch::BacnetDiscoveryRequest,
     deadline: Instant,
 }
 
@@ -1099,7 +1099,7 @@ fn pump_acquisition_dispatch(
                     &entry.expected_scope,
                     entry.generation,
                     correlation_id,
-                    entry.max_devices,
+                    &entry.request,
                 );
                 let response = match result {
                     Ok(reply) => {
