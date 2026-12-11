@@ -228,6 +228,53 @@ impl TransactionalEngineeringStore {
     /// IDs are idempotent. The expected-parent commit is the concurrency fence:
     /// if another engineering writer commits first, this operation fails closed
     /// and the caller must reload and reconcile rather than overwrite that edit.
+    /// Resolve the unique Application owning a Station and append observations
+    /// through the same transactional CAS path. Ambiguous Station IDs fail closed.
+    pub fn append_discovery_observations_for_station(
+        &self,
+        project_id: &str,
+        station_id: &str,
+        observations: &[DiscoveryObservation],
+        registry: &BlockTypeRegistry,
+    ) -> Result<String, EngineeringSnapshotStoreError> {
+        let (_, snapshot, _) = self.load_current(registry)?.ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Discovery Inbox requires an existing committed configuration".into(),
+            )
+        })?;
+        let mut application_id = None;
+        for document in snapshot
+            .stations
+            .iter()
+            .filter(|document| document.project_id == project_id)
+        {
+            if document
+                .stations
+                .iter()
+                .any(|station| station.id == station_id)
+                && application_id
+                    .replace(document.application_id.clone())
+                    .is_some()
+            {
+                return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station ID is ambiguous within Project".into(),
+                ));
+            }
+        }
+        let application_id = application_id.ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Discovery Inbox Station does not exist in Project".into(),
+            )
+        })?;
+        self.append_discovery_observations(
+            project_id,
+            &application_id,
+            station_id,
+            observations,
+            registry,
+        )
+    }
+
     pub fn append_discovery_observations(
         &self,
         project_id: &str,
