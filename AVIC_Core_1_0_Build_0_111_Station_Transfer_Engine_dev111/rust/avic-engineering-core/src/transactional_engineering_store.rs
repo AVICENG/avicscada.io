@@ -980,6 +980,9 @@ mod tests {
         snapshot.project.revision = 2;
         snapshot.project.applications[0].revision = 2;
         snapshot.stations[0].application_revision = 2;
+        snapshot.bindings[0].project_revision = 2;
+        snapshot.bindings[0].application_revision = 2;
+        snapshot.bindings[0].revision = 2;
         let second = store
             .commit(
                 "generation-security-2",
