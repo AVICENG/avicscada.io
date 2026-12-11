@@ -230,9 +230,7 @@ mod tests {
         })
         .expect("bind production UDS transport");
         let server_shutdown = Arc::clone(&shutdown);
-        let server_thread = std::thread::spawn(move || {
-            server.run(client, server_shutdown)
-        });
+        let server_thread = std::thread::spawn(move || server.run(client, server_shutdown));
 
         let config = RemoteHostControlConfig::new(&socket_path, Duration::from_secs(5))
             .expect("configure remote Runtime Host client");
