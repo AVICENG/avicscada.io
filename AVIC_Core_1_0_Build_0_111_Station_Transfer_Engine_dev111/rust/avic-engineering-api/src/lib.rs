@@ -13,7 +13,7 @@
 use avic_engineering_core::{
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
-    station_model::{DriverInstance, DriverManifest, NetworkKind, Point},
+    station_model::{DiscoveryObservation, DriverInstance, DriverManifest, NetworkKind, Point},
     transactional_engineering_store::TransactionalEngineeringStore,
     tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
     BlockTypeRegistry,
@@ -54,6 +54,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const TREE_READ_SCOPE: &str = "engineering.tree.read";
 const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
 const DRIVER_READ_SCOPE: &str = "engineering.driver.read";
+const DISCOVERY_READ_SCOPE: &str = "engineering.discovery.read";
 const MAX_RUNTIME_POINT_IDS: usize = MAX_POINT_SNAPSHOT_PAGE;
 const MAX_REGISTERED_RUNTIME_STATIONS: usize = 4_096;
 
@@ -460,6 +461,10 @@ pub fn router_with_runtime_registry(
             "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/runtime/points",
             get(runtime_points),
         )
+        .route(
+            "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/discovery/inbox",
+            get(discovery_inbox),
+        )
         .with_state(state)
         .layer(middleware::from_fn(require_tree_read_scope))
 }
@@ -676,6 +681,32 @@ async fn driver_interface(
         manifest: details.manifest,
         points: details.points,
     }))
+}
+
+async fn discovery_inbox(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, application_id, station_id)): Path<(String, String, String)>,
+) -> Result<Json<Vec<DiscoveryObservation>>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    require_project_access(&principal, &project_id)?;
+    if !principal.scopes.contains(DISCOVERY_READ_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    run_read(state.clone(), move || {
+        state.tree.station_discovery_inbox(&project_id, &application_id, &station_id)
+            .and_then(|observations| {
+                observations.ok_or_else(|| {
+                    EngineeringTreeReadError::Projection(TreeError::UnknownNode(format!(
+                        "station/{}/{}", application_id, station_id
+                    )))
+                })
+            })
+    })
+    .await
+    .map(Json)
 }
 
 async fn runtime_points(
