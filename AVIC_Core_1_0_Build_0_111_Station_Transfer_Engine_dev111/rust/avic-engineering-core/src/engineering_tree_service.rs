@@ -41,6 +41,16 @@ pub struct StationPointCatalog {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StationNetworkDetails {
+    pub project_id: String,
+    pub application_id: String,
+    pub station_id: String,
+    pub application_revision: u64,
+    pub station_revision: u64,
+    pub network: Network,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StationDriverDetails {
     pub project_id: String,
     pub application_id: String,
@@ -226,6 +236,45 @@ impl EngineeringTreeReadService {
         Ok(Some(observations))
     }
 
+    /// Resolve one configured Network and its typed host-resource selection
+    /// from a single committed Project/Station snapshot.
+    pub fn station_network_details(
+        &self,
+        project_id: &str,
+        application_id: &str,
+        station_id: &str,
+        network_id: &str,
+    ) -> Result<Option<StationNetworkDetails>, EngineeringTreeReadError> {
+        let snapshot = self.load_snapshot(project_id)?;
+        let Some(document) = snapshot.station_documents.iter().find(|document| {
+            document.project_id == project_id && document.application_id == application_id
+        }) else {
+            return Ok(None);
+        };
+        let Some(station) = document
+            .stations
+            .iter()
+            .find(|station| station.id == station_id)
+        else {
+            return Ok(None);
+        };
+        let Some(network) = station
+            .networks
+            .iter()
+            .find(|network| network.id == network_id)
+        else {
+            return Ok(None);
+        };
+        Ok(Some(StationNetworkDetails {
+            project_id: document.project_id.clone(),
+            application_id: document.application_id.clone(),
+            station_id: station.id.clone(),
+            application_revision: document.application_revision,
+            station_revision: station.revision,
+            network: network.clone(),
+        }))
+    }
+
     /// Resolve one configured Driver and its exact manifest from one persisted
     /// Project/Station snapshot. No Worker runtime state is inferred here.
     pub fn station_driver_details(
@@ -309,10 +358,10 @@ mod tests {
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
         standard_logic_block_registry,
         station_model::{
-            Device, DriverInstance, DriverManifest, Network, NetworkKind, Point, PointAccess,
-            PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics, ScalarType,
-            Station, StationDomainDocument, TransportBinding, TransportKind, UnitDimension,
-            STATION_MODEL_SCHEMA_VERSION,
+            Device, DriverInstance, DriverManifest, Network, NetworkConfiguration, NetworkKind,
+            Point, PointAccess, PointDirection, PointOwner, PointValueType, ProtocolId,
+            QualitySemantics, ScalarType, Station, StationDomainDocument, TransportBinding,
+            TransportKind, UnitDimension, STATION_MODEL_SCHEMA_VERSION,
         },
         transactional_engineering_store::EngineeringConfigurationSnapshot,
         tree_api::{TreeNodeKind, DEFAULT_PAGE_SIZE},
@@ -467,6 +516,53 @@ mod tests {
             breadcrumbs.last().unwrap().node_id,
             "application/scada-app/station/station-a"
         );
+        drop(service);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn station_network_details_returns_typed_configuration_and_revisions() {
+        let (registry, project, root) = fixture();
+        let store = DurableProjectStore::open(&root).unwrap();
+        store.create(project, "engineer-a", &registry).unwrap();
+        let mut document = station_fixture();
+        document.stations[0].networks.push(Network {
+            id: "network-a".into(),
+            name: "BACnet IP".into(),
+            revision: 7,
+            kind: NetworkKind::Ip,
+            configuration: Some(NetworkConfiguration::Ip(
+                crate::station_model::NetworkIpConfiguration {
+                    adapter_id: Some("adapter-host-a".into()),
+                },
+            )),
+            drivers: vec![],
+        });
+        store
+            .create_station_domain(document, "engineer-a", &registry)
+            .unwrap();
+        let service = EngineeringTreeReadService::new(store, registry);
+
+        let details = service
+            .station_network_details("site-a", "scada-app", "station-a", "network-a")
+            .unwrap()
+            .unwrap();
+        assert_eq!(details.application_revision, 1);
+        assert_eq!(details.station_revision, 1);
+        assert_eq!(details.network.revision, 7);
+        assert_eq!(
+            details.network.configuration,
+            Some(NetworkConfiguration::Ip(
+                crate::station_model::NetworkIpConfiguration {
+                    adapter_id: Some("adapter-host-a".into()),
+                }
+            ))
+        );
+        assert!(service
+            .station_network_details("site-a", "scada-app", "station-a", "missing")
+            .unwrap()
+            .is_none());
+
         drop(service);
         std::fs::remove_dir_all(root).unwrap();
     }

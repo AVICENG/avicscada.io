@@ -13,7 +13,10 @@
 use avic_engineering_core::{
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
-    station_model::{DiscoveryObservation, DriverInstance, DriverManifest, NetworkKind, Point},
+    station_model::{
+        DiscoveryObservation, DriverInstance, DriverManifest, NetworkConfiguration, NetworkKind,
+        Point,
+    },
     transactional_engineering_store::TransactionalEngineeringStore,
     tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
     BlockTypeRegistry,
@@ -270,6 +273,20 @@ struct ApiState {
 }
 
 #[derive(Serialize)]
+struct NetworkInterfaceDto {
+    project_id: String,
+    application_id: String,
+    station_id: String,
+    application_revision: u64,
+    station_revision: u64,
+    network_id: String,
+    network_name: String,
+    network_revision: u64,
+    network_kind: NetworkKind,
+    configuration: Option<NetworkConfiguration>,
+}
+
+#[derive(Serialize)]
 struct DriverInterfaceDto {
     project_id: String,
     application_id: String,
@@ -454,6 +471,10 @@ pub fn router_with_runtime_registry(
             get(breadcrumbs),
         )
         .route(
+            "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/networks/:network_id",
+            get(network_interface),
+        )
+        .route(
             "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/networks/:network_id/drivers/:driver_id",
             get(driver_interface),
         )
@@ -629,6 +650,44 @@ async fn breadcrumbs(
     })
     .await
     .map(Json)
+}
+
+
+async fn network_interface(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, application_id, station_id, network_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+) -> Result<Json<NetworkInterfaceDto>, ApiError> {
+    for id in [&project_id, &application_id, &station_id, &network_id] {
+        validate_id(id)?;
+    }
+    require_project_access(&principal, &project_id)?;
+    if !principal.scopes.contains(DRIVER_READ_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    let tree = state.tree.clone();
+    let details = run_read(state, move || {
+        tree.station_network_details(&project_id, &application_id, &station_id, &network_id)
+    })
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    Ok(Json(NetworkInterfaceDto {
+        project_id: details.project_id,
+        application_id: details.application_id,
+        station_id: details.station_id,
+        application_revision: details.application_revision,
+        station_revision: details.station_revision,
+        network_id: details.network.id,
+        network_name: details.network.name,
+        network_revision: details.network.revision,
+        network_kind: details.network.kind,
+        configuration: details.network.configuration,
+    }))
 }
 
 async fn driver_interface(
@@ -898,8 +957,9 @@ mod tests {
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
         standard_logic_block_registry,
         station_model::{
-            Point, PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
-            ScalarType, Station, StationDomainDocument, UnitDimension,
+            Network, NetworkConfiguration, NetworkIpConfiguration, NetworkKind, Point,
+            PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics, ScalarType,
+            Station, StationDomainDocument, UnitDimension,
             STATION_MODEL_SCHEMA_VERSION,
         },
         transactional_engineering_store::{
@@ -955,6 +1015,9 @@ mod tests {
         assert!(html.contains("localStorage.setItem"));
         assert!(html.contains("networkManagerAction"));
         assert!(html.contains("function showNetworkManagerPanel"));
+        assert!(html.contains("/networks/"+encodeURIComponent(networkId)));
+        assert!(html.contains("Configuration type"));
+        assert!(html.contains("Host resource ID"));
         assert!(html.contains("BACnet/IP"));
         assert!(html.contains("BACnet MS/TP"));
         assert!(html.contains("Modbus TCP"));
@@ -963,8 +1026,8 @@ mod tests {
         assert!(html.contains("Configuration owner"));
         assert!(html.contains("Настройки принадлежат Driver Instance"));
         assert!(!html.contains("Transport Property Sheets"));
-        assert!(html.contains("Network configuration API pending"));
-        assert!(html.contains("typed Network Configuration read/write endpoints"));
+        assert!(html.contains("Network configuration read OK"));
+        assert!(html.contains("Host resource inventory"));
         assert!(html.contains("function showDriverManagerPanel"));
         assert!(html.contains("data-driver-tab"));
         assert!(html.contains("Property Sheet"));
@@ -1017,7 +1080,16 @@ mod tests {
                     id: "station-a".into(),
                     name: "Main Station".into(),
                     revision: 1,
-                    networks: vec![],
+                    networks: vec![Network {
+                        id: "network-a".into(),
+                        name: "BACnet IP".into(),
+                        revision: 7,
+                        kind: NetworkKind::Ip,
+                        configuration: Some(NetworkConfiguration::Ip(NetworkIpConfiguration {
+                            adapter_id: Some("adapter-host-a".into()),
+                        })),
+                        drivers: vec![],
+                    }],
                     points: vec![Point {
                         id: "space.temp".into(),
                         name: "Space Temperature".into(),
@@ -1141,6 +1213,60 @@ mod tests {
             .oneshot(
                 HttpRequest::builder()
                     .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/runtime/points")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+
+    #[tokio::test]
+    async fn network_interface_returns_persisted_typed_configuration() {
+        let (app, _root) = fixture_router();
+        let principal = EngineeringPrincipal::new(
+            "engineer-a",
+            [TREE_READ_SCOPE.to_owned(), DRIVER_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/networks/network-a")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["network_id"], "network-a");
+        assert_eq!(value["network_revision"], 7);
+        assert_eq!(value["network_kind"], "ip");
+        assert_eq!(value["configuration"]["kind"], "ip");
+        assert_eq!(
+            value["configuration"]["settings"]["adapter_id"],
+            "adapter-host-a"
+        );
+        assert_eq!(value["station_revision"], 1);
+    }
+
+    #[tokio::test]
+    async fn network_interface_requires_driver_read_scope() {
+        let (app, _root) = fixture_router();
+        let principal = EngineeringPrincipal::new(
+            "engineer-a",
+            [TREE_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/networks/network-a")
                     .body(Body::empty())
                     .unwrap(),
             )
