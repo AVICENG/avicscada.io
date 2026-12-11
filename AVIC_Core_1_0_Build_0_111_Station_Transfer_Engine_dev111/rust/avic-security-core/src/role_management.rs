@@ -258,6 +258,35 @@ mod tests {
         assert!(store.role_assignments_for_user("target-1").unwrap().is_empty());
     }
 
+
+    #[test]
+    fn station_assignment_is_bound_to_project_and_station() {
+        let (_directory, store, service) =
+            setup(&["project_administrator", "avic_security_admin"]);
+        let created = service.assign_station_role(
+            "actor-1", "target-1", "engineer", "project-1", "station-7",
+        ).unwrap();
+        assert_eq!(created.scope, RoleAssignmentScope::Station);
+        assert_eq!(created.installation_id, None);
+        assert_eq!(created.project_id.as_deref(), Some("project-1"));
+        assert_eq!(created.station_id.as_deref(), Some("station-7"));
+        assert_eq!(store.role_assignments_for_user("target-1").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn project_route_cannot_revoke_assignment_from_another_project() {
+        let (_directory, store, service) =
+            setup(&["project_administrator", "avic_security_admin"]);
+        store.assign_role(assignment(
+            "target-engineer", "target-1", "engineer", "bootstrap",
+        )).unwrap();
+        assert!(matches!(
+            service.revoke_role_in_project("actor-1", "target-1", "project-2", "target-engineer"),
+            Err(RoleManagementError::Store(IdentityStoreError::AssignmentNotFound))
+        ));
+        assert_eq!(store.role_assignments_for_user("target-1").unwrap().len(), 1);
+    }
+
     #[test]
     fn revoke_requires_role_management_at_the_assignment_scope() {
         let (_directory, store, service) = setup(&["viewer"]);
