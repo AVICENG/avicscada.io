@@ -1211,6 +1211,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn host_resource_inventory_fails_closed_when_provider_is_not_configured() {
+        let (app, _root) = fixture_router();
+        let principal = EngineeringPrincipal::new(
+            "engineer",
+            [
+                TREE_READ_SCOPE.to_owned(),
+                HOST_RESOURCES_READ_SCOPE.to_owned(),
+            ],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/host/resources")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    }
+
+    #[tokio::test]
     async fn host_resource_inventory_requires_scope_and_project_grant() {
         let (app, _root) = fixture_router_with_host_resources(Some(Arc::new(
             TestHostResourceInventoryProvider,
