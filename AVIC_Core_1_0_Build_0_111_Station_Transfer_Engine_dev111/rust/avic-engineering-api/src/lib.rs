@@ -25,6 +25,7 @@ use avic_system_runtime::{
     station_control_service::{StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
     station_runtime::{PointQuality, StationRuntimeState},
     station_runtime_node::StationRuntimeNode,
+    host_resource_inventory::HostResourceInventory,
 };
 use axum::{
     body::Body,
@@ -58,6 +59,7 @@ const TREE_READ_SCOPE: &str = "engineering.tree.read";
 const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
 const DRIVER_READ_SCOPE: &str = "engineering.driver.read";
 const DISCOVERY_READ_SCOPE: &str = "engineering.discovery.read";
+const HOST_RESOURCES_READ_SCOPE: &str = "engineering.host.resources.read";
 const MAX_RUNTIME_POINT_IDS: usize = MAX_POINT_SNAPSHOT_PAGE;
 const MAX_REGISTERED_RUNTIME_STATIONS: usize = 4_096;
 
@@ -265,10 +267,17 @@ impl Drop for RegisteredStationRuntimeNode {
     }
 }
 
+/// Read-only bridge to the Runtime Host inventory. Implementations must use the
+/// authenticated local Host Control transport; this API never enumerates devices itself.
+pub trait HostResourceInventoryProvider: Send + Sync + 'static {
+    fn list_host_resources(&self) -> io::Result<HostResourceInventory>;
+}
+
 #[derive(Clone)]
 struct ApiState {
     tree: Arc<EngineeringTreeReadService>,
     runtimes: RuntimeStationRegistry,
+    host_resources: Option<Arc<dyn HostResourceInventoryProvider>>,
     read_slots: Arc<Semaphore>,
 }
 
@@ -456,9 +465,19 @@ pub fn router_with_runtime_registry(
     tree: EngineeringTreeReadService,
     runtimes: RuntimeStationRegistry,
 ) -> Router {
+    router_with_runtime_registry_and_host_resources(tree, runtimes, None)
+}
+
+/// Build the Workbench API with an optional authenticated Runtime Host inventory bridge.
+pub fn router_with_runtime_registry_and_host_resources(
+    tree: EngineeringTreeReadService,
+    runtimes: RuntimeStationRegistry,
+    host_resources: Option<Arc<dyn HostResourceInventoryProvider>>,
+) -> Router {
     let state = ApiState {
         tree: Arc::new(tree),
         runtimes,
+        host_resources,
         read_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_READS)),
     };
 
@@ -485,6 +504,10 @@ pub fn router_with_runtime_registry(
         .route(
             "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/discovery/inbox",
             get(discovery_inbox),
+        )
+        .route(
+            "/api/v1/projects/:project_id/host/resources",
+            get(host_resources),
         )
         .with_state(state)
         .layer(middleware::from_fn(require_tree_read_scope))
@@ -652,6 +675,32 @@ async fn breadcrumbs(
     .map(Json)
 }
 
+
+async fn host_resources(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path(project_id): Path<String>,
+) -> Result<Json<HostResourceInventory>, ApiError> {
+    validate_id(&project_id)?;
+    require_project_access(&principal, &project_id)?;
+    if !principal.scopes.contains(HOST_RESOURCES_READ_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    let provider = state.host_resources.ok_or(ApiError::Unavailable)?;
+    let permit = state
+        .read_slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiError::Unavailable)?;
+    let task = task::spawn_blocking(move || {
+        let _permit = permit;
+        provider.list_host_resources()
+    });
+    match time::timeout(READ_TIMEOUT, task).await {
+        Ok(Ok(Ok(inventory))) => Ok(Json(inventory)),
+        Ok(Ok(Err(_))) | Ok(Err(_)) | Err(_) => Err(ApiError::Unavailable),
+    }
+}
 
 async fn network_interface(
     State(state): State<ApiState>,
