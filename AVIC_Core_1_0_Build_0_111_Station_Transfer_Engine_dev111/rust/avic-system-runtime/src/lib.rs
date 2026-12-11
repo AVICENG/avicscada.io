@@ -2512,7 +2512,7 @@ impl WorkerSupervisor {
             "generation": generation,
             "sequence": sequence,
             "sent_at": utc_rfc3339_now(),
-            "correlation_id": Value::Null,
+            "correlation_id": serde_json::Value::Null,
             "payload": request.to_payload()
         });
         let bytes = serde_json::to_vec(&frame)
