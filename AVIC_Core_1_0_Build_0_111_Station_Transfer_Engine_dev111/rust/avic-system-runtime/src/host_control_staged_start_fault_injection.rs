@@ -385,6 +385,7 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
             &provisioning_adapter,
         )),
         runtime_client: Box::new(provisioning_adapter),
+        discovery_sink: None,
     };
     provision(&mut table, &mut ledger, &provision_dependencies)
         .expect("real owner must admit the immutable Worker lane");
@@ -419,6 +420,7 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
             activate_calls: activate_calls.clone(),
             release_after_prepare_timeout,
         }),
+        discovery_sink: None,
     };
 
     let mut supervisor = crate::WorkerSupervisor::new();

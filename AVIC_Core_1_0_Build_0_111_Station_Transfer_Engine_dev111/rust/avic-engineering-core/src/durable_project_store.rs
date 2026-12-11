@@ -9,6 +9,10 @@ use crate::project_model::{
     decode_project_document, encode_project_document, validate_project_write, ProjectModelError,
     ProjectWritePrecondition, SystemProject, MAX_PROJECT_DOCUMENT_BYTES,
 };
+use crate::station_model::{
+    decode_station_document, encode_station_document, validate_station_write,
+    StationDomainDocument, StationModelError, StationWritePrecondition, MAX_STATION_DOCUMENT_BYTES,
+};
 use crate::BlockTypeRegistry;
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -29,6 +33,25 @@ pub struct DurableRevisionRecord {
     pub document_bytes: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StationRevisionRecord {
+    pub project_id: String,
+    pub application_id: String,
+    pub revision: u64,
+    pub parent_revision: Option<u64>,
+    pub application_revision: u64,
+    pub actor: String,
+    pub document_bytes: usize,
+}
+
+/// A single-lock, revision-consistent read snapshot for Engineering Tree queries.
+#[derive(Clone, Debug)]
+pub struct ProjectStationSnapshot {
+    pub project: SystemProject,
+    pub station_documents: Vec<StationDomainDocument>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DurableProjectStoreError {
     AlreadyExists(String),
@@ -36,6 +59,8 @@ pub enum DurableProjectStoreError {
     InvalidActor,
     InvalidProject(ProjectModelError),
     Conflict(ProjectModelError),
+    InvalidStation(StationModelError),
+    StationConflict(StationModelError),
     RevisionExhausted,
     Io(String),
     CorruptStore(String),
@@ -46,6 +71,14 @@ pub enum DurableProjectStoreError {
 struct RevisionEnvelope {
     schema_version: u16,
     record: DurableRevisionRecord,
+    document: Vec<u8>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StationRevisionEnvelope {
+    schema_version: u16,
+    record: StationRevisionRecord,
     document: Vec<u8>,
 }
 
@@ -104,6 +137,27 @@ impl DurableProjectStore {
             .join(format!("{}.current.json", Self::project_key(project_id)))
     }
 
+    fn station_current_path(&self, project_id: &str, application_id: &str) -> PathBuf {
+        self.root.join(format!(
+            "{}.{}.station.current.json",
+            Self::project_key(project_id),
+            Self::project_key(application_id)
+        ))
+    }
+
+    fn station_revision_path(
+        &self,
+        project_id: &str,
+        application_id: &str,
+        revision: u64,
+    ) -> PathBuf {
+        self.root.join(format!(
+            "{}.{}.station.rev-{revision}.json",
+            Self::project_key(project_id),
+            Self::project_key(application_id)
+        ))
+    }
+
     fn revision_path(&self, project_id: &str, revision: u64) -> PathBuf {
         self.root.join(format!(
             "{}.rev-{revision}.json",
@@ -135,6 +189,61 @@ impl DurableProjectStore {
             ));
         }
         Ok(project)
+    }
+
+    fn read_station_current(
+        &self,
+        project_id: &str,
+        application_id: &str,
+    ) -> Result<StationDomainDocument, DurableProjectStoreError> {
+        let path = self.station_current_path(project_id, application_id);
+        let metadata = fs::metadata(&path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                DurableProjectStoreError::NotFound(format!("{project_id}/{application_id}"))
+            } else {
+                io_error(error)
+            }
+        })?;
+        if metadata.len() > MAX_STATION_DOCUMENT_BYTES as u64 {
+            return Err(DurableProjectStoreError::CorruptStore(
+                "Station document exceeds size limit".into(),
+            ));
+        }
+        let mut bytes = Vec::with_capacity(metadata.len() as usize);
+        File::open(path)
+            .map_err(io_error)?
+            .read_to_end(&mut bytes)
+            .map_err(io_error)?;
+        let document =
+            decode_station_document(&bytes).map_err(DurableProjectStoreError::InvalidStation)?;
+        if document.project_id != project_id || document.application_id != application_id {
+            return Err(DurableProjectStoreError::CorruptStore(
+                "Station resource identity mismatch".into(),
+            ));
+        }
+        Ok(document)
+    }
+
+    fn write_station_revision(
+        &self,
+        record: StationRevisionRecord,
+        document: Vec<u8>,
+    ) -> Result<(), DurableProjectStoreError> {
+        let envelope = StationRevisionEnvelope {
+            schema_version: 1,
+            record,
+            document,
+        };
+        let bytes = serde_json::to_vec(&envelope)
+            .map_err(|error| DurableProjectStoreError::CorruptStore(error.to_string()))?;
+        atomic_replace(
+            &self.station_revision_path(
+                &envelope.record.project_id,
+                &envelope.record.application_id,
+                envelope.record.revision,
+            ),
+            &bytes,
+        )
     }
 
     fn write_revision(
@@ -192,6 +301,46 @@ impl DurableProjectStore {
         self.read_current(project_id, registry)
     }
 
+    /// Load Project and all existing Station resources under one Store lock.
+    ///
+    /// The returned documents therefore belong to one consistent configuration
+    /// snapshot. Missing Station resources remain absent; stale or unreadable
+    /// resources fail closed instead of being silently omitted.
+    pub fn load_project_station_snapshot(
+        &self,
+        project_id: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<ProjectStationSnapshot, DurableProjectStoreError> {
+        let _lock = StoreLock::acquire(&self.root)?;
+        let project = self.read_current(project_id, registry)?;
+        let mut station_documents = Vec::new();
+
+        for application in &project.applications {
+            let path = self.station_current_path(project_id, &application.id);
+            match fs::metadata(&path) {
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(io_error(error)),
+            }
+
+            let document = self.read_station_current(project_id, &application.id)?;
+            if document.application_revision != application.revision {
+                return Err(DurableProjectStoreError::StationConflict(
+                    StationModelError::RevisionConflict {
+                        expected: document.application_revision,
+                        actual: application.revision,
+                    },
+                ));
+            }
+            station_documents.push(document);
+        }
+
+        Ok(ProjectStationSnapshot {
+            project,
+            station_documents,
+        })
+    }
+
     pub fn save(
         &self,
         proposed: SystemProject,
@@ -225,6 +374,239 @@ impl DurableProjectStore {
         self.write_revision(record.clone(), document.clone())?;
         atomic_replace(&self.current_path(&proposed.id), &document)?;
         Ok(record)
+    }
+
+    /// Create a Station configuration resource under the same cross-process
+    /// lock as Project writes. The resource is bound to the current Application
+    /// revision and is never mixed with runtime telemetry.
+    pub fn create_station_domain(
+        &self,
+        document: StationDomainDocument,
+        actor: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<StationRevisionRecord, DurableProjectStoreError> {
+        if actor.trim().is_empty() {
+            return Err(DurableProjectStoreError::InvalidActor);
+        }
+        let bytes =
+            encode_station_document(&document).map_err(DurableProjectStoreError::InvalidStation)?;
+        let _lock = StoreLock::acquire(&self.root)?;
+        let project = self.read_current(&document.project_id, registry)?;
+        let application = project
+            .applications
+            .iter()
+            .find(|application| application.id == document.application_id)
+            .ok_or_else(|| {
+                DurableProjectStoreError::NotFound(format!(
+                    "{}/{}",
+                    document.project_id, document.application_id
+                ))
+            })?;
+        if application.revision != document.application_revision {
+            return Err(DurableProjectStoreError::StationConflict(
+                StationModelError::RevisionConflict {
+                    expected: document.application_revision,
+                    actual: application.revision,
+                },
+            ));
+        }
+        let current_path =
+            self.station_current_path(&document.project_id, &document.application_id);
+        if current_path.exists() {
+            return Err(DurableProjectStoreError::AlreadyExists(format!(
+                "{}/{}",
+                document.project_id, document.application_id
+            )));
+        }
+        let revision_path = self.station_revision_path(
+            &document.project_id,
+            &document.application_id,
+            document.revision,
+        );
+        if revision_path.exists() {
+            return Err(DurableProjectStoreError::AlreadyExists(
+                revision_path.display().to_string(),
+            ));
+        }
+        let record = StationRevisionRecord {
+            project_id: document.project_id.clone(),
+            application_id: document.application_id.clone(),
+            revision: document.revision,
+            parent_revision: None,
+            application_revision: document.application_revision,
+            actor: actor.to_owned(),
+            document_bytes: bytes.len(),
+        };
+        self.write_station_revision(record.clone(), bytes.clone())?;
+        atomic_replace(&current_path, &bytes)?;
+        Ok(record)
+    }
+
+    /// Load the current Station resource. A stale Application binding is
+    /// reported explicitly; callers must not silently treat it as current.
+    pub fn load_station_domain(
+        &self,
+        project_id: &str,
+        application_id: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<StationDomainDocument, DurableProjectStoreError> {
+        let _lock = StoreLock::acquire(&self.root)?;
+        let project = self.read_current(project_id, registry)?;
+        let application = project
+            .applications
+            .iter()
+            .find(|application| application.id == application_id)
+            .ok_or_else(|| {
+                DurableProjectStoreError::NotFound(format!("{project_id}/{application_id}"))
+            })?;
+        let document = self.read_station_current(project_id, application_id)?;
+        if application.revision != document.application_revision {
+            return Err(DurableProjectStoreError::StationConflict(
+                StationModelError::RevisionConflict {
+                    expected: document.application_revision,
+                    actual: application.revision,
+                },
+            ));
+        }
+        Ok(document)
+    }
+
+    /// Compare-and-swap a Station resource against both its own revisions and
+    /// the Application revision. Project and Station writes share one OS lock.
+    pub fn save_station_domain(
+        &self,
+        proposed: StationDomainDocument,
+        precondition: &StationWritePrecondition,
+        actor: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<StationRevisionRecord, DurableProjectStoreError> {
+        if actor.trim().is_empty() {
+            return Err(DurableProjectStoreError::InvalidActor);
+        }
+        let bytes =
+            encode_station_document(&proposed).map_err(DurableProjectStoreError::InvalidStation)?;
+        if bytes.len() > MAX_STATION_DOCUMENT_BYTES {
+            return Err(DurableProjectStoreError::InvalidStation(
+                StationModelError::DocumentTooLarge,
+            ));
+        }
+        let _lock = StoreLock::acquire(&self.root)?;
+        let project = self.read_current(&precondition.project_id, registry)?;
+        let application = project
+            .applications
+            .iter()
+            .find(|application| application.id == precondition.application_id)
+            .ok_or_else(|| {
+                DurableProjectStoreError::NotFound(format!(
+                    "{}/{}",
+                    precondition.project_id, precondition.application_id
+                ))
+            })?;
+        if application.revision != precondition.expected_application_revision
+            || proposed.application_revision != application.revision
+        {
+            return Err(DurableProjectStoreError::StationConflict(
+                StationModelError::RevisionConflict {
+                    expected: precondition.expected_application_revision,
+                    actual: application.revision,
+                },
+            ));
+        }
+        let current =
+            self.read_station_current(&precondition.project_id, &precondition.application_id)?;
+        validate_station_write(&current, &proposed, &precondition.station_id, precondition)
+            .map_err(DurableProjectStoreError::StationConflict)?;
+        let revision_path = self.station_revision_path(
+            &proposed.project_id,
+            &proposed.application_id,
+            proposed.revision,
+        );
+        if revision_path.exists() {
+            return Err(DurableProjectStoreError::AlreadyExists(
+                revision_path.display().to_string(),
+            ));
+        }
+        let record = StationRevisionRecord {
+            project_id: proposed.project_id.clone(),
+            application_id: proposed.application_id.clone(),
+            revision: proposed.revision,
+            parent_revision: Some(current.revision),
+            application_revision: proposed.application_revision,
+            actor: actor.to_owned(),
+            document_bytes: bytes.len(),
+        };
+        self.write_station_revision(record.clone(), bytes.clone())?;
+        atomic_replace(
+            &self.station_current_path(&proposed.project_id, &proposed.application_id),
+            &bytes,
+        )?;
+        Ok(record)
+    }
+
+    /// Return immutable Station history up to the current committed revision.
+    pub fn station_history(
+        &self,
+        project_id: &str,
+        application_id: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<Vec<StationRevisionRecord>, DurableProjectStoreError> {
+        let _lock = StoreLock::acquire(&self.root)?;
+        let project = self.read_current(project_id, registry)?;
+        let application = project
+            .applications
+            .iter()
+            .find(|application| application.id == application_id)
+            .ok_or_else(|| {
+                DurableProjectStoreError::NotFound(format!("{project_id}/{application_id}"))
+            })?;
+        let current = self.read_station_current(project_id, application_id)?;
+        if application.revision != current.application_revision {
+            return Err(DurableProjectStoreError::StationConflict(
+                StationModelError::RevisionConflict {
+                    expected: current.application_revision,
+                    actual: application.revision,
+                },
+            ));
+        }
+        let prefix = format!(
+            "{}.{}.station.rev-",
+            Self::project_key(project_id),
+            Self::project_key(application_id)
+        );
+        let mut records = Vec::new();
+        for entry in fs::read_dir(&self.root).map_err(io_error)? {
+            let entry = entry.map_err(io_error)?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with(&prefix) || !name.ends_with(".json") {
+                continue;
+            }
+            let middle = &name[prefix.len()..name.len() - 5];
+            let Ok(revision) = middle.parse::<u64>() else {
+                continue;
+            };
+            if revision > current.revision {
+                continue;
+            }
+            let envelope = read_station_envelope(&entry.path())?;
+            if envelope.schema_version != 1
+                || envelope.record.project_id != project_id
+                || envelope.record.application_id != application_id
+                || envelope.record.revision != revision
+            {
+                return Err(DurableProjectStoreError::CorruptStore(name));
+            }
+            let snapshot = decode_station_document(&envelope.document)
+                .map_err(DurableProjectStoreError::InvalidStation)?;
+            if snapshot.project_id != project_id
+                || snapshot.application_id != application_id
+                || snapshot.revision != revision
+            {
+                return Err(DurableProjectStoreError::CorruptStore(name));
+            }
+            records.push(envelope.record);
+        }
+        records.sort_by_key(|record| record.revision);
+        Ok(records)
     }
 
     pub fn history(
@@ -373,6 +755,23 @@ fn read_envelope(path: &Path) -> Result<RevisionEnvelope, DurableProjectStoreErr
         .map_err(|error| DurableProjectStoreError::CorruptStore(error.to_string()))
 }
 
+fn read_station_envelope(path: &Path) -> Result<StationRevisionEnvelope, DurableProjectStoreError> {
+    let metadata = fs::metadata(path).map_err(io_error)?;
+    let max_envelope_bytes = (MAX_STATION_DOCUMENT_BYTES as u64) + 1_048_576;
+    if metadata.len() > max_envelope_bytes {
+        return Err(DurableProjectStoreError::CorruptStore(
+            "Station revision envelope exceeds size limit".into(),
+        ));
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    File::open(path)
+        .map_err(io_error)?
+        .read_to_end(&mut bytes)
+        .map_err(io_error)?;
+    serde_json::from_slice(&bytes)
+        .map_err(|error| DurableProjectStoreError::CorruptStore(error.to_string()))
+}
+
 fn io_error(error: std::io::Error) -> DurableProjectStoreError {
     DurableProjectStoreError::Io(error.to_string())
 }
@@ -485,7 +884,11 @@ mod tests {
     use super::*;
     use crate::{
         project_model::{Application, ApplicationKind, ExecutionTarget},
-        standard_logic_block_registry, FbdGraph,
+        standard_logic_block_registry,
+        station_model::{
+            Station, StationDomainDocument, StationWritePrecondition, STATION_MODEL_SCHEMA_VERSION,
+        },
+        FbdGraph,
     };
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -511,11 +914,275 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
+        // Windows clock resolution can return the same timestamp to parallel
+        // tests. Add a process-local sequence so each fixture owns its root.
+        let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(
-            "avic-project-store-{}-{unique}",
+            "avic-project-store-{}-{unique}-{sequence}",
             std::process::id()
         ));
         (registry, project, root)
+    }
+
+    fn station_fixture(project_id: &str, application_id: &str) -> StationDomainDocument {
+        StationDomainDocument {
+            schema_version: STATION_MODEL_SCHEMA_VERSION,
+            project_id: project_id.into(),
+            application_id: application_id.into(),
+            application_revision: 1,
+            revision: 1,
+            driver_catalog: vec![],
+            stations: vec![Station {
+                id: "station-a".into(),
+                name: "Main Station".into(),
+                revision: 1,
+                networks: vec![],
+                points: vec![],
+            }],
+            discovery_inbox: vec![],
+        }
+    }
+
+    #[test]
+    fn station_resource_persists_with_history_and_reopen() {
+        let (registry, project, root) = fixture();
+        let store = DurableProjectStore::open(&root).unwrap();
+        store.create(project, "engineer-a", &registry).unwrap();
+        let station = station_fixture("site-a", "scada-app");
+        store
+            .create_station_domain(station.clone(), "engineer-a", &registry)
+            .unwrap();
+        assert_eq!(
+            store
+                .load_station_domain("site-a", "scada-app", &registry)
+                .unwrap(),
+            station
+        );
+
+        let mut next = station.clone();
+        next.revision = 2;
+        next.stations[0].revision = 2;
+        next.stations[0].name = "Renamed Station".into();
+        store
+            .save_station_domain(
+                next,
+                &StationWritePrecondition {
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    station_id: "station-a".into(),
+                    expected_application_revision: 1,
+                    expected_document_revision: 1,
+                    expected_station_revision: 1,
+                },
+                "engineer-a",
+                &registry,
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .station_history("site-a", "scada-app", &registry)
+                .unwrap()
+                .len(),
+            2
+        );
+        drop(store);
+
+        let reopened = DurableProjectStore::open(&root).unwrap();
+        assert_eq!(
+            reopened
+                .load_station_domain("site-a", "scada-app", &registry)
+                .unwrap()
+                .stations[0]
+                .name,
+            "Renamed Station"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn project_station_snapshot_reads_existing_resources_under_one_store_contract() {
+        let (registry, project, root) = fixture();
+        let store = DurableProjectStore::open(&root).unwrap();
+        store.create(project, "engineer-a", &registry).unwrap();
+        let station = station_fixture("site-a", "scada-app");
+        store
+            .create_station_domain(station.clone(), "engineer-a", &registry)
+            .unwrap();
+
+        let snapshot = store
+            .load_project_station_snapshot("site-a", &registry)
+            .unwrap();
+        assert_eq!(snapshot.project.id, "site-a");
+        assert_eq!(snapshot.station_documents, vec![station]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn project_station_snapshot_does_not_synthesize_missing_station_resources() {
+        let (registry, project, root) = fixture();
+        let store = DurableProjectStore::open(&root).unwrap();
+        store.create(project, "engineer-a", &registry).unwrap();
+
+        let snapshot = store
+            .load_project_station_snapshot("site-a", &registry)
+            .unwrap();
+        assert!(snapshot.station_documents.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn project_station_snapshot_rejects_stale_application_binding() {
+        let (registry, project, root) = fixture();
+        let store = DurableProjectStore::open(&root).unwrap();
+        store
+            .create(project.clone(), "engineer-a", &registry)
+            .unwrap();
+        store
+            .create_station_domain(
+                station_fixture("site-a", "scada-app"),
+                "engineer-a",
+                &registry,
+            )
+            .unwrap();
+
+        let mut changed = project;
+        changed.revision = 2;
+        changed.applications[0].revision = 2;
+        store
+            .save(
+                changed,
+                &ProjectWritePrecondition {
+                    project_id: "site-a".into(),
+                    expected_project_revision: 1,
+                    application: Some(crate::project_model::ApplicationWritePrecondition {
+                        application_id: "scada-app".into(),
+                        expected_revision: 1,
+                    }),
+                },
+                "engineer-a",
+                &registry,
+            )
+            .unwrap();
+
+        assert!(matches!(
+            store.load_project_station_snapshot("site-a", &registry),
+            Err(DurableProjectStoreError::StationConflict(
+                StationModelError::RevisionConflict {
+                    expected: 1,
+                    actual: 2,
+                }
+            ))
+        ));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn concurrent_station_writers_allow_only_one_commit_per_revision() {
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+
+        let (registry, project, root) = fixture();
+        let first = DurableProjectStore::open(&root).unwrap();
+        let second = DurableProjectStore::open(&root).unwrap();
+        first.create(project, "engineer-a", &registry).unwrap();
+        let initial = station_fixture("site-a", "scada-app");
+        first
+            .create_station_domain(initial.clone(), "engineer-a", &registry)
+            .unwrap();
+
+        let mut candidate_a = initial.clone();
+        candidate_a.revision = 2;
+        candidate_a.stations[0].revision = 2;
+        candidate_a.stations[0].name = "Writer A".into();
+        let mut candidate_b = candidate_a.clone();
+        candidate_b.stations[0].name = "Writer B".into();
+
+        let barrier = Arc::new(Barrier::new(2));
+        let spawn = |store: DurableProjectStore,
+                     candidate: StationDomainDocument,
+                     actor: &'static str,
+                     barrier: Arc<Barrier>| {
+            let registry = registry.clone();
+            thread::spawn(move || {
+                barrier.wait();
+                store.save_station_domain(
+                    candidate,
+                    &StationWritePrecondition {
+                        project_id: "site-a".into(),
+                        application_id: "scada-app".into(),
+                        station_id: "station-a".into(),
+                        expected_application_revision: 1,
+                        expected_document_revision: 1,
+                        expected_station_revision: 1,
+                    },
+                    actor,
+                    &registry,
+                )
+            })
+        };
+        let a = spawn(first, candidate_a, "engineer-a", barrier.clone());
+        let b = spawn(second, candidate_b, "engineer-b", barrier);
+        let outcomes = [a.join().unwrap(), b.join().unwrap()];
+        assert_eq!(outcomes.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|result| matches!(
+                    result.as_ref(),
+                    Err(DurableProjectStoreError::StationConflict(_))
+                ))
+                .count(),
+            1
+        );
+        let reopened = DurableProjectStore::open(&root).unwrap();
+        assert_eq!(
+            reopened
+                .station_history("site-a", "scada-app", &registry)
+                .unwrap()
+                .len(),
+            2
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn station_resource_rejects_stale_application_revision() {
+        let (registry, project, root) = fixture();
+        let store = DurableProjectStore::open(&root).unwrap();
+        store
+            .create(project.clone(), "engineer-a", &registry)
+            .unwrap();
+        store
+            .create_station_domain(
+                station_fixture("site-a", "scada-app"),
+                "engineer-a",
+                &registry,
+            )
+            .unwrap();
+
+        let mut changed_project = project;
+        changed_project.revision = 2;
+        changed_project.applications[0].revision = 2;
+        changed_project.applications[0].name = "SCADA updated".into();
+        store
+            .save(
+                changed_project,
+                &ProjectWritePrecondition {
+                    project_id: "site-a".into(),
+                    expected_project_revision: 1,
+                    application: None,
+                },
+                "engineer-a",
+                &registry,
+            )
+            .unwrap();
+
+        assert!(matches!(
+            store.load_station_domain("site-a", "scada-app", &registry),
+            Err(DurableProjectStoreError::StationConflict(
+                StationModelError::RevisionConflict { .. }
+            ))
+        ));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

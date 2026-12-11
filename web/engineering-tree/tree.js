@@ -1,0 +1,503 @@
+const $ = (id) => document.getElementById(id);
+const state = { projectId: "", selected: null, runtimeByStation: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
+const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
+const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
+function setStatus(message, connected = null) {
+  $("status-message").textContent = message;
+  if (connected !== null) {
+    $("connection-state").textContent = connected ? "Rust API подключён" : "Нет соединения";
+    $("connection-state").classList.toggle("connected", connected);
+  }
+}
+function apiUrl(path) { return path; }
+function beginViewTransition() {
+  state.activeController?.abort();
+  state.activeController = new AbortController();
+  state.viewEpoch += 1;
+  state.selectionEpoch += 1;
+  return state.viewEpoch;
+}
+function isCurrentView(epoch) { return epoch === state.viewEpoch; }
+function isAbortError(error) { return error?.name === "AbortError"; }
+async function getJson(path) {
+  const response = await fetch(apiUrl(path), { method:"GET", credentials:"same-origin", headers:{ "Accept":"application/json" }, cache:"no-store", signal:state.activeController?.signal });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    const error = new Error(detail || `HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  return response.json();
+}
+function makeTreeUrl(parentId, offset = 0) {
+  const q = new URLSearchParams({ parent_id:parentId, offset:String(offset), limit:"100" });
+  return `/api/v1/projects/${encodeURIComponent(state.projectId)}/tree/children?${q}`;
+}
+function createNodeRow(node, depthContainer) {
+  const wrap = document.createElement("div");
+  const row = document.createElement("div");
+  row.className = "tree-row";
+  row.setAttribute("role","treeitem");
+  row.tabIndex = 0;
+  row.setAttribute("aria-haspopup","menu");
+  row.dataset.nodeId = node.node_id;
+  row.setAttribute("aria-expanded", node.has_children ? "false" : "true");
+  const twisty = document.createElement("span"); twisty.className = "twisty"; twisty.textContent = node.has_children ? "▸" : "";
+  const icon = document.createElement("span"); icon.className = "node-icon"; icon.textContent = iconFor(node.kind);
+  const name = document.createElement("span"); name.className = "node-name"; name.textContent = node.display_name;
+  const live = document.createElement("span"); live.className = "node-live";
+  const menuButton = document.createElement("button"); menuButton.type="button"; menuButton.className="tree-row-menu"; menuButton.textContent="⋮"; menuButton.title=`Действия: ${node.display_name}`; menuButton.setAttribute("aria-label",`Действия: ${node.display_name}`); menuButton.setAttribute("aria-haspopup","menu");
+  row.append(twisty,icon,name,live,menuButton);
+  menuButton.addEventListener("click", event => { event.stopPropagation(); showContextMenu(node,row,event.clientX,event.clientY); });
+  menuButton.addEventListener("keydown", event => event.stopPropagation());
+  row.addEventListener("contextmenu", event => { event.preventDefault(); showContextMenu(node,row,event.clientX,event.clientY); });
+  row.addEventListener("keydown", async event => {
+    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectNode(node,row); if (node.has_children) await toggleNode(node,wrap,row,twisty); }
+    else if (event.key === "ArrowRight" && node.has_children) { event.preventDefault(); if (!state.expanded.has(node.node_id)) await toggleNode(node,wrap,row,twisty); }
+    else if (event.key === "ArrowLeft" && state.expanded.has(node.node_id)) { event.preventDefault(); await toggleNode(node,wrap,row,twisty); }
+    else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); const r=row.getBoundingClientRect(); showContextMenu(node,row,r.left+Math.min(r.width,180),r.bottom); }
+  });
+  row.addEventListener("click", async () => {
+    selectNode(node, row);
+    if (node.has_children) await toggleNode(node, wrap, row, twisty);
+  });
+  wrap.append(row);
+  const children = document.createElement("div"); children.className = "tree-children"; children.hidden = true; children.setAttribute("role","group");
+  wrap.append(children);
+  depthContainer.append(wrap);
+  state.nodes.set(node.node_id,node);
+  updateNodeLive(node, live);
+  return {wrap,row,children,twisty,live};
+}
+function updateNodeLive(node, element) {
+  const match = node.node_id.match(/^point\/([^/]+)\/([^/]+)\/(.+)$/);
+  if (!match) return;
+  const runtime = state.runtimeByStation.get(`${match[1]}::${match[2]}`);
+  const entry = runtime?.points?.find(p => p.point_id === match[3]);
+  const value = entry?.value;
+  if (value && value.value !== null && value.value !== undefined) element.textContent = `${value.value} ${value.quality || ""}`;
+  else if (value) element.textContent = value.quality || "—";
+  else if (runtime) element.textContent = "нет выборки";
+}
+async function loadChildren(parentId, container) {
+  const epoch = state.viewEpoch;
+  container.replaceChildren();
+  let offset = 0;
+  let total = 0;
+  const appendPage = async () => {
+    const page = await getJson(makeTreeUrl(parentId,offset));
+    if (!isCurrentView(epoch)) return false;
+    total = page.total;
+    for (const node of page.nodes) createNodeRow(node,container);
+    offset += page.nodes.length;
+    container.append(more);
+    if (offset >= total || page.nodes.length === 0) more.remove();
+    else more.hidden = false;
+    return true;
+  };
+  const more = document.createElement("button");
+  more.className = "secondary-button"; more.type = "button"; more.textContent = "Загрузить ещё"; more.hidden = true;
+  more.addEventListener("click", async () => {
+    more.disabled = true;
+    try { await appendPage(); }
+    catch (error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); }
+    finally { more.disabled = false; }
+  });
+  await appendPage();
+}
+async function toggleNode(node, wrap, row, twisty) {
+  const epoch = state.viewEpoch;
+  const children = wrap.querySelector(":scope > .tree-children");
+  if (!children.hidden) { children.hidden=true; row.setAttribute("aria-expanded","false"); twisty.textContent="▸"; state.expanded.delete(node.node_id); return; }
+  if (!children.dataset.loaded) {
+    if (state.loadingNodes.get(node.node_id) === epoch) return;
+    state.loadingNodes.set(node.node_id,epoch);
+    try {
+      await loadChildren(node.node_id,children);
+      if (!isCurrentView(epoch)) return;
+      children.dataset.loaded="true";
+    } catch (error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); return; }
+    finally { if (state.loadingNodes.get(node.node_id) === epoch) state.loadingNodes.delete(node.node_id); }
+  }
+  if (!isCurrentView(epoch)) return;
+  children.hidden=false; row.setAttribute("aria-expanded","true"); twisty.textContent="▾"; state.expanded.add(node.node_id);
+}
+function hideContextMenu() {
+  const menu=$("tree-context-menu"); menu.hidden=true; menu.replaceChildren();
+}
+async function copyText(value) {
+  try { await navigator.clipboard.writeText(value); setStatus("Скопировано в буфер обмена"); }
+  catch (_) {
+    const field=document.createElement("textarea"); field.value=value; field.style.position="fixed"; field.style.opacity="0"; document.body.append(field); field.select();
+    const ok=document.execCommand("copy"); field.remove(); setStatus(ok?"Скопировано в буфер обмена":"Браузер запретил копирование");
+  }
+}
+function nodePath(node) {
+  const parts=[node.display_name]; let parent=node.parent_id; let guard=0;
+  while(parent && guard++<32) { const item=state.nodes.get(parent); if(!item) break; parts.unshift(item.display_name); parent=item.parent_id; }
+  return parts.join(" / ");
+}
+function showContextMenu(node,row,x,y) {
+  const menu=$("tree-context-menu"); menu.replaceChildren();
+  const addAction=(label,run)=>{
+    const button=document.createElement("button"); button.type="button"; button.setAttribute("role","menuitem"); button.textContent=label;
+    button.addEventListener("click",async()=>{hideContextMenu();await run();}); menu.append(button);
+  };
+  addAction("Открыть Property Sheet",()=>selectNode(node,row));
+  if(node.has_children) addAction(state.expanded.has(node.node_id)?"Свернуть":"Раскрыть",()=>toggleNode(node,row.parentElement,row,row.querySelector(".twisty")));
+  const separator=document.createElement("div"); separator.className="menu-separator"; menu.append(separator);
+  addAction("Копировать Node ID",()=>copyText(node.node_id));
+  addAction("Копировать путь объекта",()=>copyText(nodePath(node)));
+  menu.hidden=false;
+  const bounds=menu.getBoundingClientRect();
+  menu.style.left=`${Math.max(6,Math.min(x||8,window.innerWidth-bounds.width-6))}px`;
+  menu.style.top=`${Math.max(6,Math.min(y||8,window.innerHeight-bounds.height-6))}px`;
+  menu.querySelector("button")?.focus();
+}
+function selectNode(node,row) {
+  const selectionEpoch = ++state.selectionEpoch;
+  const projectId = state.projectId;
+  document.querySelectorAll(".tree-row.selected").forEach(el=>el.classList.remove("selected"));
+  row.classList.add("selected");
+  state.selected=node;
+  $("detail-title").textContent=node.display_name;
+  $("detail-subtitle").textContent=labelFor(node.kind);
+  $("current-path").textContent=nodePath(node);
+  $("refresh-runtime").disabled=node.kind!=="station";
+  renderNodeDetails(node);
+  renderInspector(node);
+  getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/tree/breadcrumbs?node_id=${encodeURIComponent(node.node_id)}`).then(path=>{ if(state.projectId===projectId && state.selectionEpoch===selectionEpoch && state.selected?.node_id===node.node_id) $("current-path").textContent=path.map(item=>item.display_name).join(" / "); }).catch(()=>{});
+}
+function addMeta(container, entries) {
+  const dl=document.createElement("dl"); dl.className="meta-grid";
+  for (const [key,value] of entries) {
+    const dt=document.createElement("dt");dt.textContent=key;
+    const dd=document.createElement("dd");dd.textContent=value===null||value===undefined?"—":String(value);
+    dl.append(dt,dd);
+  }
+  container.append(dl);
+}
+function renderInspector(node) {
+  const host=$("inspector-content");host.replaceChildren();
+  const dl=document.createElement("dl");dl.className="meta-grid";
+  const entries=[["Name",node.display_name],["Type",node.kind],["Node ID",node.node_id],["Parent",node.parent_id],["Revision",node.object_revision],["State",node.config_state]];
+  for(const [key,value] of entries){const dt=document.createElement("dt");dt.textContent=key;const dd=document.createElement("dd");dd.textContent=value===null||value===undefined?"—":String(value);dl.append(dt,dd);}
+  host.append(dl);
+}
+function renderNodeDetails(node) {
+  const host=$("detail-content");host.replaceChildren();
+  const heading=document.createElement("div");heading.className="object-heading";
+  const icon=document.createElement("span");icon.className="object-icon";icon.textContent=iconFor(node.kind);
+  const titles=document.createElement("div");const h=document.createElement("h2");h.textContent=node.display_name;
+  const p=document.createElement("p");p.textContent=labelFor(node.kind);titles.append(h,p);heading.append(icon,titles);host.append(heading);
+  addMeta(host,[["Node ID",node.node_id],["Parent ID",node.parent_id],["Kind",node.kind],["Object revision",node.object_revision],["Project revision",node.project_revision],["Configuration",node.config_state],["Capabilities",(node.capabilities||[]).join(", ")]]);
+  if(node.kind==="station") {
+    const key=stationKey(node.node_id);
+    const cached=key?state.runtimeByStation.get(key):null;
+    if(cached) renderRuntime(host,cached);
+    else {const note=document.createElement("p");note.className="notice";note.textContent="Runtime ещё не запрошен. Нажмите «Обновить Runtime». Для чтения необходимы engineering.tree.read и engineering.runtime.read.";host.append(note);}
+  }
+  if(node.kind==="driver_instance") {
+    const title=document.createElement("h3"); title.className="section-title"; title.textContent="Driver Interface"; host.append(title);
+    const note=document.createElement("p"); note.className="notice"; note.textContent="Загрузка канонической конфигурации драйвера из Rust Engineering API…"; host.append(note);
+    loadDriverInterface(node,host,note);
+  }
+  if(node.kind==="network") {
+    const title=document.createElement("h3"); title.className="section-title"; title.textContent="Network Interface"; host.append(title);
+    const note=document.createElement("p"); note.className="notice"; note.textContent="Драйверы и устройства отображаются только если они сохранены в Station-модели. Параметры транспорта и состояние канала показываются после подключения соответствующего Rust API."; host.append(note);
+  }
+  if(node.kind==="point") {
+    const match=node.node_id.match(/^point\/([^/]+)\/([^/]+)\/(.+)$/);
+    const runtime=match?state.runtimeByStation.get(`${match[1]}::${match[2]}`):null;
+    const entry=runtime?.points?.find(p=>p.point_id===match[3]);
+    const note=document.createElement("p");note.className="notice";
+    if(entry?.value) note.textContent=`Runtime: ${entry.value.value ?? "нет значения"} · Quality: ${entry.value.quality} · Generation: ${entry.value.generation} · Sequence: ${entry.value.sequence}`;
+    else note.textContent="Live snapshot отсутствует или ещё не запрошен. Выберите родительскую Station и обновите Runtime.";
+    host.append(note);
+  }
+}
+async function loadDriverInterface(node,host,note) {
+  const projectId = state.projectId;
+  const viewEpoch = state.viewEpoch;
+  const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/);
+  if(!match) { note.textContent="Не удалось разобрать канонический Driver identity."; return; }
+  const appId=match[1], stationId=match[2], networkId=match[3], driverId=match[4];
+  const url="/api/v1/projects/"+encodeURIComponent(projectId)+"/applications/"+encodeURIComponent(appId)+"/stations/"+encodeURIComponent(stationId)+"/networks/"+encodeURIComponent(networkId)+"/drivers/"+encodeURIComponent(driverId);
+  try {
+    const detail=await getJson(url);
+    if(!isCurrentView(viewEpoch) || state.projectId!==projectId || state.selected?.node_id!==node.node_id || !host.isConnected) return;
+    note.remove();
+    const table=document.createElement("table"); table.className="driver-detail-table";
+    const body=document.createElement("tbody");
+    const addRow=(key,value)=>{const row=document.createElement("tr");const th=document.createElement("th");th.textContent=key;const td=document.createElement("td");td.textContent=value===undefined||value===null||value===""?"—":String(value);row.append(th,td);body.append(row);};
+    addRow("Network",detail.network_name);
+    addRow("Network ID",detail.network_id);
+    addRow("Network revision",detail.network_revision);
+    addRow("Application revision",detail.application_revision);
+    addRow("Station revision",detail.station_revision);
+    addRow("Protocol",detail.manifest?.protocol);
+    addRow("Driver ID",detail.driver.id);
+    addRow("Manifest",detail.driver.manifest_id);
+    addRow("Manifest version",detail.driver.manifest_version);
+    addRow("Driver revision",detail.driver.revision);
+    addRow("Network type",detail.network_kind);
+    const transport=detail.driver.transport||{};
+    addRow("Transport",transport.kind);
+    if(transport.kind==="ip") addRow("Endpoint",transport.host+":"+transport.port);
+    else if(transport.kind==="serial") {addRow("Serial port",transport.port_name);addRow("Baud rate",transport.baud_rate);}
+    addRow("Supported transports",(detail.manifest?.supported_transports||[]).join(", "));
+    table.append(body);host.append(table);
+    const devicesTitle=document.createElement("h3");devicesTitle.className="section-title";devicesTitle.textContent="Devices · "+(detail.driver.devices?.length||0);host.append(devicesTitle);
+    const devices=document.createElement("table");devices.className="runtime-table";
+    const head=document.createElement("thead");const tr=document.createElement("tr");
+    for(const label of ["Device","Protocol address","Verified identity"]) {const th=document.createElement("th");th.textContent=label;tr.append(th);}
+    head.append(tr);devices.append(head);
+    const rows=document.createElement("tbody");
+    for(const device of detail.driver.devices||[]) {
+      const row=document.createElement("tr");const name=document.createElement("td");name.textContent=device.name;
+      const address=document.createElement("td");address.textContent=device.protocol_address;
+      const identity=document.createElement("td");const verified=device.verified_identity;
+      identity.textContent=verified?[verified.manufacturer,verified.model,verified.confidence_basis_points===undefined?null:(verified.confidence_basis_points/100).toFixed(1)+"% confidence"].filter(Boolean).join(" · "):"Identity not verified";
+      row.append(name,address,identity);rows.append(row);
+    }
+    devices.append(rows);host.append(devices);
+    const pointsTitle=document.createElement("h3");pointsTitle.className="section-title";pointsTitle.textContent="Physical Points · "+(detail.points?.length||0);host.append(pointsTitle);
+    const pointsTable=document.createElement("table");pointsTable.className="runtime-table";
+    const pointsHead=document.createElement("thead");const pointsHeader=document.createElement("tr");
+    for(const label of ["Point","Device","Direction","Access","Type / Unit","Quality semantics","Source binding"]) {const th=document.createElement("th");th.textContent=label;pointsHeader.append(th);}
+    pointsHead.append(pointsHeader);pointsTable.append(pointsHead);
+    const pointsBody=document.createElement("tbody");
+    for(const point of detail.points||[]) {
+      const row=document.createElement("tr");
+      const cells=[point.name+" ("+point.id+")",point.owner?.device_id,point.direction,point.access,point.value_type?.scalar+" / "+point.value_type?.unit_code,point.quality_semantics,point.owner?.source_binding];
+      for(const value of cells){const td=document.createElement("td");td.textContent=value===undefined||value===null?"—":String(value);row.append(td);}
+      pointsBody.append(row);
+    }
+    pointsTable.append(pointsBody);host.append(pointsTable);
+    const runtimeTitle=document.createElement("h3");runtimeTitle.className="section-title";runtimeTitle.textContent="Supervisor Runtime";host.append(runtimeTitle);
+    const runtimePanel=document.createElement("div");runtimePanel.className="supervisor-runtime-unavailable";
+    const runtimeState=document.createElement("strong");runtimeState.textContent="Runtime API not connected";
+    const runtimeDetail=document.createElement("p");runtimeDetail.textContent="Достоверное состояние C Worker пока не публикуется в Engineering API. Ниже перечислены данные, которые должны поступать непосредственно из Rust Supervisor, а не вычисляться в браузере.";
+    const runtimeFields=document.createElement("div");runtimeFields.className="supervisor-runtime-fields";
+    for(const field of ["Worker lifecycle / health","Process identity (PID + OS identity)","Artifact Generation / Runtime Generation","Session / lease / epoch","Watchdog / restart count","Data Plane binding state"]) {const item=document.createElement("span");item.textContent=field;runtimeFields.append(item);}
+    runtimePanel.append(runtimeState,runtimeDetail,runtimeFields);host.append(runtimePanel);
+  } catch(error) {
+    if(!isAbortError(error) && isCurrentView(viewEpoch) && state.projectId===projectId && state.selected?.node_id===node.node_id && host.isConnected) note.textContent=error.status===403?"Нет разрешения engineering.driver.read для просмотра Driver Interface.":"Driver Interface API недоступен: "+error.message;
+  }
+}
+function stationKey(nodeId) {
+  const m=nodeId.match(/^application\/([^/]+)\/station\/([^/]+)$/);
+  return m?`${m[1]}::${m[2]}`:null;
+}
+function renderRuntime(host,snapshot) {
+  const title=document.createElement("h3");title.className="section-title";title.textContent="Live Runtime Overlay";host.append(title);
+  const info=document.createElement("p");info.className="notice";info.textContent=`State: ${snapshot.runtime_state} · Generation: ${snapshot.generation ?? "—"} · Config revision: ${snapshot.application_revision}/${snapshot.station_revision}`;host.append(info);
+  const table=document.createElement("table");table.className="runtime-table";
+  const thead=document.createElement("thead");const tr=document.createElement("tr");
+  for(const text of ["Point ID","Value","Quality","Sequence"]) {const th=document.createElement("th");th.textContent=text;tr.append(th);}
+  thead.append(tr);table.append(thead);
+  const tbody=document.createElement("tbody");
+  for(const point of snapshot.points||[]) {
+    const row=document.createElement("tr");
+    const id=document.createElement("td");id.textContent=point.point_id;
+    const value=document.createElement("td");value.textContent=point.value?.value===null||point.value?.value===undefined?"—":String(point.value.value);
+    const quality=document.createElement("td");const badge=document.createElement("span");badge.className=`quality ${point.value?.quality||""}`;badge.textContent=point.value?.quality||"no sample";quality.append(badge);
+    const seq=document.createElement("td");seq.textContent=point.value?.sequence===undefined?"—":String(point.value.sequence);
+    row.append(id,value,quality,seq);tbody.append(row);
+  }
+  table.append(tbody);host.append(table);
+}
+async function refreshRuntime() {
+  const node=state.selected;if(!node||node.kind!=="station")return;
+  const epoch = state.viewEpoch;
+  const projectId = state.projectId;
+  const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)$/);
+  if(!match){setStatus("Не удалось определить Station identity");return;}
+  const [,appId,stationId]=match;
+  setStatus("Чтение Runtime snapshot…");
+  try {
+    const snapshot=await getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/applications/${encodeURIComponent(appId)}/stations/${encodeURIComponent(stationId)}/runtime/points`);
+    if (!isCurrentView(epoch) || state.projectId!==projectId || state.selected?.node_id!==node.node_id) return;
+    state.runtimeByStation.set(`${appId}::${stationId}`,snapshot);
+    document.querySelectorAll(".tree-row").forEach(row=>{const node=state.nodes.get(row.dataset.nodeId);if(node){const live=row.querySelector(".node-live");if(live)updateNodeLive(node,live);}});
+    renderNodeDetails(node);setStatus(`Runtime snapshot получен · Generation ${snapshot.generation ?? "—"}`,true);
+  } catch(error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); }
+}
+function showError(error) {
+  const status=error.status? `HTTP ${error.status}`: "ошибка соединения";
+  setStatus(`${status}: ${error.message}`,false);
+  const host=$("detail-content");const note=document.createElement("p");note.className="notice error";note.textContent=`${status}. Проверьте сессию, права доступа и доступность Rust Engineering API.`;host.prepend(note);
+}
+async function runTreeSearch(query) {
+  const value=query.trim(); if(!value) { if(state.searchActive) openProject(state.projectId); return; }
+  if(!state.projectId) return;
+  const epoch = beginViewTransition();
+  state.selected=null; state.runtimeByStation.clear(); state.nodes.clear(); state.expanded.clear();
+  $("tree-root").replaceChildren(); $("detail-title").textContent="Property Sheet"; $("detail-subtitle").textContent="Результаты поиска"; $("detail-content").replaceChildren(); $("inspector-content").replaceChildren();
+  setStatus("Поиск объектов в Rust Engineering Tree…");
+  try {
+    const q=new URLSearchParams({q:value,limit:"100"});
+    const results=await getJson(`/api/v1/projects/${encodeURIComponent(state.projectId)}/tree/search?${q}`);
+    if (!isCurrentView(epoch)) return;
+    state.searchActive=true; $("tree-root").replaceChildren(); state.nodes.clear();
+    for(const node of results) createNodeRow(node,$("tree-root"));
+    setStatus(`Найдено объектов: ${results.length}`,true);
+    $("current-path").textContent=`Search: ${value}`;
+  } catch(error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); }
+}
+async function openProject(projectId) {
+  const epoch = beginViewTransition();
+  state.projectId=projectId.trim();state.selected=null;state.searchActive=false;state.runtimeByStation.clear();state.nodes.clear();state.expanded.clear();
+  $("project-id").value=state.projectId;
+  $("tree-root").replaceChildren();$("detail-title").textContent="Property Sheet";$("detail-subtitle").textContent=state.projectId?"Project: "+state.projectId:"Выберите Project";$("current-path").textContent=state.projectId;$("detail-content").replaceChildren();$("inspector-content").replaceChildren();$("quick-search").disabled=true;
+  if(!state.projectId){setStatus("Введите Project ID для подключения к Rust API");return;}
+  setStatus("Загрузка конфигурационного дерева…");
+  try {
+    const page=await getJson(makeTreeUrl(`project/${state.projectId}`));
+    if (!isCurrentView(epoch)) return;
+    for(const node of page.nodes)createNodeRow(node,$("tree-root"));
+    $("quick-search").disabled=false;
+    setStatus(`Project ${state.projectId} · ${page.total} корневых узлов`,true);
+  } catch(error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); }
+}
+$("project-form").addEventListener("submit",event=>{event.preventDefault();openProject($("project-id").value);});
+$("reload-tree").addEventListener("click",()=>openProject(state.projectId));
+$("refresh-runtime").addEventListener("click",refreshRuntime);
+$("toggle-nav-dock").addEventListener("click",()=>{
+  const collapsed=document.querySelector(".workbench").classList.toggle("nav-collapsed");
+  $("toggle-nav-dock").textContent=collapsed?"›":"‹";
+  $("toggle-nav-dock").setAttribute("aria-expanded",String(!collapsed));
+  $("toggle-nav-dock").title=collapsed?"Развернуть панель":"Свернуть панель";
+});
+const bottomMessages={
+  console:"AVIC Engineering Workbench · Rust Engineering API · сообщения интерфейса и запросов",
+  validation:"Validation API пока не подключён. Ошибки конфигурации не имитируются и не скрываются.",
+  events:"Event service пока не подключён. Здесь появится журнал событий Station Runtime.",
+  jobs:"Job service пока не подключён. Здесь появятся задачи discovery, deployment и обслуживания."
+};
+document.querySelectorAll(".bottom-tab").forEach(tab=>tab.addEventListener("click",()=>{
+  document.querySelectorAll(".bottom-tab").forEach(item=>item.classList.toggle("active",item===tab));
+  $("console-content").textContent=bottomMessages[tab.dataset.bottom]||bottomMessages.console;
+}));
+$("quick-search").addEventListener("keydown",event=>{ if(event.key==="Enter"){event.preventDefault();runTreeSearch(event.currentTarget.value);} if(event.key==="Escape"){event.currentTarget.value="";openProject(state.projectId);} });
+document.addEventListener("pointerdown",event=>{if(!event.target.closest("#tree-context-menu")&&!event.target.closest(".tree-row-menu"))hideContextMenu();});
+document.addEventListener("keydown",event=>{if(event.key==="Escape")hideContextMenu();});
+
+document.querySelectorAll(".dock-tab").forEach(tab=>tab.addEventListener("click",()=>{
+  document.querySelectorAll(".dock-tab").forEach(item=>item.classList.toggle("active",item===tab));
+  const palette=tab.dataset.dock==="palette";
+  $("nav-dock-content").hidden=palette;
+  $("palette-dock-content").hidden=!palette;
+}));
+$("close-view").addEventListener("click",()=>{
+  state.selected=null;
+  state.selectionEpoch += 1;
+  document.querySelectorAll(".tree-row.selected").forEach(el=>el.classList.remove("selected"));
+  $("detail-title").textContent="Property Sheet";
+  $("detail-subtitle").textContent="Выберите объект в Nav";
+  $("detail-content").innerHTML='<div class="empty-state"><span class="empty-icon">⌖</span><strong>Рабочая область пуста</strong><p>Выберите объект в навигационном дереве, чтобы открыть его Property Sheet.</p></div>';
+  $("inspector-content").innerHTML='<div class="empty-state compact"><strong>Нет выбранного объекта</strong><p>Сведения об объекте и его конфигурации.</p></div>';
+  $("refresh-runtime").disabled=true;
+});
+const params=new URLSearchParams(location.search);const initial=params.get("project");
+if(initial)openProject(initial);else setStatus("Введите Project ID для подключения к Rust API");
+
+/* Workbench shell: persistent RU/EN preference and accessible resizable docks. */
+const workbenchI18n = {
+  ru: {
+    menus:["Файл","Правка","Поиск","Закладки","Инструменты","Окно","Справка"],
+    nav:"Навигация", palette:"Палитра", myNetwork:"Моя сеть", projectId:"ID проекта", open:"Открыть",
+    inspector:"Инспектор", properties:"Свойства", propertySheet:"Панель свойств", chooseObject:"Выберите объект в навигации",
+    refreshRuntime:"Обновить Runtime", bottom:["Консоль","Проверка","События","Задачи"],
+    search:"Поиск объектов…", emptyTitle:"Рабочая область пуста", emptyBody:"Выберите объект в дереве навигации, чтобы открыть его свойства.",
+    noSelection:"Объект не выбран", inspectorHint:"Сведения об объекте и его конфигурации.",
+    language:"EN", navResize:"Изменить ширину дерева", inspectorResize:"Изменить ширину инспектора", bottomResize:"Изменить высоту нижней панели"
+  },
+  en: {
+    menus:["File","Edit","Search","Bookmarks","Tools","Window","Help"],
+    nav:"Nav", palette:"Palette", myNetwork:"My Network", projectId:"Project ID", open:"Open",
+    inspector:"Inspector", properties:"Properties", propertySheet:"Property Sheet", chooseObject:"Select an object in Nav",
+    refreshRuntime:"Refresh Runtime", bottom:["Console","Validation","Events","Jobs"],
+    search:"Search objects…", emptyTitle:"Workspace is empty", emptyBody:"Select an object in the navigation tree to open its Property Sheet.",
+    noSelection:"No object selected", inspectorHint:"Object details and configuration.",
+    language:"RU", navResize:"Resize navigation tree", inspectorResize:"Resize inspector", bottomResize:"Resize bottom panel"
+  }
+};
+let workbenchLanguage = localStorage.getItem("avic-workbench-language") === "en" ? "en" : "ru";
+function applyWorkbenchLanguage(language) {
+  workbenchLanguage = language === "en" ? "en" : "ru";
+  localStorage.setItem("avic-workbench-language", workbenchLanguage);
+  const t = workbenchI18n[workbenchLanguage];
+  document.documentElement.lang = workbenchLanguage;
+  document.querySelectorAll(".menubar .menu-label").forEach((node,index)=>{ if(t.menus[index]) node.textContent=t.menus[index]; });
+  const setText=(id,value)=>{const node=$(id);if(node)node.textContent=value;};
+  setText("language-toggle",t.language);
+  setText("detail-title",t.propertySheet);
+  setText("detail-subtitle",t.chooseObject);
+  setText("refresh-runtime",t.refreshRuntime);
+  const dockTabs=document.querySelectorAll(".dock-tab");
+  if(dockTabs[0])dockTabs[0].textContent=t.nav;
+  if(dockTabs[1])dockTabs[1].textContent=t.palette;
+  const headings=document.querySelectorAll(".nav-dock .dock-heading strong");
+  if(headings[0])headings[0].textContent=t.myNetwork;
+  const inspectorHeading=document.querySelector(".inspector-dock .dock-heading strong");
+  if(inspectorHeading)inspectorHeading.textContent=t.inspector;
+  const inspectorMeta=document.querySelector(".inspector-dock .dock-heading span");
+  if(inspectorMeta)inspectorMeta.textContent=t.properties;
+  const projectLabel=document.querySelector('label[for="project-id"]');
+  if(projectLabel)projectLabel.textContent=t.projectId;
+  const openButton=document.querySelector("#project-form button[type=submit]");
+  if(openButton)openButton.textContent=t.open;
+  const search=$("quick-search");if(search)search.placeholder=t.search;
+  document.querySelectorAll(".bottom-tab").forEach((tab,index)=>{if(t.bottom[index])tab.textContent=t.bottom[index];});
+  const emptyTitle=document.querySelector("#detail-content .empty-state strong");
+  if(emptyTitle)emptyTitle.textContent=t.emptyTitle;
+  const emptyBody=document.querySelector("#detail-content .empty-state p");
+  if(emptyBody)emptyBody.textContent=t.emptyBody;
+  const inspectorEmpty=document.querySelector("#inspector-content .empty-state strong");
+  if(inspectorEmpty)inspectorEmpty.textContent=t.noSelection;
+  const inspectorHint=document.querySelector("#inspector-content .empty-state p");
+  if(inspectorHint)inspectorHint.textContent=t.inspectorHint;
+  const navHandle=$("nav-resize-handle");if(navHandle)navHandle.setAttribute("aria-label",t.navResize);
+  const inspectorHandle=$("inspector-resize-handle");if(inspectorHandle)inspectorHandle.setAttribute("aria-label",t.inspectorResize);
+  const bottomHandle=$("bottom-resize-handle");if(bottomHandle)bottomHandle.setAttribute("aria-label",t.bottomResize);
+}
+$("language-toggle")?.addEventListener("click",()=>applyWorkbenchLanguage(workbenchLanguage==="ru"?"en":"ru"));
+
+function installWorkbenchSplitter(id, axis, cssVariable, min, max, direction) {
+  const handle=$(id);if(!handle)return;
+  const readValue=()=>Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(cssVariable))||min;
+  const apply=(value)=>document.documentElement.style.setProperty(cssVariable,String(Math.max(min,Math.min(max,value)))+"px");
+  let start=0, initial=0, activePointer=null;
+  handle.addEventListener("pointerdown",event=>{
+    if(event.button!==0 || window.matchMedia("(max-width: 620px)").matches)return;
+    event.preventDefault();
+    activePointer=event.pointerId;start=axis==="x"?event.clientX:event.clientY;initial=readValue();
+    handle.classList.add("dragging");document.body.classList.add(axis==="x"?"is-resizing":"is-resizing-y");
+    handle.setPointerCapture(event.pointerId);
+  });
+  handle.addEventListener("pointermove",event=>{
+    if(activePointer!==event.pointerId)return;
+    const current=axis==="x"?event.clientX:event.clientY;
+    const delta=axis==="x"?(current-start)*direction:(start-current);
+    apply(initial+delta);
+  });
+  const finish=event=>{
+    if(activePointer!==event.pointerId)return;
+    activePointer=null;handle.classList.remove("dragging");document.body.classList.remove("is-resizing","is-resizing-y");
+  };
+  handle.addEventListener("pointerup",finish);handle.addEventListener("pointercancel",finish);
+  handle.addEventListener("keydown",event=>{
+    if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(event.key))return;
+    event.preventDefault();
+    const step=event.shiftKey?32:8;
+    let delta=0;
+    if(axis==="x")delta=event.key==="ArrowLeft"?-step:event.key==="ArrowRight"?step:0;
+    else delta=event.key==="ArrowUp"?step:event.key==="ArrowDown"?-step:0;
+    apply(readValue()+delta*direction);
+  });
+}
+installWorkbenchSplitter("nav-resize-handle","x","--nav-width",180,520,1);
+installWorkbenchSplitter("inspector-resize-handle","x","--inspector-width",190,520,-1);
+installWorkbenchSplitter("bottom-resize-handle","y","--bottom-height",72,320,1);
+applyWorkbenchLanguage(workbenchLanguage);

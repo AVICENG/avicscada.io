@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = [
+    "avic-engineering-core",
+    "avic-engineering-api",
+    "avic-system-runtime",
+    "avic-engineering-host",
+    "avic-security-core",
+]
