@@ -359,6 +359,50 @@ impl TransactionalEngineeringStore {
         Ok(manifest.transaction_id)
     }
 
+    /// Resolve the Application from the canonical Project + Station snapshot.
+    /// Host WorkerScope intentionally carries Project/Station/Driver identity,
+    /// not an API-supplied Application ID; this prevents the caller from
+    /// selecting a different Application when persisting validated evidence.
+    pub fn append_discovery_observations_for_station(
+        &self,
+        project_id: &str,
+        station_id: &str,
+        observations: &[DiscoveryObservation],
+        registry: &BlockTypeRegistry,
+    ) -> Result<String, EngineeringSnapshotStoreError> {
+        let (_, snapshot, _) = self
+            .load_current(registry)?
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Discovery Inbox requires an existing committed configuration".into(),
+            ))?;
+        let mut application_id: Option<String> = None;
+        for document in snapshot
+            .stations
+            .iter()
+            .filter(|document| document.project_id == project_id)
+        {
+            if document.stations.iter().any(|station| station.id == station_id) {
+                if application_id.replace(document.application_id.clone()).is_some() {
+                    return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                        "Station ID is ambiguous within Project".into(),
+                    ));
+                }
+            }
+        }
+        let application_id = application_id.ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Discovery Inbox Station does not exist".into(),
+            )
+        })?;
+        self.append_discovery_observations(
+            project_id,
+            &application_id,
+            station_id,
+            observations,
+            registry,
+        )
+    }
+
     pub fn verify(&self) -> Result<(), EngineeringSnapshotStoreError> {
         self.inner
             .verify()
