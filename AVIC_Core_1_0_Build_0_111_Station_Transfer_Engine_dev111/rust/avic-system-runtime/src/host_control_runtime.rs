@@ -5,7 +5,7 @@
 //! submit bounded bodies through this queue. The WorkerSupervisor is moved
 //! into one dedicated thread and is never shared with connection threads.
 
-use crate::acquisition_dispatch::{AcquisitionDispatch, WorkerReadProfile};
+use crate::acquisition_dispatch::{AcquisitionDispatch, AcquisitionReadOutcome, WorkerReadProfile};
 use crate::acquisition_scheduler::AcquisitionTransport;
 use crate::host_control::{
     host_control_error_response_bytes, HostControlError, HostControlOperation,
@@ -998,16 +998,26 @@ fn pump_acquisition_dispatch(
             );
             match validated {
                 Ok(reply) => {
-                    if deps
-                        .runtime_client
-                        .complete_acquisition_job(
-                            &reply.dispatch.task_id,
-                            reply.dispatch.dispatch_sequence,
-                        )
-                        .is_err()
-                    {
+                    let reservation_result = match reply.outcome {
+                        AcquisitionReadOutcome::Result(_) => deps
+                            .runtime_client
+                            .complete_acquisition_job(
+                                &reply.dispatch.task_id,
+                                reply.dispatch.dispatch_sequence,
+                            ),
+                        AcquisitionReadOutcome::Error(_) => {
+                            eprintln!(
+                                "AVIC acquisition protocol read failed; releasing reservation for the next scheduled cycle"
+                            );
+                            deps.runtime_client.reject_acquisition_job(
+                                &reply.dispatch.task_id,
+                                reply.dispatch.dispatch_sequence,
+                            )
+                        }
+                    };
+                    if reservation_result.is_err() {
                         eprintln!(
-                            "AVIC acquisition completion could not be committed to Station owner"
+                            "AVIC acquisition reply outcome could not be committed to Station owner"
                         );
                     }
                     pending.remove(&key);
