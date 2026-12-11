@@ -168,7 +168,6 @@ avic_snmp_cares_status avic_snmp_cares_resolver_step(
     ares_fd_events_t events[AVIC_SNMP_CARES_MAX_SOCKETS];
     size_t i;
     size_t event_count = 0;
-    int max_fd = -1;
     int rc;
     uint32_t wait_ms = max_wait_ms > 1000u ? 1000u : max_wait_ms;
     if (!r || !r->initialized) return AVIC_SNMP_CARES_INVALID_ARGUMENT;
@@ -193,9 +192,6 @@ avic_snmp_cares_status avic_snmp_cares_resolver_step(
         ares_socket_t fd = r->sockets[i];
         if (r->readable[i]) FD_SET(fd, &read_set);
         if (r->writable[i]) FD_SET(fd, &write_set);
-#ifndef _WIN32
-        if (fd > max_fd) max_fd = (int)fd;
-#endif
     }
     max_timeout.tv_sec = (long)(wait_ms / 1000u);
     max_timeout.tv_usec = (long)((wait_ms % 1000u) * 1000u);
