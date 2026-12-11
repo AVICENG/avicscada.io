@@ -2554,8 +2554,9 @@ impl WorkerSupervisor {
             "correlation_id": serde_json::Value::Null,
             "payload": request.to_payload()
         });
-        let bytes = serde_json::to_vec(&frame)
-            .map_err(|error| SupervisorError::Ipc(format!("discovery frame encode failed: {error}")))?;
+        let bytes = serde_json::to_vec(&frame).map_err(|error| {
+            SupervisorError::Ipc(format!("discovery frame encode failed: {error}"))
+        })?;
         self.send_frame_with_timeout(worker_id, &bytes, DEFAULT_SEND_TIMEOUT)?;
         Ok((message_id, generation))
     }
