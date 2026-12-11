@@ -213,9 +213,8 @@ pub fn to_engineering_observations(
         let protocol_address = format!(
             "device:{instance}/network:{network}/mac:{mac}/address:{address}/conflict:{conflict}"
         );
-        let identity_seed = format!(
-            "{request_message_id}|{source_driver_id}|{instance}|{network}|{mac}|{address}"
-        );
+        let identity_seed =
+            format!("{request_message_id}|{source_driver_id}|{instance}|{network}|{mac}|{address}");
         let digest = Sha256::digest(identity_seed.as_bytes());
         let id = format!(
             "bacnet-{}",
@@ -450,7 +449,6 @@ mod tests {
         );
     }
 }
-
 
 #[cfg(test)]
 mod engineering_observation_mapping_tests {
