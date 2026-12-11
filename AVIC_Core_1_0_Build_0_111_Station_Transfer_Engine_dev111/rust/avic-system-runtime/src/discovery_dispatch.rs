@@ -499,5 +499,9 @@ mod engineering_observation_mapping_tests {
         );
         assert_eq!(first[0].identity_evidence[0].value, "42");
         assert_eq!(first[0].identity_evidence[0].source, "bacnet-i-am");
+        assert_eq!(
+            to_engineering_observations(&reply, "", "request-123", 1_800_000_000_000),
+            Err("invalid_discovery_observation_context")
+        );
     }
 }
