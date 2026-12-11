@@ -2510,6 +2510,108 @@ impl WorkerSupervisor {
         }
     }
 
+    /// Send one typed, read-only acquisition dispatch to an authenticated
+    /// RUNNING Worker. Station generation and Worker process epoch are checked
+    /// independently; the IPC envelope is fenced by the latter. The C Worker
+    /// performs protocol I/O and publishes telemetry through its authenticated
+    /// Station Data Plane endpoint; this return value only completes the read
+    /// request lifecycle and is never itself a Point publication.
+    pub fn request_worker_read(
+        &mut self,
+        dispatch: &crate::acquisition_dispatch::AcquisitionDispatch,
+        profile: &crate::acquisition_dispatch::WorkerReadProfile,
+    ) -> Result<crate::acquisition_dispatch::AcquisitionReadReply, SupervisorError> {
+        let id = dispatch.worker_id.as_str();
+        if dispatch.timeout.is_zero() || dispatch.timeout > Duration::from_secs(30) {
+            return Err(SupervisorError::Ipc(
+                "acquisition read deadline is outside the approved bound".to_owned(),
+            ));
+        }
+        let (scope, worker_epoch, sequence, previous_worker_sequence) = {
+            let worker = self
+                .workers
+                .get(id)
+                .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+            if !worker.started || worker.startup_phase != StartupPhase::Complete {
+                return Err(SupervisorError::Ipc(
+                    "acquisition read requires an authenticated RUNNING Worker".to_owned(),
+                ));
+            }
+            (
+                worker.spec.expected_scope.clone(),
+                worker.generation.value(),
+                worker.outbound_sequence.checked_add(1).ok_or_else(|| {
+                    SupervisorError::Ipc("Worker outbound sequence is exhausted".to_owned())
+                })?,
+                worker.inbound_sequence,
+            )
+        };
+        if dispatch.worker_epoch != worker_epoch
+            || dispatch.station_id != scope.station_id
+            || dispatch.driver_instance_id != scope.driver_instance_id
+            || dispatch.worker_id != scope.worker_id
+        {
+            return Err(SupervisorError::Ipc(
+                "acquisition dispatch identity or Worker epoch is stale".to_owned(),
+            ));
+        }
+        let sent_at = utc_rfc3339_now();
+        let message_id = deterministic_uuid(&format!(
+            "acquisition-read:{id}:{worker_epoch}:{}:{}:{}",
+            dispatch.dispatch_sequence, sent_at, self.supervisor_epoch
+        ));
+        let body = dispatch
+            .encode_ipc_read_request(&scope, profile, &message_id, sequence, &sent_at)
+            .map_err(|error| SupervisorError::Ipc(format!("acquisition request rejected: {error:?}")))?;
+        self.send_frame_with_timeout(id, &body, dispatch.timeout)?;
+        let deadline = Instant::now() + dispatch.timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(SupervisorError::DeadlineExceeded);
+            }
+            let poll_timeout = remaining.min(Duration::from_millis(100));
+            match self.receive_frame(id, poll_timeout)? {
+                Some(frame) => {
+                    let response = IpcEnvelope::parse(&frame).map_err(SupervisorError::Ipc)?;
+                    if response.correlation_id.as_deref() == Some(message_id.as_str()) {
+                        return dispatch
+                            .validate_read_reply(
+                                &frame,
+                                &scope,
+                                &message_id,
+                                worker_epoch,
+                                previous_worker_sequence,
+                            )
+                            .map_err(|error| {
+                                SupervisorError::Ipc(format!(
+                                    "acquisition read reply rejected: {error:?}"
+                                ))
+                            });
+                    }
+                    if response.kind == "heartbeat_ack" {
+                        continue;
+                    }
+                    return Err(SupervisorError::Ipc(
+                        "Worker returned an unexpected response while acquisition read was outstanding"
+                            .to_owned(),
+                    ));
+                }
+                None => {
+                    let events = self.watchdog_tick();
+                    if events
+                        .iter()
+                        .any(|event| event.worker_id == id && event.action == WatchdogAction::Fault)
+                    {
+                        return Err(SupervisorError::Ipc(
+                            "Worker watchdog reported a fault during acquisition read".to_owned(),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
     /// Send one bounded protocol command to an already-running Worker and wait
     /// for its correlated response. Only the non-mutating Discovery command is
     /// exposed here; field writes remain owned by the Command Engine.
