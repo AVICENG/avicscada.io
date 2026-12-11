@@ -5,7 +5,7 @@
 //! this boundary so every grant/revocation is authorized before persistence.
 
 use crate::{
-    identity_store::{IdentityStore, IdentityStoreError, RoleAssignment, RoleAssignmentScope},
+    identity_store::{IdentityStore, IdentityStoreError, RoleAssignment, RoleAssignmentScope, UserSummary},
     rbac::Scope,
     role_delegation::{authorize_role_assignment, RoleDelegationDenied},
 };
@@ -46,9 +46,71 @@ pub struct RoleManagementService {
     store: IdentityStore,
 }
 
+#[derive(Clone, Debug)]
+pub struct ProjectUserSummary {
+    pub user: UserSummary,
+    pub roles: Vec<RoleAssignment>,
+}
+
 impl RoleManagementService {
     pub fn new(store: IdentityStore) -> Self {
         Self { store }
+    }
+
+    /// List only users who have a role assignment in the requested Project.
+    /// The caller must have user.manage at that exact Project scope.
+    pub fn list_project_users(
+        &self,
+        authenticated_actor_user_id: &str,
+        project_id: &str,
+    ) -> Result<Vec<ProjectUserSummary>, RoleManagementError> {
+        let actor = self.store.principal_for_user(authenticated_actor_user_id)?;
+        actor.require("user.manage", Scope::Project, None, Some(project_id), None)
+            .map_err(|_| RoleManagementError::Denied(RoleDelegationDenied::MissingRoleManagement))?;
+
+        let users = self.store.list_users()?;
+        let mut result = Vec::new();
+        for user in users {
+            let roles: Vec<_> = self.store.role_assignments_for_user(&user.user_id)?
+                .into_iter()
+                .filter(|assignment| assignment.project_id.as_deref() == Some(project_id))
+                .collect();
+            if !roles.is_empty() {
+                result.push(ProjectUserSummary { user, roles });
+            }
+        }
+        Ok(result)
+    }
+
+    /// Enable or disable a project member. Disabling an account revokes all
+    /// active sessions in IdentityStore. Self-disable is rejected to avoid
+    /// accidental administrator lockout.
+    pub fn set_project_user_enabled(
+        &self,
+        authenticated_actor_user_id: &str,
+        target_user_id: &str,
+        project_id: &str,
+        enabled: bool,
+    ) -> Result<UserSummary, RoleManagementError> {
+        if !enabled && authenticated_actor_user_id == target_user_id {
+            return Err(RoleManagementError::Denied(RoleDelegationDenied::SelfAssignment));
+        }
+        let actor = self.store.principal_for_user(authenticated_actor_user_id)?;
+        actor.require("user.manage", Scope::Project, None, Some(project_id), None)
+            .map_err(|_| RoleManagementError::Denied(RoleDelegationDenied::MissingRoleManagement))?;
+
+        let is_project_member = self.store.role_assignments_for_user(target_user_id)?
+            .iter()
+            .any(|assignment| assignment.project_id.as_deref() == Some(project_id));
+        if !is_project_member {
+            return Err(RoleManagementError::Store(IdentityStoreError::UserNotFound));
+        }
+
+        let timestamp = format!("unix:{}", SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs());
+        Ok(self.store.set_user_enabled(target_user_id, enabled, &timestamp)?)
     }
 
     /// Create a project-scoped role assignment. The service generates the
