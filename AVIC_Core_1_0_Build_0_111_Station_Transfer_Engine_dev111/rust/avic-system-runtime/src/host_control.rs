@@ -1832,9 +1832,7 @@ impl HostControlRequest {
                     HostControlOperation::ListWorkers
                 }
             }
-            "list_host_resources"
-                if payload.is_empty() && version == HOST_CONTROL_VERSION =>
-            {
+            "list_host_resources" if payload.is_empty() && version == HOST_CONTROL_VERSION => {
                 HostControlOperation::ListHostResources
             }
             "worker_status"
