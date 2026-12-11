@@ -3952,6 +3952,8 @@ mod tests {
     fn supervisor_dispatches_typed_read_to_authenticated_worker_and_validates_reply() {
         let mut supervisor = WorkerSupervisor::new();
         let mut spec = fixture_spec("acquisition-read", true);
+        let worker_id = spec.expected_scope.worker_id.clone();
+        spec.id = worker_id.clone();
         let test_worker = crate::host_generation_ledger::test_worker_path();
         let test_worker_sha256 = format!(
             "{:x}",
@@ -3968,7 +3970,7 @@ mod tests {
         let startup_deadline = Instant::now() + Duration::from_secs(3);
         loop {
             let _ = supervisor.watchdog_tick();
-            if supervisor.status("acquisition-read").unwrap().state == WorkerState::Running {
+            if supervisor.status(&worker_id).unwrap().state == WorkerState::Running {
                 break;
             }
             assert!(
@@ -3981,7 +3983,7 @@ mod tests {
         let job = crate::acquisition_scheduler::AcquisitionJob {
             station_id: spec.expected_scope.station_id.clone(),
             generation: 77,
-            epoch: supervisor.generation("acquisition-read").unwrap(),
+            epoch: supervisor.generation(&worker_id).unwrap(),
             task_id: "ahu-supply-temperature".into(),
             worker_id: spec.expected_scope.worker_id.clone(),
             driver_instance_id: spec.expected_scope.driver_instance_id.clone(),
@@ -4022,7 +4024,7 @@ mod tests {
                 panic!("test Worker rejected acquisition read: {payload}");
             }
         }
-        supervisor.stop("acquisition-read").unwrap();
+        supervisor.stop(&worker_id).unwrap();
     }
 
     #[test]
