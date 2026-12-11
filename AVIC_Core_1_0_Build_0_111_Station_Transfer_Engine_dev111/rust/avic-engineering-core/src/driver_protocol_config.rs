@@ -255,8 +255,7 @@ mod tests {
             foreign_device_registration: None,
         };
         assert_eq!(
-            DriverProtocolConfiguration::BacnetIp(settings.clone())
-                .validate(TransportKind::Ip),
+            DriverProtocolConfiguration::BacnetIp(settings.clone()).validate(TransportKind::Ip),
             Err(DriverProtocolConfigError::InvalidUdpPort)
         );
         settings.udp_port = 47808;
