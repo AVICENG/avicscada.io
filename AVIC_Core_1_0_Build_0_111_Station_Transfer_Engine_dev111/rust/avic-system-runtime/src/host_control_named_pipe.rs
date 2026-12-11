@@ -23,7 +23,8 @@ use serde_json::Value;
 use crate::host_resource_inventory::HostResourceInventory;
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_IO_PENDING,
-    ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE, HLOCAL, INVALID_HANDLE_VALUE,
+    WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -33,7 +34,7 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED,
-    GENERIC_READ, GENERIC_WRITE, OPEN_EXISTING,
+    OPEN_EXISTING,
 };
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient,
@@ -790,7 +791,8 @@ mod tests {
         let config = RemoteNamedPipeHostControlConfig::new(
             r"\\.\pipe\avic-runtime-host-engineering",
             Duration::from_secs(5),
-        ).expect("valid local pipe client configuration");
+        )
+        .expect("valid local pipe client configuration");
         assert_eq!(config.request_timeout, Duration::from_secs(5));
     }
 
