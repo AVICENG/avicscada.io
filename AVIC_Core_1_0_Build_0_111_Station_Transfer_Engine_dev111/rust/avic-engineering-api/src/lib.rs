@@ -696,11 +696,14 @@ async fn discovery_inbox(
         return Err(ApiError::Forbidden);
     }
     run_read(state.clone(), move || {
-        state.tree.station_discovery_inbox(&project_id, &application_id, &station_id)
+        state
+            .tree
+            .station_discovery_inbox(&project_id, &application_id, &station_id)
             .and_then(|observations| {
                 observations.ok_or_else(|| {
                     EngineeringTreeReadError::Projection(TreeError::UnknownNode(format!(
-                        "station/{}/{}", application_id, station_id
+                        "station/{}/{}",
+                        application_id, station_id
                     )))
                 })
             })
