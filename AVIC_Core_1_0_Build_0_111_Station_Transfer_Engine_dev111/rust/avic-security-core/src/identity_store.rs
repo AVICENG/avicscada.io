@@ -299,6 +299,14 @@ impl IdentityStore {
         Ok(self.load_unlocked()?.revision)
     }
 
+    /// Return public account summaries only; password hashes and session
+    /// credentials are never included in this projection.
+    pub fn list_users(&self) -> Result<Vec<UserSummary>, IdentityStoreError> {
+        let _lock = StoreLock::acquire(&self.path)?;
+        let database = self.load_unlocked()?;
+        Ok(database.users.values().map(summarize).collect())
+    }
+
     pub fn create_user(
         &self,
         user_id: &str,
