@@ -752,28 +752,25 @@ def test_compiled_c_worker_modbus_rtu_read_roundtrip_over_linux_pty_when_enabled
             ]),
         }, slave_fd)
         read_error = None
-        response = None
         try:
-            response = worker.read({
+            worker.read({
                 "protocol": "modbus-rtu", "serial_port": serial_port,
                 "baud_rate": 9600, "parity": "N", "data_bits": 8,
                 "stop_bits": 1, "unit_id": 7, "timeout_ms": 1500,
                 "function": 3, "address": 0, "count": 1,
             })
-        except Exception as exc:
+        except NativeWorkerError as exc:
             read_error = exc
 
-        # Always collect the simulator side before reporting the libmodbus
-        # error. This distinguishes "no request", malformed request/CRC and
-        # a valid request whose response was not accepted by the C worker.
+        # This fixture deliberately has no live Station Runtime at its Data
+        # Plane endpoint. The simulator proves a valid RTU response was
+        # received; the Worker must then fail closed rather than report a
+        # successful read whose telemetry was not admitted by the Runtime.
         simulator_thread.join(timeout=3.5)
         assert not simulator_thread.is_alive(), "RTU simulator did not terminate"
         assert not simulator_error, f"RTU simulator rejected traffic: {simulator_error!r}"
-        if read_error is not None:
-            raise read_error
-        assert response is not None
-        assert response["transport_ok"] is True
-        assert response["result"] == {"function": 3, "values": [0x1234]}
+        assert read_error is not None, "Worker accepted telemetry without Runtime admission"
+        assert "Runtime rejected or did not admit" in str(read_error)
     finally:
         worker.close()
         os_module.close(slave_fd)
@@ -882,12 +879,16 @@ def test_compiled_c_worker_waits_t35_after_bad_crc_before_next_rtu_request():
                 "stop_bits": 1, "unit_id": 7, "timeout_ms": 1500,
                 "function": 3, "address": 0, "count": 1,
             })
-        response = worker.read({
-            "protocol": "modbus-rtu", "serial_port": serial_port,
-            "baud_rate": 9600, "parity": "N", "data_bits": 8,
-            "stop_bits": 1, "unit_id": 7, "timeout_ms": 1500,
-            "function": 3, "address": 0, "count": 1,
-        })
+        # The second frame is valid, but this transport-only fixture has no
+        # Runtime Data Plane listener. A protocol response must not be
+        # surfaced as a successful acquisition without Runtime admission.
+        with pytest.raises(NativeWorkerError, match="Runtime rejected or did not admit"):
+            worker.read({
+                "protocol": "modbus-rtu", "serial_port": serial_port,
+                "baud_rate": 9600, "parity": "N", "data_bits": 8,
+                "stop_bits": 1, "unit_id": 7, "timeout_ms": 1500,
+                "function": 3, "address": 0, "count": 1,
+            })
         simulator_thread.join(timeout=3.5)
         assert not simulator_thread.is_alive(), "RTU simulator did not terminate"
         assert not simulator_error, f"RTU simulator rejected traffic: {simulator_error!r}"
@@ -1029,10 +1030,15 @@ def test_compiled_c_worker_reads_two_rtu_unit_ids_on_one_serial_session_when_ena
                 "baud_rate": 9600, "parity": "N", "data_bits": 8, "stop_bits": 1,
                 "unit_id": unit_id, "timeout_ms": 1500,
                 "function": 3, "address": 0, "count": 1,
-            })["result"]["values"]
+            })
 
-        assert read(7) == [0x1234]
-        assert read(8) == [0x5678]
+        # The PTY simulator validates both Unit ID requests and returns
+        # independent values. The test Data Plane endpoint is intentionally
+        # not served, so each decoded response must be rejected at ingress.
+        with pytest.raises(NativeWorkerError, match="Runtime rejected or did not admit"):
+            read(7)
+        with pytest.raises(NativeWorkerError, match="Runtime rejected or did not admit"):
+            read(8)
         with pytest.raises(NativeWorkerError, match="mismatched Modbus read parameters"):
             read(9)
         assert worker.diagnostics()["process_alive"] is True
