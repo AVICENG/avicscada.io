@@ -59,8 +59,8 @@ pub fn authorize_role_assignment(
 
     let scope_is_complete = match scope {
         Scope::Installation => installation_id.is_some(),
-        Scope::Project => installation_id.is_some() && project_id.is_some(),
-        Scope::Station => installation_id.is_some() && project_id.is_some() && station_id.is_some(),
+        Scope::Project => project_id.is_some(),
+        Scope::Station => project_id.is_some() && station_id.is_some(),
     };
     if !scope_is_complete {
         return Err(RoleDelegationDenied::MissingScope);
@@ -99,7 +99,7 @@ mod tests {
             user_id: user.into(),
             role_id: role.into(),
             scope: RoleAssignmentScope::Project,
-            installation_id: Some("installation-1".into()),
+            installation_id: None,
             project_id: Some("project-1".into()),
             station_id: None,
             assigned_by: "actor-1".into(),
@@ -149,11 +149,17 @@ mod tests {
     }
 
     #[test]
-    fn installation_and_project_scope_must_be_explicit() {
+    fn project_and_installation_scope_require_their_own_identifiers() {
         let (_directory, actor) = actor_with_roles(&["project_administrator", "avic_security_admin"]);
-        let mut incomplete = assignment("target-1", "engineer");
-        incomplete.installation_id = None;
-        assert_eq!(authorize_role_assignment(&actor, &incomplete), Err(RoleDelegationDenied::MissingScope));
+        let mut incomplete_project = assignment("target-1", "engineer");
+        incomplete_project.project_id = None;
+        assert_eq!(authorize_role_assignment(&actor, &incomplete_project), Err(RoleDelegationDenied::MissingScope));
+
+        let mut incomplete_installation = assignment("target-1", "engineer");
+        incomplete_installation.scope = RoleAssignmentScope::Installation;
+        incomplete_installation.project_id = None;
+        incomplete_installation.installation_id = None;
+        assert_eq!(authorize_role_assignment(&actor, &incomplete_installation), Err(RoleDelegationDenied::MissingScope));
     }
 
     #[test]

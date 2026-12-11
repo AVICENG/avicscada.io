@@ -55,7 +55,7 @@ pub struct RoleAssignment {
     pub assigned_at: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct UserSummary {
     pub user_id: String,
     pub username: String,
@@ -299,6 +299,14 @@ impl IdentityStore {
         Ok(self.load_unlocked()?.revision)
     }
 
+    /// Return public account summaries only; password hashes and session
+    /// credentials are never included in this projection.
+    pub fn list_users(&self) -> Result<Vec<UserSummary>, IdentityStoreError> {
+        let _lock = StoreLock::acquire(&self.path)?;
+        let database = self.load_unlocked()?;
+        Ok(database.users.values().map(summarize).collect())
+    }
+
     pub fn create_user(
         &self,
         user_id: &str,
@@ -393,7 +401,7 @@ impl IdentityStore {
         Ok(record.verify(password))
     }
 
-    pub fn assign_role(
+    pub(crate) fn assign_role(
         &self,
         assignment: RoleAssignment,
     ) -> Result<(), IdentityStoreError> {
@@ -416,13 +424,20 @@ impl IdentityStore {
         self.commit_unlocked(database)
     }
 
-    pub fn revoke_role(&self, assignment_id: &str) -> Result<(), IdentityStoreError> {
-        validate_identifier("assignment_id", assignment_id)?;
+    /// Remove an assignment only if it is still identical to the record that
+    /// was authorized. This closes the lookup/revoke race if an ID is reused.
+    pub(crate) fn revoke_role_if_matches(
+        &self,
+        expected: &RoleAssignment,
+    ) -> Result<(), IdentityStoreError> {
+        validate_identifier("assignment_id", &expected.assignment_id)?;
         let _lock = StoreLock::acquire(&self.path)?;
         let mut database = self.load_unlocked()?;
-        if database.role_assignments.remove(assignment_id).is_none() {
-            return Err(IdentityStoreError::AssignmentNotFound);
+        match database.role_assignments.get(&expected.assignment_id) {
+            Some(current) if current == expected => {}
+            _ => return Err(IdentityStoreError::AssignmentNotFound),
         }
+        database.role_assignments.remove(&expected.assignment_id);
         self.commit_unlocked(database)
     }
 

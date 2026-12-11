@@ -1,9 +1,11 @@
-//! Authenticated, read-only HTTP surface for the AVIC Engineering Tree.
+//! Authenticated HTTP surface for the AVIC Engineering Tree and scoped security managers.
 //!
 //! This crate deliberately provides a router, not a public network listener.
 //! A trusted host must authenticate the user and inject EngineeringPrincipal
-//! into request extensions before this router runs. Requests without that
-//! trusted identity are rejected. No Supervisor/Station Runtime IPC credential
+//! into request extensions before this router runs. For every mutation, it
+//! must also validate the session-bound CSRF token and Origin, then inject
+//! EngineeringCsrfValidated. Requests without these host assertions are
+//! rejected. No Supervisor/Station Runtime IPC credential
 //! is accepted as a Workbench user identity.
 //!
 //! The router is same-origin by default (no permissive CORS layer), returns
@@ -21,6 +23,10 @@ use avic_engineering_core::{
     tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
     BlockTypeRegistry,
 };
+use avic_security_core::{
+    identity_store::{IdentityStoreError, RoleAssignment},
+    role_management::{ProjectUserSummary, RoleManagementError, RoleManagementService},
+};
 use avic_system_runtime::{
     station_control_service::{StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
     station_runtime::{PointQuality, StationRuntimeState},
@@ -32,7 +38,7 @@ use axum::{
     http::{header, HeaderName, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
-    routing::get,
+    routing::{delete, get, patch, post},
     Extension, Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -88,6 +94,19 @@ impl EngineeringPrincipal {
 
     fn can_read_project(&self, project_id: &str) -> bool {
         self.project_ids.contains("*") || self.project_ids.contains(project_id)
+    }
+}
+
+/// Host assertion that the request passed the configured CSRF validation.
+/// The HTTP host must validate the session-bound CSRF token and Origin before
+/// inserting this marker; browser input cannot create request extensions.
+#[derive(Clone, Debug)]
+pub struct EngineeringCsrfValidated(());
+
+impl EngineeringCsrfValidated {
+    /// Construct only after successful host-side CSRF validation.
+    pub fn from_verified_host() -> Self {
+        Self(())
     }
 }
 
@@ -269,6 +288,7 @@ impl Drop for RegisteredStationRuntimeNode {
 struct ApiState {
     tree: Arc<EngineeringTreeReadService>,
     runtimes: RuntimeStationRegistry,
+    role_management: Option<RoleManagementService>,
     read_slots: Arc<Semaphore>,
 }
 
@@ -433,8 +453,9 @@ pub fn router_with_transactional_store_and_runtime_registry(
 /// Build the v1 read-only Engineering Tree router.
 ///
 /// The parent HTTP host must put a validated EngineeringPrincipal in request
-/// extensions. This router rejects missing identities and identities without
-/// the explicit read scope. Mutation routes are intentionally absent.
+/// extensions. Tree routes require the explicit read scope. Optional role
+/// mutation routes are registered only when RoleManagementService is supplied
+/// and authorize against persisted Rust roles at the exact Project/Station scope.
 pub fn router(tree: EngineeringTreeReadService) -> Router {
     router_with_runtime(tree, BTreeMap::new())
 }
@@ -456,13 +477,33 @@ pub fn router_with_runtime_registry(
     tree: EngineeringTreeReadService,
     runtimes: RuntimeStationRegistry,
 ) -> Router {
+    router_with_services(tree, runtimes, None)
+}
+
+/// Build the Engineering API with persisted identity and role-management
+/// operations. The host must inject EngineeringPrincipal from a validated
+/// server-side session; its subject must be the IdentityStore user ID.
+pub fn router_with_role_management_service(
+    tree: EngineeringTreeReadService,
+    runtimes: RuntimeStationRegistry,
+    role_management: RoleManagementService,
+) -> Router {
+    router_with_services(tree, runtimes, Some(role_management))
+}
+
+fn router_with_services(
+    tree: EngineeringTreeReadService,
+    runtimes: RuntimeStationRegistry,
+    role_management: Option<RoleManagementService>,
+) -> Router {
     let state = ApiState {
         tree: Arc::new(tree),
         runtimes,
+        role_management,
         read_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_READS)),
     };
 
-    Router::new()
+    let read_routes = Router::new()
         .route("/workbench", get(workbench))
         .route("/api/v1/projects/:project_id/tree/children", get(children))
         .route("/api/v1/projects/:project_id/tree/search", get(search))
@@ -486,8 +527,45 @@ pub fn router_with_runtime_registry(
             "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/discovery/inbox",
             get(discovery_inbox),
         )
+        .route_layer(middleware::from_fn(require_tree_read_scope));
+
+    let (role_read_routes, role_mutation_routes) = if state.role_management.is_some() {
+        let read = Router::new()
+            .route(
+                "/api/v1/projects/:project_id/users",
+                get(list_project_users),
+            )
+            .route_layer(middleware::from_fn(require_authenticated_identity));
+
+        let mutations = Router::new()
+            .route(
+                "/api/v1/projects/:project_id/users/:user_id/enabled",
+                patch(set_project_user_enabled),
+            )
+            .route(
+                "/api/v1/projects/:project_id/users/:user_id/roles",
+                post(assign_project_role),
+            )
+            .route(
+                "/api/v1/projects/:project_id/users/:user_id/roles/:assignment_id",
+                delete(revoke_project_role),
+            )
+            .route(
+                "/api/v1/projects/:project_id/stations/:station_id/users/:user_id/roles",
+                post(assign_station_role),
+            )
+            .route_layer(middleware::from_fn(require_csrf_validation))
+            .route_layer(middleware::from_fn(require_authenticated_identity));
+        (read, mutations)
+    } else {
+        (Router::new(), Router::new())
+    };
+
+    Router::new()
+        .merge(read_routes)
+        .merge(role_read_routes)
+        .merge(role_mutation_routes)
         .with_state(state)
-        .layer(middleware::from_fn(require_tree_read_scope))
 }
 
 async fn require_tree_read_scope(request: Request<Body>, next: Next) -> Response {
@@ -499,6 +577,135 @@ async fn require_tree_read_scope(request: Request<Body>, next: Next) -> Response
         return secured(ApiError::Forbidden.into_response());
     }
     secured(next.run(request).await)
+}
+
+async fn require_authenticated_identity(request: Request<Body>, next: Next) -> Response {
+    match request.extensions().get::<EngineeringPrincipal>() {
+        Some(principal) if !principal.subject.trim().is_empty() => secured(next.run(request).await),
+        _ => secured(ApiError::Unauthorized.into_response()),
+    }
+}
+
+async fn require_csrf_validation(request: Request<Body>, next: Next) -> Response {
+    if request.extensions().get::<EngineeringCsrfValidated>().is_none() {
+        return secured(ApiError::Forbidden.into_response());
+    }
+    secured(next.run(request).await)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetUserEnabledRequest {
+    enabled: bool,
+}
+
+async fn list_project_users(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path(project_id): Path<String>,
+) -> Result<Json<Vec<ProjectUserSummary>>, ApiError> {
+    validate_id(&project_id)?;
+    let service = state.role_management.as_ref().ok_or(ApiError::Unavailable)?;
+    let users = service.list_project_users(&principal.subject, &project_id)
+        .map_err(map_role_management_error)?;
+    Ok(Json(users))
+}
+
+async fn set_project_user_enabled(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, user_id)): Path<(String, String)>,
+    Json(request): Json<SetUserEnabledRequest>,
+) -> Result<Json<avic_security_core::identity_store::UserSummary>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&user_id)?;
+    let service = state.role_management.as_ref().ok_or(ApiError::Unavailable)?;
+    let user = service.set_project_user_enabled(
+        &principal.subject,
+        &user_id,
+        &project_id,
+        request.enabled,
+    ).map_err(map_role_management_error)?;
+    Ok(Json(user))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateRoleRequest {
+    role_id: String,
+}
+
+fn map_role_management_error(error: RoleManagementError) -> ApiError {
+    match error {
+        RoleManagementError::Denied(_) => ApiError::Forbidden,
+        RoleManagementError::Store(IdentityStoreError::UserNotFound
+            | IdentityStoreError::AssignmentNotFound) => ApiError::NotFound,
+        RoleManagementError::Store(IdentityStoreError::AssignmentAlreadyExists) => ApiError::Conflict,
+        RoleManagementError::Store(IdentityStoreError::UnknownRole) => {
+            ApiError::BadRequest("Unknown role identifier")
+        }
+        RoleManagementError::Store(IdentityStoreError::InvalidField(_)) => {
+            ApiError::BadRequest("Invalid role assignment")
+        }
+        RoleManagementError::Store(IdentityStoreError::UserDisabled) => ApiError::Forbidden,
+        RoleManagementError::Store(_) => ApiError::Internal,
+    }
+}
+
+async fn assign_project_role(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, user_id)): Path<(String, String)>,
+    Json(request): Json<CreateRoleRequest>,
+) -> Result<(StatusCode, Json<RoleAssignment>), ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&user_id)?;
+    let service = state.role_management.as_ref().ok_or(ApiError::Unavailable)?;
+    let assignment = service.assign_project_role(
+        &principal.subject,
+        &user_id,
+        &request.role_id,
+        &project_id,
+    ).map_err(map_role_management_error)?;
+    Ok((StatusCode::CREATED, Json(assignment)))
+}
+
+async fn assign_station_role(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, station_id, user_id)): Path<(String, String, String)>,
+    Json(request): Json<CreateRoleRequest>,
+) -> Result<(StatusCode, Json<RoleAssignment>), ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&station_id)?;
+    validate_id(&user_id)?;
+    let service = state.role_management.as_ref().ok_or(ApiError::Unavailable)?;
+    let assignment = service.assign_station_role(
+        &principal.subject,
+        &user_id,
+        &request.role_id,
+        &project_id,
+        &station_id,
+    ).map_err(map_role_management_error)?;
+    Ok((StatusCode::CREATED, Json(assignment)))
+}
+
+async fn revoke_project_role(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, user_id, assignment_id)): Path<(String, String, String)>,
+) -> Result<StatusCode, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&user_id)?;
+    validate_id(&assignment_id)?;
+    let service = state.role_management.as_ref().ok_or(ApiError::Unavailable)?;
+    service.revoke_role_in_project(
+        &principal.subject,
+        &user_id,
+        &project_id,
+        &assignment_id,
+    ).map_err(map_role_management_error)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn secured(mut response: Response) -> Response {
@@ -966,6 +1173,7 @@ mod tests {
             EngineeringConfigurationSnapshot, TransactionalEngineeringStore,
         },
     };
+    use avic_security_core::identity_store::IdentityStore;
     use avic_system_runtime::{
         station_control_service::{StationMonotonicClock, StationRuntimeControlService},
         station_runtime::StationRuntime,
@@ -973,6 +1181,139 @@ mod tests {
     use axum::{body::to_bytes, http::Request as HttpRequest};
     use tempfile::{tempdir, TempDir};
     use tower::ServiceExt;
+
+
+
+    #[tokio::test]
+    async fn project_user_manager_requires_persisted_user_manage_permission() {
+        let (app, _root) = fixture_router_with_role_management();
+        let principal = EngineeringPrincipal::new(
+            "actor-1",
+            Vec::<String>::new(),
+            Vec::<String>::new(),
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("GET")
+                    .uri("/api/v1/projects/site-a/users")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    }
+
+    #[tokio::test]
+    async fn project_user_manager_rejects_missing_authenticated_identity() {
+        let (app, _root) = fixture_router_with_role_management();
+        let response = app
+            .oneshot(
+                HttpRequest::builder()
+                    .method("GET")
+                    .uri("/api/v1/projects/site-a/users")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn role_mutation_endpoint_rejects_missing_host_csrf_validation() {
+        let (app, _root) = fixture_router_with_role_management();
+        let principal = EngineeringPrincipal::new(
+            "actor-1",
+            Vec::<String>::new(),
+            Vec::<String>::new(),
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/users/target-1/roles")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"role_id":"engineer"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    }
+
+    #[tokio::test]
+    async fn role_assignment_endpoint_requires_persisted_role_assign_authority() {
+        let (app, _root) = fixture_router_with_role_management();
+        let principal = EngineeringPrincipal::new(
+            "actor-1",
+            Vec::<String>::new(),
+            Vec::<String>::new(),
+        );
+        let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/users/target-1/roles")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"role_id":"engineer"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    }
+
+    #[tokio::test]
+    async fn role_assignment_endpoint_rejects_client_supplied_actor_metadata() {
+        let (app, _root) = fixture_router_with_role_management();
+        let principal = EngineeringPrincipal::new(
+            "actor-1",
+            Vec::<String>::new(),
+            Vec::<String>::new(),
+        );
+        let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/users/target-1/roles")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"role_id":"engineer","assigned_by":"system_administrator"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn role_assignment_endpoint_rejects_missing_authenticated_identity() {
+        let (app, _root) = fixture_router_with_role_management();
+        let response = app
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/users/target-1/roles")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"role_id":"engineer"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
 
     #[tokio::test]
     async fn authenticated_workbench_route_serves_native_html_shell() {
@@ -983,6 +1324,7 @@ mod tests {
             ["site-a".to_owned()],
         );
         let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -1047,7 +1389,7 @@ mod tests {
         assert!(html.contains("production Runtime Host ещё не подключил durable Discovery sink"));
     }
 
-    fn fixture_router() -> (Router, TempDir) {
+    fn fixture_tree() -> (EngineeringTreeReadService, TempDir) {
         let root = tempdir().unwrap();
         let registry = standard_logic_block_registry().unwrap();
         let project = SystemProject {
@@ -1113,7 +1455,31 @@ mod tests {
             .commit("test-initial", None, &snapshot, "test-engineer", &registry)
             .unwrap();
         let service = EngineeringTreeReadService::new_transactional(store, registry);
-        (router(service), root)
+        (service, root)
+    }
+
+    fn fixture_router() -> (Router, TempDir) {
+        let (tree, root) = fixture_tree();
+        (router(tree), root)
+    }
+
+    fn fixture_router_with_role_management() -> (Router, TempDir) {
+        let (tree, root) = fixture_tree();
+        let identity = IdentityStore::open(
+            root.path().join("identity").join("identity.json"),
+        ).unwrap();
+        identity.create_user(
+            "actor-1",
+            "actor.one",
+            "Actor One",
+            "IndustrialPassword2026!",
+            "2026-12-11T00:00:00Z",
+        ).unwrap();
+        let role_management = RoleManagementService::new(identity);
+        (
+            router_with_role_management_service(tree, RuntimeStationRegistry::new(), role_management),
+            root,
+        )
     }
 
     fn authorized(router: Router) -> Router {
@@ -1122,7 +1488,8 @@ mod tests {
             [TREE_READ_SCOPE.to_owned()],
             ["site-a".to_owned()],
         );
-        router.layer(Extension(principal))
+        router.layer(Extension(EngineeringCsrfValidated::from_verified_host()))
+            .layer(Extension(principal))
     }
 
     #[tokio::test]
@@ -1167,6 +1534,7 @@ mod tests {
             EngineeringPrincipal::new("viewer", ["profile.read".to_owned()], ["site-a".to_owned()]);
         let (app, _root) = fixture_router();
         let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -1188,6 +1556,7 @@ mod tests {
         );
         let (app, _root) = fixture_router();
         let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -1209,6 +1578,7 @@ mod tests {
             ["site-a".to_owned()],
         );
         let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -1231,6 +1601,7 @@ mod tests {
             ["site-a".to_owned()],
         );
         let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -1263,6 +1634,7 @@ mod tests {
             ["site-a".to_owned()],
         );
         let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -1284,6 +1656,7 @@ mod tests {
             ["site-a".to_owned()],
         );
         let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -1382,6 +1755,7 @@ mod tests {
             ["site-a".to_owned()],
         );
         let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
