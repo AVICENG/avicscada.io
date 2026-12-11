@@ -9,6 +9,7 @@ pub mod acquisition_dispatch;
 pub mod acquisition_plan;
 pub mod acquisition_scheduler;
 pub mod ai_point_context;
+pub mod command_engine;
 pub mod control_protocol;
 pub mod control_sync;
 pub mod critical_event_journal;
