@@ -155,6 +155,20 @@ impl EngineeringHost {
 
     /// Cloneable registry handle for lifecycle owners. A Runtime node must be
     /// registered only after its generation and deployment identity are verified.
+    /// Construct the durable sink used by the single Host Owner mailbox pump.
+    /// The Runtime owner must attach it through HostControlProvisioningDeps before
+    /// enabling BACnet Discovery; otherwise Discovery remains fail-closed.
+    pub fn discovery_observation_sink(
+        &self,
+    ) -> Arc<dyn avic_system_runtime::host_control::DiscoveryObservationSink> {
+        Arc::new(
+            avic_system_runtime::host_control::TransactionalDiscoveryObservationSink::new(
+                Arc::new(self.store.clone()),
+                Arc::new(self.registry.clone()),
+            ),
+        )
+    }
+
     pub fn runtime_registry(&self) -> RuntimeStationRegistry {
         self.runtimes.clone()
     }
