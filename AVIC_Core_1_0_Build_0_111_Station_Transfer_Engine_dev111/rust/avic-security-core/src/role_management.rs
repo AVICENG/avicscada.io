@@ -10,6 +10,7 @@ use crate::{
     role_delegation::{authorize_role_assignment, RoleDelegationDenied},
 };
 use rand_core::{OsRng, RngCore};
+use serde::Serialize;
 use std::{error::Error, fmt, time::{SystemTime, UNIX_EPOCH}};
 
 #[derive(Debug)]
@@ -46,7 +47,7 @@ pub struct RoleManagementService {
     store: IdentityStore,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct ProjectUserSummary {
     pub user: UserSummary,
     pub roles: Vec<RoleAssignment>,
