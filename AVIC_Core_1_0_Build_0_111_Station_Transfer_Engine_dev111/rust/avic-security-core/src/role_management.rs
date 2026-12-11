@@ -6,7 +6,7 @@
 
 use crate::{
     identity_store::{IdentityStore, IdentityStoreError, RoleAssignment, RoleAssignmentScope, UserSummary},
-    rbac::Scope,
+    rbac::{role_permissions, Scope},
     role_delegation::{authorize_role_assignment, RoleDelegationDenied},
 };
 use rand_core::{OsRng, RngCore};
@@ -53,6 +53,18 @@ pub struct ProjectUserSummary {
     pub roles: Vec<RoleAssignment>,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct ProjectPermissionGrantSummary {
+    pub assignment_id: String,
+    pub user_id: String,
+    pub role_id: String,
+    pub scope: RoleAssignmentScope,
+    pub station_id: Option<String>,
+    /// Permissions contributed by this role template. This is not a flattened
+    /// effective-permission result; assignment scope remains explicit.
+    pub permission_ids: Vec<String>,
+}
+
 impl RoleManagementService {
     pub fn new(store: IdentityStore) -> Self {
         Self { store }
@@ -80,6 +92,47 @@ impl RoleManagementService {
                 result.push(ProjectUserSummary { user, roles });
             }
         }
+        Ok(result)
+    }
+
+    /// List role-template permissions for assignments explicitly attached
+    /// to the selected Project. Installation-level inheritance is deliberately
+    /// not flattened because this service has no canonical Project-to-Installation
+    /// resolver; every returned assignment preserves its source scope.
+    /// Requires security.configure at the selected Project scope.
+    pub fn list_project_permissions(
+        &self,
+        authenticated_actor_user_id: &str,
+        project_id: &str,
+    ) -> Result<Vec<ProjectPermissionGrantSummary>, RoleManagementError> {
+        let actor = self.store.principal_for_user(authenticated_actor_user_id)?;
+        actor.require("security.configure", Scope::Project, None, Some(project_id), None)
+            .map_err(|_| RoleManagementError::Denied(RoleDelegationDenied::MissingRoleManagement))?;
+
+        let mut result = Vec::new();
+        for user in self.store.list_users()? {
+            for assignment in self.store.role_assignments_for_user(&user.user_id)? {
+                if assignment.project_id.as_deref() != Some(project_id) {
+                    continue;
+                }
+                let permission_ids = role_permissions(&assignment.role_id)
+                    .iter()
+                    .map(|permission| (*permission).to_owned())
+                    .collect();
+                result.push(ProjectPermissionGrantSummary {
+                    assignment_id: assignment.assignment_id,
+                    user_id: assignment.user_id,
+                    role_id: assignment.role_id,
+                    scope: assignment.scope,
+                    station_id: assignment.station_id,
+                    permission_ids,
+                });
+            }
+        }
+        result.sort_by(|left, right| {
+            (&left.user_id, &left.role_id, &left.station_id, &left.assignment_id)
+                .cmp(&(&right.user_id, &right.role_id, &right.station_id, &right.assignment_id))
+        });
         Ok(result)
     }
 
@@ -345,6 +398,52 @@ mod tests {
         assert_eq!(actor.roles.len(), 2);
         assert_eq!(target.roles.len(), 1);
         assert_eq!(target.roles[0].role_id, "engineer");
+    }
+
+    #[test]
+    fn permissions_browser_lists_project_and_station_role_templates_without_flattening_scope() {
+        let (_directory, store, service) =
+            setup(&["project_administrator", "avic_security_admin"]);
+        store.assign_role(assignment(
+            "target-engineer", "target-1", "engineer", "bootstrap",
+        )).unwrap();
+        let mut station = assignment(
+            "target-station-operator", "target-1", "operator", "bootstrap",
+        );
+        station.scope = RoleAssignmentScope::Station;
+        station.station_id = Some("station-7".into());
+        store.assign_role(station).unwrap();
+
+        let mut other_project = assignment(
+            "other-project-engineer", "target-1", "engineer", "bootstrap",
+        );
+        other_project.project_id = Some("project-2".into());
+        store.assign_role(other_project).unwrap();
+
+        let grants = service.list_project_permissions("actor-1", "project-1").unwrap();
+        // The browser lists every project assignment, including the viewing administrator's own roles.
+        assert_eq!(grants.len(), 4);
+        assert!(grants.iter().any(|grant| grant.user_id == "actor-1" && grant.role_id == "project_administrator"));
+        assert!(grants.iter().any(|grant| grant.user_id == "actor-1" && grant.role_id == "avic_security_admin"));
+        let engineer = grants.iter()
+            .find(|grant| grant.assignment_id == "target-engineer").unwrap();
+        assert_eq!(engineer.scope, RoleAssignmentScope::Project);
+        assert!(engineer.permission_ids.iter().any(|id| id == "logic.edit"));
+        let station_operator = grants.iter()
+            .find(|grant| grant.assignment_id == "target-station-operator").unwrap();
+        assert_eq!(station_operator.scope, RoleAssignmentScope::Station);
+        assert_eq!(station_operator.station_id.as_deref(), Some("station-7"));
+        assert!(station_operator.permission_ids.iter().any(|id| id == "point.read"));
+        assert!(grants.iter().all(|grant| grant.assignment_id != "other-project-engineer"));
+    }
+
+    #[test]
+    fn permissions_browser_requires_security_configuration_permission() {
+        let (_directory, _store, service) = setup(&["viewer"]);
+        assert!(matches!(
+            service.list_project_permissions("actor-1", "project-1"),
+            Err(RoleManagementError::Denied(RoleDelegationDenied::MissingRoleManagement))
+        ));
     }
 
     #[test]

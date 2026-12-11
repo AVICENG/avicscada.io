@@ -535,6 +535,10 @@ fn router_with_services(
                 "/api/v1/projects/:project_id/users",
                 get(list_project_users),
             )
+            .route(
+                "/api/v1/projects/:project_id/permissions",
+                get(list_project_permissions),
+            )
             .route_layer(middleware::from_fn(require_authenticated_identity));
 
         let mutations = Router::new()
@@ -609,6 +613,18 @@ async fn list_project_users(
     let users = service.list_project_users(&principal.subject, &project_id)
         .map_err(map_role_management_error)?;
     Ok(Json(users))
+}
+
+async fn list_project_permissions(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path(project_id): Path<String>,
+) -> Result<Json<Vec<avic_security_core::role_management::ProjectPermissionGrantSummary>>, ApiError> {
+    validate_id(&project_id)?;
+    let service = state.role_management.as_ref().ok_or(ApiError::Unavailable)?;
+    let grants = service.list_project_permissions(&principal.subject, &project_id)
+        .map_err(map_role_management_error)?;
+    Ok(Json(grants))
 }
 
 async fn set_project_user_enabled(
@@ -1221,6 +1237,27 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn project_permissions_endpoint_requires_security_configuration_permission() {
+        let (app, _root) = fixture_router_with_role_management();
+        let principal = EngineeringPrincipal::new(
+            "actor-1",
+            Vec::<String>::new(),
+            Vec::<String>::new(),
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/project-1/permissions")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
