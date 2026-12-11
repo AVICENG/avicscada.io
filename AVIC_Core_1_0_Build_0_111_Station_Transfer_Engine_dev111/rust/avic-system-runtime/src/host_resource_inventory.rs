@@ -161,7 +161,7 @@ mod tests {
 
     #[test]
     fn network_adapter_resource_id_is_stable_and_does_not_expose_identity() {
-        let identity = "avic-network-adapter-v1\0ifindex=7\0eth0\000:11:22:33:44:55";
+        let identity = "avic-network-adapter-v1\0ifindex=7\0eth0\x00:11:22:33:44:55";
         let first = opaque_resource_id("net", identity);
         let second = opaque_resource_id("net", identity);
 
