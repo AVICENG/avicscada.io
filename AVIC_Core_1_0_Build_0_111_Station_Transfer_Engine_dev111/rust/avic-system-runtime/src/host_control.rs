@@ -535,6 +535,7 @@ impl HostControlProvisioningDeps {
             handshake_authority,
             endpoint_manager,
             runtime_client,
+            discovery_sink: None,
         })
     }
 }
