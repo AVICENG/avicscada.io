@@ -55,7 +55,7 @@ pub struct RoleAssignment {
     pub assigned_at: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct UserSummary {
     pub user_id: String,
     pub username: String,
