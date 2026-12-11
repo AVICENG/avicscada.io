@@ -65,7 +65,6 @@ impl RoleManagementService {
             target_user_id,
             role_id,
             RoleAssignmentScope::Project,
-            None,
             Some(project_id),
             None,
         )
@@ -85,7 +84,6 @@ impl RoleManagementService {
             target_user_id,
             role_id,
             RoleAssignmentScope::Station,
-            None,
             Some(project_id),
             Some(station_id),
         )
@@ -97,7 +95,6 @@ impl RoleManagementService {
         target_user_id: &str,
         role_id: &str,
         scope: RoleAssignmentScope,
-        installation_id: Option<&str>,
         project_id: Option<&str>,
         station_id: Option<&str>,
     ) -> Result<RoleAssignment, RoleManagementError> {
@@ -106,7 +103,7 @@ impl RoleManagementService {
             user_id: target_user_id.to_owned(),
             role_id: role_id.to_owned(),
             scope,
-            installation_id: installation_id.map(str::to_owned),
+            installation_id: None,
             project_id: project_id.map(str::to_owned),
             station_id: station_id.map(str::to_owned),
             assigned_by: authenticated_actor_user_id.to_owned(),
