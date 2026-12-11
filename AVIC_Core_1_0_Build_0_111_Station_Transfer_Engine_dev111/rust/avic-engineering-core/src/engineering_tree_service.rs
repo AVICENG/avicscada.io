@@ -177,7 +177,8 @@ impl EngineeringTreeReadService {
         let EngineeringTreeStore::Transactional(store) = &self.store else {
             return Err(EngineeringTreeReadError::MissingSecurityDocument);
         };
-        let current = store.load_current_with_security_document(&self.registry)
+        let current = store
+            .load_current_with_security_document(&self.registry)
             .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
         let Some((_generation, snapshot, _actor, Some(document))) = current else {
             return Err(EngineeringTreeReadError::MissingSecurityDocument);
@@ -187,7 +188,8 @@ impl EngineeringTreeReadService {
                 DurableProjectStoreError::NotFound(project_id.to_owned()),
             ));
         }
-        let security = document.validate()
+        let security = document
+            .validate()
             .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
         let mut full_query = query.clone();
         full_query.offset = 0;
