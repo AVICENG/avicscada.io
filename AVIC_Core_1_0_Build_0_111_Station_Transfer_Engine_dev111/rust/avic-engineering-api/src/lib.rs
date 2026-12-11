@@ -438,8 +438,9 @@ pub fn router_with_transactional_store_and_runtime_registry(
 /// Build the v1 read-only Engineering Tree router.
 ///
 /// The parent HTTP host must put a validated EngineeringPrincipal in request
-/// extensions. This router rejects missing identities and identities without
-/// the explicit read scope. Mutation routes are intentionally absent.
+/// extensions. Tree routes require the explicit read scope. Optional role
+/// mutation routes are registered only when RoleManagementService is supplied
+/// and authorize against persisted Rust roles at the exact Project/Station scope.
 pub fn router(tree: EngineeringTreeReadService) -> Router {
     router_with_runtime(tree, BTreeMap::new())
 }
