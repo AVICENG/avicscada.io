@@ -1274,9 +1274,11 @@ fn pump_acquisition_dispatch(
                                     )
                                 }
                             }
-                            Err(code) => {
-                                host_control_error_response_bytes(&entry.request_id, entry.version, code)
-                            }
+                            Err(code) => host_control_error_response_bytes(
+                                &entry.request_id,
+                                entry.version,
+                                code,
+                            ),
                         }
                     }
                     Err(code) => {
@@ -1675,7 +1677,10 @@ mod discovery_persistence_tests {
             if self.fail {
                 return Err("discovery_inbox_commit_failed");
             }
-            self.observations.lock().unwrap().extend_from_slice(observations);
+            self.observations
+                .lock()
+                .unwrap()
+                .extend_from_slice(observations);
             Ok(())
         }
     }
