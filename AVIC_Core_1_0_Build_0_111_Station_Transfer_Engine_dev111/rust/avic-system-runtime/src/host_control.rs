@@ -1911,11 +1911,6 @@ impl HostControlRequest {
                         .map(str::to_owned)
                         .ok_or(HostControlError::InvalidPayload)
                 };
-                HostControlOperation::DiscoverBacnet { .. } => {
-                // Discovery must run in the sole Host owner loop so it shares
-                // the one Worker mailbox pump with acquisition.
-                Err("discovery_requires_owner_dispatch")
-            }
             HostControlOperation::StopDriverInstance {
                     installation_id: identifier("installation_id")?,
                     project_id: identifier("project_id")?,
@@ -2530,6 +2525,10 @@ impl HostControlRequest {
                 } else {
                     Err("durable_instance_state_unavailable")
                 }
+            }
+            HostControlOperation::DiscoverBacnet { .. } => {
+                // Discovery must run in the sole Host owner loop.
+                Err("discovery_requires_owner_dispatch")
             }
             HostControlOperation::StopWorker { .. } => {
                 // Legacy Worker-ID stop cannot update DriverInstance durable
