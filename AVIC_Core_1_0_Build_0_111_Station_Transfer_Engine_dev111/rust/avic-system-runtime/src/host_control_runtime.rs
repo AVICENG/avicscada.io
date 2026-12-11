@@ -437,8 +437,7 @@ fn run_dispatcher_with_watchdog<F>(
             .filter(|event| {
                 !matches!(
                     event.action,
-                    crate::WatchdogAction::HeartbeatSent
-                        | crate::WatchdogAction::ProcessSpawned
+                    crate::WatchdogAction::HeartbeatSent | crate::WatchdogAction::ProcessSpawned
                 )
             })
             .map(|event| event.worker_id.clone())
