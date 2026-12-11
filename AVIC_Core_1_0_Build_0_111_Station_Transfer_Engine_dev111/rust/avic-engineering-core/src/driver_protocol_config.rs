@@ -98,6 +98,7 @@ pub struct ModbusTcpSettings {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DriverProtocolConfigError {
     InvalidProtocolId,
+    ProtocolMismatch,
     TransportMismatch,
     InvalidUdpPort,
     InvalidTcpPort,
@@ -111,6 +112,24 @@ pub enum DriverProtocolConfigError {
 }
 
 impl DriverProtocolConfiguration {
+    /// Validate both the protocol family declared by the canonical driver
+    /// manifest and the transport selected for this driver instance.
+    pub fn validate_for_manifest(
+        &self,
+        manifest_protocol: &str,
+        transport: TransportKind,
+    ) -> Result<(), DriverProtocolConfigError> {
+        let expected_protocol = match self {
+            Self::Unconfigured { protocol_id, .. } => protocol_id.as_str(),
+            Self::BacnetIp(_) => "bacnet",
+            Self::ModbusTcp(_) => "modbus",
+        };
+        if !manifest_protocol.eq_ignore_ascii_case(expected_protocol) {
+            return Err(DriverProtocolConfigError::ProtocolMismatch);
+        }
+        self.validate(transport)
+    }
+
     pub fn validate(&self, transport: TransportKind) -> Result<(), DriverProtocolConfigError> {
         match self {
             Self::Unconfigured {
@@ -291,7 +310,27 @@ mod tests {
     }
 
     #[test]
-    fn protocol_settings_reject_transport_mismatch() {
+    fn typed_settings_must_match_canonical_manifest_protocol() {
+        let bacnet = DriverProtocolConfiguration::BacnetIp(BacnetIpSettings {
+            udp_port: 47808,
+            max_apdu_length: BacnetMaxApduLength::Bytes480,
+            segmentation: BacnetSegmentation::None,
+            network_number: None,
+            bbmd: None,
+            foreign_device_registration: None,
+        });
+        assert_eq!(
+            bacnet.validate_for_manifest("bacnet", TransportKind::Ip),
+            Ok(())
+        );
+        assert_eq!(
+            bacnet.validate_for_manifest("modbus", TransportKind::Ip),
+            Err(DriverProtocolConfigError::ProtocolMismatch)
+        );
+    }
+
+    #[test]
+    fn typed_settings_must_match_canonical_manifest_protocol() {
         let config = DriverProtocolConfiguration::ModbusTcp(ModbusTcpSettings {
             tcp_port: 502,
             connect_timeout_ms: 2_000,
