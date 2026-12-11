@@ -863,7 +863,8 @@ mod tests {
             "correlation_id": request_id, "payload": {"code": "TIMEOUT"}
         });
         let mut stale = base.clone();
-        stale["generation"] = json!(3);
+        // Station generation (9) is not Worker process epoch (4).
+        stale["generation"] = json!(9);
         assert_eq!(
             dispatch.validate_read_reply(
                 &serde_json::to_vec(&stale).unwrap(),
@@ -881,7 +882,7 @@ mod tests {
                 &serde_json::to_vec(&wrong_correlation).unwrap(),
                 &scope,
                 request_id,
-                9,
+                4,
                 7
             ),
             Err(AcquisitionDispatchError::StaleReadReply)
@@ -893,7 +894,7 @@ mod tests {
                 &serde_json::to_vec(&wrong_kind).unwrap(),
                 &scope,
                 request_id,
-                9,
+                4,
                 7
             ),
             Err(AcquisitionDispatchError::InvalidReadReply)
