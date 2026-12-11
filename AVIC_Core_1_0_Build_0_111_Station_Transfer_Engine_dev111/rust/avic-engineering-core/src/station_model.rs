@@ -84,7 +84,35 @@ pub struct Network {
     pub name: String,
     pub revision: u64,
     pub kind: NetworkKind,
+    /// Host-approved network resource identity. This is not an IP endpoint,
+    /// interface display name, COM name, or a worker-owned port handle.
+    /// None preserves older v2 documents whose host resource was not selected.
+    #[serde(default)]
+    pub configuration: Option<NetworkConfiguration>,
     pub drivers: Vec<DriverInstance>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "settings", rename_all = "snake_case")]
+pub enum NetworkConfiguration {
+    Ip(NetworkIpConfiguration),
+    Serial(NetworkSerialConfiguration),
+    Virtual,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkIpConfiguration {
+    /// Opaque ID from the Runtime Host's approved adapter inventory.
+    pub adapter_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkSerialConfiguration {
+    /// Opaque ID from the Runtime Host's approved serial-port inventory.
+    /// The Supervisor still owns the live OS handle/lease.
+    pub port_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -311,6 +339,7 @@ pub enum StationModelError {
     InvalidTransport(String),
     MissingDriverProtocolConfiguration(String),
     InvalidDriverProtocolConfiguration(String),
+    InvalidNetworkConfiguration(String),
     InvalidDeviceAddress(String),
     ConflictingDeviceAddress {
         driver_id: String,
@@ -411,6 +440,28 @@ pub fn validate_station_document(
             validate_identity(&mut ids, &network.id, &network.name, network.revision)?;
             if !network_ids.insert(network.id.as_str()) {
                 return Err(StationModelError::DuplicateId(network.id.clone()));
+            }
+            if let Some(configuration) = &network.configuration {
+                let valid_resource_id = |value: &str| valid_id(value);
+                let valid = match (network.kind, configuration) {
+                    (NetworkKind::Ip, NetworkConfiguration::Ip(settings)) => settings
+                        .adapter_id
+                        .as_deref()
+                        .map(valid_resource_id)
+                        .unwrap_or(true),
+                    (NetworkKind::Serial, NetworkConfiguration::Serial(settings)) => settings
+                        .port_id
+                        .as_deref()
+                        .map(valid_resource_id)
+                        .unwrap_or(true),
+                    (NetworkKind::Virtual, NetworkConfiguration::Virtual) => true,
+                    _ => false,
+                };
+                if !valid {
+                    return Err(StationModelError::InvalidNetworkConfiguration(
+                        network.id.clone(),
+                    ));
+                }
             }
             let mut driver_ids = BTreeSet::new();
             for driver in &network.drivers {
@@ -1245,5 +1296,45 @@ mod tests {
             validate_station_write(&current, &proposed, "station-a", &precondition),
             Err(StationModelError::RevisionConflict { .. })
         ));
+    } 
+    #[test]
+    fn network_ip_configuration_accepts_host_approved_adapter_identity() {
+        let mut document = fixture();
+        document.stations[0].networks[0].configuration =
+            Some(NetworkConfiguration::Ip(NetworkIpConfiguration {
+                adapter_id: Some("host-adapter-01".into()),
+            }));
+        assert_eq!(validate_station_document(&document), Ok(()));
     }
+
+    #[test]
+    fn network_configuration_must_match_network_kind() {
+        let mut document = fixture();
+        document.stations[0].networks[0].configuration =
+            Some(NetworkConfiguration::Serial(NetworkSerialConfiguration {
+                port_id: Some("host-port-01".into()),
+            }));
+        assert_eq!(
+            validate_station_document(&document),
+            Err(StationModelError::InvalidNetworkConfiguration(
+                "network-a".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn network_adapter_identity_must_be_a_valid_opaque_id() {
+        let mut document = fixture();
+        document.stations[0].networks[0].configuration =
+            Some(NetworkConfiguration::Ip(NetworkIpConfiguration {
+                adapter_id: Some("adapter name with spaces".into()),
+            }));
+        assert_eq!(
+            validate_station_document(&document),
+            Err(StationModelError::InvalidNetworkConfiguration(
+                "network-a".into()
+            ))
+        );
+    }
+
 }
