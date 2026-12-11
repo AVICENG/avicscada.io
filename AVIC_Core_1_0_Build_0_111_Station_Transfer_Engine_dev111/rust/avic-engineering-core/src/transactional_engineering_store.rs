@@ -246,28 +246,32 @@ impl TransactionalEngineeringStore {
                 "Discovery Inbox batch exceeds its bounded limit".into(),
             ));
         }
-        let (parent, mut snapshot, _previous_actor) = self
-            .load_current(registry)?
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Discovery Inbox requires an existing committed configuration".into(),
-            ))?;
+        let (parent, mut snapshot, _previous_actor) =
+            self.load_current(registry)?.ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Discovery Inbox requires an existing committed configuration".into(),
+                )
+            })?;
         let document = snapshot
             .stations
             .iter_mut()
             .find(|document| {
-                document.project_id == project_id
-                    && document.application_id == application_id
+                document.project_id == project_id && document.application_id == application_id
             })
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Discovery Inbox Station document does not exist".into(),
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Discovery Inbox Station document does not exist".into(),
+                )
+            })?;
         let station = document
             .stations
             .iter()
             .find(|station| station.id == station_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Discovery Inbox Station does not exist".into(),
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Discovery Inbox Station does not exist".into(),
+                )
+            })?;
         // Never allow a caller to attach observations to an unrelated or
         // merely syntactically valid DriverInstance ID. The source must be a
         // configured driver in this exact Station and its protocol must match
@@ -278,19 +282,23 @@ impl TransactionalEngineeringStore {
                 .iter()
                 .flat_map(|network| network.drivers.iter())
                 .find(|driver| driver.id == observation.source_driver_id)
-                .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                    "Discovery observation source DriverInstance does not belong to Station".into(),
-                ))?;
+                .ok_or_else(|| {
+                    EngineeringSnapshotStoreError::InvalidSnapshot(
+                        "Discovery observation source DriverInstance does not belong to Station"
+                            .into(),
+                    )
+                })?;
             let manifest = document
                 .driver_catalog
                 .iter()
                 .find(|manifest| {
-                    manifest.id == driver.manifest_id
-                        && manifest.version == driver.manifest_version
+                    manifest.id == driver.manifest_id && manifest.version == driver.manifest_version
                 })
-                .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                    "Discovery observation source DriverInstance manifest is missing".into(),
-                ))?;
+                .ok_or_else(|| {
+                    EngineeringSnapshotStoreError::InvalidSnapshot(
+                        "Discovery observation source DriverInstance manifest is missing".into(),
+                    )
+                })?;
             if manifest.protocol != observation.protocol {
                 return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                     "Discovery observation protocol does not match source DriverInstance".into(),
@@ -342,9 +350,11 @@ impl TransactionalEngineeringStore {
         }
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_err(|_| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "system clock is before Unix epoch".into(),
-            ))?
+            .map_err(|_| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "system clock is before Unix epoch".into(),
+                )
+            })?
             .as_millis();
         let sequence = DISCOVERY_TRANSACTION_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let process_id = std::process::id();
@@ -370,19 +380,26 @@ impl TransactionalEngineeringStore {
         observations: &[DiscoveryObservation],
         registry: &BlockTypeRegistry,
     ) -> Result<String, EngineeringSnapshotStoreError> {
-        let (_, snapshot, _) = self
-            .load_current(registry)?
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+        let (_, snapshot, _) = self.load_current(registry)?.ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
                 "Discovery Inbox requires an existing committed configuration".into(),
-            ))?;
+            )
+        })?;
         let mut application_id: Option<String> = None;
         for document in snapshot
             .stations
             .iter()
             .filter(|document| document.project_id == project_id)
         {
-            if document.stations.iter().any(|station| station.id == station_id) {
-                if application_id.replace(document.application_id.clone()).is_some() {
+            if document
+                .stations
+                .iter()
+                .any(|station| station.id == station_id)
+            {
+                if application_id
+                    .replace(document.application_id.clone())
+                    .is_some()
+                {
                     return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                         "Station ID is ambiguous within Project".into(),
                     ));
@@ -831,8 +848,7 @@ mod tests {
     fn discovery_inbox_commit_is_durable_idempotent_and_keeps_bindings_current() {
         let root = root();
         let (mut snapshot, registry) = fixture();
-        snapshot
-            .stations[0]
+        snapshot.stations[0]
             .driver_catalog
             .push(crate::station_model::DriverManifest {
                 id: "bacnet-manifest".into(),
@@ -840,24 +856,26 @@ mod tests {
                 protocol: crate::station_model::ProtocolId("bacnet".into()),
                 supported_transports: vec![crate::station_model::TransportKind::Ip],
             });
-        snapshot.stations[0].stations[0].networks.push(crate::station_model::Network {
-            id: "network-a".into(),
-            name: "BACnet/IP".into(),
-            revision: 1,
-            kind: crate::station_model::NetworkKind::Ip,
-            drivers: vec![crate::station_model::DriverInstance {
-                id: "driver-a".into(),
-                name: "BACnet Driver".into(),
+        snapshot.stations[0].stations[0]
+            .networks
+            .push(crate::station_model::Network {
+                id: "network-a".into(),
+                name: "BACnet/IP".into(),
                 revision: 1,
-                manifest_id: "bacnet-manifest".into(),
-                manifest_version: 1,
-                transport: crate::station_model::TransportBinding::Ip {
-                    host: "127.0.0.1".into(),
-                    port: 47808,
-                },
-                devices: vec![],
-            }],
-        });
+                kind: crate::station_model::NetworkKind::Ip,
+                drivers: vec![crate::station_model::DriverInstance {
+                    id: "driver-a".into(),
+                    name: "BACnet Driver".into(),
+                    revision: 1,
+                    manifest_id: "bacnet-manifest".into(),
+                    manifest_version: 1,
+                    transport: crate::station_model::TransportBinding::Ip {
+                        host: "127.0.0.1".into(),
+                        port: 47808,
+                    },
+                    devices: vec![],
+                }],
+            });
         let store = TransactionalEngineeringStore::open(&root).unwrap();
         store
             .commit("generation-1", None, &snapshot, "test-engineer", &registry)
@@ -880,26 +898,14 @@ mod tests {
         unknown_source.id = "bacnet-obs-unknown-source".into();
         unknown_source.source_driver_id = "unregistered-driver".into();
         assert!(matches!(
-            store.append_discovery_observations(
-                "p",
-                "a",
-                "s",
-                &[unknown_source],
-                &registry,
-            ),
+            store.append_discovery_observations("p", "a", "s", &[unknown_source], &registry,),
             Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
         ));
         let mut mismatched_protocol = observation.clone();
         mismatched_protocol.id = "bacnet-obs-wrong-protocol".into();
         mismatched_protocol.protocol = crate::station_model::ProtocolId("modbus-tcp".into());
         assert!(matches!(
-            store.append_discovery_observations(
-                "p",
-                "a",
-                "s",
-                &[mismatched_protocol],
-                &registry,
-            ),
+            store.append_discovery_observations("p", "a", "s", &[mismatched_protocol], &registry,),
             Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
         ));
         let generation = store
@@ -927,7 +933,9 @@ mod tests {
             committed.stations[0].discovery_inbox,
             vec![observation.clone()]
         );
-        assert!(committed.stations[0].networks[0].drivers[0].devices.is_empty());
+        assert!(committed.stations[0].networks[0].drivers[0]
+            .devices
+            .is_empty());
         assert_eq!(committed.stations[0].revision, 2);
         assert_eq!(committed.bindings[0].station_document_revision, 2);
         assert_eq!(committed.bindings[0].revision, 2);
