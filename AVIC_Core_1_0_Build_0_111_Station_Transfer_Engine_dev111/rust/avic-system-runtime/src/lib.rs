@@ -23,6 +23,8 @@ pub mod host_control;
 #[cfg(windows)]
 pub mod host_control_named_pipe;
 pub mod host_control_runtime;
+#[cfg(target_os = "linux")]
+pub mod host_control_remote;
 #[cfg(test)]
 mod host_control_staged_start_fault_injection;
 pub mod host_control_transport;
