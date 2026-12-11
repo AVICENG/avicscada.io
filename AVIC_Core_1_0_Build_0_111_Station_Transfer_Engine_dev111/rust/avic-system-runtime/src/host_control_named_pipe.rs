@@ -10,7 +10,8 @@
 use crate::host_control::HostControlRequest;
 use crate::host_control_runtime::{HostControlClient, HostControlSubmitError};
 use crate::host_control_transport::{read_host_control_frame, write_host_control_frame};
-use serde_json::json;
+use crate::host_resource_inventory::HostResourceInventory;
+use serde_json::{json, Value};
 use std::io::{self, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::ptr;
@@ -19,8 +20,6 @@ use std::sync::mpsc;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
-use serde_json::Value;
-use crate::host_resource_inventory::HostResourceInventory;
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_IO_PENDING,
     ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE, HLOCAL, INVALID_HANDLE_VALUE,
@@ -871,9 +870,21 @@ mod tests {
 
     #[test]
     fn remote_client_config_rejects_non_local_pipe_and_unbounded_timeout() {
-        assert!(RemoteNamedPipeHostControlConfig::new(r"\\server\pipe\avic-runtime-host-test", Duration::from_secs(1)).is_err());
-        assert!(RemoteNamedPipeHostControlConfig::new(r"\\.\pipe\avic-runtime-host-test", Duration::from_secs(31)).is_err());
-        assert!(RemoteNamedPipeHostControlConfig::new(r"\\.\pipe\avic-runtime-host-test", Duration::ZERO).is_err());
+        assert!(RemoteNamedPipeHostControlConfig::new(
+            r"\\server\pipe\avic-runtime-host-test",
+            Duration::from_secs(1)
+        )
+        .is_err());
+        assert!(RemoteNamedPipeHostControlConfig::new(
+            r"\\.\pipe\avic-runtime-host-test",
+            Duration::from_secs(31)
+        )
+        .is_err());
+        assert!(RemoteNamedPipeHostControlConfig::new(
+            r"\\.\pipe\avic-runtime-host-test",
+            Duration::ZERO
+        )
+        .is_err());
     }
 
     #[test]
