@@ -1654,8 +1654,6 @@ mod tests {
         runtime.shutdown().unwrap();
     }
 }
-
-
 #[cfg(test)]
 mod discovery_persistence_tests {
     use super::*;
