@@ -9,3 +9,4 @@ pub mod identity_store;
 pub mod object_permissions;
 pub mod niagara_permissions;
 pub mod rbac;
+pub mod role_delegation;
