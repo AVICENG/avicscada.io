@@ -971,6 +971,7 @@ mod tests {
         assert!(html.contains("Waiting for typed NetworkConfig API"));
         assert!(html.contains("driver-open-devices"));
         assert!(html.contains("driver-open-points"));
+        assert!(html.contains("production Runtime Host ещё не подключил durable Discovery sink"));
     }
 
     fn fixture_router() -> (Router, TempDir) {
