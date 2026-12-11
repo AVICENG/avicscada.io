@@ -922,6 +922,83 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    fn security_fixture() -> NiagaraSecurityDocument {
+        use avic_security_core::niagara_permissions::{
+            CategoryDefinition, NiagaraPermissionAction, NiagaraPermissionLevel, NiagaraRoleGrant,
+        };
+        use avic_security_core::object_slot_security::ObjectSecurityDescriptor;
+        use std::collections::BTreeMap;
+
+        NiagaraSecurityDocument {
+            schema_version:
+                avic_security_core::niagara_security_document::NIAGARA_SECURITY_SCHEMA_VERSION,
+            categories: vec![CategoryDefinition {
+                id: "components".into(),
+                parent_id: None,
+            }],
+            role_grants: vec![NiagaraRoleGrant {
+                role_id: "operator".into(),
+                category_id: "components".into(),
+                level: NiagaraPermissionLevel::Operator,
+                action: NiagaraPermissionAction::Read,
+            }],
+            objects: vec![ObjectSecurityDescriptor {
+                object_id: "project/p/application/a/station/s".into(),
+                category_ids: vec!["components".into()],
+                slot_levels: BTreeMap::from([(
+                    "name".into(),
+                    NiagaraPermissionLevel::Operator,
+                )]),
+            }],
+        }
+    }
+
+    #[test]
+    fn niagara_security_is_committed_atomically_and_preserved_by_engineering_edits() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        let security = security_fixture();
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+
+        let first = store
+            .commit_with_security_document(
+                "generation-security-1",
+                None,
+                &snapshot,
+                &security,
+                "security-admin",
+                &registry,
+            )
+            .unwrap();
+        assert!(first.resources.contains_key(NIAGARA_SECURITY_RESOURCE));
+        assert_eq!(
+            store.load_current_security_document().unwrap(),
+            Some(security.clone())
+        );
+
+        snapshot.project.name = "Renamed Project".into();
+        snapshot.project.revision = 2;
+        snapshot.project.applications[0].revision = 2;
+        snapshot.stations[0].application_revision = 2;
+        let second = store
+            .commit(
+                "generation-security-2",
+                Some("generation-security-1"),
+                &snapshot,
+                "engineer",
+                &registry,
+            )
+            .unwrap();
+        assert!(second.resources.contains_key(NIAGARA_SECURITY_RESOURCE));
+        assert_eq!(
+            store.load_current_security_document().unwrap(),
+            Some(security)
+        );
+        let (_, loaded, _) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(loaded.project.name, "Renamed Project");
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn discovery_inbox_commit_is_durable_idempotent_and_keeps_bindings_current() {
         let root = root();
