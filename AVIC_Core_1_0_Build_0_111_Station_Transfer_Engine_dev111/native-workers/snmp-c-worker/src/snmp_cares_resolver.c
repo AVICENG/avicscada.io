@@ -158,6 +158,14 @@ avic_snmp_cares_status avic_snmp_cares_resolver_submit(
     return AVIC_SNMP_CARES_OK;
 }
 
+static int cancel_and_drain(avic_snmp_cares_resolver *r) {
+    ares_cancel(r->channel);
+    if (!r->callback_pending &&
+        ares_process_fds(r->channel, NULL, 0u, ARES_PROCESS_FLAG_NONE) != ARES_SUCCESS)
+        return -1;
+    return r->callback_pending ? 1 : 0;
+}
+
 avic_snmp_cares_status avic_snmp_cares_resolver_step(
     avic_snmp_cares_resolver *r, uint32_t max_wait_ms) {
     fd_set read_set;
@@ -184,8 +192,11 @@ avic_snmp_cares_status avic_snmp_cares_resolver_step(
             if (cancel_status != AVIC_SNMP_RESOLVER_CANCEL_PENDING)
                 return AVIC_SNMP_CARES_BUSY;
             r->callback_override_status = ARES_ETIMEOUT;
-            ares_cancel(r->channel);
-            return r->callback_pending ? AVIC_SNMP_CARES_CANCELLED : AVIC_SNMP_CARES_BUSY;
+            {
+                int drained = cancel_and_drain(r);
+                if (drained < 0) return AVIC_SNMP_CARES_IO_FAILED;
+                return drained ? AVIC_SNMP_CARES_CANCELLED : AVIC_SNMP_CARES_BUSY;
+            }
         }
     }
     if (r->socket_overflow) return AVIC_SNMP_CARES_CAPACITY;
@@ -244,8 +255,11 @@ avic_snmp_cares_status avic_snmp_cares_resolver_fence(
         return AVIC_SNMP_CARES_INVALID_ARGUMENT;
     if (status == AVIC_SNMP_RESOLVER_CANCEL_PENDING) {
         r->callback_override_status = ARES_ECANCELLED;
-        ares_cancel(r->channel);
-        return r->callback_pending ? AVIC_SNMP_CARES_CANCELLED : AVIC_SNMP_CARES_BUSY;
+        {
+            int drained = cancel_and_drain(r);
+            if (drained < 0) return AVIC_SNMP_CARES_IO_FAILED;
+            return drained ? AVIC_SNMP_CARES_CANCELLED : AVIC_SNMP_CARES_BUSY;
+        }
     }
     return AVIC_SNMP_CARES_OK;
 }
@@ -259,8 +273,11 @@ avic_snmp_cares_status avic_snmp_cares_resolver_cancel(
     if (status != AVIC_SNMP_RESOLVER_CANCEL_PENDING)
         return AVIC_SNMP_CARES_BUSY;
     r->callback_override_status = ARES_ECANCELLED;
-    ares_cancel(r->channel);
-    return r->callback_pending ? AVIC_SNMP_CARES_CANCELLED : AVIC_SNMP_CARES_BUSY;
+    {
+        int drained = cancel_and_drain(r);
+        if (drained < 0) return AVIC_SNMP_CARES_IO_FAILED;
+        return drained ? AVIC_SNMP_CARES_CANCELLED : AVIC_SNMP_CARES_BUSY;
+    }
 }
 
 avic_snmp_cares_status avic_snmp_cares_resolver_retire(
