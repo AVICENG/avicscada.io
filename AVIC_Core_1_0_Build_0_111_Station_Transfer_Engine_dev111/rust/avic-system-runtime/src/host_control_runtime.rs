@@ -970,11 +970,7 @@ fn pump_acquisition_dispatch(
         .map(|(worker_id, _)| worker_id.clone())
         .collect();
     for worker_id in workers {
-        loop {
-            let body = match supervisor.receive_frame(&worker_id, Duration::ZERO) {
-                Ok(Some(body)) => body,
-                Ok(None) | Err(_) => break,
-            };
+        while let Ok(Some(body)) = supervisor.receive_frame(&worker_id, Duration::ZERO) {
             let envelope = match IpcEnvelope::parse(&body) {
                 Ok(envelope) => envelope,
                 Err(_) => continue,
