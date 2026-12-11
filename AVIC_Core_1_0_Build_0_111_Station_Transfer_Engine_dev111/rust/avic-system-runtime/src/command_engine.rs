@@ -46,6 +46,7 @@ pub struct AccessLease {
 pub struct CommandPointState {
     pub generation: u64,
     pub sequence: u64,
+    pub observed_value: Option<Value>,
     pub quality: CommandQuality,
     pub writable: bool,
     pub interlock_permitted: bool,
@@ -401,7 +402,7 @@ impl CommandEngine {
         value: Value,
         sequence: u64,
     ) -> Result<(), CommandReject> {
-        let record = self.records.get_mut(command_id).ok_or(CommandReject::UnknownCommand)?;
+        let record = self.records.get(command_id).ok_or(CommandReject::UnknownCommand)?;
         if record.outcome != CommandOutcome::DeviceAck {
             return Err(CommandReject::InvalidTransition);
         }
@@ -414,19 +415,31 @@ impl CommandEngine {
                 received: generation,
             });
         }
-        if sequence <= record.request.expected_point_sequence {
+        let point = self.points.get(point_id).ok_or(CommandReject::UnknownPoint)?;
+        if point.generation != generation {
+            return Err(CommandReject::StaleGeneration {
+                expected: point.generation,
+                received: generation,
+            });
+        }
+        if sequence <= record.request.expected_point_sequence || sequence <= point.sequence {
             return Err(CommandReject::StalePointSequence {
-                expected: record.request.expected_point_sequence.saturating_add(1),
+                expected: point.sequence.saturating_add(1),
                 received: sequence,
             });
         }
         let matches = record.request.value == value;
-        record.readback_value = Some(value);
+        let record = self.records.get_mut(command_id).ok_or(CommandReject::UnknownCommand)?;
+        record.readback_value = Some(value.clone());
         record.outcome = if matches {
             CommandOutcome::ReadbackMatched { sequence }
         } else {
             CommandOutcome::ReadbackMismatch { sequence }
         };
+        let point = self.points.get_mut(point_id).ok_or(CommandReject::UnknownPoint)?;
+        point.sequence = sequence;
+        point.observed_value = Some(value);
+        point.quality = CommandQuality::Good;
         Ok(())
     }
 
@@ -471,6 +484,7 @@ mod tests {
                 CommandPointState {
                     generation: 7,
                     sequence: 11,
+                    observed_value: Some(json!(false)),
                     quality: CommandQuality::Good,
                     writable: true,
                     interlock_permitted: true,
