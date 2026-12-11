@@ -126,7 +126,9 @@ impl RemoteHostControlClient {
         object
             .get("result")
             .cloned()
-            .ok_or_else(|| {\n                io::Error::new(io::ErrorKind::InvalidData, "Runtime Host result is missing")\n            })
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "Runtime Host result is missing")
+            })
     }
 }
 
