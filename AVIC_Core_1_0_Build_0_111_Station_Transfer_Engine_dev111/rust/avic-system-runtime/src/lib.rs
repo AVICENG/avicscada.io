@@ -2563,7 +2563,9 @@ impl WorkerSupervisor {
         ));
         let body = dispatch
             .encode_ipc_read_request(&scope, profile, &message_id, sequence, &sent_at)
-            .map_err(|error| SupervisorError::Ipc(format!("acquisition request rejected: {error:?}")))?;
+            .map_err(|error| {
+                SupervisorError::Ipc(format!("acquisition request rejected: {error:?}"))
+            })?;
         self.send_frame_with_timeout(id, &body, dispatch.timeout)?;
         let deadline = Instant::now() + dispatch.timeout;
         loop {
