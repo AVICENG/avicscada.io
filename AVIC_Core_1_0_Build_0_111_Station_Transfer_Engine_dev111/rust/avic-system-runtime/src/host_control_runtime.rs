@@ -663,16 +663,8 @@ fn run_dispatcher_with_watchdog<F>(
                                 driver_instance_id,
                                 request: discovery_request,
                             } => {
-                                let failure = |code: &'static str| {
-                                    let bytes = host_control_error_response_bytes(
-                                        &request_id,
-                                        version,
-                                        code,
-                                    );
-                                    let _ = response.send(Ok(bytes));
-                                };
                                 if provisioning_deps.is_none() {
-                                    failure("driver_instance_provisioning_dependencies_unavailable");
+                                    send_discovery_error(&response, &request_id, version, "driver_instance_provisioning_dependencies_unavailable");
                                     continue;
                                 }
                                 let resolved = instance_table
@@ -697,11 +689,11 @@ fn run_dispatcher_with_watchdog<F>(
                                         ))
                                     });
                                 let Some((worker_id, expected_scope, generation)) = resolved else {
-                                    failure("bacnet_discovery_requires_active_registered_instance");
+                                    send_discovery_error(&response, &request_id, version, "bacnet_discovery_requires_active_registered_instance");
                                     continue;
                                 };
                                 if supervisor.generation(&worker_id).ok() != Some(generation) {
-                                    failure("bacnet_discovery_generation_fence_mismatch");
+                                    send_discovery_error(&response, &request_id, version, "bacnet_discovery_generation_fence_mismatch");
                                     continue;
                                 }
                                 match supervisor.send_bacnet_discovery(
@@ -712,7 +704,7 @@ fn run_dispatcher_with_watchdog<F>(
                                     Ok(message_id) => {
                                         let key = (worker_id, message_id);
                                         if pending_discoveries.contains_key(&key) {
-                                            failure("bacnet_discovery_request_collision");
+                                            send_discovery_error(&response, &request_id, version, "bacnet_discovery_request_collision");
                                             continue;
                                         }
                                         let deadline = Instant::now()
@@ -730,7 +722,7 @@ fn run_dispatcher_with_watchdog<F>(
                                             },
                                         );
                                     }
-                                    Err(_) => failure("bacnet_discovery_dispatch_rejected"),
+                                    Err(_) => send_discovery_error(&response, &request_id, version, "bacnet_discovery_dispatch_rejected"),
                                 }
                             }
                             operation => {
@@ -818,6 +810,16 @@ struct PendingDiscovery {
     generation: u64,
     max_devices: u32,
     deadline: Instant,
+}
+
+fn send_discovery_error(
+    response: &SyncSender<Result<Vec<u8>, HostControlError>>,
+    request_id: &str,
+    version: u64,
+    code: &'static str,
+) {
+    let bytes = host_control_error_response_bytes(request_id, version, code);
+    let _ = response.send(Ok(bytes));
 }
 
 fn configured_timeout_ms(config: &Value) -> Option<u32> {
