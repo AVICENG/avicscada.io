@@ -1,0 +1,494 @@
+//! Station-owned physical command admission and outcome tracking.
+//!
+//! This module deliberately stops before protocol dispatch. Only admitted commands
+//! may be handed to the Supervisor/Worker command transport. Device ACK/NACK and
+//! independent physical readback are recorded as separate facts.
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+pub const DEFAULT_COMMAND_QUEUE_CAPACITY: usize = 256;
+pub const MAX_COMMAND_ID_BYTES: usize = 128;
+pub const MAX_POINT_ID_BYTES: usize = 128;
+pub const MAX_OWNER_ID_BYTES: usize = 128;
+pub const MAX_IDEMPOTENCY_KEY_BYTES: usize = 128;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandQuality {
+    Good,
+    Uncertain,
+    Bad,
+    CommLost,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommandRequest {
+    pub command_id: String,
+    pub idempotency_key: String,
+    pub point_id: String,
+    pub owner_id: String,
+    pub value: Value,
+    pub priority: u8,
+    pub generation: u64,
+    pub epoch: u64,
+    pub expected_point_sequence: u64,
+    pub deadline_monotonic_ns: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccessLease {
+    pub owner_id: String,
+    pub expires_at_monotonic_ns: u64,
+    pub allowed_points: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandPointState {
+    pub generation: u64,
+    pub sequence: u64,
+    pub quality: CommandQuality,
+    pub writable: bool,
+    pub interlock_permitted: bool,
+    /// Highest priority currently owning the point. Equal priority is only
+    /// accepted for the same owner; a lower priority cannot displace it.
+    pub winning_priority: Option<u8>,
+    pub winning_owner: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceAcknowledgement {
+    Ack,
+    Nack,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum CommandOutcome {
+    Queued,
+    Dispatched,
+    DeviceAck,
+    DeviceNack,
+    ReadbackMatched { sequence: u64 },
+    ReadbackMismatch { sequence: u64 },
+    Expired,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommandReject {
+    InvalidIdentifier,
+    InvalidGeneration,
+    InvalidEpoch,
+    InvalidDeadline,
+    DuplicateCommandId,
+    DuplicateIdempotencyKey,
+    MissingLease,
+    LeaseExpired,
+    PointNotAuthorized,
+    UnknownPoint,
+    StaleGeneration { expected: u64, received: u64 },
+    StalePointSequence { expected: u64, received: u64 },
+    PointNotWritable,
+    PointQualityNotGood,
+    InterlockDenied,
+    PriorityLost,
+    QueueFull,
+    UnknownCommand,
+    InvalidTransition,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommandRecord {
+    pub request: CommandRequest,
+    pub outcome: CommandOutcome,
+    pub device_acknowledgement: Option<DeviceAcknowledgement>,
+    pub readback_value: Option<Value>,
+}
+
+pub struct CommandEngine {
+    generation: u64,
+    epoch: u64,
+    queue_capacity: usize,
+    leases: BTreeMap<String, AccessLease>,
+    points: BTreeMap<String, CommandPointState>,
+    queue: VecDeque<String>,
+    records: BTreeMap<String, CommandRecord>,
+    idempotency: BTreeMap<String, String>,
+}
+
+impl CommandEngine {
+    pub fn new(generation: u64, epoch: u64, queue_capacity: usize) -> Result<Self, CommandReject> {
+        if generation == 0 {
+            return Err(CommandReject::InvalidGeneration);
+        }
+        if epoch == 0 {
+            return Err(CommandReject::InvalidEpoch);
+        }
+        if queue_capacity == 0 {
+            return Err(CommandReject::QueueFull);
+        }
+        Ok(Self {
+            generation,
+            epoch,
+            queue_capacity,
+            leases: BTreeMap::new(),
+            points: BTreeMap::new(),
+            queue: VecDeque::new(),
+            records: BTreeMap::new(),
+            idempotency: BTreeMap::new(),
+        })
+    }
+
+    pub fn install_lease(&mut self, lease: AccessLease) -> Result<(), CommandReject> {
+        if !valid_id(&lease.owner_id, MAX_OWNER_ID_BYTES)
+            || lease.expires_at_monotonic_ns == 0
+            || lease.allowed_points.is_empty()
+            || lease.allowed_points.iter().any(|id| !valid_id(id, MAX_POINT_ID_BYTES))
+        {
+            return Err(CommandReject::InvalidIdentifier);
+        }
+        self.leases.insert(lease.owner_id.clone(), lease);
+        Ok(())
+    }
+
+    pub fn revoke_lease(&mut self, owner_id: &str) -> bool {
+        self.leases.remove(owner_id).is_some()
+    }
+
+    pub fn register_point(
+        &mut self,
+        point_id: String,
+        state: CommandPointState,
+    ) -> Result<(), CommandReject> {
+        if !valid_id(&point_id, MAX_POINT_ID_BYTES) {
+            return Err(CommandReject::InvalidIdentifier);
+        }
+        if state.generation != self.generation {
+            return Err(CommandReject::StaleGeneration {
+                expected: self.generation,
+                received: state.generation,
+            });
+        }
+        if state.sequence == 0 {
+            return Err(CommandReject::StalePointSequence {
+                expected: 1,
+                received: 0,
+            });
+        }
+        self.points.insert(point_id, state);
+        Ok(())
+    }
+
+    /// Re-fence the engine on a new activated Station Artifact generation/epoch.
+    /// Pending commands are invalidated; callers must not replay physical writes.
+    pub fn activate_generation(&mut self, generation: u64, epoch: u64) -> Result<(), CommandReject> {
+        if generation <= self.generation {
+            return Err(CommandReject::StaleGeneration {
+                expected: self.generation.saturating_add(1),
+                received: generation,
+            });
+        }
+        if epoch < self.epoch || epoch == 0 {
+            return Err(CommandReject::InvalidEpoch);
+        }
+        self.generation = generation;
+        self.epoch = epoch;
+        self.queue.clear();
+        self.leases.clear();
+        self.points.clear();
+        Ok(())
+    }
+
+    pub fn submit(
+        &mut self,
+        request: CommandRequest,
+        now_monotonic_ns: u64,
+    ) -> Result<(), CommandReject> {
+        if !valid_id(&request.command_id, MAX_COMMAND_ID_BYTES)
+            || !valid_id(&request.idempotency_key, MAX_IDEMPOTENCY_KEY_BYTES)
+            || !valid_id(&request.point_id, MAX_POINT_ID_BYTES)
+            || !valid_id(&request.owner_id, MAX_OWNER_ID_BYTES)
+        {
+            return Err(CommandReject::InvalidIdentifier);
+        }
+        if request.generation != self.generation {
+            return Err(CommandReject::StaleGeneration {
+                expected: self.generation,
+                received: request.generation,
+            });
+        }
+        if request.epoch != self.epoch {
+            return Err(CommandReject::InvalidEpoch);
+        }
+        if request.deadline_monotonic_ns <= now_monotonic_ns {
+            return Err(CommandReject::InvalidDeadline);
+        }
+        if self.records.contains_key(&request.command_id) {
+            return Err(CommandReject::DuplicateCommandId);
+        }
+        if self.idempotency.contains_key(&request.idempotency_key) {
+            return Err(CommandReject::DuplicateIdempotencyKey);
+        }
+        let lease = self.leases.get(&request.owner_id).ok_or(CommandReject::MissingLease)?;
+        if lease.expires_at_monotonic_ns <= now_monotonic_ns
+            || lease.expires_at_monotonic_ns < request.deadline_monotonic_ns
+        {
+            return Err(CommandReject::LeaseExpired);
+        }
+        if !lease.allowed_points.contains(&request.point_id) {
+            return Err(CommandReject::PointNotAuthorized);
+        }
+        let point = self.points.get(&request.point_id).ok_or(CommandReject::UnknownPoint)?;
+        if point.generation != request.generation {
+            return Err(CommandReject::StaleGeneration {
+                expected: point.generation,
+                received: request.generation,
+            });
+        }
+        if point.sequence != request.expected_point_sequence {
+            return Err(CommandReject::StalePointSequence {
+                expected: point.sequence,
+                received: request.expected_point_sequence,
+            });
+        }
+        if !point.writable {
+            return Err(CommandReject::PointNotWritable);
+        }
+        if point.quality != CommandQuality::Good {
+            return Err(CommandReject::PointQualityNotGood);
+        }
+        if !point.interlock_permitted {
+            return Err(CommandReject::InterlockDenied);
+        }
+        if let Some(priority) = point.winning_priority {
+            if request.priority < priority
+                || (request.priority == priority
+                    && point.winning_owner.as_deref() != Some(request.owner_id.as_str()))
+            {
+                return Err(CommandReject::PriorityLost);
+            }
+        }
+        if self.queue.len() >= self.queue_capacity {
+            return Err(CommandReject::QueueFull);
+        }
+        let command_id = request.command_id.clone();
+        self.idempotency.insert(request.idempotency_key.clone(), command_id.clone());
+        self.records.insert(command_id.clone(), CommandRecord {
+            request,
+            outcome: CommandOutcome::Queued,
+            device_acknowledgement: None,
+            readback_value: None,
+        });
+        self.queue.push_back(command_id);
+        Ok(())
+    }
+
+    /// The transport adapter may dispatch only commands returned here.
+    /// No C Worker process or protocol socket is accessed by this module.
+    pub fn take_next_for_dispatch(&mut self, now_monotonic_ns: u64) -> Option<CommandRecord> {
+        while let Some(command_id) = self.queue.pop_front() {
+            let record = self.records.get_mut(&command_id)?;
+            if record.request.deadline_monotonic_ns <= now_monotonic_ns {
+                record.outcome = CommandOutcome::Expired;
+                continue;
+            }
+            record.outcome = CommandOutcome::Dispatched;
+            return Some(record.clone());
+        }
+        None
+    }
+
+    pub fn record_device_acknowledgement(
+        &mut self,
+        command_id: &str,
+        acknowledgement: DeviceAcknowledgement,
+    ) -> Result<(), CommandReject> {
+        let record = self.records.get_mut(command_id).ok_or(CommandReject::UnknownCommand)?;
+        if record.outcome != CommandOutcome::Dispatched {
+            return Err(CommandReject::InvalidTransition);
+        }
+        record.device_acknowledgement = Some(acknowledgement);
+        record.outcome = match acknowledgement {
+            DeviceAcknowledgement::Ack => CommandOutcome::DeviceAck,
+            DeviceAcknowledgement::Nack => CommandOutcome::DeviceNack,
+        };
+        Ok(())
+    }
+
+    /// Independent point telemetry/readback must call this method. A protocol
+    /// ACK alone never marks a command as physically complete.
+    pub fn record_readback(
+        &mut self,
+        command_id: &str,
+        value: Value,
+        sequence: u64,
+    ) -> Result<(), CommandReject> {
+        let record = self.records.get_mut(command_id).ok_or(CommandReject::UnknownCommand)?;
+        if record.outcome != CommandOutcome::DeviceAck {
+            return Err(CommandReject::InvalidTransition);
+        }
+        if sequence <= record.request.expected_point_sequence {
+            return Err(CommandReject::StalePointSequence {
+                expected: record.request.expected_point_sequence.saturating_add(1),
+                received: sequence,
+            });
+        }
+        let matches = record.request.value == value;
+        record.readback_value = Some(value);
+        record.outcome = if matches {
+            CommandOutcome::ReadbackMatched { sequence }
+        } else {
+            CommandOutcome::ReadbackMismatch { sequence }
+        };
+        Ok(())
+    }
+
+    pub fn outcome(&self, command_id: &str) -> Option<&CommandRecord> {
+        self.records.get(command_id)
+    }
+
+    pub fn queue_len(&self) -> usize {
+        self.queue.len()
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+}
+
+fn valid_id(value: &str, max_bytes: usize) -> bool {
+    !value.is_empty()
+        && value.len() <= max_bytes
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || b"._:-/".contains(&byte)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn engine() -> CommandEngine {
+        let mut engine = CommandEngine::new(7, 3, 2).unwrap();
+        engine.install_lease(AccessLease {
+            owner_id: "operator".into(),
+            expires_at_monotonic_ns: 10_000,
+            allowed_points: ["ahu.supply_fan.enable".to_string()].into_iter().collect(),
+        }).unwrap();
+        engine.register_point("ahu.supply_fan.enable".into(), CommandPointState {
+            generation: 7,
+            sequence: 11,
+            quality: CommandQuality::Good,
+            writable: true,
+            interlock_permitted: true,
+            winning_priority: None,
+            winning_owner: None,
+        }).unwrap();
+        engine
+    }
+
+    fn request(id: &str) -> CommandRequest {
+        CommandRequest {
+            command_id: id.into(),
+            idempotency_key: format!("idem-{id}"),
+            point_id: "ahu.supply_fan.enable".into(),
+            owner_id: "operator".into(),
+            value: json!(true),
+            priority: 8,
+            generation: 7,
+            epoch: 3,
+            expected_point_sequence: 11,
+            deadline_monotonic_ns: 9_000,
+        }
+    }
+
+    #[test]
+    fn admits_command_only_with_valid_lease_and_point_state() {
+        let mut engine = engine();
+        assert_eq!(engine.submit(request("cmd-1"), 100), Ok(()));
+        assert_eq!(engine.queue_len(), 1);
+    }
+
+    #[test]
+    fn rejects_expired_lease_before_queueing() {
+        let mut engine = engine();
+        assert_eq!(engine.submit(request("cmd-1"), 10_001), Err(CommandReject::LeaseExpired));
+    }
+
+    #[test]
+    fn rejects_stale_generation() {
+        let mut engine = engine();
+        let mut command = request("cmd-1");
+        command.generation = 6;
+        assert!(matches!(engine.submit(command, 100), Err(CommandReject::StaleGeneration { .. })));
+    }
+
+    #[test]
+    fn rejects_uncertain_or_bad_quality() {
+        let mut engine = engine();
+        engine.points.get_mut("ahu.supply_fan.enable").unwrap().quality = CommandQuality::Uncertain;
+        assert_eq!(engine.submit(request("cmd-1"), 100), Err(CommandReject::PointQualityNotGood));
+    }
+
+    #[test]
+    fn rejects_interlock_denial() {
+        let mut engine = engine();
+        engine.points.get_mut("ahu.supply_fan.enable").unwrap().interlock_permitted = false;
+        assert_eq!(engine.submit(request("cmd-1"), 100), Err(CommandReject::InterlockDenied));
+    }
+
+    #[test]
+    fn rejects_lower_priority_owner() {
+        let mut engine = engine();
+        let point = engine.points.get_mut("ahu.supply_fan.enable").unwrap();
+        point.winning_priority = Some(9);
+        point.winning_owner = Some("safety".into());
+        assert_eq!(engine.submit(request("cmd-1"), 100), Err(CommandReject::PriorityLost));
+    }
+
+    #[test]
+    fn bounded_queue_rejects_overflow() {
+        let mut engine = engine();
+        assert_eq!(engine.submit(request("cmd-1"), 100), Ok(()));
+        assert_eq!(engine.submit(request("cmd-2"), 100), Ok(()));
+        assert_eq!(engine.submit(request("cmd-3"), 100), Err(CommandReject::QueueFull));
+    }
+
+    #[test]
+    fn idempotency_key_cannot_be_reused() {
+        let mut engine = engine();
+        assert_eq!(engine.submit(request("cmd-1"), 100), Ok(()));
+        let mut duplicate = request("cmd-2");
+        duplicate.idempotency_key = "idem-cmd-1".into();
+        assert_eq!(engine.submit(duplicate, 100), Err(CommandReject::DuplicateIdempotencyKey));
+    }
+
+    #[test]
+    fn device_ack_is_not_physical_readback() {
+        let mut engine = engine();
+        engine.submit(request("cmd-1"), 100).unwrap();
+        engine.take_next_for_dispatch(101).unwrap();
+        engine.record_device_acknowledgement("cmd-1", DeviceAcknowledgement::Ack).unwrap();
+        assert_eq!(engine.outcome("cmd-1").unwrap().outcome, CommandOutcome::DeviceAck);
+        assert!(engine.outcome("cmd-1").unwrap().readback_value.is_none());
+    }
+
+    #[test]
+    fn readback_is_separate_and_must_follow_ack() {
+        let mut engine = engine();
+        engine.submit(request("cmd-1"), 100).unwrap();
+        engine.take_next_for_dispatch(101).unwrap();
+        assert_eq!(engine.record_readback("cmd-1", json!(true), 12), Err(CommandReject::InvalidTransition));
+        engine.record_device_acknowledgement("cmd-1", DeviceAcknowledgement::Ack).unwrap();
+        engine.record_readback("cmd-1", json!(true), 12).unwrap();
+        assert_eq!(engine.outcome("cmd-1").unwrap().outcome, CommandOutcome::ReadbackMatched { sequence: 12 });
+    }
+
+    #[test]
+    fn generation_activation_clears_leases_points_and_pending_commands() {
+        let mut engine = engine();
+        engine.submit(request("cmd-1"), 100).unwrap();
+        engine.activate_generation(8, 4).unwrap();
+        assert_eq!(engine.generation(), 8);
+        assert_eq!(engine.queue_len(), 0);
+        assert!(engine.take_next_for_dispatch(101).is_none());
+    }
+}
