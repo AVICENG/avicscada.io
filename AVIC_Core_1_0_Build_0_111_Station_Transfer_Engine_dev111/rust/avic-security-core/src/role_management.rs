@@ -187,6 +187,19 @@ impl RoleManagementService {
     }
 }
 
+fn new_assignment_id() -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut bytes = [0u8; 16];
+    OsRng.fill_bytes(&mut bytes);
+    let mut value = String::with_capacity(37);
+    value.push_str("role-");
+    for byte in bytes {
+        value.push(HEX[(byte >> 4) as usize] as char);
+        value.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    value
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
