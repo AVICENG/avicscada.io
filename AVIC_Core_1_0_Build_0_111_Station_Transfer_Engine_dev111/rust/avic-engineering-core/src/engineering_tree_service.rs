@@ -196,6 +196,7 @@ impl EngineeringTreeReadService {
     /// Observations remain separate from configured Devices. This method is
     /// intentionally read-only; commissioning requires a separate authorized,
     /// revision-checked command and cannot be triggered by reading the Inbox.
+    /// Results are ordered newest-first, with the observation ID as a stable tie-breaker.
     pub fn station_discovery_inbox(
         &self,
         project_id: &str,
