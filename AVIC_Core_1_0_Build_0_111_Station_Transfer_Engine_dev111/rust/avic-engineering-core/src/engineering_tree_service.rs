@@ -14,8 +14,11 @@ use crate::transactional_engineering_store::{
 };
 use crate::tree_api::{
     breadcrumbs_with_station_resources, children_with_station_resources,
-    search_with_station_resources, TreeError, TreeNode, TreePage, TreeQuery,
+    search_with_station_resources, TreeError, TreeNode, TreePage, TreeQuery, MAX_PAGE_SIZE,
 };
+use avic_security_core::niagara_permissions::NiagaraPermissionAction;
+use avic_security_core::niagara_security_document::ValidatedNiagaraSecurity;
+use std::collections::BTreeSet;
 use crate::{
     station_model::{
         DiscoveryObservation, DriverInstance, DriverManifest, Network, Point, PointOwner,
@@ -28,6 +31,8 @@ pub enum EngineeringTreeReadError {
     Store(DurableProjectStoreError),
     Transactional(String),
     Projection(TreeError),
+    MissingSecurityDocument,
+    AccessDenied,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,6 +158,137 @@ impl EngineeringTreeReadService {
         let snapshot = self.load_snapshot(project_id)?;
         search_with_station_resources(&snapshot.project, &snapshot.station_documents, text, limit)
             .map_err(EngineeringTreeReadError::Projection)
+    }
+
+    /// Read a bounded child page after server-side Niagara Read checks.
+    /// The caller must pass role IDs resolved from a validated server session;
+    /// browser-supplied role claims are never accepted here. Every visible node
+    /// requires an explicit trusted object descriptor with a readable "name"
+    /// slot. Missing descriptors deny access rather than inheriting allow.
+    pub fn children_for_roles(
+        &self,
+        project_id: &str,
+        query: &TreeQuery,
+        role_ids: &BTreeSet<String>,
+    ) -> Result<TreePage, EngineeringTreeReadError> {
+        if query.limit == 0 || query.limit > MAX_PAGE_SIZE {
+            return Err(EngineeringTreeReadError::Projection(TreeError::InvalidPageSize));
+        }
+        let EngineeringTreeStore::Transactional(store) = &self.store else {
+            return Err(EngineeringTreeReadError::MissingSecurityDocument);
+        };
+        let current = store
+            .load_current_with_security_document(&self.registry)
+            .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
+        let Some((_generation, snapshot, _actor, Some(document))) = current else {
+            return Err(EngineeringTreeReadError::MissingSecurityDocument);
+        };
+        if snapshot.project.id != project_id {
+            return Err(EngineeringTreeReadError::Store(
+                DurableProjectStoreError::NotFound(project_id.to_owned()),
+            ));
+        }
+        let security = document
+            .validate()
+            .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
+        let mut full_query = query.clone();
+        full_query.offset = 0;
+        full_query.limit = MAX_PAGE_SIZE;
+        let page = children_with_station_resources(
+            &snapshot.project, &snapshot.stations, &full_query
+        ).map_err(EngineeringTreeReadError::Projection)?;
+        if !can_read_tree_object(&security, role_ids, &query.parent_id) {
+            return Err(EngineeringTreeReadError::AccessDenied);
+        }
+        let mut visible: Vec<TreeNode> = page.nodes.into_iter()
+            .filter(|node| can_read_tree_object(&security, role_ids, &node.node_id))
+            .collect();
+        let total = visible.len();
+        let nodes = visible.drain(..)
+            .skip(query.offset)
+            .take(query.limit)
+            .collect();
+        Ok(TreePage {
+            parent_id: query.parent_id.clone(),
+            offset: query.offset,
+            limit: query.limit,
+            total,
+            nodes,
+        })
+    }
+
+    /// Search only returns objects whose trusted descriptor grants Read.
+    /// Search count and ordering are computed after authorization filtering.
+    pub fn search_for_roles(
+        &self,
+        project_id: &str,
+        text: &str,
+        limit: usize,
+        role_ids: &BTreeSet<String>,
+    ) -> Result<Vec<TreeNode>, EngineeringTreeReadError> {
+        let EngineeringTreeStore::Transactional(store) = &self.store else {
+            return Err(EngineeringTreeReadError::MissingSecurityDocument);
+        };
+        let current = store.load_current_with_security_document(&self.registry)
+            .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
+        let Some((_generation, snapshot, _actor, Some(document))) = current else {
+            return Err(EngineeringTreeReadError::MissingSecurityDocument);
+        };
+        if snapshot.project.id != project_id {
+            return Err(EngineeringTreeReadError::Store(
+                DurableProjectStoreError::NotFound(project_id.to_owned()),
+            ));
+        }
+        let security = document.validate()
+            .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
+        let results = search_with_station_resources(
+            &snapshot.project,
+            &snapshot.stations,
+            text,
+            MAX_PAGE_SIZE,
+        )
+        .map_err(EngineeringTreeReadError::Projection)?;
+        Ok(results
+            .into_iter()
+            .filter(|node| can_read_tree_object(&security, role_ids, &node.node_id))
+            .take(limit)
+            .collect())
+    }
+
+    /// Breadcrumbs are all-or-nothing: no ancestor name is returned unless
+    /// every node in the path has an explicit Read grant.
+    pub fn breadcrumbs_for_roles(
+        &self,
+        project_id: &str,
+        node_id: &str,
+        role_ids: &BTreeSet<String>,
+    ) -> Result<Vec<TreeNode>, EngineeringTreeReadError> {
+        let EngineeringTreeStore::Transactional(store) = &self.store else {
+            return Err(EngineeringTreeReadError::MissingSecurityDocument);
+        };
+        let current = store.load_current_with_security_document(&self.registry)
+            .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
+        let Some((_generation, snapshot, _actor, Some(document))) = current else {
+            return Err(EngineeringTreeReadError::MissingSecurityDocument);
+        };
+        if snapshot.project.id != project_id {
+            return Err(EngineeringTreeReadError::Store(
+                DurableProjectStoreError::NotFound(project_id.to_owned()),
+            ));
+        }
+        let security = document.validate()
+            .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
+        let crumbs =
+            breadcrumbs_with_station_resources(&snapshot.project, &snapshot.stations, node_id)
+                .map_err(EngineeringTreeReadError::Projection)?;
+        if crumbs
+            .iter()
+            .all(|node| can_read_tree_object(&security, role_ids, &node.node_id))
+        {
+            Ok(crumbs)
+        } else {
+            Err(EngineeringTreeReadError::AccessDenied)
+        }
     }
 
     /// Resolve the canonical configured Point catalog for one Station.
@@ -740,5 +876,82 @@ mod tests {
             .is_none());
         drop(service);
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+/// One authorization rule is shared by children, search and breadcrumbs.
+/// Object IDs are canonical TreeNode IDs; category/slot metadata comes only
+/// from the committed Niagara security document.
+fn can_read_tree_object(
+    security: &ValidatedNiagaraSecurity,
+    role_ids: &BTreeSet<String>,
+    object_id: &str,
+) -> bool {
+    security
+        .objects
+        .authorize(
+            &security.policy,
+            role_ids,
+            object_id,
+            "name",
+            NiagaraPermissionAction::Read,
+        )
+        .is_ok()
+}
+
+#[cfg(test)]
+mod niagara_tree_authorization_tests {
+    use super::*;
+    use avic_security_core::niagara_permissions::{
+        CategoryDefinition, NiagaraPermissionLevel, NiagaraRoleGrant,
+    };
+    use avic_security_core::niagara_security_document::NiagaraSecurityDocument;
+    use avic_security_core::object_slot_security::ObjectSecurityDescriptor;
+    use std::collections::BTreeMap;
+
+    fn security() -> ValidatedNiagaraSecurity {
+        NiagaraSecurityDocument {
+            schema_version:
+                avic_security_core::niagara_security_document::NIAGARA_SECURITY_SCHEMA_VERSION,
+            categories: vec![CategoryDefinition {
+                id: "tree".into(),
+                parent_id: None,
+            }],
+            role_grants: vec![NiagaraRoleGrant {
+                role_id: "operator".into(),
+                category_id: "tree".into(),
+                level: NiagaraPermissionLevel::Operator,
+                action: NiagaraPermissionAction::Read,
+            }],
+            objects: vec![ObjectSecurityDescriptor {
+                object_id: "application/app/station/main".into(),
+                category_ids: vec!["tree".into()],
+                slot_levels: BTreeMap::from([("name".into(), NiagaraPermissionLevel::Operator)]),
+            }],
+        }
+        .validate()
+        .unwrap()
+    }
+
+    #[test]
+    fn tree_read_requires_a_trusted_object_descriptor_and_role_grant() {
+        let security = security();
+        let operator = BTreeSet::from(["operator".to_owned()]);
+        let guest = BTreeSet::from(["guest".to_owned()]);
+        assert!(can_read_tree_object(
+            &security,
+            &operator,
+            "application/app/station/main"
+        ));
+        assert!(!can_read_tree_object(
+            &security,
+            &guest,
+            "application/app/station/main"
+        ));
+        assert!(!can_read_tree_object(
+            &security,
+            &operator,
+            "application/app/station/undocumented"
+        ));
     }
 }

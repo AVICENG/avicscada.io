@@ -17,6 +17,7 @@ use crate::transaction_manifest::{
     ResourceSnapshot, TransactionManifest, TransactionManifestStore, TransactionStoreError,
 };
 use crate::BlockTypeRegistry;
+use avic_security_core::niagara_security_document::NiagaraSecurityDocument;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -25,6 +26,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const SNAPSHOT_SCHEMA_VERSION: u16 = 1;
 const PROJECT_RESOURCE: &str = "project";
+const NIAGARA_SECURITY_RESOURCE: &str = "security.niagara";
 const MAX_BINDINGS: usize = 100_000;
 const MAX_DISCOVERY_INBOX_OBSERVATIONS: usize = 10_000;
 static DISCOVERY_TRANSACTION_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -72,6 +74,7 @@ pub enum EngineeringSnapshotStoreError {
     Transaction(TransactionStoreError),
     MissingResource(String),
     CorruptSnapshot(String),
+    SecurityDocument(String),
 }
 
 #[derive(Clone, Debug)]
@@ -99,13 +102,142 @@ impl TransactionalEngineeringStore {
         if actor.trim().is_empty() {
             return Err(EngineeringSnapshotStoreError::InvalidActor);
         }
-        let resources = encode_snapshot(snapshot, actor, registry)?;
+        let mut resources = encode_snapshot(snapshot, actor, registry)?;
+        // Ordinary engineering edits must preserve the security document. It
+        // is a resource in the same manifest, never a sidecar file.
+        if let Some(current) = self
+            .inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+        {
+            if let Some(security) = current.resources.get(NIAGARA_SECURITY_RESOURCE) {
+                resources.push(security.clone());
+            }
+        }
         self.inner
             .commit(transaction_id, expected_parent, resources)
             .map_err(EngineeringSnapshotStoreError::Transaction)?;
         self.inner
             .load_transaction(transaction_id)
             .map_err(EngineeringSnapshotStoreError::Transaction)
+    }
+
+    /// Commit Project, Stations, Bindings and Niagara security as one
+    /// immutable generation. A failed validation or CAS publishes nothing.
+    pub fn commit_with_security_document(
+        &self,
+        transaction_id: &str,
+        expected_parent: Option<&str>,
+        snapshot: &EngineeringConfigurationSnapshot,
+        security: &NiagaraSecurityDocument,
+        actor: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        if actor.trim().is_empty() {
+            return Err(EngineeringSnapshotStoreError::InvalidActor);
+        }
+        let security_bytes = security.encode().map_err(|error| {
+            EngineeringSnapshotStoreError::SecurityDocument(format!("{error:?}"))
+        })?;
+        let mut resources = encode_snapshot(snapshot, actor, registry)?;
+        resources.push(ResourceSnapshot {
+            resource_id: NIAGARA_SECURITY_RESOURCE.into(),
+            revision: u64::from(security.schema_version),
+            bytes: security_bytes,
+        });
+        self.inner
+            .commit(transaction_id, expected_parent, resources)
+            .map_err(EngineeringSnapshotStoreError::Transaction)?;
+        self.inner
+            .load_transaction(transaction_id)
+            .map_err(EngineeringSnapshotStoreError::Transaction)
+    }
+
+    /// Return the validated security document from the exact committed
+    /// manifest generation. None means this project predates security-resource
+    /// adoption; callers must not infer allow permissions from that absence.
+    pub fn load_current_security_document(
+        &self,
+    ) -> Result<Option<NiagaraSecurityDocument>, EngineeringSnapshotStoreError> {
+        let Some(manifest) = self
+            .inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+        else {
+            return Ok(None);
+        };
+        let Some(resource) = manifest.resources.get(NIAGARA_SECURITY_RESOURCE) else {
+            return Ok(None);
+        };
+        if resource.revision
+            != u64::from(
+                avic_security_core::niagara_security_document::NIAGARA_SECURITY_SCHEMA_VERSION,
+            )
+        {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "Niagara security resource revision mismatch".into(),
+            ));
+        }
+        NiagaraSecurityDocument::decode(&resource.bytes)
+            .map(Some)
+            .map_err(|error| EngineeringSnapshotStoreError::SecurityDocument(format!("{error:?}")))
+    }
+
+    /// Load engineering configuration and its security document from one
+    /// immutable manifest generation, preventing tree authorization from
+    /// racing a concurrent security-policy commit.
+    pub fn load_current_with_security_document(
+        &self,
+        registry: &BlockTypeRegistry,
+    ) -> Result<
+        Option<(
+            String,
+            EngineeringConfigurationSnapshot,
+            String,
+            Option<NiagaraSecurityDocument>,
+        )>,
+        EngineeringSnapshotStoreError,
+    > {
+        let Some(manifest) = self.inner.load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+        else {
+            return Ok(None);
+        };
+        let snapshot = decode_snapshot(&manifest, registry)?;
+        let metadata = manifest
+            .resources
+            .get("metadata")
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("metadata".into()))?;
+        let meta: EngineeringSnapshotMetadata = serde_json::from_slice(&metadata.bytes)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        if meta.schema_version != SNAPSHOT_SCHEMA_VERSION || meta.actor.trim().is_empty() {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "invalid snapshot metadata".into(),
+            ));
+        }
+        let security = match manifest.resources.get(NIAGARA_SECURITY_RESOURCE) {
+            Some(resource) => {
+                if resource.revision != u64::from(
+                    avic_security_core::niagara_security_document::NIAGARA_SECURITY_SCHEMA_VERSION,
+                ) {
+                    return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                        "Niagara security resource revision mismatch".into(),
+                    ));
+                }
+                Some(
+                    NiagaraSecurityDocument::decode(&resource.bytes).map_err(|error| {
+                        EngineeringSnapshotStoreError::SecurityDocument(format!("{error:?}"))
+                    })?,
+                )
+            }
+            None => None,
+        };
+        Ok(Some((
+            manifest.transaction_id,
+            snapshot,
+            meta.actor,
+            security,
+        )))
     }
 
     /// One-time import of a caller-supplied, already-consistent legacy snapshot.
@@ -598,6 +730,21 @@ fn decode_snapshot(
         ));
     }
 
+    if let Some(security) = manifest.resources.get(NIAGARA_SECURITY_RESOURCE) {
+        if security.revision
+            != u64::from(
+                avic_security_core::niagara_security_document::NIAGARA_SECURITY_SCHEMA_VERSION,
+            )
+        {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "Niagara security resource revision mismatch".into(),
+            ));
+        }
+        NiagaraSecurityDocument::decode(&security.bytes).map_err(|error| {
+            EngineeringSnapshotStoreError::SecurityDocument(format!("{error:?}"))
+        })?;
+    }
+
     let mut stations = Vec::new();
     let mut bindings = Vec::new();
     for (key, resource) in &manifest.resources {
@@ -839,6 +986,83 @@ mod tests {
         assert_eq!(loaded.stations.len(), 1);
         assert_eq!(loaded.bindings.len(), 1);
         assert_eq!(loaded.bindings[0].bindings[0].point_id, "space.temp");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn security_fixture() -> NiagaraSecurityDocument {
+        use avic_security_core::niagara_permissions::{
+            CategoryDefinition, NiagaraPermissionAction, NiagaraPermissionLevel, NiagaraRoleGrant,
+        };
+        use avic_security_core::object_slot_security::ObjectSecurityDescriptor;
+        use std::collections::BTreeMap;
+
+        NiagaraSecurityDocument {
+            schema_version:
+                avic_security_core::niagara_security_document::NIAGARA_SECURITY_SCHEMA_VERSION,
+            categories: vec![CategoryDefinition {
+                id: "components".into(),
+                parent_id: None,
+            }],
+            role_grants: vec![NiagaraRoleGrant {
+                role_id: "operator".into(),
+                category_id: "components".into(),
+                level: NiagaraPermissionLevel::Operator,
+                action: NiagaraPermissionAction::Read,
+            }],
+            objects: vec![ObjectSecurityDescriptor {
+                object_id: "project/p/application/a/station/s".into(),
+                category_ids: vec!["components".into()],
+                slot_levels: BTreeMap::from([("name".into(), NiagaraPermissionLevel::Operator)]),
+            }],
+        }
+    }
+
+    #[test]
+    fn niagara_security_is_committed_atomically_and_preserved_by_engineering_edits() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        let security = security_fixture();
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+
+        let first = store
+            .commit_with_security_document(
+                "generation-security-1",
+                None,
+                &snapshot,
+                &security,
+                "security-admin",
+                &registry,
+            )
+            .unwrap();
+        assert!(first.resources.contains_key(NIAGARA_SECURITY_RESOURCE));
+        assert_eq!(
+            store.load_current_security_document().unwrap(),
+            Some(security.clone())
+        );
+
+        snapshot.project.name = "Renamed Project".into();
+        snapshot.project.revision = 2;
+        snapshot.project.applications[0].revision = 2;
+        snapshot.stations[0].application_revision = 2;
+        snapshot.bindings[0].project_revision = 2;
+        snapshot.bindings[0].application_revision = 2;
+        snapshot.bindings[0].revision = 2;
+        let second = store
+            .commit(
+                "generation-security-2",
+                Some("generation-security-1"),
+                &snapshot,
+                "engineer",
+                &registry,
+            )
+            .unwrap();
+        assert!(second.resources.contains_key(NIAGARA_SECURITY_RESOURCE));
+        assert_eq!(
+            store.load_current_security_document().unwrap(),
+            Some(security)
+        );
+        let (_, loaded, _) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(loaded.project.name, "Renamed Project");
         fs::remove_dir_all(root).unwrap();
     }
 
