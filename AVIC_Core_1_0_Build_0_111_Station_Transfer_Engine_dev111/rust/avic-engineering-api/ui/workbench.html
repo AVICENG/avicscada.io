@@ -162,7 +162,7 @@
   else if(protocol==="bacnet-ip")probe={low_device_instance:0,high_device_instance:4194303,timeout_ms:1000,max_devices:16};
   else throw new Error("Discovery UI пока поддерживает BACnet/IP и Modbus TCP; профиль: "+protocol);
   let observations=[];
-  const points=Array.isArray(details.points)?details.points:[];
+  let points=Array.isArray(details.points)?details.points:[];
   const renderRows=()=>{
    const found=$("dm-discovered-rows"),database=$("dm-database-rows");
    if(found)found.innerHTML=observations.length?observations.map((id,i)=>'<tr><td class="dm-index">'+(i+1)+'</td><td class="mono">'+esc(id)+'</td><td><span class="dm-state pending">Входящее наблюдение</span></td><td>Требует проверки</td></tr>').join(""):'<tr><td colspan="4" class="dm-empty">Нажмите Discover для поиска. Результаты появятся только после ответа C Worker.</td></tr>';
@@ -180,7 +180,7 @@
    '<details class="dm-advanced"><summary>Параметры протокольного поиска · Advanced</summary><div class="dm-advanced-body"><label for="discoveryProbe">Ограниченный probe (JSON)</label><textarea class="discovery-probe" id="discoveryProbe" spellcheck="false">'+esc(JSON.stringify(probe,null,2))+'</textarea><p>Параметры проверяются Rust API и C Worker. Не меняйте диапазон без необходимости.</p></div></details>'+
    '<div class="dm-result" id="discoveryResult" role="status">Готов к обнаружению. Источник результата — C Worker; неподтверждённые характеристики устройства не подставляются.</div></div>';
   renderRows();
-  $("dm-refresh").addEventListener("click",async()=>{try{const fresh=await request(base+'/networks/'+encodeURIComponent(networkId)+'/drivers/'+encodeURIComponent(driverId));details.points=fresh.points||[];renderRows();setConnection(true,"База драйвера обновлена")}catch(error){setConnection(false,error.message)}});
+  $("dm-refresh").addEventListener("click",async()=>{try{const fresh=await request(base+'/networks/'+encodeURIComponent(networkId)+'/drivers/'+encodeURIComponent(driverId));points=fresh.points||[];renderRows();setConnection(true,"База драйвера обновлена")}catch(error){setConnection(false,error.message)}});
   $("dm-discover").addEventListener("click",async()=>{
    const result=$("discoveryResult"),run=$("dm-discover");run.disabled=true;result.className="dm-result";result.textContent="Опрос C Worker…";
    try{
