@@ -170,6 +170,7 @@
    observations=(inboxPage.nodes||[]).filter(item=>item.kind==="discovery_observation");
   }
   const devices=(driverPage.nodes||[]).filter(item=>item.kind==="device");
+  if(inboxFolder)state.nodes.set(inboxFolder.node_id,inboxFolder);
   [...observations,...devices].forEach(item=>state.nodes.set(item.node_id,item));
   const observationRows=observations.map((item,index)=>'<tr data-node-id="'+esc(item.node_id)+'"><td>'+String(index+1)+'</td><td>'+esc(item.display_name)+'</td><td class="mono">'+esc(item.node_id)+'</td><td>'+esc(item.config_state||"observation")+'</td></tr>').join("");
   const deviceRows=devices.map(item=>'<tr data-node-id="'+esc(item.node_id)+'"><td>'+esc(item.display_name)+'</td><td class="mono">'+esc(item.node_id)+'</td><td>'+esc(item.config_state||"configured")+'</td></tr>').join("");
