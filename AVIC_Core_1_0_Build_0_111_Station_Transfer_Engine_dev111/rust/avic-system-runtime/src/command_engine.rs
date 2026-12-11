@@ -402,7 +402,10 @@ impl CommandEngine {
         value: Value,
         sequence: u64,
     ) -> Result<(), CommandReject> {
-        let record = self.records.get(command_id).ok_or(CommandReject::UnknownCommand)?;
+        let record = self
+            .records
+            .get(command_id)
+            .ok_or(CommandReject::UnknownCommand)?;
         if record.outcome != CommandOutcome::DeviceAck {
             return Err(CommandReject::InvalidTransition);
         }
@@ -415,7 +418,10 @@ impl CommandEngine {
                 received: generation,
             });
         }
-        let point = self.points.get(point_id).ok_or(CommandReject::UnknownPoint)?;
+        let point = self
+            .points
+            .get(point_id)
+            .ok_or(CommandReject::UnknownPoint)?;
         if point.generation != generation {
             return Err(CommandReject::StaleGeneration {
                 expected: point.generation,
