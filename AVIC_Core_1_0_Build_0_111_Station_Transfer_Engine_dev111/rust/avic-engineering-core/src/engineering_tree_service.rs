@@ -885,3 +885,62 @@ fn can_read_tree_object(
         NiagaraPermissionAction::Read,
     ).is_ok()
 }
+
+#[cfg(test)]
+mod niagara_tree_authorization_tests {
+    use super::*;
+    use avic_security_core::niagara_permissions::{
+        CategoryDefinition, NiagaraPermissionLevel, NiagaraRoleGrant,
+    };
+    use avic_security_core::niagara_security_document::NiagaraSecurityDocument;
+    use avic_security_core::object_slot_security::ObjectSecurityDescriptor;
+    use std::collections::BTreeMap;
+
+    fn security() -> ValidatedNiagaraSecurity {
+        NiagaraSecurityDocument {
+            schema_version: avic_security_core::niagara_security_document::NIAGARA_SECURITY_SCHEMA_VERSION,
+            categories: vec![CategoryDefinition {
+                id: "tree".into(),
+                parent_id: None,
+            }],
+            role_grants: vec![NiagaraRoleGrant {
+                role_id: "operator".into(),
+                category_id: "tree".into(),
+                level: NiagaraPermissionLevel::Operator,
+                action: NiagaraPermissionAction::Read,
+            }],
+            objects: vec![ObjectSecurityDescriptor {
+                object_id: "application/app/station/main".into(),
+                category_ids: vec!["tree".into()],
+                slot_levels: BTreeMap::from([(
+                    "name".into(),
+                    NiagaraPermissionLevel::Operator,
+                )]),
+            }],
+        }
+        .validate()
+        .unwrap()
+    }
+
+    #[test]
+    fn tree_read_requires_a_trusted_object_descriptor_and_role_grant() {
+        let security = security();
+        let operator = BTreeSet::from(["operator".to_owned()]);
+        let guest = BTreeSet::from(["guest".to_owned()]);
+        assert!(can_read_tree_object(
+            &security,
+            &operator,
+            "application/app/station/main"
+        ));
+        assert!(!can_read_tree_object(
+            &security,
+            &guest,
+            "application/app/station/main"
+        ));
+        assert!(!can_read_tree_object(
+            &security,
+            &operator,
+            "application/app/station/undocumented"
+        ));
+    }
+}
