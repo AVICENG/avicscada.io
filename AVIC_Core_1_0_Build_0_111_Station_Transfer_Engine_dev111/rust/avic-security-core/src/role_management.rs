@@ -299,6 +299,49 @@ mod tests {
         (directory, store, service)
     }
 
+
+    #[test]
+    fn project_user_manager_lists_only_members_of_the_selected_project() {
+        let (_directory, store, service) =
+            setup(&["project_administrator", "avic_security_admin"]);
+        store.assign_role(assignment(
+            "target-engineer", "target-1", "engineer", "bootstrap",
+        )).unwrap();
+        let users = service.list_project_users("actor-1", "project-1").unwrap();
+        assert_eq!(users.len(), 1);
+        assert_eq!(users[0].user.user_id, "target-1");
+        assert_eq!(users[0].roles.len(), 1);
+        assert_eq!(users[0].roles[0].role_id, "engineer");
+    }
+
+    #[test]
+    fn project_user_manager_denies_users_without_user_manage() {
+        let (_directory, _store, service) = setup(&["viewer"]);
+        assert!(matches!(
+            service.list_project_users("actor-1", "project-1"),
+            Err(RoleManagementError::Denied(RoleDelegationDenied::MissingRoleManagement))
+        ));
+    }
+
+    #[test]
+    fn disabling_project_user_revokes_sessions_and_blocks_self_disable() {
+        let (_directory, store, service) =
+            setup(&["project_administrator", "avic_security_admin"]);
+        store.assign_role(assignment(
+            "target-engineer", "target-1", "engineer", "bootstrap",
+        )).unwrap();
+        let session = store.create_session("target-1", 1_000, 300, 3_600).unwrap();
+        let updated = service.set_project_user_enabled(
+            "actor-1", "target-1", "project-1", false,
+        ).unwrap();
+        assert!(!updated.enabled);
+        assert!(store.validate_session(&session.token, 1_001).is_err());
+        assert!(matches!(
+            service.set_project_user_enabled("actor-1", "actor-1", "project-1", false),
+            Err(RoleManagementError::Denied(RoleDelegationDenied::SelfAssignment))
+        ));
+    }
+
     #[test]
     fn assignment_is_authorized_before_persistence() {
         let (_directory, store, service) =
