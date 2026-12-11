@@ -181,6 +181,74 @@ fn read_frame(stream: &mut UnixStream) -> io::Result<Option<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host_control_runtime::HostControlRuntime;
+    use crate::host_control_uds::{UdsHostControlConfig, UdsHostControlServer, UdsPeerCredentials};
+    use crate::worker_registry::WorkerRegistry;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+
+    #[test]
+    fn remote_client_reads_inventory_through_authenticated_runtime_host_uds() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "avic-host-inventory-e2e-{}-{}",
+            std::process::id(),
+            NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&root).expect("create isolated test root");
+        let state_dir = root.join("state");
+        let runtime_dir = root.join("runtime");
+        std::fs::create_dir(&state_dir).expect("create Supervisor state directory");
+        std::fs::create_dir(&runtime_dir).expect("create Runtime Host endpoint directory");
+        std::fs::set_permissions(&state_dir, std::fs::Permissions::from_mode(0o700))
+            .expect("protect Supervisor state directory");
+        std::fs::set_permissions(&runtime_dir, std::fs::Permissions::from_mode(0o700))
+            .expect("protect Runtime Host endpoint directory");
+
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let host = HostControlRuntime::start_production(
+            &state_dir,
+            WorkerRegistry::empty(),
+            Arc::clone(&shutdown),
+        )
+        .expect("start production Host Control owner");
+        let client = host.client();
+        let host_uid = unsafe { libc::geteuid() };
+        let core_uid = unsafe { libc::geteuid() };
+        let core_gid = unsafe { libc::getegid() };
+        let socket_path = runtime_dir.join("runtime-host.sock");
+        let server = UdsHostControlServer::bind(UdsHostControlConfig {
+            socket_path: socket_path.clone(),
+            host_uid,
+            allowed_peers: vec![UdsPeerCredentials {
+                uid: core_uid,
+                gid: core_gid,
+            }],
+            connection_workers: 2,
+            request_timeout: Duration::from_secs(5),
+        })
+        .expect("bind production UDS transport");
+        let server_shutdown = Arc::clone(&shutdown);
+        let server_thread = std::thread::spawn(move || {
+            server.run(client, server_shutdown)
+        });
+
+        let config = RemoteHostControlConfig::new(&socket_path, Duration::from_secs(5))
+            .expect("configure remote Runtime Host client");
+        let inventory = RemoteHostControlClient::new(config)
+            .list_host_resources()
+            .expect("read inventory through authenticated UDS transport");
+        assert_eq!(inventory.schema_version, 1);
+
+        shutdown.store(true, Ordering::Release);
+        server_thread
+            .join()
+            .expect("join Runtime Host UDS listener")
+            .expect("stop Runtime Host UDS listener cleanly");
+        host.shutdown().expect("stop Runtime Host owner thread");
+        std::fs::remove_dir_all(&root).expect("remove isolated test directories");
+    }
 
     #[test]
     fn config_rejects_relative_paths_and_unbounded_timeouts() {
