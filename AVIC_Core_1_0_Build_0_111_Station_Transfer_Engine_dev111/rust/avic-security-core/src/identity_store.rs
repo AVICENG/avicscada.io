@@ -362,7 +362,7 @@ impl IdentityStore {
         };
         if !enabled {
             for session in database.sessions.values_mut().filter(|session| session.user_id == user_id && session.revoked_at_unix.is_none()) {
-                session.revoked_at_unix = Some(0);
+                session.revoked_at_unix = Some(session.last_seen_at_unix);
             }
         }
         self.commit_unlocked(database)?;
@@ -636,6 +636,16 @@ impl IdentityStore {
     }
 }
 
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    output
+}
+
 fn summarize(user: &UserRecord) -> UserSummary {
     UserSummary {
         user_id: user.user_id.clone(),
@@ -651,7 +661,7 @@ fn validate_database(database: &IdentityDatabase) -> Result<(), IdentityStoreErr
     if database.schema_version != DATABASE_SCHEMA_VERSION {
         return Err(IdentityStoreError::UnsupportedSchema(database.schema_version));
     }
-    if database.users.len() > MAX_USERS || database.role_assignments.len() > MAX_ROLE_ASSIGNMENTS {
+    if database.users.len() > MAX_USERS || database.role_assignments.len() > MAX_ROLE_ASSIGNMENTS || database.sessions.len() > MAX_SESSIONS {
         return Err(IdentityStoreError::Corrupt("record capacity exceeded"));
     }
     let mut usernames = BTreeSet::new();
@@ -680,6 +690,17 @@ fn validate_database(database: &IdentityDatabase) -> Result<(), IdentityStoreErr
             || role_permissions(&assignment.role_id).is_empty()
         {
             return Err(IdentityStoreError::Corrupt("invalid role assignment reference"));
+        }
+    }
+    for (key, session) in &database.sessions {
+        if key != &session.session_id
+            || !database.users.contains_key(&session.user_id)
+            || session.token_sha256.len() != 64
+            || !session.token_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || session.idle_expires_at_unix > session.absolute_expires_at_unix
+            || session.last_seen_at_unix < session.created_at_unix
+        {
+            return Err(IdentityStoreError::Corrupt("invalid session record"));
         }
     }
     Ok(())
@@ -921,6 +942,42 @@ mod tests {
         assert!(principal.require("point.read", Scope::Project, Some("installation-1"), Some("project-1"), None).is_ok());
         assert!(principal.require("logic.edit", Scope::Project, Some("installation-1"), Some("project-1"), None).is_err());
         assert!(principal.require("logic.edit", Scope::Station, Some("installation-1"), Some("project-1"), Some("station-1")).is_ok());
+    }
+
+    #[test]
+    fn session_token_survives_reopen_but_only_digest_is_persisted() {
+        let (directory, store) = store();
+        create_user(&store);
+        let issued = store.create_session("user-1", 1_000, 300, 3_600).unwrap();
+        assert_eq!(store.validate_session(&issued.token, 1_100, 300).unwrap().as_deref(), Some("user-1"));
+        drop(store);
+        let reopened = IdentityStore::open(directory.path().join("identity.json")).unwrap();
+        assert_eq!(reopened.validate_session(&issued.token, 1_200, 300).unwrap().as_deref(), Some("user-1"));
+        let raw = fs::read_to_string(directory.path().join("identity.json")).unwrap();
+        assert!(!raw.contains(&issued.token));
+    }
+
+    #[test]
+    fn session_idle_and_absolute_expiry_are_enforced() {
+        let (_directory, store) = store();
+        create_user(&store);
+        let issued = store.create_session("user-1", 1_000, 100, 200).unwrap();
+        assert!(store.validate_session(&issued.token, 1_100, 100).unwrap().is_none());
+        let second = store.create_session("user-1", 2_000, 100, 200).unwrap();
+        assert!(store.validate_session(&second.token, 2_050, 100).unwrap().is_some());
+        assert!(store.validate_session(&second.token, 2_201, 100).unwrap().is_none());
+    }
+
+    #[test]
+    fn session_revoke_and_user_disable_invalidate_existing_tokens() {
+        let (_directory, store) = store();
+        create_user(&store);
+        let first = store.create_session("user-1", 1_000, 300, 3_600).unwrap();
+        assert!(store.revoke_session(&first.token, 1_001).unwrap());
+        assert!(store.validate_session(&first.token, 1_002, 300).unwrap().is_none());
+        let second = store.create_session("user-1", 2_000, 300, 3_600).unwrap();
+        store.set_user_enabled("user-1", false, "2026-12-11T00:01:00Z").unwrap();
+        assert!(store.validate_session(&second.token, 2_001, 300).unwrap().is_none());
     }
 
     #[test]
