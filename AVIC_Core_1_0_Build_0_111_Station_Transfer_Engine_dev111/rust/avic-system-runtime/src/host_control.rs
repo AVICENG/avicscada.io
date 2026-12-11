@@ -2439,11 +2439,11 @@ impl HostControlRequest {
             })),
             HostControlOperation::ListHostResources => {
                 crate::host_resource_inventory::enumerate_host_resources()
+                    .map_err(|_| "host_resource_inventory_unavailable")
                     .and_then(|inventory| {
                         serde_json::to_value(inventory)
-                            .map_err(|error| io::Error::other(error.to_string()))
+                            .map_err(|_| "host_resource_inventory_serialize_failed")
                     })
-                    .map_err(|_| "host_resource_inventory_unavailable")
             }
             HostControlOperation::ListWorkers => {
                 if supervisor.worker_count() > MAX_HOST_CONTROL_WORKERS_PER_RESPONSE {
