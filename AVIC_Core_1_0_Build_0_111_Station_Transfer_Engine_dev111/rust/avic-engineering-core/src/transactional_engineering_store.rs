@@ -268,7 +268,16 @@ impl TransactionalEngineeringStore {
         }
         let mut inserted = 0usize;
         for observation in observations {
-            if document.discovery_inbox.iter().any(|existing| existing.id == observation.id) {
+            if let Some(existing) = document
+                .discovery_inbox
+                .iter()
+                .find(|existing| existing.id == observation.id)
+            {
+                if existing != observation {
+                    return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                        "Discovery observation ID was reused with different evidence".into(),
+                    ));
+                }
                 continue;
             }
             document.discovery_inbox.push(observation.clone());
@@ -800,6 +809,12 @@ mod tests {
             "p", "a", "s", &[observation], &registry,
         ).unwrap();
         assert_eq!(repeated, generation);
+        let mut conflicting = observation;
+        conflicting.confidence_basis_points = 9_000;
+        assert!(matches!(
+            store.append_discovery_observations("p", "a", "s", &[conflicting], &registry),
+            Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
+        ));
         let (_, reopened, _) = TransactionalEngineeringStore::open(&root)
             .unwrap().load_current(&registry).unwrap().unwrap();
         assert_eq!(reopened.stations[0].discovery_inbox.len(), 1);
