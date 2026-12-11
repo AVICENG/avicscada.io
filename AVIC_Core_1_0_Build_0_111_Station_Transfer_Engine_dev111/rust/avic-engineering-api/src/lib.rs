@@ -13,7 +13,10 @@
 use avic_engineering_core::{
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
-    station_model::{DiscoveryObservation, DriverInstance, DriverManifest, NetworkKind, Point},
+    station_model::{
+        DiscoveryObservation, DriverInstance, DriverManifest, NetworkConfiguration, NetworkKind,
+        Point,
+    },
     transactional_engineering_store::TransactionalEngineeringStore,
     tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
     BlockTypeRegistry,
@@ -270,6 +273,20 @@ struct ApiState {
 }
 
 #[derive(Serialize)]
+struct NetworkInterfaceDto {
+    project_id: String,
+    application_id: String,
+    station_id: String,
+    application_revision: u64,
+    station_revision: u64,
+    network_id: String,
+    network_name: String,
+    network_revision: u64,
+    network_kind: NetworkKind,
+    configuration: Option<NetworkConfiguration>,
+}
+
+#[derive(Serialize)]
 struct DriverInterfaceDto {
     project_id: String,
     application_id: String,
@@ -454,6 +471,10 @@ pub fn router_with_runtime_registry(
             get(breadcrumbs),
         )
         .route(
+            "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/networks/:network_id",
+            get(network_interface),
+        )
+        .route(
             "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/networks/:network_id/drivers/:driver_id",
             get(driver_interface),
         )
@@ -629,6 +650,44 @@ async fn breadcrumbs(
     })
     .await
     .map(Json)
+}
+
+
+async fn network_interface(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, application_id, station_id, network_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+) -> Result<Json<NetworkInterfaceDto>, ApiError> {
+    for id in [&project_id, &application_id, &station_id, &network_id] {
+        validate_id(id)?;
+    }
+    require_project_access(&principal, &project_id)?;
+    if !principal.scopes.contains(DRIVER_READ_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    let tree = state.tree.clone();
+    let details = run_read(state, move || {
+        tree.station_network_details(&project_id, &application_id, &station_id, &network_id)
+    })
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    Ok(Json(NetworkInterfaceDto {
+        project_id: details.project_id,
+        application_id: details.application_id,
+        station_id: details.station_id,
+        application_revision: details.application_revision,
+        station_revision: details.station_revision,
+        network_id: details.network.id,
+        network_name: details.network.name,
+        network_revision: details.network.revision,
+        network_kind: details.network.kind,
+        configuration: details.network.configuration,
+    }))
 }
 
 async fn driver_interface(
