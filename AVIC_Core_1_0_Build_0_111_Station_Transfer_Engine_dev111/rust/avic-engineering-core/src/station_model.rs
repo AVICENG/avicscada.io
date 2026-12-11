@@ -629,14 +629,36 @@ pub fn encode_station_document(
 }
 
 /// Decode untrusted Station configuration and validate all canonical links.
+///
+/// The bounded schema header is inspected before deserializing the versioned
+/// payload. This keeps future schemas from being misreported as generic
+/// deserialization failures and provides an explicit dispatch point for
+/// deterministic legacy migrations. Version 1 remains the only writable
+/// representation until a separately reviewed v2 model and migration exist.
 pub fn decode_station_document(bytes: &[u8]) -> Result<StationDomainDocument, StationModelError> {
     if bytes.len() > MAX_STATION_DOCUMENT_BYTES {
         return Err(StationModelError::DocumentTooLarge);
     }
-    let document: StationDomainDocument = serde_json::from_slice(bytes)
+    let header: serde_json::Value = serde_json::from_slice(bytes)
         .map_err(|error| StationModelError::Serialization(error.to_string()))?;
-    validate_station_document(&document)?;
-    Ok(document)
+    let schema_version = header
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|value| u16::try_from(value).ok())
+        .ok_or_else(|| {
+            StationModelError::Serialization(
+                "missing or invalid Station schema_version".into(),
+            )
+        })?;
+    match schema_version {
+        1 => {
+            let document: StationDomainDocument = serde_json::from_value(header)
+                .map_err(|error| StationModelError::Serialization(error.to_string()))?;
+            validate_station_document(&document)?;
+            Ok(document)
+        }
+        version => Err(StationModelError::UnsupportedSchema(version)),
+    }
 }
 
 fn validate_identity(
@@ -870,6 +892,32 @@ mod tests {
             }],
             discovery_inbox: vec![],
         }
+    }
+
+    #[test]
+    fn dispatch_rejects_unknown_schema_before_payload_deserialization() {
+        let mut value = serde_json::to_value(fixture()).unwrap();
+        value["schema_version"] = serde_json::json!(2);
+        value["stations"] = serde_json::json!("not-a-station-array");
+        let bytes = serde_json::to_vec(&value).unwrap();
+        assert_eq!(
+            decode_station_document(&bytes),
+            Err(StationModelError::UnsupportedSchema(2))
+        );
+    }
+
+    #[test]
+    fn dispatch_rejects_missing_or_non_integer_schema_header() {
+        let missing = br#"{"project_id":"p"}"#;
+        assert!(matches!(
+            decode_station_document(missing),
+            Err(StationModelError::Serialization(_))
+        ));
+        let invalid = br#"{"schema_version":"1"}"#;
+        assert!(matches!(
+            decode_station_document(invalid),
+            Err(StationModelError::Serialization(_))
+        ));
     }
 
     #[test]
