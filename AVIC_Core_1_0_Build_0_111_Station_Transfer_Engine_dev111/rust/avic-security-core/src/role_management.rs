@@ -336,7 +336,7 @@ mod tests {
             "actor-1", "target-1", "project-1", false,
         ).unwrap();
         assert!(!updated.enabled);
-        assert!(store.validate_session(&session.token, 1_001).is_err());
+        assert_eq!(store.validate_session(&session.token, 1_001, 300).unwrap(), None);
         assert!(matches!(
             service.set_project_user_enabled("actor-1", "actor-1", "project-1", false),
             Err(RoleManagementError::Denied(RoleDelegationDenied::SelfAssignment))
