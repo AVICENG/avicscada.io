@@ -197,7 +197,7 @@ mod tests {
             category_ids: vec![],
             slot_levels: BTreeMap::from([("value".into(), NiagaraPermissionLevel::Operator)]),
         }]), Err(ObjectCatalogBuildError::MissingCategory));
-        assert_eq!(ObjectSlotSecurityCatalog::new([ObjectSecurityDescriptor {
+        assert_eq!(ObjectSlotSecurityCatalog::new(&categories, [ObjectSecurityDescriptor {
             object_id: "object".into(),
             category_ids: vec!["points".into()],
             slot_levels: BTreeMap::new(),
