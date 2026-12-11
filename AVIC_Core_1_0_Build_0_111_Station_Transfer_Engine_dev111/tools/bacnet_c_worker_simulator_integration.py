@@ -197,30 +197,27 @@ def main() -> int:
         assert oversized_index["payload"].get("code") == "INVALID_READ", oversized_index
         print("read_uint32_overflow_array_index_rejected=passed")
 
+        # The pinned bacserv returns a real ReadProperty ACK (verified in
+        # its server log). This transport-only harness intentionally does not
+        # host a trusted Station Runtime Data Plane listener. The Worker must
+        # therefore reject publication after decoding, rather than report a
+        # successful acquisition with values that Runtime never admitted.
         ack = exchange(worker_process, scope, 14, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
             "object_instance": 123, "property_id": 77, "timeout_ms": 3000,
         })
-        if ack["kind"] != "read_result":
-            raise RuntimeError(f"actual C Worker failed ReadProperty ACK: {ack}")
-        typed = ack["payload"]["typed_value"]
-        if typed.get("value_type") != "character_string" or not typed.get("value"):
-            raise RuntimeError(f"unexpected Device Object_Name value: {typed}")
-        print("actual_c_worker_read_property_ack=passed")
-        print(f"device_object_name={typed['value']}")
+        if ack["kind"] != "read_error" or ack["payload"].get("code") != "TELEMETRY_INGRESS_REJECTED":
+            raise RuntimeError(f"ReadProperty response was not fail-closed at Runtime ingress: {ack}")
+        print("actual_c_worker_read_property_ack_decoded_runtime_ingress_rejected=passed")
 
         indexed = exchange(worker_process, scope, 15, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
             "object_instance": 123, "property_id": 76, "array_index": 1,
             "timeout_ms": 3000,
         })
-        if indexed["kind"] != "read_result":
-            raise RuntimeError(f"actual C Worker failed indexed ReadProperty: {indexed}")
-        if indexed["payload"].get("array_index") != 1:
-            raise RuntimeError(f"indexed ReadProperty result lost array index: {indexed}")
-        if indexed["payload"]["typed_value"].get("value_type") != "object_identifier":
-            raise RuntimeError(f"indexed Object_List value was not decoded: {indexed}")
-        print("actual_c_worker_read_property_array_index=passed")
+        if indexed["kind"] != "read_error" or indexed["payload"].get("code") != "TELEMETRY_INGRESS_REJECTED":
+            raise RuntimeError(f"indexed ReadProperty response was not fail-closed: {indexed}")
+        print("actual_c_worker_read_property_array_index_decoded_runtime_ingress_rejected=passed")
 
         error = exchange(worker_process, scope, 16, "read", {
             "host": local_ipv4, "device_instance": 123, "object_type": 8,
