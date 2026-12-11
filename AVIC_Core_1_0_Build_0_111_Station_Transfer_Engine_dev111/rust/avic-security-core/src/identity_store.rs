@@ -728,6 +728,25 @@ mod tests {
     }
 
     #[test]
+    fn station_role_permission_cannot_be_promoted_by_separate_project_assignment() {
+        let (_directory, store) = store();
+        create_user(&store);
+        let mut project_viewer = assignment(RoleAssignmentScope::Project);
+        project_viewer.assignment_id = "project-viewer".into();
+        project_viewer.role_id = "viewer".into();
+        store.assign_role(project_viewer).unwrap();
+        let mut station_engineer = assignment(RoleAssignmentScope::Station);
+        station_engineer.assignment_id = "station-engineer".into();
+        store.assign_role(station_engineer).unwrap();
+        let principal = store.principal_for_user("user-1").unwrap();
+        // viewer has point.read at Project scope, but logic.edit comes only
+        // from the Station engineer assignment and must remain Station-scoped.
+        assert!(principal.require("point.read", Scope::Project, None, Some("project-1"), None).is_ok());
+        assert!(principal.require("logic.edit", Scope::Project, None, Some("project-1"), None).is_err());
+        assert!(principal.require("logic.edit", Scope::Station, None, Some("project-1"), Some("station-1")).is_ok());
+    }
+
+    #[test]
     fn disabled_user_cannot_build_a_principal_or_verify_password() {
         let (_directory, store) = store();
         create_user(&store);
