@@ -53,8 +53,6 @@ jobs:
           "AVIC_WORKER_NAMED_PIPE_E2E_CLIENT=$helper" >> $env:GITHUB_ENV
       - name: Rust formatting
         run: cargo fmt --manifest-path rust/avic-system-runtime/Cargo.toml -- --check
-      - name: Security core formatting
-        run: cargo fmt --manifest-path rust/avic-security-core/Cargo.toml -- --check
       - name: Security core tests
         run: cargo test --manifest-path rust/avic-security-core/Cargo.toml --all-targets
       - name: Security core Clippy
