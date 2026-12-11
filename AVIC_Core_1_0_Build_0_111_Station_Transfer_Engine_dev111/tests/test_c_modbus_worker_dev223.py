@@ -748,7 +748,7 @@ def test_compiled_c_worker_modbus_rtu_read_roundtrip_over_linux_pty_when_enabled
             "baud_rate": 9600, "parity": "N", "data_bits": 8,
             "stop_bits": 1, "unit_id": 7, "timeout": 1.5,
             **_test_runtime_data_plane(worker, [
-                {"unit_id": 7, "function": 3, "address": 1, "point_id": "test.rtu.unmapped"},
+                {"unit_id": 7, "function": 3, "address": 0, "point_id": "test.rtu.mapped"},
             ]),
         }, slave_fd)
         read_error = None
@@ -870,7 +870,7 @@ def test_compiled_c_worker_waits_t35_after_bad_crc_before_next_rtu_request():
         "baud_rate": 9600, "parity": "N", "data_bits": 8,
         "stop_bits": 1, "unit_id": 7, "timeout": 1.5,
         **_test_runtime_data_plane(worker, [
-            {"unit_id": 7, "function": 3, "address": 1, "point_id": "test.rtu.t35.retry"},
+            {"unit_id": 7, "function": 3, "address": 0, "point_id": "test.rtu.t35.retry"},
         ]),
     }
     try:
@@ -1019,8 +1019,8 @@ def test_compiled_c_worker_reads_two_rtu_unit_ids_on_one_serial_session_when_ena
             "baud_rate": 9600, "parity": "N", "data_bits": 8, "stop_bits": 1,
             "unit_id": 7, "unit_ids": [7, 8], "timeout": 1.5,
             **_test_runtime_data_plane(worker, [
-                {"unit_id": 7, "function": 3, "address": 1, "point_id": "test.rtu7.unmapped"},
-                {"unit_id": 8, "function": 3, "address": 1, "point_id": "test.rtu8.unmapped"},
+                {"unit_id": 7, "function": 3, "address": 0, "point_id": "test.rtu7.mapped"},
+                {"unit_id": 8, "function": 3, "address": 0, "point_id": "test.rtu8.mapped"},
             ]),
         }, slave_fd)
         def read(unit_id):
