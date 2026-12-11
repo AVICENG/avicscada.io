@@ -18,8 +18,7 @@ use crate::tree_api::{
 };
 use crate::{
     station_model::{
-        DiscoveryObservation, DriverInstance, DriverManifest, Network, NetworkConfiguration, Point,
-        PointOwner,
+        DiscoveryObservation, DriverInstance, DriverManifest, Network, Point, PointOwner,
     },
     BlockTypeRegistry,
 };
