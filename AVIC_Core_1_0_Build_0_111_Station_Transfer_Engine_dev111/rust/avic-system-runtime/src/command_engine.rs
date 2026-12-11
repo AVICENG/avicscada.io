@@ -615,6 +615,34 @@ mod tests {
     }
 
     #[test]
+    fn revoked_lease_is_rechecked_before_dispatch() {
+        let mut engine = engine();
+        engine.submit(request("cmd-1"), 100).unwrap();
+        assert!(engine.revoke_lease("operator"));
+        assert!(engine.take_next_for_dispatch(101).is_none());
+        assert_eq!(
+            engine.outcome("cmd-1").unwrap().outcome,
+            CommandOutcome::RejectedBeforeDispatch(CommandReject::LeaseExpired)
+        );
+    }
+
+    #[test]
+    fn point_quality_is_rechecked_before_dispatch() {
+        let mut engine = engine();
+        engine.submit(request("cmd-1"), 100).unwrap();
+        engine
+            .points
+            .get_mut("ahu.supply_fan.enable")
+            .unwrap()
+            .quality = CommandQuality::CommLost;
+        assert!(engine.take_next_for_dispatch(101).is_none());
+        assert_eq!(
+            engine.outcome("cmd-1").unwrap().outcome,
+            CommandOutcome::RejectedBeforeDispatch(CommandReject::PointQualityNotGood)
+        );
+    }
+
+    #[test]
     fn device_ack_is_not_physical_readback() {
         let mut engine = engine();
         engine.submit(request("cmd-1"), 100).unwrap();
