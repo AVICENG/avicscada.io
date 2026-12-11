@@ -70,7 +70,7 @@ impl AcquisitionPlanTask {
     /// Materialize a scheduler task only from an authenticated active binding.
     /// The BACnet device instance is supplied by Host from the trusted Worker
     /// profile; it is deliberately absent from the signed plan.
-    pub(crate) fn to_scheduler_task(
+    pub fn to_scheduler_task(
         &self,
         binding: &crate::worker_ingress::TrustedWorkerIngressBinding,
         bacnet_device_instance: Option<u32>,
