@@ -116,7 +116,10 @@ pub fn validate_bacnet_discovery_reply(
         if !device.is_object()
             || device.get("device_instance").and_then(Value::as_u64).is_none()
             || device.get("vendor_id").and_then(Value::as_u64).is_none()
-            || device.get("source").and_then(Value::as_str).is_none()
+            || device.get("source_network").and_then(Value::as_u64).is_none()
+            || device.get("source_mac_hex").and_then(Value::as_str).is_none()
+            || device.get("source_mac_length").and_then(Value::as_u64).is_none()
+            || device.get("source_address_hex").and_then(Value::as_str).is_none()
             || device.get("address_conflict").and_then(Value::as_bool).is_none()
         {
             return Err("discovery_device_observation_invalid");
@@ -179,7 +182,7 @@ mod tests {
     fn accepts_only_bounded_correlated_current_generation_discovery() {
         let scope = scope();
         let payload = serde_json::json!({
-            "devices":[{"device_instance":1001,"vendor_id":42,"source":"10.10.10.2:47808","address_conflict":false}],
+            "devices":[{"device_instance":1001,"max_apdu":1476,"segmentation":0,"vendor_id":42,"source_network":0,"source_mac_hex":"0A0A0A02BAC0","source_mac_length":6,"source_address_hex":"","address_conflict":false}],
             "response_count":1,"complete":true,"overflow":false,"elapsed_ms":125
         });
         let bytes = reply("discover_result", 7, "123e4567-e89b-12d3-a456-426614174002", payload);
@@ -197,7 +200,7 @@ mod tests {
         assert_eq!(validate_bacnet_discovery_reply(&bytes, &scope, 7, "123e4567-e89b-12d3-a456-426614174002", 8), Err("discovery_generation_mismatch"));
         let bytes = reply("discover_result", 7, "123e4567-e89b-12d3-a456-426614174003", payload);
         assert_eq!(validate_bacnet_discovery_reply(&bytes, &scope, 7, "123e4567-e89b-12d3-a456-426614174002", 8), Err("discovery_correlation_mismatch"));
-        let devices = (0..2).map(|id| serde_json::json!({"device_instance":id,"vendor_id":1,"source":"127.0.0.1:47808","address_conflict":false})).collect::<Vec<_>>();
+        let devices = (0..2).map(|id| serde_json::json!({"device_instance":id,"max_apdu":1476,"segmentation":0,"vendor_id":1,"source_network":0,"source_mac_hex":"7F000001BAC0","source_mac_length":6,"source_address_hex":"","address_conflict":false})).collect::<Vec<_>>();
         let payload = serde_json::json!({"devices":devices,"response_count":2,"complete":true,"overflow":false,"elapsed_ms":1});
         let bytes = reply("discover_result", 7, "123e4567-e89b-12d3-a456-426614174002", payload);
         assert_eq!(validate_bacnet_discovery_reply(&bytes, &scope, 7, "123e4567-e89b-12d3-a456-426614174002", 1), Err("discovery_result_exceeds_requested_limit"));
