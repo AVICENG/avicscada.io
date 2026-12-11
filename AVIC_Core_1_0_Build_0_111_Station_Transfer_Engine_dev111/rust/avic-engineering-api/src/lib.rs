@@ -1194,6 +1194,7 @@ mod tests {
         );
         let response = app
             .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -1233,6 +1234,7 @@ mod tests {
             Vec::<String>::new(),
         );
         let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -1257,6 +1259,7 @@ mod tests {
             Vec::<String>::new(),
         );
         let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -1281,6 +1284,7 @@ mod tests {
             Vec::<String>::new(),
         );
         let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -1323,6 +1327,7 @@ mod tests {
             ["site-a".to_owned()],
         );
         let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -1486,7 +1491,8 @@ mod tests {
             [TREE_READ_SCOPE.to_owned()],
             ["site-a".to_owned()],
         );
-        router.layer(Extension(principal))
+        router.layer(Extension(EngineeringCsrfValidated::from_verified_host()))
+            .layer(Extension(principal))
     }
 
     #[tokio::test]
@@ -1531,6 +1537,7 @@ mod tests {
             EngineeringPrincipal::new("viewer", ["profile.read".to_owned()], ["site-a".to_owned()]);
         let (app, _root) = fixture_router();
         let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -1552,6 +1559,7 @@ mod tests {
         );
         let (app, _root) = fixture_router();
         let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -1573,6 +1581,7 @@ mod tests {
             ["site-a".to_owned()],
         );
         let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -1595,6 +1604,7 @@ mod tests {
             ["site-a".to_owned()],
         );
         let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -1627,6 +1637,7 @@ mod tests {
             ["site-a".to_owned()],
         );
         let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -1648,6 +1659,7 @@ mod tests {
             ["site-a".to_owned()],
         );
         let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -1746,6 +1758,7 @@ mod tests {
             ["site-a".to_owned()],
         );
         let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
