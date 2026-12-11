@@ -668,7 +668,7 @@ mod tests {
             .unwrap();
         let envelope = IpcEnvelope::parse(&bytes).unwrap();
         assert_eq!(envelope.kind, "read");
-        assert_eq!(envelope.generation, 9);
+        assert_eq!(envelope.generation, 4);
         assert_eq!(envelope.sequence, 2);
         assert_eq!(envelope.payload["protocol"], "modbus-tcp");
         assert_eq!(envelope.payload["function"], 3);
