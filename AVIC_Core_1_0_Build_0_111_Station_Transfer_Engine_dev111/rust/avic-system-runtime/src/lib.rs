@@ -26,11 +26,11 @@ pub mod host_control_runtime;
 #[cfg(test)]
 mod host_control_staged_start_fault_injection;
 pub mod host_control_transport;
-pub mod host_resource_inventory;
 #[cfg(target_os = "linux")]
 pub mod host_control_uds;
 pub mod host_generation_ledger;
 pub mod host_instance_table;
+pub mod host_resource_inventory;
 pub mod ipc;
 pub mod lifecycle;
 pub mod point_class_registry;
