@@ -2,7 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-static avic_snmp_poll_request make_request(uint64_t id){avic_snmp_poll_request r;memset(&r,0,sizeof(r));r.operation_id=id;r.generation=1;r.epoch=1;strcpy(r.host,"192.0.2.10");strcpy(r.credential_profile,"snmp-profile-main");r.port=161;r.timeout_ms=1000;r.oid.count=4;r.oid.arcs[0]=1;r.oid.arcs[1]=3;r.oid.arcs[2]=6;r.oid.arcs[3]=1;return r;}
+static avic_snmp_poll_request make_request(uint64_t id){avic_snmp_poll_request r;memset(&r,0,sizeof(r));r.operation_id=id;r.generation=1;r.epoch=1;snprintf(r.host,sizeof(r.host),"%s","192.0.2.10");snprintf(r.credential_profile,sizeof(r.credential_profile),"%s","snmp-profile-main");r.port=161;r.timeout_ms=1000;r.oid.count=4;r.oid.arcs[0]=1;r.oid.arcs[1]=3;r.oid.arcs[2]=6;r.oid.arcs[3]=1;return r;}
 int main(void){
  avic_snmp_poll_queue q; avic_snmp_poll_request in,out; size_t i;
  assert(avic_snmp_poll_queue_init(&q,1,1)==AVIC_SNMP_POLL_QUEUE_OK);
