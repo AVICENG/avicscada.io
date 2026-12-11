@@ -17,7 +17,9 @@ use crate::tree_api::{
     search_with_station_resources, TreeError, TreeNode, TreePage, TreeQuery,
 };
 use crate::{
-    station_model::{DiscoveryObservation, DriverInstance, DriverManifest, Network, Point, PointOwner},
+    station_model::{
+        DiscoveryObservation, DriverInstance, DriverManifest, Network, Point, PointOwner,
+    },
     BlockTypeRegistry,
 };
 
@@ -206,12 +208,18 @@ impl EngineeringTreeReadService {
         }) else {
             return Ok(None);
         };
-        if !document.stations.iter().any(|station| station.id == station_id) {
+        if !document
+            .stations
+            .iter()
+            .any(|station| station.id == station_id)
+        {
             return Ok(None);
         }
         let mut observations = document.discovery_inbox.clone();
         observations.sort_by(|left, right| {
-            right.observed_at_unix_ms.cmp(&left.observed_at_unix_ms)
+            right
+                .observed_at_unix_ms
+                .cmp(&left.observed_at_unix_ms)
                 .then_with(|| left.id.cmp(&right.id))
         });
         Ok(Some(observations))
