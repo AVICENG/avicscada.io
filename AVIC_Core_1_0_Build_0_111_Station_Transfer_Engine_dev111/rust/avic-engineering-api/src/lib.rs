@@ -1108,6 +1108,12 @@ mod tests {
     }
 
     fn fixture_router() -> (Router, TempDir) {
+        fixture_router_with_host_resources(None)
+    }
+
+    fn fixture_router_with_host_resources(
+        host_resources: Option<Arc<dyn HostResourceInventoryProvider>>,
+    ) -> (Router, TempDir) {
         let root = tempdir().unwrap();
         let registry = standard_logic_block_registry().unwrap();
         let project = SystemProject {
@@ -1173,7 +1179,26 @@ mod tests {
             .commit("test-initial", None, &snapshot, "test-engineer", &registry)
             .unwrap();
         let service = EngineeringTreeReadService::new_transactional(store, registry);
-        (router(service), root)
+        (
+            router_with_runtime_registry_and_host_resources(
+                service,
+                RuntimeStationRegistry::new(),
+                host_resources,
+            ),
+            root,
+        )
+    }
+
+    struct TestHostResourceInventoryProvider;
+
+    impl HostResourceInventoryProvider for TestHostResourceInventoryProvider {
+        fn list_host_resources(&self) -> io::Result<HostResourceInventory> {
+            Ok(HostResourceInventory {
+                schema_version: 1,
+                network_adapters: Vec::new(),
+                serial_ports: Vec::new(),
+            })
+        }
     }
 
     fn authorized(router: Router) -> Router {
@@ -1183,6 +1208,76 @@ mod tests {
             ["site-a".to_owned()],
         );
         router.layer(Extension(principal))
+    }
+
+    #[tokio::test]
+    async fn host_resource_inventory_requires_scope_and_project_grant() {
+        let (app, _root) = fixture_router_with_host_resources(Some(Arc::new(
+            TestHostResourceInventoryProvider,
+        )));
+        let without_scope = EngineeringPrincipal::new(
+            "engineer",
+            [TREE_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
+        let denied = app
+            .clone()
+            .layer(Extension(without_scope))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/host/resources")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+        let without_project = EngineeringPrincipal::new(
+            "engineer",
+            [
+                TREE_READ_SCOPE.to_owned(),
+                HOST_RESOURCES_READ_SCOPE.to_owned(),
+            ],
+            ["another-project".to_owned()],
+        );
+        let denied = app
+            .clone()
+            .layer(Extension(without_project))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/host/resources")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+        let allowed = EngineeringPrincipal::new(
+            "engineer",
+            [
+                TREE_READ_SCOPE.to_owned(),
+                HOST_RESOURCES_READ_SCOPE.to_owned(),
+            ],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(allowed))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/host/resources")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let inventory: HostResourceInventory = serde_json::from_slice(&body).unwrap();
+        assert_eq!(inventory.schema_version, 1);
+        assert!(inventory.network_adapters.is_empty());
+        assert!(inventory.serial_ports.is_empty());
     }
 
     #[tokio::test]
