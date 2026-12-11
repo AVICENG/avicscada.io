@@ -416,16 +416,6 @@ impl IdentityStore {
         self.commit_unlocked(database)
     }
 
-    pub(crate) fn revoke_role(&self, assignment_id: &str) -> Result<(), IdentityStoreError> {
-        validate_identifier("assignment_id", assignment_id)?;
-        let _lock = StoreLock::acquire(&self.path)?;
-        let mut database = self.load_unlocked()?;
-        if database.role_assignments.remove(assignment_id).is_none() {
-            return Err(IdentityStoreError::AssignmentNotFound);
-        }
-        self.commit_unlocked(database)
-    }
-
     /// Remove an assignment only if it is still identical to the record that
     /// was authorized. This closes the lookup/revoke race if an ID is reused.
     pub(crate) fn revoke_role_if_matches(
