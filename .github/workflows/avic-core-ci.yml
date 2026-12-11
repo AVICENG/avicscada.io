@@ -33,14 +33,14 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          worker="${{ github.workspace }}/AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/target/debug/avic-host-test-worker"
+          worker="${{ github.workspace }}/AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/target/debug/avic-host-test-worker"
           test -x "$worker"
           echo "AVIC_HOST_TEST_WORKER_PATH=$worker" >> "$GITHUB_ENV"
       - name: Export test Worker path (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $worker = Join-Path "${{ github.workspace }}/AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/target/debug" "avic-host-test-worker.exe"
+          $worker = Join-Path "${{ github.workspace }}/AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/target/debug" "avic-host-test-worker.exe"
           if (-not (Test-Path $worker -PathType Leaf)) { throw "Worker missing: $worker" }
           "AVIC_HOST_TEST_WORKER_PATH=$worker" >> $env:GITHUB_ENV
       - name: Build Windows C Named Pipe end-to-end helper
