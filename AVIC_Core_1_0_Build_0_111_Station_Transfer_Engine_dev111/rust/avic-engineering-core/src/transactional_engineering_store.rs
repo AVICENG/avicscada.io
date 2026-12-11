@@ -395,15 +395,13 @@ impl TransactionalEngineeringStore {
                 .stations
                 .iter()
                 .any(|station| station.id == station_id)
-            {
-                if application_id
+                && application_id
                     .replace(document.application_id.clone())
                     .is_some()
-                {
-                    return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                        "Station ID is ambiguous within Project".into(),
-                    ));
-                }
+            {
+                return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station ID is ambiguous within Project".into(),
+                ));
             }
         }
         let application_id = application_id.ok_or_else(|| {
