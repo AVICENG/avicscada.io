@@ -9,7 +9,8 @@ use crate::{
     rbac::Scope,
     role_delegation::{authorize_role_assignment, RoleDelegationDenied},
 };
-use std::{error::Error, fmt};
+use rand_core::{OsRng, RngCore};
+use std::{error::Error, fmt, time::{SystemTime, UNIX_EPOCH}};
 
 #[derive(Debug)]
 pub enum RoleManagementError {
@@ -50,9 +51,77 @@ impl RoleManagementService {
         Self { store }
     }
 
-    /// Assign a role using the actor ID obtained from a validated session.
-    /// The caller must not forward an actor ID supplied by the browser.
-    pub fn assign_role(
+    /// Create a project-scoped role assignment. The service generates the
+    /// assignment ID, actor attribution and timestamp; none come from the client.
+    pub fn assign_project_role(
+        &self,
+        authenticated_actor_user_id: &str,
+        target_user_id: &str,
+        role_id: &str,
+        project_id: &str,
+    ) -> Result<RoleAssignment, RoleManagementError> {
+        self.assign_generated_role(
+            authenticated_actor_user_id,
+            target_user_id,
+            role_id,
+            RoleAssignmentScope::Project,
+            None,
+            Some(project_id),
+            None,
+        )
+    }
+
+    /// Create a station-scoped role assignment bound to its parent Project.
+    pub fn assign_station_role(
+        &self,
+        authenticated_actor_user_id: &str,
+        target_user_id: &str,
+        role_id: &str,
+        project_id: &str,
+        station_id: &str,
+    ) -> Result<RoleAssignment, RoleManagementError> {
+        self.assign_generated_role(
+            authenticated_actor_user_id,
+            target_user_id,
+            role_id,
+            RoleAssignmentScope::Station,
+            None,
+            Some(project_id),
+            Some(station_id),
+        )
+    }
+
+    fn assign_generated_role(
+        &self,
+        authenticated_actor_user_id: &str,
+        target_user_id: &str,
+        role_id: &str,
+        scope: RoleAssignmentScope,
+        installation_id: Option<&str>,
+        project_id: Option<&str>,
+        station_id: Option<&str>,
+    ) -> Result<RoleAssignment, RoleManagementError> {
+        let assignment = RoleAssignment {
+            assignment_id: new_assignment_id(),
+            user_id: target_user_id.to_owned(),
+            role_id: role_id.to_owned(),
+            scope,
+            installation_id: installation_id.map(str::to_owned),
+            project_id: project_id.map(str::to_owned),
+            station_id: station_id.map(str::to_owned),
+            assigned_by: authenticated_actor_user_id.to_owned(),
+            assigned_at: format!("unix:{}", SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs()),
+        };
+        self.assign_role(authenticated_actor_user_id, assignment.clone())?;
+        Ok(assignment)
+    }
+
+    /// Internal authorization path. The actor ID is resolved from the
+    /// validated server-side session by the API host.
+    pub(crate) fn assign_role(
         &self,
         authenticated_actor_user_id: &str,
         assignment: RoleAssignment,
@@ -63,19 +132,21 @@ impl RoleManagementService {
         Ok(())
     }
 
-    /// Revoke a target user's assignment after checking role-management rights
-    /// at the assignment's exact scope. Revocation is a privilege reduction, so
-    /// the actor need not possess the permissions being removed.
-    pub fn revoke_role(
+    /// Revoke a target user's assignment only within the Project selected by
+    /// the route. Revocation reduces privileges and needs role.assign at that
+    /// exact scope, but not the permissions being removed.
+    pub fn revoke_role_in_project(
         &self,
         authenticated_actor_user_id: &str,
         target_user_id: &str,
+        project_id: &str,
         assignment_id: &str,
     ) -> Result<(), RoleManagementError> {
         let actor = self.store.principal_for_user(authenticated_actor_user_id)?;
         let assignment = self.store.role_assignments_for_user(target_user_id)?
             .into_iter()
-            .find(|item| item.assignment_id == assignment_id)
+            .find(|item| item.assignment_id == assignment_id
+                && item.project_id.as_deref() == Some(project_id))
             .ok_or(RoleManagementError::Store(IdentityStoreError::AssignmentNotFound))?;
 
         let (scope, installation_id, project_id, station_id) = match assignment.scope {
@@ -160,8 +231,9 @@ mod tests {
     fn assignment_is_authorized_before_persistence() {
         let (_directory, store, service) =
             setup(&["project_administrator", "avic_security_admin"]);
-        service.assign_role("actor-1",
-            assignment("target-engineer", "target-1", "engineer", "actor-1")).unwrap();
+        let created = service.assign_project_role("actor-1", "target-1", "engineer", "project-1").unwrap();
+        assert_eq!(created.assigned_by, "actor-1");
+        assert!(created.assignment_id.starts_with("role-"));
         assert_eq!(store.role_assignments_for_user("target-1").unwrap().len(), 1);
     }
 
@@ -169,21 +241,8 @@ mod tests {
     fn privilege_escalation_is_rejected_and_not_persisted() {
         let (_directory, store, service) = setup(&["avic_security_admin"]);
         assert!(matches!(
-            service.assign_role("actor-1",
-                assignment("target-engineer", "target-1", "engineer", "actor-1")),
+            service.assign_project_role("actor-1", "target-1", "engineer", "project-1"),
             Err(RoleManagementError::Denied(RoleDelegationDenied::PrivilegeEscalation))
-        ));
-        assert!(store.role_assignments_for_user("target-1").unwrap().is_empty());
-    }
-
-    #[test]
-    fn actor_identity_must_come_from_the_authenticated_session() {
-        let (_directory, store, service) =
-            setup(&["project_administrator", "avic_security_admin"]);
-        assert!(matches!(
-            service.assign_role("actor-1",
-                assignment("target-engineer", "target-1", "engineer", "forged-actor")),
-            Err(RoleManagementError::Denied(RoleDelegationDenied::ActorMismatch))
         ));
         assert!(store.role_assignments_for_user("target-1").unwrap().is_empty());
     }
@@ -195,7 +254,7 @@ mod tests {
         store.assign_role(assignment(
             "target-engineer", "target-1", "engineer", "bootstrap",
         )).unwrap();
-        service.revoke_role("actor-1", "target-1", "target-engineer").unwrap();
+        service.revoke_role_in_project("actor-1", "target-1", "project-1", "target-engineer").unwrap();
         assert!(store.role_assignments_for_user("target-1").unwrap().is_empty());
     }
 
@@ -206,7 +265,7 @@ mod tests {
             "target-engineer", "target-1", "engineer", "bootstrap",
         )).unwrap();
         assert!(matches!(
-            service.revoke_role("actor-1", "target-1", "target-engineer"),
+            service.revoke_role_in_project("actor-1", "target-1", "project-1", "target-engineer"),
             Err(RoleManagementError::Denied(RoleDelegationDenied::MissingRoleManagement))
         ));
         assert_eq!(store.role_assignments_for_user("target-1").unwrap().len(), 1);
@@ -220,7 +279,7 @@ mod tests {
             "target-engineer", "target-1", "engineer", "bootstrap",
         )).unwrap();
         assert!(matches!(
-            service.revoke_role("actor-1", "actor-1", "target-engineer"),
+            service.revoke_role_in_project("actor-1", "actor-1", "project-1", "target-engineer"),
             Err(RoleManagementError::Store(IdentityStoreError::AssignmentNotFound))
         ));
         assert_eq!(store.role_assignments_for_user("target-1").unwrap().len(), 1);
