@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod ai_assistant;
+pub mod driver_protocol_config;
 pub mod durable_project_store;
 pub mod engineering_tree_service;
 pub mod interface_contracts;

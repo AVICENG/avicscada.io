@@ -714,6 +714,12 @@ mod tests {
                             host: "10.0.0.10".into(),
                             port: 47808,
                         },
+                        protocol_configuration: Some(
+                            crate::driver_protocol_config::DriverProtocolConfiguration::Unconfigured {
+                                protocol_id: "bacnet".into(),
+                                transport: crate::station_model::TransportKind::Ip,
+                            },
+                        ),
                         devices: vec![Device {
                             id: "device-a".into(),
                             name: "AHU Controller".into(),
