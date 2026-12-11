@@ -98,6 +98,7 @@ pub enum CommandReject {
     UnknownCommand,
     InvalidTransition,
     ReadbackPointMismatch,
+    OwnershipNotHeld,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -116,6 +117,7 @@ pub struct CommandEngine {
     points: BTreeMap<String, CommandPointState>,
     queue: VecDeque<String>,
     records: BTreeMap<String, CommandRecord>,
+    record_order: VecDeque<String>,
     idempotency: BTreeMap<String, String>,
 }
 
@@ -138,6 +140,7 @@ impl CommandEngine {
             points: BTreeMap::new(),
             queue: VecDeque::new(),
             records: BTreeMap::new(),
+            record_order: VecDeque::new(),
             idempotency: BTreeMap::new(),
         })
     }
@@ -159,6 +162,56 @@ impl CommandEngine {
 
     pub fn revoke_lease(&mut self, owner_id: &str) -> bool {
         self.leases.remove(owner_id).is_some()
+    }
+
+    /// Relinquish a point's priority ownership after lease and fencing checks.
+    pub fn relinquish_point(
+        &mut self,
+        owner_id: &str,
+        point_id: &str,
+        generation: u64,
+        epoch: u64,
+        now_monotonic_ns: u64,
+    ) -> Result<(), CommandReject> {
+        if generation != self.generation {
+            return Err(CommandReject::StaleGeneration {
+                expected: self.generation,
+                received: generation,
+            });
+        }
+        if epoch != self.epoch {
+            return Err(CommandReject::InvalidEpoch);
+        }
+        let lease = self.leases.get(owner_id).ok_or(CommandReject::MissingLease)?;
+        if lease.expires_at_monotonic_ns <= now_monotonic_ns {
+            return Err(CommandReject::LeaseExpired);
+        }
+        if !lease.allowed_points.contains(point_id) {
+            return Err(CommandReject::PointNotAuthorized);
+        }
+        let point = self.points.get_mut(point_id).ok_or(CommandReject::UnknownPoint)?;
+        if point.winning_owner.as_deref() != Some(owner_id) {
+            return Err(CommandReject::OwnershipNotHeld);
+        }
+        point.winning_owner = None;
+        point.winning_priority = None;
+        Ok(())
+    }
+
+    fn prune_terminal_records(&mut self) {
+        while self.records.len() >= MAX_TRACKED_COMMANDS {
+            let Some(index) = self.record_order.iter().position(|id| {
+                self.records
+                    .get(id)
+                    .is_some_and(|record| is_terminal(&record.outcome))
+            }) else {
+                break;
+            };
+            let command_id = self.record_order.remove(index).expect("record index exists");
+            if let Some(record) = self.records.remove(&command_id) {
+                self.idempotency.remove(&record.request.idempotency_key);
+            }
+        }
     }
 
     pub fn register_point(
@@ -295,7 +348,11 @@ impl CommandEngine {
                 return Err(CommandReject::PriorityLost);
             }
         }
-        if self.queue.len() >= self.queue_capacity || self.records.len() >= MAX_TRACKED_COMMANDS {
+        if self.queue.len() >= self.queue_capacity {
+            return Err(CommandReject::QueueFull);
+        }
+        self.prune_terminal_records();
+        if self.records.len() >= MAX_TRACKED_COMMANDS {
             return Err(CommandReject::QueueFull);
         }
         if let Some(point) = self.points.get_mut(&request.point_id) {
@@ -314,6 +371,7 @@ impl CommandEngine {
                 readback_value: None,
             },
         );
+        self.record_order.push_back(command_id.clone());
         self.queue.push_back(command_id);
         Ok(())
     }
@@ -493,6 +551,17 @@ impl CommandEngine {
     }
 }
 
+fn is_terminal(outcome: &CommandOutcome) -> bool {
+    matches!(
+        outcome,
+        CommandOutcome::DeviceNack
+            | CommandOutcome::ReadbackMatched { .. }
+            | CommandOutcome::ReadbackMismatch { .. }
+            | CommandOutcome::Expired
+            | CommandOutcome::RejectedBeforeDispatch(_)
+    )
+}
+
 fn valid_id(value: &str, max_bytes: usize) -> bool {
     !value.is_empty()
         && value.len() <= max_bytes
@@ -546,6 +615,37 @@ mod tests {
             expected_point_sequence: 11,
             deadline_monotonic_ns: 9_000,
         }
+    }
+
+    #[test]
+    fn only_current_owner_can_relinquish_point_priority() {
+        let mut engine = engine();
+        engine.submit(request("cmd-1"), 100).unwrap();
+        assert_eq!(
+            engine.relinquish_point("intruder", "ahu.supply_fan.enable", 7, 3, 101),
+            Err(CommandReject::MissingLease)
+        );
+        assert_eq!(
+            engine.relinquish_point("operator", "ahu.supply_fan.enable", 7, 3, 101),
+            Ok(())
+        );
+        let point = engine.points.get("ahu.supply_fan.enable").unwrap();
+        assert_eq!(point.winning_owner, None);
+        assert_eq!(point.winning_priority, None);
+    }
+
+    #[test]
+    fn relinquish_rejects_stale_generation_and_epoch() {
+        let mut engine = engine();
+        engine.submit(request("cmd-1"), 100).unwrap();
+        assert!(matches!(
+            engine.relinquish_point("operator", "ahu.supply_fan.enable", 6, 3, 101),
+            Err(CommandReject::StaleGeneration { .. })
+        ));
+        assert_eq!(
+            engine.relinquish_point("operator", "ahu.supply_fan.enable", 7, 2, 101),
+            Err(CommandReject::InvalidEpoch)
+        );
     }
 
     #[test]
