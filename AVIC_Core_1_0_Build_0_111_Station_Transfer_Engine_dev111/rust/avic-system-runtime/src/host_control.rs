@@ -1710,6 +1710,7 @@ pub(crate) fn host_control_success_response_bytes(
 pub enum HostControlOperation {
     Ping,
     ListWorkers,
+    ListHostResources,
     WorkerStatus {
         worker_id: String,
     },
@@ -1830,6 +1831,11 @@ impl HostControlRequest {
                 } else {
                     HostControlOperation::ListWorkers
                 }
+            }
+            "list_host_resources"
+                if payload.is_empty() && version == HOST_CONTROL_VERSION =>
+            {
+                HostControlOperation::ListHostResources
             }
             "worker_status"
                 if (version == HOST_CONTROL_VERSION
@@ -2079,7 +2085,7 @@ impl HostControlRequest {
             "start_worker" | "stop_worker" if version == HOST_CONTROL_MUTATION_VERSION => {
                 return Err(HostControlError::InvalidPayload)
             }
-            "ping" | "list_workers" | "worker_status" => {
+            "ping" | "list_workers" | "list_host_resources" | "worker_status" => {
                 return Err(HostControlError::InvalidPayload)
             }
             _ => return Err(HostControlError::UnknownOperation),
@@ -2121,6 +2127,12 @@ mod tests {
                 .unwrap()
                 .operation,
             HostControlOperation::ListWorkers
+        );
+        assert_eq!(
+            HostControlRequest::parse(&envelope("list_host_resources", serde_json::json!({})))
+                .unwrap()
+                .operation,
+            HostControlOperation::ListHostResources
         );
         assert_eq!(
             HostControlRequest::parse(&envelope(
@@ -2425,6 +2437,14 @@ impl HostControlRequest {
                 "api_version": version,
                 "driver_instance_provisioning_configured": provisioning_deps.is_some()
             })),
+            HostControlOperation::ListHostResources => {
+                crate::host_resource_inventory::enumerate_host_resources()
+                    .and_then(|inventory| {
+                        serde_json::to_value(inventory)
+                            .map_err(|error| io::Error::other(error.to_string()))
+                    })
+                    .map_err(|_| "host_resource_inventory_unavailable")
+            }
             HostControlOperation::ListWorkers => {
                 if supervisor.worker_count() > MAX_HOST_CONTROL_WORKERS_PER_RESPONSE {
                     Err("inventory_limit_exceeded")
