@@ -100,6 +100,7 @@ pub enum CommandReject {
     InvalidTransition,
     ReadbackPointMismatch,
     OwnershipNotHeld,
+    OwnershipBusy,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -190,10 +191,23 @@ impl CommandEngine {
         if !lease.allowed_points.contains(point_id) {
             return Err(CommandReject::PointNotAuthorized);
         }
-        let point = self.points.get_mut(point_id).ok_or(CommandReject::UnknownPoint)?;
+        let point = self.points.get(point_id).ok_or(CommandReject::UnknownPoint)?;
         if point.winning_owner.as_deref() != Some(owner_id) {
             return Err(CommandReject::OwnershipNotHeld);
         }
+        if self.records.values().any(|record| {
+            record.request.point_id == point_id
+                && record.request.owner_id == owner_id
+                && matches!(
+                    record.outcome,
+                    CommandOutcome::Queued
+                        | CommandOutcome::Dispatched
+                        | CommandOutcome::DeviceAck
+                )
+        }) {
+            return Err(CommandReject::OwnershipBusy);
+        }
+        let point = self.points.get_mut(point_id).ok_or(CommandReject::UnknownPoint)?;
         point.winning_owner = None;
         point.winning_priority = None;
         Ok(())
@@ -647,6 +661,14 @@ mod tests {
         );
         assert_eq!(
             engine.relinquish_point("operator", "ahu.supply_fan.enable", 7, 3, 101),
+            Err(CommandReject::OwnershipBusy)
+        );
+        engine.take_next_for_dispatch(101).unwrap();
+        engine
+            .record_device_acknowledgement("cmd-1", DeviceAcknowledgement::Nack)
+            .unwrap();
+        assert_eq!(
+            engine.relinquish_point("operator", "ahu.supply_fan.enable", 7, 3, 102),
             Ok(())
         );
         let point = engine.points.get("ahu.supply_fan.enable").unwrap();
