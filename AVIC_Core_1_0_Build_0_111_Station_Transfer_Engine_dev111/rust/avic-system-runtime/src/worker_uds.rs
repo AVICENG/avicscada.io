@@ -2466,11 +2466,8 @@ mod tests {
 
         let dir = private_test_dir("trusted-positive-e2e");
         let path = dir.join("bacnet-a.sock");
-        let mut child = WorkerProcess::spawn(
-            &executable,
-            &[path.as_os_str().to_os_string()],
-        )
-        .expect("start the C Worker Data Plane client");
+        let mut child = WorkerProcess::spawn(&executable, &[path.as_os_str().to_os_string()])
+            .expect("start the C Worker Data Plane client");
         let identity: ProcessIdentity = child
             .process_identity()
             .expect("capture the live C Worker process identity");
@@ -2585,14 +2582,7 @@ mod tests {
         drop(stdin);
 
         let (actual, header, _, count) = endpoint
-            .receive_and_enqueue_trusted(
-                &mut hub,
-                &mut runtime,
-                &binding,
-                101,
-                1_000,
-                1_001,
-            )
+            .receive_and_enqueue_trusted(&mut hub, &mut runtime, &binding, 101, 1_000, 1_001)
             .expect("authenticated C Worker telemetry must be admitted");
         assert_eq!(actual, peer);
         assert_eq!(header.worker_id, "bacnet-a");
