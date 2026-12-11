@@ -285,7 +285,7 @@ fn record_matches_event(record: &AuditRecord, event: &AuditEvent) -> bool {
 }
 
 fn hash_record(record: &AuditRecord) -> Result<String, AuditError> {
-    // Match Python AuditService canonical JSON: UTF-8, sorted keys, compact
+    // Canonical audit JSON: UTF-8, sorted keys, compact
     // separators, Unicode preserved, with previous_hash included.
     let fields: BTreeMap<String, Value> = [
         ("action", json!(record.action)),
@@ -348,7 +348,7 @@ mod tests {
         let first = chain.append(event("event-1", "station.start")).unwrap();
         let second = chain.append(event("event-2", "station.stop")).unwrap();
         assert_eq!(first.previous_hash, AUDIT_GENESIS);
-        // Golden vector generated with Python AuditService canonical JSON rules.
+        // Fixed golden vector for the canonical audit JSON encoding.
         assert_eq!(
             first.record_hash,
             "ee5fc750d16e0efed541029c61904046d51b6d084fe277bdc05cfe692f5efbf2"
