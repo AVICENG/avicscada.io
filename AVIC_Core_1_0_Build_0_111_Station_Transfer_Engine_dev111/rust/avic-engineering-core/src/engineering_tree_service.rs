@@ -613,10 +613,12 @@ mod tests {
         );
         assert_eq!(
             details.driver.protocol_configuration,
-            Some(crate::driver_protocol_config::DriverProtocolConfiguration::Unconfigured {
-                protocol_id: "bacnet".into(),
-                transport: TransportKind::Ip,
-            })
+            Some(
+                crate::driver_protocol_config::DriverProtocolConfiguration::Unconfigured {
+                    protocol_id: "bacnet".into(),
+                    transport: TransportKind::Ip,
+                }
+            )
         );
         assert_eq!(details.driver.devices[0].protocol_address, "device:1001");
         assert_eq!(details.points.len(), 1);
