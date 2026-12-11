@@ -1297,7 +1297,7 @@ mod tests {
             validate_station_write(&current, &proposed, "station-a", &precondition),
             Err(StationModelError::RevisionConflict { .. })
         ));
-    } 
+    }
     #[test]
     fn network_ip_configuration_accepts_host_approved_adapter_identity() {
         let mut document = fixture();
@@ -1337,5 +1337,4 @@ mod tests {
             ))
         );
     }
-
 }
