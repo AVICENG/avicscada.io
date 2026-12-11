@@ -832,6 +832,32 @@ mod tests {
                 source: "bacnet-i-am".into(),
             }],
         };
+        let mut unknown_source = observation.clone();
+        unknown_source.id = "bacnet-obs-unknown-source".into();
+        unknown_source.source_driver_id = "unregistered-driver".into();
+        assert!(matches!(
+            store.append_discovery_observations(
+                "p",
+                "a",
+                "s",
+                &[unknown_source],
+                &registry,
+            ),
+            Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
+        ));
+        let mut mismatched_protocol = observation.clone();
+        mismatched_protocol.id = "bacnet-obs-wrong-protocol".into();
+        mismatched_protocol.protocol = crate::station_model::ProtocolId("modbus-tcp".into());
+        assert!(matches!(
+            store.append_discovery_observations(
+                "p",
+                "a",
+                "s",
+                &[mismatched_protocol],
+                &registry,
+            ),
+            Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
+        ));
         let generation = store
             .append_discovery_observations(
                 "p",
