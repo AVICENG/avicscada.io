@@ -755,12 +755,15 @@ mod tests {
     fn discovery_inbox_commit_is_durable_idempotent_and_keeps_bindings_current() {
         let root = root();
         let (mut snapshot, registry) = fixture();
-        snapshot.stations[0].driver_catalog.push(crate::station_model::DriverManifest {
-            id: "bacnet-manifest".into(),
-            version: 1,
-            protocol: crate::station_model::ProtocolId("bacnet".into()),
-            supported_transports: vec![crate::station_model::TransportKind::Ip],
-        });
+        snapshot
+            .stations[0]
+            .driver_catalog
+            .push(crate::station_model::DriverManifest {
+                id: "bacnet-manifest".into(),
+                version: 1,
+                protocol: crate::station_model::ProtocolId("bacnet".into()),
+                supported_transports: vec![crate::station_model::TransportKind::Ip],
+            });
         snapshot.stations[0].stations[0].networks.push(crate::station_model::Network {
             id: "network-a".into(),
             name: "BACnet/IP".into(),
@@ -780,7 +783,9 @@ mod tests {
             }],
         });
         let store = TransactionalEngineeringStore::open(&root).unwrap();
-        store.commit("generation-1", None, &snapshot, "test-engineer", &registry).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "test-engineer", &registry)
+            .unwrap();
         let observation = crate::station_model::DiscoveryObservation {
             id: "bacnet-obs-2002".into(),
             source_driver_id: "driver-a".into(),
@@ -795,19 +800,29 @@ mod tests {
                 source: "bacnet-i-am".into(),
             }],
         };
-        let generation = store.append_discovery_observations(
-            "p", "a", "s", std::slice::from_ref(&observation), &registry,
-        ).unwrap();
+        let generation = store
+            .append_discovery_observations(
+                "p",
+                "a",
+                "s",
+                std::slice::from_ref(&observation),
+                &registry,
+            )
+            .unwrap();
         assert_ne!(generation, "generation-1");
         let (_, committed, actor) = store.load_current(&registry).unwrap().unwrap();
         assert_eq!(actor, "runtime-discovery-ingest");
-        assert_eq!(committed.stations[0].discovery_inbox, vec![observation.clone()]);
+        assert_eq!(
+            committed.stations[0].discovery_inbox,
+            vec![observation.clone()]
+        );
+        assert!(committed.stations[0].networks[0].drivers[0].devices.is_empty());
         assert_eq!(committed.stations[0].revision, 2);
         assert_eq!(committed.bindings[0].station_document_revision, 2);
         assert_eq!(committed.bindings[0].revision, 2);
-        let repeated = store.append_discovery_observations(
-            "p", "a", "s", &[observation], &registry,
-        ).unwrap();
+        let repeated = store
+            .append_discovery_observations("p", "a", "s", &[observation], &registry)
+            .unwrap();
         assert_eq!(repeated, generation);
         let mut conflicting = observation;
         conflicting.confidence_basis_points = 9_000;
@@ -816,7 +831,10 @@ mod tests {
             Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
         ));
         let (_, reopened, _) = TransactionalEngineeringStore::open(&root)
-            .unwrap().load_current(&registry).unwrap().unwrap();
+            .unwrap()
+            .load_current(&registry)
+            .unwrap()
+            .unwrap();
         assert_eq!(reopened.stations[0].discovery_inbox.len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
