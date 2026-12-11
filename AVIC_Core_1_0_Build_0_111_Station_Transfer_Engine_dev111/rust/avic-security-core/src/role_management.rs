@@ -421,7 +421,10 @@ mod tests {
         store.assign_role(other_project).unwrap();
 
         let grants = service.list_project_permissions("actor-1", "project-1").unwrap();
-        assert_eq!(grants.len(), 3);
+        // The browser lists every project assignment, including the viewing administrator's own roles.
+        assert_eq!(grants.len(), 4);
+        assert!(grants.iter().any(|grant| grant.user_id == "actor-1" && grant.role_id == "project_administrator"));
+        assert!(grants.iter().any(|grant| grant.user_id == "actor-1" && grant.role_id == "avic_security_admin"));
         let engineer = grants.iter()
             .find(|grant| grant.assignment_id == "target-engineer").unwrap();
         assert_eq!(engineer.scope, RoleAssignmentScope::Project);
