@@ -47,7 +47,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          target_dir="$PWD/target"
+          target_dir="$(cd .. && pwd)/target"
           worker="$target_dir/debug/avic-host-test-worker"
           test -x "$worker"
           echo "AVIC_HOST_TEST_WORKER_PATH=$worker" >> "$GITHUB_ENV"
