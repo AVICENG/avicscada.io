@@ -8,9 +8,9 @@
 use crate::acquisition_dispatch::{AcquisitionDispatch, AcquisitionReadOutcome, WorkerReadProfile};
 use crate::acquisition_scheduler::AcquisitionTransport;
 use crate::host_control::{
-    host_control_error_response_bytes, host_control_success_response_bytes, HostControlError, HostControlOperation,
-    HostControlProvisioningDeps, HostControlRequest, StagedStartDriverInstance,
-    MAX_HOST_CONTROL_FRAME_BYTES, MAX_HOST_CONTROL_RESPONSE_BYTES,
+    host_control_error_response_bytes, host_control_success_response_bytes, HostControlError,
+    HostControlOperation, HostControlProvisioningDeps, HostControlRequest,
+    StagedStartDriverInstance, MAX_HOST_CONTROL_FRAME_BYTES, MAX_HOST_CONTROL_RESPONSE_BYTES,
 };
 use crate::host_generation_ledger::HostGenerationLedger;
 use crate::host_instance_table::HostInstanceState;
@@ -664,7 +664,12 @@ fn run_dispatcher_with_watchdog<F>(
                                 request: discovery_request,
                             } => {
                                 if provisioning_deps.is_none() {
-                                    send_discovery_error(&response, &request_id, version, "driver_instance_provisioning_dependencies_unavailable");
+                                    send_discovery_error(
+                                        &response,
+                                        &request_id,
+                                        version,
+                                        "driver_instance_provisioning_dependencies_unavailable",
+                                    );
                                     continue;
                                 }
                                 let resolved = instance_table
@@ -677,8 +682,10 @@ fn run_dispatcher_with_watchdog<F>(
                                     .and_then(|record| {
                                         let active = record.active_session.as_ref()?;
                                         if record.state != HostInstanceState::Active
-                                            || record.prepared.spec.expected_identity.driver_id != "bacnet-ip"
-                                            || active.runtime_generation != record.prepared.artifact_generation
+                                            || record.prepared.spec.expected_identity.driver_id
+                                                != "bacnet-ip"
+                                            || active.runtime_generation
+                                                != record.prepared.artifact_generation
                                         {
                                             return None;
                                         }
@@ -689,11 +696,21 @@ fn run_dispatcher_with_watchdog<F>(
                                         ))
                                     });
                                 let Some((worker_id, expected_scope, generation)) = resolved else {
-                                    send_discovery_error(&response, &request_id, version, "bacnet_discovery_requires_active_registered_instance");
+                                    send_discovery_error(
+                                        &response,
+                                        &request_id,
+                                        version,
+                                        "bacnet_discovery_requires_active_registered_instance",
+                                    );
                                     continue;
                                 };
                                 if supervisor.generation(&worker_id).ok() != Some(generation) {
-                                    send_discovery_error(&response, &request_id, version, "bacnet_discovery_generation_fence_mismatch");
+                                    send_discovery_error(
+                                        &response,
+                                        &request_id,
+                                        version,
+                                        "bacnet_discovery_generation_fence_mismatch",
+                                    );
                                     continue;
                                 }
                                 match supervisor.send_bacnet_discovery(
@@ -704,11 +721,18 @@ fn run_dispatcher_with_watchdog<F>(
                                     Ok(message_id) => {
                                         let key = (worker_id, message_id);
                                         if pending_discoveries.contains_key(&key) {
-                                            send_discovery_error(&response, &request_id, version, "bacnet_discovery_request_collision");
+                                            send_discovery_error(
+                                                &response,
+                                                &request_id,
+                                                version,
+                                                "bacnet_discovery_request_collision",
+                                            );
                                             continue;
                                         }
                                         let deadline = Instant::now()
-                                            + Duration::from_millis(u64::from(discovery_request.timeout_ms) + 2_000);
+                                            + Duration::from_millis(
+                                                u64::from(discovery_request.timeout_ms) + 2_000,
+                                            );
                                         pending_discoveries.insert(
                                             key,
                                             PendingDiscovery {
@@ -722,7 +746,12 @@ fn run_dispatcher_with_watchdog<F>(
                                             },
                                         );
                                     }
-                                    Err(_) => send_discovery_error(&response, &request_id, version, "bacnet_discovery_dispatch_rejected"),
+                                    Err(_) => send_discovery_error(
+                                        &response,
+                                        &request_id,
+                                        version,
+                                        "bacnet_discovery_dispatch_rejected",
+                                    ),
                                 }
                             }
                             operation => {
@@ -1110,7 +1139,11 @@ fn pump_acquisition_dispatch(
                             "elapsed_ms": reply.elapsed_ms,
                             "generation": entry.generation,
                         });
-                        let bytes = host_control_success_response_bytes(&entry.request_id, entry.version, value);
+                        let bytes = host_control_success_response_bytes(
+                            &entry.request_id,
+                            entry.version,
+                            value,
+                        );
                         if bytes.len() <= MAX_HOST_CONTROL_RESPONSE_BYTES {
                             bytes
                         } else {
@@ -1121,11 +1154,9 @@ fn pump_acquisition_dispatch(
                             )
                         }
                     }
-                    Err(code) => host_control_error_response_bytes(
-                        &entry.request_id,
-                        entry.version,
-                        code,
-                    ),
+                    Err(code) => {
+                        host_control_error_response_bytes(&entry.request_id, entry.version, code)
+                    }
                 };
                 let _ = entry.response.send(Ok(response));
                 continue;
