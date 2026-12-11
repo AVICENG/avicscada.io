@@ -530,13 +530,15 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
         int delivery = avic_bacnet_telemetry_publish_read(
             w->telemetry, (uint32_t)obj, (uint32_t)inst, (uint32_t)prop,
             (uint32_t)array_index, decoded, 0u);
-        if (delivery < 0) {
+        if (delivery != 1) {
             json_decref(decoded);
             *kind = "read_error";
             if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) tsm_free_invoke_id(read_invoke_id);
             read_invoke_id = 0;
             return error_payload("TELEMETRY_INGRESS_REJECTED",
-                "BACnet value decoded but trusted Station Runtime did not admit the telemetry batch");
+                delivery == 0
+                    ? "No approved BACnet point binding matched the acquired object property"
+                    : "BACnet value decoded but trusted Station Runtime did not admit the telemetry batch");
         }
         json_t *v=json_pack("{s:i,s:i,s:i,s:i,s:i,s:i,s:o,s:s}",
             "device_instance",(int)w->device_instance,"object_type",(int)obj,
