@@ -646,9 +646,7 @@ pub fn decode_station_document(bytes: &[u8]) -> Result<StationDomainDocument, St
         .and_then(serde_json::Value::as_u64)
         .and_then(|value| u16::try_from(value).ok())
         .ok_or_else(|| {
-            StationModelError::Serialization(
-                "missing or invalid Station schema_version".into(),
-            )
+            StationModelError::Serialization("missing or invalid Station schema_version".into())
         })?;
     match schema_version {
         1 => {
