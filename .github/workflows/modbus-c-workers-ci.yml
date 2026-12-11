@@ -13,18 +13,37 @@ permissions:
   contents: read
 jobs:
   modbus-native:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
     defaults:
       run:
         working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/
     steps:
       - uses: actions/checkout@v4
-      - name: Install native dependencies
+      - name: Install Linux native dependencies
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y build-essential cmake pkg-config libmodbus-dev libjansson-dev uuid-dev
-      - name: Configure Modbus TCP and RTU Workers
-        run: cmake -S native-workers/c-worker -B build/modbus-workers -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-      - name: Build C Workers and native tests
-        run: cmake --build build/modbus-workers --parallel 2
-      - name: Run native CTest suite
-        run: ctest --test-dir build/modbus-workers --output-on-failure
+      - name: Install Windows UCRT64 toolchain and dependencies
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-libmodbus mingw-w64-ucrt-x86_64-jansson
+      - name: Configure, build and test Modbus Workers (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cmake -S native-workers/c-worker -B build/modbus-workers -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          cmake --build build/modbus-workers --parallel 2
+          ctest --test-dir build/modbus-workers --output-on-failure
+      - name: Configure, build and test Modbus Workers (Windows UCRT64)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          cmake -G Ninja -S native-workers/c-worker -B build/modbus-workers -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          cmake --build build/modbus-workers --parallel 2
+          ctest --test-dir build/modbus-workers --output-on-failure
