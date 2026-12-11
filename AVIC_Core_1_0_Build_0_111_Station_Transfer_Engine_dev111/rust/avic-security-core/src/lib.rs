@@ -8,6 +8,7 @@ pub mod identity;
 pub mod identity_store;
 pub mod object_permissions;
 pub mod niagara_permissions;
+pub mod object_slot_security;
 pub mod rbac;
 pub mod role_delegation;
 pub mod role_management;
