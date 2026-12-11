@@ -175,6 +175,49 @@ impl TransactionalEngineeringStore {
             .map_err(|error| EngineeringSnapshotStoreError::SecurityDocument(format!("{error:?}")))
     }
 
+    /// Load engineering configuration and its security document from one
+    /// immutable manifest generation, preventing tree authorization from
+    /// racing a concurrent security-policy commit.
+    pub fn load_current_with_security_document(
+        &self,
+        registry: &BlockTypeRegistry,
+    ) -> Result<
+        Option<(String, EngineeringConfigurationSnapshot, String, Option<NiagaraSecurityDocument>)>,
+        EngineeringSnapshotStoreError,
+    > {
+        let Some(manifest) = self.inner.load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+        else {
+            return Ok(None);
+        };
+        let snapshot = decode_snapshot(&manifest, registry)?;
+        let metadata = manifest.resources.get("metadata")
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("metadata".into()))?;
+        let meta: EngineeringSnapshotMetadata = serde_json::from_slice(&metadata.bytes)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        if meta.schema_version != SNAPSHOT_SCHEMA_VERSION || meta.actor.trim().is_empty() {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "invalid snapshot metadata".into(),
+            ));
+        }
+        let security = match manifest.resources.get(NIAGARA_SECURITY_RESOURCE) {
+            Some(resource) => {
+                if resource.revision != u64::from(
+                    avic_security_core::niagara_security_document::NIAGARA_SECURITY_SCHEMA_VERSION,
+                ) {
+                    return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                        "Niagara security resource revision mismatch".into(),
+                    ));
+                }
+                Some(NiagaraSecurityDocument::decode(&resource.bytes).map_err(|error| {
+                    EngineeringSnapshotStoreError::SecurityDocument(format!("{error:?}"))
+                })?)
+            }
+            None => None,
+        };
+        Ok(Some((manifest.transaction_id, snapshot, meta.actor, security)))
+    }
+
     /// One-time import of a caller-supplied, already-consistent legacy snapshot.
     ///
     /// The caller MUST quiesce legacy Project/Station/Binding writers while
