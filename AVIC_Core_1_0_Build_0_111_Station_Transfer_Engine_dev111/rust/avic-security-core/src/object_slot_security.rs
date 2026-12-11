@@ -37,10 +37,12 @@ pub enum ObjectSlotAccessDenied {
     UnknownObject,
     UnknownSlot,
     Policy(NiagaraAccessDenied),
+    PolicyCatalogMismatch,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObjectSlotSecurityCatalog {
+    categories: crate::niagara_permissions::CategoryCatalog,
     objects: BTreeMap<String, ObjectSecurityDescriptor>,
 }
 
@@ -81,7 +83,7 @@ impl ObjectSlotSecurityCatalog {
                 return Err(ObjectCatalogBuildError::DuplicateObjectId);
             }
         }
-        Ok(Self { objects })
+        Ok(Self { categories: categories.clone(), objects })
     }
 
     /// Authorize a named slot using only the descriptor captured from the
@@ -94,6 +96,9 @@ impl ObjectSlotSecurityCatalog {
         slot_name: &str,
         action: NiagaraPermissionAction,
     ) -> Result<(), ObjectSlotAccessDenied> {
+        if !policy.uses_category_catalog(&self.categories) {
+            return Err(ObjectSlotAccessDenied::PolicyCatalogMismatch);
+        }
         let descriptor = self.objects.get(object_id)
             .ok_or(ObjectSlotAccessDenied::UnknownObject)?;
         let level = descriptor.slot_levels.get(slot_name)
@@ -221,6 +226,28 @@ mod tests {
         };
         assert_eq!(ObjectSlotSecurityCatalog::new(&categories, [descriptor]),
             Err(ObjectCatalogBuildError::DuplicateCategory));
+    }
+
+    #[test]
+    fn policy_with_different_category_hierarchy_is_rejected() {
+        let catalog = catalog();
+        let mismatched_categories = CategoryCatalog::new([
+            CategoryDefinition { id: "components".into(), parent_id: None },
+            CategoryDefinition { id: "points".into(), parent_id: None },
+        ]).unwrap();
+        let mismatched_policy = NiagaraPermissionPolicy::new(mismatched_categories, [
+            NiagaraRoleGrant {
+                role_id: "operator".into(),
+                category_id: "components".into(),
+                level: NiagaraPermissionLevel::Operator,
+                action: NiagaraPermissionAction::Read,
+            },
+        ]).unwrap();
+        assert_eq!(
+            catalog.authorize(&mismatched_policy, &roles(&["operator"]),
+                "station-1/point-1", "value", NiagaraPermissionAction::Read),
+            Err(ObjectSlotAccessDenied::PolicyCatalogMismatch)
+        );
     }
 
     #[test]
