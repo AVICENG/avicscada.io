@@ -2615,5 +2615,4 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
         let _ = fs::remove_file(executable);
     }
-
 }
