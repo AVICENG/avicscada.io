@@ -358,7 +358,8 @@ mod tests {
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
         standard_logic_block_registry,
         station_model::{
-            Device, DriverInstance, DriverManifest, Network, NetworkKind, Point, PointAccess,
+            Device, DriverInstance, DriverManifest, Network, NetworkConfiguration,
+            NetworkIpConfiguration, NetworkKind, Point, PointAccess,
             PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics, ScalarType,
             Station, StationDomainDocument, TransportBinding, TransportKind, UnitDimension,
             STATION_MODEL_SCHEMA_VERSION,
