@@ -10,6 +10,7 @@ pub mod control_protocol;
 pub mod control_sync;
 pub mod critical_event_journal;
 pub mod critical_event_store;
+pub mod discovery_dispatch;
 pub mod driver_admission;
 pub mod driver_instance;
 mod epoch;
@@ -2496,6 +2497,68 @@ impl WorkerSupervisor {
                 ))
             }
         }
+    }
+
+    /// Enqueue one bounded BACnet/IP discovery request through the
+    /// Supervisor-owned sequence allocator and correlated response registry.
+    /// The returned message ID is the only accepted reply correlation key.
+    pub(crate) fn send_bacnet_discovery(
+        &mut self,
+        worker_id: &str,
+        request: &discovery_dispatch::BacnetDiscoveryRequest,
+    ) -> Result<(String, u64), SupervisorError> {
+        request
+            .validate()
+            .map_err(|error| SupervisorError::Ipc(error.to_owned()))?;
+        let (generation, sequence, scope) = {
+            let worker = self
+                .workers
+                .get(worker_id)
+                .ok_or_else(|| SupervisorError::UnknownWorker(worker_id.to_owned()))?;
+            if worker.lifecycle_state() != WorkerLifecycleState::Ready {
+                return Err(SupervisorError::Ipc(
+                    "BACnet discovery requires a READY Worker".to_owned(),
+                ));
+            }
+            let sequence = worker
+                .outbound_sequence
+                .checked_add(1)
+                .ok_or_else(|| SupervisorError::Ipc("outbound IPC sequence overflow".to_owned()))?;
+            (
+                worker.generation.value(),
+                sequence,
+                worker.spec.expected_scope.clone(),
+            )
+        };
+        let seed = format!(
+            "bacnet-discovery:{worker_id}:{generation}:{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        );
+        let message_id = deterministic_uuid(&seed);
+        let frame = serde_json::json!({
+            "contract": "avic.driver.ipc",
+            "version": 1,
+            "message_id": message_id,
+            "kind": "discover",
+            "installation_id": scope.installation_id,
+            "project_id": scope.project_id,
+            "station_id": scope.station_id,
+            "driver_instance_id": scope.driver_instance_id,
+            "worker_id": scope.worker_id,
+            "generation": generation,
+            "sequence": sequence,
+            "sent_at": utc_rfc3339_now(),
+            "correlation_id": serde_json::Value::Null,
+            "payload": request.to_payload()
+        });
+        let bytes = serde_json::to_vec(&frame).map_err(|error| {
+            SupervisorError::Ipc(format!("discovery frame encode failed: {error}"))
+        })?;
+        self.send_frame_with_timeout(worker_id, &bytes, DEFAULT_SEND_TIMEOUT)?;
+        Ok((message_id, generation))
     }
 
     /// Receive one framed worker message. None means the bounded wait expired.
