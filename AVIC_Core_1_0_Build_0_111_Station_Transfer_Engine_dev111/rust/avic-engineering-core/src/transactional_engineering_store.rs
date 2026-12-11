@@ -938,7 +938,7 @@ mod tests {
         assert_eq!(committed.bindings[0].station_document_revision, 2);
         assert_eq!(committed.bindings[0].revision, 2);
         let repeated = store
-            .append_discovery_observations("p", "a", "s", &[observation], &registry)
+            .append_discovery_observations("p", "a", "s", &[observation.clone()], &registry)
             .unwrap();
         assert_eq!(repeated, generation);
         let mut conflicting = observation;
