@@ -90,9 +90,8 @@ pub fn enumerate_host_resources() -> io::Result<HostResourceInventory> {
             .then(left.interface_index.cmp(&right.interface_index))
     });
 
-    let ports = serialport::available_ports().map_err(|error| {
-        io::Error::other(format!("serial port enumeration failed: {error}"))
-    })?;
+    let ports = serialport::available_ports()
+        .map_err(|error| io::Error::other(format!("serial port enumeration failed: {error}")))?;
     let mut serial_ports = ports
         .into_iter()
         .map(|port| {
@@ -111,12 +110,9 @@ pub fn enumerate_host_resources() -> io::Result<HostResourceInventory> {
                         hint,
                     )
                 }
-                serialport::SerialPortType::PciPort => (
-                    SerialTransportKind::Pci,
-                    None,
-                    None,
-                    "pci".to_owned(),
-                ),
+                serialport::SerialPortType::PciPort => {
+                    (SerialTransportKind::Pci, None, None, "pci".to_owned())
+                }
                 serialport::SerialPortType::BluetoothPort => (
                     SerialTransportKind::Bluetooth,
                     None,
@@ -130,10 +126,7 @@ pub fn enumerate_host_resources() -> io::Result<HostResourceInventory> {
                     "unknown".to_owned(),
                 ),
             };
-            let identity = format!(
-                "avic-serial-port-v1\0{}\0{}",
-                port.port_name, identity_hint
-            );
+            let identity = format!("avic-serial-port-v1\0{}\0{}", port.port_name, identity_hint);
             SerialPortResource {
                 resource_id: opaque_resource_id("serial", &identity),
                 port_name: port.port_name,
