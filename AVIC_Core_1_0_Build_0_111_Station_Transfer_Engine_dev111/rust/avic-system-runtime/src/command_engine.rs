@@ -184,14 +184,20 @@ impl CommandEngine {
         if epoch != self.epoch {
             return Err(CommandReject::InvalidEpoch);
         }
-        let lease = self.leases.get(owner_id).ok_or(CommandReject::MissingLease)?;
+        let lease = self
+            .leases
+            .get(owner_id)
+            .ok_or(CommandReject::MissingLease)?;
         if lease.expires_at_monotonic_ns <= now_monotonic_ns {
             return Err(CommandReject::LeaseExpired);
         }
         if !lease.allowed_points.contains(point_id) {
             return Err(CommandReject::PointNotAuthorized);
         }
-        let point = self.points.get(point_id).ok_or(CommandReject::UnknownPoint)?;
+        let point = self
+            .points
+            .get(point_id)
+            .ok_or(CommandReject::UnknownPoint)?;
         if point.winning_owner.as_deref() != Some(owner_id) {
             return Err(CommandReject::OwnershipNotHeld);
         }
@@ -200,14 +206,15 @@ impl CommandEngine {
                 && record.request.owner_id == owner_id
                 && matches!(
                     record.outcome,
-                    CommandOutcome::Queued
-                        | CommandOutcome::Dispatched
-                        | CommandOutcome::DeviceAck
+                    CommandOutcome::Queued | CommandOutcome::Dispatched | CommandOutcome::DeviceAck
                 )
         }) {
             return Err(CommandReject::OwnershipBusy);
         }
-        let point = self.points.get_mut(point_id).ok_or(CommandReject::UnknownPoint)?;
+        let point = self
+            .points
+            .get_mut(point_id)
+            .ok_or(CommandReject::UnknownPoint)?;
         point.winning_owner = None;
         point.winning_priority = None;
         Ok(())
