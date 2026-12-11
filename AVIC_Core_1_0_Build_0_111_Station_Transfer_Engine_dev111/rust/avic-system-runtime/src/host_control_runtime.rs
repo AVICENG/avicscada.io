@@ -656,6 +656,83 @@ fn run_dispatcher_with_watchdog<F>(
                                     let _ = response.send(Ok(bytes));
                                 }
                             }
+                            HostControlOperation::DiscoverBacnet {
+                                installation_id,
+                                project_id,
+                                station_id,
+                                driver_instance_id,
+                                request: discovery_request,
+                            } => {
+                                let failure = |code: &'static str| {
+                                    let bytes = host_control_error_response_bytes(
+                                        &request_id,
+                                        version,
+                                        code,
+                                    );
+                                    let _ = response.send(Ok(bytes));
+                                };
+                                if provisioning_deps.is_none() {
+                                    failure("driver_instance_provisioning_dependencies_unavailable");
+                                    continue;
+                                }
+                                let resolved = instance_table
+                                    .get(
+                                        &installation_id,
+                                        &project_id,
+                                        &station_id,
+                                        &driver_instance_id,
+                                    )
+                                    .and_then(|record| {
+                                        let active = record.active_session.as_ref()?;
+                                        if record.state != HostInstanceState::Active
+                                            || record.prepared.spec.expected_identity.driver_id != "bacnet-ip"
+                                            || active.runtime_generation != record.prepared.artifact_generation
+                                        {
+                                            return None;
+                                        }
+                                        Some((
+                                            record.prepared.spec.id.clone(),
+                                            record.prepared.spec.expected_scope.clone(),
+                                            active.runtime_generation,
+                                        ))
+                                    });
+                                let Some((worker_id, expected_scope, generation)) = resolved else {
+                                    failure("bacnet_discovery_requires_active_registered_instance");
+                                    continue;
+                                };
+                                if supervisor.generation(&worker_id).ok() != Some(generation) {
+                                    failure("bacnet_discovery_generation_fence_mismatch");
+                                    continue;
+                                }
+                                match supervisor.send_bacnet_discovery(
+                                    &worker_id,
+                                    generation,
+                                    &discovery_request,
+                                ) {
+                                    Ok(message_id) => {
+                                        let key = (worker_id, message_id);
+                                        if pending_discoveries.contains_key(&key) {
+                                            failure("bacnet_discovery_request_collision");
+                                            continue;
+                                        }
+                                        let deadline = Instant::now()
+                                            + Duration::from_millis(u64::from(discovery_request.timeout_ms) + 2_000);
+                                        pending_discoveries.insert(
+                                            key,
+                                            PendingDiscovery {
+                                                request_id,
+                                                version,
+                                                response,
+                                                expected_scope,
+                                                generation,
+                                                max_devices: discovery_request.max_devices,
+                                                deadline,
+                                            },
+                                        );
+                                    }
+                                    Err(_) => failure("bacnet_discovery_dispatch_rejected"),
+                                }
+                            }
                             operation => {
                                 let request = HostControlRequest {
                                     version,
