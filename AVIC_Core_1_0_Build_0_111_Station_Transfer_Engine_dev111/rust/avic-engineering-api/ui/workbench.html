@@ -206,36 +206,33 @@ async function showDiscoveryPanel(node){
  if(!context||marker<0||parts[marker+1]!=="network"||parts[marker+3]!=="driver"){setConnection(false,"Не удалось определить Network/Driver scope");return}
  const networkId=parts[marker+2],driverId=parts[marker+4];
  const base='/api/v1/projects/'+encodeURIComponent(state.project)+'/';
- const stationNodeId="application/"+context.applicationId+"/station/"+context.stationId;
  $("activeTab").textContent="Device Manager";
  $("canvas").innerHTML='<div class="dm-shell"><div class="dm-heading"><div><div class="dm-eyebrow">NIAGARA-STYLE DRIVER MANAGER</div><h2>Device Manager</h2><p>Загрузка реальных записей Engineering Tree…</p></div></div></div>';
  try{
   const detailsUrl=base+'applications/'+encodeURIComponent(context.applicationId)+'/stations/'+encodeURIComponent(context.stationId)+'/networks/'+encodeURIComponent(networkId)+'/drivers/'+encodeURIComponent(driverId);
   const childrenUrl=base+'tree/children?limit=200&parent_id=';
-  const [details,driverPage,stationPage]=await Promise.all([
+  const inboxUrl=base+'applications/'+encodeURIComponent(context.applicationId)+'/stations/'+encodeURIComponent(context.stationId)+'/discovery/inbox';
+  const [details,driverPage,inboxObservations]=await Promise.all([
    request(detailsUrl),
    request(childrenUrl+encodeURIComponent(node.node_id)),
-   request(childrenUrl+encodeURIComponent(stationNodeId))
+   request(inboxUrl)
   ]);
-  const inboxFolder=(stationPage.nodes||[]).find(item=>item.kind==="discovery_inbox_folder");
-  let observations=[];
-  if(inboxFolder){
-   const inboxPage=await request(childrenUrl+encodeURIComponent(inboxFolder.node_id));
-   observations=(inboxPage.nodes||[]).filter(item=>item.kind==="discovery_observation");
-  }
+  const observations=(inboxObservations||[]).filter(item=>item.source_driver_id===driverId);
   const devices=(driverPage.nodes||[]).filter(item=>item.kind==="device");
-  if(inboxFolder)state.nodes.set(inboxFolder.node_id,inboxFolder);
-  [...observations,...devices].forEach(item=>state.nodes.set(item.node_id,item));
-  const observationRows=observations.map((item,index)=>'<tr data-node-id="'+esc(item.node_id)+'"><td>'+String(index+1)+'</td><td>'+esc(item.display_name)+'</td><td class="mono">'+esc(item.node_id)+'</td><td>'+esc(item.config_state||"observation")+'</td></tr>').join("");
+  devices.forEach(item=>state.nodes.set(item.node_id,item));
+  const observationRows=observations.map((item,index)=>{
+   const evidence=(item.identity_evidence||[]).map(entry=>esc(entry.field)+': '+esc(entry.value)).join('; ')||'—';
+   return '<tr><td>'+String(index+1)+'</td><td>'+esc(item.protocol)+'</td><td class="mono">'+esc(item.protocol_address)+'</td><td>'+esc(new Date(item.observed_at_unix_ms).toLocaleString())+'</td><td>'+esc((item.confidence_basis_points/100).toFixed(2))+'%</td><td>'+evidence+'</td></tr>';
+  }).join("");
   const deviceRows=devices.map(item=>'<tr data-node-id="'+esc(item.node_id)+'"><td>'+esc(item.display_name)+'</td><td class="mono">'+esc(item.node_id)+'</td><td>'+esc(item.config_state||"configured")+'</td></tr>').join("");
   $("canvas").innerHTML='<div class="dm-shell">'+
    '<div class="dm-heading"><div><div class="dm-eyebrow">STATION / NETWORK / DRIVER</div><h2>Device Manager</h2><p>Двухпанельный режим Discovered / Database по модели Niagara 5.</p></div><div class="dm-driver-state"><span class="dot ok"></span><span>'+esc(details.driver.name)+' · '+esc(details.manifest?.protocol||"protocol unknown")+'</span></div></div>'+
    '<div class="dm-toolbar"><div class="dm-context"><span>Сеть</span><strong>'+esc(details.network_name)+'</strong><span class="dm-sep">/</span><span>Драйвер</span><strong>'+esc(details.driver.name)+'</strong></div><div class="dm-actions"><button id="dm-refresh">Обновить</button><button id="dm-discover" disabled title="В текущем Host Control / C Worker ещё нет операции Discovery Probe">⌕ Discover</button><button disabled title="Нужно отдельное подтверждаемое Rust-командой принятие Observation">Add</button><button disabled title="Нужно отдельное typed Match command">Match</button></div></div>'+
    '<div class="dm-columns">'+
-    '<section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Discovered</strong><small>Наблюдения из Station Discovery Inbox — не принятые устройства</small></div><span class="dm-count">'+observations.length+'</span></div><div class="dm-table-wrap"><table class="dm-table"><thead><tr><th>#</th><th>Observation</th><th>Canonical ID</th><th>Состояние</th></tr></thead><tbody>'+(observationRows||'<tr><td colspan="4" class="dm-empty">Во входящих станции пока нет наблюдений.</td></tr>')+'</tbody></table></div><div class="dm-footnote">Наблюдения не создают Device автоматически. Сведения об изготовителе и модели показываются только при наличии доказательств.</div></section>'+
+    '<section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Discovered</strong><small>Наблюдения из Station Discovery Inbox — не принятые устройства</small></div><span class="dm-count">'+observations.length+'</span></div><div class="dm-table-wrap"><table class="dm-table"><thead><tr><th>#</th><th>Protocol</th><th>Address</th><th>Observed</th><th>Confidence</th><th>Identity evidence</th></tr></thead><tbody>'+(observationRows||'<tr><td colspan="6" class="dm-empty">Во входящих станции пока нет наблюдений.</td></tr>')+'</tbody></table></div><div class="dm-footnote">Наблюдения не создают Device автоматически. Сведения об изготовителе и модели показываются только при наличии доказательств.</div></section>'+
     '<section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Database</strong><small>Сконфигурированные устройства этого драйвера</small></div><span class="dm-count">'+devices.length+'</span></div><div class="dm-table-wrap"><table class="dm-table"><thead><tr><th>Устройство</th><th>Canonical ID</th><th>Состояние</th></tr></thead><tbody>'+(deviceRows||'<tr><td colspan="3" class="dm-empty">В базе пока нет сконфигурированных устройств.</td></tr>')+'</tbody></table></div><div class="dm-footnote">Это записи конфигурации Station, а не значения Runtime.</div></section>'+
    '</div>'+
-   '<div class="dm-result" role="status">Просмотр подключён к Rust Engineering Tree. Запуск сетевого поиска пока недоступен: операция Discovery Probe ещё не реализована в Supervisor Host Control и C Worker IPC. Никакие тестовые результаты не подставляются.</div></div>';
+   '<div class="dm-result" role="status">Inbox загружен из защищённого Rust API. Наблюдения остаются отдельными от Database; Discover, Add и Match включаются только после реализации команд и подтверждения их полного пути.</div></div>';
   $("dm-refresh").addEventListener("click",()=>showDiscoveryPanel(node));
   $("canvas").querySelectorAll("[data-node-id]").forEach(row=>row.addEventListener("click",()=>{const selected=state.nodes.get(row.dataset.nodeId);if(selected)selectNode(selected)}));
   applyLanguage();

@@ -13,7 +13,7 @@
 use avic_engineering_core::{
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
-    station_model::{DriverInstance, DriverManifest, NetworkKind, Point},
+    station_model::{DiscoveryObservation, DriverInstance, DriverManifest, NetworkKind, Point},
     transactional_engineering_store::TransactionalEngineeringStore,
     tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
     BlockTypeRegistry,
@@ -54,6 +54,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const TREE_READ_SCOPE: &str = "engineering.tree.read";
 const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
 const DRIVER_READ_SCOPE: &str = "engineering.driver.read";
+const DISCOVERY_READ_SCOPE: &str = "engineering.discovery.read";
 const MAX_RUNTIME_POINT_IDS: usize = MAX_POINT_SNAPSHOT_PAGE;
 const MAX_REGISTERED_RUNTIME_STATIONS: usize = 4_096;
 
@@ -460,6 +461,10 @@ pub fn router_with_runtime_registry(
             "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/runtime/points",
             get(runtime_points),
         )
+        .route(
+            "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/discovery/inbox",
+            get(discovery_inbox),
+        )
         .with_state(state)
         .layer(middleware::from_fn(require_tree_read_scope))
 }
@@ -676,6 +681,36 @@ async fn driver_interface(
         manifest: details.manifest,
         points: details.points,
     }))
+}
+
+/// Read-only evidence endpoint; commissioning and matching use separate typed commands.
+async fn discovery_inbox(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, application_id, station_id)): Path<(String, String, String)>,
+) -> Result<Json<Vec<DiscoveryObservation>>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    require_project_access(&principal, &project_id)?;
+    if !principal.scopes.contains(DISCOVERY_READ_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    run_read(state.clone(), move || {
+        state
+            .tree
+            .station_discovery_inbox(&project_id, &application_id, &station_id)
+            .and_then(|observations| {
+                observations.ok_or_else(|| {
+                    EngineeringTreeReadError::Projection(TreeError::UnknownNode(format!(
+                        "station/{}/{}",
+                        application_id, station_id
+                    )))
+                })
+            })
+    })
+    .await
+    .map(Json)
 }
 
 async fn runtime_points(
@@ -1235,6 +1270,47 @@ mod tests {
         assert_eq!(runtimes.unregister(&key), Ok(true));
         assert_eq!(runtimes.unregister(&key), Ok(false));
         runtime.shutdown().unwrap();
+    }
+
+    #[tokio::test]
+    async fn discovery_inbox_requires_explicit_scope_and_returns_only_station_observations() {
+        let (app, _root) = fixture_router();
+        let response = app
+            .layer(Extension(EngineeringPrincipal::new(
+                "viewer",
+                [TREE_READ_SCOPE.to_owned()],
+                ["site-a".to_owned()],
+            )))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/discovery/inbox")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+        let (app, _root) = fixture_router();
+        let response = app
+            .layer(Extension(EngineeringPrincipal::new(
+                "discovery-reader",
+                [TREE_READ_SCOPE.to_owned(), DISCOVERY_READ_SCOPE.to_owned()],
+                ["site-a".to_owned()],
+            )))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/discovery/inbox")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let observations: Vec<DiscoveryObservation> = serde_json::from_slice(&body).unwrap();
+        assert!(observations.is_empty());
     }
 
     #[tokio::test]

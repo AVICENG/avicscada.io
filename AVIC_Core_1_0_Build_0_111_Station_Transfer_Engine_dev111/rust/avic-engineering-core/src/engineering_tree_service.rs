@@ -17,7 +17,9 @@ use crate::tree_api::{
     search_with_station_resources, TreeError, TreeNode, TreePage, TreeQuery,
 };
 use crate::{
-    station_model::{DriverInstance, DriverManifest, Network, Point, PointOwner},
+    station_model::{
+        DiscoveryObservation, DriverInstance, DriverManifest, Network, Point, PointOwner,
+    },
     BlockTypeRegistry,
 };
 
@@ -187,6 +189,41 @@ impl EngineeringTreeReadService {
             station_revision: station.revision,
             point_ids,
         }))
+    }
+
+    /// Read discovery evidence from the committed Station document.
+    ///
+    /// Observations remain separate from configured Devices. This method is
+    /// intentionally read-only; commissioning requires a separate authorized,
+    /// revision-checked command and cannot be triggered by reading the Inbox.
+    /// Results are ordered newest-first, with the observation ID as a stable tie-breaker.
+    pub fn station_discovery_inbox(
+        &self,
+        project_id: &str,
+        application_id: &str,
+        station_id: &str,
+    ) -> Result<Option<Vec<DiscoveryObservation>>, EngineeringTreeReadError> {
+        let snapshot = self.load_snapshot(project_id)?;
+        let Some(document) = snapshot.station_documents.iter().find(|document| {
+            document.project_id == project_id && document.application_id == application_id
+        }) else {
+            return Ok(None);
+        };
+        if !document
+            .stations
+            .iter()
+            .any(|station| station.id == station_id)
+        {
+            return Ok(None);
+        }
+        let mut observations = document.discovery_inbox.clone();
+        observations.sort_by(|left, right| {
+            right
+                .observed_at_unix_ms
+                .cmp(&left.observed_at_unix_ms)
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        Ok(Some(observations))
     }
 
     /// Resolve one configured Driver and its exact manifest from one persisted
