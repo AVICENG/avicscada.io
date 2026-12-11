@@ -1015,6 +1015,9 @@ mod tests {
         assert!(html.contains("localStorage.setItem"));
         assert!(html.contains("networkManagerAction"));
         assert!(html.contains("function showNetworkManagerPanel"));
+        assert!(html.contains("/networks/"+encodeURIComponent(networkId)));
+        assert!(html.contains("Configuration type"));
+        assert!(html.contains("Host resource ID"));
         assert!(html.contains("BACnet/IP"));
         assert!(html.contains("BACnet MS/TP"));
         assert!(html.contains("Modbus TCP"));
@@ -1023,8 +1026,8 @@ mod tests {
         assert!(html.contains("Configuration owner"));
         assert!(html.contains("Настройки принадлежат Driver Instance"));
         assert!(!html.contains("Transport Property Sheets"));
-        assert!(html.contains("Network configuration API pending"));
-        assert!(html.contains("typed Network Configuration read/write endpoints"));
+        assert!(html.contains("Network configuration read OK"));
+        assert!(html.contains("Host resource inventory"));
         assert!(html.contains("function showDriverManagerPanel"));
         assert!(html.contains("data-driver-tab"));
         assert!(html.contains("Property Sheet"));
