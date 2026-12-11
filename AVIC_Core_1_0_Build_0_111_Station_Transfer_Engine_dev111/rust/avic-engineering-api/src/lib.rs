@@ -933,7 +933,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        let body = to_bytes(response.into_body(), 128 * 1024).await.unwrap();
         let html = std::str::from_utf8(&body).unwrap();
         assert!(html.contains("AVIC — Engineering Workbench"));
         assert!(html.contains("/api/v1/projects/"));
@@ -961,6 +961,16 @@ mod tests {
         assert!(html.contains("Modbus RTU"));
         assert!(html.contains("Network configuration API pending"));
         assert!(html.contains("typed Network Configuration read/write endpoints"));
+        assert!(html.contains("function showDriverManagerPanel"));
+        assert!(html.contains("data-driver-tab"));
+        assert!(html.contains("BACnet/IP Property Sheet"));
+        assert!(html.contains("BACnet MS/TP Property Sheet"));
+        assert!(html.contains("Modbus TCP Property Sheet"));
+        assert!(html.contains("Modbus RTU Property Sheet"));
+        assert!(html.contains("Supervisor / Worker Diagnostics"));
+        assert!(html.contains("Waiting for typed NetworkConfig API"));
+        assert!(html.contains("driver-open-devices"));
+        assert!(html.contains("driver-open-points"));
     }
 
     fn fixture_router() -> (Router, TempDir) {
