@@ -14,7 +14,7 @@ use serde_json::json;
 use std::io::{self, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::thread;
@@ -777,6 +777,22 @@ fn current_process_sid() -> io::Result<String> {
 mod tests {
     use super::*;
     use std::fs::File;
+
+    #[test]
+    fn remote_client_config_rejects_non_local_pipe_and_unbounded_timeout() {
+        assert!(RemoteNamedPipeHostControlConfig::new(r"\\server\pipe\avic-runtime-host-test", Duration::from_secs(1)).is_err());
+        assert!(RemoteNamedPipeHostControlConfig::new(r"\\.\pipe\avic-runtime-host-test", Duration::from_secs(31)).is_err());
+        assert!(RemoteNamedPipeHostControlConfig::new(r"\\.\pipe\avic-runtime-host-test", Duration::ZERO).is_err());
+    }
+
+    #[test]
+    fn remote_client_config_accepts_bounded_local_pipe() {
+        let config = RemoteNamedPipeHostControlConfig::new(
+            r"\\.\pipe\avic-runtime-host-engineering",
+            Duration::from_secs(5),
+        ).expect("valid local pipe client configuration");
+        assert_eq!(config.request_timeout, Duration::from_secs(5));
+    }
 
     fn config(pipe_name: String, allowed_client_sids: Vec<String>) -> NamedPipeHostControlConfig {
         let sid = current_process_sid().unwrap();
