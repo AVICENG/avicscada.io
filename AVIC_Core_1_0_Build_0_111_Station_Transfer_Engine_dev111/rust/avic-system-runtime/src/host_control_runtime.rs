@@ -663,7 +663,7 @@ fn run_dispatcher_with_watchdog<F>(
                                 driver_instance_id,
                                 request: discovery_request,
                             } => {
-                                if provisioning_deps.is_none() {
+                                if provisioning_deps.is_none() || generation_ledger.is_none() {
                                     send_discovery_error(
                                         &response,
                                         &request_id,
