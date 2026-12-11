@@ -542,8 +542,18 @@ impl IdentityStore {
         }
         let user_id = session.user_id.clone();
         let absolute_expiry = session.absolute_expires_at_unix;
+        let last_seen_at = session.last_seen_at_unix;
         let user = database.users.get(&user_id).ok_or(IdentityStoreError::Corrupt("session user missing"))?;
         if !user.enabled { return Ok(None); }
+
+        // Do not fsync the identity database on every authenticated HTTP request.
+        // Refresh at most once per quarter of the idle TTL; expiry is still checked
+        // on every request and the absolute deadline is never extended.
+        let refresh_interval = (idle_ttl_secs / 4).max(1);
+        if now_unix.saturating_sub(last_seen_at) < refresh_interval {
+            return Ok(Some(user_id));
+        }
+
         let next_idle = now_unix.checked_add(idle_ttl_secs)
             .ok_or(IdentityStoreError::InvalidField("session_ttl"))?
             .min(absolute_expiry);
@@ -955,6 +965,27 @@ mod tests {
         assert_eq!(reopened.validate_session(&issued.token, 1_200, 300).unwrap().as_deref(), Some("user-1"));
         let raw = fs::read_to_string(directory.path().join("identity.json")).unwrap();
         assert!(!raw.contains(&issued.token));
+    }
+
+    #[test]
+    fn session_validation_throttles_durable_idle_refreshes() {
+        let (_directory, store) = store();
+        create_user(&store);
+        let issued = store.create_session("user-1", 1_000, 300, 3_600).unwrap();
+        let issued_revision = store.revision().unwrap();
+
+        // Validation remains successful, but an early request does not rewrite
+        // the database or force an fsync.
+        assert_eq!(store.validate_session(&issued.token, 1_010, 300).unwrap().as_deref(), Some("user-1"));
+        assert_eq!(store.revision().unwrap(), issued_revision);
+
+        // At one quarter of the idle TTL the idle deadline is durably refreshed.
+        assert_eq!(store.validate_session(&issued.token, 1_075, 300).unwrap().as_deref(), Some("user-1"));
+        assert_eq!(store.revision().unwrap(), issued_revision + 1);
+
+        // The refreshed idle deadline is 1_375; it is still enforced.
+        assert!(store.validate_session(&issued.token, 1_374, 300).unwrap().is_some());
+        assert!(store.validate_session(&issued.token, 1_375, 300).unwrap().is_none());
     }
 
     #[test]
