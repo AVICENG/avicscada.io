@@ -194,19 +194,24 @@
    const d=item.details,manifest=d?.manifest||{};
    return '<tr data-driver-node="'+esc(item.node.node_id)+'"><td>'+String(index+1)+'</td><td>'+esc(item.node.display_name)+'</td><td>'+escValue(manifest.protocol)+'</td><td>'+escValue(manifest.version)+'</td><td>'+escValue(manifest.transport)+'</td><td>'+(item.error?'<span class="quality bad">'+esc(item.error)+'</span>':'<span class="quality good">Read OK</span>')+'</td></tr>';
   }).join("");
-  const sections=[
-   ["BACnet/IP","Local Device Object ID","BACnet Network Number","Adapter / NIC","UDP Port","IP Device Type","BBMD Address","BDT / Foreign Device TTL"],
-   ["BACnet MS/TP","Serial Port","Network Number","Baud Rate","Local MAC","Max Master","Max Info Frames","Port Lease"],
-   ["Modbus TCP","Host / IP","TCP Port","Unit ID Policy","Connect Timeout","Response Timeout","Retry / Backoff","Poll Group"],
-   ["Modbus RTU","Serial Port","Baud Rate","Data Bits","Parity","Stop Bits","Response Timeout","Turnaround / Inter-message Delay"]
-  ];
-  const missing=sections.map(([title,...fields])=>'<section class="dm-table-panel"><div class="dm-panel-head"><div><strong>'+esc(title)+'</strong><small>Поля настройки из Niagara reference — API-модель ещё не предоставляет эти значения</small></div><span class="dm-count">0 / '+fields.length+'</span></div><div class="inspector-section">'+fields.map(field=>'<div class="property"><span class="key">'+esc(field)+'</span><span class="value">Не предоставлено Rust Network Configuration API</span></div>').join("")+'</div></section>').join("");
+  const protocolPanels=details.length?details.map((item,index)=>{
+   const manifest=item.details?.manifest||{};
+   const driver=item.details?.driver||{};
+   const protocol=manifest.protocol||"Protocol not reported";
+   const transport=driver.transport||manifest.transport||"Transport not reported";
+   const revision=driver.revision??item.node.object_revision;
+   return '<section class="dm-table-panel"><div class="dm-panel-head"><div><strong>'+esc(item.node.display_name)+'</strong><small>'+esc(protocol)+' · '+esc(transport)+'</small></div><span class="dm-count">#'+String(index+1)+'</span></div><div class="inspector-section">'+
+    '<div class="property"><span class="key">Driver revision</span><span class="value">'+esc(revision)+'</span></div>'+
+    '<div class="property"><span class="key">Configuration owner</span><span class="value">Driver Instance</span></div>'+
+    '<div class="property"><span class="key">Property Sheet</span><span class="value">'+(item.error?'<span class="quality bad">'+esc(item.error)+'</span>':'<span class="quality good">Open Driver Manager</span>')+'</span></div>'+
+    '<div class="dm-actions"><button data-driver-node="'+esc(item.node.node_id)+'" '+(item.error?'disabled title="Driver Interface GET недоступен"':'')+'>Open Driver Manager</button></div></div></section>';
+  }).join(""):'<section class="dm-table-panel"><div class="dm-empty">В этой сети пока нет подключённых Driver Instance. Протокольные Property Sheets появятся после добавления драйвера в каноническую Station-модель.</div></section>';
   $("canvas").innerHTML='<div class="dm-shell"><div class="dm-heading"><div><div class="dm-eyebrow">STATION / NETWORK</div><h2>Network Manager</h2><p>Сетевой объект, драйверы и конфигурационные секции по модели Niagara 5. Значения не подменяются локальными полями.</p></div><div class="dm-driver-state"><span class="dot warn"></span><span>Network configuration API pending</span></div></div>'+
    '<div class="dm-toolbar"><div class="dm-context"><span>Station</span><strong>'+esc(context.stationId)+'</strong><span class="dm-sep">/</span><span>Network</span><strong>'+esc(networkName)+'</strong></div><div class="dm-actions"><button id="network-refresh">Обновить</button><button id="network-diagnostics" disabled title="Нет Network Diagnostics API">Diagnostics</button></div></div>'+
    '<div class="dm-columns"><section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Network Property Sheet · Identity</strong><small>Подтверждённые поля канонического дерева</small></div></div><div class="inspector-section">'+
    '<div class="property"><span class="key">Name</span><span class="value">'+esc(networkName)+'</span></div><div class="property"><span class="key">Network ID</span><span class="value">'+esc(networkId)+'</span></div><div class="property"><span class="key">Kind</span><span class="value">'+esc(networkKind)+'</span></div><div class="property"><span class="key">Object revision</span><span class="value">'+esc(networkRevision)+'</span></div><div class="property"><span class="key">Parent Station</span><span class="value">'+esc(context.stationId)+'</span></div></div></section>'+
    '<section class="dm-table-panel"><div class="dm-panel-head"><div><strong>Driver Instances</strong><small>Драйверы, привязанные к этой сети</small></div><span class="dm-count">'+drivers.length+'</span></div><div class="dm-table-wrap"><table class="dm-table"><thead><tr><th>#</th><th>Driver</th><th>Protocol</th><th>Manifest</th><th>Transport</th><th>API</th></tr></thead><tbody>'+(rows||'<tr><td colspan="6" class="dm-empty">Драйверы в этой сети не найдены.</td></tr>')+'</tbody></table></div></section></div>'+
-   '<div class="dm-panel-head"><div><strong>Transport Property Sheets</strong><small>Поля ниже отражают обязательную матрицу настроек; фактические значения пока не возвращаются API.</small></div></div><div class="dm-columns">'+missing+'</div>'+
+   '<div class="dm-panel-head"><div><strong>Protocol Property Sheets</strong><small>Настройки принадлежат Driver Instance. Откройте конкретный драйвер для BACnet/IP, BACnet MS/TP, Modbus TCP или Modbus RTU.</small></div></div><div class="dm-columns">'+protocolPanels+'</div>'+
    '<div class="dm-result dm-error" role="status">Редактирование и Save/Apply намеренно не предлагаются: в текущем Engineering API отсутствуют typed Network Configuration read/write endpoints, порт-инвентарь и команды применения. Это блокирующая зависимость, а не сохранение в браузере.</div></div>';
   $("network-refresh").addEventListener("click",()=>showNetworkManagerPanel(node));
   $("canvas").querySelectorAll("[data-driver-node]").forEach(row=>row.addEventListener("click",()=>{const selected=state.nodes.get(row.dataset.driverNode);if(selected)showDriverManagerPanel(selected)}));
