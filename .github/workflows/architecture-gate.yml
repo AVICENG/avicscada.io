@@ -26,6 +26,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Build staged-start test Worker
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/
+        run: cargo build --manifest-path rust/avic-system-runtime/Cargo.toml --bin avic-host-test-worker
+      - name: Export test Worker path
+        shell: bash
+        run: |
+          worker="${{ github.workspace }}/AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/target/debug/avic-host-test-worker"
+          test -x "$worker"
+          echo "AVIC_HOST_TEST_WORKER_PATH=$worker" >> "$GITHUB_ENV"
       - name: Rust formatting
         working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/
         run: cargo fmt --manifest-path rust/avic-system-runtime/Cargo.toml -- --check
