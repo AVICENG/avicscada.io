@@ -2,8 +2,8 @@
 //!
 //! Passwords are stored only as validated Argon2id PHC hashes. Role assignments
 //! are authoritative server-side records; callers must never populate them
-//! from browser claims. Sessions and login throttling are intentionally a
-//! separate lifecycle layer and are not represented as implemented here.
+//! from browser claims. This module owns durable session tokens and revocation;
+//! login throttling and the HTTP login flow remain separate integration work.
 
 use crate::{
     identity::{hash_password, PasswordHashRecord},
