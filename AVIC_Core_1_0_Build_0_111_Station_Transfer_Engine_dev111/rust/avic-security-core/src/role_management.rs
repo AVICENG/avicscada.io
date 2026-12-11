@@ -132,7 +132,7 @@ mod tests {
             user_id: user_id.into(),
             role_id: role_id.into(),
             scope: RoleAssignmentScope::Project,
-            installation_id: Some("installation-1".into()),
+            installation_id: None,
             project_id: Some("project-1".into()),
             station_id: None,
             assigned_by: assigned_by.into(),
