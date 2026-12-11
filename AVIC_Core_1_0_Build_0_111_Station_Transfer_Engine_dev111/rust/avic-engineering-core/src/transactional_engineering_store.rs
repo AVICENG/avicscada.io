@@ -287,6 +287,19 @@ impl TransactionalEngineeringStore {
                 "Station document revision overflow".into(),
             )
         })?;
+        let station_document_revision = document.revision;
+        for binding in snapshot.bindings.iter_mut().filter(|binding| {
+            binding.project_id == project_id
+                && binding.application_id == application_id
+                && binding.station_id == station_id
+        }) {
+            binding.station_document_revision = station_document_revision;
+            binding.revision = binding.revision.checked_add(1).ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station binding revision overflow".into(),
+                )
+            })?;
+        }
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| EngineeringSnapshotStoreError::InvalidSnapshot(
