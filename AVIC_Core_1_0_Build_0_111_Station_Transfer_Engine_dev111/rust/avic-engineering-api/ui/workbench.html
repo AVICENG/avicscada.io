@@ -56,7 +56,7 @@
 <header class="top">
   <div class="brand"><div class="mark">AV</div><div><strong>AVIC</strong><small>ENGINEERING WORKBENCH</small></div></div>
   <nav class="menus" aria-label="Главное меню">
-    <button data-view="project">Проект</button><button data-view="station">Станция</button><button data-view="logic">FBD</button><button data-view="graphics">Мнемосхемы</button><button data-view="alarms">Аварии</button><button data-view="history">Тренды</button><button data-view="schedule">Расписания</button><button data-view="services">Сервисы</button><button data-view="users">Пользователи</button>
+    <button data-view="project">Проект</button><button data-view="station">Станция</button><button data-view="logic">FBD</button><button data-view="graphics">Мнемосхемы</button><button data-view="alarms">Аварии</button><button data-view="history">Тренды</button><button data-view="schedule">Расписания</button><button data-view="services">Сервисы</button><button data-view="users">Пользователи</button><button data-view="permissions">Права</button>
   </nav>
   <div class="top-actions"><button id="languageToggle" title="Switch language">EN</button><button class="hide-mobile" id="refresh">Обновить</button><button aria-label="Справка">?</button><div class="user-dot" title="Инженер">И</div></div>
 </header>
@@ -438,8 +438,39 @@ document.addEventListener("click",e=>{if(!e.target.closest("#contextMenu")&&!e.t
    $("userManagerRefresh").addEventListener("click",loadUsers);
    await loadUsers();
  }
+ async function renderPermissionsBrowser(){
+   setWorkspace("Права","Разрешения ролей по областям Project и Station.");
+   const canvas=$("canvas");
+   if(!state.project){
+     canvas.innerHTML='<div class="dm-shell"><div class="dm-toolbar"><strong>Permissions Browser</strong></div><div class="dm-empty">Выберите проект перед просмотром прав.</div></div>';
+     applyLanguage();return;
+   }
+   canvas.innerHTML='<section class="dm-shell"><header class="dm-toolbar"><div><strong>Permissions Browser</strong><div class="dm-subtitle">Проект: '+esc(state.project)+'</div></div><div class="dm-actions"><button id="permissionsRefresh">Обновить список</button></div></header><div class="dm-table-panel"><div class="dm-panel-head"><strong>Назначения ролей и права шаблонов</strong><span class="dm-count">—</span></div><div id="permissionsBody" class="dm-table-wrap"><div class="dm-empty">Загрузка разрешений…</div></div></div><footer class="dm-footer">Показаны разрешения, предоставляемые каждым шаблоном роли. Область назначения сохранена отдельно; это не вычисленный effective-permission snapshot. Доступ проверяет Rust API.</footer></section>';
+   const body=$("permissionsBody"),count=canvas.querySelector(".dm-count");
+   async function loadPermissions(){
+     body.innerHTML='<div class="dm-empty">Загрузка разрешений…</div>';
+     try{
+       const grants=await request('/api/v1/projects/'+encodeURIComponent(state.project)+'/permissions');
+       count.textContent=String(grants.length);
+       if(!grants.length){body.innerHTML='<div class="dm-empty">Для этого проекта нет назначений ролей.</div>';return}
+       const rows=grants.map(grant=>{
+         const scope=esc(grant.scope)+(grant.station_id?' · '+esc(grant.station_id):'');
+         const permissions=(grant.permission_ids||[]).map(id=>'<span class="dm-state">'+esc(id)+'</span>').join(' ');
+         return '<tr><td>'+esc(grant.user_id)+'</td><td>'+esc(grant.role_id)+'</td><td><span class="dm-scope">'+scope+'</span></td><td>'+permissions+'</td><td class="mono">'+esc(grant.assignment_id)+'</td></tr>';
+       }).join('');
+       body.innerHTML='<table class="dm-table"><thead><tr><th>Пользователь</th><th>Роль</th><th>Область</th><th>Разрешения роли</th><th>Назначение</th></tr></thead><tbody>'+rows+'</tbody></table>';
+       setConnection(true,"API доступен");
+     }catch(error){
+       count.textContent="—";
+       body.innerHTML='<div class="dm-error">Permissions Browser недоступен: '+esc(error.message)+'</div>';
+       setConnection(false,error.message);
+     }
+   }
+   $("permissionsRefresh").addEventListener("click",loadPermissions);
+   await loadPermissions();
+ }
  const views={project:["Проект","Структура проекта, приложения, станции и инженерные ресурсы."],station:["Станция","Конфигурация станции, сети, драйверы, устройства и точки."],logic:["FBD / Logic","Редактор функциональных блок-схем, типизированные порты, связи и проверка."],graphics:["Мнемосхемы","Графические страницы, SVG-символы, динамические привязки и состояния."],alarms:["Аварии и события","Активные тревоги, подтверждения, переходы состояний и журнал событий."],history:["История и тренды","Исторические значения точек, графики, диапазоны и архивные запросы."],schedule:["Расписания","Календарные события, исключения, временные зоны и расписания станции."],services:["Сервисы","Службы станции: пользователи, безопасность, сеть, синхронизация времени и уведомления."]};
- document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>{if(b.dataset.view==="users"){renderUserManager();return}const v=views[b.dataset.view];if(v)setWorkspace(v[0],v[1])}));
+ document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>{if(b.dataset.view==="users"){renderUserManager();return}if(b.dataset.view==="permissions"){renderPermissionsBrowser();return}const v=views[b.dataset.view];if(v)setWorkspace(v[0],v[1])}));
  loadLayout();setupSplitters();applyLanguage();
  const params=new URLSearchParams(location.search);if(params.get("project")){$("projectId").value=params.get("project");openProject()}
 })();
