@@ -605,6 +605,10 @@ impl AcquisitionScheduler {
         Ok(())
     }
 
+    pub fn station_id(&self) -> &str {
+        &self.station_id
+    }
+
     pub fn next_deadline(&self) -> Option<Instant> {
         self.tasks.values().map(|task| task.next_deadline).min()
     }
