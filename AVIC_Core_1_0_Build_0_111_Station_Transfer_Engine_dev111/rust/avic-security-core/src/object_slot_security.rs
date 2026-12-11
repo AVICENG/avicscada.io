@@ -5,6 +5,7 @@
 //! intentionally does not mutate the engineering tree or provide browser-side
 //! authorization; the host must construct it from trusted model state.
 
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::niagara_permissions::{
@@ -12,7 +13,8 @@ use crate::niagara_permissions::{
     NiagaraPermissionPolicy,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ObjectSecurityDescriptor {
     pub object_id: String,
     pub category_ids: Vec<String>,
