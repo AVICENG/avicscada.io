@@ -558,7 +558,7 @@ mod tests {
                         transport: crate::station_model::TransportKind::Ip,
                     },
                 ),
-                devices: vec![Device {}
+                devices: vec![Device {
                     id: "ahu-1".into(),
                     name: "AHU Controller".into(),
                     revision: 1,
