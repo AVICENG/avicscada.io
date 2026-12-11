@@ -152,12 +152,14 @@ struct StoreLock(File);
 impl StoreLock {
     fn acquire(path: &Path) -> Result<Self, IdentityStoreError> {
         let lock_path = sibling_path(path, ".lock")?;
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(lock_path)?;
+        let mut options = OpenOptions::new();
+        options.create(true).truncate(false).read(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(lock_path)?;
         file.lock_exclusive()?;
         Ok(Self(file))
     }
@@ -244,12 +246,13 @@ pub struct IdentityStore {
 
 impl IdentityStore {
     /// Open an existing database or atomically initialize an empty v1 database.
+    /// The caller must provide a dedicated private parent directory. Existing
+    /// directory permissions are never changed as a side effect of opening.
     /// A corrupt or newer database is never reset or silently downgraded.
     pub fn open(path: impl Into<PathBuf>) -> Result<Self, IdentityStoreError> {
         let path = path.into();
         let parent = path.parent().ok_or(IdentityStoreError::InvalidField("path"))?;
         fs::create_dir_all(parent)?;
-        secure_directory_permissions(parent)?;
         let store = Self { path };
         let _lock = StoreLock::acquire(&store.path)?;
         if store.path.exists() {
@@ -431,6 +434,7 @@ impl IdentityStore {
 
     fn load_unlocked(&self) -> Result<IdentityDatabase, IdentityStoreError> {
         let metadata = fs::metadata(&self.path)?;
+        verify_private_file_permissions(&metadata)?;
         if metadata.len() > MAX_DATABASE_BYTES {
             return Err(IdentityStoreError::Corrupt("database exceeds size limit"));
         }
@@ -653,14 +657,16 @@ fn sync_directory(path: &Path) -> Result<(), IdentityStoreError> {
 fn sync_directory(_path: &Path) -> Result<(), IdentityStoreError> { Ok(()) }
 
 #[cfg(unix)]
-fn secure_directory_permissions(path: &Path) -> Result<(), IdentityStoreError> {
+fn verify_private_file_permissions(metadata: &fs::Metadata) -> Result<(), IdentityStoreError> {
     use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    if metadata.permissions().mode() & 0o077 != 0 {
+        return Err(IdentityStoreError::Corrupt("identity database permissions are too broad"));
+    }
     Ok(())
 }
 
 #[cfg(not(unix))]
-fn secure_directory_permissions(_path: &Path) -> Result<(), IdentityStoreError> { Ok(()) }
+fn verify_private_file_permissions(_metadata: &fs::Metadata) -> Result<(), IdentityStoreError> { Ok(()) }
 
 #[cfg(test)]
 mod tests {
