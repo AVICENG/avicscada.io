@@ -1,4 +1,4 @@
-//! Authenticated, read-only HTTP surface for the AVIC Engineering Tree.
+//! Authenticated HTTP surface for the AVIC Engineering Tree and scoped security managers.
 //!
 //! This crate deliberately provides a router, not a public network listener.
 //! A trusted host must authenticate the user and inject EngineeringPrincipal
@@ -1154,6 +1154,46 @@ mod tests {
     use tempfile::{tempdir, TempDir};
     use tower::ServiceExt;
 
+
+
+    #[tokio::test]
+    async fn project_user_manager_requires_persisted_user_manage_permission() {
+        let (app, _root) = fixture_router_with_role_management();
+        let principal = EngineeringPrincipal::new(
+            "actor-1",
+            Vec::<String>::new(),
+            Vec::<String>::new(),
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("GET")
+                    .uri("/api/v1/projects/site-a/users")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    }
+
+    #[tokio::test]
+    async fn project_user_manager_rejects_missing_authenticated_identity() {
+        let (app, _root) = fixture_router_with_role_management();
+        let response = app
+            .oneshot(
+                HttpRequest::builder()
+                    .method("GET")
+                    .uri("/api/v1/projects/site-a/users")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
 
     #[tokio::test]
     async fn role_assignment_endpoint_requires_persisted_role_assign_authority() {
