@@ -461,13 +461,33 @@ pub fn router_with_runtime_registry(
     tree: EngineeringTreeReadService,
     runtimes: RuntimeStationRegistry,
 ) -> Router {
+    router_with_services(tree, runtimes, None)
+}
+
+/// Build the Engineering API with persisted identity and role-management
+/// operations. The host must inject EngineeringPrincipal from a validated
+/// server-side session; its subject must be the IdentityStore user ID.
+pub fn router_with_role_management_service(
+    tree: EngineeringTreeReadService,
+    runtimes: RuntimeStationRegistry,
+    role_management: RoleManagementService,
+) -> Router {
+    router_with_services(tree, runtimes, Some(role_management))
+}
+
+fn router_with_services(
+    tree: EngineeringTreeReadService,
+    runtimes: RuntimeStationRegistry,
+    role_management: Option<RoleManagementService>,
+) -> Router {
     let state = ApiState {
         tree: Arc::new(tree),
         runtimes,
+        role_management,
         read_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_READS)),
     };
 
-    Router::new()
+    let read_routes = Router::new()
         .route("/workbench", get(workbench))
         .route("/api/v1/projects/:project_id/tree/children", get(children))
         .route("/api/v1/projects/:project_id/tree/search", get(search))
@@ -491,8 +511,31 @@ pub fn router_with_runtime_registry(
             "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/discovery/inbox",
             get(discovery_inbox),
         )
+        .route_layer(middleware::from_fn(require_tree_read_scope));
+
+    let role_routes = if state.role_management.is_some() {
+        Router::new()
+            .route(
+                "/api/v1/projects/:project_id/users/:user_id/roles",
+                post(assign_project_role),
+            )
+            .route(
+                "/api/v1/projects/:project_id/users/:user_id/roles/:assignment_id",
+                delete(revoke_project_role),
+            )
+            .route(
+                "/api/v1/projects/:project_id/stations/:station_id/users/:user_id/roles",
+                post(assign_station_role),
+            )
+            .route_layer(middleware::from_fn(require_authenticated_identity))
+    } else {
+        Router::new()
+    };
+
+    Router::new()
+        .merge(read_routes)
+        .merge(role_routes)
         .with_state(state)
-        .layer(middleware::from_fn(require_tree_read_scope))
 }
 
 async fn require_tree_read_scope(request: Request<Body>, next: Next) -> Response {
