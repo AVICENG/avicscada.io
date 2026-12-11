@@ -14,9 +14,9 @@ pub mod control_protocol;
 pub mod control_sync;
 pub mod critical_event_journal;
 pub mod critical_event_store;
+pub mod discovery_dispatch;
 pub mod driver_admission;
 pub mod driver_instance;
-pub mod discovery_dispatch;
 mod epoch;
 pub mod fbd_runtime;
 pub mod host_control;
@@ -2515,8 +2515,9 @@ impl WorkerSupervisor {
             "correlation_id": serde_json::Value::Null,
             "payload": request.to_payload()
         });
-        let bytes = serde_json::to_vec(&frame)
-            .map_err(|error| SupervisorError::Ipc(format!("discovery frame encode failed: {error}")))?;
+        let bytes = serde_json::to_vec(&frame).map_err(|error| {
+            SupervisorError::Ipc(format!("discovery frame encode failed: {error}"))
+        })?;
         let response_timeout = Duration::from_millis(u64::from(request.timeout_ms) + 1_500);
         self.enqueue_frame_with_response_timeout(
             worker_id,
