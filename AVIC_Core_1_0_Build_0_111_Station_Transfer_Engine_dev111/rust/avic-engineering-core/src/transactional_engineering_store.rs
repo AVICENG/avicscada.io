@@ -11,7 +11,7 @@ use crate::point_dependency_index::{
 };
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
 use crate::station_model::{
-    decode_station_document, encode_station_document, StationDomainDocument,
+    decode_station_document, encode_station_document, DiscoveryObservation, StationDomainDocument,
 };
 use crate::transaction_manifest::{
     ResourceSnapshot, TransactionManifest, TransactionManifestStore, TransactionStoreError,
@@ -20,10 +20,14 @@ use crate::BlockTypeRegistry;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const SNAPSHOT_SCHEMA_VERSION: u16 = 1;
 const PROJECT_RESOURCE: &str = "project";
 const MAX_BINDINGS: usize = 100_000;
+const MAX_DISCOVERY_INBOX_OBSERVATIONS: usize = 10_000;
+static DISCOVERY_TRANSACTION_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -217,6 +221,201 @@ impl TransactionalEngineeringStore {
                 .cmp(&(&right.application_id, &right.station_id))
         });
         Ok(Some(compiled))
+    }
+
+    /// Append validated protocol observations to one Station Inbox and publish
+    /// them as a new immutable configuration generation. Duplicate observation
+    /// IDs are idempotent. The expected-parent commit is the concurrency fence:
+    /// if another engineering writer commits first, this operation fails closed
+    /// and the caller must reload and reconcile rather than overwrite that edit.
+    pub fn append_discovery_observations(
+        &self,
+        project_id: &str,
+        application_id: &str,
+        station_id: &str,
+        observations: &[DiscoveryObservation],
+        registry: &BlockTypeRegistry,
+    ) -> Result<String, EngineeringSnapshotStoreError> {
+        if observations.is_empty() {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Discovery Inbox append requires at least one observation".into(),
+            ));
+        }
+        if observations.len() > MAX_DISCOVERY_INBOX_OBSERVATIONS {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Discovery Inbox batch exceeds its bounded limit".into(),
+            ));
+        }
+        let (parent, mut snapshot, _previous_actor) =
+            self.load_current(registry)?.ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Discovery Inbox requires an existing committed configuration".into(),
+                )
+            })?;
+        let document = snapshot
+            .stations
+            .iter_mut()
+            .find(|document| {
+                document.project_id == project_id && document.application_id == application_id
+            })
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Discovery Inbox Station document does not exist".into(),
+                )
+            })?;
+        let station = document
+            .stations
+            .iter()
+            .find(|station| station.id == station_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Discovery Inbox Station does not exist".into(),
+                )
+            })?;
+        // Never allow a caller to attach observations to an unrelated or
+        // merely syntactically valid DriverInstance ID. The source must be a
+        // configured driver in this exact Station and its protocol must match
+        // the Station's versioned driver manifest.
+        for observation in observations {
+            let driver = station
+                .networks
+                .iter()
+                .flat_map(|network| network.drivers.iter())
+                .find(|driver| driver.id == observation.source_driver_id)
+                .ok_or_else(|| {
+                    EngineeringSnapshotStoreError::InvalidSnapshot(
+                        "Discovery observation source DriverInstance does not belong to Station"
+                            .into(),
+                    )
+                })?;
+            let manifest = document
+                .driver_catalog
+                .iter()
+                .find(|manifest| {
+                    manifest.id == driver.manifest_id && manifest.version == driver.manifest_version
+                })
+                .ok_or_else(|| {
+                    EngineeringSnapshotStoreError::InvalidSnapshot(
+                        "Discovery observation source DriverInstance manifest is missing".into(),
+                    )
+                })?;
+            if manifest.protocol != observation.protocol {
+                return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Discovery observation protocol does not match source DriverInstance".into(),
+                ));
+            }
+        }
+        let mut inserted = 0usize;
+        for observation in observations {
+            if let Some(existing) = document
+                .discovery_inbox
+                .iter()
+                .find(|existing| existing.id == observation.id)
+            {
+                if existing != observation {
+                    return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                        "Discovery observation ID was reused with different evidence".into(),
+                    ));
+                }
+                continue;
+            }
+            document.discovery_inbox.push(observation.clone());
+            inserted += 1;
+        }
+        if inserted == 0 {
+            return Ok(parent);
+        }
+        if document.discovery_inbox.len() > MAX_DISCOVERY_INBOX_OBSERVATIONS {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Discovery Inbox capacity reached; explicit retention is required".into(),
+            ));
+        }
+        document.revision = document.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station document revision overflow".into(),
+            )
+        })?;
+        let station_document_revision = document.revision;
+        for binding in snapshot.bindings.iter_mut().filter(|binding| {
+            binding.project_id == project_id
+                && binding.application_id == application_id
+                && binding.station_id == station_id
+        }) {
+            binding.station_document_revision = station_document_revision;
+            binding.revision = binding.revision.checked_add(1).ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station binding revision overflow".into(),
+                )
+            })?;
+        }
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "system clock is before Unix epoch".into(),
+                )
+            })?
+            .as_millis();
+        let sequence = DISCOVERY_TRANSACTION_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let process_id = std::process::id();
+        let transaction_id = format!("discovery-{now_ms}-{process_id}-{sequence}");
+        let manifest = self.commit(
+            &transaction_id,
+            Some(&parent),
+            &snapshot,
+            "runtime-discovery-ingest",
+            registry,
+        )?;
+        Ok(manifest.transaction_id)
+    }
+
+    /// Resolve the Application from the canonical Project + Station snapshot.
+    /// Host WorkerScope intentionally carries Project/Station/Driver identity,
+    /// not an API-supplied Application ID; this prevents the caller from
+    /// selecting a different Application when persisting validated evidence.
+    pub fn append_discovery_observations_for_station(
+        &self,
+        project_id: &str,
+        station_id: &str,
+        observations: &[DiscoveryObservation],
+        registry: &BlockTypeRegistry,
+    ) -> Result<String, EngineeringSnapshotStoreError> {
+        let (_, snapshot, _) = self.load_current(registry)?.ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Discovery Inbox requires an existing committed configuration".into(),
+            )
+        })?;
+        let mut application_id: Option<String> = None;
+        for document in snapshot
+            .stations
+            .iter()
+            .filter(|document| document.project_id == project_id)
+        {
+            if document
+                .stations
+                .iter()
+                .any(|station| station.id == station_id)
+                && application_id
+                    .replace(document.application_id.clone())
+                    .is_some()
+            {
+                return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station ID is ambiguous within Project".into(),
+                ));
+            }
+        }
+        let application_id = application_id.ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Discovery Inbox Station does not exist".into(),
+            )
+        })?;
+        self.append_discovery_observations(
+            project_id,
+            &application_id,
+            station_id,
+            observations,
+            registry,
+        )
     }
 
     pub fn verify(&self) -> Result<(), EngineeringSnapshotStoreError> {
@@ -640,6 +839,120 @@ mod tests {
         assert_eq!(loaded.stations.len(), 1);
         assert_eq!(loaded.bindings.len(), 1);
         assert_eq!(loaded.bindings[0].bindings[0].point_id, "space.temp");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn discovery_inbox_commit_is_durable_idempotent_and_keeps_bindings_current() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        snapshot.stations[0]
+            .driver_catalog
+            .push(crate::station_model::DriverManifest {
+                id: "bacnet-manifest".into(),
+                version: 1,
+                protocol: crate::station_model::ProtocolId("bacnet".into()),
+                supported_transports: vec![crate::station_model::TransportKind::Ip],
+            });
+        snapshot.stations[0].stations[0]
+            .networks
+            .push(crate::station_model::Network {
+                id: "network-a".into(),
+                name: "BACnet/IP".into(),
+                revision: 1,
+                kind: crate::station_model::NetworkKind::Ip,
+                drivers: vec![crate::station_model::DriverInstance {
+                    id: "driver-a".into(),
+                    name: "BACnet Driver".into(),
+                    revision: 1,
+                    manifest_id: "bacnet-manifest".into(),
+                    manifest_version: 1,
+                    transport: crate::station_model::TransportBinding::Ip {
+                        host: "127.0.0.1".into(),
+                        port: 47808,
+                    },
+                    devices: vec![],
+                }],
+            });
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "test-engineer", &registry)
+            .unwrap();
+        let observation = crate::station_model::DiscoveryObservation {
+            id: "bacnet-obs-2002".into(),
+            source_driver_id: "driver-a".into(),
+            protocol: crate::station_model::ProtocolId("bacnet".into()),
+            protocol_address: "device:2002".into(),
+            observed_at_unix_ms: 1_800_000_000_000,
+            confidence_basis_points: 10_000,
+            identity_evidence: vec![crate::station_model::IdentityEvidence {
+                id: "vendor-obs-2002".into(),
+                field: crate::station_model::IdentityField::VendorIdentifier,
+                value: "123".into(),
+                source: "bacnet-i-am".into(),
+            }],
+        };
+        let mut unknown_source = observation.clone();
+        unknown_source.id = "bacnet-obs-unknown-source".into();
+        unknown_source.source_driver_id = "unregistered-driver".into();
+        assert!(matches!(
+            store.append_discovery_observations("p", "a", "s", &[unknown_source], &registry,),
+            Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
+        ));
+        let mut mismatched_protocol = observation.clone();
+        mismatched_protocol.id = "bacnet-obs-wrong-protocol".into();
+        mismatched_protocol.protocol = crate::station_model::ProtocolId("modbus-tcp".into());
+        assert!(matches!(
+            store.append_discovery_observations("p", "a", "s", &[mismatched_protocol], &registry,),
+            Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
+        ));
+        let generation = store
+            .append_discovery_observations(
+                "p",
+                "a",
+                "s",
+                std::slice::from_ref(&observation),
+                &registry,
+            )
+            .unwrap();
+        let station_scoped_retry = store
+            .append_discovery_observations_for_station(
+                "p",
+                "s",
+                std::slice::from_ref(&observation),
+                &registry,
+            )
+            .unwrap();
+        assert_eq!(station_scoped_retry, generation);
+        assert_ne!(generation, "generation-1");
+        let (_, committed, actor) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(actor, "runtime-discovery-ingest");
+        assert_eq!(
+            committed.stations[0].discovery_inbox,
+            vec![observation.clone()]
+        );
+        assert!(committed.stations[0].networks[0].drivers[0]
+            .devices
+            .is_empty());
+        assert_eq!(committed.stations[0].revision, 2);
+        assert_eq!(committed.bindings[0].station_document_revision, 2);
+        assert_eq!(committed.bindings[0].revision, 2);
+        let repeated = store
+            .append_discovery_observations("p", "a", "s", &[observation], &registry)
+            .unwrap();
+        assert_eq!(repeated, generation);
+        let mut conflicting = observation;
+        conflicting.confidence_basis_points = 9_000;
+        assert!(matches!(
+            store.append_discovery_observations("p", "a", "s", &[conflicting], &registry),
+            Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
+        ));
+        let (_, reopened, _) = TransactionalEngineeringStore::open(&root)
+            .unwrap()
+            .load_current(&registry)
+            .unwrap()
+            .unwrap();
+        assert_eq!(reopened.stations[0].discovery_inbox.len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
 
