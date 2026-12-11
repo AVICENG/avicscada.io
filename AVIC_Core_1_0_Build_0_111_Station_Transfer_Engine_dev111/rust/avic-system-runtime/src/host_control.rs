@@ -5294,3 +5294,70 @@ mod measured_worker_binary_identity_tests {
         );
     }
 }
+
+
+#[cfg(test)]
+mod bacnet_discovery_host_control_tests {
+    use super::*;
+
+    #[test]
+    fn parses_only_bounded_bacnet_discovery_host_control_requests() {
+        let payload = serde_json::json!({
+            "installation_id": "install-1",
+            "project_id": "project-1",
+            "station_id": "station-1",
+            "driver_instance_id": "bacnet-1",
+            "low_device_instance": 0,
+            "high_device_instance": 4_194_303,
+            "timeout_ms": 10_000,
+            "max_devices": 128
+        });
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "discovery-01",
+            "operation": "discover_bacnet",
+            "payload": payload
+        }))
+        .unwrap();
+        let parsed = HostControlRequest::parse(&bytes).unwrap();
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::DiscoverBacnet { .. }
+        ));
+
+        let mut invalid: Value = serde_json::from_slice(&bytes).unwrap();
+        invalid["payload"]["timeout_ms"] = Value::from(99);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&invalid).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+    }
+
+    #[test]
+    fn direct_dispatch_cannot_bypass_the_single_host_owner_loop() {
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "discovery-direct-01",
+            "operation": "discover_bacnet",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-1",
+                "low_device_instance": 0,
+                "high_device_instance": 1001,
+                "timeout_ms": 1000,
+                "max_devices": 8
+            }
+        }))
+        .unwrap();
+        let request = HostControlRequest::parse(&bytes).unwrap();
+        let mut supervisor = crate::WorkerSupervisor::new();
+        let response: Value = serde_json::from_slice(&request.dispatch(&mut supervisor)).unwrap();
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["error"]["code"], "discovery_requires_owner_dispatch");
+        assert_eq!(supervisor.worker_count(), 0);
+    }
+}
