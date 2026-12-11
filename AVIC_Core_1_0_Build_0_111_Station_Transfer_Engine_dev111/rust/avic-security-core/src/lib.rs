@@ -7,4 +7,5 @@ pub mod audit;
 pub mod identity;
 pub mod identity_store;
 pub mod object_permissions;
+pub mod niagara_permissions;
 pub mod rbac;
