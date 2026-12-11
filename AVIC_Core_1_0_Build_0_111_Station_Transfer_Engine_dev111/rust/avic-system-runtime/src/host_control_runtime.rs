@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Maximum interval between autonomous Supervisor watchdog cycles.
 pub const SUPERVISOR_WATCHDOG_INTERVAL: Duration = Duration::from_millis(100);
@@ -688,6 +688,19 @@ fn run_dispatcher_with_watchdog<F>(
                                 driver_instance_id,
                                 request: discovery_request,
                             } => {
+                                if provisioning_deps
+                                    .as_ref()
+                                    .and_then(|deps| deps.discovery_sink.as_ref())
+                                    .is_none()
+                                {
+                                    send_discovery_error(
+                                        &response,
+                                        &request_id,
+                                        version,
+                                        "discovery_persistence_unavailable",
+                                    );
+                                    continue;
+                                }
                                 if provisioning_deps.is_none() || generation_ledger.is_none() {
                                     send_discovery_error(
                                         &response,
@@ -781,6 +794,9 @@ fn run_dispatcher_with_watchdog<F>(
                                                 response,
                                                 expected_scope,
                                                 generation,
+                                                project_id: project_id.clone(),
+                                                station_id: station_id.clone(),
+                                                driver_instance_id: driver_instance_id.clone(),
                                                 request: discovery_request,
                                                 deadline,
                                             },
@@ -885,6 +901,9 @@ struct PendingDiscovery {
     response: SyncSender<Result<Vec<u8>, HostControlError>>,
     expected_scope: WorkerScope,
     generation: u64,
+    project_id: String,
+    station_id: String,
+    driver_instance_id: String,
     request: crate::discovery_dispatch::BacnetDiscoveryRequest,
     deadline: Instant,
 }
@@ -1189,26 +1208,62 @@ fn pump_acquisition_dispatch(
                 );
                 let response = match result {
                     Ok(reply) => {
-                        let value = serde_json::json!({
-                            "devices": reply.devices,
-                            "complete": reply.complete,
-                            "overflow": reply.overflow,
-                            "elapsed_ms": reply.elapsed_ms,
-                            "generation": entry.generation,
-                        });
-                        let bytes = host_control_success_response_bytes(
-                            &entry.request_id,
-                            entry.version,
-                            value,
-                        );
-                        if bytes.len() <= MAX_HOST_CONTROL_RESPONSE_BYTES {
-                            bytes
-                        } else {
-                            host_control_error_response_bytes(
-                                &entry.request_id,
-                                entry.version,
-                                "discovery_response_too_large",
-                            )
+                        let observed_at_unix_ms = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .ok()
+                            .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+                            .filter(|value| *value > 0);
+                        let persisted = observed_at_unix_ms
+                            .ok_or("discovery_observation_clock_unavailable")
+                            .and_then(|observed_at| {
+                                crate::discovery_dispatch::to_engineering_observations(
+                                    &reply,
+                                    &entry.driver_instance_id,
+                                    correlation_id,
+                                    observed_at,
+                                )
+                                .map_err(|_| "discovery_observation_mapping_failed")
+                            })
+                            .and_then(|observations| {
+                                let sink = deps
+                                    .discovery_sink
+                                    .as_ref()
+                                    .ok_or("discovery_persistence_unavailable")?;
+                                sink.append(
+                                    &entry.project_id,
+                                    &entry.station_id,
+                                    &observations,
+                                )?;
+                                Ok(observations.len())
+                            });
+                        match persisted {
+                            Ok(persisted_count) => {
+                                let value = serde_json::json!({
+                                    "devices": reply.devices,
+                                    "complete": reply.complete,
+                                    "overflow": reply.overflow,
+                                    "elapsed_ms": reply.elapsed_ms,
+                                    "generation": entry.generation,
+                                    "persisted_observations": persisted_count,
+                                });
+                                let bytes = host_control_success_response_bytes(
+                                    &entry.request_id,
+                                    entry.version,
+                                    value,
+                                );
+                                if bytes.len() <= MAX_HOST_CONTROL_RESPONSE_BYTES {
+                                    bytes
+                                } else {
+                                    host_control_error_response_bytes(
+                                        &entry.request_id,
+                                        entry.version,
+                                        "discovery_response_too_large",
+                                    )
+                                }
+                            }
+                            Err(code) => {
+                                host_control_error_response_bytes(&entry.request_id, entry.version, code)
+                            }
                         }
                     }
                     Err(code) => {
