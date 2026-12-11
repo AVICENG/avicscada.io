@@ -13,16 +13,37 @@ permissions:
   contents: read
 jobs:
   knx-native:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
     defaults:
       run:
         working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/
     steps:
       - uses: actions/checkout@v4
-      - name: Configure KNX C Worker
-        run: cmake -S native-workers/knx-c-worker -B build/knx-c-worker -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-      - name: Build KNX Worker and native tests
-        run: cmake --build build/knx-c-worker --parallel 2
-      - name: Run KNX native CTest suite
-        run: ctest --test-dir build/knx-c-worker --output-on-failure
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake build-essential libjansson-dev uuid-dev
+      - name: Install Windows UCRT64 toolchain and Jansson
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-jansson
+      - name: Configure, build and test KNX Worker (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cmake -S native-workers/knx-c-worker -B build/knx-c-worker -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          cmake --build build/knx-c-worker --parallel 2
+          ctest --test-dir build/knx-c-worker --output-on-failure
+      - name: Configure, build and test KNX Worker (Windows UCRT64)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          cmake -G Ninja -S native-workers/knx-c-worker -B build/knx-c-worker -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          cmake --build build/knx-c-worker --parallel 2
+          ctest --test-dir build/knx-c-worker --output-on-failure
