@@ -13,18 +13,31 @@ permissions:
   contents: read
 jobs:
   snmp-native:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
     defaults:
       run:
         working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/
     steps:
       - uses: actions/checkout@v4
-      - name: Install native dependency
+      - name: Install Linux dependency
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libjansson-dev
-      - name: Configure SNMP C Worker
+      - name: Install Windows Jansson dependency
+        if: runner.os == 'Windows'
+        run: vcpkg install jansson:x64-windows
+      - name: Configure SNMP Worker (Linux)
+        if: runner.os == 'Linux'
         run: cmake -S native-workers/snmp-c-worker -B build/snmp-c-worker -DBUILD_TESTING=ON
+      - name: Configure SNMP Worker (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: cmake -S native-workers/snmp-c-worker -B build/snmp-c-worker -DBUILD_TESTING=ON -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
       - name: Build SNMP Worker and native tests
-        run: cmake --build build/snmp-c-worker --parallel 2
+        run: cmake --build build/snmp-c-worker --config Release --parallel 2
       - name: Run SNMP native CTest suite
-        run: ctest --test-dir build/snmp-c-worker --output-on-failure
+        run: ctest --test-dir build/snmp-c-worker -C Release --output-on-failure
