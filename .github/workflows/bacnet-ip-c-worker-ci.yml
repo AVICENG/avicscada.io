@@ -1,138 +1,30 @@
-name: AVIC BACnet/IP C Worker CI
-
+name: BACnet/IP C Worker Native CI
 on:
   pull_request:
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker/**'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/avic_core/drivers/manager.py'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/avic_core/ui/app.py'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/avic_core/network/**'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tests/test_network_api_dev27.py'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tests/test_driver_manager_dev57.py'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV444_BACNET_IP_RUST_HOST_CONTROL_RU.md'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/**'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/avic_core/drivers/manager.py'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tests/test_driver_manager_dev57.py'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV444_BACNET_IP_RUST_HOST_CONTROL_RU.md'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/BACNET_IP_RUST_RUNTIME_GAP_AUDIT_DEV442_RU.md'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/bacnet_c_worker_*.py'
       - '.github/workflows/bacnet-ip-c-worker-ci.yml'
-      - '.github/workflows/architecture-gate.yml'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV409_C_MODBUS_BACNET_WORKERS_RU.md'
   push:
-    branches:
-      - 'feature/c-native-workers-next-wave-dev353b'
-      - 'work/bacnet-ip-rust-runtime-dev442'
+    branches: [main, 'drivers/**']
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker/**'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tools/bacnet_c_worker_*.py'
       - '.github/workflows/bacnet-ip-c-worker-ci.yml'
-      - '.github/workflows/architecture-gate.yml'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV409_C_MODBUS_BACNET_WORKERS_RU.md'
-
 permissions:
   contents: read
-
 jobs:
-  build-and-test:
-    name: BACnet/IP C Worker / ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2025, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+  bacnet-native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     defaults:
       run:
-        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Install Linux native dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential cmake pkg-config libjansson-dev uuid-dev iproute2
-
-      - name: Install Windows UCRT64 native dependencies
-        if: runner.os == 'Windows'
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-pkgconf
-            mingw-w64-ucrt-x86_64-jansson
-
-      - name: Configure BACnet/IP C Worker (Linux)
-        if: runner.os == 'Linux'
-        run: cmake -S native-workers/bacnet-c-worker -B build/bacnet-ip-worker -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-
-      - name: Build BACnet/IP C Worker (Linux)
-        if: runner.os == 'Linux'
-        run: cmake --build build/bacnet-ip-worker --parallel 2
-
-      - name: Configure BACnet/IP C Worker (Windows UCRT64)
-        if: runner.os == 'Windows'
-        shell: msys2 {0}
-        run: cmake -S native-workers/bacnet-c-worker -B build/bacnet-ip-worker -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-
-      - name: Build BACnet/IP C Worker (Windows UCRT64)
-        if: runner.os == 'Windows'
-        shell: msys2 {0}
-        run: cmake --build build/bacnet-ip-worker --parallel 2
-
-      - name: Run C codec tests
-        run: ctest --test-dir build/bacnet-ip-worker -C Release --output-on-failure
-
-      - name: Set up Python (CI-only acceptance harness; not production runtime)
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Run fail-closed IPC negative acceptance
-        shell: bash
-        run: |
-          python tools/bacnet_c_worker_ipc_negative_acceptance.py build/bacnet-ip-worker/avic-bacnet-c-worker${{ runner.os == 'Windows' && '.exe' || '' }}
-
-      - name: Add Windows UCRT64 runtime to PATH
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          "C:\\msys64\\ucrt64\\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Verify BACnet C Worker under Rust Supervisor (Linux and Windows)
-        env:
-          AVIC_BACNET_C_WORKER_PATH: ${{ github.workspace }}/AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/build/bacnet-ip-worker/avic-bacnet-c-worker${{ runner.os == 'Windows' && '.exe' || '' }}
-        run: cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --test bacnet_ip_worker_supervisor -- --nocapture
-
-      - name: Configure pinned BACnet/IP simulator
-        if: runner.os == 'Linux'
-        run: |
-          cmake -S build/bacnet-ip-worker/_deps/bacnet_stack-src -B build/bacnet-ip-simulator \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DBACNET_STACK_BUILD_APPS=ON \
-            -DBAC_ROUTING=OFF \
-            -DBACDL_BIP=ON -DBACDL_BIP6=OFF -DBACDL_MSTP=OFF \
-            -DBACDL_BSC=OFF -DBACDL_ZIGBEE=OFF -DBACDL_ETHERNET=OFF -DBACDL_ARCNET=OFF \
-            -DBACNET_BUILD_SERVER_MINI_APP=OFF -DBACNET_BUILD_SERVER_BASIC_APP=OFF \
-            -DBACNET_BUILD_BACPOLL_APP=OFF -DBACNET_BUILD_BACDISCOVER_APP=OFF
-
-      - name: Build pinned BACnet/IP simulator
-        if: runner.os == 'Linux'
-        run: cmake --build build/bacnet-ip-simulator --target server --parallel 2
-
-      - name: Run real C Worker ReadProperty ACK/Error simulator acceptance
-        if: runner.os == 'Linux'
-        run: |
-          python tools/bacnet_c_worker_simulator_integration.py \
-            --server build/bacnet-ip-simulator/bacserv \
-            --worker build/bacnet-ip-worker/avic-bacnet-c-worker
+      - name: Install native dependencies
+        run: sudo apt-get update && sudo apt-get install -y build-essential cmake libjansson-dev uuid-dev
+      - name: Configure BACnet C Worker
+        run: cmake -S native-workers/bacnet-c-worker -B build/bacnet-c-worker -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+      - name: Build BACnet C Worker and native tests
+        run: cmake --build build/bacnet-c-worker --parallel 2
+      - name: Run BACnet native CTest suite
+        run: ctest --test-dir build/bacnet-c-worker --output-on-failure

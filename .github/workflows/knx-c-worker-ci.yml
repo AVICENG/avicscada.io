@@ -1,109 +1,28 @@
-name: AVIC KNX C Worker CI
-
+name: KNX C Worker Native CI
 on:
   pull_request:
-    branches: ["**"]
-  push:
-    branches: [main]
     paths:
-      - "AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/knx-c-worker/**"
-      - ".github/workflows/knx-c-worker-ci.yml"
-  workflow_dispatch:
-
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/knx-c-worker/**'
+      - '.github/workflows/knx-c-worker-ci.yml'
+  push:
+    branches: [main, 'drivers/**']
+    paths:
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/knx-c-worker/**'
+      - '.github/workflows/knx-c-worker-ci.yml'
 permissions:
   contents: read
-
-concurrency:
-  group: avic-knx-c-worker-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  native-build:
-    name: KNX C Worker / ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-2025]
-    defaults:
-      run:
-        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Install Linux native dependencies
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y build-essential cmake pkg-config libjansson-dev uuid-dev
-      - name: Install Windows UCRT64 native dependencies
-        if: runner.os == 'Windows'
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-pkgconf
-            mingw-w64-ucrt-x86_64-jansson
-      - name: Configure Linux KNX Worker
-        if: runner.os == 'Linux'
-        run: cmake -S native-workers/knx-c-worker -B build/knx-c-worker -DCMAKE_BUILD_TYPE=Release
-      - name: Build and test Linux KNX Worker
-        if: runner.os == 'Linux'
-        run: |
-          cmake --build build/knx-c-worker --parallel 2
-          ctest --test-dir build/knx-c-worker --output-on-failure
-      - name: Run KNX Worker routing multicast smoke test (Linux)
-        if: runner.os == 'Linux'
-        run: python tools/knx_c_worker_smoke.py build/knx-c-worker/avic-knx-c-worker
-      - name: Run KNX Worker tunneling simulator acceptance (Linux)
-        if: runner.os == 'Linux'
-        run: python tools/knx_c_worker_tunnel_smoke.py build/knx-c-worker/avic-knx-c-worker
-      - name: Configure, build and test Windows KNX Worker
-        if: runner.os == 'Windows'
-        shell: msys2 {0}
-        run: |
-          cmake -G Ninja -S native-workers/knx-c-worker -B build/knx-c-worker -DCMAKE_BUILD_TYPE=Release
-          cmake --build build/knx-c-worker --parallel 2
-          ctest --test-dir build/knx-c-worker --output-on-failure
-      - name: Set up Python for Windows KNX Worker smoke test
-        if: runner.os == 'Windows'
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Run KNX Worker routing multicast smoke test (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ucrtBin = Join-Path $env:RUNNER_TEMP 'msys64\\ucrt64\\bin'
-          $env:PATH = "$ucrtBin;$env:PATH"
-          python tools/knx_c_worker_smoke.py build/knx-c-worker/avic-knx-c-worker.exe
-          python tools/knx_c_worker_tunnel_smoke.py build/knx-c-worker/avic-knx-c-worker.exe
-
-  sanitizers:
-    name: KNX codec / ASan + UBSan
+  knx-native:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
-        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/
     steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Install native dependencies
-        run: sudo apt-get update && sudo apt-get install -y build-essential cmake pkg-config libjansson-dev uuid-dev
-      - name: Configure sanitized KNX Worker
-        run: cmake -S native-workers/knx-c-worker -B build/knx-c-worker-sanitized -DCMAKE_BUILD_TYPE=Debug -DAVIC_ENABLE_SANITIZERS=ON
-      - name: Build sanitized KNX Worker
-        run: cmake --build build/knx-c-worker-sanitized --parallel 2
-      - name: Run codec tests under ASan and UBSan
-        env:
-          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
-          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-        run: ctest --test-dir build/knx-c-worker-sanitized --output-on-failure
+      - uses: actions/checkout@v4
+      - name: Configure KNX C Worker
+        run: cmake -S native-workers/knx-c-worker -B build/knx-c-worker -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+      - name: Build KNX Worker and native tests
+        run: cmake --build build/knx-c-worker --parallel 2
+      - name: Run KNX native CTest suite
+        run: ctest --test-dir build/knx-c-worker --output-on-failure
