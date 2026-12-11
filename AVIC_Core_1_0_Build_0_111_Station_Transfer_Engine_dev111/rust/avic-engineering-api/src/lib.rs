@@ -2,8 +2,10 @@
 //!
 //! This crate deliberately provides a router, not a public network listener.
 //! A trusted host must authenticate the user and inject EngineeringPrincipal
-//! into request extensions before this router runs. Requests without that
-//! trusted identity are rejected. No Supervisor/Station Runtime IPC credential
+//! into request extensions before this router runs. For every mutation, it
+//! must also validate the session-bound CSRF token and Origin, then inject
+//! EngineeringCsrfValidated. Requests without these host assertions are
+//! rejected. No Supervisor/Station Runtime IPC credential
 //! is accepted as a Workbench user identity.
 //!
 //! The router is same-origin by default (no permissive CORS layer), returns
@@ -1191,6 +1193,7 @@ mod tests {
             Vec::<String>::new(),
         );
         let response = app
+            .layer(Extension(EngineeringCsrfValidated::from_verified_host()))
             .layer(Extension(principal))
             .oneshot(
                 HttpRequest::builder()
@@ -1219,6 +1222,30 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn role_mutation_endpoint_rejects_missing_host_csrf_validation() {
+        let (app, _root) = fixture_router_with_role_management();
+        let principal = EngineeringPrincipal::new(
+            "actor-1",
+            Vec::<String>::new(),
+            Vec::<String>::new(),
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/users/target-1/roles")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"role_id":"engineer"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
     }
 
     #[tokio::test]
