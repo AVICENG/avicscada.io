@@ -100,11 +100,23 @@ impl RoleManagementService {
         actor.require("user.manage", Scope::Project, None, Some(project_id), None)
             .map_err(|_| RoleManagementError::Denied(RoleDelegationDenied::MissingRoleManagement))?;
 
-        let is_project_member = self.store.role_assignments_for_user(target_user_id)?
+        let assignments = self.store.role_assignments_for_user(target_user_id)?;
+        let is_project_member = assignments
             .iter()
             .any(|assignment| assignment.project_id.as_deref() == Some(project_id));
         if !is_project_member {
             return Err(RoleManagementError::Store(IdentityStoreError::UserNotFound));
+        }
+        // IdentityStore account enablement is global and revokes every session.
+        // A Project administrator must not disable an identity that has grants
+        // in another Project or at Installation scope.
+        if assignments
+            .iter()
+            .any(|assignment| assignment.project_id.as_deref() != Some(project_id))
+        {
+            return Err(RoleManagementError::Denied(
+                RoleDelegationDenied::MissingRoleManagement,
+            ));
         }
 
         let timestamp = format!("unix:{}", SystemTime::now()
@@ -322,6 +334,27 @@ mod tests {
             service.list_project_users("actor-1", "project-1"),
             Err(RoleManagementError::Denied(RoleDelegationDenied::MissingRoleManagement))
         ));
+    }
+
+    #[test]
+    fn project_admin_cannot_globally_disable_user_assigned_to_another_project() {
+        let (_directory, store, service) =
+            setup(&["project_administrator", "avic_security_admin"]);
+        store.assign_role(assignment(
+            "target-engineer", "target-1", "engineer", "bootstrap",
+        )).unwrap();
+        let mut other_project = assignment(
+            "other-project-engineer", "target-1", "engineer", "bootstrap",
+        );
+        other_project.project_id = Some("project-2".to_owned());
+        store.assign_role(other_project).unwrap();
+
+        assert!(matches!(
+            service.set_project_user_enabled("actor-1", "target-1", "project-1", false),
+            Err(RoleManagementError::Denied(RoleDelegationDenied::MissingRoleManagement))
+        ));
+        assert!(store.list_users().unwrap().iter()
+            .find(|user| user.user_id == "target-1").unwrap().enabled);
     }
 
     #[test]
