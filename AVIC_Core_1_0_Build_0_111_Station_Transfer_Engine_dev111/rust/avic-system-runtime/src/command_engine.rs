@@ -69,6 +69,7 @@ pub enum CommandOutcome {
     ReadbackMatched { sequence: u64 },
     ReadbackMismatch { sequence: u64 },
     Expired,
+    RejectedBeforeDispatch(CommandReject),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,6 +93,7 @@ pub enum CommandReject {
     QueueFull,
     UnknownCommand,
     InvalidTransition,
+    ReadbackPointMismatch,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -289,6 +291,35 @@ impl CommandEngine {
                 record.outcome = CommandOutcome::Expired;
                 continue;
             }
+            let rejection = self.leases.get(&record.request.owner_id)
+                .filter(|lease| lease.expires_at_monotonic_ns > now_monotonic_ns
+                    && lease.expires_at_monotonic_ns >= record.request.deadline_monotonic_ns
+                    && lease.allowed_points.contains(&record.request.point_id))
+                .ok_or(CommandReject::LeaseExpired)
+                .and_then(|_| {
+                    let point = self.points.get(&record.request.point_id).ok_or(CommandReject::UnknownPoint)?;
+                    if point.generation != self.generation || record.request.generation != self.generation {
+                        return Err(CommandReject::StaleGeneration { expected: self.generation, received: record.request.generation });
+                    }
+                    if point.sequence != record.request.expected_point_sequence {
+                        return Err(CommandReject::StalePointSequence { expected: point.sequence, received: record.request.expected_point_sequence });
+                    }
+                    if !point.writable { return Err(CommandReject::PointNotWritable); }
+                    if point.quality != CommandQuality::Good { return Err(CommandReject::PointQualityNotGood); }
+                    if !point.interlock_permitted { return Err(CommandReject::InterlockDenied); }
+                    if let Some(priority) = point.winning_priority {
+                        if record.request.priority < priority
+                            || (record.request.priority == priority
+                                && point.winning_owner.as_deref() != Some(record.request.owner_id.as_str())) {
+                            return Err(CommandReject::PriorityLost);
+                        }
+                    }
+                    Ok(())
+                });
+            if let Err(reason) = rejection {
+                record.outcome = CommandOutcome::RejectedBeforeDispatch(reason);
+                continue;
+            }
             record.outcome = CommandOutcome::Dispatched;
             return Some(record.clone());
         }
@@ -317,12 +348,20 @@ impl CommandEngine {
     pub fn record_readback(
         &mut self,
         command_id: &str,
+        point_id: &str,
+        generation: u64,
         value: Value,
         sequence: u64,
     ) -> Result<(), CommandReject> {
         let record = self.records.get_mut(command_id).ok_or(CommandReject::UnknownCommand)?;
         if record.outcome != CommandOutcome::DeviceAck {
             return Err(CommandReject::InvalidTransition);
+        }
+        if point_id != record.request.point_id {
+            return Err(CommandReject::ReadbackPointMismatch);
+        }
+        if generation != record.request.generation {
+            return Err(CommandReject::StaleGeneration { expected: record.request.generation, received: generation });
         }
         if sequence <= record.request.expected_point_sequence {
             return Err(CommandReject::StalePointSequence {
@@ -410,7 +449,10 @@ mod tests {
     #[test]
     fn rejects_expired_lease_before_queueing() {
         let mut engine = engine();
-        assert_eq!(engine.submit(request("cmd-1"), 10_001), Err(CommandReject::LeaseExpired));
+        let mut command = request("cmd-1");
+        command.deadline_monotonic_ns = 9_500;
+        engine.leases.get_mut("operator").unwrap().expires_at_monotonic_ns = 9_000;
+        assert_eq!(engine.submit(command, 9_100), Err(CommandReject::LeaseExpired));
     }
 
     #[test]
@@ -476,9 +518,9 @@ mod tests {
         let mut engine = engine();
         engine.submit(request("cmd-1"), 100).unwrap();
         engine.take_next_for_dispatch(101).unwrap();
-        assert_eq!(engine.record_readback("cmd-1", json!(true), 12), Err(CommandReject::InvalidTransition));
+        assert_eq!(engine.record_readback("cmd-1", "ahu.supply_fan.enable", 7, json!(true), 12), Err(CommandReject::InvalidTransition));
         engine.record_device_acknowledgement("cmd-1", DeviceAcknowledgement::Ack).unwrap();
-        engine.record_readback("cmd-1", json!(true), 12).unwrap();
+        engine.record_readback("cmd-1", "ahu.supply_fan.enable", 7, json!(true), 12).unwrap();
         assert_eq!(engine.outcome("cmd-1").unwrap().outcome, CommandOutcome::ReadbackMatched { sequence: 12 });
     }
 
