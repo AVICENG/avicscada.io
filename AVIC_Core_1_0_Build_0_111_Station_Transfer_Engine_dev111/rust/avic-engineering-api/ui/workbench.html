@@ -1345,7 +1345,7 @@ button,input,select,textarea{border-radius:0}input:focus,button:focus-visible,se
    row.querySelector(".node-more").addEventListener("click",e=>{e.stopPropagation();selectNode(node);showContextMenu(node,e.clientX,e.clientY)});
    row.addEventListener("contextmenu",e=>{e.preventDefault();selectNode(node);showContextMenu(node,e.clientX,e.clientY)});
    row.addEventListener("click",()=>selectNode(node));
-   if(expandable){toggle.style.cursor="pointer";toggle.setAttribute("role","button");toggle.setAttribute("aria-label",state.expanded.has(node.node_id)?"Свернуть":"Раскрыть");toggle.addEventListener("click",async e=>{e.stopPropagation();await expand()})}
+   if(expandable){toggle.style.cursor="pointer";toggle.setAttribute("role","button");toggle.setAttribute("aria-label",state.expanded.has(node.node_id)?"Свернуть":"Раскрыть");toggle.addEventListener("click",async e=>{e.stopPropagation();wrap._expandPromise=expand();await wrap._expandPromise})}
    row.addEventListener("dblclick",()=>openTreeObject(node));
    row.addEventListener("keydown",async event=>{
      const visible=[...document.querySelectorAll("#tree .tree-row")];
@@ -1617,13 +1617,31 @@ async function showDiscoveryPanel(node){
 }
 document.addEventListener("click",e=>{if(!e.target.closest("#contextMenu")&&!e.target.closest(".node-more"))$("contextMenu").hidden=true});
  $("contextMenu").addEventListener("click",async e=>{const action=e.target.dataset.action;if(!action)return;const node=state.nodes.get($("contextMenu").dataset.nodeId);$("contextMenu").hidden=true;if(!node)return;if(action==="open")openTreeObject(node);if(action==="refresh-node")refreshTreeNode(node);if(action==="inspect"){selectNode(node);switchDock("inspector")};if(action==="network-manager")showNetworkManagerPanel(node);if(action==="driver-manager")showDriverManagerPanel(node);if(action==="discover")showDiscoveryPanel(node);if(action==="point-manager")showPointManagerPanel(node);if(action==="copy"){try{await navigator.clipboard.writeText(node.node_id);setConnection(true,"ID скопирован")}catch(_){setConnection(false,"Копирование недоступно в этом контексте")}}});
+ async function expandTreeNode(nodeId){
+   const row=document.querySelector('#tree .tree-row[data-id="'+CSS.escape(nodeId)+'"]');
+   if(!row||!state.nodes.get(nodeId)?.has_children||state.expanded.has(nodeId))return;
+   const wrap=row.parentElement,toggle=row.querySelector(".toggle");
+   if(toggle){toggle.click();await (wrap._expandPromise||Promise.resolve())}
+ }
+ async function expandDefaultTreePath(projectId){
+   const rootId="project/"+projectId;
+   await expandTreeNode(rootId);
+   const applications=[...state.nodes.values()].filter(node=>node.parent_id===rootId&&node.kind==="applications_folder");
+   if(applications.length===1)await expandTreeNode(applications[0].node_id);
+   const appNodes=[...state.nodes.values()].filter(node=>node.kind==="application"&&node.parent_id===applications[0]?.node_id);
+   if(appNodes.length===1)await expandTreeNode(appNodes[0].node_id);
+   const stations=[...state.nodes.values()].filter(node=>node.kind==="station"&&node.parent_id===appNodes[0]?.node_id);
+   if(stations.length===1)await expandTreeNode(stations[0].node_id);
+   const networkFolders=[...state.nodes.values()].filter(node=>node.kind==="networks_folder"&&node.parent_id===stations[0]?.node_id);
+   if(networkFolders.length===1)await expandTreeNode(networkFolders[0].node_id);
+ }
  async function openProject(options={}){
    const id=$("projectId").value.trim();if(!id)return;
    const preserve=Boolean(options.preserve);
    if(!preserve){state.expanded.clear();state.selected=null}
    state.project=id;state.nodes.clear();state.station=null;state.watchRequestId++;
    $("tree").innerHTML='<div class="tree-empty">Загрузка структуры проекта…</div>';$("projectStatus").textContent="Проект: "+id;$("location").textContent="Проект / "+id;
-   setConnection(true,"API доступен");await loadChildren("project/"+id,$("tree"));
+   setConnection(true,"API доступен");await loadChildren("project/"+id,$("tree"));await expandDefaultTreePath(id);
  }
  $("loadProject").addEventListener("click",()=>openProject());$("refresh").addEventListener("click",()=>state.project&&openProject({preserve:true}));
  $("treeOpenProject")?.addEventListener("click",()=>{$("projectId").focus();$("projectId").scrollIntoView?.({block:"nearest"})});$("refreshWatch").addEventListener("click",()=>loadWatch());
