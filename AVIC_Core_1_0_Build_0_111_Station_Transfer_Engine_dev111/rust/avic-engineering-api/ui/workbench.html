@@ -1634,6 +1634,14 @@ document.addEventListener("click",e=>{if(!e.target.closest("#contextMenu")&&!e.t
    if(stations.length===1)await expandTreeNode(stations[0].node_id);
    const networkFolders=[...state.nodes.values()].filter(node=>node.kind==="networks_folder"&&node.parent_id===stations[0]?.node_id);
    if(networkFolders.length===1)await expandTreeNode(networkFolders[0].node_id);
+   const networks=[...state.nodes.values()].filter(node=>node.kind==="network"&&node.parent_id===networkFolders[0]?.node_id);
+   if(networks.length===1)await expandTreeNode(networks[0].node_id);
+   const drivers=[...state.nodes.values()].filter(node=>node.kind==="driver_instance"&&node.parent_id===networks[0]?.node_id);
+   if(drivers.length===1)await expandTreeNode(drivers[0].node_id);
+   const devices=[...state.nodes.values()].filter(node=>node.kind==="device"&&node.parent_id===drivers[0]?.node_id);
+   if(devices.length===1)await expandTreeNode(devices[0].node_id);
+   const pointsFolders=[...state.nodes.values()].filter(node=>node.kind==="points_folder"&&node.parent_id===stations[0]?.node_id);
+   if(pointsFolders.length===1)await expandTreeNode(pointsFolders[0].node_id);
  }
  async function openProject(options={}){
    const id=$("projectId").value.trim();if(!id)return;
