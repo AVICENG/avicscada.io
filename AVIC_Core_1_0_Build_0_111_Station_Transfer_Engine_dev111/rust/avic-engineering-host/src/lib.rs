@@ -22,6 +22,7 @@ use avic_engineering_core::{
 use avic_security_core::{
     audit::{AuditChain, AuditError, AuditEvent},
     identity_store::{IdentityStore, IdentityStoreError},
+    secret_store::{SecretKey, SecretKeyProvider, SecretStoreError},
 };
 use axum::{
     body::Body,
@@ -542,6 +543,25 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use tower::ServiceExt;
 
+    struct HostTestKeys;
+
+    impl SecretKeyProvider for HostTestKeys {
+        fn active_key(&self) -> Result<SecretKey, SecretStoreError> {
+            SecretKey::new("host-test-key", [0xA5; 32])
+        }
+
+        fn key_by_id(&self, key_id: &str) -> Result<SecretKey, SecretStoreError> {
+            if key_id != "host-test-key" {
+                return Err(SecretStoreError::KeyUnavailable);
+            }
+            self.active_key()
+        }
+    }
+
+    fn encrypted_test_identity_store(path: PathBuf) -> IdentityStore {
+        IdentityStore::open_encrypted(path, Arc::new(HostTestKeys), "host-test-installation").unwrap()
+    }
+
     struct RejectAll;
 
     impl EngineeringAuthenticator for RejectAll {
@@ -556,7 +576,7 @@ mod tests {
     #[test]
     fn identity_store_authenticator_accepts_only_valid_bearer_sessions_and_grants_no_access() {
         let directory = tempfile::tempdir().unwrap();
-        let identities = IdentityStore::open(directory.path().join("identity/identity.json")).unwrap();
+        let identities = encrypted_test_identity_store(directory.path().join("identity/identity.db"));
         identities.create_user(
             "user-1", "engineer.one", "Engineer One",
             "IndustrialAVIC2026", "2026-12-12T00:00:00Z",
