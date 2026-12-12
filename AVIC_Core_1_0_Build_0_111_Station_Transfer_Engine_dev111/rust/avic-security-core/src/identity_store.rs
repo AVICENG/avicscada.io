@@ -628,6 +628,66 @@ impl IdentityStore {
             .collect())
     }
 
+    /// Resolve role IDs for one trusted resource location. Installation grants
+    /// inherit only within the exact Installation; Project grants inherit only
+    /// within the exact Project; Station grants apply only to the exact Station.
+    /// Callers must derive these IDs from the committed resource model, never
+    /// from browser parameters or a client-provided role list.
+    pub fn role_ids_for_resource(
+        &self,
+        user_id: &str,
+        installation_id: Option<&str>,
+        project_id: &str,
+        station_id: Option<&str>,
+    ) -> Result<BTreeSet<String>, IdentityStoreError> {
+        validate_identifier("user_id", user_id)?;
+        validate_identifier("project_id", project_id)?;
+        if let Some(value) = installation_id {
+            validate_identifier("installation_id", value)?;
+        }
+        if let Some(value) = station_id {
+            validate_identifier("station_id", value)?;
+        }
+
+        let _lock = StoreLock::acquire(&self.path)?;
+        let database = self.load_unlocked()?;
+        let user = database.users.get(user_id).ok_or(IdentityStoreError::UserNotFound)?;
+        if !user.enabled {
+            return Err(IdentityStoreError::UserDisabled);
+        }
+
+        let installation_matches = |assignment: &RoleAssignment| {
+            assignment.installation_id.as_deref().is_none_or(|assigned| {
+                installation_id == Some(assigned)
+            })
+        };
+        let mut role_ids = BTreeSet::new();
+        for assignment in database.role_assignments.values()
+            .filter(|assignment| assignment.user_id == user_id)
+        {
+            let applies = match assignment.scope {
+                RoleAssignmentScope::Installation => {
+                    installation_id.is_some()
+                        && assignment.installation_id.as_deref() == installation_id
+                }
+                RoleAssignmentScope::Project => {
+                    assignment.project_id.as_deref() == Some(project_id)
+                        && installation_matches(assignment)
+                }
+                RoleAssignmentScope::Station => {
+                    assignment.project_id.as_deref() == Some(project_id)
+                        && station_id.is_some()
+                        && assignment.station_id.as_deref() == station_id
+                        && installation_matches(assignment)
+                }
+            };
+            if applies {
+                role_ids.insert(assignment.role_id.clone());
+            }
+        }
+        Ok(role_ids)
+    }
+
     fn load_unlocked(&self) -> Result<IdentityDatabase, IdentityStoreError> {
         let metadata = fs::metadata(&self.path)?;
         verify_private_file_permissions(&metadata)?;
@@ -948,6 +1008,67 @@ mod tests {
         assert!(principal.require("point.read", Scope::Station, Some("installation-1"), Some("project-1"), Some("station-1")).is_ok());
         assert!(principal.require("point.read", Scope::Station, Some("installation-1"), Some("project-1"), Some("station-2")).is_err());
         assert!(principal.require("point.read", Scope::Project, Some("installation-1"), Some("project-1"), None).is_err());
+    }
+
+    #[test]
+    fn resource_role_resolution_preserves_installation_project_and_station_boundaries() {
+        let (_directory, store) = store();
+        create_user(&store);
+
+        let mut installation_admin = assignment(RoleAssignmentScope::Installation);
+        installation_admin.assignment_id = "installation-admin".into();
+        installation_admin.role_id = "avic_security_admin".into();
+        store.assign_role(installation_admin).unwrap();
+
+        let mut project_viewer = assignment(RoleAssignmentScope::Project);
+        project_viewer.assignment_id = "project-viewer".into();
+        project_viewer.role_id = "viewer".into();
+        store.assign_role(project_viewer).unwrap();
+
+        let mut station_engineer = assignment(RoleAssignmentScope::Station);
+        station_engineer.assignment_id = "station-engineer".into();
+        station_engineer.role_id = "engineer".into();
+        store.assign_role(station_engineer).unwrap();
+
+        let station_one = store.role_ids_for_resource(
+            "user-1", Some("installation-1"), "project-1", Some("station-1"),
+        ).unwrap();
+        assert_eq!(station_one, BTreeSet::from([
+            "avic_security_admin".to_owned(),
+            "engineer".to_owned(),
+            "viewer".to_owned(),
+        ]));
+
+        let station_two = store.role_ids_for_resource(
+            "user-1", Some("installation-1"), "project-1", Some("station-2"),
+        ).unwrap();
+        assert_eq!(station_two, BTreeSet::from([
+            "avic_security_admin".to_owned(),
+            "viewer".to_owned(),
+        ]));
+
+        let other_project = store.role_ids_for_resource(
+            "user-1", Some("installation-1"), "project-2", Some("station-1"),
+        ).unwrap();
+        assert_eq!(other_project, BTreeSet::from([
+            "avic_security_admin".to_owned(),
+        ]));
+
+        let other_installation = store.role_ids_for_resource(
+            "user-1", Some("installation-2"), "project-1", Some("station-1"),
+        ).unwrap();
+        assert!(other_installation.is_empty());
+    }
+
+    #[test]
+    fn disabled_user_cannot_resolve_resource_roles() {
+        let (_directory, store) = store();
+        create_user(&store);
+        store.set_user_enabled("user-1", false, "2026-12-11T00:01:00Z").unwrap();
+        assert!(matches!(
+            store.role_ids_for_resource("user-1", Some("installation-1"), "project-1", Some("station-1")),
+            Err(IdentityStoreError::UserDisabled)
+        ));
     }
 
     #[test]
