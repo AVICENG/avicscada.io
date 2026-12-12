@@ -477,12 +477,13 @@ mod tests {
             "user-1", "engineer.one", "Engineer One",
             "IndustrialAVIC2026", "2026-12-12T00:00:00Z",
         ).unwrap();
-        let issued = identities.create_session("user-1", 1_000_000, 300, 3_600).unwrap();
+        let now_unix = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let issued = identities.create_session("user-1", now_unix, 300, 3_600).unwrap();
         let authenticator = IdentityStoreBearerAuthenticator::new(identities, 300).unwrap();
 
         let headers = HeaderMap::from_iter([(
             axum::http::header::AUTHORIZATION,
-            HeaderValue::from_str(&format!("Bearer {}", issued.token)).unwrap(),
+            HeaderValue::try_from(format!("Bearer {}", issued.token)).unwrap(),
         )]);
         let principal = authenticator.authenticate(&headers).unwrap();
         assert_eq!(principal.subject, "user-1");
