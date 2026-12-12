@@ -15,6 +15,11 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
   assert.match(html, /event\.key===\"ArrowDown\"\|\|event\.key===\"ArrowUp\"/);
   assert.match(html, /event\.key===\"ArrowRight\"/);
   assert.match(html, /event\.key===\"ArrowLeft\"/);
+  assert.match(html, /const iconPaths=\{/);
+  assert.match(html, /function nodeIcon\(kind\)/);
+  assert.match(html, /data-kind="\x27\+esc\(node\.kind\)\+\x27"/);
+  assert.match(html, /\.tree-row \.glyph svg\{/);
+  assert.doesNotMatch(html, /const icons=\{project:/);
   const server = createServer((request, response) => {
     if (request.url === "/workbench") {
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
