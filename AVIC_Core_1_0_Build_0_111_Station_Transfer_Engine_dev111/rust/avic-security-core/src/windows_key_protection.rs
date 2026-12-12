@@ -9,6 +9,7 @@ use std::{
     fmt,
     ptr::{null, null_mut},
     slice,
+    sync::atomic::{compiler_fence, Ordering},
 };
 use zeroize::Zeroizing;
 
@@ -156,17 +157,31 @@ fn unprotect(input: &[u8]) -> Result<Zeroizing<Vec<u8>>, DpapiError> {
     if ok == 0 {
         return Err(DpapiError::UnprotectFailed);
     }
-    let result = if output.pb_data.is_null() {
+    let result = if output.pb_data.is_null() || output.cb_data == 0 {
         Err(DpapiError::UnprotectFailed)
     } else {
-        // SAFETY: DPAPI returned cb_data bytes at pb_data on success.
+        // SAFETY: DPAPI returned cb_data bytes at pb_data on success. Copy
+        // directly into zeroizing Rust memory before wiping the DPAPI buffer.
         Ok(Zeroizing::new(unsafe {
             slice::from_raw_parts(output.pb_data, output.cb_data as usize).to_vec()
         }))
     };
     if !output.pb_data.is_null() {
+        // DPAPI's LocalAlloc buffer contains plaintext key material. Wipe it
+        // with volatile writes before releasing it to the Windows heap.
+        unsafe { wipe_local_buffer(output.pb_data, output.cb_data as usize); }
         // SAFETY: DPAPI allocates output with the Windows local allocator.
         unsafe { LocalFree(output.pb_data as *mut c_void); }
     }
     result
+}
+
+/// Best-effort secure wipe for a DPAPI-owned plaintext allocation.
+/// Volatile writes prevent the compiler from eliding the clearing operation.
+unsafe fn wipe_local_buffer(buffer: *mut u8, length: usize) {
+    for offset in 0..length {
+        // SAFETY: caller guarantees the DPAPI allocation is valid for length bytes.
+        unsafe { buffer.add(offset).write_volatile(0); }
+    }
+    compiler_fence(Ordering::SeqCst);
 }
