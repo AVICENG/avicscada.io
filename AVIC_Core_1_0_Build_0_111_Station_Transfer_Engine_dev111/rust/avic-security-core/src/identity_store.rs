@@ -31,6 +31,7 @@ const DATABASE_SCHEMA_VERSION: u16 = 1;
 const ENCRYPTED_DATABASE_MAGIC: &[u8; 8] = b"AVICIDB1";
 const IDENTITY_DATABASE_CONTEXT_PREFIX: &str = "avic/identity-store/v1/";
 const MAX_DATABASE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_ENCRYPTED_DATABASE_BYTES: u64 = 80 * 1024 * 1024;
 const MAX_USERS: usize = 100_000;
 const MAX_ROLE_ASSIGNMENTS: usize = 500_000;
 const MAX_SESSIONS: usize = 500_000;
@@ -302,7 +303,8 @@ pub struct IdentityStore {
 }
 
 impl IdentityStore {
-    /// Open an existing database or atomically initialize an empty v1 database.
+    /// Legacy plaintext-only open for explicit migration and isolated tests.
+    /// Production services must use open_encrypted; encrypted files are rejected.
     /// The caller must provide a dedicated private parent directory. Existing
     /// directory permissions are never changed as a side effect of opening.
     /// A corrupt or newer database is never reset or silently downgraded.
@@ -756,7 +758,8 @@ impl IdentityStore {
         let mut file = options.open(&self.path)?;
         let metadata = file.metadata()?;
         verify_private_file_permissions(&metadata)?;
-        if metadata.len() > MAX_DATABASE_BYTES {
+        let maximum_file_size = if self.crypto.is_some() { MAX_ENCRYPTED_DATABASE_BYTES } else { MAX_DATABASE_BYTES };
+        if metadata.len() > maximum_file_size {
             return Err(IdentityStoreError::Corrupt("database exceeds size limit"));
         }
         let mut bytes = Vec::with_capacity(metadata.len() as usize);
