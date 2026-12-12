@@ -790,6 +790,65 @@ body[data-theme="dark"] .home-tool:hover{background:#383838}
 body[data-theme="dark"] .classic-nav .tree-row .glyph{filter:saturate(.9) brightness(1.2)}
 body[data-theme="dark"] .wb-menu:hover>summary,body[data-theme="dark"] .wb-menu[open]>summary{background:#344f68!important}
 </style>
+<style id="avic-niagara-classic-layout">
+/* AVIC classic Workbench layout: fixed Nav above Palette, white workspace. */
+:root{--left:300px;--dock-height:190px;--avic-blue:#2476b8;--avic-line:#c7d0d8;--avic-ink:#263746}
+html,body,.shell{background:#fff!important;color:var(--avic-ink)}
+.shell{grid-template-rows:28px 34px 24px minmax(0,1fr) 23px!important;background:#fff!important}
+.top{height:28px;min-height:28px;background:#fff!important;border-bottom:1px solid var(--avic-line)!important;padding:0 8px;gap:12px}
+.brand .mark{background:#347eae!important;color:white;border-radius:0}
+.menus{height:27px}.wb-menu,.wb-menu>summary{height:27px}
+.wb-menu>summary{padding:4px 10px!important;color:#34495b!important;font-size:12px}
+.wb-menu:hover>summary,.wb-menu[open]>summary{background:#e8f2fa!important;color:#155d91!important;border-color:transparent!important}
+.wb-menu-popup{background:#fff!important;border:1px solid #b9c8d5!important;box-shadow:0 4px 12px #24394b30!important}
+.wb-menu-popup button{color:#273b4d!important}.wb-menu-popup button:hover{background:#e5f1fa!important}
+.top-actions button{background:#fff!important;border:1px solid #c5d2dc!important;color:#315d7e!important}
+.toolbar{height:34px;min-height:34px;background:#fff!important;border-bottom:1px solid var(--avic-line)!important;padding:0 8px;gap:3px}
+.toolbar .tool-button{height:29px;min-width:30px;color:#376b91!important;border:1px solid transparent!important;background:transparent!important}
+.toolbar .tool-button:hover{background:#e7f2fa!important;border-color:#c3d9e9!important}
+.toolbar .tool-button svg{stroke-width:1.8}
+.project-field{color:#43586a}.project-field input{border:1px solid #b9c9d6!important;background:#fff!important}
+.locator-bar{height:24px;background:#f4f8fb!important;border-bottom:1px solid var(--avic-line)!important;color:#3e5d75}
+.locator-caption{color:#52728c}.locator-bar .crumb{color:#254c6c}.locator-context{color:#65849b}
+.body{grid-template-columns:minmax(0,var(--left)) 5px minmax(0,1fr)!important;background:#fff!important}
+.left-pane{display:flex!important;flex-direction:column;background:#fff!important;border-right:0;min-height:0}
+.classic-side-tools{height:22px;min-height:22px;display:flex;justify-content:flex-end;align-items:center;padding:0 4px;background:#f4f7f9;border-bottom:1px solid var(--avic-line)}
+#navigatorPanel{display:flex!important;flex:1 1 58%;min-height:100px;border-bottom:3px solid #c4d2dd;overflow:hidden}
+#palettePanel{display:flex!important;flex:1 1 42%;min-height:90px;overflow:hidden}
+#navigatorPanel[hidden],#palettePanel[hidden]{display:flex!important}
+.left-pane .classic-side-head{height:25px;min-height:25px;padding:0 8px;background:#edf3f7!important;border-bottom:1px solid #c8d5df!important;color:#294c68!important;font-size:11px;line-height:24px}
+.left-pane .classic-side-head span:nth-child(2){color:#66849b!important}
+.left-pane .tree-search,.left-pane .palette-search{padding:5px 7px;background:#fff!important;border-bottom:1px solid #e0e7ed}
+.left-pane .tree-search input,.left-pane .palette-search input{height:24px;background:#fff;border:1px solid #b8cbd9!important;border-radius:0!important;font-size:11px}
+.left-pane .tree{background:#fff!important;padding:4px 2px}
+.left-pane .tree-row{height:23px;min-height:23px;line-height:23px;border-radius:0!important;font-size:11px;color:#2d4050}
+.left-pane .tree-row:hover{background:#edf5fb!important}
+.left-pane .tree-row.selected{background:#d9ebf8!important;color:#164f79!important;outline:1px solid #b7d5e9!important}
+.left-pane .tree-row .glyph{width:17px;height:17px}
+.classic-nav .tree-row .glyph[data-kind="project"],.classic-nav .tree-row .glyph[data-kind$="_folder"]{color:#c28a2c!important}
+.classic-nav .tree-row .glyph[data-kind="station"]{color:#27885e!important}
+.classic-nav .tree-row .glyph[data-kind="network"],.classic-nav .tree-row .glyph[data-kind="networks_folder"]{color:#7958a6!important}
+.classic-nav .tree-row .glyph[data-kind="driver_instance"]{color:#168b9a!important}
+.classic-nav .tree-row .glyph[data-kind="device"]{color:#d17a28!important}
+.classic-nav .tree-row .glyph[data-kind="point"]{color:#31945d!important}
+.splitter{background:#d2dce4!important}.splitter:after{background:#9fb4c5!important}
+.center{background:#fff!important;grid-template-rows:27px minmax(120px,1fr) 5px minmax(0,var(--dock-height))!important}
+.workspace-tabs{height:27px;background:#edf3f7!important;border-bottom:1px solid #c5d2dc!important}
+.workspace-tabs .tab{height:27px;background:#edf3f7;color:#49677e;border-right:1px solid #ccd8e1}
+.workspace-tabs .tab.active{background:#fff!important;color:#1f669b!important;border-top:2px solid #3689c4!important;border-bottom:1px solid #fff!important}
+.canvas,.home-workspace,.property-sheet-workspace{background:#fff!important;color:#263746}
+.home-kicker,.home-section-label{color:#347eae!important}
+.home-tool{background:#fff!important;border:1px solid #d3dfe7!important;border-radius:0!important}
+.home-tool:hover{background:#edf6fc!important;border-color:#9fc4df!important}
+.dock{background:#fff!important}.dock-head{height:27px;min-height:27px;background:#edf3f7!important;border-bottom:1px solid #c5d2dc!important}
+.dock-tab{height:26px;background:transparent!important;color:#506a7e!important;border-right:1px solid #d4dfe7!important}
+.dock-tab.active{background:#fff!important;color:#17689f!important;border-bottom:2px solid #3288c2!important}
+.dock-content{background:#fff!important;color:#394f60}
+.status{background:#f4f8fb!important;border-top:1px solid #c7d4de!important;color:#4b6a80}
+.context-menu{background:#fff!important;border:1px solid #b8c9d6!important;border-radius:0!important}
+.context-menu button:hover{background:#e7f2fa!important}
+@media(max-width:760px){:root{--left:40vw}.left-pane .classic-side-head{font-size:10px}.left-pane .tree-row{font-size:10px}}
+</style>
 </head>
 <body>
 <div class="shell">
@@ -815,9 +874,9 @@ body[data-theme="dark"] .wb-menu:hover>summary,body[data-theme="dark"] .wb-menu[
 <div class="locator-bar" role="navigation" aria-label="Object locator"><span class="locator-caption">Путь</span><span class="crumb" id="location">Рабочая область / Проект не выбран</span><span class="locator-spacer"></span><span class="locator-context" id="locatorContext">Станция AVIC</span></div>
 <main class="body">
   <aside class="pane left-pane">
-    <div class="side-tabs" role="tablist" aria-label="Side Bar"><button class="side-tab active" data-side-tab="nav" role="tab" aria-selected="true">Дерево</button><button class="side-tab" data-side-tab="palette" role="tab" aria-selected="false">Палитра</button><button class="side-tab" data-side-tab="search" role="tab" aria-selected="false">Поиск</button><div class="side-tab-tools"><button class="icon-btn" id="collapseTree" title="Collapse Side Bar">−</button></div></div>
+    <div class="classic-side-tools"><button class="icon-btn" id="collapseTree" title="Свернуть дерево">−</button></div>
     <section id="navigatorPanel" class="side-panel classic-nav"><div class="classic-side-head"><span>Дерево</span><span id="treeCount">Инженерная структура</span></div><div class="tree-search"><input id="treeSearch" placeholder="Поиск по дереву…" aria-label="Поиск по дереву"></div><div class="tree" id="tree"><div class="tree-empty">Enter a Project ID and open the project</div></div></section>
-    <section id="palettePanel" class="side-panel palette-panel classic-palette" hidden><div class="classic-side-head"><span>Палитра</span><span class="classic-side-meta">Типы FBD</span></div><div class="palette-search"><input id="paletteSearch" type="search" placeholder="Найти компонент…" aria-label="Найти компонент" disabled></div><div class="palette-empty"><strong>Каталог типов FBD</strong><p>Здесь отображаются только типы, опубликованные системой типов FBD на Rust.</p><span>Каталог типов пока не подключён к Engineering API.</span></div></section>
+    <section id="palettePanel" class="side-panel palette-panel classic-palette"><div class="classic-side-head"><span>Палитра</span><span class="classic-side-meta">Типы FBD</span></div><div class="palette-search"><input id="paletteSearch" type="search" placeholder="Найти компонент…" aria-label="Найти компонент" disabled></div><div class="palette-empty"><strong>Каталог типов FBD</strong><p>Здесь отображаются только типы, опубликованные системой типов FBD на Rust.</p><span>Каталог типов пока не подключён к Engineering API.</span></div></section>
   </aside>
   <div class="splitter splitter-left" id="leftSplitter" role="separator" aria-label="Изменить ширину дерева" aria-orientation="vertical" tabindex="0"></div>
   <section class="pane center">
@@ -825,7 +884,7 @@ body[data-theme="dark"] .wb-menu:hover>summary,body[data-theme="dark"] .wb-menu[
     <div class="canvas" id="canvas"><section class="home-workspace"><div class="home-heading"><div><div class="home-kicker">AVIC ENGINEERING PLATFORM <span>·</span> RUST CORE</div><h1>Engineering Workbench</h1><p>Инженерная среда для конфигурации станции, сетей, устройств, точек и прикладной логики.</p></div><div class="home-state"><i class="dot"></i><span>Ожидание выбора проекта</span></div></div><section class="home-project"><div class="home-project-copy"><span class="home-section-label">НАЧАЛО РАБОТЫ</span><h2>Откройте инженерный проект</h2><p>Введите Project ID в верхней панели и нажмите Open. Структура проекта появится в Nav слева.</p></div><div class="home-project-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="M6 13h14l4 4h18v21H6zM6 13V9h15l4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="miter"/></svg></div></section><div class="home-section-head"><div><span class="home-section-label">ИНЖЕНЕРНЫЕ ПРЕДСТАВЛЕНИЯ</span><h2>Рабочие инструменты</h2></div><span class="home-section-note">Открываются в этой рабочей области</span></div><div class="home-tools"><button class="home-tool" data-view="logic"><span class="home-tool-icon">ƒx</span><span><strong>FBD / Logic</strong><small>Функциональные блоки и связи</small></span><b>›</b></button><button class="home-tool" data-view="graphics"><span class="home-tool-icon">▧</span><span><strong>Мнемосхемы</strong><small>Графические страницы станции</small></span><b>›</b></button><button class="home-tool" data-view="alarms"><span class="home-tool-icon">!</span><span><strong>Аварии и события</strong><small>Состояния и подтверждения</small></span><b>›</b></button><button class="home-tool" data-view="history"><span class="home-tool-icon">⌁</span><span><strong>История и тренды</strong><small>Архивные значения точек</small></span><b>›</b></button><button class="home-tool" data-view="schedule"><span class="home-tool-icon">▦</span><span><strong>Расписания</strong><small>Календарь и временные правила</small></span><b>›</b></button></div><div class="home-footer"><div><strong>01</strong><span><b>Проект</b><small>Откройте Project ID</small></span></div><i></i><div><strong>02</strong><span><b>Станция</b><small>Выберите узел в Nav</small></span></div><i></i><div><strong>03</strong><span><b>Работа</b><small>Откройте нужное представление</small></span></div></div></section></div>
     <div class="dock-splitter" id="dockSplitter" role="separator" aria-label="Изменить высоту консоли" aria-orientation="horizontal" tabindex="0"></div>
     <section class="dock" id="bottomDock">
-      <div class="dock-head"><span class="console-title">Консоль</span><button class="dock-tab active" data-dock="console">Консоль</button><button class="dock-tab" data-dock="watch">Наблюдение</button><button class="dock-tab" data-dock="journal">Журнал</button><div class="dock-tools"><button class="icon-btn" id="refreshWatch" title="Обновить точки" hidden>↻</button><button class="icon-btn" id="collapseDock" title="Свернуть консоль">−</button></div></div>
+      <div class="dock-head"><button class="dock-tab active" data-dock="console">Консоль</button><button class="dock-tab" data-dock="watch">Наблюдение</button><button class="dock-tab" data-dock="journal">Журнал</button><div class="dock-tools"><button class="icon-btn" id="refreshWatch" title="Обновить точки" hidden>↻</button><button class="icon-btn" id="collapseDock" title="Свернуть консоль">−</button></div></div>
       <div class="dock-content" id="dockContent"><div class="console-empty">Вывод диагностики появится здесь после подключения Rust Host.</div></div>
     </section>
   </section>
@@ -863,12 +922,11 @@ body[data-theme="dark"] .wb-menu:hover>summary,body[data-theme="dark"] .wb-menu[
  }
  function setupSidebarTabs(){
   const nav=$("navigatorPanel"),palette=$("palettePanel");
-  const activate=name=>{if(nav)nav.hidden=name!=="nav";if(palette)palette.hidden=name!=="palette";document.querySelectorAll("[data-side-tab]").forEach(b=>{const active=b.dataset.sideTab===name;b.classList.toggle("active",active);b.setAttribute("aria-selected",String(active))});if(name==="search"){if(nav)nav.hidden=false;setTimeout(()=> $("treeSearch")?.focus(),0)}};
-  document.querySelectorAll("[data-side-tab]").forEach(b=>b.addEventListener("click",()=>activate(b.dataset.sideTab)));
-  activate("nav");
+  if(nav)nav.hidden=false;
+  if(palette)palette.hidden=false;
   $("toolbarProperties")?.addEventListener("click",()=>{showPropertySheet();if(state.selected){const node=state.nodes.get(state.selected);if(node)renderInspector(node)}});
   $("toolbarWatch")?.addEventListener("click",()=>switchDock("watch"));
-}
+ }
  function setupSplitters(){
    const body=document.querySelector(".body");
    function attach(id,cssVar,min,max,initial,direction){
