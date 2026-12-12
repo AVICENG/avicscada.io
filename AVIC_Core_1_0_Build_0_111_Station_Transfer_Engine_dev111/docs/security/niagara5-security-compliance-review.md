@@ -100,6 +100,18 @@ A primitive or design document alone does not count as an implemented workflow.
     revocation, and complete audit. Do not open unsolicited inbound controller
     ports solely to enable remote engineering.
 
+## Windows IdentityStore fail-closed change
+
+At commit `a5d435942ab56a59b198c43dfba226abe6faabc2`, the production non-Unix
+permission verifier no longer returns success without checking a security
+descriptor. It now rejects IdentityStore access until native Windows
+handle-based owner/SID and DACL verification is implemented. The limited
+regular-file check is compiled only for test binaries and is not acceptance
+evidence. This is a fail-closed availability gate, not completed DACL
+enforcement. Windows production IdentityStore remains unavailable; directory
+durability, restrictive ACL creation, reparse-point protection, and negative
+Windows DACL tests remain open.
+
 ## Current PR #257 conclusion
 
 PR #257 is a useful initial HTTPS/security foundation, not a Niagara 5 security
