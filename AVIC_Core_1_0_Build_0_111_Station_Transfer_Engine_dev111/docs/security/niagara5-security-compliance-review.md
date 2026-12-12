@@ -51,7 +51,7 @@ partner documentation before asserting any unlisted N5 default.
 | TLS protocol/cipher policy | Niagara Remote documents TLS 1.2+ and recommends TLS 1.3 | AVIC currently relies on rustls/axum-server defaults; no verified AVIC integration tests proving negotiated TLS 1.2/1.3 policy, cipher policy, or rejection of legacy versions | 20% |
 | Certificate lifecycle | Niagara Cyber Defense describes certificate status visibility across stations; detailed certificate workflows in available guides are N4 unless separately confirmed | AVIC has certificate metadata, owner identity, SAN bounds, fingerprint shape, validity states and opaque key handle; no X.509 parsing/chain/SAN cryptographic validation, CSR, CA workflow, persistent inventory, revocation checking, or atomic live reload | 15% |
 | Private-key protection | N5-specific public details are insufficient to claim a particular local key-store implementation | AES-256-GCM SecretStore primitive exists; Linux kernel keyring adapter is volatile; TPM2 durable unsealing not implemented; Windows DPAPI primitive exists but DACL/persistent provider not implemented | 20% |
-| Identity database encryption | No public N5 evidence found that establishes exact at-rest database format or cipher | IdentityStore still reads/writes plaintext JSON; AES-GCM is not integrated. Encrypted IdentityStore persistence readiness is 0% | 0% |
+| Identity database encryption | No public N5 evidence found that establishes exact at-rest database format or cipher | `open_encrypted()` uses versioned AES-256-GCM SecretStore envelopes, installation-bound AAD, and rejects plaintext in production; tests cover encrypted reopen, tampering, context mismatch, and explicit migration. Platform key durability and Windows file ACLs remain incomplete. | Implemented primitive + store integration; platform acceptance pending |
 | MFA for remote access | Niagara Remote explicitly requires MFA before remote session; station credentials are also required | No complete MFA enrollment/challenge/recovery/step-up flow evidenced in this PR | 0% |
 | Station-level RBAC | Niagara Remote documents fine-grained station-level role access | AVIC has scoped role-assignment primitives in adjacent security work; end-to-end HTTPS route authorization and tested Station/Project/Installation enforcement are not proven by this PR | 20% |
 | Security audit / posture dashboard | Niagara Cyber Defense documents security audit history and a dashboard covering non-secure services, certificates and module signatures; this is general Niagara Framework evidence, not all N5-new | AVIC Engineering Host has an audit chain initialized and verified at startup; no complete equivalent security posture dashboard or all security event coverage evidenced | 20% |
@@ -78,12 +78,12 @@ A primitive or design document alone does not count as an implemented workflow.
    DPAPI plus restrictive DACL enforcement before claiming protected key
    persistence. The Linux kernel keyring is a volatile runtime keyring, not
    the durable root of trust.
-5. Encrypt IdentityStore at rest using versioned AES-256-GCM envelopes and
+5. Preserve the implemented versioned AES-256-GCM IdentityStore envelope and
    stable associated-data context. Missing/wrong key, tampering, and unknown
    format must fail closed; an existing unreadable database must never be
-   replaced by an empty database. Plaintext migration must be explicit,
+   replaced by an empty database. Keep plaintext migration explicit,
    transactional, backed up, reopened, authenticated and verified before
-   replacement.
+   replacement. Complete durable platform key lifecycle and filesystem ACLs.
 6. Add MFA/step-up authentication for remote engineering and sensitive
    certificate/license/role operations. Keep station-local authentication
    distinct from cloud/portal authentication.
@@ -160,3 +160,10 @@ For AVIC, that means:
   must include signer identity, trust policy, revocation and anti-rollback.
 - Mixed-version migration needs an explicit compatibility matrix and staged
   migrator. Do not promise automatic import of arbitrary old project content.
+
+
+## Windows DACL code-level finding (exact current source)
+
+The current `identity_store.rs` still contains `#[cfg(not(unix))] fn verify_private_file_permissions(_metadata) -> Ok(())`. On Windows this branch accepts file metadata without inspecting the security descriptor. The Windows ACL design document is only a contract; it is not enforcement. In addition, `sync_directory` is currently a Windows no-op. Therefore Windows IdentityStore filesystem security and durability remain **NOT ACCEPTED**, even though the current Windows CI passes the existing test suite. Passing CI does not establish DACL correctness when the tests do not exercise the required ACL policy.
+
+Required implementation before acceptance: handle-based owner/DACL inspection and restrictive ACL creation for the parent directory, database, lock, backup and temp file; reject null/absent DACL, broad principals, unsupported ACEs, owner mismatch and reparse substitution; provide real Windows durability semantics or explicitly document and test the supported guarantee. Add Windows tests under a non-elevated service identity, including negative ACL cases and migration/crash recovery. Keep Windows storage security readiness at 0% until these tests pass.
