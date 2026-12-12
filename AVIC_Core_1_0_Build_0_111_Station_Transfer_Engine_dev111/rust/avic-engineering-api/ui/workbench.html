@@ -725,7 +725,7 @@ body[data-theme="dark"] .home-tool:hover{background:#383838}
 <script>
 (()=> {
  const $=id=>document.getElementById(id);
- const state={project:"",nodes:new Map(),expanded:new Set(),selected:null,station:null,watchRequestId:0,watchLoading:false,watchTimer:null,loading:false,lang:localStorage.getItem("avic-workbench-language")==="en"?"en":"ru",treeCollapsed:false,dockCollapsed:false,dockTab:"inspector"};
+ const state={project:"",nodes:new Map(),expanded:new Set(),selected:null,station:null,watchRequestId:0,watchLoading:false,watchTimer:null,loading:false,lang:localStorage.getItem("avic-workbench-language")==="en"?"en":"ru",treeCollapsed:false,dockCollapsed:false,dockTab:"console"};
  const iconPaths={project:'<path d="M3 5.5h10l2 2H21v11H3z"/><path d="M3 8h18"/>',applications_folder:'<path d="M3 6h7l2 2h9v11H3z"/><path d="M7 11h10M7 14h7"/>',application:'<rect x="4" y="3" width="16" height="18"/><path d="M8 7h8M8 11h8M8 15h5"/>',fbd_folder:'<path d="M3 6h7l2 2h9v11H3z"/><path d="M7 13h3l2-3 3 6 2-3h2"/>',pages_folder:'<path d="M3 6h7l2 2h9v11H3z"/><path d="M7 11h10v5H7z"/>',page:'<path d="M5 3h10l4 4v14H5z"/><path d="M15 3v5h4M8 12h8M8 16h8"/>',blocks_folder:'<path d="M3 6h7l2 2h9v11H3z"/><path d="M7 11h4v4H7zM14 11h4v4h-4z"/>',block:'<rect x="5" y="5" width="14" height="14"/><path d="M2 9h3M2 15h3M19 9h3M19 15h3M9 2v3M15 2v3M9 19v3M15 19v3"/>',connections_folder:'<path d="M3 6h7l2 2h9v11H3z"/><path d="M7 13h10m-3-3 3 3-3 3"/>',connection:'<circle cx="5" cy="12" r="2"/><circle cx="19" cy="12" r="2"/><path d="M7 12h10m-4-4 4 4-4 4"/>',station:'<rect x="4" y="3" width="16" height="18"/><path d="M8 7h8M8 11h8M8 15h3M15 15h1"/>',networks_folder:'<path d="M3 6h7l2 2h9v11H3z"/><path d="M8 13h8m-4-3v6"/>',network:'<circle cx="12" cy="12" r="2.5"/><circle cx="5" cy="6" r="1.7"/><circle cx="19" cy="6" r="1.7"/><circle cx="5" cy="18" r="1.7"/><circle cx="19" cy="18" r="1.7"/><path d="m10 10-4-3m8 3 4-3m-8 5-4 4m8-4 4 4"/>',driver_instance:'<path d="M4 8h12l-3-3m3 3-3 3M20 16H8l3-3m-3 3 3 3"/>',device:'<rect x="4" y="3" width="16" height="18"/><path d="M8 7h8v6H8zM8 17h2m4 0h2"/>',points_folder:'<path d="M3 6h7l2 2h9v11H3z"/><circle cx="9" cy="13" r="1.5"/><circle cx="16" cy="13" r="1.5"/><path d="M10.5 13h4"/>',virtual_points_folder:'<path d="M3 6h7l2 2h9v11H3z"/><path d="M8 14h8m-4-4v8"/>',derived_points_folder:'<path d="M3 6h7l2 2h9v11H3z"/><path d="m8 15 3-5 3 5 3-5"/>',point:'<circle cx="12" cy="12" r="5"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/>',discovery_inbox_folder:'<path d="M3 6h7l2 2h9v11H3z"/><circle cx="12" cy="13" r="3"/><path d="m14.2 15.2 2 2"/>',discovery_observation:'<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5M8 10.5h5m-2.5-2.5v5"/>'};
  function nodeIcon(kind){const path=iconPaths[kind]||'<path d="M4 4h16v16H4z"/><path d="M8 12h8"/>';return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">'+path+'</svg>'}
 
@@ -740,7 +740,14 @@ body[data-theme="dark"] .home-tool:hover{background:#383838}
    root.querySelectorAll?.("[placeholder],[title],[aria-label]").forEach(el=>["placeholder","title","aria-label"].forEach(attr=>{const value=el.getAttribute(attr);if(value){const ru=reverseDictionary[value]||value;el.setAttribute(attr,english?(dictionary[ru]||ru):ru)}}));
    document.documentElement.lang=state.lang;$("languageToggle").textContent=english?"RU":"EN";$("languageToggle").title=english?"Switch to Russian":"Switch to English";
  }
- function setupSidebarTabs(){const nav=$("navigatorPanel"),palette=$("palettePanel");if(nav)nav.hidden=false;if(palette)palette.hidden=false;}
+ function setupSidebarTabs(){
+  const nav=$("navigatorPanel"),palette=$("palettePanel");
+  const activate=name=>{if(nav)nav.hidden=name!=="nav";if(palette)palette.hidden=name!=="palette";document.querySelectorAll("[data-side-tab]").forEach(b=>{const active=b.dataset.sideTab===name;b.classList.toggle("active",active);b.setAttribute("aria-selected",String(active))});if(name==="search"){if(nav)nav.hidden=false;setTimeout(()=> $("treeSearch")?.focus(),0)}};
+  document.querySelectorAll("[data-side-tab]").forEach(b=>b.addEventListener("click",()=>activate(b.dataset.sideTab)));
+  activate("nav");
+  $("toolbarProperties")?.addEventListener("click",()=>{showPropertySheet();if(state.selected){const node=state.nodes.get(state.selected);if(node)renderInspector(node)}});
+  $("toolbarWatch")?.addEventListener("click",()=>switchDock("watch"));
+}
  function setupSplitters(){
    const body=document.querySelector(".body");
    function attach(id,cssVar,min,max,initial,direction){
@@ -773,7 +780,20 @@ body[data-theme="dark"] .home-tool:hover{background:#383838}
  function saveLayout(){try{localStorage.setItem("avic-workbench-layout",JSON.stringify({left:getComputedStyle(document.documentElement).getPropertyValue("--left").trim(),dock:getComputedStyle(document.documentElement).getPropertyValue("--dock-height").trim(),treeCollapsed:state.treeCollapsed,dockCollapsed:state.dockCollapsed,lang:state.lang,dockTab:state.dockTab}))}catch(_){}}
  function loadLayout(){try{const v=JSON.parse(localStorage.getItem("avic-workbench-layout")||"null");if(!v)return;if(/^\d+(px)?$/.test(v.left||""))document.documentElement.style.setProperty("--left",v.left.endsWith("px")?v.left:v.left+"px");if(/^\d+(px)?$/.test(v.dock||""))document.documentElement.style.setProperty("--dock-height",v.dock.endsWith("px")?v.dock:v.dock+"px");state.treeCollapsed=!!v.treeCollapsed;state.dockCollapsed=!!v.dockCollapsed;if(v.lang==="ru"||v.lang==="en")state.lang=v.lang;document.querySelector(".body").classList.toggle("tree-collapsed",state.treeCollapsed);document.querySelector(".center").classList.toggle("dock-collapsed",state.dockCollapsed);$("collapseTree").textContent=state.treeCollapsed?"+":"−";$("collapseDock").textContent=state.dockCollapsed?"+":"−";if(v.dockTab)switchDock(v.dockTab==="inspector"?"console":v.dockTab)}catch(_){}}
  function stopWatchPolling(){if(state.watchTimer!==null){clearInterval(state.watchTimer);state.watchTimer=null}}
- function switchDock(tab){stopWatchPolling();state.dockTab=tab;document.querySelectorAll("[data-dock]").forEach(b=>b.classList.toggle("active",b.dataset.dock===tab));$("refreshWatch").hidden=tab!=="watch";if(tab==="inspector"){$("dockContent").innerHTML='<div class="inspector" id="inspector"><div class="inspector-section"><div class="hint">Выберите объект в дереве, чтобы увидеть его идентификатор, тип, ревизию и доступные операции.</div></div></div>';if(state.selected){const node=state.nodes.get(state.selected);if(node)renderInspector(node)}}else if(tab==="watch"){renderWatchShell();loadWatch();state.watchTimer=setInterval(()=>{if(state.dockTab==="watch")loadWatch()},1000)}else $("dockContent").innerHTML='<div class="dock-placeholder">Журнал: события интерфейса, операции станции и диагностика будут подключены к Rust Event / Audit API. Исторические записи пока не имитируются.</div>';applyLanguage();saveLayout()}
+ function showPropertySheet(){
+  $("activeTab").textContent=state.lang==="en"?"Property Sheet":"Свойства";
+  $("canvas").innerHTML='<section class="property-sheet-workspace"><div class="property-sheet-heading"><strong>Property Sheet</strong><span>Selected object</span></div><div class="inspector" id="inspector"><div class="inspector-section"><div class="hint">Select an object in Nav to inspect its properties.</div></div></div></section>';
+  applyLanguage();
+ }
+ function switchDock(tab){
+  if(tab==="inspector"){showPropertySheet();if(state.selected){const node=state.nodes.get(state.selected);if(node)renderInspector(node)}return}
+  stopWatchPolling();state.dockTab=tab;
+  document.querySelectorAll("[data-dock]").forEach(b=>b.classList.toggle("active",b.dataset.dock===tab));$("refreshWatch").hidden=tab!=="watch";
+  if(tab==="watch"){renderWatchShell();loadWatch();state.watchTimer=setInterval(()=>{if(state.dockTab==="watch")loadWatch()},1000)}
+  else if(tab==="journal")$("dockContent").innerHTML='<div class="dock-placeholder">Journal output will be connected to the Rust Event / Audit API. Historical records are not simulated.</div>';
+  else $("dockContent").innerHTML='<div class="console-empty">Console output will appear here when the Rust host publishes diagnostics.</div>';
+  applyLanguage();saveLayout();
+ }
  function renderWatchShell(){$("dockContent").innerHTML='<div class="watch-toolbar"><span id="watchStation">Станция не выбрана</span><span id="watchRuntime"></span><span>Автообновление: 1 с</span></div><div id="watchBody" class="watch-empty">Выберите станцию в дереве для наблюдения точек.</div>';applyLanguage()}
   function formatNs(ns){if(ns===null||ns===undefined)return"—";const ms=Number(ns)/1e6;if(!Number.isFinite(ms))return"—";return new Date(ms).toLocaleString()}
   function formatValue(value){if(value===null||value===undefined)return"Нет значения";if(typeof value==="string")return value;if(typeof value==="object")return JSON.stringify(value);return String(value)}
@@ -801,6 +821,7 @@ body[data-theme="dark"] .home-tool:hover{background:#383838}
  }
  let activeInspectorWidget=null;
  function renderInspector(node){
+  if(!$("inspector"))showPropertySheet();
   const host=$("inspector");if(!host)return;
   if(activeInspectorWidget)activeInspectorWidget.destroy();
   activeInspectorWidget=new AvicPropertySheetWidget().initialize(host).load(node);
@@ -1177,7 +1198,8 @@ document.addEventListener("click",e=>{if(!e.target.closest("#contextMenu")&&!e.t
   if(action==="open-project")document.getElementById("projectId")?.focus();
   if(action==="refresh")document.getElementById("refresh")?.click();
   if(action==="focus-search")document.getElementById("treeSearch")?.focus();
-  if(action==="inspector"||action==="watch"||action==="journal")document.querySelector('[data-dock="'+action+'"]')?.click();
+  if(action==="inspector")document.getElementById("toolbarProperties")?.click();
+  if(action==="watch"||action==="journal")document.querySelector('[data-dock="'+action+'"]')?.click();
   if(action==="about"){const tab=document.getElementById("activeTab");if(tab)tab.textContent="About AVIC Workbench";const canvas=document.getElementById("canvas");if(canvas)canvas.innerHTML='<div class="selection-view"><h2>AVIC Engineering Workbench</h2><p class="sub">Rust-owned engineering environment · HTML5 client</p><p>Protocol workers are supervised by Rust. This interface does not call workers directly.</p></div>'}
  }));
  document.addEventListener("click",event=>{if(!event.target.closest(".wb-menu"))document.querySelectorAll(".wb-menu[open]").forEach(menu=>menu.removeAttribute("open"))});
