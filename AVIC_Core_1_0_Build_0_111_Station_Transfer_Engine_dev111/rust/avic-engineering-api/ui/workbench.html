@@ -37,6 +37,72 @@
 .dm-result{line-height:1.55}
 .dm-tab:focus-visible{outline:2px solid #477ba5;outline-offset:2px}
 @media(max-width:760px){.dm-property{grid-template-columns:1fr;gap:3px}.dm-source{text-align:left}.dm-tab{padding:7px 8px}}
+
+/* AVIC Workbench theme tokens.
+   Niagara 5 reference: updated light/dark themes are confirmed; exact proprietary
+   palette values are not publicly specified. These are AVIC theme tokens, not copied assets. */
+:root{
+ color-scheme:light;
+ --bg:#e9edf1;--panel:#f8f9fa;--line:#c8d0d8;--ink:#202a34;--muted:#667482;
+ --soft:#e7edf2;--select:#d8e5f0;--blue:#315f85;--green:#347b59;
+ --surface-raised:#ffffff;--surface-header:#e8edf2;--surface-work:#f4f6f8;
+ --surface-hover:#eaf0f5;--surface-selected:#dce8f2;--surface-input:#fff;
+ --accent:#315f85;--accent-soft:#e0eaf2;--warning:#a9772e;--danger:#a84640;
+}
+body{background:var(--bg);color:var(--ink)}
+.shell,.body{background:var(--bg)}
+.top,.pane,.dock,.canvas,.discovery-panel,.dm-table-panel,.dm-advanced{background:var(--surface-raised)}
+.toolbar,.workspace-tabs,.side-tabs,.dock-head,.watch-table th,.dm-table th{background:var(--surface-header)}
+.status{background:var(--surface-header);color:var(--muted)}
+.splitter,.dock-splitter{background:var(--line)}
+.menus button:hover,.top-actions button:hover,.toolbar button:hover,.tree-row:hover,
+.context-menu button:hover,.quick button:hover,.dm-table tbody tr:hover{background:var(--surface-hover)}
+.tree-row.selected,.dm-table tr.selected{background:var(--surface-selected)!important;color:var(--ink)}
+.primary,.dock-tab.active,.dm-actions .dm-primary{background:var(--accent-soft)!important;color:#244b70!important;border-color:#c3d2df!important}
+.side-tab.active,.tab.active{color:var(--accent);border-bottom-color:var(--accent)}
+.tree-row .glyph,.tree-row.selected .glyph{color:var(--accent)}
+.tree-row .toggle,.tree-row .kind{color:var(--muted)}
+.project-field input,.tree-search input,.palette-search input,.dm-filter{background:var(--surface-input);color:var(--ink);border-color:var(--line)}
+.context-menu{background:var(--surface-raised);border-color:var(--line)}
+.context-menu button{background:var(--surface-raised);color:var(--ink)}
+.discovery-result,.dm-result{background:var(--surface-work);border-color:var(--line);color:var(--muted)}
+.palette-empty span{background:#f4efe4;color:#765c2c}
+.dm-count{background:var(--surface-header);color:var(--muted)}
+.dm-state{background:var(--surface-header);color:var(--muted)}
+body[data-theme="dark"]{
+ color-scheme:dark;
+ --bg:#171c22;--panel:#202730;--line:#394550;--ink:#e3e9ef;--muted:#a3afbb;
+ --soft:#2b3540;--select:#30485d;--blue:#8eb7d8;--green:#72bd91;
+ --surface-raised:#202730;--surface-header:#252e38;--surface-work:#1b222a;
+ --surface-hover:#303b46;--surface-selected:#30485d;--surface-input:#1b222a;
+ --accent:#8eb7d8;--accent-soft:#2b4052;--warning:#d2a65e;--danger:#e18a83;
+}
+body[data-theme="dark"] .top,body[data-theme="dark"] .pane,body[data-theme="dark"] .dock,
+body[data-theme="dark"] .canvas,body[data-theme="dark"] .discovery-panel,
+body[data-theme="dark"] .dm-table-panel,body[data-theme="dark"] .dm-advanced,
+body[data-theme="dark"] .context-menu,body[data-theme="dark"] .context-menu button,
+body[data-theme="dark"] .quick button,body[data-theme="dark"] .dm-toolbar,
+body[data-theme="dark"] .dm-driver-state,body[data-theme="dark"] .dm-actions button{
+ background:var(--surface-raised);color:var(--ink);border-color:var(--line)
+}
+body[data-theme="dark"] .toolbar,body[data-theme="dark"] .workspace-tabs,
+body[data-theme="dark"] .side-tabs,body[data-theme="dark"] .dock-head,
+body[data-theme="dark"] .watch-table th,body[data-theme="dark"] .dm-table th,
+body[data-theme="dark"] .status{background:var(--surface-header);color:var(--muted)}
+body[data-theme="dark"] .project-field input,body[data-theme="dark"] .tree-search input,
+body[data-theme="dark"] .palette-search input,body[data-theme="dark"] .dm-filter,
+body[data-theme="dark"] .discovery-probe{background:var(--surface-input);color:var(--ink);border-color:var(--line)}
+body[data-theme="dark"] .primary,body[data-theme="dark"] .dock-tab.active,
+body[data-theme="dark"] .dm-actions .dm-primary{background:var(--accent-soft)!important;color:var(--ink)!important;border-color:var(--line)!important}
+body[data-theme="dark"] .tree-row.selected,body[data-theme="dark"] .dm-table tr.selected{background:var(--surface-selected)!important;color:var(--ink)}
+body[data-theme="dark"] .discovery-result,body[data-theme="dark"] .dm-result,
+body[data-theme="dark"] .dm-count,body[data-theme="dark"] .dm-state{background:var(--surface-work);color:var(--muted);border-color:var(--line)}
+body[data-theme="dark"] .palette-empty span{background:#443a29;color:#e3c58e}
+body[data-theme="dark"] .quality.good{color:#83c99d}
+body[data-theme="dark"] .quality.uncertain{color:#e0b66f}
+body[data-theme="dark"] .quality.bad,body[data-theme="dark"] .quality.comm_lost{color:#ed9690}
+#themeToggle{min-width:105px}
+
 </style>
 <style id="avic-square-engineering-ui">
 /* Niagara-reference geometry requirement: engineering surfaces are rectangular.
@@ -58,7 +124,7 @@
   <nav class="menus" aria-label="Главное меню">
     <button data-view="project">Проект</button><button data-view="station">Станция</button><button data-view="logic">FBD</button><button data-view="graphics">Мнемосхемы</button><button data-view="alarms">Аварии</button><button data-view="history">Тренды</button><button data-view="schedule">Расписания</button><button data-view="services">Сервисы</button>
   </nav>
-  <div class="top-actions"><button id="languageToggle" title="Switch language">EN</button><button class="hide-mobile" id="refresh">Обновить</button><button aria-label="Справка">?</button><div class="user-dot" title="Инженер">И</div></div>
+  <div class="top-actions"><button id="themeToggle" title="Переключить светлую/тёмную тему" aria-label="Переключить тему">Тема: светлая</button><button id="languageToggle" title="Switch language">EN</button><button class="hide-mobile" id="refresh">Обновить</button><button aria-label="Справка">?</button><div class="user-dot" title="Инженер">И</div></div>
 </header>
 <div class="toolbar">
   <div class="crumb" id="location">Рабочая среда / Проект не выбран</div><div class="toolbar-spacer"></div>
@@ -407,6 +473,18 @@ document.addEventListener("click",e=>{if(!e.target.closest("#contextMenu")&&!e.t
  $("treeSearch").addEventListener("keydown",async e=>{if(e.key!=="Enter"||!state.project)return;const q=e.target.value.trim();if(!q)return;try{const rows=await request('/api/v1/projects/'+encodeURIComponent(state.project)+'/tree/search?q='+encodeURIComponent(q)+'&limit=100');$("tree").innerHTML="";rows.forEach(n=>{state.nodes.set(n.node_id,n);$("tree").appendChild(renderNode(n))});$("treeCount").textContent=rows.length+" результатов";applyLanguage()}catch(err){setConnection(false,err.message)}});
  const views={project:["Проект","Структура проекта, приложения, станции и инженерные ресурсы."],station:["Станция","Конфигурация станции, сети, драйверы, устройства и точки."],logic:["FBD / Logic","Редактор функциональных блок-схем, типизированные порты, связи и проверка."],graphics:["Мнемосхемы","Графические страницы, SVG-символы, динамические привязки и состояния."],alarms:["Аварии и события","Активные тревоги, подтверждения, переходы состояний и журнал событий."],history:["История и тренды","Исторические значения точек, графики, диапазоны и архивные запросы."],schedule:["Расписания","Календарные события, исключения, временные зоны и расписания станции."],services:["Сервисы","Службы станции: пользователи, безопасность, сеть, синхронизация времени и уведомления."]};
  document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>{const v=views[b.dataset.view];if(v)setWorkspace(v[0],v[1])}));
+ 
+ const themeButton=$("themeToggle");
+ const applyTheme=theme=>{
+   const selected=theme==="dark"?"dark":"light";
+   document.body.dataset.theme=selected;
+   if(themeButton){themeButton.textContent=selected==="dark"?"Тема: тёмная":"Тема: светлая";themeButton.setAttribute("aria-pressed",String(selected==="dark"))}
+   try{localStorage.setItem("avic-workbench-theme",selected)}catch(_){}
+ };
+ let savedTheme="light";try{savedTheme=localStorage.getItem("avic-workbench-theme")||"light"}catch(_){}
+ applyTheme(savedTheme);
+ themeButton?.addEventListener("click",()=>applyTheme(document.body.dataset.theme==="dark"?"light":"dark"));
+
  loadLayout();setupSidebarTabs();setupSplitters();applyLanguage();
  const params=new URLSearchParams(location.search);if(params.get("project")){$("projectId").value=params.get("project");openProject()}
 })();
