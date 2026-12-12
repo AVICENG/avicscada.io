@@ -1931,6 +1931,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn workbench_bootstrap_and_fbd_catalog_are_authenticated_rust_reads() {
+        let (app, _root) = fixture_router();
+        let response = authorized(app.clone())
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/current")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let current: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(current["available"], true);
+        assert_eq!(current["project_id"], "site-a");
+        assert_eq!(current["project_name"], "Site A");
+
+        let response = authorized(app.clone())
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/fbd/types")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let catalog: Vec<serde_json::Value> = serde_json::from_slice(&body).unwrap();
+        assert!(catalog.iter().any(|item| item["type_id"] == "avic.logic.and"));
+        assert!(catalog.iter().any(|item| item["type_id"] == "avic.math.add"));
+        assert!(catalog.iter().all(|item| item["version"].as_u64().unwrap_or(0) > 0));
+        assert!(catalog.iter().all(|item| item["ports"].is_array()));
+
+        let response = app
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/fbd/types")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
     async fn discovery_inbox_requires_driver_configure_scope() {
         let (app, _root) = fixture_router();
         let principal = EngineeringPrincipal::new(
