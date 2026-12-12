@@ -107,6 +107,33 @@ enum Command {
         session_id: String,
         response: SyncSender<Result<TrustedWorkerIngressBinding, StationDataPlaneError>>,
     },
+    RegisterAcquisitionPlan {
+        plan: crate::acquisition_plan::StationAcquisitionPlanV1,
+        binding: TrustedWorkerIngressBinding,
+        bacnet_device_instance: Option<u32>,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
+    PollAcquisitionJobs {
+        max_jobs: usize,
+        response: SyncSender<
+            Result<Vec<crate::acquisition_scheduler::AcquisitionJob>, StationDataPlaneError>,
+        >,
+    },
+    ExpireAcquisitionJobs {
+        response: SyncSender<
+            Result<Vec<crate::acquisition_scheduler::ExpiredAcquisition>, StationDataPlaneError>,
+        >,
+    },
+    CompleteAcquisitionJob {
+        task_id: String,
+        dispatch_sequence: u64,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
+    RejectAcquisitionJob {
+        task_id: String,
+        dispatch_sequence: u64,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
     RevokeBinding {
         session_id: String,
         response: SyncSender<Result<(), StationDataPlaneError>>,
@@ -297,6 +324,53 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .activate_binding(session_id.to_owned(), self.timeout)
             .map_err(|_| "station_runtime_binding_activate_failed")
     }
+    fn register_acquisition_plan(
+        &self,
+        plan: crate::acquisition_plan::StationAcquisitionPlanV1,
+        binding: TrustedWorkerIngressBinding,
+        bacnet_device_instance: Option<u32>,
+    ) -> Result<(), &'static str> {
+        self.client
+            .register_acquisition_plan(plan, binding, bacnet_device_instance, self.timeout)
+            .map_err(|_| "station_runtime_acquisition_plan_register_failed")
+    }
+    fn poll_acquisition_jobs(
+        &self,
+        max_jobs: usize,
+    ) -> Result<Vec<crate::acquisition_scheduler::AcquisitionJob>, &'static str> {
+        self.client
+            .poll_acquisition_jobs(max_jobs, self.timeout)
+            .map_err(|_| "station_runtime_acquisition_poll_failed")
+    }
+
+    fn expire_acquisition_jobs(
+        &self,
+    ) -> Result<Vec<crate::acquisition_scheduler::ExpiredAcquisition>, &'static str> {
+        self.client
+            .expire_acquisition_jobs(self.timeout)
+            .map_err(|_| "station_runtime_acquisition_expiry_failed")
+    }
+
+    fn complete_acquisition_job(
+        &self,
+        task_id: &str,
+        dispatch_sequence: u64,
+    ) -> Result<(), &'static str> {
+        self.client
+            .complete_acquisition_job(task_id.to_owned(), dispatch_sequence, self.timeout)
+            .map_err(|_| "station_runtime_acquisition_completion_failed")
+    }
+
+    fn reject_acquisition_job(
+        &self,
+        task_id: &str,
+        dispatch_sequence: u64,
+    ) -> Result<(), &'static str> {
+        self.client
+            .reject_acquisition_job(task_id.to_owned(), dispatch_sequence, self.timeout)
+            .map_err(|_| "station_runtime_acquisition_rejection_failed")
+    }
+
     fn revoke_binding(&self, session_id: &str) -> Result<(), &'static str> {
         self.client
             .revoke_binding(session_id.to_owned(), self.timeout)
@@ -505,6 +579,95 @@ impl StationRuntimeControlClient {
     }
 
     /// Mark the binding Revoking; confirmation of OS process reap is separate.
+    pub(crate) fn register_acquisition_plan(
+        &self,
+        plan: crate::acquisition_plan::StationAcquisitionPlanV1,
+        binding: TrustedWorkerIngressBinding,
+        bacnet_device_instance: Option<u32>,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        if timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::RegisterAcquisitionPlan {
+            plan,
+            binding,
+            bacnet_device_instance,
+            response: tx,
+        })?;
+        rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
+    pub(crate) fn poll_acquisition_jobs(
+        &self,
+        max_jobs: usize,
+        timeout: Duration,
+    ) -> Result<Vec<crate::acquisition_scheduler::AcquisitionJob>, StationDataPlaneError> {
+        if max_jobs == 0
+            || max_jobs > crate::acquisition_scheduler::MAX_JOBS_PER_POLL
+            || timeout.is_zero()
+        {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::PollAcquisitionJobs {
+            max_jobs,
+            response: tx,
+        })?;
+        rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
+    pub(crate) fn expire_acquisition_jobs(
+        &self,
+        timeout: Duration,
+    ) -> Result<Vec<crate::acquisition_scheduler::ExpiredAcquisition>, StationDataPlaneError> {
+        if timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::ExpireAcquisitionJobs { response: tx })?;
+        rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
+    pub(crate) fn complete_acquisition_job(
+        &self,
+        task_id: impl Into<String>,
+        dispatch_sequence: u64,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        let task_id = task_id.into();
+        if task_id.trim().is_empty() || timeout.is_zero() || dispatch_sequence == 0 {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::CompleteAcquisitionJob {
+            task_id,
+            dispatch_sequence,
+            response: tx,
+        })?;
+        rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
+    pub(crate) fn reject_acquisition_job(
+        &self,
+        task_id: impl Into<String>,
+        dispatch_sequence: u64,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        let task_id = task_id.into();
+        if task_id.trim().is_empty() || timeout.is_zero() || dispatch_sequence == 0 {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::RejectAcquisitionJob {
+            task_id,
+            dispatch_sequence,
+            response: tx,
+        })?;
+        rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
     pub(crate) fn revoke_binding(
         &self,
         session_id: impl Into<String>,
@@ -1127,6 +1290,55 @@ fn run_owner(
                             .active_worker_ingress_binding(&worker_id, clock.now_ms())
                             .ok_or(StationDataPlaneError::NoActiveBinding)
                     });
+                let _ = response.send(result);
+            }
+            Command::RegisterAcquisitionPlan {
+                plan,
+                binding,
+                bacnet_device_instance,
+                response,
+            } => {
+                let result = runtime
+                    .register_acquisition_plan(
+                        &plan,
+                        &binding,
+                        bacnet_device_instance,
+                        clock.now_ms(),
+                        Instant::now(),
+                    )
+                    .map_err(|_| StationDataPlaneError::InvalidRequest);
+                let _ = response.send(result);
+            }
+            Command::PollAcquisitionJobs { max_jobs, response } => {
+                let result = runtime
+                    .poll_acquisition_jobs(Instant::now(), max_jobs)
+                    .map_err(|_| StationDataPlaneError::InvalidRequest);
+                let _ = response.send(result);
+            }
+            Command::ExpireAcquisitionJobs { response } => {
+                let result = runtime
+                    .expire_acquisition_jobs(Instant::now())
+                    .map_err(|_| StationDataPlaneError::InvalidRequest);
+                let _ = response.send(result);
+            }
+            Command::CompleteAcquisitionJob {
+                task_id,
+                dispatch_sequence,
+                response,
+            } => {
+                let result = runtime
+                    .complete_acquisition_job(&task_id, dispatch_sequence)
+                    .map_err(|_| StationDataPlaneError::InvalidRequest);
+                let _ = response.send(result);
+            }
+            Command::RejectAcquisitionJob {
+                task_id,
+                dispatch_sequence,
+                response,
+            } => {
+                let result = runtime
+                    .reject_acquisition_dispatch(&task_id, dispatch_sequence)
+                    .map_err(|_| StationDataPlaneError::InvalidRequest);
                 let _ = response.send(result);
             }
             Command::RevokeBinding {
