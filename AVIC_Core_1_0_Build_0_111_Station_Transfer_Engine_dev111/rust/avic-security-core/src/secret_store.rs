@@ -71,6 +71,7 @@ impl SecretKey {
         &self.bytes
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn matches_bytes(&self, candidate: &[u8; 32]) -> bool {
         bool::from(self.bytes.ct_eq(candidate))
     }
