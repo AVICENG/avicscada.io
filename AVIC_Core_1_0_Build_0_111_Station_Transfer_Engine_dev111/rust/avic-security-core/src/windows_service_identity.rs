@@ -44,12 +44,12 @@ impl std::error::Error for ServiceIdentityError {}
 pub fn resolve_enabled_service_sid(service_name: &str) -> Result<Vec<u8>, ServiceIdentityError> {
     if service_name.is_empty()
         || service_name.trim() != service_name
-        || service_name.chars().any(|c| c.is_control() || c == '\\\\' || c == '/' || c == ':')
+        || service_name.chars().any(|c| c.is_control() || c == '\\' || c == '/' || c == ':')
     {
         return Err(ServiceIdentityError::InvalidServiceName);
     }
 
-    let account = format!("NT SERVICE\\\\{service_name}");
+    let account = format!("NT SERVICE\\{service_name}");
     let account_wide: Vec<u16> = account.encode_utf16().chain(std::iter::once(0)).collect();
     let mut sid_len = 0u32;
     let mut domain_len = 0u32;
@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn rejects_untrusted_or_malformed_service_names_before_windows_calls() {
-        for name in ["", " service", "service ", "a\\\\b", "a/b", "a:b", "a\\n"] {
+        for name in ["", " service", "service ", "a\\b", "a/b", "a:b", "a\\n"] {
             assert_eq!(resolve_enabled_service_sid(name), Err(ServiceIdentityError::InvalidServiceName));
         }
     }
