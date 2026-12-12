@@ -20,10 +20,10 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
   assert.match(html, /data-kind="\x27\+esc\(node\.kind\)\+\x27"/);
   assert.match(html, /\.tree-row \.glyph svg\{/);
   assert.doesNotMatch(html, /const icons=\{project:/);
-  assert.match(html, /<details class="wb-menu"><summary>File<\/summary>/);
-  assert.match(html, /<summary>Search<\/summary>/);
+  assert.match(html, /<details class="wb-menu"><summary>Файл<\/summary>/);
+  assert.match(html, /<summary>Поиск<\/summary>/);
   assert.match(html, /<summary>Window<\/summary>/);
-  assert.match(html, /id="avic-workbench-classic"/);
+  assert.match(html, /<div class="shell">/);
   assert.match(html, /data-menu-action="open-project"/);
   assert.match(html, /id="navPaletteSplitter" role="separator"/);
   assert.match(html, /avic-nav-palette-splitter/);
@@ -48,7 +48,7 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
   assert.match(html, /const applyTheme=theme=>/);
   assert.match(html, /\.workspace-tabs\{/);
   assert.match(html, /\.tree-row\.selected\{/);
-  assert.match(html, /grid-template-rows:25px 31px minmax\(0,1fr\) 22px/);
+  assert.match(html, /grid-template-rows:25px 30px 22px minmax\(0,1fr\) 22px/);
   assert.match(html, /body\[data-theme="dark"\] \.canvas/);
   assert.match(html, /class="home-workspace"/);
   assert.match(html, /class="home-project"/);
