@@ -84,7 +84,13 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
     });
     page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.route("**/api/v1/projects/site-a/tree/children?*", async (route) => {
-      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ total: 1, nodes: [{ node_id: "application/scada-app", parent_id: "project/site-a", kind: "application", display_name: "SCADA", has_children: true, config_state: "structural", object_revision: 1, project_revision: 1, capabilities: [] }] }) });
+      const parent = new URL(route.request().url()).searchParams.get("parent_id");
+      const nodes = parent === "project/site-a"
+        ? [{ node_id: "application/scada-app", parent_id: "project/site-a", kind: "application", display_name: "SCADA", has_children: true, config_state: "structural", object_revision: 1, project_revision: 1, capabilities: [] }]
+        : parent === "application/scada-app"
+          ? [{ node_id: "station/main", parent_id: "application/scada-app", kind: "station", display_name: "Main Station", has_children: true, config_state: "structural", object_revision: 1, project_revision: 1, capabilities: [] }]
+          : [];
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ total: nodes.length, nodes }) });
     });
     await page.goto(`http://127.0.0.1:${address.port}/workbench`, {
       waitUntil: "domcontentloaded",
@@ -108,7 +114,6 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
       "#tree",
       "#canvas",
       "#bottomDock",
-      "#inspector",
       "#contextMenu",
       "#languageToggle",
       "#themeToggle",
@@ -146,6 +151,11 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
     await page.locator("#languageToggle").click();
     assert.equal(await page.locator("html").getAttribute("lang"), "ru");
 
+    const appRow = page.locator("#tree .tree-row").filter({ hasText: "SCADA" });
+    await appRow.click();
+    assert.equal(await appRow.locator("xpath=..").locator(":scope > .tree-children").count(), 0);
+    await appRow.locator(".toggle").click();
+    await page.locator("#tree .tree-row").filter({ hasText: "Main Station" }).waitFor();
     await page.locator('[data-dock="inspector"]').click();
     assert.equal(await page.locator("#dockContent #inspector").count(), 1);
     assert.equal(await page.locator("#canvas #inspector").count(), 0);
