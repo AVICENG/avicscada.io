@@ -1,6 +1,6 @@
 # Windows IdentityStore ACL contract
 
-Status: design contract only. This document does not claim that Windows DACL enforcement is implemented.
+Status: Windows production IdentityStore is fail-closed pending native DACL enforcement. This document is a design contract, not evidence that enforcement is implemented.
 
 ## Security boundary
 
@@ -44,4 +44,4 @@ The parent directory must prevent untrusted principals from creating, deleting, 
 
 ## Current implementation gap
 
-The current non-Unix verify_private_file_permissions fallback returns success without checking a Windows security descriptor. Windows sync_directory is also currently a no-op. Until native handle-based DACL verification/creation, parent-directory protection, reparse-point handling, and Windows durability tests are implemented, Windows IdentityStore storage is not production-ready.
+The previous permissive non-Unix fallback has been removed from production builds. Production non-Unix builds now reject IdentityStore access until native handle-based owner/SID and DACL verification exists. A minimal regular-file check remains only in test binaries to keep isolated unit fixtures usable; it is not a security test and cannot be counted as acceptance. Windows sync_directory is still a no-op, and parent-directory protection, restrictive ACL creation, reparse-point handling, and Windows durability tests remain unimplemented. Therefore Windows production IdentityStore is deliberately unavailable rather than silently insecure.
