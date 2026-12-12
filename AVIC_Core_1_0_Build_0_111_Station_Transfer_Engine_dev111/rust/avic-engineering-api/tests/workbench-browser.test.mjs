@@ -28,6 +28,17 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
   assert.match(html, /id="navPaletteSplitter" role="separator"/);
   assert.match(html, /avic-nav-palette-splitter/);
   assert.match(html, /class="property-sheet-view"/);
+  assert.match(html, /class AvicWidget/);
+  assert.match(html, /initialize\(host\)/);
+  assert.match(html, /doInitialize\(_host\)/);
+  assert.match(html, /doLoad\(value\)/);
+  assert.match(html, /doRead\(\)/);
+  assert.match(html, /doSave\(_value\)/);
+  assert.match(html, /doDestroy\(\)/);
+  assert.match(html, /class AvicPropertySheetWidget extends AvicWidget/);
+  assert.match(html, /data-widget-role","property-sheet"/);
+  assert.match(html, /new AvicPropertySheetWidget\(\)\.initialize\(host\)\.load\(node\)/);
+  assert.match(html, /No write command is registered for this read-only view/);
   assert.match(html, /property-sheet-table/);
   assert.match(html, /Показаны только поля, подтверждённые Rust Engineering API/);
   assert.match(html, /ArrowUp.*ArrowDown/);
