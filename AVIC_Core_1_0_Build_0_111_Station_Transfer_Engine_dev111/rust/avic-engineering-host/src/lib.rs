@@ -284,9 +284,7 @@ impl EngineeringHost {
     /// Serve plaintext HTTP only for the explicitly loopback-only development mode.
     /// HTTPS-only hosts cannot fall back to this method.
     pub async fn serve(&self) -> Result<(), EngineeringHostError> {
-        if self.transport_policy == HostTransportPolicy::HttpsOnly {
-            return Err(EngineeringHostError::HttpsRequired);
-        }
+        ensure_plaintext_allowed(self.transport_policy)?;
         let listener = TcpListener::bind(self.bind_addr)
             .await
             .map_err(EngineeringHostError::Listener)?;
@@ -324,6 +322,14 @@ impl EngineeringHost {
             .serve(app.into_make_service())
             .await
             .map_err(EngineeringHostError::Serve)
+    }
+}
+
+fn ensure_plaintext_allowed(policy: HostTransportPolicy) -> Result<(), EngineeringHostError> {
+    if policy == HostTransportPolicy::HttpsOnly {
+        Err(EngineeringHostError::HttpsRequired)
+    } else {
+        Ok(())
     }
 }
 
@@ -809,4 +815,34 @@ mod tests {
         );
         assert_eq!(audit.verify().unwrap().records, 1);
     }
+ 
+    #[test]
+    fn https_only_transport_policy_rejects_plaintext_http() {
+        assert!(matches!(
+            ensure_plaintext_allowed(HostTransportPolicy::HttpsOnly),
+            Err(EngineeringHostError::HttpsRequired)
+        ));
+    }
+
+    #[test]
+    fn loopback_development_policy_allows_only_the_development_http_path() {
+        assert!(ensure_plaintext_allowed(HostTransportPolicy::LoopbackDevelopment).is_ok());
+    }
+
+    #[tokio::test]
+    async fn https_security_middleware_adds_hsts_header() {
+        let app = Router::new()
+            .route("/", get(|| async { StatusCode::OK }))
+            .layer(middleware::from_fn(add_https_security_headers));
+        let response = app
+            .oneshot(Request::new(Body::empty()))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get("strict-transport-security").unwrap(),
+            "max-age=31536000"
+        );
+    }
+
 }
