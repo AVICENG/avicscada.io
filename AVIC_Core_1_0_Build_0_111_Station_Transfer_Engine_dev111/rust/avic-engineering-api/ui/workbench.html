@@ -921,6 +921,38 @@ html,body,.shell,.body,.center,.pane,.left-pane,.canvas,.dock,.dock-content,.hom
 .toolbar #refresh{color:#287db5!important}.toolbar [data-view="logic"]{color:#8053a3!important}.toolbar [data-view="graphics"]{color:#299466!important}.toolbar [data-view="alarms"]{color:#d0443e!important}.toolbar [data-view="history"]{color:#2386a6!important}.toolbar [data-view="schedule"]{color:#b78328!important}.toolbar #toolbarProperties{color:#286eae!important}.toolbar #toolbarWatch{color:#288d69!important}
 .wb-menu-popup{background:#333!important;border:0!important;border-radius:0 6px 6px 6px!important;box-shadow:0 5px 12px #0005!important}
 .wb-menu-popup button{color:#fff!important}.wb-menu-popup button:hover{background:#ebebeb!important;color:#333!important}
+</style><style id="avic-tridium-inspired-final-pass">
+/* Tridium theme architecture is split by UI surface: toolbar/menu, tree widgets, and HTML views. */
+:root{--avic-ink:#262626;--avic-line:#c9c9c9;--avic-blue:#287db5;--avic-toolbar:#ededed}
+html,body,.shell,.body,.center,.left-pane,.canvas,.dock,.dock-content{background:#fff!important;color:var(--avic-ink)!important}
+.top,.workspace-tabs,.dock-head{background:#fff!important;border-color:#c9c9c9!important}
+.toolbar{background:var(--avic-toolbar)!important;border-bottom:1px solid #c6c6c6!important}
+.toolbar .tool-button{width:29px;height:27px;display:inline-grid;place-items:center;background:transparent!important;border:1px solid transparent!important;border-radius:0!important;padding:4px!important}
+.toolbar .tool-button svg{width:18px;height:18px;stroke:currentColor!important;fill:none!important;stroke-width:1.75;stroke-linecap:square;stroke-linejoin:round}
+.toolbar #refresh{color:#2c78b8!important}
+.toolbar [data-view="logic"]{color:#8252a2!important}
+.toolbar [data-view="graphics"]{color:#26935f!important}
+.toolbar [data-view="alarms"]{color:#d33e36!important}
+.toolbar [data-view="history"]{color:#1689a7!important}
+.toolbar [data-view="schedule"]{color:#b68120!important}
+.toolbar #toolbarProperties{color:#286bb2!important}
+.toolbar #toolbarWatch{color:#21865c!important}
+.toolbar .tool-button:hover{background:#fff!important;border-color:#bdbdbd!important}
+.toolbar .tool-separator{height:20px;border-left:1px solid #c4c4c4;margin:0 4px}
+.wb-menu-popup{background:#303030!important;border:1px solid #202020!important;border-radius:0 5px 5px 5px!important}
+.wb-menu-popup button{color:#f5f5f5!important}.wb-menu-popup button:hover{background:#e8e8e8!important;color:#222!important}
+.classic-side-head{background:#f0f0f0!important;color:#303030!important;border-bottom:1px solid #c6c6c6!important}
+#navigatorPanel,#palettePanel{background:#fff!important}
+#navigatorPanel{border-bottom:0!important}
+.nav-palette-splitter{height:7px!important;min-height:7px!important;background:#d7d7d7!important;border-top:1px solid #c4c4c4;border-bottom:1px solid #c4c4c4}
+.nav-palette-splitter:after,.dock-splitter:after{background:#858585!important}
+.nav-palette-splitter:hover:after,.dock-splitter:hover:after,.nav-palette-splitter.dragging:after,.dock-splitter.dragging:after{background:#287db5!important}
+.dock-splitter{height:9px!important;min-height:9px!important;background:#d7d7d7!important;border-top:1px solid #c4c4c4;border-bottom:1px solid #c4c4c4}
+.dock-splitter:focus-visible,.nav-palette-splitter:focus-visible,#leftSplitter:focus-visible{outline:2px solid #287db5!important;outline-offset:-2px}
+.dock-tab{background:#fff!important;color:#333!important;border-right:1px solid #d0d0d0!important}
+.dock-tab.active{color:#176ca5!important;border-bottom:2px solid #287db5!important}
+.tree-row{border-radius:0!important}.tree-row.selected{background:#dcecf7!important;color:#164e78!important}
+.locator-bar,.status{background:#f4f4f4!important;color:#444!important}
 </style></head>
 <body>
 <div class="shell">
@@ -1026,14 +1058,17 @@ html,body,.shell,.body,.center,.pane,.left-pane,.canvas,.dock,.dock-content,.hom
    $("collapseTree").addEventListener("click",()=>{state.treeCollapsed=!state.treeCollapsed;body.classList.toggle("tree-collapsed",state.treeCollapsed);$("collapseTree").textContent=state.treeCollapsed?"+":"−";$("collapseTree").title=state.treeCollapsed?"Развернуть дерево":"Свернуть дерево";saveLayout()});
 
 
-   const center=document.querySelector(".center");
+   const center=document.querySelector(".center"),dockBar=$("dockSplitter");
    let dockStart=0,dockBase=230;
    const dockSize=()=>parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--dock-height"))||230;
-   const dockMove=e=>document.documentElement.style.setProperty("--dock-height",Math.max(120,Math.min(520,dockBase+(dockStart-e.clientY)))+"px");
-   const dockStop=()=>{document.removeEventListener("pointermove",dockMove);document.removeEventListener("pointerup",dockStop);$("dockSplitter").classList.remove("dragging");document.body.style.cursor="";document.body.style.userSelect="";saveLayout()};
-   $("dockSplitter").addEventListener("pointerdown",e=>{if(e.button!==0)return;dockStart=e.clientY;dockBase=dockSize();$("dockSplitter").setPointerCapture?.(e.pointerId);$("dockSplitter").classList.add("dragging");document.body.style.cursor="row-resize";document.body.style.userSelect="none";document.addEventListener("pointermove",dockMove);document.addEventListener("pointerup",dockStop,{once:true})});
-   $("dockSplitter").addEventListener("dblclick",()=>{document.documentElement.style.setProperty("--dock-height","230px");saveLayout()});
-   $("dockSplitter").addEventListener("keydown",e=>{if(!["ArrowUp","ArrowDown","Home"].includes(e.key))return;e.preventDefault();const v=e.key==="Home"?230:dockSize()+(e.key==="ArrowUp"?16:-16);document.documentElement.style.setProperty("--dock-height",Math.max(120,Math.min(520,v))+"px");saveLayout()});
+   const dockBounds=()=>{const h=center.getBoundingClientRect().height;return {min:110,max:Math.max(180,Math.min(560,h*.58))}};
+   const setDock=v=>{const b=dockBounds(),n=Math.max(b.min,Math.min(b.max,v));document.documentElement.style.setProperty("--dock-height",n+"px");dockBar.setAttribute("aria-valuenow",String(Math.round(n)));dockBar.setAttribute("aria-valuemin",String(b.min));dockBar.setAttribute("aria-valuemax",String(Math.round(b.max)))};
+   const dockMove=e=>setDock(dockBase+(dockStart-e.clientY));
+   const dockStop=()=>{document.removeEventListener("pointermove",dockMove);document.removeEventListener("pointerup",dockStop);dockBar.classList.remove("dragging");document.body.style.cursor="";document.body.style.userSelect="";saveLayout()};
+   dockBar.setAttribute("aria-valuemin","110");dockBar.setAttribute("aria-valuemax","560");dockBar.setAttribute("aria-valuenow",String(Math.round(dockSize())));
+   dockBar.addEventListener("pointerdown",e=>{if(e.button!==0)return;e.preventDefault();dockStart=e.clientY;dockBase=dockSize();dockBar.setPointerCapture?.(e.pointerId);dockBar.classList.add("dragging");document.body.style.cursor="row-resize";document.body.style.userSelect="none";document.addEventListener("pointermove",dockMove);document.addEventListener("pointerup",dockStop,{once:true})});
+   dockBar.addEventListener("dblclick",()=>{setDock(230);saveLayout()});
+   dockBar.addEventListener("keydown",e=>{if(!["ArrowUp","ArrowDown","Home"].includes(e.key))return;e.preventDefault();setDock(e.key==="Home"?230:dockSize()+(e.key==="ArrowUp"?16:-16));saveLayout()});
    $("collapseDock").addEventListener("click",()=>{state.dockCollapsed=!state.dockCollapsed;center.classList.toggle("dock-collapsed",state.dockCollapsed);$("collapseDock").textContent=state.dockCollapsed?"+":"−";$("collapseDock").title=state.dockCollapsed?"Развернуть нижнюю панель":"Свернуть нижнюю панель";saveLayout()});
    document.querySelectorAll("[data-dock]").forEach(btn=>btn.addEventListener("click",()=>switchDock(btn.dataset.dock)));
    $("languageToggle").addEventListener("click",()=>{state.lang=state.lang==="ru"?"en":"ru";try{localStorage.setItem("avic-workbench-language",state.lang)}catch(_){}applyLanguage();saveLayout()});
