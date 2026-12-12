@@ -1402,13 +1402,13 @@ mod tests {
         let directory = tempdir().unwrap();
         let path = directory.path().join("identity.db");
         let store = IdentityStore::open_encrypted(
-            &path, Arc::new(IdentityTestKeys), "installation-one"
+            path.clone(), Arc::new(IdentityTestKeys), "installation-one"
         ).unwrap();
         create_user(&store);
         drop(store);
 
         assert!(IdentityStore::open_encrypted(
-            &path, Arc::new(IdentityTestKeys), "installation-two"
+            path.clone(), Arc::new(IdentityTestKeys), "installation-two"
         ).is_err());
     }
 }
