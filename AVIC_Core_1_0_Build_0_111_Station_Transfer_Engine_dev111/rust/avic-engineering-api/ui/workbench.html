@@ -38,6 +38,23 @@
 .dm-tab:focus-visible{outline:2px solid #477ba5;outline-offset:2px}
 @media(max-width:760px){.dm-property{grid-template-columns:1fr;gap:3px}.dm-source{text-align:left}.dm-tab{padding:7px 8px}}
 
+/* Classic Niagara 4-inspired stacked Nav / Palette panes. */
+.left-pane{display:grid;grid-template-rows:25px minmax(110px,1.15fr) 5px 25px minmax(90px,.85fr);min-height:0;overflow:hidden;background:#fff}
+.classic-side-head{display:flex;align-items:center;gap:7px;padding:0 7px;background:linear-gradient(#f4f6f8,#dfe4ea);border-bottom:1px solid #aeb7c2;color:#263646;font-size:11px;font-weight:600;min-width:0}
+.classic-side-head>span:nth-child(2){font-size:10px;font-weight:400;color:#687481;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.classic-side-head .pane-tools{margin-left:auto}
+.classic-side-head .icon-btn{width:20px;height:20px}
+.classic-side-splitter{background:#b9c1ca;border-top:1px solid #aeb7c2;border-bottom:1px solid #aeb7c2;cursor:row-resize}
+.classic-nav,.classic-palette{display:flex!important;min-height:0;overflow:hidden}
+.classic-nav .tree-search,.classic-palette .palette-search{padding:4px 5px;background:#eef1f4;border-bottom:1px solid #c5cdd5}
+.classic-nav .tree-search input,.classic-palette .palette-search input{height:22px;padding:2px 5px;font-size:11px;border:1px solid #aeb7c2}
+.classic-nav .tree{padding:3px 0}
+.classic-nav .tree-row{height:21px;min-height:21px;padding:1px 5px;font-size:11px;border-radius:0}
+.classic-palette .palette-empty{padding:8px;font-size:10px}
+.classic-palette .palette-empty strong{font-size:11px}
+.classic-palette .palette-empty span{padding:5px}
+.side-tabs{display:none!important}
+@media(max-width:650px){.left-pane{grid-template-rows:25px minmax(100px,1.15fr) 5px 25px minmax(80px,.85fr)}.classic-side-head .classic-side-meta{display:none}}
 /* AVIC Workbench theme tokens.
    Niagara 5 reference: updated light/dark themes are confirmed; exact proprietary
    palette values are not publicly specified. These are AVIC theme tokens, not copied assets. */
@@ -227,9 +244,7 @@ body[data-theme="dark"] .tree-search input,body[data-theme="dark"] .project-fiel
 </div>
 <main class="body">
   <aside class="pane left-pane">
-    <div class="pane-head"><strong>Навигатор</strong><span id="treeCount">Engineering Tree</span><div class="pane-tools"><button class="icon-btn" id="collapseTree" title="Свернуть дерево">−</button></div></div>
-    <div class="side-tabs" role="tablist" aria-label="Инженерные панели"><button class="side-tab active" id="navigatorTab" role="tab" aria-selected="true" aria-controls="navigatorPanel">Навигатор</button><button class="side-tab" id="paletteTab" role="tab" aria-selected="false" aria-controls="palettePanel">Палитра</button></div><section id="navigatorPanel" class="side-panel active" role="tabpanel" aria-labelledby="navigatorTab"><div class="tree-search"><input id="treeSearch" placeholder="Поиск в проекте…" aria-label="Поиск в проекте"></div><div class="tree" id="tree"><div class="tree-empty">Укажите Project ID и откройте проект</div></div></section><section id="palettePanel" class="side-panel palette-panel" role="tabpanel" aria-labelledby="paletteTab" hidden><div class="palette-search"><input id="paletteSearch" type="search" placeholder="Поиск по типам блоков…" aria-label="Поиск по типам блоков" disabled></div><div class="palette-empty"><strong>Каталог блоков FBD</strong><p>Здесь будут отображаться только типы блоков, опубликованные Rust FBD Type System. Демонстрационные и неподтверждённые блоки не показываются.</p><span>Каталог типов пока не подключён к Engineering API.</span></div></section>
-    <div class="tree" id="tree"><div class="tree-empty">Укажите Project ID и откройте проект</div></div>
+    <div class="classic-side-head"><span>Nav</span><span id="treeCount">Engineering Tree</span><div class="pane-tools"><button class="icon-btn" id="collapseTree" title="Свернуть дерево">−</button></div></div><section id="navigatorPanel" class="side-panel classic-nav"><div class="tree-search"><input id="treeSearch" placeholder="Поиск в проекте…" aria-label="Поиск в проекте"></div><div class="tree" id="tree"><div class="tree-empty">Укажите Project ID и откройте проект</div></div></section><div class="classic-side-splitter" aria-hidden="true"></div><div class="classic-side-head"><span>Palette</span><span class="classic-side-meta">FBD Types</span></div><section id="palettePanel" class="side-panel palette-panel classic-palette"><div class="palette-search"><input id="paletteSearch" type="search" placeholder="Поиск по типам блоков…" aria-label="Поиск по типам блоков" disabled></div><div class="palette-empty"><strong>Каталог блоков FBD</strong><p>Отображаются только типы, опубликованные Rust FBD Type System. Демонстрационные блоки не подставляются.</p><span>Каталог типов пока не подключён к Engineering API.</span></div></section>
   </aside>
   <div class="splitter splitter-left" id="leftSplitter" role="separator" aria-label="Изменить ширину дерева" aria-orientation="vertical" tabindex="0"></div>
   <section class="pane center">
@@ -263,7 +278,7 @@ body[data-theme="dark"] .tree-search input,body[data-theme="dark"] .project-fiel
    root.querySelectorAll?.("[placeholder],[title],[aria-label]").forEach(el=>["placeholder","title","aria-label"].forEach(attr=>{const value=el.getAttribute(attr);if(value){const ru=reverseDictionary[value]||value;el.setAttribute(attr,english?(dictionary[ru]||ru):ru)}}));
    document.documentElement.lang=state.lang;$("languageToggle").textContent=english?"RU":"EN";$("languageToggle").title=english?"Switch to Russian":"Switch to English";
  }
- function setupSidebarTabs(){const nav=$("navigatorTab"),palette=$("paletteTab"),navPanel=$("navigatorPanel"),palettePanel=$("palettePanel");function activate(which){const p=which==="palette";nav.classList.toggle("active",!p);palette.classList.toggle("active",p);nav.setAttribute("aria-selected",String(!p));palette.setAttribute("aria-selected",String(p));navPanel.hidden=p;palettePanel.hidden=!p}nav.addEventListener("click",()=>activate("navigator"));palette.addEventListener("click",()=>activate("palette"));[nav,palette].forEach((tab,i)=>tab.addEventListener("keydown",e=>{if(e.key!=="ArrowLeft"&&e.key!=="ArrowRight")return;e.preventDefault();const next=i===0?palette:nav;next.focus();next.click()}))}
+ function setupSidebarTabs(){const nav=$("navigatorPanel"),palette=$("palettePanel");if(nav)nav.hidden=false;if(palette)palette.hidden=false;}
  function setupSplitters(){
    const body=document.querySelector(".body");
    function attach(id,cssVar,min,max,initial,direction){
