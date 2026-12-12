@@ -39,6 +39,11 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
   assert.match(html, /\.tree-row\.selected\{/);
   assert.match(html, /grid-template-rows:25px 31px minmax\(0,1fr\) 22px/);
   assert.match(html, /body\[data-theme="dark"\] \.canvas/);
+  assert.match(html, /class="home-workspace"/);
+  assert.match(html, /class="home-project"/);
+  assert.match(html, /class="home-tools"/);
+  assert.match(html, /Откройте инженерный проект/);
+  assert.doesNotMatch(html, /class="right-pane"|id="rightMenu"|class="right-menu"/);
   const server = createServer((request, response) => {
     if (request.url === "/workbench") {
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
@@ -69,6 +74,11 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
       waitUntil: "domcontentloaded",
     });
     await page.locator(".shell").waitFor();
+    await page.locator(".home-workspace").waitFor();
+    assert.equal(await page.locator(".home-tool").count(), 5);
+    assert.equal(await page.locator(".right-pane, #rightMenu, .right-menu").count(), 0);
+    const homeRadius = await page.locator(".home-tool").first().evaluate((element) => getComputedStyle(element).borderRadius);
+    assert.equal(homeRadius, "0px");
     await page.locator(".wb-menu summary").first().click();
     await page.locator("[data-menu-action=\"open-project\"]").click();
     assert.equal(await page.locator("#projectId").evaluate((element) => element === document.activeElement), true);
