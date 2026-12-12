@@ -12,6 +12,9 @@ const screenshotPath = resolve(process.cwd(), "test-results/avic-rust-workbench.
 
 test("Rust-hosted Workbench renders and its core shell interactions work in Chromium", async () => {
   const html = await readFile(htmlPath, "utf8");
+  assert.match(html, /event\.key===\"ArrowDown\"\|\|event\.key===\"ArrowUp\"/);
+  assert.match(html, /event\.key===\"ArrowRight\"/);
+  assert.match(html, /event\.key===\"ArrowLeft\"/);
   const server = createServer((request, response) => {
     if (request.url === "/workbench") {
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
