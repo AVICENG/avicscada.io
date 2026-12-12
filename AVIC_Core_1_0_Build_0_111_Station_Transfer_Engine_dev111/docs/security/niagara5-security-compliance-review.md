@@ -113,3 +113,50 @@ and security posture visibility.
 Keep this PR draft until current-HEAD Linux and Windows CI, real TLS
 integration tests, and security migration tests pass. Do not merge based on
 architecture documents or unit tests of isolated primitives alone.
+
+
+## Additional Niagara 5 UI, compatibility and lifecycle evidence
+
+Tridium's Niagara 5 FAQ (updated October 27, 2025) adds important product
+constraints:
+
+- Niagara 5 keeps both Workbench (bajaui) and HTML (bajaux) UI frameworks;
+  it does not replace them with one new UI framework.
+- N5 introduces a modernized navigation/layout and new themes, including
+  light and dark modes.
+- Standard Niagara Px graphics are intended to migrate from N4 to N5, although
+  widget/label alignment can be affected by the UI refresh.
+- N5 Supervisor is intended to communicate with mixed AX/N4/N5 stations and
+  should be the highest version in a mixed system.
+- N4 modules require refactoring for Java 25 compatibility, and every module
+  must have a valid signature to load in N5.
+- The FAQ's 2025 roadmap targeted GA in Q4 2026, while the current public N5
+  product page still presents the phased 2026 rollout and beta stage. These
+  public pages do not let this review independently confirm the final GA
+  build/status; use current partner release notes and compatibility matrix
+  before making version-specific compatibility claims.
+
+FAQ source:
+https://pages1.tridium.com/rs/808-SGM-271/images/N5-FAQ.pdf
+
+### AVIC architecture implications
+
+AVIC should not reduce Niagara's UI model to "HTML only". Keep the user's
+chosen AVIC implementation stack (Rust core + HTML5/JavaScript UI + C protocol
+workers), but preserve the product-level separation Niagara demonstrates:
+engineering Workbench capabilities, browser-facing HTML views, and the
+station runtime are distinct surfaces over one canonical station model.
+
+For AVIC, that means:
+- Rust owns the canonical engineering/runtime model and all authorization.
+- HTML5/JavaScript Workbench is the primary AVIC engineering client; published
+  operator pages are a separate constrained client surface.
+- Both clients call the same Rust APIs and enforce the same resource-scoped
+  permissions; no browser-owned authorization state.
+- Controller and PC run the same station artifact contract; controller UI
+  rendering may be resource-constrained but must not fork the engineering model.
+- Every installable AVIC extension, driver package, FBD/program artifact and
+  deployment bundle must be signed and verified before activation. Signing
+  must include signer identity, trust policy, revocation and anti-rollback.
+- Mixed-version migration needs an explicit compatibility matrix and staged
+  migrator. Do not promise automatic import of arbitrary old project content.
