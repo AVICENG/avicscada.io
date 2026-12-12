@@ -8,6 +8,7 @@
 use crate::{
     identity::{hash_password, PasswordHashRecord},
     rbac::{role_permissions, Scope},
+    secret_store::{EncryptedSecret, SecretKeyProvider, SecretStore, SecretStoreError},
 };
 use fs2::FileExt;
 use rand_core::{OsRng, RngCore};
@@ -22,11 +23,13 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{atomic::{AtomicU64, Ordering}, Arc},
 };
 
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 const DATABASE_SCHEMA_VERSION: u16 = 1;
+const ENCRYPTED_DATABASE_MAGIC: &[u8; 8] = b"AVICIDB1";
+const IDENTITY_DATABASE_CONTEXT_PREFIX: &str = "avic/identity-store/v1/";
 const MAX_DATABASE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_USERS: usize = 100_000;
 const MAX_ROLE_ASSIGNMENTS: usize = 500_000;
@@ -142,6 +145,7 @@ pub enum IdentityStoreError {
     RevisionExhausted,
     PasswordHash,
     RandomnessUnavailable,
+    Encryption(SecretStoreError),
 }
 
 impl fmt::Display for IdentityStoreError {
@@ -163,11 +167,12 @@ impl fmt::Display for IdentityStoreError {
             Self::RevisionExhausted => formatter.write_str("identity database revision exhausted"),
             Self::PasswordHash => formatter.write_str("stored password hash is invalid"),
             Self::RandomnessUnavailable => formatter.write_str("operating-system randomness source is unavailable"),
+            Self::Encryption(error) => write!(formatter, "identity database encryption failed: {error}"),
         }
     }
 }
 
-impl Error for IdentityStoreError {}
+impl Error for IdentityStoreError {}\n\nimpl From<SecretStoreError> for IdentityStoreError {\n    fn from(error: SecretStoreError) -> Self { Self::Encryption(error) }\n}
 
 impl From<std::io::Error> for IdentityStoreError {
     fn from(error: std::io::Error) -> Self {
@@ -279,9 +284,21 @@ impl ScopedPrincipal {
     }
 }
 
+struct IdentityStoreCrypto {
+    secrets: SecretStore<Arc<dyn SecretKeyProvider>>,
+    context: String,
+}
+
+impl fmt::Debug for IdentityStoreCrypto {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("IdentityStoreCrypto").field("context", &self.context).finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct IdentityStore {
     path: PathBuf,
+    crypto: Option<Arc<IdentityStoreCrypto>>,
 }
 
 impl IdentityStore {
@@ -293,7 +310,36 @@ impl IdentityStore {
         let path = path.into();
         let parent = path.parent().ok_or(IdentityStoreError::InvalidField("path"))?;
         fs::create_dir_all(parent)?;
-        let store = Self { path };
+        let store = Self { path, crypto: None };
+        let _lock = StoreLock::acquire(&store.path)?;
+        if store.path.exists() {
+            store.load_unlocked()?;
+        } else {
+            store.write_unlocked(&IdentityDatabase::default(), true)?;
+        }
+        Ok(store)
+    }
+
+    /// Open an encrypted IdentityStore. Existing plaintext JSON is rejected;
+    /// callers must use the explicit migration workflow rather than silently
+    /// accepting or rewriting legacy data.
+    pub fn open_encrypted(
+        path: impl Into<PathBuf>,
+        keys: Arc<dyn SecretKeyProvider>,
+        installation_id: &str,
+    ) -> Result<Self, IdentityStoreError> {
+        validate_identifier("installation_id", installation_id)?;
+        let path = path.into();
+        let parent = path.parent().ok_or(IdentityStoreError::InvalidField("path"))?;
+        fs::create_dir_all(parent)?;
+        let context = format!("{IDENTITY_DATABASE_CONTEXT_PREFIX}{installation_id}");
+        let store = Self {
+            path,
+            crypto: Some(Arc::new(IdentityStoreCrypto {
+                secrets: SecretStore::new(keys),
+                context,
+            })),
+        };
         let _lock = StoreLock::acquire(&store.path)?;
         if store.path.exists() {
             store.load_unlocked()?;
@@ -715,7 +761,19 @@ impl IdentityStore {
         }
         let mut bytes = Vec::with_capacity(metadata.len() as usize);
         file.read_to_end(&mut bytes)?;
-        let database: IdentityDatabase = serde_json::from_slice(&bytes)?;
+        let database_bytes = if let Some(crypto) = &self.crypto {
+            if !bytes.starts_with(ENCRYPTED_DATABASE_MAGIC) {
+                return Err(IdentityStoreError::Corrupt("plaintext identity database requires explicit migration"));
+            }
+            let envelope: EncryptedSecret = serde_json::from_slice(&bytes[ENCRYPTED_DATABASE_MAGIC.len()..])?;
+            crypto.secrets.open(&crypto.context, &envelope)?
+        } else {
+            if bytes.starts_with(ENCRYPTED_DATABASE_MAGIC) {
+                return Err(IdentityStoreError::Corrupt("encrypted identity database requires open_encrypted"));
+            }
+            Zeroizing::new(bytes)
+        };
+        let database: IdentityDatabase = serde_json::from_slice(database_bytes.as_slice())?;
         validate_database(&database)?;
         Ok(database)
     }
@@ -732,11 +790,20 @@ impl IdentityStore {
         database: &IdentityDatabase,
         create_new: bool,
     ) -> Result<(), IdentityStoreError> {
-        let bytes = serde_json::to_vec(database)?;
+        let mut bytes = Zeroizing::new(serde_json::to_vec(database)?);
         if bytes.len() as u64 > MAX_DATABASE_BYTES {
             return Err(IdentityStoreError::InvalidField("database_capacity"));
         }
-        atomic_replace(&self.path, &bytes, create_new)
+        if let Some(crypto) = &self.crypto {
+            let envelope = crypto.secrets.seal(&crypto.context, bytes.as_slice())?;
+            let serialized = serde_json::to_vec(&envelope)?;
+            let mut encrypted = Vec::with_capacity(ENCRYPTED_DATABASE_MAGIC.len() + serialized.len());
+            encrypted.extend_from_slice(ENCRYPTED_DATABASE_MAGIC);
+            encrypted.extend_from_slice(&serialized);
+            atomic_replace(&self.path, &encrypted, create_new)
+        } else {
+            atomic_replace(&self.path, bytes.as_slice(), create_new)
+        }
     }
 }
 
