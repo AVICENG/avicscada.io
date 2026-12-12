@@ -22,7 +22,7 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
   assert.doesNotMatch(html, /const icons=\{project:/);
   assert.match(html, /<details class="wb-menu"><summary>Файл<\/summary>/);
   assert.match(html, /<summary>Поиск<\/summary>/);
-  assert.match(html, /<summary>Window<\/summary>/);
+  assert.match(html, /<summary>Окно<\/summary>/);
   assert.match(html, /<div class="shell">/);
   assert.match(html, /data-menu-action="open-project"/);
   assert.match(html, /id="navPaletteSplitter" role="separator"/);
