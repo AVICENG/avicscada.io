@@ -1126,11 +1126,6 @@ html,body,.shell,.body,.center,.left-pane,.canvas,.dock,.dock-content{background
    }
    attach("leftSplitter","--left",180,520,278,1);
    $("collapseTree").addEventListener("click",()=>{state.treeCollapsed=!state.treeCollapsed;body.classList.toggle("tree-collapsed",state.treeCollapsed);$("collapseTree").textContent=state.treeCollapsed?"+":"−";$("collapseTree").title=state.treeCollapsed?"Развернуть дерево":"Свернуть дерево";saveLayout()});
-   const sidebarToggle=$("toggleSidebar");
-   sidebarToggle.addEventListener("click",()=>{body.classList.toggle("sidebar-hidden");const open=!body.classList.contains("sidebar-hidden");sidebarToggle.setAttribute("aria-expanded",String(open));sidebarToggle.textContent=open?"Скрыть панели":"Показать панели";saveLayout()});
-   /* Sidebars and Console remain available on narrow screens; the user controls each pane. */
-
-
    const center=document.querySelector(".center"),dockBar=$("dockSplitter");
    let dockStart=0,dockBase=230;
    const dockSize=()=>parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--dock-height"))||230;
@@ -1573,8 +1568,8 @@ document.addEventListener("click",e=>{if(!e.target.closest("#contextMenu")&&!e.t
   if(action==="watch"||action==="journal")document.querySelector('[data-dock="'+action+'"]')?.click();
   if(action==="toggle-console")document.getElementById("collapseDock")?.click();
   if(action==="toggle-sidebar")document.getElementById("toggleSidebar")?.click();
-  if(action==="toggle-nav"){const p=document.getElementById("navigatorPanel");if(p)p.hidden=!p.hidden;document.getElementById("navPaletteSplitter").hidden=!!document.getElementById("navigatorPanel").hidden||!!document.getElementById("palettePanel").hidden;syncSidebars();}
-  if(action==="toggle-palette"){const p=document.getElementById("palettePanel");if(p)p.hidden=!p.hidden;document.getElementById("navPaletteSplitter").hidden=!!document.getElementById("navigatorPanel").hidden||!!document.getElementById("palettePanel").hidden;syncSidebars();}
+  if(action==="toggle-nav"){const p=document.getElementById("navigatorPanel");if(p)p.hidden=!p.hidden;document.getElementById("navPaletteSplitter").hidden=!!document.getElementById("navigatorPanel").hidden||!!document.getElementById("palettePanel").hidden;document.dispatchEvent(new Event("avic-sync-sidebars"));}
+  if(action==="toggle-palette"){const p=document.getElementById("palettePanel");if(p)p.hidden=!p.hidden;document.getElementById("navPaletteSplitter").hidden=!!document.getElementById("navigatorPanel").hidden||!!document.getElementById("palettePanel").hidden;document.dispatchEvent(new Event("avic-sync-sidebars"));}
   if(action==="about"){const tab=document.getElementById("activeTab");if(tab)tab.textContent="About AVIC Workbench";const canvas=document.getElementById("canvas");if(canvas)canvas.innerHTML='<div class="selection-view"><h2>AVIC Engineering Workbench</h2><p class="sub">Rust-owned engineering environment · HTML5 client</p><p>Protocol workers are supervised by Rust. This interface does not call workers directly.</p></div>'}
  }));
  document.addEventListener("click",event=>{if(!event.target.closest(".wb-menu"))document.querySelectorAll(".wb-menu[open]").forEach(menu=>menu.removeAttribute("open"))});
@@ -1618,6 +1613,7 @@ document.addEventListener("click",e=>{if(!e.target.closest("#contextMenu")&&!e.t
   try{localStorage.setItem("avic-workbench-panes",JSON.stringify({nav:!!nav&&!nav.hidden,palette:!!palette&&!palette.hidden,maximized}))}catch(_){}
  }
  function restore(){if(!maximized)return;nav.hidden=!maximized.includes("nav");palette.hidden=!maximized.includes("palette");maximized=null;syncSidebars()}
+ document.addEventListener("avic-sync-sidebars",syncSidebars);
  document.querySelectorAll("[data-panel-action]").forEach(b=>b.addEventListener("click",()=>{
   const a=b.dataset.panelAction;
   if(a==="close-nav")nav.hidden=true;
