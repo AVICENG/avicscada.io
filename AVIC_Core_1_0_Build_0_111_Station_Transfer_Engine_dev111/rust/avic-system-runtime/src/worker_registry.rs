@@ -7,6 +7,7 @@ use crate::driver_instance::{DriverConfigSchema, DriverConfigValueKind, DriverIn
 use crate::ipc::WorkerScope;
 use crate::lifecycle::WorkerIdentity;
 use crate::{RestartPolicy, WorkerSpec};
+use avic_engineering_core::station_model::DeviceOrigin;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -24,6 +25,8 @@ pub struct WorkerProfile {
     profile_id: String,
     template_worker_id: String,
     driver_id: String,
+    /// Trusted deployment provenance. Missing metadata fails closed to Unknown.
+    device_origin: DeviceOrigin,
     config_schema: DriverConfigSchema,
 }
 
@@ -39,6 +42,9 @@ impl WorkerProfile {
     }
     pub fn config_schema(&self) -> &DriverConfigSchema {
         &self.config_schema
+    }
+    pub fn device_origin(&self) -> DeviceOrigin {
+        self.device_origin
     }
 
     pub fn validate_instance(&self, descriptor: &DriverInstanceDescriptor) -> io::Result<()> {
@@ -81,7 +87,7 @@ pub struct PreparedWorkerInstance {
 
 impl PreparedWorkerInstance {
     /// Atomically attach the Host-issued endpoint descriptor and the exact
-    /// compiled Modbus/BACnet protocol address -> AVIC point manifest. The returned
+    /// compiled Modbus/BACnet/SNMP/KNX protocol address -> AVIC point manifest. The returned
     /// point IDs are the values Runtime must use for its ingress allowlist;
     /// callers must not independently rebuild or broaden that allowlist.
     pub fn inject_data_plane_provisioning(
@@ -101,7 +107,9 @@ impl PreparedWorkerInstance {
             .ok_or_else(|| invalid("prepared Worker protocol is missing"))?;
         let is_modbus = protocol == "modbus-tcp" || protocol == "modbus-rtu";
         let is_bacnet_ip = protocol == "bacnet-ip";
-        if !is_modbus && !is_bacnet_ip {
+        let is_snmp = protocol == "snmp";
+        let is_knx = protocol == "knxnet-ip";
+        if !is_modbus && !is_bacnet_ip && !is_snmp && !is_knx {
             return Err(invalid(
                 "Data Plane point manifest is unsupported for this protocol",
             ));
@@ -113,12 +121,17 @@ impl PreparedWorkerInstance {
         let mut point_ids = BTreeSet::new();
         let mut tuples = BTreeSet::new();
         let mut rtu_unit_ids = BTreeSet::new();
+        let mut snmp_oids = BTreeSet::new();
         for binding in bindings {
             let object = binding
                 .as_object()
                 .ok_or_else(|| invalid("Data Plane point binding must be an object"))?;
             let allowed: &[&str] = if is_modbus {
                 &["unit_id", "function", "address", "point_id"]
+            } else if is_snmp {
+                &["oid", "point_id"]
+            } else if is_knx {
+                &["group_address", "dpt", "point_id"]
             } else {
                 &[
                     "object_type",
@@ -140,62 +153,91 @@ impl PreparedWorkerInstance {
                         && !value.chars().any(char::is_control)
                 })
                 .ok_or_else(|| invalid("Data Plane point binding point_id is invalid"))?;
-            let tuple = if is_modbus {
-                let unit_id = object
-                    .get("unit_id")
-                    .and_then(serde_json::Value::as_u64)
-                    .filter(|value| *value <= 247 && (protocol != "modbus-rtu" || *value >= 1))
-                    .ok_or_else(|| invalid("Modbus point binding unit_id is invalid"))?;
-                if protocol == "modbus-rtu" {
-                    rtu_unit_ids.insert(unit_id);
+            if is_snmp {
+                let oid = object
+                    .get("oid")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| invalid("SNMP point binding OID is missing"))?;
+                let arcs = parse_snmp_oid(oid)
+                    .ok_or_else(|| invalid("SNMP point binding OID is invalid"))?;
+                if !snmp_oids.insert(arcs) {
+                    return Err(invalid("SNMP point binding OIDs must be unique"));
                 }
-                let function = object
-                    .get("function")
-                    .and_then(serde_json::Value::as_u64)
-                    .filter(|value| (1..=4).contains(value))
-                    .ok_or_else(|| invalid("Modbus point binding function is invalid"))?;
-                let address = object
-                    .get("address")
-                    .and_then(serde_json::Value::as_u64)
-                    .filter(|value| *value <= 65535)
-                    .ok_or_else(|| invalid("Modbus point binding address is invalid"))?;
-                (unit_id, function, address, 0)
             } else {
-                let object_type = object
-                    .get("object_type")
-                    .and_then(serde_json::Value::as_u64)
-                    .filter(|value| *value <= u32::MAX as u64)
-                    .ok_or_else(|| invalid("Data Plane point binding object_type is invalid"))?;
-                let object_instance = object
-                    .get("object_instance")
-                    .and_then(serde_json::Value::as_u64)
-                    .filter(|value| *value <= u32::MAX as u64)
-                    .ok_or_else(|| {
-                        invalid("Data Plane point binding object_instance is invalid")
-                    })?;
-                let property_id = object
-                    .get("property_id")
-                    .and_then(serde_json::Value::as_u64)
-                    .filter(|value| *value <= u32::MAX as u64)
-                    .ok_or_else(|| invalid("Data Plane point binding property_id is invalid"))?;
-                let array_index = object
-                    .get("array_index")
-                    .map(|value| {
-                        value
-                            .as_u64()
-                            .filter(|number| *number <= u32::MAX as u64)
-                            .ok_or_else(|| {
-                                invalid("Data Plane point binding array_index is invalid")
-                            })
-                    })
-                    .transpose()?
-                    .unwrap_or(u32::MAX as u64);
-                (object_type, object_instance, property_id, array_index)
-            };
-            if !tuples.insert(tuple) || !point_ids.insert(point_id.to_owned()) {
-                return Err(invalid(
-                    "Data Plane point bindings must have unique tuples and point IDs",
-                ));
+                let tuple = if is_modbus {
+                    let unit_id = object
+                        .get("unit_id")
+                        .and_then(serde_json::Value::as_u64)
+                        .filter(|value| *value <= 247 && (protocol != "modbus-rtu" || *value >= 1))
+                        .ok_or_else(|| invalid("Modbus point binding unit_id is invalid"))?;
+                    if protocol == "modbus-rtu" {
+                        rtu_unit_ids.insert(unit_id);
+                    }
+                    let function = object
+                        .get("function")
+                        .and_then(serde_json::Value::as_u64)
+                        .filter(|value| (1..=4).contains(value))
+                        .ok_or_else(|| invalid("Modbus point binding function is invalid"))?;
+                    let address = object
+                        .get("address")
+                        .and_then(serde_json::Value::as_u64)
+                        .filter(|value| *value <= 65535)
+                        .ok_or_else(|| invalid("Modbus point binding address is invalid"))?;
+                    (unit_id, function, address, 0)
+                } else if is_knx {
+                    let group_address = object
+                        .get("group_address")
+                        .and_then(serde_json::Value::as_u64)
+                        .filter(|value| *value <= u16::MAX as u64)
+                        .ok_or_else(|| invalid("KNX point binding group_address is invalid"))?;
+                    object
+                        .get("dpt")
+                        .and_then(serde_json::Value::as_str)
+                        .filter(|value| matches!(*value, "1.001" | "5.001" | "9.001" | "14.000"))
+                        .ok_or_else(|| invalid("KNX point binding DPT is unsupported"))?;
+                    (group_address, 0, 0, 0)
+                } else {
+                    let object_type = object
+                        .get("object_type")
+                        .and_then(serde_json::Value::as_u64)
+                        .filter(|value| *value <= u32::MAX as u64)
+                        .ok_or_else(|| {
+                            invalid("Data Plane point binding object_type is invalid")
+                        })?;
+                    let object_instance = object
+                        .get("object_instance")
+                        .and_then(serde_json::Value::as_u64)
+                        .filter(|value| *value <= u32::MAX as u64)
+                        .ok_or_else(|| {
+                            invalid("Data Plane point binding object_instance is invalid")
+                        })?;
+                    let property_id = object
+                        .get("property_id")
+                        .and_then(serde_json::Value::as_u64)
+                        .filter(|value| *value <= u32::MAX as u64)
+                        .ok_or_else(|| {
+                            invalid("Data Plane point binding property_id is invalid")
+                        })?;
+                    let array_index = object
+                        .get("array_index")
+                        .map(|value| {
+                            value
+                                .as_u64()
+                                .filter(|number| *number <= u32::MAX as u64)
+                                .ok_or_else(|| {
+                                    invalid("Data Plane point binding array_index is invalid")
+                                })
+                        })
+                        .transpose()?
+                        .unwrap_or(u32::MAX as u64);
+                    (object_type, object_instance, property_id, array_index)
+                };
+                if !tuples.insert(tuple) {
+                    return Err(invalid("Data Plane point binding tuples must be unique"));
+                }
+            }
+            if !point_ids.insert(point_id.to_owned()) {
+                return Err(invalid("Data Plane point IDs must be unique"));
             }
         }
         if config.contains_key("point_bindings") {
@@ -432,9 +474,28 @@ impl WorkerRegistry {
         Self::default()
     }
 
-    /// Load only from a protected file whose digest is pinned by the service
-    /// manager configuration. Executables are resolved beneath worker_root.
+    /// Load for non-production/test callers. Production Windows Host startup
+    /// must use load_for_service so filesystem ACLs are checked before trust.
     pub fn load(config_path: &Path, expected_sha256: &str) -> io::Result<Self> {
+        Self::load_internal(config_path, expected_sha256, None)
+    }
+
+    /// Load a registry and all executable paths only when their explicit ACLs
+    /// are restricted to the configured Windows service SID.
+    #[cfg(windows)]
+    pub fn load_for_service(
+        config_path: &Path,
+        expected_sha256: &str,
+        service_sid: &str,
+    ) -> io::Result<Self> {
+        Self::load_internal(config_path, expected_sha256, Some(service_sid))
+    }
+
+    fn load_internal(
+        config_path: &Path,
+        expected_sha256: &str,
+        #[allow(unused_variables)] service_sid: Option<&str>,
+    ) -> io::Result<Self> {
         if expected_sha256.len() != 64
             || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
         {
@@ -446,6 +507,17 @@ impl WorkerRegistry {
         let metadata = fs::symlink_metadata(config_path)?;
         if !metadata.file_type().is_file() || metadata.file_type().is_symlink() {
             return Err(permission("registry must be a regular, non-symlink file"));
+        }
+        #[cfg(windows)]
+        if let Some(sid) = service_sid {
+            crate::station_control_secret_store_windows::verify_host_object_acl(
+                &canonical_config,
+                sid,
+            )?;
+            let parent = canonical_config
+                .parent()
+                .ok_or_else(|| invalid("registry parent missing"))?;
+            crate::station_control_secret_store_windows::verify_host_object_acl(parent, sid)?;
         }
         #[cfg(unix)]
         {
@@ -510,6 +582,7 @@ impl WorkerRegistry {
             .ok_or_else(|| invalid("worker_root must be a relative path"))?;
         let worker_root_path = Path::new(worker_root_value);
         if worker_root_path.is_absolute()
+            || worker_root_path.components().count() != 1
             || worker_root_path
                 .components()
                 .any(|c| !matches!(c, Component::Normal(_)))
@@ -526,6 +599,10 @@ impl WorkerRegistry {
         }
         if !worker_root.is_dir() {
             return Err(invalid("worker_root must resolve to a directory"));
+        }
+        #[cfg(windows)]
+        if let Some(sid) = service_sid {
+            crate::station_control_secret_store_windows::verify_host_object_acl(&worker_root, sid)?;
         }
         #[cfg(unix)]
         {
@@ -578,6 +655,7 @@ impl WorkerRegistry {
                     .ok_or_else(|| invalid("executable must be a relative path"))?,
             );
             if relative_executable.is_absolute()
+                || relative_executable.components().count() != 1
                 || relative_executable
                     .components()
                     .any(|c| !matches!(c, Component::Normal(_)))
@@ -591,6 +669,13 @@ impl WorkerRegistry {
                 return Err(permission(
                     "worker executable must be a regular file beneath worker_root",
                 ));
+            }
+            #[cfg(windows)]
+            if let Some(sid) = service_sid {
+                crate::station_control_secret_store_windows::verify_host_object_acl(
+                    &executable,
+                    sid,
+                )?;
             }
             #[cfg(unix)]
             {
@@ -776,16 +861,28 @@ impl WorkerRegistry {
                 let item = entry
                     .as_object()
                     .ok_or_else(|| invalid("profile entry must be an object"))?;
-                require_exact_keys(
-                    item,
-                    &[
-                        "profile_id",
-                        "template_worker_id",
-                        "driver_id",
-                        "config_schema_version",
-                        "config_schema",
-                    ],
-                )?;
+                let mut profile_keys = vec![
+                    "profile_id",
+                    "template_worker_id",
+                    "driver_id",
+                    "config_schema_version",
+                    "config_schema",
+                ];
+                if item.contains_key("device_origin") {
+                    profile_keys.push("device_origin");
+                }
+                require_exact_keys(item, &profile_keys)?;
+                let device_origin = match item.get("device_origin").and_then(|value| value.as_str())
+                {
+                    None | Some("unknown") => DeviceOrigin::Unknown,
+                    Some("simulator") => DeviceOrigin::Simulator,
+                    Some("real_device") => DeviceOrigin::RealDevice,
+                    Some(_) => {
+                        return Err(invalid(
+                            "device_origin must be unknown, simulator or real_device",
+                        ))
+                    }
+                };
                 let profile_id = string(item, "profile_id", 128)?;
                 if profile_id.trim().is_empty()
                     || !profile_id.bytes().all(|byte| byte.is_ascii_graphic())
@@ -840,6 +937,7 @@ impl WorkerRegistry {
                         profile_id,
                         template_worker_id,
                         driver_id,
+                        device_origin,
                         config_schema,
                     },
                 );
@@ -1000,6 +1098,33 @@ fn number(
         .ok_or_else(|| invalid(format!("{key} must be an unsigned integer <= {max}")))
 }
 
+fn parse_snmp_oid(value: &str) -> Option<Vec<u32>> {
+    let value = value.strip_prefix('.').unwrap_or(value);
+    if value.is_empty() || value.len() > 1024 {
+        return None;
+    }
+    let arcs = value
+        .split('.')
+        .map(|part| {
+            if part.is_empty()
+                || (part.len() > 1 && part.starts_with('0'))
+                || !part.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return None;
+            }
+            part.parse::<u32>().ok()
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if !(2..=64).contains(&arcs.len())
+        || arcs[0] > 2
+        || (arcs[0] < 2 && arcs[1] > 39)
+        || (arcs[0] == 2 && arcs[1] > u32::MAX - 80)
+    {
+        return None;
+    }
+    Some(arcs)
+}
+
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
 }
@@ -1046,6 +1171,33 @@ mod tests {
         let error = parse_runtime_profile("python_xknx").unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         assert!(parse_runtime_profile("python").is_err());
+    }
+
+    #[test]
+    fn validates_snmp_oid_arc_ranges_and_canonical_form() {
+        assert_eq!(
+            parse_snmp_oid("1.3.6.1.2.1.1.3.0"),
+            Some(vec![1, 3, 6, 1, 2, 1, 1, 3, 0])
+        );
+        assert_eq!(
+            parse_snmp_oid(".1.3.6.1.2.1.1.3.0"),
+            Some(vec![1, 3, 6, 1, 2, 1, 1, 3, 0])
+        );
+        for invalid_oid in [
+            "",
+            ".",
+            "1",
+            "3.6.1",
+            "1.40.6",
+            "1..3",
+            "1.03.6",
+            "1.-3.6",
+            "1.3.4294967296",
+            "2.4294967295.1",
+            "1.3.6.1.2.1.1.3.0.1.2.3.4.5.6.7.8.9.10.11.12.13.14.15.16.17.18.19.20.21.22.23.24.25.26.27.28.29.30.31.32.33.34.35.36.37.38.39.40.41.42.43.44.45.46.47.48.49.50.51.52.53.54.55.56.57.58.59.60.61.62.63.64",
+        ] {
+            assert!(parse_snmp_oid(invalid_oid).is_none(), "{invalid_oid}");
+        }
     }
 }
 
@@ -1233,6 +1385,7 @@ mod registry_load_tests {
             "profile_id": "modbus-tcp-v1",
             "template_worker_id": "logical-worker-1",
             "driver_id": "modbus-tcp",
+            "device_origin": "simulator",
             "config_schema_version": 1,
             "config_schema": {
                 "protocol": "string",
@@ -1249,6 +1402,85 @@ mod registry_load_tests {
     }
 
     #[cfg(unix)]
+    fn fixture_with_snmp_profile() -> (PathBuf, String, PathBuf) {
+        let (directory, _, config_path) = fixture(serde_json::json!({
+            "protocol": "snmp",
+            "host": "127.0.0.1",
+            "port": 161,
+            "timeout_ms": 1000,
+            "security_profile_id": "device-auth-01"
+        }));
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+        document["version"] = serde_json::json!(2);
+        document["workers"][0]["identity"]["driver_id"] = serde_json::json!("snmp");
+        document["profiles"] = serde_json::json!([{
+            "profile_id": "snmp-v2c-v1",
+            "template_worker_id": "logical-worker-1",
+            "driver_id": "snmp",
+            "config_schema_version": 1,
+            "config_schema": {
+                "protocol": "string",
+                "host": "string",
+                "port": "unsigned_integer",
+                "timeout_ms": "unsigned_integer",
+                "security_profile_id": "string"
+            }
+        }]);
+        let bytes = serde_json::to_vec(&document).unwrap();
+        fs::write(&config_path, &bytes).unwrap();
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        (directory, digest, config_path)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn missing_profile_origin_defaults_to_unknown_and_invalid_origin_is_rejected() {
+        let (directory, _, config_path) = fixture_with_profiles();
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+        document["profiles"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("device_origin");
+        let bytes = serde_json::to_vec(&document).unwrap();
+        fs::write(&config_path, &bytes).unwrap();
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let registry = WorkerRegistry::load(&config_path, &digest).unwrap();
+        assert_eq!(
+            registry.profile("modbus-tcp-v1").unwrap().device_origin(),
+            DeviceOrigin::Unknown
+        );
+
+        document["profiles"][0]["device_origin"] = serde_json::json!("guessed_from_ip");
+        let bytes = serde_json::to_vec(&document).unwrap();
+        fs::write(&config_path, &bytes).unwrap();
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        assert!(WorkerRegistry::load(&config_path, &digest).is_err());
+        cleanup_fixture(&directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn loads_real_device_origin_only_from_digest_pinned_profile() {
+        let (directory, _, config_path) = fixture_with_profiles();
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+        document["profiles"][0]["device_origin"] = serde_json::json!("real_device");
+        let bytes = serde_json::to_vec(&document).unwrap();
+        fs::write(&config_path, &bytes).unwrap();
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+
+        let registry = WorkerRegistry::load(&config_path, &digest).unwrap();
+        assert_eq!(
+            registry.profile("modbus-tcp-v1").unwrap().device_origin(),
+            DeviceOrigin::RealDevice
+        );
+
+        cleanup_fixture(&directory);
+    }
+
+    #[cfg(unix)]
     #[test]
     fn loads_profile_only_from_trusted_native_template_and_validates_exact_schema() {
         let (directory, digest, config_path) = fixture_with_profiles();
@@ -1256,6 +1488,7 @@ mod registry_load_tests {
         let profile = registry.profile("modbus-tcp-v1").unwrap();
         assert_eq!(profile.template_worker_id(), "logical-worker-1");
         assert_eq!(profile.driver_id(), "modbus-tcp");
+        assert_eq!(profile.device_origin(), DeviceOrigin::Simulator);
         let descriptor = DriverInstanceDescriptor::parse(&serde_json::json!({
             "profile_id": "modbus-tcp-v1",
             "installation_id": "install-1",
@@ -1274,6 +1507,92 @@ mod registry_load_tests {
         }))
         .unwrap();
         profile.validate_instance(&descriptor).unwrap();
+        cleanup_fixture(&directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn provisions_snmp_oid_manifest_and_rejects_duplicate_or_malformed_oids() {
+        let (directory, digest, config_path) = fixture_with_snmp_profile();
+        let registry = WorkerRegistry::load(&config_path, &digest).unwrap();
+        let instance_descriptor = DriverInstanceDescriptor::parse(&serde_json::json!({
+            "profile_id": "snmp-v2c-v1",
+            "installation_id": "install-snmp",
+            "project_id": "project-snmp",
+            "station_id": "station-snmp",
+            "driver_instance_id": "snmp-device-1",
+            "generation": 7,
+            "config_schema_version": 1,
+            "config": {
+                "protocol": "snmp",
+                "host": "127.0.0.1",
+                "port": 161,
+                "timeout_ms": 1000,
+                "security_profile_id": "device-auth-01"
+            }
+        }))
+        .unwrap();
+        let mut prepared = registry.prepare_instance(&instance_descriptor).unwrap();
+        let data_plane_descriptor = serde_json::json!({
+            "endpoint": "/run/avic/station/worker.sock",
+            "expected_server_pid": std::process::id(),
+            "expected_server_uid": unsafe { libc::geteuid() },
+            "expected_server_gid": unsafe { libc::getegid() },
+            "connect_timeout_ms": 1000,
+            "io_timeout_ms": 2000,
+            "worker_id": prepared.spec.expected_scope.worker_id.clone(),
+            "generation": 12,
+            "runtime_generation": 99,
+            "epoch": 99,
+            "session_id": "session-snmp-99"
+        });
+        let manifest = serde_json::json!([
+            {"oid": "1.3.6.1.2.1.1.3.0", "point_id": "system.uptime"},
+            {"oid": "1.3.6.1.2.1.1.5.0", "point_id": "system.name"}
+        ]);
+        let allowlist = prepared
+            .inject_data_plane_provisioning(data_plane_descriptor.clone(), manifest.clone())
+            .unwrap();
+        assert_eq!(allowlist, vec!["system.name", "system.uptime"]);
+        assert_eq!(
+            prepared.spec.initial_config.as_ref().unwrap()["point_bindings"],
+            manifest
+        );
+
+        let mut duplicate = registry.prepare_instance(&instance_descriptor).unwrap();
+        let duplicate_manifest = serde_json::json!([
+            {"oid": "1.3.6.1.2.1.1.3.0", "point_id": "system.uptime"},
+            {"oid": ".1.3.6.1.2.1.1.3.0", "point_id": "system.uptime.alias"}
+        ]);
+        assert!(duplicate
+            .inject_data_plane_provisioning(data_plane_descriptor.clone(), duplicate_manifest)
+            .is_err());
+        assert!(!duplicate
+            .spec
+            .initial_config
+            .as_ref()
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("data_plane"));
+
+        let mut secret_field = registry.prepare_instance(&instance_descriptor).unwrap();
+        let secret_manifest = serde_json::json!([{
+            "oid": "1.3.6.1.2.1.1.3.0",
+            "point_id": "system.uptime",
+            "community": "must-never-enter-worker-manifest"
+        }]);
+        assert!(secret_field
+            .inject_data_plane_provisioning(data_plane_descriptor, secret_manifest)
+            .is_err());
+        assert!(!secret_field
+            .spec
+            .initial_config
+            .as_ref()
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("point_bindings"));
         cleanup_fixture(&directory);
     }
 
@@ -1562,6 +1881,66 @@ mod registry_load_tests {
             .as_object()
             .unwrap()
             .contains_key("data_plane"));
+
+        // KNXnet/IP uses a signed group-address + DPT manifest and the same
+        // generation-fenced Host endpoint descriptor as every other C Worker.
+        let mut knx_prepared = registry.prepare_instance(&descriptor).unwrap();
+        knx_prepared.spec.initial_config.as_mut().unwrap()["protocol"] =
+            serde_json::json!("knxnet-ip");
+        let knx_descriptor = serde_json::json!({
+            "endpoint": "/run/avic/station/knx-worker.sock",
+            "expected_server_pid": std::process::id(),
+            "expected_server_uid": unsafe { libc::geteuid() },
+            "expected_server_gid": unsafe { libc::getegid() },
+            "connect_timeout_ms": 1000,
+            "io_timeout_ms": 2000,
+            "worker_id": knx_prepared.spec.expected_scope.worker_id.clone(),
+            "generation": 12,
+            "runtime_generation": 99,
+            "epoch": 99,
+            "session_id": "session-knx-99"
+        });
+        let knx_manifest = serde_json::json!([
+            {"group_address": 1000, "dpt": "1.001", "point_id": "ahu.supply_fan"},
+            {"group_address": 1001, "dpt": "9.001", "point_id": "ahu.supply_temp"}
+        ]);
+        let knx_allowlist = knx_prepared
+            .inject_data_plane_provisioning(knx_descriptor.clone(), knx_manifest.clone())
+            .unwrap();
+        assert_eq!(knx_allowlist, vec!["ahu.supply_fan", "ahu.supply_temp"]);
+        assert_eq!(
+            knx_prepared.spec.initial_config.as_ref().unwrap()["point_bindings"],
+            knx_manifest
+        );
+
+        let mut duplicate_knx_group = registry.prepare_instance(&descriptor).unwrap();
+        duplicate_knx_group.spec.initial_config.as_mut().unwrap()["protocol"] =
+            serde_json::json!("knxnet-ip");
+        let duplicate_knx_manifest = serde_json::json!([
+            {"group_address": 1000, "dpt": "1.001", "point_id": "ahu.supply_fan"},
+            {"group_address": 1000, "dpt": "9.001", "point_id": "ahu.supply_temp"}
+        ]);
+        assert!(duplicate_knx_group
+            .inject_data_plane_provisioning(knx_descriptor.clone(), duplicate_knx_manifest)
+            .is_err());
+        assert!(!duplicate_knx_group
+            .spec
+            .initial_config
+            .as_ref()
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("data_plane"));
+
+        let mut unsupported_knx_dpt = registry.prepare_instance(&descriptor).unwrap();
+        unsupported_knx_dpt.spec.initial_config.as_mut().unwrap()["protocol"] =
+            serde_json::json!("knxnet-ip");
+        let unsupported_knx_manifest = serde_json::json!([{
+            "group_address": 1002, "dpt": "3.007", "point_id": "ahu.invalid"
+        }]);
+        assert!(unsupported_knx_dpt
+            .inject_data_plane_provisioning(knx_descriptor, unsupported_knx_manifest)
+            .is_err());
 
         let repeated = registry.prepare_instance(&descriptor).unwrap();
         assert_eq!(prepared.spec.id, repeated.spec.id);

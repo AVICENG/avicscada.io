@@ -1,6 +1,6 @@
 # HTML5 Engineering Tree — первый потребитель Rust API
 
-Статус: **SOURCE IMPLEMENTED / BROWSER E2E PENDING / HOST INTEGRATION PENDING**.
+Статус: **SOURCE IMPLEMENTED / BROWSER REGRESSION ADDED / RUST HOST ASSET ROUTES IMPLEMENTED / PRODUCTION AUTH + LAUNCHER PENDING**.
 
 ## Назначение
 
@@ -14,20 +14,22 @@
 - Поиск использует Rust endpoint `GET /api/v1/projects/{project_id}/tree/search`; breadcrumb запрашивается у `GET /api/v1/projects/{project_id}/tree/breadcrumbs`.
 - Driver Property Sheet получает конфигурацию через `GET /api/v1/projects/{project_id}/applications/{application_id}/stations/{station_id}/networks/{network_id}/drivers/{driver_id}`. Отдельное разрешение: `engineering.driver.read`. Ответ включает сохранённые Network kind, Driver, Manifest/protocol, transport binding, Device protocol addresses/verified identity и только те Physical Points, у которых PointOwner точно ссылается на выбранные Network ID + Driver ID. Для каждой точки показываются Device ID, direction, scalar/unit и source binding.
 - Для каждого объекта доступны контекстное меню (правый клик и кнопка ⋮), открытие Property Sheet, раскрытие/сворачивание, копирование Node ID и пути. Поддержаны Enter/Space, стрелки и Shift+F10.
-- Для Driver добавлена отдельная секция Supervisor Runtime с явным состоянием `Runtime API not connected` и перечнем полей, ожидающих доверенной публикации от Rust Supervisor; интерфейс не имитирует health/lease/process state.
+- Для Driver добавлена секция Supervisor Runtime: `GET /api/v1/projects/{project_id}/applications/{application_id}/stations/{station_id}/supervisor/workers` получает Station inventory через доверенный `HostControlClient`. API требует `engineering.driver.read`, берёт Installation ID только из зарегистрированной доверенной связи, проверяет Project/Station scope и сверяет Artifact Generation с Runtime Generation. UI показывает только подтверждённые Lifecycle, process state, PID, restart count, last exit, generation и runtime-session attachment; неизвестный Worker и mismatch явно отмечаются, браузер не управляет процессами.
 - Nav dock сворачивается в узкую полосу. Нижние Console / Validation / Events / Jobs переключаются; для неподключённых сервисов интерфейс прямо показывает отсутствие API.
 - Запросы same-origin используют текущую пользовательскую сессию (`credentials: same-origin`). Секреты, токены и пароли в HTML/JS не хранятся.
 
 ## Запуск / интеграция
 
-Файлы пока являются отдельным статическим frontend-пакетом:
+Исходники frontend остаются отдельными файлами:
 - `index.html`
 - `tree.css`
 - `tree.js`
 
-Их должен раздавать доверенный HTTP host с того же origin, что и Rust Engineering API, после пользовательской аутентификации. Сам Rust Engineering API router пока не включает static-file serving и не является самостоятельным сетевым listener. Не подключать старый Python Workbench как скрытый backend для этого UI.
+Rust Engineering Host включает их в бинарную сборку через `include_str!` и монтирует маршруты `/`, `/tree.css`, `/tree.js`. Эти маршруты проходят через общий Host authentication middleware и audit chain вместе с Engineering API. Ответы задают MIME-типы, CSP, `no-cache` и `nosniff`. Браузер обращается к API same-origin; CORS не открывается.
 
-Открытие: `/engineering-tree/?project=<project-id>`, либо ввести Project ID в форме.
+Ограничение: `EngineeringHost::serve()` уже реализован как библиотечный метод, но отдельный production executable/launcher и конкретная реализация `EngineeringAuthenticator`, связанная с Security Core session/token validation, ещё не подтверждены. Поэтому пока нельзя объявлять Workbench доступным как готовую службу.
+
+Открытие после запуска доверенного Rust Host: `/`, затем ввести Project ID в форме.
 
 ## Асинхронная модель представления
 
@@ -51,19 +53,19 @@
 ## Ограничения
 
 - Это read-only Engineering Tree + live snapshot consumer, не полноценная Niagara-подобная инженерная станция.
-- Нет browser E2E и подтверждения совместимости с реальным auth middleware.
+- Есть Chromium browser regression на mock API, включая защиту от гонок, RU/EN и изменение размеров панелей. Rust Host asset routes и общий auth/audit middleware реализованы и покрыты unit tests; production launcher и конкретная Security Core authenticator интеграция ещё не подтверждены.
 - Нет WebSocket/SSE подписки; обновление Runtime выполняется вручную.
 - API v1 ограничивает один Runtime snapshot размером до 4096 точек; paging Runtime snapshot ещё не реализован.
 - Нет команд записи, discovery, настройки драйверов, редактирования Station/FBD, alarms/history. Контекстное меню намеренно не показывает New/Edit/Delete/Copy/Paste, пока Rust command API не реализует и не авторизует эти операции.
-- Текущий Rust Tree DTO даёт конфигурационную топологию Network/Driver/Device/Point. Отдельный Driver Interface API раскрывает сохранённые Driver Manifest, protocol, transport binding, Device identity и привязанные Physical Points (с фильтрацией по точной паре Network/Driver). Supervisor Runtime API пока не подключён и не содержит C Worker process identity, Worker health, lease, watchdog или активную Generation; HTML не выводит эти runtime-поля из имени узла или предположений.
+- Текущий Rust Tree DTO даёт конфигурационную топологию Network/Driver/Device/Point. Отдельный Driver Interface API раскрывает сохранённые Driver Manifest, protocol, transport binding, Device identity и привязанные Physical Points (с фильтрацией по точной паре Network/Driver). Supervisor inventory проходит через отдельный межпроцессный Host Control v1: Linux Engineering Host использует UDS-клиент с проверкой socket owner и `SO_PEERCRED`; Windows использует Named Pipe-клиент с проверкой SID процесса-сервера. Оба транспорта имеют ограничение размера кадра и deadline. Реестр API принимает `HostControlRequestClient`, а `EngineeringHost` предоставляет `register_supervisor_uds_station` / `register_supervisor_named_pipe_station` для доверенного lifecycle/deployment owner после подтверждённой активации Station. HTTP endpoint остаётся read-only и требует Project/Station + Installation grants и `engineering.driver.read`. UI показывает фактические lifecycle/process/PID/generation/restart/last-exit/registry/critical/runtime-session поля. Lease и watchdog telemetry как отдельные значения в inventory ещё не публикуются.
 - В текущей модели путь драйвера — `Station → Networks → Network → Driver → Device → Point`. Сами BACnet/IP, BACnet MS/TP, Modbus TCP и Modbus RTU отображаются через сохранённые canonical Network/Driver/Device объекты. Неподтверждённые устройства и discovery observations не превращаются в рабочие Device/Point.
-- Не подтверждено, что static assets смонтированы в продуктовый Rust host.
+- Static assets включены в crate Rust Engineering Host; пока не подтверждён запуск отдельного production executable с реальной Security Core authenticator.
 - Не считать PR принятым или готовым к эксплуатации до Linux/Windows Rust CI, browser tests и host integration.
 
 ## Приёмка следующего этапа
 
-1. Host монтирует static assets same-origin без Python.
-2. Реальная сессия проходит auth middleware; отсутствие `engineering.tree.read`, `engineering.runtime.read` и Project grant корректно блокируется.
+1. Создать production launcher для Engineering Host с безопасной конфигурацией адреса, store path и shutdown.
+2. Подключить реальную Security Core session/token validation к `EngineeringAuthenticator`; проверить scopes и Project grants (`engineering.tree.read`, `engineering.runtime.read`).
 3. Browser E2E: загрузка Project → раскрытие Application/Station/Network/Driver/Device/Points; проверка Driver Interface manifest/transport/device/physical-point bindings → Runtime snapshot.
 4. Проверить пустое значение, Good/Uncertain/Bad/CommLost, недоступный Runtime, Generation replacement и config revision conflict.
 5. Проверить >100 дочерних узлов и все страницы; >4096 точек должно давать явную ошибку API, а не частичный «успешный» snapshot.
@@ -84,3 +86,13 @@
 Это **Niagara-inspired layout**, а не копия закрытых/непубличных исходников Tridium и не заявление о полном совпадении с Niagara 5. Публичная страница Tridium для Niagara 5 указывает на обновления Workbench UI/UX и Dark Mode, но не раскрывает полный визуальный спецификатор или все элементы интерфейса. Поэтому компоновка Nav / Palette / Property Sheet / Wire Sheet опирается на документированные Workbench workflows и официальные учебные материалы Niagara, а Niagara 5 остаётся целевым современным ориентиром.
 
 Неактивные будущие представления и команды нельзя выдавать за реализованные. В этой версии функциональны Nav tree, Rust search, breadcrumb, контекстные действия чтения/копирования, Palette/Nav dock switch, Property Sheet, Inspector, сворачивание Nav и ручной Runtime refresh. Validation/Events/Jobs имеют явные состояния отсутствующего API; они не выдают заглушки за реальные журналы или задачи. Остальные инженерные редакторы подключаются только после реализации соответствующих Rust API и UI workflows.
+
+
+## Оболочка Workbench: RU/EN и панели
+
+- Переключатель RU / EN находится в верхней строке; выбор сохраняется в настройке браузера.
+- Левое дерево и правый Inspector изменяют ширину перетаскиванием вертикальных разделителей. Для разделителей доступны клавиши стрелок; Shift увеличивает шаг изменения.
+- Нижний dock изменяет высоту перетаскиванием горизонтального разделителя.
+- Размеры ограничены минимальными и максимальными значениями, чтобы рабочая область не исчезала.
+- На узких экранах разделители скрываются, а компоновка переключается в компактный режим.
+- Это оболочечные функции. Они не означают, что ещё не подключённые редакторы, Runtime API или сервисы уже реализованы.

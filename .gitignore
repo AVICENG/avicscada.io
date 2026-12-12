@@ -1,0 +1,4 @@
+# Generated build outputs must never be committed as application source.
+**/build/lib/
+**/*.py[cod]
+

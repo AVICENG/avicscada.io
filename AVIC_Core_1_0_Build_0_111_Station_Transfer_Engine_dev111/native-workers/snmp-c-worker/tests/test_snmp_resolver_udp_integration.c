@@ -7,7 +7,7 @@
 typedef struct { struct sockaddr_storage address; ares_socklen_t length; int called; int status; } result_state;
 static void on_resolved(void *user, int status, const struct sockaddr *address, ares_socklen_t length) {
     result_state *r=(result_state *)user; r->called++; r->status=status; r->length=length;
-    if (address && length>0 && length<=sizeof(r->address)) memcpy(&r->address,address,(size_t)length);
+    if (address && length>0 && (size_t)length<=sizeof(r->address)) memcpy(&r->address,address,(size_t)length);
 }
 int main(void) {
     avic_snmp_cares_resolver resolver;

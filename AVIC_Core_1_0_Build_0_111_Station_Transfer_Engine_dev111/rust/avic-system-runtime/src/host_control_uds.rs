@@ -8,7 +8,9 @@
 #![cfg(target_os = "linux")]
 
 use crate::host_control::HostControlRequest;
-use crate::host_control_runtime::{HostControlClient, HostControlSubmitError};
+use crate::host_control_runtime::{
+    HostControlClient, HostControlRequestClient, HostControlSubmitError,
+};
 use crate::host_control_transport::{read_host_control_frame, write_host_control_frame};
 use serde_json::json;
 use std::fs;
@@ -31,6 +33,90 @@ const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(10);
 pub struct UdsPeerCredentials {
     pub uid: u32,
     pub gid: u32,
+}
+
+/// Authenticated client for the Runtime Host UDS endpoint. It verifies both
+/// the socket inode metadata and SO_PEERCRED before sending any Host Control
+/// request; the configured UID/GID must match the service identity.
+#[derive(Clone, Debug)]
+pub struct UdsHostControlClient {
+    socket_path: PathBuf,
+    expected_peer: UdsPeerCredentials,
+}
+
+impl UdsHostControlClient {
+    pub fn new(socket_path: PathBuf, expected_peer: UdsPeerCredentials) -> io::Result<Self> {
+        if !socket_path.is_absolute()
+            || socket_path
+                .components()
+                .any(|part| matches!(part, Component::ParentDir))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "UDS client path must be absolute and contain no parent traversal",
+            ));
+        }
+        Ok(Self {
+            socket_path,
+            expected_peer,
+        })
+    }
+}
+
+impl HostControlRequestClient for UdsHostControlClient {
+    fn request(&self, body: Vec<u8>, timeout: Duration) -> io::Result<Vec<u8>> {
+        if body.is_empty() || body.len() > crate::host_control::MAX_HOST_CONTROL_FRAME_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Host Control request size is invalid",
+            ));
+        }
+        let parent = self.socket_path.parent().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "UDS socket parent is missing")
+        })?;
+        let canonical_parent = fs::canonicalize(parent)?;
+        if canonical_parent.as_path() != parent {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "UDS parent traverses a symlink",
+            ));
+        }
+        let parent_metadata = fs::symlink_metadata(parent)?;
+        let socket_metadata = fs::symlink_metadata(&self.socket_path)?;
+        if !parent_metadata.file_type().is_dir()
+            || parent_metadata.file_type().is_symlink()
+            || parent_metadata.uid() != self.expected_peer.uid
+            || parent_metadata.mode() & 0o777 != 0o710
+            || socket_metadata.file_type().is_symlink()
+            || !socket_metadata.file_type().is_socket()
+            || socket_metadata.uid() != self.expected_peer.uid
+            || socket_metadata.mode() & 0o777 != 0o660
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "UDS Host endpoint identity or ownership is invalid",
+            ));
+        }
+        let mut stream = UnixStream::connect(&self.socket_path)?;
+        let peer = peer_credentials(&stream)?;
+        if peer != self.expected_peer {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "UDS peer credentials do not match the trusted Runtime Host",
+            ));
+        }
+        stream.set_read_timeout(Some(timeout))?;
+        stream.set_write_timeout(Some(timeout))?;
+        write_host_control_frame(&mut stream, &body)?;
+        stream.flush()?;
+        match read_host_control_frame(&mut stream)? {
+            Some(response) => Ok(response),
+            None => Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "Runtime Host closed without a response",
+            )),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -603,7 +689,6 @@ mod tests {
         let server_shutdown = Arc::clone(&shutdown);
         let join = thread::spawn(move || server.run(client, server_shutdown).unwrap());
 
-        let mut stream = UnixStream::connect(directory.join("runtime.sock")).unwrap();
         let body = serde_json::to_vec(&json!({
             "contract": crate::host_control::HOST_CONTROL_CONTRACT,
             "version": crate::host_control::HOST_CONTROL_VERSION,
@@ -612,8 +697,13 @@ mod tests {
             "payload": {}
         }))
         .unwrap();
-        write_host_control_frame(&mut stream, &body).unwrap();
-        let response = read_host_control_frame(&mut stream).unwrap().unwrap();
+        let expected_peer = UdsPeerCredentials {
+            uid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getegid() },
+        };
+        let remote =
+            UdsHostControlClient::new(directory.join("runtime.sock"), expected_peer).unwrap();
+        let response = remote.request(body, Duration::from_secs(2)).unwrap();
         let response: serde_json::Value = serde_json::from_slice(&response).unwrap();
         assert_eq!(response["request_id"], "uds-test-01");
         assert_eq!(response["ok"], true);

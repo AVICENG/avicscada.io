@@ -358,6 +358,9 @@ mod windows_trust_io {
     const ACL_SIZE_INFORMATION_CLASS: u32 = 2;
     const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
     const ACCESS_DENIED_ACE_TYPE: u8 = 1;
+    const OBJECT_INHERIT_ACE: u8 = 0x01;
+    const CONTAINER_INHERIT_ACE: u8 = 0x02;
+    const INHERIT_ONLY_ACE: u8 = 0x08;
     const INHERITED_ACE: u8 = 0x10;
     const SUPPORTED_DACL_ACE_FLAGS: u8 = 0x1f;
     const MIN_SID_HEADER_BYTES: usize = 8;
@@ -403,6 +406,12 @@ mod windows_trust_io {
         | DELETE_RIGHT
         | WRITE_DAC_RIGHT
         | WRITE_OWNER_RIGHT;
+    // On ancestor directories FILE_WRITE_DATA/FILE_APPEND_DATA mean
+    // FILE_ADD_FILE/FILE_ADD_SUBDIRECTORY. They permit creating siblings but
+    // do not grant rights to replace or mutate the already-open trust child.
+    // The final trust root and every artifact below it keep the strict mask.
+    const ANCESTOR_FORBIDDEN_WRITE_OR_DELETE_MASK: u32 =
+        FORBIDDEN_WRITE_OR_DELETE_MASK & !(FILE_WRITE_DATA | FILE_APPEND_DATA);
 
     #[repr(C)]
     struct SidAndAttributes {
@@ -585,6 +594,8 @@ mod windows_trust_io {
         fn IsValidSid(sid: Sid) -> i32;
         fn GetLengthSid(sid: Sid) -> u32;
         fn EqualSid(left: Sid, right: Sid) -> i32;
+        #[cfg(test)]
+        fn ConvertSidToStringSidW(sid: Sid, string_sid: *mut *mut u16) -> i32;
         fn CreateWellKnownSid(sid_type: u32, domain_sid: Sid, sid: Sid, sid_size: *mut u32) -> i32;
         fn GetSecurityInfo(
             handle: Handle,
@@ -606,6 +617,13 @@ mod windows_trust_io {
         fn MapGenericMask(access_mask: *mut u32, mapping: *const GenericMapping);
         fn InitializeAcl(acl: AclPtr, acl_length: u32, acl_revision: u32) -> i32;
         fn AddAccessAllowedAce(acl: AclPtr, acl_revision: u32, access_mask: u32, sid: Sid) -> i32;
+        fn AddAccessAllowedAceEx(
+            acl: AclPtr,
+            acl_revision: u32,
+            ace_flags: u32,
+            access_mask: u32,
+            sid: Sid,
+        ) -> i32;
     }
 
     /// Validate the raw configured path before translating it into a sequence
@@ -634,7 +652,7 @@ mod windows_trust_io {
 
         let remainder = &value[3..];
         let components = remainder
-            .split(|ch| ch == '\\' || ch == '/')
+            .split(['\\', '/'])
             .filter(|component| !component.is_empty())
             .collect::<Vec<_>>();
         if components.is_empty() {
@@ -649,7 +667,7 @@ mod windows_trust_io {
                 .split('.')
                 .next()
                 .unwrap_or_default()
-                .trim_end_matches(|ch| ch == ' ' || ch == '.')
+                .trim_end_matches([' ', '.'])
                 .to_ascii_uppercase();
             let reserved_device = matches!(device_stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
                 || ["COM", "LPT"].iter().any(|prefix| {
@@ -1080,7 +1098,7 @@ mod windows_trust_io {
         // Ancestors may be owned by the service, LocalSystem, or Administrators,
         // but their DACL must still reject write/delete grants to all other SIDs.
         verify_ancestor_handle_security(current.raw())?;
-        for component in value[3..].split(|ch| ch == '\\' || ch == '/') {
+        for component in value[3..].split(['\\', '/']) {
             if component.is_empty() {
                 continue;
             }
@@ -1303,9 +1321,9 @@ mod windows_trust_io {
 
     fn trusted_installer_sid() -> Result<AlignedBuffer, ArtifactResolveError> {
         // NT SERVICE\\TrustedInstaller (S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464).
-        let bytes: [u8; 28] = [
-            1, 5, 0, 0, 0, 0, 0, 5, 0xb5, 0x89, 0xfb, 0x38, 0x19, 0x84, 0xc2, 0xcb, 0x5c, 0x6c,
-            0x23, 0x6d, 0x57, 0x00, 0x77, 0x6e, 0xc0, 0x02, 0x64, 0x87,
+        let bytes: [u8; 32] = [
+            1, 6, 0, 0, 0, 0, 0, 5, 0x50, 0, 0, 0, 0xb5, 0x89, 0xfb, 0x38, 0x19, 0x84, 0xc2, 0xcb,
+            0x5c, 0x6c, 0x23, 0x6d, 0x57, 0x00, 0x77, 0x6e, 0xc0, 0x02, 0x64, 0x87,
         ];
         let mut buffer = AlignedBuffer::new(bytes.len());
         unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), buffer.as_mut_ptr(), bytes.len()) };
@@ -1415,8 +1433,31 @@ mod windows_trust_io {
         Ok(())
     }
 
+    #[cfg(test)]
     fn is_forbidden_broad_principal(mask: u32, is_broad_principal: bool) -> bool {
-        is_broad_principal && (map_file_rights(mask) & FORBIDDEN_WRITE_OR_DELETE_MASK) != 0
+        is_forbidden_broad_principal_with_mask(
+            mask,
+            is_broad_principal,
+            FORBIDDEN_WRITE_OR_DELETE_MASK,
+        )
+    }
+
+    fn is_forbidden_broad_principal_with_mask(
+        mask: u32,
+        is_broad_principal: bool,
+        forbidden_mask: u32,
+    ) -> bool {
+        is_broad_principal && (map_file_rights(mask) & forbidden_mask) != 0
+    }
+
+    #[derive(Clone, Copy)]
+    struct DaclSidSet {
+        process: Sid,
+        system: Sid,
+        admins: Sid,
+        users: Sid,
+        world: Sid,
+        trusted_installer: Sid,
     }
 
     fn validate_dacl(
@@ -1427,6 +1468,48 @@ mod windows_trust_io {
         users_sid: Sid,
         world_sid: Sid,
         trusted_installer_sid: Sid,
+    ) -> Result<(), ArtifactResolveError> {
+        validate_dacl_with_mask(
+            dacl,
+            DaclSidSet {
+                process: process_sid,
+                system: system_sid,
+                admins: admins_sid,
+                users: users_sid,
+                world: world_sid,
+                trusted_installer: trusted_installer_sid,
+            },
+            FORBIDDEN_WRITE_OR_DELETE_MASK,
+        )
+    }
+
+    fn validate_ancestor_dacl(
+        dacl: AclPtr,
+        process_sid: Sid,
+        system_sid: Sid,
+        admins_sid: Sid,
+        users_sid: Sid,
+        world_sid: Sid,
+        trusted_installer_sid: Sid,
+    ) -> Result<(), ArtifactResolveError> {
+        validate_dacl_with_mask(
+            dacl,
+            DaclSidSet {
+                process: process_sid,
+                system: system_sid,
+                admins: admins_sid,
+                users: users_sid,
+                world: world_sid,
+                trusted_installer: trusted_installer_sid,
+            },
+            ANCESTOR_FORBIDDEN_WRITE_OR_DELETE_MASK,
+        )
+    }
+
+    fn validate_dacl_with_mask(
+        dacl: AclPtr,
+        sids: DaclSidSet,
+        forbidden_mask: u32,
     ) -> Result<(), ArtifactResolveError> {
         if dacl.is_null() {
             return Err(ArtifactResolveError::InvalidTrustConfig(
@@ -1511,19 +1594,44 @@ mod windows_trust_io {
                     "windows_ace_sid_invalid",
                 ));
             }
+            // INHERIT_ONLY ACEs do not grant rights on this object. Every
+            // descendant is opened and checked independently, where Windows
+            // has already applied inheritance and creator-owner substitution.
+            if header.ace_flags & INHERIT_ONLY_ACE != 0 {
+                continue;
+            }
             if header.ace_type == ACCESS_ALLOWED_ACE_TYPE {
                 let mapped_mask = map_file_rights(mask);
-                let grants_write_or_delete = (mapped_mask & FORBIDDEN_WRITE_OR_DELETE_MASK) != 0;
-                let trusted_write_principal = sid_equal_bounded(sid_ptr, process_sid)
-                    || sid_equal_bounded(sid_ptr, system_sid)
-                    || sid_equal_bounded(sid_ptr, admins_sid)
-                    || sid_equal_bounded(sid_ptr, trusted_installer_sid);
+                let grants_write_or_delete = (mapped_mask & forbidden_mask) != 0;
+                let trusted_write_principal = sid_equal_bounded(sid_ptr, sids.process)
+                    || sid_equal_bounded(sid_ptr, sids.system)
+                    || sid_equal_bounded(sid_ptr, sids.admins)
+                    || sid_equal_bounded(sid_ptr, sids.trusted_installer);
 
                 // Do not blacklist only Everyone/BUILTIN\\Users: a custom SID
                 // (including a local or domain account) can receive the same
                 // write/delete rights. Any principal outside the explicit
                 // service/System/Administrators allowlist must be read-only.
                 if grants_write_or_delete && !trusted_write_principal {
+                    #[cfg(test)]
+                    eprintln!(
+                        "AVIC ACL rejected ACE: index={}, type={}, size={}, sid={}, process={}, system={}, admins={}, trusted_installer={}, mask={:#010x}, mapped_mask={:#010x}, flags={:#04x}, process_match={}, system_match={}, admins_match={}, trusted_installer_match={}",
+                        index,
+                        header.ace_type,
+                        ace_size,
+                        sid_string_for_test(sid_ptr),
+                        sid_string_for_test(sids.process),
+                        sid_string_for_test(sids.system),
+                        sid_string_for_test(sids.admins),
+                        sid_string_for_test(sids.trusted_installer),
+                        mask,
+                        mapped_mask,
+                        header.ace_flags,
+                        sid_equal_bounded(sid_ptr, sids.process),
+                        sid_equal_bounded(sid_ptr, sids.system),
+                        sid_equal_bounded(sid_ptr, sids.admins),
+                        sid_equal_bounded(sid_ptr, sids.trusted_installer),
+                    );
                     return Err(ArtifactResolveError::InvalidTrustConfig(
                         "windows_acl_untrusted_principal_write_access",
                     ));
@@ -1531,9 +1639,9 @@ mod windows_trust_io {
 
                 // Keep explicit broad-principal detection as a stable,
                 // more-specific diagnostic for the common insecure ACL case.
-                let broad =
-                    sid_equal_bounded(sid_ptr, users_sid) || sid_equal_bounded(sid_ptr, world_sid);
-                if is_forbidden_broad_principal(mask, broad) {
+                let broad = sid_equal_bounded(sid_ptr, sids.users)
+                    || sid_equal_bounded(sid_ptr, sids.world);
+                if is_forbidden_broad_principal_with_mask(mask, broad, forbidden_mask) {
                     return Err(ArtifactResolveError::InvalidTrustConfig(
                         "windows_acl_broad_principal_write_access",
                     ));
@@ -1541,6 +1649,72 @@ mod windows_trust_io {
             }
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn secure_test_directory(path: &Path) {
+        use std::process::Command;
+
+        let process_sid = current_process_user_sid().expect("test process SID must be available");
+        let process_sid = sid_string_for_test(process_sid.as_ptr());
+        assert!(
+            !process_sid.starts_with('<'),
+            "could not resolve test process SID"
+        );
+        let inheritance = Command::new("icacls.exe")
+            .arg(path)
+            .arg("/inheritance:r")
+            .output()
+            .expect("icacls.exe must be available on the Windows test runner");
+        assert!(
+            inheritance.status.success(),
+            "could not disable inherited test ACLs: {}",
+            String::from_utf8_lossy(&inheritance.stderr)
+        );
+        // Windows CI runners may expose an explicit Authenticated Users
+        // append ACE on the temp root even after inheritance is disabled.
+        // Remove that grant from this test-only trust fixture; production
+        // validation continues to reject the same ACE on real artifacts.
+        let remove_authenticated_users = Command::new("icacls.exe")
+            .arg(path)
+            .args(["/remove:g", "*S-1-5-11"])
+            .output()
+            .expect("icacls.exe must be available on the Windows test runner");
+        assert!(
+            remove_authenticated_users.status.success(),
+            "could not remove Authenticated Users from test trust ACL: {}",
+            String::from_utf8_lossy(&remove_authenticated_users.stderr)
+        );
+        for grant in [
+            format!("*{process_sid}:(OI)(CI)F"),
+            "*S-1-5-18:(OI)(CI)F".to_owned(),
+            "*S-1-5-32-544:(OI)(CI)F".to_owned(),
+        ] {
+            let output = Command::new("icacls.exe")
+                .arg(path)
+                .args(["/grant:r", &grant])
+                .output()
+                .expect("icacls.exe must be available on the Windows test runner");
+            assert!(
+                output.status.success(),
+                "could not grant protected test ACL {grant}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        let effective_acl = Command::new("icacls.exe")
+            .arg(path)
+            .output()
+            .expect("icacls.exe must be available on the Windows test runner");
+        assert!(
+            effective_acl.status.success(),
+            "could not inspect protected test ACL: {}",
+            String::from_utf8_lossy(&effective_acl.stderr)
+        );
+        eprintln!(
+            "AVIC test trust fixture ACL {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&effective_acl.stdout)
+        );
     }
 
     pub(super) fn verify_handle_security(handle: Handle) -> Result<(), ArtifactResolveError> {
@@ -1579,7 +1753,11 @@ mod windows_trust_io {
             ));
         }
         let _descriptor = OwnedSecurityDescriptor(descriptor);
+        // Administrators is already an explicit trusted write principal in
+        // the protected DACL policy. Elevated service runners may create roots
+        // with BUILTIN\\Administrators as owner and lack privilege to rewrite it.
         if validate_owner_sid(owner, process_sid.as_ptr()).is_err()
+            && validate_owner_sid(owner, admins.as_mut_ptr().cast()).is_err()
             && validate_owner_sid(owner, trusted_installer.as_mut_ptr().cast()).is_err()
         {
             return Err(ArtifactResolveError::InvalidTrustConfig(
@@ -1597,6 +1775,26 @@ mod windows_trust_io {
         )
     }
 
+    #[cfg(test)]
+    fn sid_string_for_test(sid: Sid) -> String {
+        if sid.is_null() {
+            return "<null>".to_owned();
+        }
+        let mut text: *mut u16 = ptr::null_mut();
+        if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 || text.is_null() {
+            return "<sid-conversion-failed>".to_owned();
+        }
+        let mut length = 0usize;
+        unsafe {
+            while *text.add(length) != 0 {
+                length += 1;
+            }
+        }
+        let value = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, length) });
+        unsafe { LocalFree(text.cast()) };
+        value
+    }
+
     fn validate_ancestor_owner_sid(
         owner: Sid,
         process_sid: Sid,
@@ -1610,6 +1808,15 @@ mod windows_trust_io {
                 && validate_owner_sid(owner, admins_sid).is_err()
                 && validate_owner_sid(owner, trusted_installer_sid).is_err())
         {
+            #[cfg(test)]
+            eprintln!(
+                "AVIC Windows trust ancestor owner rejected: owner={}, process={}, system={}, admins={}, trusted_installer={}",
+                sid_string_for_test(owner),
+                sid_string_for_test(process_sid),
+                sid_string_for_test(system_sid),
+                sid_string_for_test(admins_sid),
+                sid_string_for_test(trusted_installer_sid),
+            );
             return Err(ArtifactResolveError::InvalidTrustConfig(
                 "windows_trust_ancestor_owner_invalid",
             ));
@@ -1661,7 +1868,7 @@ mod windows_trust_io {
             admins.as_mut_ptr().cast(),
             trusted_installer.as_mut_ptr().cast(),
         )?;
-        validate_dacl(
+        validate_ancestor_dacl(
             dacl,
             process_sid.as_ptr(),
             system.as_mut_ptr().cast(),
@@ -1673,21 +1880,42 @@ mod windows_trust_io {
     }
 
     #[cfg(test)]
+    pub(super) fn create_test_trust_root(label: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(1);
+        let sequence = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock must be after UNIX epoch")
+            .as_nanos();
+        let drive = std::env::var_os("SystemDrive")
+            .or_else(|| {
+                std::env::var_os("USERPROFILE").and_then(|profile| {
+                    std::path::Path::new(&profile)
+                        .components()
+                        .next()
+                        .map(|component| component.as_os_str().to_os_string())
+                })
+            })
+            .expect("Windows test runner must provide SystemDrive or USERPROFILE");
+        let drive = drive.to_string_lossy();
+        let drive = drive.trim_end_matches(['\\', '/']);
+        let path = std::path::PathBuf::from(format!(
+            "{drive}\\avic-windows-trust-{label}-{}-{nonce}-{sequence}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&path).unwrap();
+        secure_test_directory(&path);
+        path
+    }
+
+    #[cfg(test)]
     mod tests {
         use super::*;
 
         fn temporary_trust_root(label: &str) -> std::path::PathBuf {
-            let path = std::env::temp_dir().join(format!(
-                "avic-windows-trust-{}-{}-{}",
-                label,
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-            std::fs::create_dir(&path).unwrap();
-            path
+            create_test_trust_root(label)
         }
 
         #[test]
@@ -1799,13 +2027,20 @@ mod windows_trust_io {
         fn create_directory_junction(link: &std::path::Path, target: &std::path::Path) {
             use std::process::Command;
 
-            // Junction creation does not require SeCreateSymbolicLinkPrivilege,
-            // so this exercises reparse-point rejection on standard Windows CI.
-            let command = format!("mklink /J \"{}\" \"{}\"", link.display(), target.display());
-            let output = Command::new("cmd.exe")
-                .args(["/C", &command])
+            // Use PowerShell's argument-aware New-Item instead of passing a
+            // nested quoted mklink command through cmd.exe. This avoids cmd
+            // quoting ambiguity for drive-qualified paths on hosted runners.
+            // Fixture paths contain only generated ASCII labels and digits.
+            let quote = |path: &std::path::Path| format!("'{}'", path.display());
+            let command = format!(
+                "New-Item -ItemType Junction -Path {} -Target {} | Out-Null",
+                quote(link),
+                quote(target)
+            );
+            let output = Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &command])
                 .output()
-                .expect("cmd.exe must be available on the Windows test runner");
+                .expect("powershell.exe must be available on the Windows test runner");
             assert!(
                 output.status.success(),
                 "could not create test junction: {}",
@@ -2018,6 +2253,53 @@ mod windows_trust_io {
         }
 
         #[test]
+        fn ancestor_directory_policy_allows_child_creation_but_rejects_child_deletion() {
+            let process_sid = current_process_user_sid().unwrap();
+            let mut system = well_known_sid(22).unwrap();
+            let mut admins = well_known_sid(26).unwrap();
+            let mut users = well_known_sid(27).unwrap();
+            let mut world = well_known_sid(1).unwrap();
+            let mut trusted_installer = trusted_installer_sid().unwrap();
+            let mut acl_storage = AlignedBuffer::new(1024);
+            let acl = acl_storage.as_mut_ptr().cast::<Acl>();
+            assert_ne!(unsafe { InitializeAcl(acl, 1024, 2) }, 0);
+            assert_ne!(
+                unsafe { AddAccessAllowedAce(acl, 2, FILE_APPEND_DATA, users.as_mut_ptr().cast()) },
+                0
+            );
+            validate_ancestor_dacl(
+                acl,
+                process_sid.as_ptr(),
+                system.as_mut_ptr().cast(),
+                admins.as_mut_ptr().cast(),
+                users.as_mut_ptr().cast(),
+                world.as_mut_ptr().cast(),
+                trusted_installer.as_mut_ptr().cast(),
+            )
+            .unwrap();
+
+            let mut delete_acl_storage = AlignedBuffer::new(1024);
+            let delete_acl = delete_acl_storage.as_mut_ptr().cast::<Acl>();
+            assert_ne!(unsafe { InitializeAcl(delete_acl, 1024, 2) }, 0);
+            assert_ne!(
+                unsafe {
+                    AddAccessAllowedAce(delete_acl, 2, FILE_DELETE_CHILD, users.as_mut_ptr().cast())
+                },
+                0
+            );
+            assert!(validate_ancestor_dacl(
+                delete_acl,
+                process_sid.as_ptr(),
+                system.as_mut_ptr().cast(),
+                admins.as_mut_ptr().cast(),
+                users.as_mut_ptr().cast(),
+                world.as_mut_ptr().cast(),
+                trusted_installer.as_mut_ptr().cast(),
+            )
+            .is_err());
+        }
+
+        #[test]
         fn arbitrary_non_allowlisted_sid_cannot_receive_write_or_delete_rights() {
             let write_mask = map_file_rights(GENERIC_WRITE);
             let delete_mask = map_file_rights(DELETE_RIGHT);
@@ -2031,8 +2313,8 @@ mod windows_trust_io {
         fn trusted_installer_sid_matches_documented_service_sid() {
             let sid = trusted_installer_sid().unwrap();
             let expected = [
-                1u8, 5, 0, 0, 0, 0, 0, 5, 0xb5, 0x89, 0xfb, 0x38, 0x19, 0x84, 0xc2, 0xcb, 0x5c,
-                0x6c, 0x23, 0x6d, 0x57, 0x00, 0x77, 0x6e, 0xc0, 0x02, 0x64, 0x87,
+                1u8, 6, 0, 0, 0, 0, 0, 5, 0x50, 0, 0, 0, 0xb5, 0x89, 0xfb, 0x38, 0x19, 0x84, 0xc2,
+                0xcb, 0x5c, 0x6c, 0x23, 0x6d, 0x57, 0x00, 0x77, 0x6e, 0xc0, 0x02, 0x64, 0x87,
             ];
             assert_eq!(
                 unsafe { std::slice::from_raw_parts(sid.as_ptr(), sid.byte_len) },
@@ -2163,6 +2445,51 @@ mod windows_trust_io {
                 },
                 0
             );
+            validate_dacl(
+                acl,
+                process_sid.as_ptr(),
+                system.as_mut_ptr().cast(),
+                admins.as_mut_ptr().cast(),
+                users.as_mut_ptr().cast(),
+                world.as_mut_ptr().cast(),
+                trusted_installer.as_mut_ptr().cast(),
+            )
+            .unwrap();
+        }
+
+        #[test]
+        fn inherit_only_write_grant_does_not_apply_to_current_object() {
+            let process_sid = current_process_user_sid().unwrap();
+            let mut system = well_known_sid(22).unwrap();
+            let mut admins = well_known_sid(26).unwrap();
+            let mut users = well_known_sid(27).unwrap();
+            let mut world = well_known_sid(1).unwrap();
+            let mut trusted_installer = trusted_installer_sid().unwrap();
+            let mut custom_sid = AlignedBuffer::new(12);
+            let sid_bytes = [1u8, 1, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0];
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    sid_bytes.as_ptr(),
+                    custom_sid.as_mut_ptr(),
+                    sid_bytes.len(),
+                );
+            }
+            let mut acl_storage = AlignedBuffer::new(1024);
+            let acl = acl_storage.as_mut_ptr().cast::<Acl>();
+            assert_ne!(unsafe { InitializeAcl(acl, 1024, 2) }, 0);
+            assert_ne!(
+                unsafe {
+                    AddAccessAllowedAceEx(
+                        acl,
+                        2,
+                        (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE | INHERIT_ONLY_ACE) as u32,
+                        GENERIC_WRITE,
+                        custom_sid.as_mut_ptr().cast(),
+                    )
+                },
+                0
+            );
+
             validate_dacl(
                 acl,
                 process_sid.as_ptr(),
@@ -3161,7 +3488,12 @@ mod crypto_tests {
     #[cfg(unix)]
     fn config(trusted: bool) -> (TrustStoreConfig, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::current_dir().unwrap().join(format!(
+        let test_parent = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let root = test_parent.join(format!(
             "avic-crypto-trust-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -3180,15 +3512,7 @@ mod crypto_tests {
     }
     #[cfg(windows)]
     fn config(trusted: bool) -> (TrustStoreConfig, std::path::PathBuf) {
-        let root = std::env::temp_dir().join(format!(
-            "avic-crypto-trust-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir(&root).unwrap();
+        let root = super::windows_trust_io::create_test_trust_root("crypto-trust");
         let ids = if trusted {
             vec!["release-key-1".to_owned()]
         } else {
@@ -3534,18 +3858,8 @@ mod windows_resolver_integration_tests {
     use ed25519_dalek::{Signer, SigningKey};
     use serde_json::json;
     use sha2::{Digest, Sha256};
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT_ROOT: AtomicU64 = AtomicU64::new(1);
-
     fn temp_trust_root() -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "avic-windows-resolver-e2e-{}-{}",
-            std::process::id(),
-            NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&root).unwrap();
-        root
+        super::windows_trust_io::create_test_trust_root("resolver-e2e")
     }
 
     fn hex(bytes: &[u8]) -> String {

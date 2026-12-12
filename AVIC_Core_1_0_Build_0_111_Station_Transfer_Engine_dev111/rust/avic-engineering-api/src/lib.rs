@@ -1,4 +1,4 @@
-//! Authenticated, read-only HTTP surface for the AVIC Engineering Tree.
+//! Authenticated Engineering HTTP surface for the AVIC Tree and scoped discovery commands.
 //!
 //! This crate deliberately provides a router, not a public network listener.
 //! A trusted host must authenticate the user and inject EngineeringPrincipal
@@ -13,12 +13,16 @@
 use avic_engineering_core::{
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
-    station_model::{DriverInstance, DriverManifest, NetworkKind, Point},
-    transactional_engineering_store::TransactionalEngineeringStore,
+    station_model::{DiscoveryObservation, DriverInstance, DriverManifest, NetworkKind, Point},
+    transactional_engineering_store::{
+        DiscoveredDeviceAcceptance, DiscoveryInboxBatch, TransactionalEngineeringStore,
+    },
     tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
     BlockTypeRegistry,
 };
 use avic_system_runtime::{
+    host_control::{HOST_CONTROL_CONTRACT, HOST_CONTROL_MUTATION_VERSION, HOST_CONTROL_VERSION},
+    host_control_runtime::HostControlRequestClient,
     station_control_service::{StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
     station_runtime::{PointQuality, StationRuntimeState},
     station_runtime_node::StationRuntimeNode,
@@ -29,7 +33,7 @@ use axum::{
     http::{header, HeaderName, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
     Extension, Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -48,6 +52,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const TREE_READ_SCOPE: &str = "engineering.tree.read";
 const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
 const DRIVER_READ_SCOPE: &str = "engineering.driver.read";
+const DRIVER_CONFIGURE_SCOPE: &str = "engineering.driver.configure";
 const MAX_RUNTIME_POINT_IDS: usize = MAX_POINT_SNAPSHOT_PAGE;
 const MAX_REGISTERED_RUNTIME_STATIONS: usize = 4_096;
 
@@ -74,7 +79,13 @@ impl EngineeringPrincipal {
         scopes: impl IntoIterator<Item = String>,
         project_ids: impl IntoIterator<Item = String>,
     ) -> Self {
-        Self::new_scoped(subject, scopes, Vec::<String>::new(), project_ids, Vec::new())
+        Self::new_scoped(
+            subject,
+            scopes,
+            Vec::<String>::new(),
+            project_ids,
+            Vec::new(),
+        )
     }
 
     pub fn new_scoped(
@@ -109,11 +120,16 @@ impl EngineeringPrincipal {
         if principal.permissions.contains("point.read") || principal.permissions.contains("*") {
             scopes.insert(RUNTIME_READ_SCOPE.to_owned());
         }
-        if principal.permissions.contains("driver.configure")
+        if principal.permissions.contains("driver.read")
+            || principal.permissions.contains("driver.configure")
             || principal.permissions.contains("driver.install")
             || principal.permissions.contains("*")
         {
             scopes.insert(DRIVER_READ_SCOPE.to_owned());
+        }
+        if principal.permissions.contains("driver.configure") || principal.permissions.contains("*")
+        {
+            scopes.insert(DRIVER_CONFIGURE_SCOPE.to_owned());
         }
         Self::new_scoped(
             subject,
@@ -122,6 +138,10 @@ impl EngineeringPrincipal {
             principal.project_ids.iter().cloned(),
             principal.station_grants.iter().cloned(),
         )
+    }
+
+    fn can_read_installation(&self, installation_id: &str) -> bool {
+        self.installation_ids.contains("*") || self.installation_ids.contains(installation_id)
     }
 
     fn can_read_project(&self, project_id: &str) -> bool {
@@ -144,6 +164,99 @@ pub struct RuntimeStationKey {
     pub project_id: String,
     pub application_id: String,
     pub station_id: String,
+}
+
+/// Canonical Workbench identity for one Supervisor-owned station inventory.
+/// Installation ID is registered by the trusted deployment lifecycle and is
+/// never accepted from an HTTP caller.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SupervisorStationKey {
+    pub project_id: String,
+    pub application_id: String,
+    pub station_id: String,
+}
+
+#[derive(Clone)]
+struct SupervisorStationEntry {
+    installation_id: String,
+    client: Arc<dyn HostControlRequestClient>,
+}
+
+#[derive(Clone, Default)]
+pub struct SupervisorWorkerRegistry {
+    clients: Arc<RwLock<BTreeMap<SupervisorStationKey, SupervisorStationEntry>>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SupervisorRegistryError {
+    InvalidKey,
+    DuplicateStation,
+    CapacityExceeded,
+    Poisoned,
+}
+
+impl SupervisorWorkerRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register(
+        &self,
+        key: SupervisorStationKey,
+        installation_id: impl Into<String>,
+        client: Arc<dyn HostControlRequestClient>,
+    ) -> Result<(), SupervisorRegistryError> {
+        let installation_id = installation_id.into();
+        let valid_host_id = |value: &str| {
+            !value.trim().is_empty()
+                && value.len() <= 128
+                && value.bytes().all(|byte| byte.is_ascii_graphic())
+        };
+        if !valid_host_id(&installation_id)
+            || !valid_host_id(&key.project_id)
+            || !valid_host_id(&key.application_id)
+            || !valid_host_id(&key.station_id)
+        {
+            return Err(SupervisorRegistryError::InvalidKey);
+        }
+        let mut clients = self
+            .clients
+            .write()
+            .map_err(|_| SupervisorRegistryError::Poisoned)?;
+        if clients.contains_key(&key) {
+            return Err(SupervisorRegistryError::DuplicateStation);
+        }
+        if clients.len() >= MAX_REGISTERED_RUNTIME_STATIONS {
+            return Err(SupervisorRegistryError::CapacityExceeded);
+        }
+        clients.insert(
+            key,
+            SupervisorStationEntry {
+                installation_id,
+                client,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn unregister(&self, key: &SupervisorStationKey) -> Result<bool, SupervisorRegistryError> {
+        let mut clients = self
+            .clients
+            .write()
+            .map_err(|_| SupervisorRegistryError::Poisoned)?;
+        Ok(clients.remove(key).is_some())
+    }
+
+    fn get(
+        &self,
+        key: &SupervisorStationKey,
+    ) -> Result<Option<SupervisorStationEntry>, SupervisorRegistryError> {
+        let clients = self
+            .clients
+            .read()
+            .map_err(|_| SupervisorRegistryError::Poisoned)?;
+        Ok(clients.get(key).cloned())
+    }
 }
 
 #[derive(Clone)]
@@ -314,9 +427,35 @@ impl Drop for RegisteredStationRuntimeNode {
 }
 
 #[derive(Clone)]
+struct DiscoveryCommandContext {
+    store: TransactionalEngineeringStore,
+    registry: BlockTypeRegistry,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DiscoveryInboxCommand {
+    transaction_id: String,
+    probe: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AcceptDiscoveredDeviceCommand {
+    transaction_id: String,
+    device_id: String,
+    device_name: String,
+    expected_generation: String,
+    expected_application_revision: u64,
+    expected_document_revision: u64,
+    expected_station_revision: u64,
+}
+
+#[derive(Clone)]
 struct ApiState {
     tree: Arc<EngineeringTreeReadService>,
     runtimes: RuntimeStationRegistry,
+    supervisors: SupervisorWorkerRegistry,
     read_slots: Arc<Semaphore>,
 }
 
@@ -364,6 +503,17 @@ struct RuntimePointSnapshotDto {
     generation: Option<u64>,
     runtime_state: &'static str,
     points: Vec<RuntimePointDto>,
+}
+
+#[derive(Serialize)]
+struct SupervisorWorkerSnapshotDto {
+    project_id: String,
+    application_id: String,
+    station_id: String,
+    application_revision: u64,
+    station_revision: u64,
+    runtime_state: &'static str,
+    workers: Vec<serde_json::Value>,
 }
 
 #[derive(Debug)]
@@ -485,8 +635,38 @@ pub fn router_with_transactional_store_and_runtime_registry(
     registry: BlockTypeRegistry,
     runtimes: RuntimeStationRegistry,
 ) -> Router {
+    let command = DiscoveryCommandContext {
+        store: store.clone(),
+        registry: registry.clone(),
+    };
     let tree = EngineeringTreeReadService::new_transactional(store, registry);
-    router_with_runtime_registry(tree, runtimes)
+    router_with_runtime_and_supervisor_registries_and_discovery(
+        tree,
+        runtimes,
+        SupervisorWorkerRegistry::new(),
+        Some(Arc::new(command)),
+    )
+}
+
+/// Compose the canonical transactional tree, Station Runtime values, Supervisor
+/// inventory and RBAC-protected discovery inbox commands under one Engineering API.
+pub fn router_with_transactional_store_and_supervisor_registry(
+    store: TransactionalEngineeringStore,
+    registry: BlockTypeRegistry,
+    runtimes: RuntimeStationRegistry,
+    supervisors: SupervisorWorkerRegistry,
+) -> Router {
+    let command = DiscoveryCommandContext {
+        store: store.clone(),
+        registry: registry.clone(),
+    };
+    let tree = EngineeringTreeReadService::new_transactional(store, registry);
+    router_with_runtime_and_supervisor_registries_and_discovery(
+        tree,
+        runtimes,
+        supervisors,
+        Some(Arc::new(command)),
+    )
 }
 
 /// Build the Engineering Tree router with explicitly registered live Station
@@ -506,13 +686,33 @@ pub fn router_with_runtime_registry(
     tree: EngineeringTreeReadService,
     runtimes: RuntimeStationRegistry,
 ) -> Router {
+    router_with_runtime_and_supervisor_registries(tree, runtimes, SupervisorWorkerRegistry::new())
+}
+
+/// Lifecycle composition root for the independent Station Runtime and
+/// Supervisor registries. Supervisor process control is never exposed here.
+pub fn router_with_runtime_and_supervisor_registries(
+    tree: EngineeringTreeReadService,
+    runtimes: RuntimeStationRegistry,
+    supervisors: SupervisorWorkerRegistry,
+) -> Router {
+    router_with_runtime_and_supervisor_registries_and_discovery(tree, runtimes, supervisors, None)
+}
+
+fn router_with_runtime_and_supervisor_registries_and_discovery(
+    tree: EngineeringTreeReadService,
+    runtimes: RuntimeStationRegistry,
+    supervisors: SupervisorWorkerRegistry,
+    discovery: Option<Arc<DiscoveryCommandContext>>,
+) -> Router {
     let state = ApiState {
         tree: Arc::new(tree),
         runtimes,
+        supervisors,
         read_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_READS)),
     };
 
-    Router::new()
+    let mut router = Router::new()
         .route("/api/v1/projects/:project_id/tree/children", get(children))
         .route("/api/v1/projects/:project_id/tree/search", get(search))
         .route(
@@ -527,15 +727,256 @@ pub fn router_with_runtime_registry(
             "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/runtime/points",
             get(runtime_points),
         )
+        .route(
+            "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/supervisor/workers",
+            get(supervisor_workers),
+        );
+
+    if let Some(command) = discovery {
+        router = router
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/discovery/inbox",
+                post(record_discovery_inbox),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/networks/:network_id/drivers/:driver_id/discovery/:observation_id/accept",
+                post(accept_discovered_device),
+            )
+            .layer(Extension(command));
+    }
+
+    router
         .with_state(state)
         .layer(middleware::from_fn(require_authenticated_principal))
 }
 
+async fn record_discovery_inbox(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<DiscoveryInboxCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
+    if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if request.transaction_id.trim().is_empty()
+        || request.transaction_id.len() > 128
+        || request
+            .transaction_id
+            .bytes()
+            .any(|byte| byte.is_ascii_control())
+        || !request.probe.is_object()
+    {
+        return Err(ApiError::BadRequest(
+            "Invalid discovery transaction or probe",
+        ));
+    }
+
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+        return Err(ApiError::Forbidden);
+    }
+
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let request_id = next_supervisor_request_id();
+    let transaction_id = request.transaction_id;
+    let probe = request.probe;
+    let actor = principal.subject;
+    let response_project_id = project_id.clone();
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let task = task::spawn_blocking(move || {
+        let mut batch = current_discovery_batch(
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
+        )?;
+        let (worker_id, runtime_generation, observations) =
+            request_supervisor_discovery(SupervisorDiscoveryRequest {
+                client,
+                installation_id,
+                project_id,
+                station_id,
+                driver_instance_id: driver_id,
+                probe,
+                request_id,
+                expected_protocol: batch.protocol.clone(),
+            })?;
+        let accepted_count = observations.len();
+        if accepted_count > 256 {
+            return Err(ApiError::BadRequest(
+                "Discovery result exceeds the bounded observation limit",
+            ));
+        }
+        let application_revision = batch.expected_application_revision;
+        let mut document_revision = batch.expected_document_revision;
+        let mut station_revision = batch.expected_station_revision;
+        let mut generation = batch.expected_generation.clone();
+        let mut observation_ids = Vec::new();
+        if accepted_count > 0 {
+            batch.observations = observations;
+            observation_ids = batch
+                .observations
+                .iter()
+                .map(|observation| observation.id.clone())
+                .collect();
+            let manifest = store
+                .record_discovery_observations(&transaction_id, &batch, &actor, &registry)
+                .map_err(|_| ApiError::Conflict)?;
+            generation = manifest.transaction_id;
+            document_revision = document_revision.checked_add(1).ok_or(ApiError::Internal)?;
+            station_revision = station_revision.checked_add(1).ok_or(ApiError::Internal)?;
+        }
+        Ok::<_, ApiError>((
+            worker_id,
+            runtime_generation,
+            accepted_count,
+            generation,
+            batch.station_id,
+            batch.driver_id,
+            application_revision,
+            document_revision,
+            station_revision,
+            observation_ids,
+        ))
+    });
+    match time::timeout(Duration::from_secs(20), task).await {
+        Ok(Ok(Ok((
+            worker_id,
+            runtime_generation,
+            accepted_count,
+            generation,
+            station,
+            driver,
+            application_revision,
+            document_revision,
+            station_revision,
+            observation_ids,
+        )))) => Ok(Json(serde_json::json!({
+            "accepted": accepted_count,
+            "persisted": accepted_count > 0,
+            "worker_id": worker_id,
+            "runtime_generation": runtime_generation,
+            "project_id": response_project_id,
+            "station_id": station,
+            "driver_id": driver,
+            "generation": generation,
+            "application_revision": application_revision,
+            "document_revision": document_revision,
+            "station_revision": station_revision,
+            "observation_ids": observation_ids
+        }))),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_join_error)) => Err(ApiError::Internal),
+        Err(_elapsed) => Err(ApiError::Unavailable),
+    }
+}
+async fn accept_discovered_device(
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, network_id, driver_id, observation_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<AcceptDiscoveredDeviceCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for id in [
+        &project_id,
+        &application_id,
+        &station_id,
+        &network_id,
+        &driver_id,
+        &observation_id,
+        &request.device_id,
+    ] {
+        validate_id(id)?;
+    }
+    if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if request.transaction_id.trim().is_empty()
+        || request.transaction_id.len() > 128
+        || request
+            .transaction_id
+            .bytes()
+            .any(|byte| byte.is_ascii_control())
+        || request.device_name.trim().is_empty()
+        || request.device_name.len() > 256
+        || request.expected_generation.trim().is_empty()
+    {
+        return Err(ApiError::BadRequest(
+            "Invalid discovered device acceptance command",
+        ));
+    }
+    let accepted_device_id = request.device_id.clone();
+    let acceptance = DiscoveredDeviceAcceptance {
+        project_id: project_id.clone(),
+        application_id,
+        station_id,
+        network_id,
+        driver_id,
+        observation_id,
+        device_id: request.device_id,
+        device_name: request.device_name,
+        expected_generation: request.expected_generation,
+        expected_application_revision: request.expected_application_revision,
+        expected_document_revision: request.expected_document_revision,
+        expected_station_revision: request.expected_station_revision,
+    };
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let actor = principal.subject;
+    let transaction_id = request.transaction_id;
+    let task = task::spawn_blocking(move || {
+        store
+            .accept_discovered_device(&transaction_id, &acceptance, &actor, &registry)
+            .map_err(|_| ApiError::Conflict)
+    });
+    match time::timeout(Duration::from_secs(10), task).await {
+        Ok(Ok(Ok(manifest))) => Ok(Json(serde_json::json!({
+            "accepted": true,
+            "device_id": accepted_device_id,
+            "generation": manifest.transaction_id,
+            "identity_verified": false
+        }))),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_join_error)) => Err(ApiError::Internal),
+        Err(_elapsed) => Err(ApiError::Unavailable),
+    }
+}
+
 async fn require_authenticated_principal(request: Request<Body>, next: Next) -> Response {
     match request.extensions().get::<EngineeringPrincipal>() {
-        Some(principal) if !principal.subject.trim().is_empty() => {
-            secured(next.run(request).await)
-        }
+        Some(principal) if !principal.subject.trim().is_empty() => secured(next.run(request).await),
         _ => secured(ApiError::Unauthorized.into_response()),
     }
 }
@@ -767,6 +1208,310 @@ async fn driver_interface(
     }))
 }
 
+async fn supervisor_workers(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, application_id, station_id)): Path<(String, String, String)>,
+) -> Result<Json<SupervisorWorkerSnapshotDto>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if !principal.scopes.contains(DRIVER_READ_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+
+    let tree = state.tree.clone();
+    let catalog = run_read(state.clone(), {
+        let project_id = project_id.clone();
+        let application_id = application_id.clone();
+        let station_id = station_id.clone();
+        move || {
+            tree.station_point_catalog(&project_id, &application_id, &station_id)
+                .and_then(|catalog| {
+                    catalog.ok_or_else(|| {
+                        EngineeringTreeReadError::Projection(TreeError::UnknownNode(format!(
+                            "station/{}/{}",
+                            application_id, station_id
+                        )))
+                    })
+                })
+        }
+    })
+    .await?;
+
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&entry.installation_id) {
+        return Err(ApiError::Forbidden);
+    }
+    let installation_id = entry.installation_id;
+    let client = entry.client;
+    let request_id = next_supervisor_request_id();
+    let request_project_id = project_id.clone();
+    let request_station_id = station_id.clone();
+    let task = task::spawn_blocking(move || {
+        request_supervisor_station_inventory(
+            client,
+            &installation_id,
+            &request_project_id,
+            &request_station_id,
+            &request_id,
+        )
+    });
+    let workers = match time::timeout(READ_TIMEOUT, task).await {
+        Ok(Ok(result)) => result?,
+        Ok(Err(_join_error)) => return Err(ApiError::Internal),
+        Err(_elapsed) => return Err(ApiError::Unavailable),
+    };
+
+    let runtime_state = if workers.is_empty() {
+        "empty"
+    } else if workers.iter().all(|worker| {
+        worker
+            .get("supervisor")
+            .and_then(|value| value.get("availability"))
+            .and_then(serde_json::Value::as_str)
+            == Some("available")
+            && worker
+                .get("supervisor")
+                .and_then(|value| value.get("generation_matches_artifact"))
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+    }) {
+        "available"
+    } else {
+        "degraded"
+    };
+
+    Ok(Json(SupervisorWorkerSnapshotDto {
+        project_id,
+        application_id,
+        station_id,
+        application_revision: catalog.application_revision,
+        station_revision: catalog.station_revision,
+        runtime_state,
+        workers,
+    }))
+}
+
+fn next_supervisor_request_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+    format!(
+        "engineering-api-{}-{}",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+fn current_discovery_batch(
+    store: &TransactionalEngineeringStore,
+    registry: &BlockTypeRegistry,
+    project_id: &str,
+    application_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+) -> Result<DiscoveryInboxBatch, ApiError> {
+    let (generation, snapshot, _actor) = store
+        .load_current(registry)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::NotFound)?;
+    if snapshot.project.id != project_id {
+        return Err(ApiError::NotFound);
+    }
+    let application = snapshot
+        .project
+        .applications
+        .iter()
+        .find(|application| application.id == application_id)
+        .ok_or(ApiError::NotFound)?;
+    let document = snapshot
+        .stations
+        .iter()
+        .find(|document| {
+            document.project_id == project_id && document.application_id == application_id
+        })
+        .ok_or(ApiError::NotFound)?;
+    if document.application_revision != application.revision {
+        return Err(ApiError::Conflict);
+    }
+    let station = document
+        .stations
+        .iter()
+        .find(|station| station.id == station_id)
+        .ok_or(ApiError::NotFound)?;
+    let driver = station
+        .networks
+        .iter()
+        .flat_map(|network| network.drivers.iter())
+        .find(|driver| driver.id == driver_instance_id)
+        .ok_or(ApiError::NotFound)?;
+    let manifest = document
+        .driver_catalog
+        .iter()
+        .find(|manifest| {
+            manifest.id == driver.manifest_id && manifest.version == driver.manifest_version
+        })
+        .ok_or(ApiError::Conflict)?;
+    Ok(DiscoveryInboxBatch {
+        project_id: project_id.to_owned(),
+        application_id: application_id.to_owned(),
+        station_id: station_id.to_owned(),
+        driver_id: driver_instance_id.to_owned(),
+        protocol: manifest.protocol.0.clone(),
+        expected_generation: generation,
+        expected_application_revision: application.revision,
+        expected_document_revision: document.revision,
+        expected_station_revision: station.revision,
+        observations: Vec::new(),
+    })
+}
+
+struct SupervisorDiscoveryRequest {
+    client: Arc<dyn HostControlRequestClient>,
+    installation_id: String,
+    project_id: String,
+    station_id: String,
+    driver_instance_id: String,
+    probe: serde_json::Value,
+    request_id: String,
+    expected_protocol: String,
+}
+
+fn request_supervisor_discovery(
+    request: SupervisorDiscoveryRequest,
+) -> Result<(String, u64, Vec<DiscoveryObservation>), ApiError> {
+    let body = serde_json::to_vec(&serde_json::json!({
+        "contract": HOST_CONTROL_CONTRACT,
+        "version": HOST_CONTROL_MUTATION_VERSION,
+        "request_id": request.request_id,
+        "operation": "discover_driver_instance",
+        "payload": {
+            "installation_id": request.installation_id,
+            "project_id": request.project_id,
+            "station_id": request.station_id,
+            "driver_instance_id": request.driver_instance_id,
+            "probe": request.probe
+        }
+    }))
+    .map_err(|_| ApiError::Internal)?;
+    let response = request
+        .client
+        .request(body, Duration::from_secs(17))
+        .map_err(|_| ApiError::Unavailable)?;
+    let response: serde_json::Value =
+        serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
+    if response.get("contract").and_then(serde_json::Value::as_str) != Some(HOST_CONTROL_CONTRACT)
+        || response.get("version").and_then(serde_json::Value::as_u64)
+            != Some(HOST_CONTROL_MUTATION_VERSION)
+        || response
+            .get("request_id")
+            .and_then(serde_json::Value::as_str)
+            != Some(request.request_id.as_str())
+        || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
+    {
+        return Err(ApiError::Unavailable);
+    }
+    let result = response
+        .get("result")
+        .and_then(serde_json::Value::as_object)
+        .ok_or(ApiError::Unavailable)?;
+    let worker_id = result
+        .get("worker_id")
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.is_empty() && value.len() <= 64)
+        .ok_or(ApiError::Unavailable)?
+        .to_owned();
+    let runtime_generation = result
+        .get("runtime_generation")
+        .and_then(serde_json::Value::as_u64)
+        .filter(|value| *value > 0)
+        .ok_or(ApiError::Unavailable)?;
+    let observations_value = result
+        .get("observations")
+        .cloned()
+        .filter(serde_json::Value::is_array)
+        .ok_or(ApiError::Unavailable)?;
+    let observations: Vec<DiscoveryObservation> =
+        serde_json::from_value(observations_value).map_err(|_| ApiError::Unavailable)?;
+    if observations.len() > 256
+        || observations.iter().any(|observation| {
+            observation.source_driver_id != request.driver_instance_id
+                || observation.protocol.0 != request.expected_protocol
+        })
+    {
+        return Err(ApiError::Conflict);
+    }
+    Ok((worker_id, runtime_generation, observations))
+}
+
+fn request_supervisor_station_inventory(
+    client: Arc<dyn HostControlRequestClient>,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    request_id: &str,
+) -> Result<Vec<serde_json::Value>, ApiError> {
+    let body = serde_json::to_vec(&serde_json::json!({
+        "contract": HOST_CONTROL_CONTRACT,
+        "version": HOST_CONTROL_VERSION,
+        "request_id": request_id,
+        "operation": "station_worker_inventory",
+        "payload": {
+            "installation_id": installation_id,
+            "project_id": project_id,
+            "station_id": station_id
+        }
+    }))
+    .map_err(|_| ApiError::Internal)?;
+    let response = client
+        .request(body, Duration::from_secs(2))
+        .map_err(|_| ApiError::Unavailable)?;
+    let response: serde_json::Value =
+        serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
+    if response.get("contract").and_then(serde_json::Value::as_str) != Some(HOST_CONTROL_CONTRACT)
+        || response.get("version").and_then(serde_json::Value::as_u64) != Some(HOST_CONTROL_VERSION)
+        || response
+            .get("request_id")
+            .and_then(serde_json::Value::as_str)
+            != Some(request_id)
+        || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
+    {
+        return Err(ApiError::Unavailable);
+    }
+    let workers = response
+        .get("result")
+        .and_then(serde_json::Value::as_array)
+        .ok_or(ApiError::Unavailable)?;
+    let mut verified = Vec::with_capacity(workers.len());
+    for worker in workers {
+        if worker
+            .get("installation_id")
+            .and_then(serde_json::Value::as_str)
+            != Some(installation_id)
+            || worker.get("project_id").and_then(serde_json::Value::as_str) != Some(project_id)
+            || worker.get("station_id").and_then(serde_json::Value::as_str) != Some(station_id)
+            || worker
+                .get("supervisor")
+                .and_then(serde_json::Value::as_object)
+                .is_none()
+        {
+            return Err(ApiError::Internal);
+        }
+        verified.push(worker.clone());
+    }
+    Ok(verified)
+}
+
 async fn runtime_points(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
@@ -952,8 +1697,9 @@ mod tests {
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
         standard_logic_block_registry,
         station_model::{
-            Point, PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
-            ScalarType, Station, StationDomainDocument, UnitDimension,
+            Device, DriverInstance, DriverManifest, Network, NetworkKind, Point, PointAccess,
+            PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics, ScalarType,
+            Station, StationDomainDocument, TransportBinding, TransportKind, UnitDimension,
             STATION_MODEL_SCHEMA_VERSION,
         },
         transactional_engineering_store::{
@@ -969,6 +1715,10 @@ mod tests {
     use tower::ServiceExt;
 
     fn fixture_router() -> (Router, TempDir) {
+        fixture_router_with_supervisors(SupervisorWorkerRegistry::new())
+    }
+
+    fn fixture_router_with_supervisors(supervisors: SupervisorWorkerRegistry) -> (Router, TempDir) {
         let root = tempdir().unwrap();
         let registry = standard_logic_block_registry().unwrap();
         let project = SystemProject {
@@ -1000,26 +1750,76 @@ mod tests {
                         application_id: "scada-app".into(),
                         application_revision: 1,
                         revision: 1,
-                        driver_catalog: vec![],
+                        driver_catalog: vec![DriverManifest {
+                            id: "modbus-tcp".into(),
+                            version: 1,
+                            protocol: ProtocolId("modbus".into()),
+                            supported_transports: vec![TransportKind::Ip],
+                        }],
                         stations: vec![Station {
                             id: "station-a".into(),
                             name: "Main Station".into(),
                             revision: 1,
-                            networks: vec![],
-                            points: vec![Point {
-                                id: "space.temp".into(),
-                                name: "Space Temperature".into(),
+                            networks: vec![Network {
+                                id: "network-modbus".into(),
+                                name: "Modbus LAN".into(),
                                 revision: 1,
-                                value_type: PointValueType {
-                                    scalar: ScalarType::F64,
-                                    dimension: UnitDimension::Temperature,
-                                    unit_code: "degC".into(),
-                                },
-                                direction: PointDirection::Input,
-                                access: PointAccess::ReadOnly,
-                                owner: PointOwner::Virtual,
-                                quality_semantics: QualitySemantics::NotProvidedBySource,
+                                kind: NetworkKind::Ip,
+                                drivers: vec![DriverInstance {
+                                    id: "driver-modbus".into(),
+                                    name: "Modbus TCP".into(),
+                                    revision: 1,
+                                    manifest_id: "modbus-tcp".into(),
+                                    manifest_version: 1,
+                                    transport: TransportBinding::Ip {
+                                        host: "127.0.0.1".into(),
+                                        port: 15020,
+                                    },
+                                    devices: vec![Device {
+                                        id: "device-simulator".into(),
+                                        name: "AVIC Modbus Simulator".into(),
+                                        revision: 1,
+                                        protocol_address: "127.0.0.1:15020/unit/7".into(),
+                                        origin: avic_engineering_core::station_model::DeviceOrigin::Unknown,
+                                        verified_identity: None,
+                                    }],
+                                }],
                             }],
+                            points: vec![
+                                Point {
+                                    id: "space.temp".into(),
+                                    name: "Space Temperature".into(),
+                                    revision: 1,
+                                    value_type: PointValueType {
+                                        scalar: ScalarType::F64,
+                                        dimension: UnitDimension::Temperature,
+                                        unit_code: "degC".into(),
+                                    },
+                                    direction: PointDirection::Input,
+                                    access: PointAccess::ReadOnly,
+                                    owner: PointOwner::Virtual,
+                                    quality_semantics: QualitySemantics::NotProvidedBySource,
+                                },
+                                Point {
+                                    id: "modbus.holding.40001".into(),
+                                    name: "Supply Air Temperature".into(),
+                                    revision: 1,
+                                    value_type: PointValueType {
+                                        scalar: ScalarType::F64,
+                                        dimension: UnitDimension::Temperature,
+                                        unit_code: "degC".into(),
+                                    },
+                                    direction: PointDirection::Input,
+                                    access: PointAccess::ReadOnly,
+                                    owner: PointOwner::Physical {
+                                        network_id: "network-modbus".into(),
+                                        driver_id: "driver-modbus".into(),
+                                        device_id: "device-simulator".into(),
+                                        source_binding: "holding_register:40001".into(),
+                                    },
+                                    quality_semantics: QualitySemantics::ReportedBySource,
+                                },
+                            ],
                         }],
                         discovery_inbox: vec![],
                     }],
@@ -1029,7 +1829,61 @@ mod tests {
                 &registry,
             )
             .unwrap();
-        (router_with_transactional_store(store, registry), root)
+        (
+            router_with_transactional_store_and_supervisor_registry(
+                store,
+                registry,
+                RuntimeStationRegistry::new(),
+                supervisors,
+            ),
+            root,
+        )
+    }
+
+    struct FakeDiscoveryHostClient;
+
+    impl HostControlRequestClient for FakeDiscoveryHostClient {
+        fn request(&self, body: Vec<u8>, _timeout: Duration) -> io::Result<Vec<u8>> {
+            let request: serde_json::Value = serde_json::from_slice(&body)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            if request.get("operation").and_then(serde_json::Value::as_str)
+                != Some("discover_driver_instance")
+                || request
+                    .pointer("/payload/probe/protocol")
+                    .and_then(serde_json::Value::as_str)
+                    != Some("modbus-tcp")
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unexpected Supervisor discovery request",
+                ));
+            }
+            let request_id = request
+                .get("request_id")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing request_id"))?;
+            serde_json::to_vec(&serde_json::json!({
+                "contract": HOST_CONTROL_CONTRACT,
+                "version": HOST_CONTROL_MUTATION_VERSION,
+                "request_id": request_id,
+                "ok": true,
+                "result": {
+                    "worker_id": "12345678-1234-4234-8234-123456789abc",
+                    "runtime_generation": 9,
+                    "observations": [{
+                        "id": "http-modbus-observation-1",
+                        "source_driver_id": "driver-modbus",
+                        "protocol": "modbus",
+                        "protocol_address": "127.0.0.1:15020/unit/8",
+                        "origin": "simulator",
+                        "observed_at_unix_ms": 1800000000000u64,
+                        "confidence_basis_points": 5000,
+                        "identity_evidence": []
+                    }]
+                }
+            }))
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+        }
     }
 
     fn authorized(router: Router) -> Router {
@@ -1039,6 +1893,422 @@ mod tests {
             ["site-a".to_owned()],
         );
         router.layer(Extension(principal))
+    }
+
+    #[tokio::test]
+    async fn discovery_inbox_requires_driver_configure_scope() {
+        let (app, _root) = fixture_router();
+        let principal = EngineeringPrincipal::new(
+            "tree-reader",
+            [TREE_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-modbus/discovery/inbox")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::json!({
+                        "transaction_id": "http-discovery-unauthorized",
+                        "probe": {
+                            "protocol": "modbus-tcp",
+                            "function": 3,
+                            "address": 0,
+                            "count": 2
+                        }
+                    }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn discovery_inbox_rejects_requests_without_trusted_identity() {
+        let (app, _root) = fixture_router();
+        let response = app
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-modbus/discovery/inbox")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn discovery_inbox_rejects_unknown_driver_route_scope() {
+        let supervisors = SupervisorWorkerRegistry::new();
+        supervisors
+            .register(
+                SupervisorStationKey {
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    station_id: "station-a".into(),
+                },
+                "host-a",
+                std::sync::Arc::new(FakeDiscoveryHostClient),
+            )
+            .unwrap();
+        let (app, _root) = fixture_router_with_supervisors(supervisors);
+        let principal = EngineeringPrincipal::new_scoped(
+            "driver-engineer",
+            [DRIVER_CONFIGURE_SCOPE.to_owned()],
+            ["host-a".to_owned()],
+            ["site-a".to_owned()],
+            Vec::<(String, String)>::new(),
+        );
+        let body = serde_json::json!({
+            "transaction_id": "http-discovery-scope-mismatch",
+            "probe": {
+                "protocol": "modbus-tcp",
+                "function": 3,
+                "address": 0,
+                "count": 2
+            }
+        });
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-other/discovery/inbox")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn discovery_inbox_accepts_only_active_worker_observations_and_persists_them() {
+        let supervisors = SupervisorWorkerRegistry::new();
+        supervisors
+            .register(
+                SupervisorStationKey {
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    station_id: "station-a".into(),
+                },
+                "host-a",
+                std::sync::Arc::new(FakeDiscoveryHostClient),
+            )
+            .unwrap();
+        let (app, _root) = fixture_router_with_supervisors(supervisors);
+        let principal = EngineeringPrincipal::new_scoped(
+            "driver-engineer",
+            [
+                TREE_READ_SCOPE.to_owned(),
+                DRIVER_CONFIGURE_SCOPE.to_owned(),
+            ],
+            ["host-a".to_owned()],
+            ["site-a".to_owned()],
+            Vec::<(String, String)>::new(),
+        );
+        let body = serde_json::json!({
+            "transaction_id": "http-discovery-generation-2",
+            "probe": {
+                "protocol": "modbus-tcp",
+                "function": 3,
+                "address": 0,
+                "count": 2
+            }
+        });
+        let response = app
+            .clone()
+            .layer(Extension(principal.clone()))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-modbus/discovery/inbox")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let payload = to_bytes(response.into_body(), 4096).await.unwrap();
+        let accepted: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(accepted["accepted"], 1);
+        assert_eq!(accepted["persisted"], true);
+        assert_eq!(accepted["runtime_generation"], 9);
+        assert_eq!(accepted["generation"], "http-discovery-generation-2");
+        assert_eq!(accepted["application_revision"], 1);
+        assert_eq!(accepted["document_revision"], 2);
+        assert_eq!(accepted["station_revision"], 2);
+        assert_eq!(
+            accepted["observation_ids"],
+            serde_json::json!(["http-modbus-observation-1"])
+        );
+
+        let tree_response = app
+            .clone()
+            .layer(Extension(principal.clone()))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("GET")
+                    .uri("/api/v1/projects/site-a/tree/children?parent_id=application%2Fscada-app%2Fstation%2Fstation-a%2Fdiscovery-inbox")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tree_response.status(), StatusCode::OK);
+        let tree_payload = to_bytes(tree_response.into_body(), 8192).await.unwrap();
+        let tree_text = String::from_utf8(tree_payload.to_vec()).unwrap();
+        assert!(tree_text.contains("127.0.0.1:15020/unit/8"));
+
+        let accept_body = serde_json::json!({
+            "transaction_id": "http-match-add-generation-3",
+            "device_id": "device-modbus-unit-8",
+            "device_name": "Modbus Device Unit 8",
+            "expected_generation": "http-discovery-generation-2",
+            "expected_application_revision": 1,
+            "expected_document_revision": 2,
+            "expected_station_revision": 2
+        });
+        let accept_response = app
+            .clone()
+            .layer(Extension(principal.clone()))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/networks/network-modbus/drivers/driver-modbus/discovery/http-modbus-observation-1/accept")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&accept_body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(accept_response.status(), StatusCode::OK);
+        let accept_payload = to_bytes(accept_response.into_body(), 4096).await.unwrap();
+        let added: serde_json::Value = serde_json::from_slice(&accept_payload).unwrap();
+        assert_eq!(added["accepted"], true);
+        assert_eq!(added["device_id"], "device-modbus-unit-8");
+        assert_eq!(added["identity_verified"], false);
+        assert_eq!(added["generation"], "http-match-add-generation-3");
+
+        let driver_response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("GET")
+                    .uri("/api/v1/projects/site-a/tree/children?parent_id=application%2Fscada-app%2Fstation%2Fstation-a%2Fnetworks%2Fnetwork%2Fnetwork-modbus%2Fdriver%2Fdriver-modbus")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(driver_response.status(), StatusCode::OK);
+        let driver_payload = to_bytes(driver_response.into_body(), 8192).await.unwrap();
+        let driver_text = String::from_utf8(driver_payload.to_vec()).unwrap();
+        assert!(driver_text.contains("Modbus Device Unit 8"));
+        assert!(driver_text.contains("\"device_origin\":\"simulator\""));
+    }
+
+    #[tokio::test]
+    async fn supervisor_inventory_is_project_scoped_and_uses_the_host_control_owner() {
+        let runtime = avic_system_runtime::host_control_runtime::HostControlRuntime::start(|| {
+            Ok(avic_system_runtime::WorkerSupervisor::new())
+        })
+        .unwrap();
+        let supervisors = SupervisorWorkerRegistry::new();
+        supervisors
+            .register(
+                SupervisorStationKey {
+                    project_id: "site-a".to_owned(),
+                    application_id: "scada-app".to_owned(),
+                    station_id: "station-a".to_owned(),
+                },
+                "install-a",
+                Arc::new(runtime.client()),
+            )
+            .unwrap();
+        let (app, _root) = fixture_router_with_supervisors(supervisors);
+        let principal = EngineeringPrincipal::new_scoped(
+            "supervisor-viewer",
+            [DRIVER_READ_SCOPE.to_owned()],
+            ["install-a".to_owned()],
+            ["site-a".to_owned()],
+            [("site-a".to_owned(), "station-a".to_owned())],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/supervisor/workers")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let snapshot: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(snapshot["runtime_state"], "empty");
+        assert_eq!(snapshot["workers"], serde_json::json!([]));
+        runtime.shutdown().unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn supervisor_inventory_flows_through_authenticated_uds_to_workbench_api() {
+        use avic_system_runtime::{
+            host_control_runtime::HostControlRuntime,
+            host_control_uds::{
+                UdsHostControlClient, UdsHostControlConfig, UdsHostControlServer,
+                UdsPeerCredentials,
+            },
+        };
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::thread;
+
+        let runtime_directory = tempfile::tempdir().unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            runtime_directory.path(),
+            std::fs::Permissions::from_mode(0o710),
+        )
+        .unwrap();
+        let host_uid = unsafe { libc::geteuid() };
+        let host_gid = unsafe { libc::getegid() };
+        let server = UdsHostControlServer::bind(UdsHostControlConfig {
+            socket_path: runtime_directory.path().join("runtime-host.sock"),
+            host_uid,
+            allowed_peers: vec![UdsPeerCredentials {
+                uid: host_uid,
+                gid: host_gid,
+            }],
+            connection_workers: 2,
+            request_timeout: Duration::from_secs(2),
+        })
+        .unwrap();
+        let runtime =
+            HostControlRuntime::start(|| Ok(avic_system_runtime::WorkerSupervisor::new())).unwrap();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let server_shutdown = Arc::clone(&shutdown);
+        let host_control_client = runtime.client();
+        let join = thread::spawn(move || server.run(host_control_client, server_shutdown).unwrap());
+
+        let remote = Arc::new(
+            UdsHostControlClient::new(
+                runtime_directory.path().join("runtime-host.sock"),
+                UdsPeerCredentials {
+                    uid: host_uid,
+                    gid: host_gid,
+                },
+            )
+            .unwrap(),
+        );
+        let supervisors = SupervisorWorkerRegistry::new();
+        supervisors
+            .register(
+                SupervisorStationKey {
+                    project_id: "site-a".to_owned(),
+                    application_id: "scada-app".to_owned(),
+                    station_id: "station-a".to_owned(),
+                },
+                "install-a",
+                remote,
+            )
+            .unwrap();
+        let (app, _root) = fixture_router_with_supervisors(supervisors);
+        let principal = EngineeringPrincipal::new_scoped(
+            "supervisor-viewer",
+            [DRIVER_READ_SCOPE.to_owned()],
+            ["install-a".to_owned()],
+            ["site-a".to_owned()],
+            [("site-a".to_owned(), "station-a".to_owned())],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri(
+                        "/api/v1/projects/site-a/applications/scada-app/stations/station-a/supervisor/workers",
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let snapshot: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(snapshot["runtime_state"], "empty");
+        assert_eq!(snapshot["workers"], serde_json::json!([]));
+
+        shutdown.store(true, Ordering::Release);
+        join.join().unwrap();
+        runtime.shutdown().unwrap();
+    }
+
+    #[tokio::test]
+    async fn supervisor_inventory_requires_installation_grant() {
+        let runtime = avic_system_runtime::host_control_runtime::HostControlRuntime::start(|| {
+            Ok(avic_system_runtime::WorkerSupervisor::new())
+        })
+        .unwrap();
+        let supervisors = SupervisorWorkerRegistry::new();
+        supervisors
+            .register(
+                SupervisorStationKey {
+                    project_id: "site-a".to_owned(),
+                    application_id: "scada-app".to_owned(),
+                    station_id: "station-a".to_owned(),
+                },
+                "install-a",
+                std::sync::Arc::new(runtime.client()),
+            )
+            .unwrap();
+        let (app, _root) = fixture_router_with_supervisors(supervisors);
+        let principal = EngineeringPrincipal::new(
+            "wrong-installation",
+            [DRIVER_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/supervisor/workers")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        runtime.shutdown().unwrap();
+    }
+
+    #[tokio::test]
+    async fn supervisor_inventory_requires_driver_read_scope() {
+        let (app, _root) = fixture_router();
+        let principal = EngineeringPrincipal::new(
+            "tree-only",
+            [TREE_READ_SCOPE.to_owned()],
+            ["site-a".to_owned()],
+        );
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/supervisor/workers")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
@@ -1075,6 +2345,28 @@ mod tests {
         assert_eq!(page.parent_id, "project/site-a");
         assert_eq!(page.total, 1);
         assert_eq!(page.nodes[0].display_name, "Applications");
+    }
+
+    #[tokio::test]
+    async fn authenticated_engineer_can_read_persisted_modbus_simulator_point_under_device() {
+        let (app, _root) = fixture_router();
+        let response = authorized(app)
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/site-a/tree/children?parent_id=application%2Fscada-app%2Fstation%2Fstation-a%2Fnetworks%2Fnetwork%2Fnetwork-modbus%2Fdriver%2Fdriver-modbus%2Fdevice%2Fdevice-simulator")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let page: TreePage = serde_json::from_slice(&body).unwrap();
+        assert!(page.nodes.iter().any(|node| {
+            node.kind == avic_engineering_core::tree_api::TreeNodeKind::Point
+                && node.node_id == "point/scada-app/station-a/modbus.holding.40001"
+                && node.display_name == "Supply Air Temperature"
+        }));
     }
 
     #[tokio::test]
@@ -1129,10 +2421,8 @@ mod tests {
             }],
         )
         .unwrap();
-        let principal = EngineeringPrincipal::from_security_principal(
-            "station-operator",
-            &security_principal,
-        );
+        let principal =
+            EngineeringPrincipal::from_security_principal("station-operator", &security_principal);
         assert!(!principal.scopes.contains(TREE_READ_SCOPE));
         assert!(principal.scopes.contains(RUNTIME_READ_SCOPE));
         assert!(!principal.can_read_project("site-a"));

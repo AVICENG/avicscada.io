@@ -1,0 +1,177 @@
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+
+const [workerPath, simulatorPath, interfaceName] = process.argv.slice(2);
+if (!workerPath || !simulatorPath || !interfaceName) {
+  throw new Error("usage: node discovery_simulator_e2e.mjs <worker> <server-simulator> <interface>");
+}
+
+const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const installationId = "install-bacnet-simulator";
+const projectId = "project-bacnet-simulator";
+const stationId = "station-bacnet-simulator";
+const driverInstanceId = "driver-bacnet-simulator";
+const workerId = "11111111-1111-4111-8111-111111111111";
+let frameBuffer = Buffer.alloc(0);
+const pending = new Map();
+
+const simulator = spawn(simulatorPath, ["123"], {
+  env: {
+    ...process.env,
+    BACNET_IFACE: interfaceName,
+    BACNET_IP_PORT: "47808",
+    BACNET_IP_BROADCAST_PORT: "47808"
+  },
+  stdio: ["ignore", "ignore", "pipe"]
+});
+
+let simulatorError = "";
+simulator.stderr.setEncoding("utf8");
+simulator.stderr.on("data", (chunk) => { simulatorError += chunk; });
+
+await delay(1000);
+if (simulator.exitCode !== null) {
+  throw new Error("Pinned BACnet/IP simulator exited during startup: " + simulatorError);
+}
+
+const worker = spawn(workerPath, [], {
+  env: { ...process.env, BACNET_IFACE: interfaceName },
+  stdio: ["pipe", "pipe", "inherit"]
+});
+
+worker.stdout.on("data", (chunk) => {
+  frameBuffer = Buffer.concat([frameBuffer, chunk]);
+  while (frameBuffer.length >= 4) {
+    const length = frameBuffer.readUInt32BE(0);
+    if (length === 0 || length > 1024 * 1024) {
+      for (const waiter of pending.values()) waiter.reject(new Error("Invalid Worker IPC frame length"));
+      pending.clear();
+      frameBuffer = Buffer.alloc(0);
+      return;
+    }
+    if (frameBuffer.length < length + 4) return;
+    const frame = frameBuffer.subarray(4, length + 4);
+    frameBuffer = frameBuffer.subarray(length + 4);
+    let message;
+    try {
+      message = JSON.parse(frame.toString("utf8"));
+    } catch (error) {
+      for (const waiter of pending.values()) waiter.reject(error);
+      pending.clear();
+      return;
+    }
+    const waiter = pending.get(message.correlation_id);
+    if (waiter) {
+      pending.delete(message.correlation_id);
+      waiter.resolve(message);
+    }
+  }
+});
+
+worker.on("exit", (code, signal) => {
+  for (const waiter of pending.values()) {
+    waiter.reject(new Error("BACnet Worker exited before replying (code=" + code + ", signal=" + signal + ")"));
+  }
+  pending.clear();
+});
+
+async function request(kind, payload, sequence, timeoutMs = 5000) {
+  const messageId = randomUUID();
+  const message = {
+    contract: "avic.driver.ipc",
+    version: 1,
+    message_id: messageId,
+    kind,
+    installation_id: installationId,
+    project_id: projectId,
+    station_id: stationId,
+    driver_instance_id: driverInstanceId,
+    worker_id: workerId,
+    generation: 1,
+    sequence,
+    sent_at: new Date().toISOString(),
+    correlation_id: null,
+    payload
+  };
+  const responsePromise = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pending.delete(messageId);
+      reject(new Error("Timed out waiting for Worker response to " + kind));
+    }, timeoutMs);
+    pending.set(messageId, {
+      resolve: (response) => { clearTimeout(timer); resolve(response); },
+      reject: (error) => { clearTimeout(timer); reject(error); }
+    });
+  });
+  const body = Buffer.from(JSON.stringify(message), "utf8");
+  const header = Buffer.alloc(4);
+  header.writeUInt32BE(body.length, 0);
+  worker.stdin.write(Buffer.concat([header, body]));
+  return responsePromise;
+}
+
+let workerStopped = false;
+try {
+  let response = await request("initialize", {
+    handshake_version: 1,
+    driver_id: "bacnet-ip"
+  }, 1);
+  if (response.kind !== "ready") throw new Error("Worker READY handshake failed: " + response.kind);
+
+  response = await request("configure", {
+    protocol: "bacnet-ip",
+    host: "127.0.0.1",
+    port: 47808,
+    local_port: 47809,
+    device_instance: 4194303,
+    timeout_ms: 10000
+  }, 2);
+  if (response.kind !== "configured") throw new Error("Worker rejected BACnet simulator config: " + response.kind);
+
+  response = await request("start", {}, 3);
+  if (response.kind !== "status") throw new Error("Worker failed to start BACnet/IP datalink: " + response.kind);
+
+  response = await request("discover", {
+    low_device_instance: 123,
+    high_device_instance: 123,
+    timeout_ms: 5000,
+    max_devices: 16
+  }, 4, 12000);
+  if (response.kind !== "discover_result") {
+    throw new Error("Worker did not return a correlated Discovery result: " + response.kind);
+  }
+
+  const observations = response.payload?.observations;
+  if (!Array.isArray(observations)) throw new Error("Discovery result has no observations array");
+  const candidate = observations.find((item) =>
+    item.source_driver_id === driverInstanceId
+    && item.protocol === "bacnet"
+    && typeof item.protocol_address === "string"
+    && item.protocol_address.includes("/device-instance/123")
+    && Array.isArray(item.identity_evidence)
+    && item.identity_evidence.length > 0
+  );
+  if (!candidate) {
+    throw new Error("Pinned simulator I-Am did not become a BACnet Discovery observation");
+  }
+
+  response = await request("stop", {
+    stop_version: 1,
+    lifecycle_attempt_id: randomUUID()
+  }, 5);
+  if (response.kind !== "stop_ack") throw new Error("Worker STOP acknowledgement failed");
+  workerStopped = true;
+  worker.stdin.end();
+  const [exitCode] = await once(worker, "exit");
+  if (exitCode !== 0) throw new Error("Worker exited non-zero after STOP: " + exitCode);
+
+  console.log("BACnet simulator discovery IPC: PASS (Who-Is/I-Am -> C Worker -> DiscoveryObservation)");
+  console.log("Discovered:", candidate.protocol_address);
+} finally {
+  if (!workerStopped && worker.exitCode === null) worker.kill("SIGTERM");
+  if (simulator.exitCode === null) {
+    simulator.kill("SIGTERM");
+    await once(simulator, "exit").catch(() => {});
+  }
+}

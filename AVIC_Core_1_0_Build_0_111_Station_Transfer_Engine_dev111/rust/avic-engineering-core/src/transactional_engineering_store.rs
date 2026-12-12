@@ -11,7 +11,9 @@ use crate::point_dependency_index::{
 };
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
 use crate::station_model::{
-    decode_station_document, encode_station_document, StationDomainDocument,
+    decode_station_document, encode_station_document, validate_station_write, Device,
+    DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner, PointValueType,
+    QualitySemantics, StationDomainDocument, StationWritePrecondition,
 };
 use crate::transaction_manifest::{
     ResourceSnapshot, TransactionManifest, TransactionManifestStore, TransactionStoreError,
@@ -68,6 +70,69 @@ pub enum EngineeringSnapshotStoreError {
     Transaction(TransactionStoreError),
     MissingResource(String),
     CorruptSnapshot(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PhysicalPointCandidate {
+    pub id: String,
+    pub name: String,
+    pub value_type: PointValueType,
+    /// Protocol-native object/register/property reference, never a live value.
+    pub source_binding: String,
+    pub quality_semantics: QualitySemantics,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PhysicalPointAcceptanceBatch {
+    pub project_id: String,
+    pub application_id: String,
+    pub station_id: String,
+    pub network_id: String,
+    pub driver_id: String,
+    pub device_id: String,
+    /// Exact address from the persisted Device; prevents accepting a scan
+    /// result that was observed at a different endpoint.
+    pub device_protocol_address: String,
+    pub protocol: String,
+    pub expected_generation: String,
+    pub expected_application_revision: u64,
+    pub expected_document_revision: u64,
+    pub expected_station_revision: u64,
+    pub points: Vec<PhysicalPointCandidate>,
+}
+
+/// Explicitly promote one persisted discovery observation into a configured
+/// Device. Identity remains unverified unless a separate evidence-verification
+/// command establishes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiscoveredDeviceAcceptance {
+    pub project_id: String,
+    pub application_id: String,
+    pub station_id: String,
+    pub network_id: String,
+    pub driver_id: String,
+    pub observation_id: String,
+    pub device_id: String,
+    pub device_name: String,
+    pub expected_generation: String,
+    pub expected_application_revision: u64,
+    pub expected_document_revision: u64,
+    pub expected_station_revision: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiscoveryInboxBatch {
+    pub project_id: String,
+    pub application_id: String,
+    pub station_id: String,
+    pub driver_id: String,
+    pub protocol: String,
+    pub expected_generation: String,
+    pub expected_application_revision: u64,
+    pub expected_document_revision: u64,
+    pub expected_station_revision: u64,
+    pub observations: Vec<DiscoveryObservation>,
 }
 
 #[derive(Clone, Debug)]
@@ -217,6 +282,551 @@ impl TransactionalEngineeringStore {
                 .cmp(&(&right.application_id, &right.station_id))
         });
         Ok(Some(compiled))
+    }
+
+    /// Persist raw discovery observations in the Station inbox as one
+    /// revision-fenced generation. This does not create configured Devices or
+    /// Points: a separate authorized Match/Add command must do that.
+    pub fn record_discovery_observations(
+        &self,
+        transaction_id: &str,
+        batch: &DiscoveryInboxBatch,
+        actor: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        if actor.trim().is_empty()
+            || transaction_id.trim().is_empty()
+            || batch.observations.is_empty()
+            || batch.observations.len() > 10_000
+            || batch.protocol.trim().is_empty()
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "invalid discovery inbox batch".into(),
+            ));
+        }
+        let (generation, mut snapshot, _) = self.load_current(registry)?.ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "no committed engineering generation".into(),
+            )
+        })?;
+        if generation != batch.expected_generation || snapshot.project.id != batch.project_id {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "discovery generation or project scope conflict".into(),
+            ));
+        }
+        let application = snapshot
+            .project
+            .applications
+            .iter()
+            .find(|item| item.id == batch.application_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("application not found".into())
+            })?;
+        if application.revision != batch.expected_application_revision {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "application revision conflict".into(),
+            ));
+        }
+        let document = snapshot
+            .stations
+            .iter_mut()
+            .find(|item| item.application_id == batch.application_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("station document not found".into())
+            })?;
+        if document.project_id != batch.project_id
+            || document.revision != batch.expected_document_revision
+            || document.application_revision != batch.expected_application_revision
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "station document scope or revision conflict".into(),
+            ));
+        }
+        let original_document = document.clone();
+        let station = document
+            .stations
+            .iter_mut()
+            .find(|item| item.id == batch.station_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("station not found".into())
+            })?;
+        if station.revision != batch.expected_station_revision {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "station revision conflict".into(),
+            ));
+        }
+        let driver = station
+            .networks
+            .iter()
+            .flat_map(|network| network.drivers.iter())
+            .find(|driver| driver.id == batch.driver_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "discovery driver does not belong to station".into(),
+                )
+            })?;
+        let manifest = document
+            .driver_catalog
+            .iter()
+            .find(|item| item.id == driver.manifest_id && item.version == driver.manifest_version)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("driver manifest not found".into())
+            })?;
+        if manifest.protocol.0 != batch.protocol {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "discovery protocol does not match driver manifest".into(),
+            ));
+        }
+
+        let mut candidate_ids = BTreeSet::new();
+        for observation in &batch.observations {
+            if observation.source_driver_id != batch.driver_id
+                || observation.protocol.0 != batch.protocol
+                || !candidate_ids.insert(observation.id.as_str())
+                || document
+                    .discovery_inbox
+                    .iter()
+                    .any(|existing| existing.id == observation.id)
+            {
+                return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "discovery observation has wrong source/protocol or duplicate identity".into(),
+                ));
+            }
+        }
+        document
+            .discovery_inbox
+            .extend(batch.observations.iter().cloned());
+        let expected_station_revision = station.revision;
+        station.revision = station.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot("station revision overflow".into())
+        })?;
+        let expected_document_revision = document.revision;
+        document.revision = document.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "station document revision overflow".into(),
+            )
+        })?;
+        let committed_station_revision = station.revision;
+        let committed_document_revision = document.revision;
+        for binding in snapshot.bindings.iter_mut().filter(|binding| {
+            binding.project_id == batch.project_id
+                && binding.application_id == batch.application_id
+                && binding.station_id == batch.station_id
+        }) {
+            binding.revision = binding.revision.checked_add(1).ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "station binding document revision overflow".into(),
+                )
+            })?;
+            binding.station_document_revision = committed_document_revision;
+            binding.station_revision = committed_station_revision;
+        }
+        validate_station_write(
+            &original_document,
+            document,
+            &batch.station_id,
+            &StationWritePrecondition {
+                project_id: batch.project_id.clone(),
+                application_id: batch.application_id.clone(),
+                station_id: batch.station_id.clone(),
+                expected_application_revision: batch.expected_application_revision,
+                expected_document_revision,
+                expected_station_revision,
+            },
+        )
+        .map_err(|error| EngineeringSnapshotStoreError::Station(format!("{error:?}")))?;
+        self.commit(
+            transaction_id,
+            Some(&generation),
+            &snapshot,
+            actor,
+            registry,
+        )
+    }
+
+    /// Promote one Discovery Inbox observation into a configured Device.
+    /// The caller must enforce authentication, station.configure and audit.
+    /// This operation revalidates every scope/revision, checks that the
+    /// observation belongs to the selected driver, rejects duplicate device
+    /// addresses, and atomically removes the inbox candidate while adding a
+    /// Device with unknown (unverified) identity.
+    pub fn accept_discovered_device(
+        &self,
+        transaction_id: &str,
+        request: &DiscoveredDeviceAcceptance,
+        actor: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        if actor.trim().is_empty()
+            || transaction_id.trim().is_empty()
+            || request.device_id.trim().is_empty()
+            || request.device_name.trim().is_empty()
+            || request.observation_id.trim().is_empty()
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "invalid discovered device acceptance".into(),
+            ));
+        }
+        let (generation, mut snapshot, _) = self.load_current(registry)?.ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "no committed engineering generation".into(),
+            )
+        })?;
+        if generation != request.expected_generation || snapshot.project.id != request.project_id {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "discovery acceptance generation or project scope conflict".into(),
+            ));
+        }
+        let application = snapshot
+            .project
+            .applications
+            .iter()
+            .find(|item| item.id == request.application_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("application not found".into())
+            })?;
+        if application.revision != request.expected_application_revision {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "application revision conflict".into(),
+            ));
+        }
+        let document = snapshot
+            .stations
+            .iter_mut()
+            .find(|item| item.application_id == request.application_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("station document not found".into())
+            })?;
+        if document.project_id != request.project_id
+            || document.revision != request.expected_document_revision
+            || document.application_revision != request.expected_application_revision
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "station document scope or revision conflict".into(),
+            ));
+        }
+        let original_document = document.clone();
+        let observation_index = document
+            .discovery_inbox
+            .iter()
+            .position(|item| {
+                item.id == request.observation_id && item.source_driver_id == request.driver_id
+            })
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "discovery observation not found for selected driver".into(),
+                )
+            })?;
+        let observation = document.discovery_inbox[observation_index].clone();
+        let station = document
+            .stations
+            .iter_mut()
+            .find(|item| item.id == request.station_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("station not found".into())
+            })?;
+        if station.revision != request.expected_station_revision {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "station revision conflict".into(),
+            ));
+        }
+        let network = station
+            .networks
+            .iter_mut()
+            .find(|item| item.id == request.network_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("network not found".into())
+            })?;
+        let driver = network
+            .drivers
+            .iter_mut()
+            .find(|item| item.id == request.driver_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "selected driver does not belong to selected network".into(),
+                )
+            })?;
+        let manifest = document
+            .driver_catalog
+            .iter()
+            .find(|item| item.id == driver.manifest_id && item.version == driver.manifest_version)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("driver manifest not found".into())
+            })?;
+        if manifest.protocol != observation.protocol {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "observation protocol does not match selected driver manifest".into(),
+            ));
+        }
+        if driver.devices.iter().any(|item| {
+            item.id == request.device_id || item.protocol_address == observation.protocol_address
+        }) {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "device identity or protocol address already configured".into(),
+            ));
+        }
+        driver.devices.push(Device {
+            id: request.device_id.clone(),
+            name: request.device_name.clone(),
+            revision: 1,
+            protocol_address: observation.protocol_address.clone(),
+            origin: observation.origin,
+            verified_identity: None,
+        });
+        driver.revision = driver.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot("driver revision overflow".into())
+        })?;
+        network.revision = network.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot("network revision overflow".into())
+        })?;
+        document.discovery_inbox.remove(observation_index);
+        station.revision = station.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot("station revision overflow".into())
+        })?;
+        let expected_station_revision = request.expected_station_revision;
+        let expected_document_revision = document.revision;
+        document.revision = document.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "station document revision overflow".into(),
+            )
+        })?;
+        let committed_station_revision = station.revision;
+        let committed_document_revision = document.revision;
+        for binding in snapshot.bindings.iter_mut().filter(|binding| {
+            binding.project_id == request.project_id
+                && binding.application_id == request.application_id
+                && binding.station_id == request.station_id
+        }) {
+            binding.revision = binding.revision.checked_add(1).ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "station binding revision overflow".into(),
+                )
+            })?;
+            binding.station_document_revision = committed_document_revision;
+            binding.station_revision = committed_station_revision;
+        }
+        validate_station_write(
+            &original_document,
+            document,
+            &request.station_id,
+            &StationWritePrecondition {
+                project_id: request.project_id.clone(),
+                application_id: request.application_id.clone(),
+                station_id: request.station_id.clone(),
+                expected_application_revision: request.expected_application_revision,
+                expected_document_revision,
+                expected_station_revision,
+            },
+        )
+        .map_err(|error| EngineeringSnapshotStoreError::Station(format!("{error:?}")))?;
+        self.commit(
+            transaction_id,
+            Some(&generation),
+            &snapshot,
+            actor,
+            registry,
+        )
+    }
+
+    /// Accept read-only physical inputs into the canonical Station model.
+    ///
+    /// This is the persistence primitive behind an authorized Engineering
+    /// command. The HTTP/command boundary must authenticate the actor and
+    /// enforce station.configure scope before calling it. The method itself
+    /// rechecks the persisted generation, revisions, network/driver/device
+    /// ownership and protocol identity, then publishes one immutable CAS
+    /// generation. Runtime telemetry is never accepted or persisted here.
+    pub fn accept_physical_input_points(
+        &self,
+        transaction_id: &str,
+        batch: &PhysicalPointAcceptanceBatch,
+        actor: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        if actor.trim().is_empty()
+            || transaction_id.trim().is_empty()
+            || batch.points.is_empty()
+            || batch.points.len() > 10_000
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "invalid physical point acceptance batch".into(),
+            ));
+        }
+        let (generation, mut snapshot, _) = self.load_current(registry)?.ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "no committed engineering generation".into(),
+            )
+        })?;
+        if generation != batch.expected_generation {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "engineering generation conflict".into(),
+            ));
+        }
+        if snapshot.project.id != batch.project_id {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "project scope mismatch".into(),
+            ));
+        }
+        let application = snapshot
+            .project
+            .applications
+            .iter()
+            .find(|item| item.id == batch.application_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("application not found".into())
+            })?;
+        if application.revision != batch.expected_application_revision {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "application revision conflict".into(),
+            ));
+        }
+        let document = snapshot
+            .stations
+            .iter_mut()
+            .find(|item| item.application_id == batch.application_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("station document not found".into())
+            })?;
+        if document.project_id != batch.project_id
+            || document.revision != batch.expected_document_revision
+            || document.application_revision != batch.expected_application_revision
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "station document scope or revision conflict".into(),
+            ));
+        }
+        let original_document = document.clone();
+        let station = document
+            .stations
+            .iter_mut()
+            .find(|item| item.id == batch.station_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("station not found".into())
+            })?;
+        if station.revision != batch.expected_station_revision {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "station revision conflict".into(),
+            ));
+        }
+        let network = station
+            .networks
+            .iter()
+            .find(|item| item.id == batch.network_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("network not found".into())
+            })?;
+        let driver = network
+            .drivers
+            .iter()
+            .find(|item| item.id == batch.driver_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "driver does not belong to network".into(),
+                )
+            })?;
+        let device = driver
+            .devices
+            .iter()
+            .find(|item| item.id == batch.device_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "device does not belong to driver".into(),
+                )
+            })?;
+        if device.protocol_address != batch.device_protocol_address {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "device protocol address mismatch".into(),
+            ));
+        }
+        let manifest = document
+            .driver_catalog
+            .iter()
+            .find(|item| item.id == driver.manifest_id && item.version == driver.manifest_version)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot("driver manifest not found".into())
+            })?;
+        if manifest.protocol.0 != batch.protocol {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "protocol does not match installed driver manifest".into(),
+            ));
+        }
+
+        let mut candidate_ids = BTreeSet::new();
+        for candidate in &batch.points {
+            if candidate.id.trim().is_empty()
+                || candidate.name.trim().is_empty()
+                || candidate.source_binding.trim().is_empty()
+                || !candidate_ids.insert(candidate.id.clone())
+                || station.points.iter().any(|point| point.id == candidate.id)
+            {
+                return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "invalid or duplicate physical point identity/binding".into(),
+                ));
+            }
+        }
+        for candidate in &batch.points {
+            station.points.push(Point {
+                id: candidate.id.clone(),
+                name: candidate.name.clone(),
+                revision: 1,
+                value_type: candidate.value_type.clone(),
+                direction: PointDirection::Input,
+                access: PointAccess::ReadOnly,
+                owner: PointOwner::Physical {
+                    network_id: batch.network_id.clone(),
+                    driver_id: batch.driver_id.clone(),
+                    device_id: batch.device_id.clone(),
+                    source_binding: candidate.source_binding.clone(),
+                },
+                quality_semantics: candidate.quality_semantics,
+            });
+        }
+        let expected_station_revision = station.revision;
+        station.revision = station.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot("station revision overflow".into())
+        })?;
+        let expected_document_revision = document.revision;
+        document.revision = document.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "station document revision overflow".into(),
+            )
+        })?;
+        let committed_station_revision = station.revision;
+        let committed_document_revision = document.revision;
+        for binding in snapshot.bindings.iter_mut().filter(|binding| {
+            binding.project_id == batch.project_id
+                && binding.application_id == batch.application_id
+                && binding.station_id == batch.station_id
+        }) {
+            binding.revision = binding.revision.checked_add(1).ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "station binding document revision overflow".into(),
+                )
+            })?;
+            binding.station_document_revision = committed_document_revision;
+            binding.station_revision = committed_station_revision;
+        }
+        validate_station_write(
+            &original_document,
+            document,
+            &batch.station_id,
+            &StationWritePrecondition {
+                project_id: batch.project_id.clone(),
+                application_id: batch.application_id.clone(),
+                station_id: batch.station_id.clone(),
+                expected_application_revision: batch.expected_application_revision,
+                expected_document_revision,
+                expected_station_revision,
+            },
+        )
+        .map_err(|error| EngineeringSnapshotStoreError::Station(format!("{error:?}")))?;
+        self.commit(
+            transaction_id,
+            Some(&generation),
+            &snapshot,
+            actor,
+            registry,
+        )
     }
 
     pub fn verify(&self) -> Result<(), EngineeringSnapshotStoreError> {
@@ -469,8 +1079,10 @@ mod tests {
     use crate::point_binding_store::FbdPointBinding;
     use crate::project_model::{Application, ApplicationKind, ExecutionTarget};
     use crate::station_model::{
-        Point, PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
-        ScalarType as StationScalar, Station, UnitDimension, STATION_MODEL_SCHEMA_VERSION,
+        Device, DriverInstance, DriverManifest, Network, NetworkKind, Point, PointAccess,
+        PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics,
+        ScalarType as StationScalar, Station, TransportBinding, TransportKind, UnitDimension,
+        STATION_MODEL_SCHEMA_VERSION,
     };
     use crate::{
         standard_logic_block_registry, BlockTypeDescriptor, FbdGraph, GraphBlock, InputCardinality,
@@ -621,6 +1233,475 @@ mod tests {
             "avic-engineering-snapshot-{}-{nonce}",
             std::process::id()
         ))
+    }
+
+    fn add_modbus_device(snapshot: &mut EngineeringConfigurationSnapshot) {
+        let document = &mut snapshot.stations[0];
+        document.driver_catalog.push(DriverManifest {
+            id: "modbus-tcp".into(),
+            version: 1,
+            protocol: ProtocolId("modbus".into()),
+            supported_transports: vec![TransportKind::Ip],
+        });
+        let station = &mut document.stations[0];
+        station.networks.push(Network {
+            id: "network-1".into(),
+            name: "Modbus LAN".into(),
+            revision: 1,
+            kind: NetworkKind::Ip,
+            drivers: vec![DriverInstance {
+                id: "driver-1".into(),
+                name: "Modbus TCP".into(),
+                revision: 1,
+                manifest_id: "modbus-tcp".into(),
+                manifest_version: 1,
+                transport: TransportBinding::Ip {
+                    host: "127.0.0.1".into(),
+                    port: 5020,
+                },
+                devices: vec![Device {
+                    id: "device-1".into(),
+                    name: "Simulator".into(),
+                    revision: 1,
+                    protocol_address: "127.0.0.1:5020/unit/1".into(),
+                    origin: crate::station_model::DeviceOrigin::Unknown,
+                    verified_identity: None,
+                }],
+            }],
+        });
+    }
+
+    fn modbus_acceptance(generation: &str) -> PhysicalPointAcceptanceBatch {
+        PhysicalPointAcceptanceBatch {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            network_id: "network-1".into(),
+            driver_id: "driver-1".into(),
+            device_id: "device-1".into(),
+            device_protocol_address: "127.0.0.1:5020/unit/1".into(),
+            protocol: "modbus".into(),
+            expected_generation: generation.into(),
+            expected_application_revision: 1,
+            expected_document_revision: 1,
+            expected_station_revision: 1,
+            points: vec![PhysicalPointCandidate {
+                id: "modbus.holding.40001".into(),
+                name: "Supply Air Temperature".into(),
+                value_type: PointValueType {
+                    scalar: StationScalar::F64,
+                    dimension: UnitDimension::Temperature,
+                    unit_code: "degC".into(),
+                },
+                source_binding: "holding_register:40001".into(),
+                quality_semantics: QualitySemantics::ReportedBySource,
+            }],
+        }
+    }
+
+    #[test]
+    fn accepts_physical_input_points_as_one_revision_fenced_station_generation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_modbus_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
+
+        let committed = store
+            .accept_physical_input_points(
+                "generation-2",
+                &modbus_acceptance("generation-1"),
+                "engineer",
+                &registry,
+            )
+            .unwrap();
+        assert_eq!(committed.transaction_id, "generation-2");
+
+        let (generation, loaded, actor) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-2");
+        assert_eq!(actor, "engineer");
+        let document = &loaded.stations[0];
+        let station = &document.stations[0];
+        assert_eq!(document.revision, 2);
+        assert_eq!(station.revision, 2);
+        assert_eq!(loaded.bindings[0].revision, 2);
+        assert_eq!(loaded.bindings[0].station_document_revision, 2);
+        assert_eq!(loaded.bindings[0].station_revision, 2);
+        let point = station
+            .points
+            .iter()
+            .find(|point| point.id == "modbus.holding.40001")
+            .unwrap();
+        assert_eq!(point.direction, PointDirection::Input);
+        assert_eq!(point.access, PointAccess::ReadOnly);
+        assert_eq!(
+            point.owner,
+            PointOwner::Physical {
+                network_id: "network-1".into(),
+                driver_id: "driver-1".into(),
+                device_id: "device-1".into(),
+                source_binding: "holding_register:40001".into(),
+            }
+        );
+
+        let tree = crate::engineering_tree_service::EngineeringTreeReadService::new_transactional(
+            store.clone(),
+            registry.clone(),
+        );
+        let page = tree
+            .children(
+                "p",
+                &crate::tree_api::TreeQuery {
+                    parent_id:
+                        "application/a/station/s/networks/network/network-1/driver/driver-1/device/device-1"
+                            .into(),
+                    offset: 0,
+                    limit: crate::tree_api::DEFAULT_PAGE_SIZE,
+                },
+            )
+            .unwrap();
+        assert!(page.nodes.iter().any(|node| {
+            node.kind == crate::tree_api::TreeNodeKind::Point
+                && node.node_id == "point/a/s/modbus.holding.40001"
+                && node.display_name == "Supply Air Temperature"
+        }));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn physical_point_acceptance_rejects_wrong_device_address_and_stale_generation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_modbus_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
+
+        let mut wrong_address = modbus_acceptance("generation-1");
+        wrong_address.device_protocol_address = "127.0.0.2:5020/unit/1".into();
+        assert!(store
+            .accept_physical_input_points("generation-2", &wrong_address, "engineer", &registry)
+            .is_err());
+        let stale_generation = modbus_acceptance("not-current");
+        assert!(store
+            .accept_physical_input_points("generation-2", &stale_generation, "engineer", &registry)
+            .is_err());
+        assert_eq!(
+            store.load_current(&registry).unwrap().unwrap().0,
+            "generation-1"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn records_discovery_candidates_in_station_inbox_without_creating_devices() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_modbus_device(&mut snapshot);
+        let original_device_count = snapshot.stations[0].stations[0].networks[0].drivers[0]
+            .devices
+            .len();
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
+        let batch = DiscoveryInboxBatch {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            protocol: "modbus".into(),
+            expected_generation: "generation-1".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 1,
+            expected_station_revision: 1,
+            observations: vec![DiscoveryObservation {
+                id: "scan-device-1".into(),
+                source_driver_id: "driver-1".into(),
+                protocol: ProtocolId("modbus".into()),
+                protocol_address: "127.0.0.1:5020/unit/1".into(),
+                origin: crate::station_model::DeviceOrigin::Unknown,
+                observed_at_unix_ms: 1_800_000_000_000,
+                confidence_basis_points: 10_000,
+                identity_evidence: vec![],
+            }],
+        };
+        store
+            .record_discovery_observations("generation-2", &batch, "engineer", &registry)
+            .unwrap();
+        let (generation, loaded, _) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-2");
+        assert_eq!(loaded.stations[0].discovery_inbox.len(), 1);
+        assert_eq!(
+            loaded.stations[0].stations[0].networks[0].drivers[0]
+                .devices
+                .len(),
+            original_device_count
+        );
+
+        let tree = crate::engineering_tree_service::EngineeringTreeReadService::new_transactional(
+            store.clone(),
+            registry.clone(),
+        );
+        let inbox = tree
+            .children(
+                "p",
+                &crate::tree_api::TreeQuery {
+                    parent_id: "application/a/station/s/discovery-inbox".into(),
+                    offset: 0,
+                    limit: crate::tree_api::DEFAULT_PAGE_SIZE,
+                },
+            )
+            .unwrap();
+        assert!(inbox.nodes.iter().any(|node| {
+            node.kind == crate::tree_api::TreeNodeKind::DiscoveryObservation
+                && node.display_name == "modbus · 127.0.0.1:5020/unit/1"
+        }));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn match_add_promotes_only_selected_discovery_candidate_and_keeps_identity_unverified() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_modbus_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
+
+        let observation = DiscoveryObservation {
+            id: "scan-device-1".into(),
+            source_driver_id: "driver-1".into(),
+            protocol: ProtocolId("modbus".into()),
+            protocol_address: "127.0.0.1:5020/unit/7".into(),
+            origin: crate::station_model::DeviceOrigin::Simulator,
+            observed_at_unix_ms: 1_800_000_000_000,
+            confidence_basis_points: 9_500,
+            identity_evidence: vec![],
+        };
+        let inbox = DiscoveryInboxBatch {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            protocol: "modbus".into(),
+            expected_generation: "generation-1".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 1,
+            expected_station_revision: 1,
+            observations: vec![observation],
+        };
+        store
+            .record_discovery_observations("generation-2", &inbox, "engineer", &registry)
+            .unwrap();
+
+        let acceptance = DiscoveredDeviceAcceptance {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            network_id: "network-1".into(),
+            driver_id: "driver-1".into(),
+            observation_id: "scan-device-1".into(),
+            device_id: "modbus-device-7".into(),
+            device_name: "Modbus Simulator Unit 7".into(),
+            expected_generation: "generation-2".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 2,
+            expected_station_revision: 2,
+        };
+        store
+            .accept_discovered_device("generation-3", &acceptance, "engineer", &registry)
+            .unwrap();
+
+        let (generation, loaded, actor) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-3");
+        assert_eq!(actor, "engineer");
+        assert!(loaded.stations[0].discovery_inbox.is_empty());
+        let document = &loaded.stations[0];
+        let station = &document.stations[0];
+        assert_eq!(document.revision, 3);
+        assert_eq!(station.revision, 3);
+        let device = &station.networks[0].drivers[0].devices[1];
+        assert_eq!(device.id, "modbus-device-7");
+        assert_eq!(device.protocol_address, "127.0.0.1:5020/unit/7");
+        assert_eq!(device.origin, crate::station_model::DeviceOrigin::Simulator);
+        assert_eq!(device.verified_identity, None);
+        assert_eq!(station.networks[0].revision, 2);
+        assert_eq!(station.networks[0].drivers[0].revision, 2);
+
+        let tree = crate::engineering_tree_service::EngineeringTreeReadService::new_transactional(
+            store.clone(),
+            registry.clone(),
+        );
+        let page = tree
+            .children(
+                "p",
+                &crate::tree_api::TreeQuery {
+                    parent_id: "application/a/station/s/networks/network/network-1/driver/driver-1"
+                        .into(),
+                    offset: 0,
+                    limit: crate::tree_api::DEFAULT_PAGE_SIZE,
+                },
+            )
+            .unwrap();
+        assert!(page
+            .nodes
+            .iter()
+            .any(|node| node.kind == crate::tree_api::TreeNodeKind::Device
+                && node.node_id.ends_with("/device/modbus-device-7")
+                && node.display_name == "Modbus Simulator Unit 7"
+                && node.device_origin == Some(crate::station_model::DeviceOrigin::Simulator)));
+        let station_children = tree
+            .children(
+                "p",
+                &crate::tree_api::TreeQuery {
+                    parent_id: "application/a/station/s".into(),
+                    offset: 0,
+                    limit: crate::tree_api::DEFAULT_PAGE_SIZE,
+                },
+            )
+            .unwrap();
+        assert!(!station_children
+            .nodes
+            .iter()
+            .any(|node| node.kind == crate::tree_api::TreeNodeKind::DiscoveryInboxFolder));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn match_add_rejects_wrong_driver_or_stale_revisions_without_mutation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_modbus_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
+        let inbox = DiscoveryInboxBatch {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            protocol: "modbus".into(),
+            expected_generation: "generation-1".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 1,
+            expected_station_revision: 1,
+            observations: vec![DiscoveryObservation {
+                id: "scan-device-1".into(),
+                source_driver_id: "driver-1".into(),
+                protocol: ProtocolId("modbus".into()),
+                protocol_address: "127.0.0.1:5020/unit/7".into(),
+                origin: crate::station_model::DeviceOrigin::Unknown,
+                observed_at_unix_ms: 1_800_000_000_000,
+                confidence_basis_points: 9_500,
+                identity_evidence: vec![],
+            }],
+        };
+        store
+            .record_discovery_observations("generation-2", &inbox, "engineer", &registry)
+            .unwrap();
+        let mut acceptance = DiscoveredDeviceAcceptance {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            network_id: "network-1".into(),
+            driver_id: "wrong-driver".into(),
+            observation_id: "scan-device-1".into(),
+            device_id: "device-new".into(),
+            device_name: "New Device".into(),
+            expected_generation: "generation-2".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 2,
+            expected_station_revision: 2,
+        };
+        assert!(store
+            .accept_discovered_device("generation-3", &acceptance, "engineer", &registry)
+            .is_err());
+        acceptance.driver_id = "driver-1".into();
+        acceptance.expected_station_revision = 1;
+        assert!(store
+            .accept_discovered_device("generation-3", &acceptance, "engineer", &registry)
+            .is_err());
+        let (generation, loaded, _) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-2");
+        assert!(loaded.stations[0]
+            .discovery_inbox
+            .iter()
+            .any(|item| item.id == "scan-device-1"));
+        assert_eq!(
+            loaded.stations[0].stations[0].networks[0].drivers[0]
+                .devices
+                .len(),
+            1
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn discovery_inbox_rejects_wrong_driver_protocol_and_stale_generation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_modbus_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
+        let observation = DiscoveryObservation {
+            id: "scan-device-1".into(),
+            source_driver_id: "driver-1".into(),
+            protocol: ProtocolId("modbus".into()),
+            protocol_address: "127.0.0.1:5020/unit/1".into(),
+            origin: crate::station_model::DeviceOrigin::Unknown,
+            observed_at_unix_ms: 1_800_000_000_000,
+            confidence_basis_points: 10_000,
+            identity_evidence: vec![],
+        };
+        let make_batch = |driver_id: &str, protocol: &str, generation: &str| DiscoveryInboxBatch {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: driver_id.into(),
+            protocol: protocol.into(),
+            expected_generation: generation.into(),
+            expected_application_revision: 1,
+            expected_document_revision: 1,
+            expected_station_revision: 1,
+            observations: vec![observation.clone()],
+        };
+        assert!(store
+            .record_discovery_observations(
+                "generation-2",
+                &make_batch("missing-driver", "modbus", "generation-1"),
+                "engineer",
+                &registry,
+            )
+            .is_err());
+        assert!(store
+            .record_discovery_observations(
+                "generation-2",
+                &make_batch("driver-1", "bacnet", "generation-1"),
+                "engineer",
+                &registry,
+            )
+            .is_err());
+        assert!(store
+            .record_discovery_observations(
+                "generation-2",
+                &make_batch("driver-1", "modbus", "stale-generation"),
+                "engineer",
+                &registry,
+            )
+            .is_err());
+        assert_eq!(
+            store.load_current(&registry).unwrap().unwrap().0,
+            "generation-1"
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

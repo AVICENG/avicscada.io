@@ -112,9 +112,32 @@ fn run() -> io::Result<()> {
     let runtime_dir = args.path("--runtime-dir")?;
     let config_digest = args.required("--config-sha256")?;
     let _installation_id = args.required("--installation-id")?.to_owned();
+    #[cfg(windows)]
+    let host_sid = args.required("--host-sid")?.to_owned();
 
-    prepare_private_directory(&state_dir)?;
-    prepare_private_directory(&runtime_dir)?;
+    prepare_private_directory(&state_dir, {
+        #[cfg(windows)]
+        {
+            Some(host_sid.as_str())
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    })?;
+    prepare_private_directory(&runtime_dir, {
+        #[cfg(windows)]
+        {
+            Some(host_sid.as_str())
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    })?;
+    #[cfg(windows)]
+    let registry = WorkerRegistry::load_for_service(&config_path, config_digest, &host_sid)?;
+    #[cfg(not(windows))]
     let registry = WorkerRegistry::load(&config_path, config_digest)?;
     eprintln!(
         "AVIC Runtime Host starting: registered_workers={} registry_digest_pinned=true",
@@ -164,7 +187,6 @@ fn run() -> io::Result<()> {
         use avic_system_runtime::host_control_named_pipe::{
             NamedPipeHostControlConfig, NamedPipeHostControlServer,
         };
-        let host_sid = args.required("--host-sid")?.to_owned();
         let core_sid = args.required("--core-sid")?.to_owned();
         let server = NamedPipeHostControlServer::bind(NamedPipeHostControlConfig {
             pipe_name: format!(r"\\.\pipe\avic-runtime-host-{_installation_id}"),
@@ -238,7 +260,7 @@ impl Drop for ShutdownBridge {
     }
 }
 
-fn prepare_private_directory(path: &Path) -> io::Result<()> {
+fn prepare_private_directory(path: &Path, service_sid: Option<&str>) -> io::Result<()> {
     std::fs::create_dir_all(path)?;
     let canonical = path.canonicalize()?;
     if canonical != path {
@@ -265,6 +287,20 @@ fn prepare_private_directory(path: &Path) -> io::Result<()> {
         }
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
     }
+    #[cfg(windows)]
+    {
+        let sid = service_sid.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Windows Host directory protection requires the configured service SID",
+            )
+        })?;
+        avic_system_runtime::station_control_secret_store_windows::verify_host_object_acl(
+            path, sid,
+        )?;
+    }
+    #[cfg(not(windows))]
+    let _ = service_sid;
     Ok(())
 }
 

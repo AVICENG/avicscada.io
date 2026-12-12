@@ -63,6 +63,14 @@ Command dispatch — отдельный authenticated, bounded, non-lossy contro
 
 Supervisor остаётся control plane и не переносит эти hot-path payload.
 
+## 2.2 Реализованный wire-contract (без transport/dispatch)
+
+В Runtime добавлен типизированный контракт Command Channel v1 (command_channel.rs): отдельная версия протокола, correlation ID, строгая JSON-схема без неизвестных полей, bounded frame 64 KiB, ограниченные идентификаторы и monotonic deadline. Контракт связывает Worker ID, Driver Instance, Station, Artifact, Generation и Fencing Epoch с доверенным binding. Modbus FC05/06/15/16 проверяет соответствие function code и типа значения, а также лимиты записи. BACnet WriteProperty проверяет object/property/index, datatype, допустимый device/object instance и priority 1..16. Ответ DEVICE_ACK/NACK имеет отдельный correlation ID.
+
+Дополнительно реализовано общее bounded stream framing: 4-байтовый big-endian length prefix для command и DEVICE_ACK/NACK, чтение одного кадра с ограничением 64 KiB, корректное различение чистого EOF и усечённого/нулевого/слишком большого кадра. Эти функции предназначены для повторного использования Linux UDS и Windows Named Pipe адаптерами; сами OS endpoints и peer authentication command lane ещё не реализованы.
+
+Это только wire-contract и unit tests: IPC transport, OS peer authentication, production dispatch, протокольные записи и readback ещё не реализованы. Физическая запись остаётся запрещена.
+
 ## 3. Command envelope
 
 Команда должна иметь типизированный envelope с обязательными полями:
@@ -190,3 +198,41 @@ Command Channel использует отдельный versioned framing namesp
 7. Только после этого подключение Workbench/FBD/API/AI как разных источников одного и того же typed command API.
 
 **Не является реализованной функциональностью:** данный ADR фиксирует целевой контракт и критерии приёмки. Наличие документа, SIMULATION_ONLY Command Manager или telemetry ACK не означает готовность физического управления.
+
+## Implementation slice — command completion evidence
+
+В `rust/avic-system-runtime/src/command_admission.rs` добавлен изолированный `CommandCompletionTracker` с unit tests. Он фиксирует различие `DEVICE_ACK` / `DEVICE_NACK` и независимого readback, принимает только sample с точным Source ID, ожидаемой Generation, sequence выше baseline, GOOD quality и fresh=true; числовое значение сверяется с заданным tolerance. Несовпадение становится `READBACK_MISMATCH`; timeout после dispatch может быть отмечен `OUTCOME_UNKNOWN`.
+
+**Ограничение:** это пока чистая тестируемая state-machine primitive. Она не подключена к production Command Gateway, authenticated command channel, BACnet WriteProperty или Modbus FC05/06/15/16, не вызывает Worker и не изменяет Point Runtime. Поэтому это не production dispatch, не двунаправленный E2E и не основание включать физическую запись или повышать readiness. Следующий обязательный этап — подключение tracker к единому Runtime-owned command lifecycle и отдельному bounded command channel с correlation ID, session/Artifact/Generation fencing.
+
+
+## Implementation slice — lease binding and replay fence
+
+В `rust/avic-system-runtime/src/command_channel.rs` trusted binding теперь включает точный `lease_id`; команда с иным Lease отклоняется до dispatch. Добавлен `CommandReplayGuard`: Command ID резервируется до записи байтов в транспорт, повторный ID отклоняется, при исчерпании лимита 4096 резервирований guard fail-closed без вытеснения старых ID. Резервирование не снимается при timeout или неопределённом результате, чтобы не допустить слепой повтор физической операции.
+
+**Ограничение:** guard пока является отдельной тестируемой primitive и не связан с production Lease Manager, durable journal или OS command endpoints. Перезапуск процесса создаёт новый in-memory guard; устойчивость replay protection между перезапусками должна обеспечиваться Runtime-owned durable command ledger до включения физической записи.
+
+
+## Durable command reservation ledger — implemented slice
+
+Добавлен `rust/avic-system-runtime/src/command_ledger.rs` и экспорт `command_ledger` из Runtime crate. `CommandLedgerStore` открывает абсолютный Host-configured путь, берёт exclusive file lock, проверяет regular file и Station ID, ограничивает журнал 64 MiB / 1 000 000 записей, хранит записи append-only с SHA-256 checksum и вызывает `sync_all` до возврата успешного reservation. Каждая запись фиксирует Station, Command ID, Correlation ID, Worker, Driver Instance, Artifact, Lease, Generation и Fencing Epoch. Повтор любого Command ID или Correlation ID после перезапуска блокируется. Незавершённый хвост последней записи обрезается; повреждённая завершённая запись, несовпадение Station или невозможность lock приводят к fail-closed. Ошибка append/sync отравляет handle до reopen/recovery.
+
+Unit tests добавлены на restart/replay, duplicate correlation, exclusive lock и Station binding, truncated tail recovery и expired deadline. Эти тесты ещё требуют CI-подтверждения на Linux и Windows.
+
+**Ограничение:** ledger пока отдельная persistence primitive. Он ещё не подключён к production Command Engine/Lease Manager/IPC dispatcher и не заменяет in-memory replay guard в фактическом dispatch path. Durable reservation сам по себе не даёт разрешения на физическую запись. Для полного acceptance нужны Linux/Windows recovery tests, fault injection вокруг write/sync, и wiring в Station Runtime до любых байтов транспорта.
+
+
+## Station Runtime ownership of durable reservation
+
+`StationRuntime` now owns an optional `CommandLedgerStore`. Host startup must attach it using a trusted absolute state path while the Runtime is `Prepared`; attachment recovers and locks the Station-specific journal before `start()`. The only Runtime API for dispatch reservation is `reserve_command_before_dispatch`: it rejects non-Running Runtime, Station mismatch and Generation mismatch, then validates the full `TrustedCommandBinding` and command deadline and performs append + `sync_all`. The caller may not send command bytes until this method returns a durable sequence. Duplicate Command ID / Correlation ID are rejected from recovered state as well as current process state.
+
+The Runtime API is a durable admission boundary, **not yet the complete production dispatch integration**: there is no authenticated command socket/pipe in this change, no C Worker command receiver, and no production caller currently couples this reservation to actual transport writes. The caller must treat a timeout or connection loss after reservation as ambiguous and must never auto-retry the physical operation. The ledger currently records reservations, not terminal ACK/NACK/readback transitions; physical write remains disabled.
+
+
+## Linux command transport slice
+
+Добавлен Linux-only `command_uds.rs`: отдельный от telemetry UDS и Host Control socket endpoint. Он привязывается к абсолютному пути в закрытом каталоге Host, фиксирует inode identity сокета, принимает только соединение с точными PID/UID/GID, сверяет PID/start-token/executable SHA-256 через Supervisor process identity и повторяет проверку после получения kernel peer credentials. Командный кадр проверяется по полному Worker/Driver/Station/Artifact/Lease/Generation/Fencing Epoch binding и deadline; ответ принимается только при совпадении Correlation ID, Worker ID и Generation. Endpoint ограничивает I/O timeout и проверяет deadline повторно до отправки и после ответа.
+
+Внутренний `dispatch_from_runtime` сначала требует совпадающий `AdmittedCommand`, затем вызывает `StationRuntime::reserve_command_before_dispatch` (durable append + sync) и только после успешного резервирования использует транспорт. Метод оставлен `pub(crate)`: публичного API для физической записи нет, пока не завершены полноценная production-интеграция LEASE → ARB → VALID, Windows Named Pipe, C Worker receiver, command result/readback journal и simulator E2E. Потеря соединения после reservation оставляет ID занятым; автоматического повтора нет.
+
+**Платформенная граница:** Linux Host-side UDS endpoint — кодовый срез, ожидающий exact-HEAD Linux/Windows CI и интеграцию C Worker. Windows Named Pipe command endpoint ещё не реализован. Ни одна физическая запись не разрешена.

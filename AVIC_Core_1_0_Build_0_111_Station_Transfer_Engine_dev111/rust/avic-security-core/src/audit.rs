@@ -68,9 +68,14 @@ impl fmt::Display for AuditError {
             Self::Json(error) => write!(f, "audit JSON error: {error}"),
             Self::InvalidEvent(field) => write!(f, "invalid audit event field: {field}"),
             Self::CorruptLine(line) => write!(f, "audit chain integrity failure at line {line}"),
-            Self::IdempotencyConflict => write!(f, "audit event id was reused with different content"),
+            Self::IdempotencyConflict => {
+                write!(f, "audit event id was reused with different content")
+            }
             Self::TrustedHeadMismatch { expected, actual } => {
-                write!(f, "audit trusted head mismatch: expected {expected}, got {actual}")
+                write!(
+                    f,
+                    "audit trusted head mismatch: expected {expected}, got {actual}"
+                )
             }
         }
     }
@@ -100,7 +105,10 @@ impl AuditChain {
     /// corrupted journals fail closed and are never silently repaired.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, AuditError> {
         let path = path.as_ref().to_path_buf();
-        if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
             fs::create_dir_all(parent)?;
         }
         let chain = Self { path };
@@ -125,7 +133,10 @@ impl AuditChain {
         let content = read_content(&mut file)?;
         let records = verify_content(&content)?;
 
-        if let Some(existing) = records.iter().find(|record| record.event_id == event.event_id) {
+        if let Some(existing) = records
+            .iter()
+            .find(|record| record.event_id == event.event_id)
+        {
             if record_matches_event(existing, &event) {
                 return Ok(existing.clone());
             }
@@ -256,7 +267,10 @@ fn validate_record(record: &AuditRecord) -> Result<(), AuditError> {
 }
 
 fn is_hash(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
 fn record_matches_event(record: &AuditRecord, event: &AuditEvent) -> bool {
@@ -350,7 +364,10 @@ mod tests {
         let directory = tempdir().unwrap();
         let chain = AuditChain::open(directory.path().join("audit.jsonl")).unwrap();
         let first = chain.append(event("event-1", "station.start")).unwrap();
-        assert_eq!(chain.append(event("event-1", "station.start")).unwrap(), first);
+        assert_eq!(
+            chain.append(event("event-1", "station.start")).unwrap(),
+            first
+        );
         assert!(matches!(
             chain.append(event("event-1", "station.stop")),
             Err(AuditError::IdempotencyConflict)
@@ -364,10 +381,15 @@ mod tests {
         let path = directory.path().join("audit.jsonl");
         let chain = AuditChain::open(&path).unwrap();
         chain.append(event("event-1", "station.start")).unwrap();
-        let content = fs::read_to_string(&path).unwrap().replace("station.start", "station.stop");
+        let content = fs::read_to_string(&path)
+            .unwrap()
+            .replace("station.start", "station.stop");
         fs::write(&path, content).unwrap();
         assert!(matches!(chain.verify(), Err(AuditError::CorruptLine(1))));
-        assert!(matches!(AuditChain::open(&path), Err(AuditError::CorruptLine(1))));
+        assert!(matches!(
+            AuditChain::open(&path),
+            Err(AuditError::CorruptLine(1))
+        ));
     }
 
     #[test]
@@ -440,9 +462,15 @@ mod tests {
         let chain = AuditChain::open(directory.path().join("audit.jsonl")).unwrap();
         let mut invalid = event("event-1", "station.start");
         invalid.actor_id = " ".to_owned();
-        assert!(matches!(chain.append(invalid), Err(AuditError::InvalidEvent("actor_id"))));
+        assert!(matches!(
+            chain.append(invalid),
+            Err(AuditError::InvalidEvent("actor_id"))
+        ));
         let mut invalid_details = event("event-2", "station.start");
         invalid_details.details = json!(["not", "an", "object"]);
-        assert!(matches!(chain.append(invalid_details), Err(AuditError::InvalidEvent("details"))));
+        assert!(matches!(
+            chain.append(invalid_details),
+            Err(AuditError::InvalidEvent("details"))
+        ));
     }
 }

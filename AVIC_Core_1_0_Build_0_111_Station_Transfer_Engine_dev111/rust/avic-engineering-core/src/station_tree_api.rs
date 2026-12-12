@@ -401,7 +401,7 @@ impl TreeIndex {
             PointOwner::Physical { network_id, driver_id, device_id: owner_device, .. }
                 if network_id == &network.id && driver_id == &driver.id && owner_device == &device.id
         )).collect();
-        self.add(make_node(
+        let mut device_node = make_node(
             device_id.clone(),
             Some(parent.into()),
             TreeNodeKind::Device,
@@ -410,7 +410,9 @@ impl TreeIndex {
             device.revision,
             project.revision,
             ConfigState::Configured,
-        ));
+        );
+        device_node.device_origin = Some(device.origin);
+        self.add(device_node);
         for point in points {
             self.add_point(project, app, station, point, &device_id);
         }
@@ -496,6 +498,7 @@ fn make_node(
         node_id,
         parent_id,
         kind,
+        device_origin: None,
         display_name,
         has_children,
         object_revision,
@@ -719,6 +722,7 @@ mod tests {
                             name: "AHU Controller".into(),
                             revision: 1,
                             protocol_address: "device:1001".into(),
+                            origin: crate::station_model::DeviceOrigin::Unknown,
                             verified_identity: None,
                         }],
                     }],
@@ -767,7 +771,7 @@ mod tests {
                             unit_code: "degC".into(),
                         },
                         direction: PointDirection::Output,
-                        access: PointAccess::ReadWrite,
+                        access: PointAccess::ReadOnly,
                         owner: PointOwner::FbdDerived {
                             application_id: "scada-a".into(),
                             block_id: "setpoint".into(),
@@ -782,6 +786,7 @@ mod tests {
                 source_driver_id: "driver-a".into(),
                 protocol: ProtocolId("bacnet".into()),
                 protocol_address: "device:2002".into(),
+                origin: crate::station_model::DeviceOrigin::Unknown,
                 observed_at_unix_ms: 1_800_000_000_000,
                 confidence_basis_points: 8_000,
                 identity_evidence: vec![IdentityEvidence {
@@ -816,6 +821,43 @@ mod tests {
             .nodes
             .iter()
             .any(|node| node.display_name == "Unassigned"));
+    }
+
+    #[test]
+    fn canonical_device_tree_preserves_trusted_simulator_and_real_origins() {
+        let project = project_fixture();
+        let driver_id =
+            "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a";
+        for (origin, expected) in [
+            (crate::station_model::DeviceOrigin::Simulator, "simulator"),
+            (
+                crate::station_model::DeviceOrigin::RealDevice,
+                "real_device",
+            ),
+        ] {
+            let mut station = station_fixture();
+            station.stations[0].networks[0].drivers[0].devices[0].origin = origin;
+            let page = children_with_station_resources(
+                &project,
+                std::slice::from_ref(&station),
+                &TreeQuery {
+                    parent_id: driver_id.into(),
+                    offset: 0,
+                    limit: 20,
+                },
+            )
+            .unwrap();
+            let device = page
+                .nodes
+                .iter()
+                .find(|node| node.kind == TreeNodeKind::Device)
+                .expect("canonical Device node must be present");
+            assert_eq!(device.device_origin, Some(origin));
+            assert_eq!(
+                serde_json::to_value(device).unwrap()["device_origin"],
+                expected
+            );
+        }
     }
 
     #[test]

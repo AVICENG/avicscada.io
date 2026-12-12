@@ -123,6 +123,17 @@ impl TransportBinding {
     }
 }
 
+/// Provenance is assigned by trusted Host provisioning, never inferred from
+/// an address, device name, or Worker-supplied discovery payload.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceOrigin {
+    #[default]
+    Unknown,
+    Simulator,
+    RealDevice,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Device {
@@ -131,6 +142,9 @@ pub struct Device {
     pub revision: u64,
     /// Protocol-native address, scoped to this driver instance.
     pub protocol_address: String,
+    /// Provenance from the trusted Worker profile; legacy records remain unknown.
+    #[serde(default)]
+    pub origin: DeviceOrigin,
     /// None means identity is unknown. The core never guesses it.
     pub verified_identity: Option<VerifiedDeviceIdentity>,
 }
@@ -249,6 +263,10 @@ pub struct DiscoveryObservation {
     pub source_driver_id: String,
     pub protocol: ProtocolId,
     pub protocol_address: String,
+    /// Injected by the trusted Host after validating the Worker response.
+    /// Older observations intentionally deserialize as Unknown.
+    #[serde(default)]
+    pub origin: DeviceOrigin,
     pub observed_at_unix_ms: u64,
     pub confidence_basis_points: u16,
     pub identity_evidence: Vec<IdentityEvidence>,
@@ -500,8 +518,12 @@ pub fn validate_station_document(
             }
         }
 
+        // Point IDs are scoped to their owning Station. The canonical
+        // reference is (station_id, point_id), so independent Stations may
+        // legitimately reuse a local Point ID.
+        let mut point_ids = BTreeSet::new();
         for point in &station.points {
-            validate_identity(&mut ids, &point.id, &point.name, point.revision)?;
+            validate_identity(&mut point_ids, &point.id, &point.name, point.revision)?;
             if !valid_id(&point.value_type.unit_code) {
                 return Err(StationModelError::InvalidPointType(point.id.clone()));
             }
@@ -806,6 +828,7 @@ mod tests {
                             name: "AHU Controller".into(),
                             revision: 1,
                             protocol_address: "device:1001".into(),
+                            origin: DeviceOrigin::Unknown,
                             verified_identity: None,
                         }],
                     }],
@@ -854,7 +877,7 @@ mod tests {
                             unit_code: "degC".into(),
                         },
                         direction: PointDirection::Output,
-                        access: PointAccess::ReadWrite,
+                        access: PointAccess::ReadOnly,
                         owner: PointOwner::FbdDerived {
                             application_id: "application-a".into(),
                             block_id: "setpoint".into(),
@@ -890,6 +913,37 @@ mod tests {
         assert_eq!(first.stations[0].id, second.stations[0].id);
         first.stations[0].networks[0].name = "Renamed LAN".into();
         assert_eq!(validate_station_document(&first), Ok(()));
+    }
+
+    #[test]
+    fn point_ids_are_station_scoped_but_unique_within_each_station() {
+        let mut document = fixture();
+        let mut second = document.stations[0].clone();
+        second.id = "station-b".into();
+        second.name = "Second Station".into();
+        second.networks[0].id = "network-b".into();
+        second.networks[0].drivers[0].id = "driver-b".into();
+        second.networks[0].drivers[0].devices[0].id = "device-b".into();
+        if let PointOwner::Physical {
+            network_id,
+            driver_id,
+            device_id,
+            ..
+        } = &mut second.points[0].owner
+        {
+            *network_id = "network-b".into();
+            *driver_id = "driver-b".into();
+            *device_id = "device-b".into();
+        }
+        document.stations.push(second);
+        assert_eq!(validate_station_document(&document), Ok(()));
+
+        let duplicate = document.stations[0].points[0].clone();
+        document.stations[0].points.push(duplicate);
+        assert_eq!(
+            validate_station_document(&document),
+            Err(StationModelError::DuplicateId("point-a".into()))
+        );
     }
 
     #[test]
@@ -937,6 +991,7 @@ mod tests {
             source_driver_id: "driver-a".into(),
             protocol: ProtocolId("bacnet".into()),
             protocol_address: "device:2002".into(),
+            origin: DeviceOrigin::Unknown,
             observed_at_unix_ms: 1_800_000_000_000,
             confidence_basis_points: 8_500,
             identity_evidence: vec![IdentityEvidence {
@@ -948,6 +1003,19 @@ mod tests {
         });
         assert_eq!(validate_station_document(&document), Ok(()));
         assert_eq!(document.stations[0].networks[0].drivers[0].devices.len(), 1);
+    }
+
+    #[test]
+    fn legacy_device_json_without_origin_deserializes_as_unknown() {
+        let device: Device = serde_json::from_value(serde_json::json!({
+            "id": "legacy-device",
+            "name": "Legacy Device",
+            "revision": 1,
+            "protocol_address": "device:1001",
+            "verified_identity": null
+        }))
+        .unwrap();
+        assert_eq!(device.origin, DeviceOrigin::Unknown);
     }
 
     #[test]
@@ -1016,6 +1084,7 @@ mod tests {
             source_driver_id: "driver-a".into(),
             protocol: ProtocolId("modbus".into()),
             protocol_address: "slave:1".into(),
+            origin: DeviceOrigin::Unknown,
             observed_at_unix_ms: 1_800_000_000_000,
             confidence_basis_points: 5_000,
             identity_evidence: vec![],

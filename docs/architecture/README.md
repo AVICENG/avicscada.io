@@ -54,6 +54,12 @@
 
 **Статус:** обязательный блокирующий implementation gate; production provisioning не принят. Документ фиксирует отсутствующую production-композицию Host ↔ Station Runtime, credential/session authority, admission, manifest trust, UDS/Named Pipe endpoint managers и положительные E2E критерии Windows/Linux.
 
+## Единая матрица соответствия Niagara 5 ↔ AVIC
+
+[Единая матрица требований, фактической реализации, интеграции, тестов и готовности](../MASTER_NIAGARA5_COMPLIANCE_MATRIX_RU.md).
+
+Матрица является единственным источником readiness по драйверам. Архитектурное описание, наличие исходника или зелёная сборка отдельного модуля не считаются функциональной приёмкой.
+
 ## Правило сохранения архитектуры
 
 Новые функции, PR, изменения контрактов и тесты, затрагивающие Engineering Core, FBD, точки, протоколы, сеть, AI, Station Artifact, Runtime или deployment, обязаны ссылаться на применимые ADR и проходить архитектурную проверку. Статусы SPECIFIED, IMPLEMENTED, TESTED и ACCEPTED указываются отдельно. Наличие ADR фиксирует требование, но не означает, что функция уже реализована или принята по E2E.

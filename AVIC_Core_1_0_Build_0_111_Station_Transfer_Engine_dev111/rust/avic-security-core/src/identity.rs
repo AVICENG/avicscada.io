@@ -1,6 +1,6 @@
 //! Password policy and Argon2id credential hashing.
 //!
-//! The parameters intentionally match the current AVIC Python SecurityManager
+//! The parameters follow the ratified AVIC credential policy
 //! (Argon2id, t=3, m=65536 KiB, p=2). This module does not store users or create
 //! sessions; persistence and lifecycle are separate migration steps.
 
@@ -57,7 +57,9 @@ impl fmt::Display for PasswordHashError {
             Self::HashingFailed => f.write_str("password hashing failed"),
             Self::MalformedHash => f.write_str("stored password hash is malformed"),
             Self::UnsupportedAlgorithm => f.write_str("stored password hash is not Argon2id v19"),
-            Self::UnsafeParameters => f.write_str("stored Argon2id parameters exceed the AVIC verification budget"),
+            Self::UnsafeParameters => {
+                f.write_str("stored Argon2id parameters exceed the AVIC verification budget")
+            }
         }
     }
 }
@@ -77,9 +79,18 @@ impl PasswordHashRecord {
         if parsed.algorithm.as_str() != "argon2id" || parsed.version != Some(19) {
             return Err(PasswordHashError::UnsupportedAlgorithm);
         }
-        let memory = parsed.params.get_decimal("m").ok_or(PasswordHashError::MalformedHash)?;
-        let time = parsed.params.get_decimal("t").ok_or(PasswordHashError::MalformedHash)?;
-        let parallelism = parsed.params.get_decimal("p").ok_or(PasswordHashError::MalformedHash)?;
+        let memory = parsed
+            .params
+            .get_decimal("m")
+            .ok_or(PasswordHashError::MalformedHash)?;
+        let time = parsed
+            .params
+            .get_decimal("t")
+            .ok_or(PasswordHashError::MalformedHash)?;
+        let parallelism = parsed
+            .params
+            .get_decimal("p")
+            .ok_or(PasswordHashError::MalformedHash)?;
         if memory < 8 * parallelism
             || time == 0
             || parallelism == 0
@@ -169,14 +180,16 @@ mod tests {
     fn hashes_with_avic_argon2id_profile_and_verifies_password() {
         let password = "IndustrialAVIC2026";
         let record = hash_password(password).unwrap();
-        assert!(record.as_encoded().starts_with("$argon2id$v=19$m=65536,t=3,p=2$"));
+        assert!(record
+            .as_encoded()
+            .starts_with("$argon2id$v=19$m=65536,t=3,p=2$"));
         assert!(!record.needs_rehash());
         assert!(record.verify(password));
         assert!(!record.verify("IndustrialAVIC2027"));
     }
 
     #[test]
-    fn enforces_python_security_manager_password_policy() {
+    fn enforces_avic_password_policy() {
         assert_eq!(
             validate_password_policy("Short1A"),
             Err(PasswordPolicyError::TooShort)
@@ -198,17 +211,24 @@ mod tests {
 
     #[test]
     fn rejects_non_argon2id_phc_hashes() {
-        let argon2i = "$argon2i$v=19$m=65536,t=3,p=2$c2FsdHNhbHQ$YWJj";
+        let params = Params::new(4_096, 3, 1, None).unwrap();
+        let hasher = Argon2::new(Algorithm::Argon2i, Version::V0x13, params);
+        let salt = SaltString::generate(&mut OsRng);
+        let encoded = hasher
+            .hash_password(b"CorrectHorseBattery9", &salt)
+            .unwrap()
+            .to_string();
+
         assert!(matches!(
-            PasswordHashRecord::from_encoded(argon2i),
+            PasswordHashRecord::from_encoded(encoded),
             Err(PasswordHashError::UnsupportedAlgorithm)
         ));
     }
 
     #[test]
     fn rejects_argon2_parameters_above_verification_budget() {
-        let excessive_memory =
-            "$argon2id$v=19$m=131072,t=3,p=2$c2FsdHNhbHQ$YWJj";
+        let record = hash_password("IndustrialAVIC2026").unwrap();
+        let excessive_memory = record.as_encoded().replace("m=65536", "m=131072");
         assert!(matches!(
             PasswordHashRecord::from_encoded(excessive_memory),
             Err(PasswordHashError::UnsafeParameters)

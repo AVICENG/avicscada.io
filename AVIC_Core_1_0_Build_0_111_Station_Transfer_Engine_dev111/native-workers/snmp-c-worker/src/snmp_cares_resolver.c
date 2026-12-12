@@ -35,7 +35,7 @@ static void socket_state(void *data, ares_socket_t fd, int rd, int wr) {
     avic_snmp_cares_resolver *r = (avic_snmp_cares_resolver *)data;
     size_t i;
     if (!r) return;
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(WIN32)
     if (fd < 0 || fd >= FD_SETSIZE) { r->socket_overflow = 1; return; }
 #endif
     for (i = 0; i < r->socket_count; i++) {
@@ -168,7 +168,9 @@ avic_snmp_cares_status avic_snmp_cares_resolver_step(
     ares_fd_events_t events[AVIC_SNMP_CARES_MAX_SOCKETS];
     size_t i;
     size_t event_count = 0;
+#if !defined(_WIN32) && !defined(WIN32)
     int max_fd = -1;
+#endif
     int rc;
     uint32_t wait_ms = max_wait_ms > 1000u ? 1000u : max_wait_ms;
     if (!r || !r->initialized) return AVIC_SNMP_CARES_INVALID_ARGUMENT;
@@ -193,7 +195,7 @@ avic_snmp_cares_status avic_snmp_cares_resolver_step(
         ares_socket_t fd = r->sockets[i];
         if (r->readable[i]) FD_SET(fd, &read_set);
         if (r->writable[i]) FD_SET(fd, &write_set);
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(WIN32)
         if (fd > max_fd) max_fd = (int)fd;
 #endif
     }
@@ -203,7 +205,7 @@ avic_snmp_cares_status avic_snmp_cares_resolver_step(
     ares_timeout_value = ares_timeout(r->channel, &max_timeout, &timeout);
     if (ares_timeout_value) timeout = *ares_timeout_value;
     rc = select(
-#ifdef _WIN32
+#if defined(_WIN32) || defined(WIN32)
         0,
 #else
         max_fd + 1,

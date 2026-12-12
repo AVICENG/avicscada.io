@@ -8,7 +8,9 @@
 #![cfg(windows)]
 
 use crate::host_control::HostControlRequest;
-use crate::host_control_runtime::{HostControlClient, HostControlSubmitError};
+use crate::host_control_runtime::{
+    HostControlClient, HostControlRequestClient, HostControlSubmitError,
+};
 use crate::host_control_transport::{read_host_control_frame, write_host_control_frame};
 use serde_json::json;
 use std::io::{self, Read, Write};
@@ -33,12 +35,14 @@ use windows_sys::Win32::Storage::FileSystem::{
     ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED,
 };
 use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient,
-    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId,
+    ImpersonateNamedPipeClient, WaitNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
+    PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcessToken, OpenThreadToken, SetEvent,
-    WaitForMultipleObjects, WaitForSingleObject,
+    CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcess, OpenProcessToken,
+    OpenThreadToken, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
+    PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
@@ -47,6 +51,146 @@ const SDDL_REVISION_1: u32 = 1;
 const MAX_CONNECTION_WORKERS: usize = 16;
 const PIPE_BUFFER_BYTES: u32 = (64 * 1024) + 4;
 const SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+/// Authenticated client for the standalone Windows Runtime Host process.
+/// Every request opens a fresh local pipe, verifies the server process token SID,
+/// applies a bounded nonblocking I/O deadline, and closes the connection.
+#[derive(Clone, Debug)]
+pub struct NamedPipeHostControlClient {
+    pipe_name: String,
+    expected_host_sid: String,
+}
+
+impl NamedPipeHostControlClient {
+    pub fn new(pipe_name: String, expected_host_sid: String) -> io::Result<Self> {
+        let config = NamedPipeHostControlConfig {
+            pipe_name: pipe_name.clone(),
+            host_sid: expected_host_sid.clone(),
+            allowed_client_sids: vec![expected_host_sid.clone()],
+            connection_workers: 1,
+            request_timeout: Duration::from_secs(5),
+        };
+        config.validate()?;
+        Ok(Self {
+            pipe_name,
+            expected_host_sid,
+        })
+    }
+}
+
+impl HostControlRequestClient for NamedPipeHostControlClient {
+    fn request(&self, body: Vec<u8>, timeout: Duration) -> io::Result<Vec<u8>> {
+        if body.is_empty() || body.len() > crate::host_control::MAX_HOST_CONTROL_FRAME_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Host Control request size is invalid",
+            ));
+        }
+        if timeout.is_zero() || timeout > Duration::from_secs(30) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Host Control request timeout must be in 1ms..=30s",
+            ));
+        }
+
+        let wide: Vec<u16> = self.pipe_name.encode_utf16().chain(Some(0)).collect();
+        let deadline = Instant::now() + timeout;
+        let handle = loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Runtime Host named pipe connect deadline exceeded",
+                ));
+            }
+            let wait_ms = remaining.as_millis().clamp(1, 50) as u32;
+            let _ = unsafe { WaitNamedPipeW(wide.as_ptr(), wait_ms) };
+            let handle = unsafe {
+                windows_sys::Win32::Storage::FileSystem::CreateFileW(
+                    wide.as_ptr(),
+                    0x8000_0000 | 0x4000_0000,
+                    0,
+                    ptr::null(),
+                    3,
+                    FILE_FLAG_OVERLAPPED | 0x0010_0000 | 0x0002_0000,
+                    ptr::null_mut(),
+                )
+            };
+            if handle != INVALID_HANDLE_VALUE {
+                #[cfg(test)]
+                eprintln!("AVIC named-pipe client trace: connected to server instance");
+                // SAFETY: CreateFileW returned a new owned overlapped pipe handle.
+                break unsafe { OwnedHandle::from_raw_handle(handle as RawHandle) };
+            }
+            let error = io::Error::last_os_error();
+            if !matches!(error.raw_os_error(), Some(2 | 121 | 231 | 232 | 233)) {
+                return Err(error);
+            }
+        };
+
+        let pipe = handle.as_raw_handle() as HANDLE;
+        let mut server_pid = 0u32;
+        if unsafe { GetNamedPipeServerProcessId(pipe, &mut server_pid) } == 0 || server_pid == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, server_pid) };
+        if process.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let process_handle = unsafe { OwnedHandle::from_raw_handle(process as RawHandle) };
+        let mut token: HANDLE = ptr::null_mut();
+        if unsafe {
+            OpenProcessToken(
+                process_handle.as_raw_handle() as HANDLE,
+                TOKEN_QUERY,
+                &mut token,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let token_handle = unsafe { OwnedHandle::from_raw_handle(token as RawHandle) };
+        let server_sid = token_user_sid_string(token_handle.as_raw_handle() as HANDLE)?;
+        #[cfg(test)]
+        eprintln!("AVIC named-pipe client trace: server PID={server_pid}, SID={server_sid}");
+        if !server_sid.eq_ignore_ascii_case(&self.expected_host_sid) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Runtime Host process SID does not match the trusted Host SID",
+            ));
+        }
+
+        // Use overlapped PIPE_WAIT I/O. PIPE_NOWAIT can report an empty pipe as
+        // a zero-byte read, which is not EOF; overlapped I/O gives a real
+        // completion signal while preserving the absolute request deadline.
+        let client_wait_event = create_event()?;
+        let mut io = PipeDeadlineIo {
+            pipe,
+            shutdown_event: client_wait_event.as_raw_handle() as HANDLE,
+            deadline,
+        };
+        #[cfg(test)]
+        eprintln!(
+            "AVIC named-pipe client trace: writing request frame bytes={}",
+            body.len() + 4
+        );
+        write_host_control_frame(&mut io, &body)?;
+        io.flush()?;
+        let response = read_host_control_frame(&mut io)?.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "Runtime Host closed the named pipe before its response",
+            )
+        })?;
+        std::str::from_utf8(&response).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Host Control response is not UTF-8",
+            )
+        })?;
+        Ok(response)
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct NamedPipeHostControlConfig {
@@ -305,14 +449,42 @@ fn connection_worker(
     let pipe_handle = pipe.as_raw_handle() as HANDLE;
     while !shutdown.load(Ordering::Acquire) {
         match connect_pipe(pipe_handle, shutdown_event) {
-            Ok(()) => {}
+            Ok(()) => {
+                #[cfg(test)]
+                eprintln!("AVIC named-pipe test trace: listener accepted a client connection");
+            }
             Err(error)
                 if error.kind() == io::ErrorKind::Interrupted
                     && shutdown.load(Ordering::Acquire) =>
             {
                 return Ok(());
             }
-            Err(error) => return Err(error),
+            // A client may open the pipe and close it before ConnectNamedPipe
+            // completes (for example, after independently rejecting the Host
+            // process SID). Windows reports ERROR_NO_DATA / ERROR_BROKEN_PIPE
+            // for that raced connection. It is a peer disconnect, not a Host
+            // listener failure: reset this instance and accept the next peer.
+            // ERROR_BROKEN_PIPE (109) is also returned by GetOverlappedResult
+            // when a client disconnects while ConnectNamedPipe is pending.
+            Err(error) if matches!(error.raw_os_error(), Some(109 | 232 | 233)) => {
+                #[cfg(test)]
+                eprintln!(
+                    "AVIC named-pipe test trace: transient connect disconnect raw={:?}",
+                    error.raw_os_error()
+                );
+                unsafe { DisconnectNamedPipe(pipe_handle) };
+                continue;
+            }
+            Err(error) => {
+                #[cfg(test)]
+                eprintln!(
+                    "AVIC named-pipe test trace: listener connect failed kind={:?}, raw={:?}, message={}",
+                    error.kind(),
+                    error.raw_os_error(),
+                    error
+                );
+                return Err(error);
+            }
         }
 
         if let Err(error) = serve_one_request(
@@ -322,6 +494,13 @@ fn connection_worker(
             &config.allowed_client_sids,
             config.request_timeout,
         ) {
+            #[cfg(test)]
+            eprintln!(
+                "AVIC named-pipe connection rejected/closed: kind={:?}, raw_os_error={:?}, message={}",
+                error.kind(),
+                error.raw_os_error(),
+                error
+            );
             if !matches!(
                 error.kind(),
                 io::ErrorKind::TimedOut
@@ -377,12 +556,33 @@ fn serve_one_request(
     // Windows only permits reliable named-pipe client impersonation after the
     // client has written to the pipe. Read one strictly bounded, deadline-
     // limited frame first, but do not parse or dispatch it before SID auth.
-    let body = match read_host_control_frame(&mut io)? {
-        Some(body) => body,
-        None => return Ok(()),
+    let body = match read_host_control_frame(&mut io) {
+        Ok(Some(body)) => body,
+        Ok(None) => {
+            #[cfg(test)]
+            eprintln!("AVIC named-pipe test trace: peer closed before request frame");
+            return Ok(());
+        }
+        Err(error) => {
+            #[cfg(test)]
+            eprintln!(
+                "AVIC named-pipe test trace: request frame read failed kind={:?}, raw={:?}, message={}",
+                error.kind(),
+                error.raw_os_error(),
+                error
+            );
+            return Err(error);
+        }
     };
+    #[cfg(test)]
+    eprintln!(
+        "AVIC named-pipe test trace: received request frame bytes={}",
+        body.len()
+    );
     let client_sid = impersonated_client_sid(pipe)
         .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "client token unavailable"))?;
+    #[cfg(test)]
+    eprintln!("AVIC named-pipe test trace: authenticated client SID={client_sid}");
     if !allowed_client_sids
         .iter()
         .any(|allowed| allowed.eq_ignore_ascii_case(&client_sid))
@@ -396,7 +596,11 @@ fn serve_one_request(
     // Only an authenticated peer reaches JSON parsing and Host Control dispatch.
     let request = match HostControlRequest::parse(&body) {
         Ok(request) => request,
-        Err(_) => return Ok(()),
+        Err(_error) => {
+            #[cfg(test)]
+            eprintln!("AVIC named-pipe test trace: request parse rejected: {_error:?}");
+            return Ok(());
+        }
     };
     let request_id = request.request_id;
 
@@ -432,6 +636,11 @@ fn serve_one_request(
         shutdown_event,
         deadline,
     };
+    #[cfg(test)]
+    eprintln!(
+        "AVIC named-pipe test trace: writing response bytes={}",
+        response.len()
+    );
     write_host_control_frame(&mut io, &response)?;
     io.flush()?;
     wait_for_client_close(pipe, shutdown_event, deadline)
@@ -788,8 +997,10 @@ mod tests {
     fn read_only_ping_uses_dacl_and_authenticated_client_token() {
         let name = unique_pipe_name();
         let sid = current_process_sid().unwrap();
-        let mut host_config = config(name.clone(), vec![sid]);
-        host_config.connection_workers = 1;
+        // The wrong-identity client opens the pipe but deliberately sends no
+        // frame. Keep a second bounded worker available for the valid client
+        // while the first worker enforces its request deadline.
+        let host_config = config(name.clone(), vec![sid.clone()]);
         let server = NamedPipeHostControlServer::bind(host_config).unwrap();
         let runtime = crate::host_control_runtime::HostControlRuntime::start(|| {
             Ok(crate::WorkerSupervisor::new())
@@ -800,8 +1011,6 @@ mod tests {
         let server_shutdown = Arc::clone(&shutdown);
         let join = thread::spawn(move || server.run(client, server_shutdown).unwrap());
 
-        let mut pipe = open_pipe(&name).unwrap();
-        thread::sleep(Duration::from_millis(20));
         let body = serde_json::to_vec(&json!({
             "contract": crate::host_control::HOST_CONTROL_CONTRACT,
             "version": crate::host_control::HOST_CONTROL_VERSION,
@@ -810,11 +1019,28 @@ mod tests {
             "payload": {}
         }))
         .unwrap();
-        write_host_control_frame(&mut pipe, &body).unwrap();
-        let response = read_host_control_frame(&mut pipe).unwrap().unwrap();
+        let remote = NamedPipeHostControlClient::new(name.clone(), sid.clone()).unwrap();
+        let response = remote
+            .request(body.clone(), Duration::from_secs(10))
+            .unwrap();
         let response: serde_json::Value = serde_json::from_slice(&response).unwrap();
         assert_eq!(response["request_id"], "named-pipe-test-01");
         assert_eq!(response["ok"], true);
+
+        let wrong_host_sid = if sid == "S-1-5-18" {
+            "S-1-5-19"
+        } else {
+            "S-1-5-18"
+        };
+        let wrong_identity =
+            NamedPipeHostControlClient::new(name, wrong_host_sid.to_owned()).unwrap();
+        assert_eq!(
+            wrong_identity
+                .request(body, Duration::from_secs(10))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
 
         shutdown.store(true, Ordering::Release);
         join.join().unwrap();

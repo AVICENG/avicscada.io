@@ -6,6 +6,15 @@
 //! commands are admitted only through the dedicated Command Gateway/Engine.
 
 pub mod ai_point_context;
+pub mod command_admission;
+pub mod command_channel;
+pub mod command_ledger;
+// The authenticated command lane is deliberately staged but not reachable from the
+// public Command Gateway yet. Keep its implementation compiled and tested without
+// treating this incomplete integration seam as a production dispatch API.
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+pub mod command_uds;
 pub mod control_protocol;
 pub mod control_sync;
 pub mod critical_event_journal;
@@ -110,7 +119,7 @@ const INBOUND_DISPATCH_BATCH: usize = 64;
 pub const MAX_IPC_FRAME_BYTES: usize = 1024 * 1024;
 
 /// Read one length-prefixed IPC body. The four-byte prefix is unsigned
-/// big-endian; the body is UTF-8 JSON validated by the Python Core contract.
+/// big-endian; the body is UTF-8 JSON validated against the versioned AVIC IPC schema.
 pub fn read_ipc_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
     let mut header = [0u8; 4];
     let mut received = 0usize;
@@ -2494,6 +2503,106 @@ impl WorkerSupervisor {
                 Err(SupervisorError::Ipc(
                     "worker writer is disconnected".to_owned(),
                 ))
+            }
+        }
+    }
+
+    /// Send one bounded protocol command to an already-running Worker and wait
+    /// for its correlated response. Only the non-mutating Discovery command is
+    /// exposed here; field writes remain owned by the Command Engine.
+    pub fn request_worker_command(
+        &mut self,
+        id: &str,
+        kind: &str,
+        payload: serde_json::Value,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, SupervisorError> {
+        if kind != "discover"
+            || !payload.is_object()
+            || timeout.is_zero()
+            || timeout > Duration::from_secs(30)
+        {
+            return Err(SupervisorError::Ipc(
+                "Worker command kind, payload or deadline is outside the approved contract"
+                    .to_owned(),
+            ));
+        }
+        let (scope, generation, sequence) = {
+            let worker = self
+                .workers
+                .get(id)
+                .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+            if !worker.started || worker.startup_phase != StartupPhase::Complete {
+                return Err(SupervisorError::Ipc(
+                    "protocol command requires an authenticated RUNNING Worker".to_owned(),
+                ));
+            }
+            let sequence = worker.outbound_sequence.checked_add(1).ok_or_else(|| {
+                SupervisorError::Ipc("Worker outbound sequence is exhausted".to_owned())
+            })?;
+            (
+                worker.spec.expected_scope.clone(),
+                worker.generation.value(),
+                sequence,
+            )
+        };
+        let sent_at = utc_rfc3339_now();
+        let message_id = deterministic_uuid(&format!(
+            "worker-command:{id}:{generation}:{sequence}:{}:{}",
+            sent_at, self.supervisor_epoch
+        ));
+        let body = serde_json::to_vec(&serde_json::json!({
+            "contract": "avic.driver.ipc",
+            "version": 1,
+            "message_id": message_id,
+            "kind": kind,
+            "installation_id": scope.installation_id,
+            "project_id": scope.project_id,
+            "station_id": scope.station_id,
+            "driver_instance_id": scope.driver_instance_id,
+            "worker_id": scope.worker_id,
+            "generation": generation,
+            "sequence": sequence,
+            "sent_at": sent_at,
+            "correlation_id": null,
+            "payload": payload
+        }))
+        .map_err(|error| {
+            SupervisorError::Ipc(format!("Worker command serialization failed: {error}"))
+        })?;
+        self.send_frame_with_timeout(id, &body, timeout)?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(SupervisorError::DeadlineExceeded);
+            }
+            let poll_timeout = remaining.min(Duration::from_millis(100));
+            match self.receive_frame(id, poll_timeout)? {
+                Some(frame) => {
+                    let response = IpcEnvelope::parse(&frame).map_err(SupervisorError::Ipc)?;
+                    if response.correlation_id.as_deref() == Some(message_id.as_str()) {
+                        return Ok(frame);
+                    }
+                    if response.kind == "heartbeat_ack" {
+                        continue;
+                    }
+                    return Err(SupervisorError::Ipc(
+                        "Worker returned an unexpected response while Discovery was outstanding"
+                            .to_owned(),
+                    ));
+                }
+                None => {
+                    let events = self.watchdog_tick();
+                    if events
+                        .iter()
+                        .any(|event| event.worker_id == id && event.action == WatchdogAction::Fault)
+                    {
+                        return Err(SupervisorError::Ipc(
+                            "Worker watchdog reported a fault during Discovery".to_owned(),
+                        ));
+                    }
+                }
             }
         }
     }

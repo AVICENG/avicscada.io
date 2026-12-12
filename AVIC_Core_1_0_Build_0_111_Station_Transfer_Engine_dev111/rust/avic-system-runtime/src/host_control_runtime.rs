@@ -65,6 +65,33 @@ pub struct HostControlClient {
     sender: SyncSender<Command>,
 }
 
+/// Request/response contract shared by in-process and authenticated local IPC
+/// clients. Callers must bound the request with a deadline.
+pub trait HostControlRequestClient: Send + Sync {
+    fn request(&self, body: Vec<u8>, timeout: Duration) -> io::Result<Vec<u8>>;
+}
+
+impl HostControlRequestClient for HostControlClient {
+    fn request(&self, body: Vec<u8>, timeout: Duration) -> io::Result<Vec<u8>> {
+        let response = self
+            .submit(body)
+            .map_err(|error| io::Error::other(error.to_string()))?
+            .recv_timeout(timeout)
+            .map_err(|error| match error {
+                mpsc::RecvTimeoutError::Timeout => io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Host Control response deadline exceeded",
+                ),
+                mpsc::RecvTimeoutError::Disconnected => io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "Host Control dispatcher stopped",
+                ),
+            })?
+            .map_err(|error| io::Error::other(format!("{error:?}")))?;
+        Ok(response)
+    }
+}
+
 impl HostControlClient {
     /// Submit one bounded JSON request without waiting for queue capacity.
     /// The caller receives a one-shot response channel on success.

@@ -10,20 +10,28 @@
 //! after their authenticated deployment/activation sequence has completed.
 
 use avic_engineering_api::{
-    router_with_transactional_store_and_runtime_registry, EngineeringPrincipal,
-    RuntimeStationRegistry,
+    router_with_transactional_store_and_supervisor_registry, EngineeringPrincipal,
+    RuntimeStationRegistry, SupervisorWorkerRegistry,
 };
 use avic_engineering_core::{
-    transactional_engineering_store::{EngineeringSnapshotStoreError, TransactionalEngineeringStore},
+    transactional_engineering_store::{
+        EngineeringSnapshotStoreError, TransactionalEngineeringStore,
+    },
     BlockTypeRegistry,
 };
 use avic_security_core::audit::{AuditChain, AuditError, AuditEvent};
+#[cfg(windows)]
+use avic_system_runtime::host_control_named_pipe::NamedPipeHostControlClient;
+use avic_system_runtime::host_control_runtime::HostControlRequestClient;
+#[cfg(target_os = "linux")]
+use avic_system_runtime::host_control_uds::{UdsHostControlClient, UdsPeerCredentials};
 use axum::{
     body::Body,
     extract::{Request, State},
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
+    routing::get,
     Router,
 };
 use std::{
@@ -32,6 +40,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::Arc,
+    time::Duration,
 };
 use tokio::net::TcpListener;
 
@@ -68,26 +77,85 @@ pub enum EngineeringHostError {
     Listener(std::io::Error),
     Serve(std::io::Error),
     Audit(AuditError),
+    SupervisorTransport(std::io::Error),
+    SupervisorRegistry(avic_engineering_api::SupervisorRegistryError),
+    SupervisorProtocol,
 }
 
 impl fmt::Display for EngineeringHostError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NonLoopbackBindAddress(address) => {
-                write!(formatter, "Engineering Host bind address must be loopback: {address}")
+                write!(
+                    formatter,
+                    "Engineering Host bind address must be loopback: {address}"
+                )
             }
-            Self::Store(error) => write!(formatter, "Transactional Store initialization failed: {error:?}"),
-            Self::NoCommittedSnapshot => {
-                formatter.write_str("Engineering Host refuses to start without a committed configuration snapshot")
-            }
+            Self::Store(error) => write!(
+                formatter,
+                "Transactional Store initialization failed: {error:?}"
+            ),
+            Self::NoCommittedSnapshot => formatter.write_str(
+                "Engineering Host refuses to start without a committed configuration snapshot",
+            ),
             Self::Listener(error) => write!(formatter, "Engineering Host listener failed: {error}"),
             Self::Serve(error) => write!(formatter, "Engineering Host server failed: {error}"),
-            Self::Audit(error) => write!(formatter, "Engineering Host audit initialization failed: {error}"),
+            Self::Audit(error) => write!(
+                formatter,
+                "Engineering Host audit initialization failed: {error}"
+            ),
+            Self::SupervisorTransport(error) => write!(
+                formatter,
+                "Supervisor Host Control transport configuration failed: {error}"
+            ),
+            Self::SupervisorRegistry(error) => write!(
+                formatter,
+                "Supervisor station registration failed: {error:?}"
+            ),
+            Self::SupervisorProtocol => formatter.write_str(
+                "Supervisor Host Control endpoint did not return a valid v1 ping response",
+            ),
         }
     }
 }
 
 impl Error for EngineeringHostError {}
+
+fn verify_supervisor_client(
+    client: &dyn HostControlRequestClient,
+) -> Result<(), EngineeringHostError> {
+    let request_id = format!("engineering-host-probe-{}", std::process::id());
+    let body = serde_json::to_vec(&serde_json::json!({
+        "contract": avic_system_runtime::host_control::HOST_CONTROL_CONTRACT,
+        "version": avic_system_runtime::host_control::HOST_CONTROL_VERSION,
+        "request_id": request_id.clone(),
+        "operation": "ping",
+        "payload": {}
+    }))
+    .map_err(|error| EngineeringHostError::SupervisorTransport(std::io::Error::other(error)))?;
+    let response = client
+        .request(body, Duration::from_secs(2))
+        .map_err(EngineeringHostError::SupervisorTransport)?;
+    let response: serde_json::Value = serde_json::from_slice(&response).map_err(|error| {
+        EngineeringHostError::SupervisorTransport(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            error,
+        ))
+    })?;
+    if response.get("contract").and_then(serde_json::Value::as_str)
+        != Some(avic_system_runtime::host_control::HOST_CONTROL_CONTRACT)
+        || response.get("version").and_then(serde_json::Value::as_u64)
+            != Some(avic_system_runtime::host_control::HOST_CONTROL_VERSION)
+        || response
+            .get("request_id")
+            .and_then(serde_json::Value::as_str)
+            != Some(request_id.as_str())
+        || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
+    {
+        return Err(EngineeringHostError::SupervisorProtocol);
+    }
+    Ok(())
+}
 
 /// Owns the verified configuration store and the lifecycle-managed Runtime
 /// registry used by the read-only Workbench API.
@@ -95,6 +163,7 @@ pub struct EngineeringHost {
     store: TransactionalEngineeringStore,
     registry: BlockTypeRegistry,
     runtimes: RuntimeStationRegistry,
+    supervisors: SupervisorWorkerRegistry,
     authenticator: Arc<dyn EngineeringAuthenticator>,
     audit: Arc<AuditChain>,
     bind_addr: SocketAddr,
@@ -114,7 +183,10 @@ impl EngineeringHost {
             ));
         }
 
-        let audit_path = config.store_root.join("audit").join("engineering-host.jsonl");
+        let audit_path = config
+            .store_root
+            .join("audit")
+            .join("engineering-host.jsonl");
         let audit = Arc::new(AuditChain::open(audit_path).map_err(EngineeringHostError::Audit)?);
         audit.verify().map_err(EngineeringHostError::Audit)?;
 
@@ -132,6 +204,7 @@ impl EngineeringHost {
             store,
             registry,
             runtimes: RuntimeStationRegistry::new(),
+            supervisors: SupervisorWorkerRegistry::new(),
             authenticator,
             audit,
             bind_addr: config.bind_addr,
@@ -144,13 +217,80 @@ impl EngineeringHost {
         self.runtimes.clone()
     }
 
+    /// Cloneable registry handle for the Supervisor owner. Register a station
+    /// only after its Supervisor Host Control client is authenticated and ready.
+    /// This handle exposes read-only status to Engineering API; it never grants
+    /// browser-side process control.
+    pub fn supervisor_registry(&self) -> SupervisorWorkerRegistry {
+        self.supervisors.clone()
+    }
+
+    /// Register the trusted Host Control client for one exact station scope.
+    pub fn register_supervisor_station(
+        &self,
+        key: avic_engineering_api::SupervisorStationKey,
+        installation_id: impl Into<String>,
+        client: Arc<dyn HostControlRequestClient>,
+    ) -> Result<(), EngineeringHostError> {
+        verify_supervisor_client(client.as_ref())?;
+        self.supervisors
+            .register(key, installation_id, client)
+            .map_err(EngineeringHostError::SupervisorRegistry)
+    }
+
+    /// Register the separate Linux Runtime Host process over its authenticated
+    /// UDS endpoint. Call only from the trusted deployment/lifecycle owner after
+    /// resolving the Station's immutable Installation/Project/Application IDs.
+    #[cfg(target_os = "linux")]
+    pub fn register_supervisor_uds_station(
+        &self,
+        key: avic_engineering_api::SupervisorStationKey,
+        installation_id: impl Into<String>,
+        socket_path: PathBuf,
+        expected_host: UdsPeerCredentials,
+    ) -> Result<(), EngineeringHostError> {
+        let client = Arc::new(
+            UdsHostControlClient::new(socket_path, expected_host)
+                .map_err(EngineeringHostError::SupervisorTransport)?,
+        );
+        verify_supervisor_client(client.as_ref())?;
+        self.supervisors
+            .register(key, installation_id, client)
+            .map_err(EngineeringHostError::SupervisorRegistry)
+    }
+
+    /// Register the separate Windows Runtime Host process over its local
+    /// SID-verified Named Pipe. The pipe name follows Runtime Host's
+    /// avic-runtime-host-{installation_id} convention.
+    #[cfg(windows)]
+    pub fn register_supervisor_named_pipe_station(
+        &self,
+        key: avic_engineering_api::SupervisorStationKey,
+        installation_id: impl Into<String>,
+        pipe_name: String,
+        expected_host_sid: String,
+    ) -> Result<(), EngineeringHostError> {
+        let client = Arc::new(
+            NamedPipeHostControlClient::new(pipe_name, expected_host_sid)
+                .map_err(EngineeringHostError::SupervisorTransport)?,
+        );
+        verify_supervisor_client(client.as_ref())?;
+        self.supervisors
+            .register(key, installation_id, client)
+            .map_err(EngineeringHostError::SupervisorRegistry)
+    }
+
     /// Build the authenticated, read-only Engineering API router.
     pub fn router(&self) -> Router {
-        router_with_transactional_store_and_runtime_registry(
+        router_with_transactional_store_and_supervisor_registry(
             self.store.clone(),
             self.registry.clone(),
             self.runtimes.clone(),
+            self.supervisors.clone(),
         )
+        .route("/", get(workbench_index))
+        .route("/tree.css", get(workbench_stylesheet))
+        .route("/tree.js", get(workbench_script))
         .layer(middleware::from_fn_with_state(
             HostMiddlewareState {
                 authenticator: self.authenticator.clone(),
@@ -171,6 +311,44 @@ impl EngineeringHost {
             .await
             .map_err(EngineeringHostError::Serve)
     }
+}
+
+const WORKBENCH_HTML: &str = include_str!("../../../../web/engineering-tree/index.html");
+const WORKBENCH_CSS: &str = include_str!("../../../../web/engineering-tree/tree.css");
+const WORKBENCH_JS: &str = include_str!("../../../../web/engineering-tree/tree.js");
+
+async fn workbench_index() -> Response {
+    workbench_asset(WORKBENCH_HTML, "text/html; charset=utf-8")
+}
+
+async fn workbench_stylesheet() -> Response {
+    workbench_asset(WORKBENCH_CSS, "text/css; charset=utf-8")
+}
+
+async fn workbench_script() -> Response {
+    workbench_asset(WORKBENCH_JS, "text/javascript; charset=utf-8")
+}
+
+fn workbench_asset(content: &'static str, content_type: &'static str) -> Response {
+    let mut response = Response::new(Body::from(content));
+    let headers = response.headers_mut();
+    headers.insert(
+        axum::http::header::CONTENT_TYPE,
+        HeaderValue::from_static(content_type),
+    );
+    headers.insert(
+        axum::http::header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache"),
+    );
+    headers.insert(
+        HeaderName::from_static("x-content-type-options"),
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        HeaderName::from_static("content-security-policy"),
+        HeaderValue::from_static("default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"),
+    );
+    response
 }
 
 #[derive(Clone)]
@@ -267,7 +445,10 @@ fn append_host_audit(
         .as_nanos();
     let sequence = EVENT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     audit.append(AuditEvent {
-        event_id: format!("host-{:08x}-{timestamp:032x}-{sequence:016x}", std::process::id()),
+        event_id: format!(
+            "host-{:08x}-{timestamp:032x}-{sequence:016x}",
+            std::process::id()
+        ),
         occurred_at: timestamp.to_string(),
         actor_id: actor_id.to_owned(),
         action: action.to_owned(),
@@ -344,6 +525,16 @@ mod tests {
     }
 
     #[test]
+    fn supervisor_registration_requires_a_valid_host_control_ping() {
+        let runtime = avic_system_runtime::host_control_runtime::HostControlRuntime::start(|| {
+            Ok(avic_system_runtime::WorkerSupervisor::new())
+        })
+        .unwrap();
+        verify_supervisor_client(&runtime.client()).unwrap();
+        runtime.shutdown().unwrap();
+    }
+
+    #[test]
     fn host_rejects_non_loopback_listener_before_opening_store() {
         let directory = tempfile::tempdir().unwrap();
         let result = EngineeringHost::open(
@@ -392,9 +583,7 @@ mod tests {
         }
     }
 
-    async fn principal_route(
-        Extension(principal): Extension<EngineeringPrincipal>,
-    ) -> StatusCode {
+    async fn principal_route(Extension(principal): Extension<EngineeringPrincipal>) -> StatusCode {
         if principal.subject == "trusted-engineer" {
             StatusCode::OK
         } else {
@@ -406,19 +595,17 @@ mod tests {
     async fn authenticator_injects_trusted_principal_before_routes() {
         let directory = tempfile::tempdir().unwrap();
         let audit = Arc::new(AuditChain::open(directory.path().join("audit.jsonl")).unwrap());
-        let app = Router::new()
-            .route("/", get(principal_route))
-            .layer(middleware::from_fn_with_state(
-                HostMiddlewareState {
-                    authenticator: Arc::new(AllowTreeRead),
-                    audit: audit.clone(),
-                },
-                inject_authenticated_principal,
-            ));
-        let response = app
-            .oneshot(Request::new(Body::empty()))
-            .await
-            .unwrap();
+        let app =
+            Router::new()
+                .route("/", get(principal_route))
+                .layer(middleware::from_fn_with_state(
+                    HostMiddlewareState {
+                        authenticator: Arc::new(AllowTreeRead),
+                        audit: audit.clone(),
+                    },
+                    inject_authenticated_principal,
+                ));
+        let response = app.oneshot(Request::new(Body::empty())).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let verified = audit.verify().unwrap();
         assert_eq!(verified.records, 2);
@@ -452,12 +639,98 @@ mod tests {
                 inject_authenticated_principal,
             ));
 
-        let response = app
-            .oneshot(Request::new(Body::empty()))
-            .await
-            .unwrap();
+        let response = app.oneshot(Request::new(Body::empty())).await.unwrap();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert!(!reached.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn workbench_assets_are_served_with_explicit_types_and_security_headers() {
+        let directory = tempfile::tempdir().unwrap();
+        let audit = Arc::new(AuditChain::open(directory.path().join("audit.jsonl")).unwrap());
+        let app = Router::new()
+            .route("/", get(workbench_index))
+            .route("/tree.css", get(workbench_stylesheet))
+            .route("/tree.js", get(workbench_script))
+            .layer(middleware::from_fn_with_state(
+                HostMiddlewareState {
+                    authenticator: Arc::new(AllowTreeRead),
+                    audit: audit.clone(),
+                },
+                inject_authenticated_principal,
+            ));
+
+        let html = app
+            .clone()
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(html.status(), StatusCode::OK);
+        assert_eq!(
+            html.headers()
+                .get(axum::http::header::CONTENT_TYPE)
+                .unwrap(),
+            "text/html; charset=utf-8"
+        );
+        assert_eq!(html.headers().get("content-security-policy").unwrap(), "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
+        let html_body = axum::body::to_bytes(html.into_body(), 1_000_000)
+            .await
+            .unwrap();
+        assert!(std::str::from_utf8(&html_body)
+            .unwrap()
+            .contains("AVIC Engineering Workbench"));
+
+        let css = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/tree.css")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            css.headers().get(axum::http::header::CONTENT_TYPE).unwrap(),
+            "text/css; charset=utf-8"
+        );
+
+        let js = app
+            .oneshot(
+                Request::builder()
+                    .uri("/tree.js")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            js.headers().get(axum::http::header::CONTENT_TYPE).unwrap(),
+            "text/javascript; charset=utf-8"
+        );
+        assert_eq!(audit.verify().unwrap().records, 6);
+    }
+
+    #[tokio::test]
+    async fn unauthenticated_workbench_asset_request_is_rejected() {
+        let directory = tempfile::tempdir().unwrap();
+        let audit = Arc::new(AuditChain::open(directory.path().join("audit.jsonl")).unwrap());
+        let app =
+            Router::new()
+                .route("/", get(workbench_index))
+                .layer(middleware::from_fn_with_state(
+                    HostMiddlewareState {
+                        authenticator: Arc::new(RejectAll),
+                        audit: audit.clone(),
+                    },
+                    inject_authenticated_principal,
+                ));
+        let response = app
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(audit.verify().unwrap().records, 1);
     }
 
     #[tokio::test]
@@ -473,10 +746,7 @@ mod tests {
                 },
                 inject_authenticated_principal,
             ));
-        let response = app
-            .oneshot(Request::new(Body::empty()))
-            .await
-            .unwrap();
+        let response = app.oneshot(Request::new(Body::empty())).await.unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(
             response.headers().get(axum::http::header::CACHE_CONTROL),

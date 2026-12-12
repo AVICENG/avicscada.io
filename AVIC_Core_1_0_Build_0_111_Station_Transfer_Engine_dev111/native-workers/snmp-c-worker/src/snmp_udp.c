@@ -5,6 +5,7 @@
 #include "snmp_udp.h"
 #include <string.h>
 #include <stdio.h>
+#include <time.h>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -22,6 +23,7 @@ static void close_socket(avic_socket s) { closesocket(s); }
 #include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/select.h>
 #include <sys/uio.h>
 #include <sys/time.h>
 #include <sys/types.h>
@@ -31,17 +33,59 @@ typedef int avic_socket;
 static int socket_error(void) { return errno; }
 static void close_socket(avic_socket s) { (void)close(s); }
 #endif
+
+static uint64_t monotonic_milliseconds(void) {
+#ifdef _WIN32
+    return (uint64_t)GetTickCount64();
+#else
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0u;
+    return (uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u;
+#endif
+}
+
+static int same_peer(const struct sockaddr_storage *expected,
+                     const struct sockaddr_storage *actual) {
+    if (!expected || !actual || expected->ss_family != actual->ss_family)
+        return 0;
+    if (expected->ss_family == AF_INET) {
+        const struct sockaddr_in *a = (const struct sockaddr_in *)expected;
+        const struct sockaddr_in *b = (const struct sockaddr_in *)actual;
+        return a->sin_port == b->sin_port &&
+               a->sin_addr.s_addr == b->sin_addr.s_addr;
+    }
+    if (expected->ss_family == AF_INET6) {
+        const struct sockaddr_in6 *a = (const struct sockaddr_in6 *)expected;
+        const struct sockaddr_in6 *b = (const struct sockaddr_in6 *)actual;
+        return a->sin6_port == b->sin6_port &&
+               a->sin6_scope_id == b->sin6_scope_id &&
+               memcmp(&a->sin6_addr, &b->sin6_addr, sizeof(a->sin6_addr)) == 0;
+    }
+    return 0;
+}
+
+static void count_rejected_peer(avic_snmp_udp *transport) {
+    if (transport->rejected_peer_datagrams != UINT32_MAX)
+        transport->rejected_peer_datagrams++;
+}
+
 #define AVIC_SNMP_UDP_LIFECYCLE_COOKIE UINT32_C(0x41565531)
 void avic_snmp_udp_init(avic_snmp_udp *t) {
     if (!t) return;
     t->native_socket = (intptr_t)-1;
     t->lifecycle_cookie = AVIC_SNMP_UDP_LIFECYCLE_COOKIE;
     t->last_native_error = 0;
+    t->timeout_ms = 0;
+    t->rejected_peer_datagrams = 0;
     t->open = 0;
 }
 int32_t avic_snmp_udp_last_native_error(const avic_snmp_udp *t) {
     if (!t || t->lifecycle_cookie != AVIC_SNMP_UDP_LIFECYCLE_COOKIE) return 0;
     return t->last_native_error;
+}
+uint32_t avic_snmp_udp_rejected_peer_datagrams(const avic_snmp_udp *t) {
+    if (!t || t->lifecycle_cookie != AVIC_SNMP_UDP_LIFECYCLE_COOKIE) return 0u;
+    return t->rejected_peer_datagrams;
 }
 avic_snmp_error_class avic_snmp_udp_classify_error(int32_t error) {
     if (error == 0) return AVIC_SNMP_ERROR_NONE;
@@ -148,7 +192,7 @@ avic_snmp_udp_status avic_snmp_udp_open_resolved(avic_snmp_udp *t, const struct 
 #else
     t->native_socket=(intptr_t)selected;
 #endif
-    t->open=1; return AVIC_SNMP_UDP_OK;
+    t->timeout_ms=timeout_ms; t->rejected_peer_datagrams=0u; t->open=1; return AVIC_SNMP_UDP_OK;
 }
 avic_snmp_udp_status avic_snmp_udp_open(avic_snmp_udp *t, const char *host,
                                         uint16_t port, uint32_t timeout_ms) {
@@ -233,6 +277,8 @@ avic_snmp_udp_status avic_snmp_udp_open(avic_snmp_udp *t, const char *host,
 #else
     t->native_socket = (intptr_t)selected;
 #endif
+    t->timeout_ms = timeout_ms;
+    t->rejected_peer_datagrams = 0u;
     t->open = 1;
     return AVIC_SNMP_UDP_OK;
 }
@@ -243,10 +289,18 @@ avic_snmp_udp_status avic_snmp_udp_exchange(avic_snmp_udp *t,
                                              size_t response_capacity,
                                              size_t *response_length) {
     avic_socket s;
+    struct sockaddr_storage expected_peer;
+    uint8_t datagram[AVIC_SNMP_UDP_MAX_DATAGRAM];
+    uint64_t deadline_ms;
+    uint64_t now_ms;
 #ifdef _WIN32
-    int sent, received;
+    int sent;
+    int received;
+    int expected_length;
 #else
-    ssize_t sent, received;
+    ssize_t sent;
+    ssize_t received;
+    socklen_t expected_length;
 #endif
     if (!t || t->lifecycle_cookie != AVIC_SNMP_UDP_LIFECYCLE_COOKIE ||
         !t->open || !request || !request_length || !response ||
@@ -263,41 +317,146 @@ avic_snmp_udp_status avic_snmp_udp_exchange(avic_snmp_udp *t,
 #else
     sent = send(s, request, request_length, 0);
 #endif
-    if (sent < 0) { t->last_native_error = (int32_t)socket_error(); return AVIC_SNMP_UDP_IO_ERROR; }
-    if ((size_t)sent != request_length) return AVIC_SNMP_UDP_IO_ERROR;
-#ifdef _WIN32
-    received = recv(s, (char *)response, (int)response_capacity, 0);
-    if (received == SOCKET_ERROR) {
-        int e = socket_error();
-        t->last_native_error = (int32_t)e;
-        if (e == WSAEMSGSIZE) return AVIC_SNMP_UDP_LIMIT_EXCEEDED;
-        return (e == WSAETIMEDOUT || e == WSAEWOULDBLOCK)
-                   ? AVIC_SNMP_UDP_TIMEOUT : AVIC_SNMP_UDP_IO_ERROR;
+    if (sent < 0) {
+        t->last_native_error = (int32_t)socket_error();
+        return AVIC_SNMP_UDP_IO_ERROR;
     }
+    if ((size_t)sent != request_length) return AVIC_SNMP_UDP_IO_ERROR;
+
+    memset(&expected_peer, 0, sizeof(expected_peer));
+#ifdef _WIN32
+    expected_length = (int)sizeof(expected_peer);
 #else
-    {
+    expected_length = (socklen_t)sizeof(expected_peer);
+#endif
+    if (getpeername(s, (struct sockaddr *)&expected_peer, &expected_length) != 0) {
+        t->last_native_error = (int32_t)socket_error();
+        return AVIC_SNMP_UDP_IO_ERROR;
+    }
+    now_ms = monotonic_milliseconds();
+    if (now_ms == 0u || t->timeout_ms == 0u ||
+        now_ms > UINT64_MAX - (uint64_t)t->timeout_ms) {
+#ifdef _WIN32
+        t->last_native_error = WSAEINVAL;
+#else
+        t->last_native_error = EINVAL;
+#endif
+        return AVIC_SNMP_UDP_IO_ERROR;
+    }
+    deadline_ms = now_ms + (uint64_t)t->timeout_ms;
+
+    for (;;) {
+        struct sockaddr_storage source;
+        uint64_t remaining_ms;
+        struct timeval wait_timeout;
+        fd_set read_fds;
+#ifdef _WIN32
+        int source_length = (int)sizeof(source);
+#else
         struct iovec iov;
-        struct msghdr msg;
-        memset(&msg, 0, sizeof(msg));
-        iov.iov_base = response;
-        iov.iov_len = response_capacity;
-        msg.msg_iov = &iov;
-        msg.msg_iovlen = 1u;
-        received = recvmsg(s, &msg, MSG_TRUNC);
-        if (received < 0) {
-            int e = socket_error();
-            t->last_native_error = (int32_t)e;
-            return (e == EAGAIN || e == EWOULDBLOCK || e == ETIMEDOUT)
-                       ? AVIC_SNMP_UDP_TIMEOUT : AVIC_SNMP_UDP_IO_ERROR;
+        struct msghdr message;
+#endif
+        now_ms = monotonic_milliseconds();
+        if (now_ms == 0u) return AVIC_SNMP_UDP_IO_ERROR;
+        if (now_ms >= deadline_ms) {
+#ifdef _WIN32
+            t->last_native_error = WSAETIMEDOUT;
+#else
+            t->last_native_error = ETIMEDOUT;
+#endif
+            return AVIC_SNMP_UDP_TIMEOUT;
         }
-        if ((msg.msg_flags & MSG_TRUNC) != 0 ||
-            (size_t)received > response_capacity) {
+        remaining_ms = deadline_ms - now_ms;
+        wait_timeout.tv_sec = (time_t)(remaining_ms / 1000u);
+        wait_timeout.tv_usec = (long)((remaining_ms % 1000u) * 1000u);
+        FD_ZERO(&read_fds);
+        FD_SET(s, &read_fds);
+#ifdef _WIN32
+        {
+            int ready = select(0, &read_fds, NULL, NULL, &wait_timeout);
+            if (ready == SOCKET_ERROR) {
+                int error = socket_error();
+                t->last_native_error = (int32_t)error;
+                if (error == WSAEINTR) continue;
+                return AVIC_SNMP_UDP_IO_ERROR;
+            }
+            if (ready == 0) {
+                t->last_native_error = WSAETIMEDOUT;
+                return AVIC_SNMP_UDP_TIMEOUT;
+            }
+        }
+#else
+        {
+            int ready = select(s + 1, &read_fds, NULL, NULL, &wait_timeout);
+            if (ready < 0) {
+                int error = socket_error();
+                if (error == EINTR) continue;
+                t->last_native_error = (int32_t)error;
+                return AVIC_SNMP_UDP_IO_ERROR;
+            }
+            if (ready == 0) {
+                t->last_native_error = ETIMEDOUT;
+                return AVIC_SNMP_UDP_TIMEOUT;
+            }
+        }
+#endif
+        memset(&source, 0, sizeof(source));
+#ifdef _WIN32
+        received = recvfrom(s, (char *)datagram, (int)sizeof(datagram), 0,
+                            (struct sockaddr *)&source, &source_length);
+        if (received == SOCKET_ERROR) {
+            int error = socket_error();
+            t->last_native_error = (int32_t)error;
+            if (error == WSAEMSGSIZE) {
+                if (same_peer(&expected_peer, &source))
+                    return AVIC_SNMP_UDP_LIMIT_EXCEEDED;
+                count_rejected_peer(t);
+                continue;
+            }
+            if (error == WSAEINTR || error == WSAEWOULDBLOCK) continue;
+            return AVIC_SNMP_UDP_IO_ERROR;
+        }
+#else
+        memset(&message, 0, sizeof(message));
+        iov.iov_base = datagram;
+        iov.iov_len = sizeof(datagram);
+        message.msg_name = &source;
+        message.msg_namelen = (socklen_t)sizeof(source);
+        message.msg_iov = &iov;
+        message.msg_iovlen = 1u;
+        received = recvmsg(s, &message, MSG_TRUNC);
+        if (received < 0) {
+            int error = socket_error();
+            if (error == EINTR || error == EAGAIN || error == EWOULDBLOCK)
+                continue;
+            t->last_native_error = (int32_t)error;
+            return AVIC_SNMP_UDP_IO_ERROR;
+        }
+        if (!same_peer(&expected_peer, &source)) {
+            count_rejected_peer(t);
+            continue;
+        }
+        if ((message.msg_flags & MSG_TRUNC) != 0 ||
+            (size_t)received > sizeof(datagram)) {
             t->last_native_error = (int32_t)EMSGSIZE;
             return AVIC_SNMP_UDP_LIMIT_EXCEEDED;
         }
-    }
 #endif
-    if (received == 0) return AVIC_SNMP_UDP_IO_ERROR;
-    *response_length = (size_t)received;
-    return AVIC_SNMP_UDP_OK;
+        if (!same_peer(&expected_peer, &source)) {
+            count_rejected_peer(t);
+            continue;
+        }
+        if (received == 0) return AVIC_SNMP_UDP_IO_ERROR;
+        if ((size_t)received > response_capacity) {
+#ifdef _WIN32
+            t->last_native_error = WSAEMSGSIZE;
+#else
+            t->last_native_error = EMSGSIZE;
+#endif
+            return AVIC_SNMP_UDP_LIMIT_EXCEEDED;
+        }
+        memcpy(response, datagram, (size_t)received);
+        *response_length = (size_t)received;
+        return AVIC_SNMP_UDP_OK;
+    }
 }

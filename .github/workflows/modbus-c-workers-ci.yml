@@ -6,8 +6,6 @@ on:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker/**'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src/**'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/tests/modbus_tcp_data_plane_admission_gate.rs'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tests/test_c_modbus_worker_dev223.py'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/avic_core/drivers/manager.py'
       - '.github/workflows/modbus-c-workers-ci.yml'
       - '.github/workflows/architecture-gate.yml'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV409_C_MODBUS_BACNET_WORKERS_RU.md'
@@ -16,8 +14,6 @@ on:
       - 'feature/c-native-workers-next-wave-dev353b'
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker/**'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/tests/test_c_modbus_worker_dev223.py'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/avic_core/drivers/manager.py'
       - '.github/workflows/modbus-c-workers-ci.yml'
       - '.github/workflows/architecture-gate.yml'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV409_C_MODBUS_BACNET_WORKERS_RU.md'
@@ -31,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-2025]
+        os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     defaults:
@@ -62,22 +58,18 @@ jobs:
             mingw-w64-ucrt-x86_64-jansson
             mingw-w64-ucrt-x86_64-libmodbus
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Configure Modbus workers (Linux)
+      - name: Configure Modbus worker build (Linux)
         if: runner.os == 'Linux'
-        run: cmake -S native-workers/c-worker -B build/modbus-workers -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DAVIC_ENABLE_PYTHON_ACCEPTANCE_TESTS=ON
+        run: cmake -S native-workers/c-worker -B build/modbus-workers -DCMAKE_BUILD_TYPE=Release
+
+      - name: Configure Modbus worker build (Windows UCRT64)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: cmake -S native-workers/c-worker -B build/modbus-workers -G Ninja -DCMAKE_BUILD_TYPE=Release
 
       - name: Build both dedicated Modbus executables (Linux)
         if: runner.os == 'Linux'
         run: cmake --build build/modbus-workers --parallel 2
-
-      - name: Configure Modbus workers (Windows UCRT64)
-        if: runner.os == 'Windows'
-        shell: msys2 {0}
-        run: cmake -S native-workers/c-worker -B build/modbus-workers -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DAVIC_ENABLE_PYTHON_ACCEPTANCE_TESTS=ON
 
       - name: Build both dedicated Modbus executables (Windows UCRT64)
         if: runner.os == 'Windows'
@@ -114,8 +106,17 @@ jobs:
             & $objdump -p (Join-Path $build $worker) | Select-String 'DLL Name'
           }
 
-      - name: Install AVIC Core test dependencies
-        run: python -m pip install -e ".[dev]"
+      - name: Verify deterministic Modbus TCP simulator binds and serves
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set +e
+          timeout 2s build/modbus-workers/avic-modbus-tcp-simulator 15020 > build/modbus-simulator.log 2>&1
+          status=$?
+          set -e
+          test "$status" -eq 124
+          grep -q 'AVIC Modbus TCP simulator READY endpoint=127.0.0.1:15020 unit_id=7' build/modbus-simulator.log
+          cat build/modbus-simulator.log
 
       - name: Run compiled Modbus TCP/RTU acceptance through CTest
         run: ctest --test-dir build/modbus-workers -C Release --output-on-failure
@@ -130,9 +131,9 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          target_dir="$(cargo metadata --manifest-path rust/avic-system-runtime/Cargo.toml --format-version 1 --no-deps | python -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+          target_dir="$(cargo metadata --manifest-path rust/avic-system-runtime/Cargo.toml --format-version 1 --no-deps | jq -r '.target_directory')"
           worker="$target_dir/debug/avic-host-test-worker"
-          test -x "$worker"
+          test -x "$worker" || { echo "Staged-start test Worker not found: $worker"; exit 1; }
           echo "AVIC_HOST_TEST_WORKER_PATH=$worker" >> "$GITHUB_ENV"
 
       - name: Export staged-start test Worker path (Windows)

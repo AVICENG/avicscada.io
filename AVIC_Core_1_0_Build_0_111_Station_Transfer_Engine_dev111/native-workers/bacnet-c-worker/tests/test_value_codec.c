@@ -46,7 +46,7 @@ static int expect_boolean(const char *name, const uint8_t *bytes, size_t length,
     json_t *value = result ? json_object_get(result, "value") : NULL;
     int ok = json_is_boolean(value) &&
         (json_is_true(value) ? 1 : 0) == expected;
-    if (!ok) fprintf(stderr, "%s: boolean value mismatch\\n", name);
+    if (!ok) fprintf(stderr, "%s: boolean value mismatch\n", name);
     if (result) json_decref(result);
     return ok;
 }
@@ -72,7 +72,7 @@ static int expect_date(const uint8_t *bytes, size_t length)
         json_integer_value(json_object_get(value, "month")) == 12 &&
         json_integer_value(json_object_get(value, "day")) == 2 &&
         json_integer_value(json_object_get(value, "weekday")) == 3;
-    if (!ok) fprintf(stderr, "date: decoded fields mismatch\\n");
+    if (!ok) fprintf(stderr, "date: decoded fields mismatch\n");
     if (result) json_decref(result);
     return ok;
 }
@@ -86,7 +86,7 @@ static int expect_time(const uint8_t *bytes, size_t length)
         json_integer_value(json_object_get(value, "minute")) == 35 &&
         json_integer_value(json_object_get(value, "second")) == 48 &&
         json_integer_value(json_object_get(value, "hundredths")) == 25;
-    if (!ok) fprintf(stderr, "time: decoded fields mismatch\\n");
+    if (!ok) fprintf(stderr, "time: decoded fields mismatch\n");
     if (result) json_decref(result);
     return ok;
 }
@@ -98,7 +98,7 @@ static int expect_object_id(const uint8_t *bytes, size_t length)
     int ok = json_is_object(value) &&
         json_integer_value(json_object_get(value, "object_type")) == 0 &&
         json_integer_value(json_object_get(value, "instance")) == 42;
-    if (!ok) fprintf(stderr, "object-id: decoded fields mismatch\\n");
+    if (!ok) fprintf(stderr, "object-id: decoded fields mismatch\n");
     if (result) json_decref(result);
     return ok;
 }

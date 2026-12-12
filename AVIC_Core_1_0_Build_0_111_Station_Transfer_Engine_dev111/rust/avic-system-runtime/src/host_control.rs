@@ -13,8 +13,9 @@ use crate::session_auth::VerifiedSession;
 use crate::station_control_service::StationMonotonicClock;
 use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding};
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
+use avic_engineering_core::station_model::DeviceOrigin;
 use serde_json::Value;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 pub const HOST_CONTROL_CONTRACT: &str = "avic.runtime.host";
 pub const HOST_CONTROL_VERSION: u64 = 1;
@@ -591,6 +592,7 @@ pub fn provision_driver_instance_transaction(
         "modbus-tcp" => Some(DriverProtocol::ModbusTcp),
         "modbus-rtu" => Some(DriverProtocol::ModbusRtu),
         "bacnet-ip" => Some(DriverProtocol::BacnetIp),
+        "knxnet-ip" => Some(DriverProtocol::KnxNetIp),
         _ => None,
     };
     if expected_protocol.as_ref() != Some(&resolved.protocol) {
@@ -870,12 +872,14 @@ impl StagedStartDriverInstance {
         }
         let protocol = match prepared.spec.expected_identity.driver_id.as_str() {
             "bacnet-ip" => DriverProtocol::BacnetIp,
+            "knxnet-ip" => DriverProtocol::KnxNetIp,
             "modbus-tcp" => DriverProtocol::ModbusTcp,
             "modbus-rtu" => DriverProtocol::ModbusRtu,
             _ => return Err("driver_instance_protocol_profile_mismatch"),
         };
         let protocol_name = match protocol {
             DriverProtocol::BacnetIp => "bacnet-ip",
+            DriverProtocol::KnxNetIp => "knxnet-ip",
             DriverProtocol::ModbusTcp => "modbus-tcp",
             DriverProtocol::ModbusRtu => "modbus-rtu",
             _ => return Err("driver_instance_protocol_profile_mismatch"),
@@ -1578,6 +1582,13 @@ pub enum HostControlOperation {
         manifest_id: String,
         manifest_sha256: String,
     },
+    DiscoverDriverInstance {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        probe: Value,
+    },
     StartDriverInstance {
         installation_id: String,
         project_id: String,
@@ -1609,6 +1620,116 @@ pub enum HostControlError {
     InvalidRequestId,
     UnknownOperation,
     InvalidPayload,
+}
+
+fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
+    let object = probe.as_object().ok_or(HostControlError::InvalidPayload)?;
+    let unsigned = |key: &str| {
+        object
+            .get(key)
+            .and_then(Value::as_u64)
+            .ok_or(HostControlError::InvalidPayload)
+    };
+    if let Some(protocol) = object.get("protocol").and_then(Value::as_str) {
+        if !matches!(protocol, "modbus-tcp" | "modbus-rtu")
+            || object.keys().any(|key| {
+                !matches!(
+                    key.as_str(),
+                    "protocol" | "unit_ids" | "function" | "address" | "count"
+                )
+            })
+            || !["protocol", "function", "address", "count"]
+                .iter()
+                .all(|key| object.contains_key(*key))
+        {
+            return Err(HostControlError::InvalidPayload);
+        }
+        let function = unsigned("function")?;
+        let address = unsigned("address")?;
+        let count = unsigned("count")?;
+        let maximum = if function <= 2 { 2000 } else { 125 };
+        if !(1..=4).contains(&function)
+            || address > 65535
+            || count == 0
+            || count > maximum
+            || address.saturating_add(count) > 65536
+        {
+            return Err(HostControlError::InvalidPayload);
+        }
+        if let Some(units) = object.get("unit_ids") {
+            let units = units.as_array().ok_or(HostControlError::InvalidPayload)?;
+            if units.len() != 1 {
+                return Err(HostControlError::InvalidPayload);
+            }
+            let mut seen = std::collections::BTreeSet::new();
+            for unit in units {
+                let unit = unit.as_u64().ok_or(HostControlError::InvalidPayload)?;
+                if !(1..=247).contains(&unit) || !seen.insert(unit) {
+                    return Err(HostControlError::InvalidPayload);
+                }
+            }
+        }
+        return Ok(());
+    }
+
+    if object.len() != 4
+        || ![
+            "low_device_instance",
+            "high_device_instance",
+            "timeout_ms",
+            "max_devices",
+        ]
+        .iter()
+        .all(|key| object.contains_key(*key))
+    {
+        return Err(HostControlError::InvalidPayload);
+    }
+    let low = unsigned("low_device_instance")?;
+    let high = unsigned("high_device_instance")?;
+    let timeout = unsigned("timeout_ms")?;
+    let maximum = unsigned("max_devices")?;
+    if low > high
+        || high > 4_194_303
+        || !(100..=10_000).contains(&timeout)
+        || !(1..=128).contains(&maximum)
+    {
+        return Err(HostControlError::InvalidPayload);
+    }
+    Ok(())
+}
+
+fn discovery_observation_protocol_for_driver(driver_id: &str) -> Option<&'static str> {
+    match driver_id {
+        "modbus-tcp" | "modbus-rtu" => Some("modbus"),
+        "bacnet-ip" => Some("bacnet"),
+        _ => None,
+    }
+}
+
+fn stamp_discovery_observation_origin(
+    observations: &[Value],
+    origin: DeviceOrigin,
+) -> Result<Vec<Value>, &'static str> {
+    let origin = match origin {
+        DeviceOrigin::Unknown => "unknown",
+        DeviceOrigin::Simulator => "simulator",
+        DeviceOrigin::RealDevice => "real_device",
+    };
+    let mut stamped = Vec::with_capacity(observations.len());
+    for observation in observations {
+        let mut observation = observation.clone();
+        let object = observation
+            .as_object_mut()
+            .ok_or("driver_discovery_observation_contract_invalid")?;
+        // The native Worker contract has exactly seven fields. In particular,
+        // it cannot assert or override trusted provenance.
+        if object.len() != 7 || object.contains_key("origin") {
+            return Err("driver_discovery_observation_contract_invalid");
+        }
+        object.insert("origin".to_owned(), Value::String(origin.to_owned()));
+        stamped.push(observation);
+    }
+    Ok(stamped)
 }
 
 impl HostControlRequest {
@@ -1782,6 +1903,51 @@ impl HostControlRequest {
                 return Err(HostControlError::UnknownOperation)
             }
             "provision_driver_instance" if version == HOST_CONTROL_MUTATION_VERSION => {
+                return Err(HostControlError::InvalidPayload)
+            }
+            "discover_driver_instance"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 5
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "probe",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let probe = payload
+                    .get("probe")
+                    .filter(|value| value.is_object())
+                    .cloned()
+                    .ok_or(HostControlError::InvalidPayload)?;
+                validate_discovery_probe(&probe)?;
+                HostControlOperation::DiscoverDriverInstance {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    probe,
+                }
+            }
+            "discover_driver_instance" if version == HOST_CONTROL_VERSION => {
+                return Err(HostControlError::UnknownOperation)
+            }
+            "discover_driver_instance" if version == HOST_CONTROL_MUTATION_VERSION => {
                 return Err(HostControlError::InvalidPayload)
             }
             "start_driver_instance"
@@ -2132,6 +2298,48 @@ mod tests {
     }
 
     #[test]
+    fn v2_discovery_accepts_only_bounded_protocol_probe_payloads() {
+        let valid = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "discover-01",
+            "operation": "discover_driver_instance",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "modbus-main",
+                "probe": {
+                    "protocol": "modbus-tcp",
+                    "unit_ids": [7],
+                    "function": 3,
+                    "address": 0,
+                    "count": 2
+                }
+            }
+        });
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&valid).unwrap()).unwrap();
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::DiscoverDriverInstance { .. }
+        ));
+
+        let mut duplicate_units = valid.clone();
+        duplicate_units["payload"]["probe"]["unit_ids"] = serde_json::json!([7, 7]);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&duplicate_units).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let mut oversized_read = valid;
+        oversized_read["payload"]["probe"]["count"] = Value::from(126);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&oversized_read).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+    }
+
+    #[test]
     fn rejects_unknown_operations_and_extra_payload_fields() {
         assert_eq!(
             HostControlRequest::parse(&envelope("start_worker", serde_json::json!({}))),
@@ -2235,17 +2443,28 @@ impl HostControlRequest {
                 if supervisor.worker_count() > MAX_HOST_CONTROL_WORKERS_PER_RESPONSE {
                     Err("inventory_limit_exceeded")
                 } else {
-                    supervisor
-                        .list_statuses()
-                        .map(|statuses| {
-                            Value::Array(
-                                statuses
-                                    .iter()
-                                    .map(|status| worker_inventory_value(status, registry))
-                                    .collect(),
-                            )
-                        })
-                        .map_err(|_| "supervisor_error")
+                    match supervisor.list_statuses() {
+                        Ok(statuses) => {
+                            let mut inventory = Vec::with_capacity(statuses.len());
+                            let mut failure = false;
+                            for status in statuses {
+                                match supervisor.runtime_binding(&status.id) {
+                                    Ok(binding) => inventory
+                                        .push(worker_inventory_value(&status, &binding, registry)),
+                                    Err(_) => {
+                                        failure = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if failure {
+                                Err("supervisor_error")
+                            } else {
+                                Ok(Value::Array(inventory))
+                            }
+                        }
+                        Err(_) => Err("supervisor_error"),
+                    }
                 }
             }
             HostControlOperation::StationWorkerInventory {
@@ -2255,16 +2474,165 @@ impl HostControlRequest {
             } => match instance_state.as_ref() {
                 Some((table, _)) => table
                     .station_instance_inventory(&installation_id, &project_id, &station_id)
-                    .map(Value::Array),
+                    .and_then(|instances| {
+                        let mut inventory = Vec::with_capacity(instances.len());
+                        for mut instance in instances {
+                            let worker_id = instance
+                                .get("worker_id")
+                                .and_then(Value::as_str)
+                                .filter(|value| !value.is_empty())
+                                .ok_or("station_inventory_invalid_worker_id")?
+                                .to_owned();
+
+                            let supervisor = match supervisor.status(&worker_id) {
+                                Ok(status) => {
+                                    let binding = supervisor
+                                        .runtime_binding(&worker_id)
+                                        .map_err(|_| "supervisor_error")?;
+                                    let worker = worker_inventory_value(&status, &binding, registry);
+                                    let artifact_generation = instance
+                                        .get("artifact_generation")
+                                        .and_then(Value::as_u64)
+                                        .ok_or("station_inventory_invalid_artifact_generation")?;
+                                    let worker_generation = worker
+                                        .get("generation")
+                                        .and_then(Value::as_u64)
+                                        .ok_or("supervisor_generation_unavailable")?;
+                                    serde_json::json!({
+                                        "availability": "available",
+                                        "generation_matches_artifact": worker_generation == artifact_generation,
+                                        "worker": worker
+                                    })
+                                }
+                                Err(crate::SupervisorError::UnknownWorker(_)) => {
+                                    serde_json::json!({
+                                        "availability": "not_registered",
+                                        "generation_matches_artifact": null,
+                                        "worker": null
+                                    })
+                                }
+                                Err(_) => return Err("supervisor_error"),
+                            };
+
+                            let object = instance
+                                .as_object_mut()
+                                .ok_or("station_inventory_invalid_record")?;
+                            object.insert("supervisor".to_owned(), supervisor);
+                            inventory.push(instance);
+                        }
+                        Ok(Value::Array(inventory))
+                    }),
                 None => Err("durable_instance_state_unavailable"),
             },
-            HostControlOperation::WorkerStatus { worker_id } => supervisor
-                .status(&worker_id)
-                .map(|status| worker_inventory_value(&status, registry))
-                .map_err(|error| match error {
-                    crate::SupervisorError::UnknownWorker(_) => "worker_not_found",
-                    _ => "supervisor_error",
-                }),
+            HostControlOperation::WorkerStatus { worker_id } => {
+                match supervisor.status(&worker_id) {
+                    Ok(status) => supervisor
+                        .runtime_binding(&worker_id)
+                        .map(|binding| worker_inventory_value(&status, &binding, registry))
+                        .map_err(|_| "supervisor_error"),
+                    Err(crate::SupervisorError::UnknownWorker(_)) => Err("worker_not_found"),
+                    Err(_) => Err("supervisor_error"),
+                }
+            }
+            HostControlOperation::DiscoverDriverInstance {
+                installation_id,
+                project_id,
+                station_id,
+                driver_instance_id,
+                probe,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, _)) = instance_state.as_ref() {
+                    match table.get(
+                        &installation_id,
+                        &project_id,
+                        &station_id,
+                        &driver_instance_id,
+                    ) {
+                        Some(record) if record.state == HostInstanceState::Active => {
+                            // Origin comes only from the trusted Host Worker profile.
+                            // The Worker discovery payload is validated against its
+                            // exact seven-field contract before this metadata is injected.
+                            let device_origin = registry
+                                .and_then(|trusted| trusted.profile(&record.prepared.profile_id))
+                                .map(|profile| profile.device_origin())
+                                .unwrap_or(DeviceOrigin::Unknown);
+                            let expected_protocol = discovery_observation_protocol_for_driver(
+                                &record.prepared.spec.expected_identity.driver_id,
+                            );
+                            let worker_id = record.prepared.spec.id.clone();
+                            match supervisor.status(&worker_id) {
+                                Ok(status) if status.state == crate::WorkerState::Running => {
+                                    match supervisor.runtime_binding(&worker_id) {
+                                        Ok(binding) => match supervisor.request_worker_command(
+                                            &worker_id,
+                                            "discover",
+                                            probe.clone(),
+                                            Duration::from_secs(15),
+                                        ) {
+                                            Ok(frame) => {
+                                                let response = crate::ipc::IpcEnvelope::parse(&frame)
+                                                    .map_err(|_| "driver_discovery_response_invalid");
+                                                match response {
+                                                    Ok(response) if response.kind == "discover_result" => {
+                                                        let observations = response.payload
+                                                            .get("observations")
+                                                            .and_then(Value::as_array)
+                                                            .ok_or("driver_discovery_observations_missing");
+                                                        match observations {
+                                                            Ok(observations) if observations.len() <= 256 => {
+                                                                let valid = expected_protocol.is_some_and(|expected_protocol| {
+                                                                    observations.iter().all(|observation| {
+                                                                        observation.as_object().is_some_and(|object| {
+                                                                            object.len() == 7
+                                                                                && object.get("id").and_then(Value::as_str).is_some_and(|value| !value.is_empty())
+                                                                                && object.get("source_driver_id").and_then(Value::as_str) == Some(driver_instance_id.as_str())
+                                                                                && object.get("protocol").and_then(Value::as_str) == Some(expected_protocol)
+                                                                                && object.get("protocol_address").and_then(Value::as_str).is_some_and(|value| !value.is_empty())
+                                                                                && object.get("observed_at_unix_ms").and_then(Value::as_u64).is_some_and(|value| value > 0)
+                                                                                && object.get("confidence_basis_points").and_then(Value::as_u64).is_some_and(|value| value <= 10_000)
+                                                                                && object.get("identity_evidence").and_then(Value::as_array).is_some()
+                                                                        })
+                                                                    })
+                                                                });
+                                                                if valid {
+                                                                    match stamp_discovery_observation_origin(observations, device_origin) {
+                                                                        Ok(trusted_observations) => Ok(serde_json::json!({
+                                                                            "worker_id": worker_id,
+                                                                            "runtime_generation": binding.generation,
+                                                                            "observations": trusted_observations
+                                                                        })),
+                                                                        Err(error) => Err(error),
+                                                                    }
+                                                                } else {
+                                                                    Err("driver_discovery_observation_contract_invalid")
+                                                                }
+                                                            }
+                                                            Ok(_) => Err("driver_discovery_result_limit_exceeded"),
+                                                            Err(error) => Err(error),
+                                                        }
+                                                    }
+                                                    Ok(_) => Err("driver_discovery_worker_rejected"),
+                                                    Err(error) => Err(error),
+                                                }
+                                            }
+                                            Err(_) => Err("driver_discovery_command_failed"),
+                                        },
+                                        Err(_) => Err("driver_discovery_runtime_binding_unavailable"),
+                                    }
+                                }
+                                Ok(_) => Err("driver_instance_worker_not_running"),
+                                Err(_) => Err("driver_instance_worker_not_found"),
+                            }
+                        }
+                        Some(_) => Err("driver_instance_not_active"),
+                        None => Err("driver_instance_not_registered"),
+                    }
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
             HostControlOperation::StartWorker { .. } => {
                 // Legacy registry-ID start bypasses signed Station artifacts,
                 // Runtime admission and the staged READY/handshake barrier.
@@ -2506,9 +2874,22 @@ fn host_control_error_response(request_id: &str, version: u64, code: &str) -> Va
 /// reconstructed from a caller-provided request.
 fn worker_inventory_value(
     status: &crate::WorkerStatus,
+    binding: &crate::WorkerRuntimeBinding,
     registry: Option<&WorkerRegistry>,
 ) -> Value {
     let mut value = worker_status_value(status);
+    let object = value
+        .as_object_mut()
+        .expect("worker status is always an object");
+    object.insert("generation".to_owned(), Value::from(binding.generation));
+    object.insert(
+        "lifecycle_state".to_owned(),
+        Value::String(worker_lifecycle_state_name(binding.lifecycle_state).to_owned()),
+    );
+    object.insert(
+        "binding_worker_id".to_owned(),
+        Value::String(binding.worker_id.clone()),
+    );
     if let Some(registered) = registry.and_then(|catalog| catalog.get(&status.id)) {
         let identity = &registered.spec.expected_identity;
         let object = value
@@ -2558,6 +2939,24 @@ fn worker_inventory_value(
     value
 }
 
+fn worker_lifecycle_state_name(state: crate::WorkerLifecycleState) -> &'static str {
+    match state {
+        crate::WorkerLifecycleState::Registered => "registered",
+        crate::WorkerLifecycleState::Starting => "starting",
+        crate::WorkerLifecycleState::Ready => "ready",
+        crate::WorkerLifecycleState::Degraded => "degraded",
+        crate::WorkerLifecycleState::Unresponsive => "unresponsive",
+        crate::WorkerLifecycleState::Stopping => "stopping",
+        crate::WorkerLifecycleState::Stopped => "stopped",
+        crate::WorkerLifecycleState::Exited => "exited",
+        crate::WorkerLifecycleState::Backoff => "backoff",
+        crate::WorkerLifecycleState::Recovering => "recovering",
+        crate::WorkerLifecycleState::FailedLockout => "failed_lockout",
+        crate::WorkerLifecycleState::Disabled => "disabled",
+        crate::WorkerLifecycleState::Quarantined => "quarantined",
+    }
+}
+
 fn worker_status_value(status: &crate::WorkerStatus) -> Value {
     let state = match status.state {
         crate::WorkerState::Starting => "starting",
@@ -2572,6 +2971,7 @@ fn worker_status_value(status: &crate::WorkerStatus) -> Value {
     serde_json::json!({
         "worker_id": &status.id,
         "state": state,
+        "pid": status.pid,
         "restart_count": status.restart_count,
         "last_exit_code": status.last_exit_code,
         "last_signal_termination": status.last_signal_termination
@@ -2592,6 +2992,31 @@ mod dispatch_tests {
         }))
         .unwrap();
         HostControlRequest::parse(&bytes).unwrap()
+    }
+
+    #[test]
+    fn worker_inventory_includes_supervisor_pid_generation_and_lifecycle_fence() {
+        let status = crate::WorkerStatus {
+            id: "worker-a".to_owned(),
+            state: crate::WorkerState::Starting,
+            pid: Some(4321),
+            restart_count: 2,
+            last_exit_code: Some(17),
+            last_signal_termination: false,
+        };
+        let binding = crate::WorkerRuntimeBinding {
+            worker_id: "worker-a".to_owned(),
+            pid: Some(4321),
+            generation: 0x0000_0002_0000_0007,
+            lifecycle_state: crate::WorkerLifecycleState::Starting,
+        };
+        let value = worker_inventory_value(&status, &binding, None);
+        assert_eq!(value["worker_id"], "worker-a");
+        assert_eq!(value["pid"], 4321);
+        assert_eq!(value["generation"], 0x0000_0002_0000_0007u64);
+        assert_eq!(value["lifecycle_state"], "starting");
+        assert_eq!(value["registered"], false);
+        assert_eq!(value["restart_count"], 2);
     }
 
     #[test]
@@ -4549,6 +4974,10 @@ pub(crate) mod provisioning_fault_injection_tests {
         assert!(record.active_session.is_none());
         assert!(!table.endpoint_descriptor_attached(INSTALL, PROJECT, STATION, INSTANCE));
 
+        // Release all staged-start and Supervisor resources before reopening
+        // the generation ledger to verify crash recovery.
+        drop(transaction);
+        drop(supervisor);
         // An interrupted Host generation is recovered fail-closed as
         // Quarantined; the live table above remains Prepared for same-process retry.
         drop(ledger);
@@ -5220,6 +5649,65 @@ mod measured_worker_binary_identity_tests {
         assert_eq!(
             verify_measured_worker_executable("not-a-digest", &identity(&"ab".repeat(32))),
             Err("handshake_worker_executable_digest_mismatch")
+        );
+    }
+}
+
+#[cfg(test)]
+mod discovery_provenance_tests {
+    use super::*;
+
+    fn worker_observation() -> Value {
+        serde_json::json!({
+            "id": "observation-1",
+            "source_driver_id": "driver-1",
+            "protocol": "modbus",
+            "protocol_address": "127.0.0.1:502/unit/1",
+            "observed_at_unix_ms": 1_800_000_000_000u64,
+            "confidence_basis_points": 10_000,
+            "identity_evidence": []
+        })
+    }
+
+    #[test]
+    fn discovery_observation_protocol_is_selected_from_trusted_worker_identity() {
+        assert_eq!(
+            discovery_observation_protocol_for_driver("modbus-tcp"),
+            Some("modbus")
+        );
+        assert_eq!(
+            discovery_observation_protocol_for_driver("modbus-rtu"),
+            Some("modbus")
+        );
+        assert_eq!(
+            discovery_observation_protocol_for_driver("bacnet-ip"),
+            Some("bacnet")
+        );
+        assert_eq!(
+            discovery_observation_protocol_for_driver("bacnet-mstp"),
+            None
+        );
+        assert_eq!(
+            discovery_observation_protocol_for_driver("unknown-driver"),
+            None
+        );
+    }
+
+    #[test]
+    fn host_stamps_origin_from_trusted_profile_after_worker_contract_validation() {
+        let stamped =
+            stamp_discovery_observation_origin(&[worker_observation()], DeviceOrigin::Simulator)
+                .unwrap();
+        assert_eq!(stamped[0]["origin"], "simulator");
+    }
+
+    #[test]
+    fn worker_cannot_claim_or_override_device_origin() {
+        let mut forged = worker_observation();
+        forged["origin"] = Value::String("real_device".into());
+        assert_eq!(
+            stamp_discovery_observation_origin(&[forged], DeviceOrigin::Simulator),
+            Err("driver_discovery_observation_contract_invalid")
         );
     }
 }

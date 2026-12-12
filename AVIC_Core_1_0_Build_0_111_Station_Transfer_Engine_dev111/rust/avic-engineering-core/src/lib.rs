@@ -11,6 +11,7 @@ pub mod ai_assistant;
 pub mod durable_project_store;
 pub mod engineering_tree_service;
 pub mod interface_contracts;
+pub mod modbus_mapping_contract;
 pub mod point_binding_contract;
 pub mod point_binding_store;
 pub mod point_dependency_index;

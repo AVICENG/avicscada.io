@@ -142,20 +142,22 @@ if(BUILD_TESTING)
 endif()
 
 
-# Optional compiled-worker acceptance through the Rust Host lifecycle test.
-# Enabled only in release/acceptance CI; native C builds stay Python-free.
-option(AVIC_ENABLE_PYTHON_ACCEPTANCE_TESTS
-  "Register compiled Modbus Worker Python acceptance suite with CTest" OFF)
-if(BUILD_TESTING AND AVIC_ENABLE_PYTHON_ACCEPTANCE_TESTS)
-  find_package(Python3 COMPONENTS Interpreter REQUIRED)
-  add_test(
-    NAME modbus-c-worker-compiled-acceptance
-    COMMAND ${Python3_EXECUTABLE} -m pytest -q
-      tests/test_c_modbus_worker_dev223.py
-  )
-  set_tests_properties(modbus-c-worker-compiled-acceptance PROPERTIES
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.."
-    ENVIRONMENT
-      "AVIC_C_MODBUS_WORKER=$<TARGET_FILE:avic-modbus-tcp-c-worker>;AVIC_C_MODBUS_RTU_WORKER=$<TARGET_FILE:avic-modbus-rtu-c-worker>"
-  )
+# Deterministic protocol simulator for local and CI integration exercises.
+# It is intentionally a Linux-only development utility, not a production Worker.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(avic-modbus-tcp-simulator tests/modbus_tcp_simulator.c)
+  target_link_libraries(avic-modbus-tcp-simulator PRIVATE ${LIBMODBUS_TARGET})
+  target_compile_options(avic-modbus-tcp-simulator PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+  find_library(AVIC_TEST_UUID_LIBRARY NAMES uuid REQUIRED)
+  add_executable(avic-modbus-discovery-ipc-tests tests/test_discovery_ipc.c)
+  target_link_libraries(avic-modbus-discovery-ipc-tests PRIVATE ${JANSSON_TARGET} ${AVIC_TEST_UUID_LIBRARY})
+  target_compile_options(avic-modbus-discovery-ipc-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME modbus-tcp-simulator-discovery-ipc
+    COMMAND avic-modbus-discovery-ipc-tests
+      $<TARGET_FILE:avic-modbus-tcp-c-worker>
+      $<TARGET_FILE:avic-modbus-tcp-simulator>)
+  set_tests_properties(modbus-tcp-simulator-discovery-ipc PROPERTIES TIMEOUT 20)
 endif()
+
+# Compiled-worker lifecycle acceptance is exercised by Rust Host tests.
