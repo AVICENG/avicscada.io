@@ -287,7 +287,7 @@ pub fn open_existing_protected_file(path: &Path, service_sid: &[u8]) -> io::Resu
 /// Creates a directory with a protected DACL, or verifies an existing
 /// directory using a reparse-safe handle. Parent components must be processed
 /// one at a time by the caller; this function never recursively trusts paths.
-pub fn create_or_open_protected_directory(path: &Path, service_sid: &[u8]) -> io::Result<()> {
+pub fn create_or_open_protected_directory(path: &Path, service_sid: &[u8]) -> io::Result<std::fs::File> {
     let (sd, _) = descriptor(service_sid)?;
     let attrs = SECURITY_ATTRIBUTES {
         nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -319,7 +319,12 @@ pub fn create_or_open_protected_directory(path: &Path, service_sid: &[u8]) -> io
         return Err(io::Error::last_os_error());
     }
     let owned = OwnedHandle(handle);
-    verify_handle(owned.0, service_sid, true)
+    verify_handle(owned.0, service_sid, true)?;
+    // Keep the validated directory HANDLE alive so subsequent operations can
+    // be anchored to this exact directory object rather than reopening a path.
+    let raw = owned.0;
+    std::mem::forget(owned);
+    Ok(unsafe { std::fs::File::from_raw_handle(raw as _) })
 }
 
 #[cfg(test)]
