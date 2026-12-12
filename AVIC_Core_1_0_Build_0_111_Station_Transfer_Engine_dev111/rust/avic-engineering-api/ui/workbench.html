@@ -687,7 +687,14 @@ body[data-theme="dark"] .home-tool:hover{background:#383838}
 .wb-menu>summary{border-radius:0!important;background:transparent!important;box-shadow:none!important}
 .wb-menu:hover>summary,.wb-menu[open]>summary{background:#dce8f2!important;border-color:#aabccc!important;color:#183d5b}
 .wb-menu-popup button{display:flex;align-items:center;gap:9px}
-.wb-menu-popup button:before{content:"";width:13px;height:13px;flex:none;border:1px solid #9aabba;background:linear-gradient(#fff,#e3eaf0)}
+.wb-menu-popup button:before{content:"";width:15px;flex:none;text-align:center;font-size:13px;font-weight:700;line-height:15px;color:#527a9a;border:0;background:none}
+.wb-menu-popup button[data-menu-action="open-project"]:before{content:"▣";color:#c28a36}
+.wb-menu-popup button[data-menu-action="refresh"]:before{content:"↻";color:#39836b}
+.wb-menu-popup button[data-menu-action="focus-search"]:before{content:"⌕";color:#4e83b2}
+.wb-menu-popup button[data-menu-action="inspector"]:before{content:"▤";color:#7b70a8}
+.wb-menu-popup button[data-menu-action="watch"]:before{content:"◉";color:#39836b}
+.wb-menu-popup button[data-menu-action="journal"]:before{content:"▤";color:#b8793e}
+.wb-menu-popup button[data-menu-action="about"]:before{content:"ⓘ";color:#4e83b2}
 .wb-menu-popup button:hover{background:#d9e8f4!important;color:#183d5b}
 .classic-nav .tree-row .glyph{color:#59758e}
 .classic-nav .tree-row .glyph[data-kind="project"],
@@ -724,9 +731,9 @@ body[data-theme="dark"] .wb-menu:hover>summary,body[data-theme="dark"] .wb-menu[
   <nav class="menus" aria-label="Меню Workbench">
     <details class="wb-menu"><summary>Файл</summary><div class="wb-menu-popup"><button data-menu-action="open-project">Открыть проект…</button><button data-menu-action="refresh">Обновить проект</button></div></details>
     <details class="wb-menu"><summary>Правка</summary><div class="wb-menu-popup"><button data-menu-action="focus-search">Найти в дереве…</button></div></details>
-    <details class="wb-menu"><summary>Поиск</summary><div class="wb-menu-popup"><button data-menu-action="focus-search">Find in Nav…</button></div></details>
+    <details class="wb-menu"><summary>Поиск</summary><div class="wb-menu-popup"><button data-menu-action="focus-search">Найти в дереве…</button></div></details>
     <details class="wb-menu"><summary>Закладки</summary><div class="wb-menu-popup"><span class="menu-note">Нет закладок</span></div></details>
-    <details class="wb-menu"><summary>Инструменты</summary><div class="wb-menu-popup"><button data-menu-action="refresh">Refresh Project</button></div></details>
+    <details class="wb-menu"><summary>Инструменты</summary><div class="wb-menu-popup"><button data-menu-action="refresh">Обновить проект</button></div></details>
     <details class="wb-menu"><summary>Окно</summary><div class="wb-menu-popup"><button data-menu-action="inspector">Свойства объекта</button><button data-menu-action="watch">Наблюдение</button><button data-menu-action="journal">Журнал событий</button></div></details>
     <details class="wb-menu"><summary>Справка</summary><div class="wb-menu-popup"><button data-menu-action="about">О программе AVIC</button></div></details>
   </nav>
