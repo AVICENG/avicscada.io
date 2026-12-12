@@ -1,6 +1,6 @@
 # AVIC Identity Store — Security Hardening Review
 
-Status: verified source review; remediation not yet implemented.
+Status: source review plus initial AES-GCM primitive added; OS key-provider integration and durable-store integration remain unimplemented.
 
 ## Verified protections in the current Rust source
 
@@ -23,8 +23,8 @@ File reviewed: `rust/avic-security-core/src/identity_store.rs`.
 
 ## Required remediation sequence
 
-- Define one Rust SecretStore interface with AES-256-GCM authenticated encryption, versioned envelopes, nonce uniqueness, key rotation, and fail-closed authentication errors.
-- Keep the encryption key outside the encrypted database: use OS-protected key storage (Windows DPAPI/CNG or an approved service identity; Linux kernel keyring/TPM-backed or a documented protected service key). Never store the wrapping key beside the ciphertext.
+- Complete and test the Rust SecretStore interface already started in `src/secret_store.rs`; verify nonce generation, key rotation, malformed-envelope handling, and authenticated context.
+- Implement a production key provider that keeps encryption keys outside the encrypted database: use OS-protected key storage (Windows DPAPI/CNG or an approved service identity; Linux kernel keyring/TPM-backed or a documented protected service key). Never store the wrapping key beside the ciphertext.
 - Add Windows DACL creation and verification for database, lock, temporary files, and parent directory; fail closed if ACLs are broader than the service identity and approved administrators.
 - Add Linux ownership/mode and symlink/reparse-point protections; avoid following attacker-controlled paths.
 - Test tampering, wrong key, missing key, nonce handling, rotation, permission denial, crash during atomic replace, and cross-platform recovery.
