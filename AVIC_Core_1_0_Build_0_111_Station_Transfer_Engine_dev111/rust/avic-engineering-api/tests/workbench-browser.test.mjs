@@ -26,6 +26,8 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
   assert.match(html, /<div class="shell">/);
   assert.match(html, /data-menu-action="open-project"/);
   assert.match(html, /id="navPaletteSplitter" role="separator"/);
+  assert.match(html, /data-dock="inspector"/);
+  assert.match(html, /function switchDock\(tab\)/);
   assert.match(html, /avic-nav-palette-splitter/);
   assert.match(html, /class="property-sheet-view"/);
   assert.match(html, /class AvicWidget/);
@@ -81,11 +83,17 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
       deviceScaleFactor: 1,
     });
     page.on("pageerror", (error) => pageErrors.push(error.message));
+    await page.route("**/api/v1/projects/site-a/tree/children?*", async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ total: 1, nodes: [{ node_id: "application/scada-app", parent_id: "project/site-a", kind: "application", display_name: "SCADA", has_children: true, config_state: "structural", object_revision: 1, project_revision: 1, capabilities: [] }] }) });
+    });
     await page.goto(`http://127.0.0.1:${address.port}/workbench`, {
       waitUntil: "domcontentloaded",
     });
     await page.locator(".shell").waitFor();
     await page.locator(".home-workspace").waitFor();
+    await page.locator("#projectId").fill("site-a");
+    await page.locator("#loadProject").click();
+    await page.locator("#tree .tree-row").filter({ hasText: "SCADA" }).waitFor();
     assert.equal(await page.locator(".home-tool").count(), 5);
     assert.equal(await page.locator(".right-pane, #rightMenu, .right-menu").count(), 0);
     const homeRadius = await page.locator(".home-tool").first().evaluate((element) => getComputedStyle(element).borderRadius);
@@ -137,6 +145,10 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
     assert.equal(await page.locator("html").getAttribute("lang"), "en");
     await page.locator("#languageToggle").click();
     assert.equal(await page.locator("html").getAttribute("lang"), "ru");
+
+    await page.locator('[data-dock="inspector"]').click();
+    assert.equal(await page.locator("#dockContent #inspector").count(), 1);
+    assert.equal(await page.locator("#canvas #inspector").count(), 0);
 
     await page.locator('[data-dock="watch"]').click();
     assert.match(await page.locator("#dockContent").innerText(), /Выберите станцию/);
