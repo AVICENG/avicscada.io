@@ -44,6 +44,19 @@
 - PR #261 исправляет форматирование BACnet CMakeLists, но не подтверждает CMake configure/build или E2E; в истории есть как успешный, так и неуспешный Architecture Gate. Не повышать BACnet readiness.
 - BACnet/IP и Modbus TCP развивать параллельно. Следующие gates: simulator E2E read, typed quality/status, затем Rust-authorized write + ACK + независимый readback. BACnet MS/TP остаётся отдельным worker и не должен теряться.
 
+### Дополнительные открытые PR-цепочки — изолированы до переноса
+
+На 2026-12-12 GitHub вернул первую страницу из 100 открытых PR. Это не один готовый релиз: значительная часть PR образует длинные stacked-цепочки, а некоторые начинаются от старых веток.
+
+- **Workbench Watch:** #214 основан на Workbench-ветке #212; #216 и #217 продолжают Runtime Watch / Device Manager. Сохранить UI и API изменения, но не сливать цепочку целиком: #212 сильно разошёлся с текущей базой #213.
+- **Discovery:** #219 содержит Host Owner BACnet/IP discovery, но основан на закрытой старой ветке #218. #226 продолжает persistence; #220/#221 — отдельная цепочка Discovery Inbox API/storage от Device Manager. #231 — Network/Driver Managers на базе #219. Переносить в #213 по вертикальным срезам, не менять корень проекта на старую ветку.
+- **Station schema / Network config:** #233/#234 добавляют schema versioning; #236 → #237 → #238 строят typed NetworkConfig, API и host inventory. Это пока отдельная цепочка; поля UI остаются read-only, пока нет полного authorized Save/Apply/CAS/audit/readback.
+- **Modbus write:** #215 основан на #213 и содержит simulator/write/readback workstream, но текущий HEAD должен пройти повторный Rust admission, C Worker, ACK и независимый readback gate. Наличие PR или старых тестов не разрешает включать запись.
+- **Security / Users:** #241 → #242 → #244 → #246 → #247 → #248 → #249 → #250 → #251 → #252 → #253 → #254 → #255 → #256 → #257 — отдельная stacked-цепочка object permissions, persistent identity, role delegation, User Manager, sessions и HTTPS. Сохранять как security workstream; интегрировать после проверки совместимости с текущим Engineering Host. SEC-12 Windows IdentityStore остаётся незакрытым.
+- **Прямые в main Draft:** #258 (security baseline docs) и #261 (BACnet CMake formatting) не являются готовыми к merge. #261 не доказывает CMake configure/build или driver E2E.
+
+Правило для всех этих веток: не удалять их из Git и не закрывать автоматически только из-за возраста; перед закрытием проверить downstream PR и уникальные коммиты. Новую работу выполнять только в выбранной линии #213 либо в одном согласованном feature branch, а не создавать ещё один параллельный root.
+
 ## 3. Изоляция дублирующих и устаревших веток
 
 - PR #262 закрыт как дублирующий трёх-crate foundation skeleton: основная линия уже содержит шесть crates. На exact HEAD `9626b30965d41336e592162677142ff19c59fdf6` Architecture Gate завершился failure в двух запусках, а Rust workspace jobs завершились failure на Linux и Windows. Ветка и 11 commits сохранены как архив; не интегрировать и не развивать второй foundation.
