@@ -649,6 +649,89 @@ static json_t *handle_read(worker_t *w, json_t *payload, const char **kind) {
     return response;
 }
 
+static json_t *handle_write(worker_t *w, json_t *payload, const char **kind) {
+    json_int_t port, unit, timeout, function, address;
+    const char *protocol = get_string(payload, "protocol");
+    const char *point_id = get_string(payload, "point_id");
+    json_t *value = json_object_get(payload, "value");
+    if (!protocol || !transport_supported(protocol) || strcmp(protocol, w->protocol) != 0)
+        return error_payload("PROTOCOL_SCOPE_MISMATCH", "Write transport does not match this dedicated Modbus Worker executable");
+    if (strcmp(w->protocol, "modbus-tcp") != 0) {
+        *kind = "write_error";
+        return error_payload("WRITE_TRANSPORT_UNSUPPORTED", "Modbus RTU point writes remain disabled until inherited-lease write support is implemented");
+    }
+    const char *host = get_string(payload, "host");
+    if (!host || strcmp(host, w->host) != 0
+        || !get_int(payload, "port", &port) || port != w->port) {
+        *kind = "write_error";
+        return error_payload("WRITE_ENDPOINT_MISMATCH", "Write endpoint does not match the configured Modbus TCP host and port");
+    }
+    if (!get_int(payload, "unit_id", &unit) || unit < 1 || unit > 247
+        || !unit_id_allowed(w, (int)unit)) {
+        *kind = "write_error";
+        return error_payload("WRITE_UNIT_ID_NOT_ALLOWED", "Write Unit ID is outside the configured device scope");
+    }
+    if (!get_int(payload, "timeout_ms", &timeout) || timeout != w->timeout_ms) {
+        *kind = "write_error";
+        return error_payload("WRITE_TIMEOUT_MISMATCH", "Write timeout does not match the configured Worker timeout");
+    }
+    if (!get_int(payload, "function", &function)
+        || !get_int(payload, "address", &address)
+        || address < 0 || address > 65535) {
+        *kind = "write_error";
+        return error_payload("INVALID_WRITE_ADDRESS", "Write function or address is missing or out of range");
+    }
+    if (!point_id || !*point_id || strlen(point_id) > 128
+        || strpbrk(point_id, "\r\n\t") != NULL) {
+        *kind = "write_error";
+        return error_payload("INVALID_POINT_ID", "Write point identity is missing or invalid");
+    }
+    if (function != 5 && function != 6) {
+        *kind = "write_error";
+        return error_payload("WRITE_FUNCTION_UNSUPPORTED", "Only single-coil FC05 and single-register FC06 writes are enabled");
+    }
+    if ((function == 5 && !json_is_boolean(value))
+        || (function == 6 && (!json_is_integer(value)
+            || json_integer_value(value) < 0 || json_integer_value(value) > UINT16_MAX))) {
+        *kind = "write_error";
+        return error_payload("INVALID_WRITE_VALUE", "FC05 requires a boolean and FC06 requires an unsigned 16-bit integer");
+    }
+    if (!connect_modbus(w)) {
+        close_modbus(w);
+        *kind = "write_error";
+        return error_payload("CONNECTION_FAILED", "Modbus TCP transport is unavailable");
+    }
+    if (modbus_set_slave(w->modbus, (int)unit) == -1) {
+        close_modbus(w);
+        *kind = "write_error";
+        return error_payload("UNIT_ID_FAILED", "libmodbus could not select requested Unit ID");
+    }
+    int rc = function == 5
+        ? modbus_write_bit(w->modbus, (int)address, json_is_true(value) ? 1 : 0)
+        : modbus_write_register(w->modbus, (int)address, (int)json_integer_value(value));
+    if (rc != 1) {
+        int err = errno;
+        close_modbus(w);
+        char message[256];
+        snprintf(message, sizeof(message), "Modbus transport write failed (errno=%d)", err);
+        *kind = "write_error";
+        return error_payload("MODBUS_WRITE_FAILED", message);
+    }
+    json_t *result = json_object();
+    if (!result
+        || json_object_set_new(result, "transport_ok", json_true()) != 0
+        || json_object_set_new(result, "function", json_integer(function)) != 0
+        || json_object_set_new(result, "address", json_integer(address)) != 0
+        || json_object_set(result, "value", value) != 0
+        || json_object_set_new(result, "point_id", json_string(point_id)) != 0) {
+        if (result) json_decref(result);
+        *kind = "write_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to construct Modbus write acknowledgement");
+    }
+    *kind = "write_result";
+    return result;
+}
+
 static json_t *make_response(worker_t *w, json_t *request, const char *kind, json_t *payload) {
     json_t *response = json_deep_copy(request);
     if (!response) return NULL;
@@ -736,7 +819,9 @@ static int process(worker_t *w, json_t *request) {
                     "driver_id", driver_id,
                     "package_version", "0.1.0",
                     "ipc_contract_version", "1.0",
-                    "capabilities", json_pack("[s,s,s]", "point.read", "diagnostics.read", "device.discover"));
+                    "capabilities", strcmp(AVIC_MODBUS_WORKER_DRIVER_ID, "modbus-tcp") == 0
+                        ? json_pack("[s,s,s,s]", "point.read", "point.write", "diagnostics.read", "device.discover")
+                        : json_pack("[s,s,s]", "point.read", "diagnostics.read", "device.discover"));
             }
         }
     } else if (strcmp(kind, "heartbeat") == 0) {
@@ -835,7 +920,7 @@ configure_done:
     } else if (strcmp(kind, "start") == 0) {
         if (!w->configured) response_payload = error_payload("CONFIGURE_REQUIRED", "Configure worker first");
         else { w->started = 1; response_kind = "status";
-               response_payload = json_pack("{s:s,s:b}", "state", "RUNNING", "write_supported", 0); }
+               response_payload = json_pack("{s:s,s:b}", "state", "RUNNING", "write_supported", strcmp(w->protocol, "modbus-tcp") == 0); }
     } else if (strcmp(kind, "discover") == 0) {
         if (!w->started) response_payload = error_payload("DRIVER_NOT_RUNNING", "Worker is not running");
         else if (contains_secret_key(payload)) response_payload = error_payload("SECRET_IN_REQUEST", "Secret field rejected");
@@ -864,12 +949,15 @@ configure_done:
     } else if (strcmp(kind, "get_status") == 0) {
         response_kind = "status";
         response_payload = json_pack("{s:s,s:b,s:b}", "state", w->started ? "RUNNING" : "STOPPED",
-                                     "configured", w->configured, "write_supported", 0);
+                                     "configured", w->configured, "write_supported",
+                                      w->configured && strcmp(w->protocol, "modbus-tcp") == 0);
     } else if (strcmp(kind, "shutdown") == 0) {
         response_payload = error_payload("STOP_ACK_REQUIRED",
             "Legacy uncorrelated shutdown is forbidden; use STOP v1");
     } else if (strcmp(kind, "write") == 0 || strcmp(kind, "write_point") == 0) {
-        response_payload = error_payload("WRITE_DISABLED", "Field writes are disabled in Worker v1");
+        if (!w->started) response_payload = error_payload("DRIVER_NOT_RUNNING", "Worker is not running");
+        else if (contains_secret_key(payload)) response_payload = error_payload("SECRET_IN_REQUEST", "Secret field rejected");
+        else response_payload = handle_write(w, payload, &response_kind);
     } else {
         response_payload = error_payload("UNKNOWN_COMMAND", "Unsupported IPC command");
     }

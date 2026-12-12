@@ -151,7 +151,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 
   find_library(AVIC_TEST_UUID_LIBRARY NAMES uuid REQUIRED)
   add_executable(avic-modbus-discovery-ipc-tests tests/test_discovery_ipc.c)
-  target_link_libraries(avic-modbus-discovery-ipc-tests PRIVATE ${JANSSON_TARGET} ${AVIC_TEST_UUID_LIBRARY})
+  target_link_libraries(avic-modbus-discovery-ipc-tests PRIVATE ${JANSSON_TARGET} ${AVIC_TEST_UUID_LIBRARY} ${LIBMODBUS_TARGET})
   target_compile_options(avic-modbus-discovery-ipc-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_test(NAME modbus-tcp-simulator-discovery-ipc
     COMMAND avic-modbus-discovery-ipc-tests
