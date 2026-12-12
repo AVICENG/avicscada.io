@@ -244,7 +244,9 @@ impl EngineeringTreeReadService {
         // Match the untrusted HTTP query bounds before loading or projecting data.
         // A zero or oversized limit must never turn into an unbounded authorized search.
         if limit == 0 || limit > MAX_PAGE_SIZE {
-            return Err(EngineeringTreeReadError::Projection(TreeError::InvalidPageSize));
+            return Err(EngineeringTreeReadError::Projection(
+                TreeError::InvalidPageSize,
+            ));
         }
         let store = self.transactional_store()?;
         let current = store
@@ -284,7 +286,8 @@ impl EngineeringTreeReadService {
         role_ids: &BTreeSet<String>,
     ) -> Result<Vec<TreeNode>, EngineeringTreeReadError> {
         let store = self.transactional_store()?;
-        let current = store.load_current_with_security_document(&self.registry)
+        let current = store
+            .load_current_with_security_document(&self.registry)
             .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
         let Some((_generation, snapshot, _actor, Some(document))) = current else {
             return Err(EngineeringTreeReadError::MissingSecurityDocument);
@@ -294,7 +297,8 @@ impl EngineeringTreeReadService {
                 DurableProjectStoreError::NotFound(project_id.to_owned()),
             ));
         }
-        let security = document.validate()
+        let security = document
+            .validate()
             .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
         let crumbs =
             breadcrumbs_with_station_resources(&snapshot.project, &snapshot.stations, node_id)
