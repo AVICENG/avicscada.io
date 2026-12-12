@@ -120,6 +120,57 @@ body[data-theme="dark"] .quality.uncertain{color:#e0b66f}
 body[data-theme="dark"] .quality.bad,body[data-theme="dark"] .quality.comm_lost{color:#ed9690}
 #themeToggle{min-width:105px}
 
+
+/* AVIC Workbench home: compact engineering-first start surface; no right navigation rail. */
+.home-workspace{min-height:100%;max-width:1180px;margin:0 auto;padding:34px clamp(22px,4vw,58px) 28px;background:#fff}
+.home-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:24px;padding-bottom:24px;border-bottom:1px solid #e3e7eb}
+.home-kicker,.home-section-label{display:block;color:#718091;font-size:10px;font-weight:700;letter-spacing:1.15px}
+.home-kicker span{padding:0 5px;color:#b1bac3}
+.home-heading h1{margin:10px 0 6px;font-size:27px;line-height:1.2;font-weight:600;letter-spacing:-.55px;color:#202c38}
+.home-heading p{margin:0;color:#697887;font-size:13px}
+.home-state{display:flex;align-items:center;gap:7px;margin-top:8px;padding:7px 10px;border:1px solid #dfe5ea;background:#fafbfd;color:#697887;font-size:11px;white-space:nowrap}
+.home-state .dot{margin:0;background:#b58a43}
+.home-project{display:flex;align-items:center;justify-content:space-between;gap:22px;margin:23px 0 28px;padding:20px 23px;border:1px solid #d9e1e8;border-left:3px solid #456b8c;background:linear-gradient(100deg,#f5f8fb 0%,#fbfcfd 70%,#fff 100%)}
+.home-project-copy{max-width:620px}
+.home-project h2{margin:7px 0 5px;font-size:17px;font-weight:600;color:#263746}
+.home-project p{margin:0;color:#687887;font-size:12px;line-height:1.55}
+.home-project-mark{width:54px;height:54px;display:grid;place-items:center;border:1px solid #dce4eb;background:#fff;color:#547493;flex:none}
+.home-project-mark svg{width:34px;height:34px}
+.home-section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:11px}
+.home-section-head h2{margin:5px 0 0;font-size:15px;font-weight:600;color:#2b3742}
+.home-section-note{font-size:10px;color:#8995a0}
+.home-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px solid #e2e6ea;border-left:1px solid #e2e6ea}
+.home-tool{min-width:0;min-height:67px;display:flex;align-items:center;gap:12px;padding:11px 13px;border:0;border-right:1px solid #e2e6ea;border-bottom:1px solid #e2e6ea;background:#fff;text-align:left}
+.home-tool:hover,.home-tool:focus-visible{background:#f4f7fa;outline:none}
+.home-tool:focus-visible{box-shadow:inset 0 0 0 2px #6d8eaa}
+.home-tool-icon{width:34px;height:34px;display:grid;place-items:center;flex:none;border:1px solid #dce3e9;background:#f7f9fb;color:#466986;font-size:16px;font-weight:650}
+.home-tool>span:nth-child(2){min-width:0;display:flex;flex-direction:column;gap:3px}
+.home-tool strong{font-size:12px;font-weight:600;color:#2c3945}
+.home-tool small{font-size:10px;color:#788693;white-space:normal}
+.home-tool>b{margin-left:auto;color:#8a98a5;font-size:19px;font-weight:400}
+.home-footer{display:flex;align-items:center;gap:15px;margin-top:27px;padding-top:17px;border-top:1px solid #e5e9ed}
+.home-footer>div{display:flex;align-items:center;gap:9px;min-width:0}
+.home-footer>div>strong{color:#8ba0b2;font-size:17px;font-weight:500;font-variant-numeric:tabular-nums}
+.home-footer span{display:flex;flex-direction:column;gap:2px}
+.home-footer b{font-size:10px;color:#435260;font-weight:600}
+.home-footer small{font-size:9px;color:#8a96a1}
+.home-footer>i{height:1px;flex:1;background:#e2e7eb}
+body[data-theme="dark"] .home-workspace{background:#20272e}
+body[data-theme="dark"] .home-heading{border-color:#3a4651}
+body[data-theme="dark"] .home-heading h1,body[data-theme="dark"] .home-project h2,body[data-theme="dark"] .home-section-head h2,body[data-theme="dark"] .home-tool strong{color:#e0e6eb}
+body[data-theme="dark"] .home-heading p,body[data-theme="dark"] .home-project p,body[data-theme="dark"] .home-tool small{color:#a7b3bd}
+body[data-theme="dark"] .home-project{background:linear-gradient(100deg,#263440,#242c33);border-color:#3e4c58}
+body[data-theme="dark"] .home-project-mark,body[data-theme="dark"] .home-tool-icon{background:#28333d;border-color:#46535e;color:#a6c1d8}
+body[data-theme="dark"] .home-state{background:#28323b;border-color:#46535e;color:#aab6c0}
+body[data-theme="dark"] .home-tools,body[data-theme="dark"] .home-tool{border-color:#3a4651}
+body[data-theme="dark"] .home-tool{background:#20272e}
+body[data-theme="dark"] .home-tool:hover{background:#2b3945}
+body[data-theme="dark"] .home-footer{border-color:#3a4651}
+body[data-theme="dark"] .home-footer b{color:#c6d0d8}
+body[data-theme="dark"] .home-footer small{color:#8e9ba6}
+body[data-theme="dark"] .home-footer>i{background:#3a4651}
+@media(max-width:760px){.home-workspace{padding:22px 16px}.home-heading{display:block}.home-state{display:inline-flex;margin-top:15px}.home-heading h1{font-size:22px}.home-tools{grid-template-columns:1fr}.home-section-note{display:none}.home-footer{gap:7px}.home-footer>i{min-width:8px}.home-footer small{display:none}}
+
 </style>
 
 
@@ -228,7 +279,7 @@ body[data-theme="dark"] .property-sheet-table tbody tr:hover{background:#344e67}
   <div class="splitter splitter-left" id="leftSplitter" role="separator" aria-label="Изменить ширину дерева" aria-orientation="vertical" tabindex="0"></div>
   <section class="pane center">
     <div class="workspace-tabs"><div class="tab active" id="activeTab">Главная</div></div>
-    <div class="canvas" id="canvas"><div class="welcome"><div class="welcome-inner"><div class="welcome-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M5 24 13 7h6l8 17h-6l-2-5h-7l-2 5z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 15h6" stroke="currentColor" stroke-width="1.8"/></svg></div><h1>Engineering Workbench</h1><p>Единая инженерная среда AVIC. Выберите проект в навигаторе, чтобы открыть структуру станции, сети, драйверы, устройства и точки.</p><div class="quick"><button data-view="logic">FBD / Logic</button><button data-view="graphics">Мнемосхемы</button><button data-view="history">История и тренды</button><button data-view="alarms">Аварии и события</button></div></div></div></div>
+    <div class="canvas" id="canvas"><section class="home-workspace"><div class="home-heading"><div><div class="home-kicker">AVIC ENGINEERING PLATFORM <span>·</span> RUST CORE</div><h1>Engineering Workbench</h1><p>Инженерная среда для конфигурации станции, сетей, устройств, точек и прикладной логики.</p></div><div class="home-state"><i class="dot"></i><span>Ожидание выбора проекта</span></div></div><section class="home-project"><div class="home-project-copy"><span class="home-section-label">НАЧАЛО РАБОТЫ</span><h2>Откройте инженерный проект</h2><p>Введите Project ID в верхней панели и нажмите Open. Структура проекта появится в Nav слева.</p></div><div class="home-project-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="M6 13h14l4 4h18v21H6zM6 13V9h15l4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="miter"/></svg></div></section><div class="home-section-head"><div><span class="home-section-label">ИНЖЕНЕРНЫЕ ПРЕДСТАВЛЕНИЯ</span><h2>Рабочие инструменты</h2></div><span class="home-section-note">Открываются в этой рабочей области</span></div><div class="home-tools"><button class="home-tool" data-view="logic"><span class="home-tool-icon">ƒx</span><span><strong>FBD / Logic</strong><small>Функциональные блоки и связи</small></span><b>›</b></button><button class="home-tool" data-view="graphics"><span class="home-tool-icon">▧</span><span><strong>Мнемосхемы</strong><small>Графические страницы станции</small></span><b>›</b></button><button class="home-tool" data-view="alarms"><span class="home-tool-icon">!</span><span><strong>Аварии и события</strong><small>Состояния и подтверждения</small></span><b>›</b></button><button class="home-tool" data-view="history"><span class="home-tool-icon">⌁</span><span><strong>История и тренды</strong><small>Архивные значения точек</small></span><b>›</b></button><button class="home-tool" data-view="schedule"><span class="home-tool-icon">▦</span><span><strong>Расписания</strong><small>Календарь и временные правила</small></span><b>›</b></button></div><div class="home-footer"><div><strong>01</strong><span><b>Проект</b><small>Откройте Project ID</small></span></div><i></i><div><strong>02</strong><span><b>Станция</b><small>Выберите узел в Nav</small></span></div><i></i><div><strong>03</strong><span><b>Работа</b><small>Откройте нужное представление</small></span></div></div></section></div>
     <div class="dock-splitter" id="dockSplitter" role="separator" aria-label="Изменить высоту нижней панели" aria-orientation="horizontal" tabindex="0"></div>
     <section class="dock" id="bottomDock">
       <div class="dock-head"><button class="dock-tab active" data-dock="inspector">Инспектор</button><button class="dock-tab" data-dock="watch">Наблюдение</button><button class="dock-tab" data-dock="journal">Журнал</button><div class="dock-tools"><button class="icon-btn" id="refreshWatch" title="Обновить точки" hidden>↻</button><button class="icon-btn" id="collapseDock" title="Свернуть нижнюю панель">−</button></div></div>
