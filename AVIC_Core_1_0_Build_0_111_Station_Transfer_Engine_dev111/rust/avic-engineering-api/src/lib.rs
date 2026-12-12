@@ -32,7 +32,7 @@ use axum::{
     extract::{Path, Query, Request, State},
     http::{header, HeaderName, HeaderValue, StatusCode},
     middleware::{self, Next},
-    response::{IntoResponse, Response},
+    response::{Html, IntoResponse, Response},
     routing::{get, post},
     Extension, Json, Router,
 };
@@ -44,6 +44,12 @@ use std::{
     time::Duration,
 };
 use tokio::{sync::Semaphore, task, time};
+
+const WORKBENCH_HTML: &str = include_str!("../ui/workbench.html");
+
+async fn workbench() -> Html<&'static str> {
+    Html(WORKBENCH_HTML)
+}
 
 const MAX_QUERY_TEXT_BYTES: usize = 256;
 const MAX_NODE_ID_BYTES: usize = 512;
@@ -713,6 +719,7 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
     };
 
     let mut router = Router::new()
+        .route("/workbench", get(workbench))
         .route("/api/v1/projects/:project_id/tree/children", get(children))
         .route("/api/v1/projects/:project_id/tree/search", get(search))
         .route(
@@ -2661,5 +2668,28 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    #[tokio::test]
+    async fn authenticated_workbench_route_serves_native_html_shell() {
+        let (app, _root) = fixture_router();
+        let response = authorized(app)
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/workbench")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 128 * 1024).await.unwrap();
+        let html = String::from_utf8(body.to_vec()).unwrap();
+        assert!(html.contains("<title>AVIC — Engineering Workbench</title>"));
+        assert!(html.contains("id=\"treeSearch\""));
+        assert!(html.contains("id=\"contextMenu\""));
+        assert!(html.contains("id=\"inspector\""));
+        assert!(html.contains("id=\"languageToggle\""));
+    }
     }
 }
