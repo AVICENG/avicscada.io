@@ -859,6 +859,45 @@ html,body,.shell{background:#fff!important;color:var(--avic-ink)}
 .nav-palette-splitter:focus-visible{outline:2px solid #3288c2;outline-offset:-2px}
 #navigatorPanel .tree{flex:1;min-height:0;overflow:auto}
 #palettePanel .palette-empty{flex:1;min-height:0;overflow:auto}
+</style><style id="avic-niagara-color-and-dock-refinement">
+/* Reference pass: Niagara Workbench uses white surfaces, restrained chrome and meaningful icon/state color. */
+:root{--dock-height:230px;--avic-blue:#287db5;--avic-border:#c9cdd2;--avic-text:#252a30}
+html,body,.shell,.body,.center,.pane,.left-pane,.canvas,.dock,.dock-content,.home-workspace{background:#fff!important;color:var(--avic-text)!important}
+.top,.toolbar,.workspace-tabs,.dock-head,.classic-side-head,.status,.locator-bar{background:#fff!important;color:#333!important;border-color:#d1d5d9!important}
+.locator-bar{background:#f7f8f9!important}
+.classic-side-head{background:#f5f6f7!important;color:#303942!important}
+.splitter,.nav-palette-splitter{background:#d8dadd!important}
+.splitter:hover,.nav-palette-splitter:hover,.splitter.dragging,.nav-palette-splitter.dragging{background:#79acd0!important}
+.dock-splitter{height:8px!important;min-height:8px!important;cursor:row-resize!important;background:#d6d9dc!important;border-top:1px solid #c5c9cd;border-bottom:1px solid #c5c9cd;touch-action:none;position:relative;z-index:5}
+.dock-splitter:after{content:"";position:absolute;left:calc(50% - 24px);top:2px;width:48px;height:2px;background:#92999f;border-radius:2px}
+.dock-splitter:hover,.dock-splitter.dragging{background:#b8d5e9!important}
+.dock-splitter:hover:after,.dock-splitter.dragging:after{background:#287db5}
+.dock-tab{border-radius:0!important;background:#fff!important;color:#505860!important}
+.dock-tab.active{background:#fff!important;color:#176da7!important;border-bottom:2px solid #287db5!important}
+.dock-content{background:#fff!important}
+.workspace-tabs .tab{background:#fff!important;color:#535b63!important}
+.workspace-tabs .tab.active{background:#fff!important;color:#176da7!important;border-top:2px solid #287db5!important}
+.toolbar .tool-button,.toolbar>button{background:transparent!important;border:1px solid transparent!important;box-shadow:none!important;border-radius:0!important}
+.toolbar .tool-button svg{width:17px;height:17px;fill:none;stroke:currentColor!important;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.toolbar #refresh{color:#2c83b9!important}
+.toolbar [data-view="logic"]{color:#8256a5!important}
+.toolbar [data-view="graphics"]{color:#26936c!important}
+.toolbar [data-view="alarms"]{color:#d34b45!important}
+.toolbar [data-view="history"]{color:#2587a8!important}
+.toolbar [data-view="schedule"]{color:#bd8a2d!important}
+.toolbar #toolbarProperties{color:#3475b5!important}
+.toolbar #toolbarWatch{color:#27936f!important}
+.toolbar .tool-button:hover,.toolbar>button:hover{background:#f1f5f8!important;border-color:#d6dce1!important}
+.toolbar .tool-button:active,.toolbar .tool-button[aria-pressed="true"]{background:#e5f1f9!important}
+.project-field input{background:#fff!important;border:1px solid #c7cdd2!important;border-radius:0!important}
+.primary{background:#eaf3f9!important;border:1px solid #b9d1e2!important;color:#1c6598!important;border-radius:0!important}
+.home-kicker,.home-section-label{color:#287db5!important}
+.home-tool{background:#fff!important;border:1px solid #d6dade!important;border-radius:0!important}
+.home-tool:hover{background:#f5f9fc!important;border-color:#a9c8dd!important}
+.tree-row.selected{background:#e5f1f9!important;color:#165f91!important}
+.context-menu{background:#fff!important;border:1px solid #cbd1d6!important;box-shadow:0 3px 10px #0002!important;border-radius:0!important}
+.context-menu button:hover{background:#eaf3f9!important}
+@media(max-width:760px){.dock-splitter{height:10px!important;min-height:10px!important}.dock-splitter:after{left:calc(50% - 28px);width:56px}}
 </style></head>
 <body>
 <div class="shell">
