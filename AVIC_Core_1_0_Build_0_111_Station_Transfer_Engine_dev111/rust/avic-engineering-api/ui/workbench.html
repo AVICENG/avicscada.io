@@ -992,6 +992,37 @@ html,body,.shell,.body,.center,.left-pane,.canvas,.dock,.dock-content{background
  .dock-head{height:30px!important;min-height:30px!important;padding:0 4px!important}
  .dock-tab{height:26px!important;padding:0 7px!important;font-size:11px!important}
 }
+</style><style id="avic-tridium-workbench-layout-correction">
+:root{--left:250px;--dock-height:165px;--splitter:3px}
+.body.sidebar-hidden{grid-template-columns:0 0 minmax(0,1fr)!important}
+.left-pane{min-width:0!important;min-height:0!important}
+.side-panel[hidden],#navPaletteSplitter[hidden]{display:none!important}
+.classic-side-head{display:flex;align-items:center;gap:6px;min-height:25px!important;height:25px!important;padding:0 6px!important}
+.side-head-actions{display:flex;align-items:center;gap:2px;margin-left:auto}
+.side-control{width:19px;height:19px;padding:0!important;border:0!important;border-radius:0!important;background:transparent!important;color:#666!important;font-size:14px;line-height:18px}
+.side-control:hover{background:#e5edf3!important;color:#245e86!important}
+.classic-nav{min-height:80px!important}.classic-palette{min-height:70px!important}
+.nav-palette-splitter{touch-action:none;cursor:row-resize}
+.center{grid-template-rows:30px minmax(0,1fr) 4px minmax(0,var(--dock-height))!important}
+.center.dock-collapsed{grid-template-rows:30px minmax(0,1fr) 0 30px!important}
+.center.dock-collapsed .dock-splitter{display:none!important}
+.dock-head{height:30px!important;min-height:30px!important}
+@media(max-width:650px){
+ .shell{grid-template-rows:42px 44px minmax(0,1fr) 22px!important}
+ .top{gap:4px;padding:0 5px!important}.brand{min-width:0!important}.brand strong{font-size:12px}
+ .menus{min-width:0;overflow:visible}.menus button{padding:3px 4px!important;font-size:10px}
+ .top-actions{gap:2px!important}.top-actions #themeToggle{display:none}
+ .toolbar{height:44px!important;min-height:44px!important;overflow-x:auto;flex-direction:row!important;align-items:center!important;justify-content:flex-start!important;white-space:nowrap;padding:2px 5px!important}
+ .project-field input{width:88px!important}
+ .body{grid-template-columns:minmax(112px,var(--mobile-left,34vw)) 3px minmax(0,1fr)!important}
+ .left-pane,.left-pane .side-panel{min-width:0!important}
+ .center{grid-template-rows:27px minmax(0,1fr) 4px minmax(72px,18dvh)!important}
+ .center.dock-collapsed{grid-template-rows:27px minmax(0,1fr) 0 30px!important}
+ .dock-head{height:29px!important;min-height:29px!important;padding:0 3px!important}
+ .dock-tab{height:25px!important;padding:0 6px!important;font-size:10px!important}
+ .classic-side-head{font-size:10px!important;padding:0 4px!important}
+ .side-control{width:17px!important;height:17px!important}
+}
 </style></head>
 <body>
 <div class="shell">
@@ -1003,7 +1034,7 @@ html,body,.shell,.body,.center,.left-pane,.canvas,.dock,.dock-content{background
     <details class="wb-menu"><summary>Поиск</summary><div class="wb-menu-popup"><button data-menu-action="focus-search">Найти в дереве…</button></div></details>
     <details class="wb-menu"><summary>Закладки</summary><div class="wb-menu-popup"><span class="menu-note">Нет закладок</span></div></details>
     <details class="wb-menu"><summary>Инструменты</summary><div class="wb-menu-popup"><button data-menu-action="refresh">Обновить проект</button></div></details>
-    <details class="wb-menu"><summary>Окно</summary><div class="wb-menu-popup"><button data-menu-action="inspector">Свойства объекта</button><button data-menu-action="watch">Наблюдение</button><button data-menu-action="journal">Журнал событий</button></div></details>
+    <details class="wb-menu"><summary>Окно</summary><div class="wb-menu-popup"><button data-menu-action="inspector">Свойства объекта</button><button data-menu-action="watch">Наблюдение</button><button data-menu-action="journal">Журнал событий</button><button data-menu-action="toggle-nav">Показать / скрыть Дерево</button><button data-menu-action="toggle-palette">Показать / скрыть Палитру</button><button data-menu-action="toggle-sidebar">Показать / скрыть боковые панели</button><button data-menu-action="toggle-console">Показать / скрыть Консоль</button></div></details>
     <details class="wb-menu"><summary>Справка</summary><div class="wb-menu-popup"><button data-menu-action="about">О программе AVIC</button></div></details>
   </nav>
   <div class="top-actions"><button id="toggleSidebar" title="Показать или скрыть боковую панель" aria-label="Показать или скрыть боковую панель" aria-expanded="true">Панели</button><button id="themeToggle" title="Переключить тему" aria-label="Переключить тему">Тема: светлая</button><button id="languageToggle" title="Switch language">EN</button></div>
@@ -1018,9 +1049,9 @@ html,body,.shell,.body,.center,.left-pane,.canvas,.dock,.dock-content{background
 <main class="body">
   <aside class="pane left-pane">
     <div class="classic-side-tools"><button class="icon-btn" id="collapseTree" title="Свернуть дерево">−</button></div>
-    <section id="navigatorPanel" class="side-panel classic-nav"><div class="classic-side-head"><span>Дерево</span><span id="treeCount">Инженерная структура</span></div><div class="tree-search"><input id="treeSearch" placeholder="Поиск по дереву…" aria-label="Поиск по дереву"></div><div class="tree" id="tree"><div class="tree-empty">Enter a Project ID and open the project</div></div></section>
+    <section id="navigatorPanel" class="side-panel classic-nav"><div class="classic-side-head"><span>Дерево</span><span id="treeCount">Инженерная структура</span><span class="side-head-actions"><button class="side-control" data-panel-action="maximize-nav" title="Развернуть / восстановить">□</button><button class="side-control" data-panel-action="close-nav" title="Закрыть панель">×</button></span></div><div class="tree-search"><input id="treeSearch" placeholder="Поиск по дереву…" aria-label="Поиск по дереву"></div><div class="tree" id="tree"><div class="tree-empty">Enter a Project ID and open the project</div></div></section>
     <div class="nav-palette-splitter" id="navPaletteSplitter" role="separator" aria-label="Изменить высоту дерева и палитры" aria-orientation="horizontal" tabindex="0"></div>
-    <section id="palettePanel" class="side-panel palette-panel classic-palette"><div class="classic-side-head"><span>Палитра</span><span class="classic-side-meta">Типы FBD</span></div><div class="palette-search"><input id="paletteSearch" type="search" placeholder="Найти компонент…" aria-label="Найти компонент" disabled></div><div class="palette-empty"><strong>Каталог типов FBD</strong><p>Здесь отображаются только типы, опубликованные системой типов FBD на Rust.</p><span>Каталог типов пока не подключён к Engineering API.</span></div></section>
+    <section id="palettePanel" class="side-panel palette-panel classic-palette"><div class="classic-side-head"><span>Палитра</span><span class="classic-side-meta">Типы FBD</span><span class="side-head-actions"><button class="side-control" data-panel-action="maximize-palette" title="Развернуть / восстановить">□</button><button class="side-control" data-panel-action="close-palette" title="Закрыть панель">×</button></span></div><div class="palette-search"><input id="paletteSearch" type="search" placeholder="Найти компонент…" aria-label="Найти компонент" disabled></div><div class="palette-empty"><strong>Каталог типов FBD</strong><p>Здесь отображаются только типы, опубликованные системой типов FBD на Rust.</p><span>Каталог типов пока не подключён к Engineering API.</span></div></section>
   </aside>
   <div class="splitter splitter-left" id="leftSplitter" role="separator" aria-label="Изменить ширину дерева" aria-orientation="vertical" tabindex="0"></div>
   <section class="pane center">
@@ -1097,7 +1128,7 @@ html,body,.shell,.body,.center,.left-pane,.canvas,.dock,.dock-content{background
    $("collapseTree").addEventListener("click",()=>{state.treeCollapsed=!state.treeCollapsed;body.classList.toggle("tree-collapsed",state.treeCollapsed);$("collapseTree").textContent=state.treeCollapsed?"+":"−";$("collapseTree").title=state.treeCollapsed?"Развернуть дерево":"Свернуть дерево";saveLayout()});
    const sidebarToggle=$("toggleSidebar");
    sidebarToggle.addEventListener("click",()=>{body.classList.toggle("sidebar-hidden");const open=!body.classList.contains("sidebar-hidden");sidebarToggle.setAttribute("aria-expanded",String(open));sidebarToggle.textContent=open?"Скрыть панели":"Показать панели";saveLayout()});
-   if(matchMedia("(max-width:650px)").matches){body.classList.add("sidebar-hidden");sidebarToggle.setAttribute("aria-expanded","false");sidebarToggle.textContent="Панели";document.querySelector(".center").classList.add("dock-collapsed");}
+   /* Sidebars and Console remain available on narrow screens; the user controls each pane. */
 
 
    const center=document.querySelector(".center"),dockBar=$("dockSplitter");
@@ -1118,7 +1149,7 @@ html,body,.shell,.body,.center,.left-pane,.canvas,.dock,.dock-content{background
  }
 
  function saveLayout(){try{localStorage.setItem("avic-workbench-layout",JSON.stringify({left:getComputedStyle(document.documentElement).getPropertyValue("--left").trim(),dock:getComputedStyle(document.documentElement).getPropertyValue("--dock-height").trim(),nav:getComputedStyle(document.documentElement).getPropertyValue("--nav-height").trim(),sidebarHidden:document.querySelector(".body").classList.contains("sidebar-hidden"),treeCollapsed:state.treeCollapsed,dockCollapsed:state.dockCollapsed,lang:state.lang,dockTab:state.dockTab}))}catch(_){}}
- function loadLayout(){try{const v=JSON.parse(localStorage.getItem("avic-workbench-layout")||"null");if(!v)return;if(/^\d+(px)?$/.test(v.left||""))document.documentElement.style.setProperty("--left",v.left.endsWith("px")?v.left:v.left+"px");if(/^\d+(px)?$/.test(v.dock||""))document.documentElement.style.setProperty("--dock-height",v.dock.endsWith("px")?v.dock:v.dock+"px");if(/^\d+(px|%)?$/.test(v.nav||""))document.documentElement.style.setProperty("--nav-height",v.nav);state.treeCollapsed=!!v.treeCollapsed;state.dockCollapsed=!!v.dockCollapsed;if(v.lang==="ru"||v.lang==="en")state.lang=v.lang;document.querySelector(".body").classList.toggle("tree-collapsed",state.treeCollapsed);document.querySelector(".body").classList.toggle("sidebar-hidden",!!v.sidebarHidden);document.querySelector(".center").classList.toggle("dock-collapsed",state.dockCollapsed||matchMedia("(max-width:650px)").matches);$("toggleSidebar").setAttribute("aria-expanded",String(!document.querySelector(".body").classList.contains("sidebar-hidden")));$("collapseTree").textContent=state.treeCollapsed?"+":"−";$("collapseDock").textContent=state.dockCollapsed?"+":"−";if(v.dockTab)switchDock(v.dockTab==="inspector"?"console":v.dockTab)}catch(_){}}
+ function loadLayout(){try{const v=JSON.parse(localStorage.getItem("avic-workbench-layout")||"null");if(!v)return;if(/^\d+(px)?$/.test(v.left||""))document.documentElement.style.setProperty("--left",v.left.endsWith("px")?v.left:v.left+"px");if(/^\d+(px)?$/.test(v.dock||""))document.documentElement.style.setProperty("--dock-height",v.dock.endsWith("px")?v.dock:v.dock+"px");if(/^\d+(px|%)?$/.test(v.nav||""))document.documentElement.style.setProperty("--nav-height",v.nav);state.treeCollapsed=!!v.treeCollapsed;state.dockCollapsed=!!v.dockCollapsed;if(v.lang==="ru"||v.lang==="en")state.lang=v.lang;document.querySelector(".body").classList.toggle("tree-collapsed",state.treeCollapsed);document.querySelector(".body").classList.toggle("sidebar-hidden",!!v.sidebarHidden);document.querySelector(".center").classList.toggle("dock-collapsed",state.dockCollapsed);$("toggleSidebar").setAttribute("aria-expanded",String(!document.querySelector(".body").classList.contains("sidebar-hidden")));$("collapseTree").textContent=state.treeCollapsed?"+":"−";$("collapseDock").textContent=state.dockCollapsed?"+":"−";if(v.dockTab)switchDock(v.dockTab==="inspector"?"console":v.dockTab)}catch(_){}}
  function stopWatchPolling(){if(state.watchTimer!==null){clearInterval(state.watchTimer);state.watchTimer=null}}
  function showPropertySheet(){
   $("activeTab").textContent=state.lang==="en"?"Property Sheet":"Свойства";
@@ -1540,6 +1571,10 @@ document.addEventListener("click",e=>{if(!e.target.closest("#contextMenu")&&!e.t
   if(action==="focus-search")document.getElementById("treeSearch")?.focus();
   if(action==="inspector")document.getElementById("toolbarProperties")?.click();
   if(action==="watch"||action==="journal")document.querySelector('[data-dock="'+action+'"]')?.click();
+  if(action==="toggle-console")document.getElementById("collapseDock")?.click();
+  if(action==="toggle-sidebar")document.getElementById("toggleSidebar")?.click();
+  if(action==="toggle-nav"){const p=document.getElementById("navigatorPanel");if(p)p.hidden=!p.hidden;document.getElementById("navPaletteSplitter").hidden=!!document.getElementById("navigatorPanel").hidden||!!document.getElementById("palettePanel").hidden;syncSidebars();}
+  if(action==="toggle-palette"){const p=document.getElementById("palettePanel");if(p)p.hidden=!p.hidden;document.getElementById("navPaletteSplitter").hidden=!!document.getElementById("navigatorPanel").hidden||!!document.getElementById("palettePanel").hidden;syncSidebars();}
   if(action==="about"){const tab=document.getElementById("activeTab");if(tab)tab.textContent="About AVIC Workbench";const canvas=document.getElementById("canvas");if(canvas)canvas.innerHTML='<div class="selection-view"><h2>AVIC Engineering Workbench</h2><p class="sub">Rust-owned engineering environment · HTML5 client</p><p>Protocol workers are supervised by Rust. This interface does not call workers directly.</p></div>'}
  }));
  document.addEventListener("click",event=>{if(!event.target.closest(".wb-menu"))document.querySelectorAll(".wb-menu[open]").forEach(menu=>menu.removeAttribute("open"))});
@@ -1570,4 +1605,39 @@ document.addEventListener("click",e=>{if(!e.target.closest("#contextMenu")&&!e.t
  });
 })();
 </script>
-</body></html>
+<script id="avic-tridium-pane-controls">
+(()=>{
+ const $=id=>document.getElementById(id),body=document.querySelector(".body");
+ const nav=$("navigatorPanel"),palette=$("palettePanel"),split=$("navPaletteSplitter");
+ let maximized=null;
+ function syncSidebars(){
+  const any=(nav&&!nav.hidden)||(palette&&!palette.hidden);
+  body.classList.toggle("sidebar-hidden",!any);
+  if(split)split.hidden=!((nav&&!nav.hidden)&&(palette&&!palette.hidden));
+  const b=$("toggleSidebar");if(b){b.setAttribute("aria-expanded",String(any));b.textContent=any?"Скрыть панели":"Показать панели"}
+  try{localStorage.setItem("avic-workbench-panes",JSON.stringify({nav:!!nav&&!nav.hidden,palette:!!palette&&!palette.hidden,maximized}))}catch(_){}
+ }
+ function restore(){if(!maximized)return;nav.hidden=!maximized.includes("nav");palette.hidden=!maximized.includes("palette");maximized=null;syncSidebars()}
+ document.querySelectorAll("[data-panel-action]").forEach(b=>b.addEventListener("click",()=>{
+  const a=b.dataset.panelAction;
+  if(a==="close-nav")nav.hidden=true;
+  if(a==="close-palette")palette.hidden=true;
+  if(a==="maximize-nav"||a==="maximize-palette"){
+   if(maximized){restore();return}
+   maximized=a==="maximize-nav"?"nav":"palette";
+   nav.hidden=maximized!=="nav";palette.hidden=maximized!=="palette";
+  }
+  syncSidebars();
+ }));
+ $("toggleSidebar")?.addEventListener("click",()=>{
+  const hidden=!body.classList.contains("sidebar-hidden");
+  nav.hidden=hidden;palette.hidden=hidden;maximized=null;syncSidebars();
+ });
+ try{
+  const v=JSON.parse(localStorage.getItem("avic-workbench-panes")||"null");
+  if(v){nav.hidden=!v.nav;palette.hidden=!v.palette;maximized=v.maximized||null;syncSidebars()}
+ }catch(_){}
+ syncSidebars();
+ window.addEventListener("resize",()=>{document.documentElement.style.setProperty("--mobile-left",Math.min(190,Math.max(112,window.innerWidth*.34))+"px")});
+})();
+</script></body></html>
