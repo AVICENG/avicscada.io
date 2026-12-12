@@ -1,6 +1,6 @@
 # AVIC Identity Store — Security Hardening Review
 
-Status: source review plus initial AES-GCM primitive added; OS key-provider integration and durable-store integration remain unimplemented.
+Status: encrypted IdentityStore persistence and explicit plaintext migration are implemented in Rust source. Linux kernel-keyring and systemd credential ingestion primitives exist. Windows DACL enforcement and durable platform key provisioning are still release blockers; latest CI must pass before any readiness increase.
 
 ## Verified protections in the current Rust source
 
@@ -16,8 +16,8 @@ File reviewed: `rust/avic-security-core/src/identity_store.rs`.
 ## Gaps that remain
 
 1. **Windows ACL enforcement is absent in this code path.** The `#[cfg(not(unix))]` fallback for `verify_private_file_permissions` returns success without checking the Windows DACL. The Windows temporary file is created without an explicit restricted security descriptor in this module. Do not treat Windows identity-store confidentiality as verified.
-2. **The identity database is serialized as plaintext JSON.** Password hashes and session digests are not plaintext credentials, but account metadata and role assignments are not encrypted at rest here.
-3. **AES-256-GCM SecretStore integration is not present in this crate's current dependency list or this reviewed module.** Do not claim that identity data or TLS private keys are protected by AVIC SecretStore until an actual implementation and tests prove it.
+2. **Windows ACL enforcement remains absent in this code path.** The `#[cfg(not(unix))]` fallback for `verify_private_file_permissions` still returns success without checking the Windows DACL. Windows temporary files and parent directories do not yet receive a restricted explicit security descriptor. Do not treat Windows identity-store confidentiality as verified.
+3. **Durable platform key provisioning is incomplete.** Linux kernel keyrings are volatile; TPM2-backed systemd credential provisioning and reboot/recovery are not yet integration-tested. Windows DPAPI wrapping exists as a primitive, but a persistent protected-blob backend and DACL enforcement are not integrated into IdentityStore.
 4. Parent-directory ownership, reparse-point/symlink handling, backup copies, crash recovery, and secure deletion need explicit review.
 5. The certificate metadata model contains only an opaque key handle; it is not an OS key-store implementation and does not prove that a referenced key is protected.
 
