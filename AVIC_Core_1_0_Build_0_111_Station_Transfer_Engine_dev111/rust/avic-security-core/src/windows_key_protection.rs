@@ -95,8 +95,8 @@ fn protect(input: &[u8]) -> Result<Vec<u8>, DpapiError> {
     if input.len() > u32::MAX as usize || ENTROPY.len() > u32::MAX as usize {
         return Err(DpapiError::InputTooLarge);
     }
-    let mut input_blob = DataBlob { cb_data: input.len() as u32, pb_data: input.as_ptr() as *mut u8 };
-    let mut entropy_blob = DataBlob { cb_data: ENTROPY.len() as u32, pb_data: ENTROPY.as_ptr() as *mut u8 };
+    let input_blob = DataBlob { cb_data: input.len() as u32, pb_data: input.as_ptr() as *mut u8 };
+    let entropy_blob = DataBlob { cb_data: ENTROPY.len() as u32, pb_data: ENTROPY.as_ptr() as *mut u8 };
     let mut output = DataBlob { cb_data: 0, pb_data: null_mut() };
 
     // SAFETY: all input blobs point to live immutable buffers for the duration
