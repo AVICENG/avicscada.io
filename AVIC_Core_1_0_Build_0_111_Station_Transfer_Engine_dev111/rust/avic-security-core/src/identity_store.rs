@@ -173,7 +173,13 @@ impl fmt::Display for IdentityStoreError {
     }
 }
 
-impl Error for IdentityStoreError {}\n\nimpl From<SecretStoreError> for IdentityStoreError {\n    fn from(error: SecretStoreError) -> Self { Self::Encryption(error) }\n}
+impl Error for IdentityStoreError {}
+
+impl From<SecretStoreError> for IdentityStoreError {
+    fn from(error: SecretStoreError) -> Self {
+        Self::Encryption(error)
+    }
+}
 
 impl From<std::io::Error> for IdentityStoreError {
     fn from(error: std::io::Error) -> Self {
