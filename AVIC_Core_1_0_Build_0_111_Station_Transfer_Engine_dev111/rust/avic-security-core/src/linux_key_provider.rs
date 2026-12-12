@@ -15,7 +15,7 @@ use std::{
     os::{
         fd::{AsRawFd, FromRawFd},
         raw::c_char,
-        unix::{fs::{MetadataExt, OpenOptionsExt},},
+        unix::fs::{MetadataExt, OpenOptionsExt},
     },
     path::Path,
 };
@@ -183,7 +183,7 @@ fn read_systemd_credential(
         .map_err(|_| SecretStoreError::KeyUnavailable)?;
     let directory_metadata = directory.metadata().map_err(|_| SecretStoreError::KeyUnavailable)?;
     if !directory_metadata.is_dir()
-        || directory_metadata.uid() != unsafe { libc::geteuid() }
+        || (directory_metadata.uid() != unsafe { libc::geteuid() } && directory_metadata.uid() != 0)
         || directory_metadata.mode() & 0o077 != 0
     {
         return Err(SecretStoreError::KeyUnavailable);
@@ -206,7 +206,7 @@ fn read_systemd_credential(
     let mut file = unsafe { File::from_raw_fd(fd) };
     let metadata = file.metadata().map_err(|_| SecretStoreError::KeyUnavailable)?;
     if !metadata.is_file()
-        || metadata.uid() != unsafe { libc::geteuid() }
+        || (metadata.uid() != unsafe { libc::geteuid() } && metadata.uid() != 0)
         || metadata.mode() & 0o077 != 0
         || metadata.mode() & 0o400 == 0
         || metadata.nlink() != 1
@@ -280,8 +280,23 @@ mod tests {
     }
 
     #[test]
+    fn systemd_credential_loader_rejects_wrong_length() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let directory = tempfile::tempdir().unwrap();
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let path = directory.path().join("test-key");
+        fs::write(&path, [0x5Au8; 31]).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+
+        assert!(matches!(
+            read_systemd_credential(directory.path(), "test-key"),
+            Err(SecretStoreError::KeyUnavailable)
+        ));
+    }
+
+    #[test]
     fn systemd_credential_loader_rejects_symlink() {
-        use std::{fs, os::unix::{fs::PermissionsExt, fs::symlink}};
+        use std::{fs, os::unix::fs::{PermissionsExt, symlink}};
         let directory = tempfile::tempdir().unwrap();
         fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let target = directory.path().join("target");
