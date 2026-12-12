@@ -24,6 +24,9 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
   assert.match(html, /id="paletteTab" role="tab"/);
   assert.match(html, /function setupSidebarTabs\(\)/);
   assert.match(html, /Каталог типов пока не подключён к Engineering API/);
+  assert.match(html, /id="themeToggle"/);
+  assert.match(html, /body\[data-theme="dark"\]/);
+  assert.match(html, /function applyTheme\(theme\)/);
   const server = createServer((request, response) => {
     if (request.url === "/workbench") {
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
@@ -64,6 +67,7 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
       "#inspector",
       "#contextMenu",
       "#languageToggle",
+      "#themeToggle",
     ]) {
       await page.locator(selector).waitFor({ state: "attached" });
     }
@@ -79,6 +83,14 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
     );
     assert.equal(menuRadius, "0px");
     assert.equal(projectInputRadius, "0px");
+
+    const lightCanvas = await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor);
+    await page.locator("#themeToggle").click();
+    assert.equal(await page.locator("body").getAttribute("data-theme"), "dark");
+    const darkCanvas = await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor);
+    assert.notEqual(darkCanvas, lightCanvas);
+    await page.locator("#themeToggle").click();
+    assert.equal(await page.locator("body").getAttribute("data-theme"), "light");
 
     await page.locator("#languageToggle").click();
     assert.equal(await page.locator("#languageToggle").textContent(), "RU");
