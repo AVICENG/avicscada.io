@@ -1225,6 +1225,23 @@ html,body{background:#252624}
 .status{background:#20211f}
 @media(max-width:650px){.shell{padding:0 5px}.body{padding:7px 0 8px;column-gap:5px}.center{padding:8px;border-radius:12px}}
 
+
+/* Continuous near-black graphite surround spanning Nav, Palette and the View Pane. */
+.shell{background:#1b1c1a}
+.top{background:linear-gradient(180deg,#383936 0%,#292a27 100%);border-color:#111210}
+.toolbar{background:linear-gradient(180deg,#30312e 0%,#222320 100%);border-color:#111210}
+.body{background:#1b1c1a;padding:17px 17px 19px;column-gap:12px;grid-template-columns:minmax(0,var(--left)) 7px minmax(0,1fr)}
+.left-pane{background:#f0eee8;border:1px solid #77776f;border-radius:10px;overflow:hidden}
+.center{background:#1b1c1a;border:0;border-radius:17px;padding:17px;box-shadow:none;overflow:hidden}
+.workspace-tabs{background:#e5e2db;border:1px solid #a9a69d;border-bottom:0;border-radius:11px 11px 0 0}
+.canvas{background:#fbfaf7;border-left:1px solid #a9a69d;border-right:1px solid #a9a69d}
+.dock{background:#f0eee8;border:1px solid #a9a69d;border-radius:0 0 11px 11px}
+.dock-head{background:#e5e2db}
+.splitter,.dock-splitter{background:#1b1c1a}
+.splitter:after,.dock-splitter:after{background:#4b4c47}
+.status{background:#1b1c1a;border-color:#111210}
+@media(max-width:650px){.body{padding:8px 7px 9px;column-gap:5px}.center{padding:9px;border-radius:12px}}
+
 </style>
 
 </head>
