@@ -89,3 +89,35 @@ Tridium's Niagara feature timeline identifies the Niagara 5 release-specific tar
 Source: https://www.tridium.com/us/en/Learn/about-us/niagara-timeline
 
 The public release timeline does not document detailed Workbench menu layouts or every editor screen. Therefore detailed menu/screen parity remains unverified until a Niagara 5-specific reference capture or official Niagara 5 documentation is obtained. Niagara 4 documentation is not used to close these rows.
+
+
+## Runtime/API connectivity audit — repository snapshot
+
+Repository tree at base commit `90ed3baf858ae89194e52d1f416ab904efe78a6a` was enumerated recursively (148 entries; not truncated). In this snapshot the product source consists of:
+- Five static HTML UI files under `avic_core/ui/static` plus SVG assets.
+- Three Rust files under `rust/avic-security-core/src` (`lib.rs`, `login.rs`, `store.rs`).
+- Two C worker directories with a small number of source/test files.
+- Documentation and one architecture-gate workflow.
+
+No HTTP server/router/API implementation, Rust application binary, Cargo manifest, or server route modules are present in this repository snapshot. Therefore API calls in the UI cannot be verified against server handlers from this checkout. This is a repository-evidence gap, not proof that no server exists elsewhere.
+
+Observed frontend API contracts include:
+- `/api/projects/tree`
+- `/api/network/interfaces`
+- `/api/alarms` and `/api/alarm-history`
+- `/api/stations/{id}/schedules`
+- `/api/stations/{id}/points/{id}/history`
+- `/api/platform/catalog`
+- `/api/engineering/points`
+
+These remain **unverified** until the server repository/source and route handlers are available.
+
+### Security correction applied
+
+The main Workbench no longer offers a fake selectable role list. The header now displays `RBAC: НЕ ПОДКЛЮЧЁН`; the client-side role-change handler was removed. This avoids implying that selecting “Оператор” or “Администратор” enforces permissions. It is a UI honesty/safety correction, not an RBAC implementation.
+
+Commit: `56f14d7`.
+
+### Next hard gate
+
+Before wiring UI actions or claiming end-to-end operation, identify and inspect the actual Rust server/router source and test environment. Do not invent placeholder endpoints or fake successful operations. Once source is in the repository, build a route-to-UI-action matrix and verify each call with server integration tests.
