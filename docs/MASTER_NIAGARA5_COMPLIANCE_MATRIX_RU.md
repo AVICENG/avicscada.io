@@ -94,3 +94,15 @@
 - Не считать количество тестов самостоятельным показателем функциональной полноты.
 
 **Итог аудита:** текущая ветка main — очищенная основа/набор начальных срезов, а не готовая Rust+C+HTML платформа. Основной следующий блокирующий этап — Rust workspace + Supervisor + двунаправленный Worker IPC + Station Runtime.
+
+
+## 8. Niagara 5 Security Compliance — обязательное приложение
+
+Детальные security controls SEC-01…SEC-20, подтверждённые ориентиры Niagara 5, безопасный command invariant и порядок закрытия release blockers ведутся как часть этой единой master-матрицы в приложении [NIAGARA5_SECURITY_COMPLIANCE_APPENDIX_RU.md](NIAGARA5_SECURITY_COMPLIANCE_APPENDIX_RU.md). Это приложение не имеет отдельного readiness score: его строки учитываются в существующих областях 10, 11, 13, 14 и 15. Draft PR и неподтверждённый код не повышают показатели main.
+
+
+## 9. Последняя проверка PR #257 — 2026-12-12
+
+Точный HEAD `033a680ceb2c21c46b6cd6cea73b627523c64831`: все четыре workflow PR #257 завершились PASS — Architecture Gate, Rust Supervisor CI, Native Core CI и Worker Data Plane SDK CI. Windows и Ubuntu jobs в перечисленных workflow прошли. Это результат Draft-ветки, не main, и он не повышает readiness main.
+
+Security acceptance не закрыт: Windows production IdentityStore остаётся fail-closed до handle-based DACL/owner/service SID enforcement и подтверждённой Windows directory durability. Тестовый Windows helper для fixtures не доказывает production ACL. SEC-12 остаётся OPEN; PR #257 остаётся Draft. Подробности и официальные Niagara references зафиксированы в Security Compliance Appendix.
