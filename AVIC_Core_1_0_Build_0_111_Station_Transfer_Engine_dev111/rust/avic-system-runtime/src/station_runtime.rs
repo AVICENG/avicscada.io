@@ -13,6 +13,11 @@ pub mod ingress_journal;
 #[path = "ingress_journal_store.rs"]
 pub mod ingress_journal_store;
 
+use crate::acquisition_scheduler::{
+    AcquisitionJob, AcquisitionScheduler, AcquisitionSchedulerError, AcquisitionSchedulerStats,
+    AcquisitionTask, ExpiredAcquisition, MAX_JOBS_PER_POLL,
+};
+use crate::station_manifest_set::VerifiedStationManifestSet;
 use crate::control_protocol::{
     ControlEnvelope, ControlMessageType, ControlProtocolError, CONTROL_PROTOCOL_VERSION,
 };
@@ -197,6 +202,25 @@ pub enum RuntimeTransitionError {
     BindingsStillOwned,
     FbdScheduleNotConfigured,
     DeploymentIdentityMismatch,
+    AcquisitionScheduler(AcquisitionSchedulerError),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StationAcquisitionError {
+    InvalidRuntimeState(StationRuntimeState),
+    MissingVerifiedManifestSet,
+    ManifestIdentityMismatch,
+    UnknownDriverInstance,
+    PointNotInManifest(String),
+    WorkerBindingRejected,
+    WorkerBindingMismatch,
+    Scheduler(AcquisitionSchedulerError),
+}
+
+impl From<AcquisitionSchedulerError> for StationAcquisitionError {
+    fn from(value: AcquisitionSchedulerError) -> Self {
+        Self::Scheduler(value)
+    }
 }
 
 /// Single-writer Point/Signal state owned by one Station Runtime instance.
@@ -207,6 +231,11 @@ pub struct StationRuntime {
     generation: u64,
     /// Set once from the sealed verified Manifest set before activation.
     deployment_identity: Option<StationDeploymentIdentity>,
+    /// Signed manifest-derived point catalog required before acquisition tasks
+    /// can be registered by the trusted Runtime acquisition planner.
+    verified_manifest_set: Option<VerifiedStationManifestSet>,
+    /// Single-writer acquisition scheduler; no Worker process handles live here.
+    acquisition_scheduler: AcquisitionScheduler,
     state: StationRuntimeState,
     points: BTreeMap<String, PointValue>,
     /// Runtime-owned binding admission state; Supervisor owns process lifecycle.
@@ -254,10 +283,14 @@ impl StationRuntime {
         if generation == 0 {
             return Err(RuntimeTransitionError::InvalidGeneration);
         }
+        let acquisition_scheduler = AcquisitionScheduler::new(station_id.clone(), generation)
+            .map_err(RuntimeTransitionError::AcquisitionScheduler)?;
         Ok(Self {
             station_id,
             generation,
             deployment_identity: None,
+            verified_manifest_set: None,
+            acquisition_scheduler,
             state: StationRuntimeState::Prepared,
             points: BTreeMap::new(),
             control_bindings: ControlBindingRegistry::new(),
@@ -301,6 +334,253 @@ impl StationRuntime {
 
     pub fn deployment_identity(&self) -> Option<&StationDeploymentIdentity> {
         self.deployment_identity.as_ref()
+    }
+
+    /// Install only a sealed, resolver-produced manifest set matching this
+    /// Runtime's exact deployment identity. It is immutable for this generation.
+    pub fn install_verified_manifest_set(
+        &mut self,
+        manifest_set: VerifiedStationManifestSet,
+    ) -> Result<(), StationAcquisitionError> {
+        if self.state != StationRuntimeState::Prepared {
+            return Err(StationAcquisitionError::InvalidRuntimeState(self.state));
+        }
+        let expected = self
+            .deployment_identity
+            .as_ref()
+            .ok_or(StationAcquisitionError::MissingVerifiedManifestSet)?;
+        let actual = manifest_set
+            .deployment_identity()
+            .ok_or(StationAcquisitionError::MissingVerifiedManifestSet)?;
+        if expected != actual
+            || actual.station_id() != self.station_id.as_str()
+            || actual.generation() != self.generation
+        {
+            return Err(StationAcquisitionError::ManifestIdentityMismatch);
+        }
+        self.verified_manifest_set = Some(manifest_set);
+        Ok(())
+    }
+
+    /// Register a poll task only from the single Runtime owner after validating
+    /// the current authenticated Worker binding and signed manifest point scope.
+    /// It is called only by the Host/Runtime owner bridge after Artifact
+    /// authentication; HTTP/UI input must never call it directly.
+    pub(crate) fn register_acquisition_task(
+        &mut self,
+        task: AcquisitionTask,
+        binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
+    ) -> Result<(), StationAcquisitionError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationAcquisitionError::InvalidRuntimeState(self.state));
+        }
+        if !self.validate_worker_ingress_binding(binding, now_monotonic_ms) {
+            return Err(StationAcquisitionError::WorkerBindingRejected);
+        }
+        if task.worker_id != binding.worker_id()
+            || task.driver_instance_id != binding.driver_instance_id()
+            || task.worker_epoch != binding.epoch()
+            || task.worker_session_id != binding.session_id()
+        {
+            return Err(StationAcquisitionError::WorkerBindingMismatch);
+        }
+        let manifest_set = self
+            .verified_manifest_set
+            .as_ref()
+            .ok_or(StationAcquisitionError::MissingVerifiedManifestSet)?;
+        let manifest = manifest_set
+            .manifests()
+            .find(|record| record.driver_instance_id == task.driver_instance_id)
+            .ok_or(StationAcquisitionError::UnknownDriverInstance)?;
+        for point_id in &task.point_ids {
+            if !manifest.point_ids.contains(point_id) {
+                return Err(StationAcquisitionError::PointNotInManifest(
+                    point_id.clone(),
+                ));
+            }
+        }
+        self.acquisition_scheduler.register(task)?;
+        Ok(())
+    }
+
+    /// Atomically register one authenticated Artifact plan against the exact
+    /// active Worker binding. Partial scheduler insertion is rolled back.
+    pub(crate) fn register_acquisition_plan(
+        &mut self,
+        plan: &crate::acquisition_plan::StationAcquisitionPlanV1,
+        binding: &TrustedWorkerIngressBinding,
+        bacnet_device_instance: Option<u32>,
+        now_monotonic_ms: u64,
+        now: Instant,
+    ) -> Result<(), StationAcquisitionError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationAcquisitionError::InvalidRuntimeState(self.state));
+        }
+        if !self.validate_worker_ingress_binding(binding, now_monotonic_ms) {
+            return Err(StationAcquisitionError::WorkerBindingRejected);
+        }
+        if plan.artifact_generation != self.generation {
+            return Err(StationAcquisitionError::ManifestIdentityMismatch);
+        }
+        let manifest_set = self
+            .verified_manifest_set
+            .as_ref()
+            .ok_or(StationAcquisitionError::MissingVerifiedManifestSet)?;
+        let manifest = manifest_set
+            .manifests()
+            .find(|record| record.driver_instance_id == binding.driver_instance_id())
+            .ok_or(StationAcquisitionError::UnknownDriverInstance)?;
+        if manifest.manifest_id != plan.artifact_id
+            || manifest.manifest_sha256.as_deref() != Some(plan.manifest_sha256.as_str())
+            || plan.tasks.iter().any(|task| {
+                task.driver_instance_id != binding.driver_instance_id()
+                    || !manifest.point_ids.contains(&task.point_id)
+            })
+        {
+            return Err(StationAcquisitionError::ManifestIdentityMismatch);
+        }
+
+        let existing = plan
+            .tasks
+            .iter()
+            .filter(|descriptor| {
+                self.acquisition_scheduler
+                    .contains_task(&descriptor.task_id)
+            })
+            .count();
+        if existing == plan.tasks.len() && existing > 0 {
+            self.acquisition_scheduler
+                .activate_worker_session(binding.worker_id(), binding.epoch(), binding.session_id())
+                .map_err(StationAcquisitionError::Scheduler)?;
+            return Ok(());
+        }
+        if existing != 0 {
+            return Err(StationAcquisitionError::ManifestIdentityMismatch);
+        }
+
+        let mut inserted: Vec<String> = Vec::with_capacity(plan.tasks.len());
+        for descriptor in &plan.tasks {
+            let task = descriptor
+                .to_scheduler_task(binding, bacnet_device_instance, now)
+                .map_err(|_| StationAcquisitionError::WorkerBindingMismatch)?;
+            let task_id = task.task_id.clone();
+            if let Err(error) = self.register_acquisition_task(task, binding, now_monotonic_ms) {
+                for registered in inserted {
+                    let _ = self.acquisition_scheduler.remove(&registered);
+                }
+                return Err(error);
+            }
+            inserted.push(task_id);
+        }
+        Ok(())
+    }
+
+    /// Take a bounded set of due jobs from the Runtime owner loop.
+    pub fn poll_acquisition_jobs(
+        &mut self,
+        now: Instant,
+        max_jobs: usize,
+    ) -> Result<Vec<AcquisitionJob>, StationAcquisitionError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationAcquisitionError::InvalidRuntimeState(self.state));
+        }
+        if max_jobs == 0 || max_jobs > MAX_JOBS_PER_POLL {
+            return Err(StationAcquisitionError::Scheduler(
+                AcquisitionSchedulerError::InvalidPollBudget,
+            ));
+        }
+        self.acquisition_scheduler
+            .poll(now, max_jobs)
+            .map_err(StationAcquisitionError::Scheduler)
+    }
+
+    /// Expire overdue reads and publish CommLost only to the runtime value
+    /// overlay. Configuration and project revisions are not modified.
+    pub fn expire_acquisition_jobs(
+        &mut self,
+        now: Instant,
+    ) -> Result<Vec<ExpiredAcquisition>, StationAcquisitionError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationAcquisitionError::InvalidRuntimeState(self.state));
+        }
+        let expired = self.acquisition_scheduler.expire_overdue(now);
+        for job in &expired {
+            for point_id in &job.point_ids {
+                if let Some(point) = self.points.get_mut(point_id) {
+                    point.quality = PointQuality::CommLost;
+                }
+            }
+        }
+        Ok(expired)
+    }
+
+    /// Completion is reserved to the in-crate Supervisor response correlator;
+    /// arbitrary callers cannot clear an in-flight task by guessing its sequence.
+    pub(crate) fn complete_acquisition_job(
+        &mut self,
+        task_id: &str,
+        dispatch_sequence: u64,
+    ) -> Result<(), StationAcquisitionError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationAcquisitionError::InvalidRuntimeState(self.state));
+        }
+        self.acquisition_scheduler
+            .complete(task_id, dispatch_sequence)
+            .map_err(StationAcquisitionError::Scheduler)
+    }
+
+    pub(crate) fn reject_acquisition_dispatch(
+        &mut self,
+        task_id: &str,
+        dispatch_sequence: u64,
+    ) -> Result<(), StationAcquisitionError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationAcquisitionError::InvalidRuntimeState(self.state));
+        }
+        self.acquisition_scheduler
+            .reject_dispatch(task_id, dispatch_sequence)
+            .map_err(StationAcquisitionError::Scheduler)
+    }
+
+    /// Clear a timed-out Worker quarantine only after a newer authenticated
+    /// active binding has been installed in the Runtime control registry.
+    #[expect(
+        dead_code,
+        reason = "kept private until the bounded Supervisor acquisition bridge is integrated"
+    )]
+    pub(crate) fn replace_acquisition_worker_session(
+        &mut self,
+        binding: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
+    ) -> Result<(), StationAcquisitionError> {
+        if !self.validate_worker_ingress_binding(binding, now_monotonic_ms) {
+            return Err(StationAcquisitionError::WorkerBindingRejected);
+        }
+        self.acquisition_scheduler
+            .replace_worker_session(binding.worker_id(), binding.epoch(), binding.session_id())
+            .map_err(StationAcquisitionError::Scheduler)
+    }
+
+    #[expect(
+        dead_code,
+        reason = "kept private until the bounded Supervisor acquisition bridge is integrated"
+    )]
+    pub(crate) fn remove_acquisition_task(
+        &mut self,
+        task_id: &str,
+    ) -> Result<(), StationAcquisitionError> {
+        self.acquisition_scheduler
+            .remove(task_id)
+            .map_err(StationAcquisitionError::Scheduler)
+    }
+
+    pub fn next_acquisition_deadline(&self) -> Option<Instant> {
+        self.acquisition_scheduler.next_deadline()
+    }
+
+    pub fn acquisition_scheduler_stats(&self) -> &AcquisitionSchedulerStats {
+        self.acquisition_scheduler.stats()
     }
 
     /// Install a compiler-produced FBD IR engine before the Station starts.
@@ -597,6 +877,9 @@ impl StationRuntime {
             return Err(RuntimeTransitionError::BindingsStillOwned);
         }
         self.generation = generation;
+        self.acquisition_scheduler = AcquisitionScheduler::new(self.station_id.clone(), generation)
+            .map_err(RuntimeTransitionError::AcquisitionScheduler)?;
+        self.verified_manifest_set = None;
         self.points.clear();
         self.fbd_engine = None;
         self.fbd_scheduler = None;
