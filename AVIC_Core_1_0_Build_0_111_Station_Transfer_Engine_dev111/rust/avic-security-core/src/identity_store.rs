@@ -309,11 +309,8 @@ pub struct IdentityStore {
 }
 
 impl IdentityStore {
-    /// Legacy plaintext-only open for explicit migration and isolated tests.
-    /// Production services must use open_encrypted; encrypted files are rejected.
-    /// The caller must provide a dedicated private parent directory. Existing
-    /// directory permissions are never changed as a side effect of opening.
-    /// A corrupt or newer database is never reset or silently downgraded.
+    /// Test-only legacy plaintext fixture. Production builds cannot open or create plaintext stores.
+    #[cfg(test)]
     pub fn open(path: impl Into<PathBuf>) -> Result<Self, IdentityStoreError> {
         let path = path.into();
         let parent = path.parent().ok_or(IdentityStoreError::InvalidField("path"))?;
