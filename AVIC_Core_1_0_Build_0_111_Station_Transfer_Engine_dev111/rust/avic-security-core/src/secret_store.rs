@@ -216,7 +216,7 @@ mod tests {
         assert_eq!(sealed.nonce.len(), NONCE_BYTES);
         assert_ne!(sealed.ciphertext, b"correct horse battery staple");
         assert_eq!(
-            store.open("station/one/device/password", &sealed).unwrap(),
+            store.open("station/one/device/password", &sealed).unwrap().as_slice(),
             b"correct horse battery staple"
         );
     }
@@ -268,6 +268,6 @@ mod tests {
                 ).unwrap()
             },
         };
-        assert_eq!(store.open("station/s1/secret", &old).unwrap(), b"legacy secret");
+        assert_eq!(store.open("station/s1/secret", &old).unwrap().as_slice(), b"legacy secret");
     }
 }
