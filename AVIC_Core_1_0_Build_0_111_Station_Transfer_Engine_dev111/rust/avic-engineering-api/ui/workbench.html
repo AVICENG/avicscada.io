@@ -1089,6 +1089,16 @@ button,input,select,textarea{border-radius:0}input:focus,button:focus-visible,se
 .quick button,.dm-actions button,.dm-toolbar,.dm-table-panel,.dm-advanced,.discovery-panel,.dm-driver-state{border-radius:0}.dm-shell{background:#fff;padding:12px 14px;gap:9px}.dm-toolbar,.dm-table-panel,.dm-advanced{border-color:#c3c9ce}.dm-table th,.watch-table th{background:#ededed;color:#46535e}.dm-table td,.watch-table td{border-bottom:1px solid #e1e4e7}.dm-table tbody tr:hover{background:#edf5fa}.dm-table tr.selected{background:#cfe4f4!important;color:#164e78}.dm-state{border-radius:0}.welcome-mark{border-radius:0;background:#f4f7f9;border-color:#c6d0d8}.selection-view{background:#fff}
 @media(max-width:1179px){html,body{min-width:1180px}.shell{min-width:1180px}}
 
+
+/* Dark theme must override the classic light Nav surface. */
+body[data-theme="dark"] .left-pane .tree{background:#202730!important;color:#e1e7ec!important}
+body[data-theme="dark"] .left-pane .tree-row{background:#202730!important;color:#e1e7ec!important}
+body[data-theme="dark"] .left-pane .tree-row:hover{background:#303b46!important}
+body[data-theme="dark"] .left-pane .tree-row.selected{background:#30485d!important;color:#f0f6fc!important;outline:1px solid #49647b!important}
+body[data-theme="dark"] .palette-catalog-status{background:#252e37;color:#c5d0da;border-color:#46515c}
+body[data-theme="dark"] .palette-type{background:#252e37;border-color:#46515c}
+body[data-theme="dark"] .palette-type-name,body[data-theme="dark"] .palette-type-ports{color:#dce5ec}
+body[data-theme="dark"] .palette-type-id,body[data-theme="dark"] .palette-type-version{color:#a7b5c2}
 </style>
 
 </head>
