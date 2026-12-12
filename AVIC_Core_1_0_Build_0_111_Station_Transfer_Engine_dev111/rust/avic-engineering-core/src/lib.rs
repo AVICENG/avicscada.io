@@ -15,7 +15,9 @@ impl ObjectId {
         Ok(Self(value))
     }
 
-    pub fn as_str(&self) -> &str { &self.0 }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,7 +66,10 @@ impl EngineeringModel {
             (None, ObjectKind::Project) => {}
             (None, _) => return Err(ModelError::RootMustBeProject),
             (Some(parent_id), _) => {
-                let parent = self.objects.get(parent_id).ok_or(ModelError::MissingParent)?;
+                let parent = self
+                    .objects
+                    .get(parent_id)
+                    .ok_or(ModelError::MissingParent)?;
                 if !valid_parent(parent.kind, object.kind) {
                     return Err(ModelError::InvalidParentKind);
                 }
@@ -79,22 +84,29 @@ impl EngineeringModel {
     }
 
     pub fn children_of(&self, parent_id: &ObjectId) -> Vec<&EngineeringObject> {
-        self.objects.values()
+        self.objects
+            .values()
             .filter(|item| item.parent_id.as_ref() == Some(parent_id))
             .collect()
     }
 
-    pub fn len(&self) -> usize { self.objects.len() }
-    pub fn is_empty(&self) -> bool { self.objects.is_empty() }
+    pub fn len(&self) -> usize {
+        self.objects.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.objects.is_empty()
+    }
 }
 
 fn valid_parent(parent: ObjectKind, child: ObjectKind) -> bool {
-    matches!((parent, child),
+    matches!(
+        (parent, child),
         (ObjectKind::Project, ObjectKind::Station)
-        | (ObjectKind::Station, ObjectKind::Network)
-        | (ObjectKind::Network, ObjectKind::Driver)
-        | (ObjectKind::Driver, ObjectKind::Controller)
-        | (ObjectKind::Controller, ObjectKind::Point))
+            | (ObjectKind::Station, ObjectKind::Network)
+            | (ObjectKind::Network, ObjectKind::Driver)
+            | (ObjectKind::Driver, ObjectKind::Controller)
+            | (ObjectKind::Controller, ObjectKind::Point)
+    )
 }
 
 #[cfg(test)]
@@ -131,7 +143,9 @@ mod tests {
     #[test]
     fn rejects_invalid_parent_relationship() {
         let mut model = EngineeringModel::default();
-        model.insert(object("p", None, ObjectKind::Project)).unwrap();
+        model
+            .insert(object("p", None, ObjectKind::Project))
+            .unwrap();
         assert_eq!(
             model.insert(object("n", Some("p"), ObjectKind::Network)),
             Err(ModelError::InvalidParentKind)
