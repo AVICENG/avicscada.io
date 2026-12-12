@@ -54,7 +54,7 @@ impl StationRuntime {
         if point_id.is_empty() || point_id.len() > 128 {
             return Err(RuntimeError::InvalidPointId);
         }
-        if matches!(value, PointValue::Real(number) if !number.is_finite()) {
+        if matches!(&value, PointValue::Real(number) if !number.is_finite()) {
             return Err(RuntimeError::NonFiniteValue);
         }
         if let Some(current) = self.points.get(point_id) {
