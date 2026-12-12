@@ -25,6 +25,9 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
   assert.match(html, /<summary>Window<\/summary>/);
   assert.match(html, /id="avic-workbench-classic"/);
   assert.match(html, /data-menu-action="open-project"/);
+  assert.match(html, /id="navPaletteSplitter" role="separator"/);
+  assert.match(html, /avic-nav-palette-splitter/);
+  assert.match(html, /ArrowUp.*ArrowDown/);
   assert.match(html, /Каталог типов пока не подключён к Engineering API/);
   assert.match(html, /id="themeToggle"/);
   assert.match(html, /body\[data-theme="dark"\]/);
