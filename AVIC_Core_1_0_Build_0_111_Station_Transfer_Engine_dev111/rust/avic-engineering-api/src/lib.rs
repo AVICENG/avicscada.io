@@ -2668,6 +2668,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
 
     #[tokio::test]
     async fn authenticated_workbench_route_serves_native_html_shell() {
@@ -2690,6 +2691,5 @@ mod tests {
         assert!(html.contains("id=\"contextMenu\""));
         assert!(html.contains("id=\"inspector\""));
         assert!(html.contains("id=\"languageToggle\""));
-    }
     }
 }
