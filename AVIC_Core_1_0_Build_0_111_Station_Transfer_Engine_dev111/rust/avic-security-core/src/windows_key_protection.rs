@@ -185,3 +185,16 @@ unsafe fn wipe_local_buffer(buffer: *mut u8, length: usize) {
     }
     compiler_fence(Ordering::SeqCst);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wipes_dpapi_plaintext_allocation_before_release() {
+        let mut allocation = vec![0xA5u8; 32];
+        // SAFETY: allocation is writable and valid for its full length.
+        unsafe { wipe_local_buffer(allocation.as_mut_ptr(), allocation.len()); }
+        assert!(allocation.iter().all(|byte| *byte == 0));
+    }
+}
