@@ -905,7 +905,7 @@ impl IdentityStore {
         database: &IdentityDatabase,
         create_new: bool,
     ) -> Result<(), IdentityStoreError> {
-        let mut bytes = Zeroizing::new(serde_json::to_vec(database)?);
+        let bytes = Zeroizing::new(serde_json::to_vec(database)?);
         if bytes.len() as u64 > MAX_DATABASE_BYTES {
             return Err(IdentityStoreError::InvalidField("database_capacity"));
         }
