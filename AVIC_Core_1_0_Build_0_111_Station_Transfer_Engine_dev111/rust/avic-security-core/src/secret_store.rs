@@ -12,6 +12,7 @@ use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use std::{error::Error, fmt};
 use zeroize::Zeroizing;
+#[cfg(target_os = "linux")]
 use subtle::ConstantTimeEq;
 
 const ENVELOPE_VERSION: u8 = 1;
