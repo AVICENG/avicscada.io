@@ -1255,7 +1255,6 @@ button,input,select,textarea{border-radius:0}input:focus,button:focus-visible,se
  }
  let activeInspectorWidget=null;
  function renderInspector(node){
-  if(!$("inspector"))showPropertySheet();
   const host=$("inspector");if(!host)return;
   if(activeInspectorWidget)activeInspectorWidget.destroy();
   activeInspectorWidget=new AvicPropertySheetWidget().initialize(host).load(node);
