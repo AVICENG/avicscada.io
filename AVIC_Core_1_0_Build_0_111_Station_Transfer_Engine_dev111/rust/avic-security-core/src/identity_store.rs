@@ -996,6 +996,30 @@ mod tests {
         ).unwrap();
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn rejects_database_symlink_without_following_it() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let directory = tempdir().unwrap();
+        let target = directory.path().join("target.json");
+        fs::write(&target, b"{}").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&target, directory.path().join("identity.json")).unwrap();
+        assert!(IdentityStore::open(directory.path().join("identity.json")).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn rejects_lock_symlink_without_following_it() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let directory = tempdir().unwrap();
+        let target = directory.path().join("lock-target");
+        File::create(&target).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&target, directory.path().join("identity.json.lock")).unwrap();
+        assert!(IdentityStore::open(directory.path().join("identity.json")).is_err());
+    }
+
     #[test]
     fn creates_user_and_verifies_password_without_exposing_hash() {
         let (_directory, store) = store();
