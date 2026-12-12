@@ -107,6 +107,18 @@ pub trait TrustedManifestResolver: Send + Sync {
         manifest_id: &str,
         manifest_sha256: &str,
     ) -> Result<ResolvedPointManifest, &'static str>;
+    /// Resolve an optional separately signed acquisition plan from the same
+    /// immutable Artifact directory. None preserves legacy Manifest v1 behavior:
+    /// the Station has no cyclic polling tasks unless a verified plan is present.
+    fn resolve_acquisition_plan(
+        &self,
+        _scope: &WorkerScope,
+        _profile_id: &str,
+        _manifest_id: &str,
+        _manifest: &ResolvedPointManifest,
+    ) -> Result<Option<crate::acquisition_plan::StationAcquisitionPlanV1>, &'static str> {
+        Ok(None)
+    }
 }
 
 /// Production admission authority. Implementations must derive evidence from
@@ -618,6 +630,30 @@ pub fn provision_driver_instance_transaction(
         return Err("driver_instance_artifact_generation_mismatch");
     }
 
+    // Resolve the optional acquisition plan from the same immutable Artifact
+    // directory. The resolver authenticates exact bytes with the same trusted
+    // release key as manifest.sig; absence is legacy/no-polling, not a default.
+    let acquisition_plan = deps
+        .manifest_resolver
+        .resolve_acquisition_plan(
+            &prepared.spec.expected_scope,
+            &profile_id,
+            manifest_id,
+            &resolved,
+        )
+        .map_err(|_| "driver_instance_acquisition_plan_rejected")?;
+    if acquisition_plan.as_ref().is_some_and(|plan| {
+        plan.artifact_id != manifest_id
+            || plan.artifact_generation != resolved.artifact_generation
+            || resolved.verified_manifest_sha256.as_deref() != Some(plan.manifest_sha256.as_str())
+            || plan
+                .tasks
+                .iter()
+                .any(|task| task.driver_instance_id != driver_instance_id)
+    }) {
+        return Err("driver_instance_acquisition_plan_identity_mismatch");
+    }
+
     // The artifact resolver is trusted, but its result must agree with the
     // immutable Worker identity selected by the Host registry.
     let expected_protocol = match prepared.spec.expected_identity.driver_id.as_str() {
@@ -687,6 +723,7 @@ pub fn provision_driver_instance_transaction(
         point_ids: resolved.point_ids.clone(),
         fbd_input_bindings: resolved.fbd_input_bindings,
         serial_config: resolved.serial_config,
+        acquisition_plan,
     };
     if table
         .attach_manifest_provisioning(
@@ -785,6 +822,7 @@ pub(crate) struct StagedStartDriverInstance {
     binding_prepare_uncertain: bool,
     worker_ready_confirmed: bool,
     active_session_attached: bool,
+    active_binding: Option<TrustedWorkerIngressBinding>,
     endpoint_config_prepare_attempted: bool,
     endpoint_activation_attempted: bool,
     active_persistence_uncertain: bool,
@@ -1042,6 +1080,7 @@ impl StagedStartDriverInstance {
             binding_prepare_uncertain: false,
             worker_ready_confirmed: false,
             active_session_attached: false,
+            active_binding: None,
             endpoint_config_prepare_attempted: false,
             endpoint_activation_attempted: false,
             active_persistence_uncertain: false,
@@ -1251,6 +1290,7 @@ impl StagedStartDriverInstance {
         {
             return Err("driver_instance_runtime_binding_identity_mismatch");
         }
+        self.active_binding = Some(binding.clone());
         let now_monotonic_ms = deps
             .runtime_client
             .monotonic_now_ms()
@@ -1365,6 +1405,34 @@ impl StagedStartDriverInstance {
             )
             .map_err(|_| "driver_instance_active_session_attach_failed")?;
         self.active_session_attached = true;
+
+        // Only after Worker reached Running and the exact ACTIVE binding was
+        // attached do we register signed cyclic reads in the Station scheduler.
+        if let Some(plan) = self.manifest.acquisition_plan.clone() {
+            let binding = self
+                .active_binding
+                .clone()
+                .ok_or("driver_instance_active_binding_missing")?;
+            let needs_bacnet_device = plan.tasks.iter().any(|task| {
+                matches!(
+                    &task.operation,
+                    crate::acquisition_plan::AcquisitionPlanOperation::BacnetReadProperty { .. }
+                )
+            });
+            let bacnet_device_instance = if needs_bacnet_device {
+                self.prepared
+                    .spec
+                    .initial_config
+                    .as_ref()
+                    .and_then(|config| config.get("device_instance"))
+                    .and_then(Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+            } else {
+                None
+            };
+            deps.runtime_client
+                .register_acquisition_plan(plan, binding, bacnet_device_instance)?;
+        }
 
         if table
             .transition_durable(
