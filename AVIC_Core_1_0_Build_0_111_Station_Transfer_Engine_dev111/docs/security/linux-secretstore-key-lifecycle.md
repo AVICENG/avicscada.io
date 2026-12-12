@@ -17,6 +17,6 @@ Linux kernel keyrings are volatile kernel objects. A key placed in a user keyrin
 
 ## Current implementation boundary
 
-The linux_key_provider.rs module can explicitly provision and retrieve keys from the current service user's Linux kernel user keyring. Its open method requires an already-existing key and never creates one. It is useful as a runtime key provider/cache, but by itself does not survive reboot and does not satisfy the production persistence requirement.
+The linux_key_provider.rs module can explicitly provision and retrieve keys from the current service user's Linux kernel user keyring. Its open method requires an already-existing key and never creates one. Provisioning now applies a possessor-only permission mask limited to view/read/search; if the permission update fails, it best-effort revokes the new key and returns an error. The adapter does not grant group/other payload access and does not need key-payload write permission at runtime. It is useful as a runtime key provider/cache, but by itself does not survive reboot and does not satisfy the production persistence requirement.
 
 The TPM2/systemd credential unsealing adapter, its deployment policy, machine binding, key rotation orchestration, and end-to-end encrypted IdentityStore migration remain unimplemented. Do not mark SecretStore/IdentityStore persistent encryption complete until those items and Linux/Windows integration tests pass.
