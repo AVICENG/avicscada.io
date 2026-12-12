@@ -1127,7 +1127,7 @@ button,input,select,textarea{border-radius:0}input:focus,button:focus-visible,se
     <div class="canvas" id="canvas"><section class="home-workspace"><div class="home-heading"><div><div class="home-kicker">AVIC ENGINEERING PLATFORM <span>·</span> RUST CORE</div><h1>Engineering Workbench</h1><p>Инженерная среда для конфигурации станции, сетей, устройств, точек и прикладной логики.</p></div><div class="home-state"><i class="dot"></i><span>Ожидание выбора проекта</span></div></div><section class="home-project"><div class="home-project-copy"><span class="home-section-label">НАЧАЛО РАБОТЫ</span><h2>Откройте инженерный проект</h2><p>Введите Project ID в верхней панели и нажмите Open. Структура проекта появится в Nav слева.</p></div><div class="home-project-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="M6 13h14l4 4h18v21H6zM6 13V9h15l4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="miter"/></svg></div></section><div class="home-section-head"><div><span class="home-section-label">ИНЖЕНЕРНЫЕ ПРЕДСТАВЛЕНИЯ</span><h2>Рабочие инструменты</h2></div><span class="home-section-note">Открываются в этой рабочей области</span></div><div class="home-tools"><button class="home-tool" data-view="logic"><span class="home-tool-icon">ƒx</span><span><strong>FBD / Logic</strong><small>Функциональные блоки и связи</small></span><b>›</b></button><button class="home-tool" data-view="graphics"><span class="home-tool-icon">▧</span><span><strong>Мнемосхемы</strong><small>Графические страницы станции</small></span><b>›</b></button><button class="home-tool" data-view="alarms"><span class="home-tool-icon">!</span><span><strong>Аварии и события</strong><small>Состояния и подтверждения</small></span><b>›</b></button><button class="home-tool" data-view="history"><span class="home-tool-icon">⌁</span><span><strong>История и тренды</strong><small>Архивные значения точек</small></span><b>›</b></button><button class="home-tool" data-view="schedule"><span class="home-tool-icon">▦</span><span><strong>Расписания</strong><small>Календарь и временные правила</small></span><b>›</b></button></div><div class="home-footer"><div><strong>01</strong><span><b>Проект</b><small>Откройте Project ID</small></span></div><i></i><div><strong>02</strong><span><b>Станция</b><small>Выберите узел в Nav</small></span></div><i></i><div><strong>03</strong><span><b>Работа</b><small>Откройте нужное представление</small></span></div></div></section></div>
     <div class="dock-splitter" id="dockSplitter" role="separator" aria-label="Изменить высоту консоли" aria-orientation="horizontal" tabindex="0"></div>
     <section class="dock" id="bottomDock">
-      <div class="dock-head"><button class="dock-tab active" data-dock="console">Консоль</button><button class="dock-tab" data-dock="watch">Наблюдение</button><button class="dock-tab" data-dock="journal">Журнал</button><div class="dock-tools"><button class="icon-btn" id="refreshWatch" title="Обновить точки" hidden>↻</button><button class="icon-btn" id="collapseDock" title="Свернуть консоль">−</button></div></div>
+      <div class="dock-head"><button class="dock-tab active" data-dock="console">Консоль</button><button class="dock-tab" data-dock="watch">Наблюдение</button><button class="dock-tab" data-dock="journal">Журнал</button><button class="dock-tab" data-dock="inspector">Инспектор</button><div class="dock-tools"><button class="icon-btn" id="refreshWatch" title="Обновить точки" hidden>↻</button><button class="icon-btn" id="collapseDock" title="Свернуть консоль">−</button></div></div>
       <div class="dock-content" id="dockContent"><div class="console-empty">Вывод диагностики появится здесь после подключения Rust Host.</div></div>
     </section>
   </section>
@@ -1167,7 +1167,7 @@ button,input,select,textarea{border-radius:0}input:focus,button:focus-visible,se
   const nav=$("navigatorPanel"),palette=$("palettePanel");
   if(nav)nav.hidden=false;
   if(palette)palette.hidden=false;
-  $("toolbarProperties")?.addEventListener("click",()=>{showPropertySheet();if(state.selected){const node=state.nodes.get(state.selected);if(node)renderInspector(node)}});
+  $("toolbarProperties")?.addEventListener("click",()=>switchDock("inspector"));
   $("toolbarWatch")?.addEventListener("click",()=>switchDock("watch"));
   const split=$("navPaletteSplitter"),root=document.documentElement;
   if(split){
@@ -1220,12 +1220,12 @@ button,input,select,textarea{border-radius:0}input:focus,button:focus-visible,se
   applyLanguage();
  }
  function switchDock(tab){
-  if(tab==="inspector"){showPropertySheet();if(state.selected){const node=state.nodes.get(state.selected);if(node)renderInspector(node)}return}
   stopWatchPolling();state.dockTab=tab;
   document.querySelectorAll("[data-dock]").forEach(b=>b.classList.toggle("active",b.dataset.dock===tab));$("refreshWatch").hidden=tab!=="watch";
   if(tab==="watch"){renderWatchShell();loadWatch();state.watchTimer=setInterval(()=>{if(state.dockTab==="watch")loadWatch()},1000)}
-  else if(tab==="journal")$("dockContent").innerHTML='<div class="dock-placeholder">Journal output will be connected to the Rust Event / Audit API. Historical records are not simulated.</div>';
-  else $("dockContent").innerHTML='<div class="console-empty">Console output will appear here when the Rust host publishes diagnostics.</div>';
+  else if(tab==="journal")$("dockContent").innerHTML='<div class="dock-placeholder">Журнал будет подключён к Rust Event / Audit API. Исторические записи не имитируются.</div>';
+  else if(tab==="inspector"){$("dockContent").innerHTML='<div class="inspector" id="inspector"><div class="inspector-section"><div class="hint">Выберите объект в Nav, чтобы просмотреть его свойства.</div></div></div>';if(state.selected){const node=state.nodes.get(state.selected);if(node)renderInspector(node)}}
+  else $("dockContent").innerHTML='<div class="console-empty">Вывод диагностики появится здесь после подключения Rust Host.</div>';
   applyLanguage();saveLayout();
  }
  function renderWatchShell(){$("dockContent").innerHTML='<div class="watch-toolbar"><span id="watchStation">Станция не выбрана</span><span id="watchRuntime"></span><span>Автообновление: 1 с</span></div><div id="watchBody" class="watch-empty">Выберите станцию в дереве для наблюдения точек.</div>';applyLanguage()}
