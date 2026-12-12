@@ -40,7 +40,7 @@ pub fn encode_project_document(
     Ok(bytes)
 }
 
-/// Parse untrusted engineering data with strict schema and graph validation.
+/// Parse untrusted engineering data with strict schema and graph-structure validation.
 /// This codec does not authenticate or activate a Station Execution Artifact.
 pub fn decode_project_document(
     bytes: &[u8],
@@ -334,8 +334,10 @@ fn validate_pages(graph: &FbdGraph, pages: &[FbdPage]) -> Result<(), ProjectMode
     Ok(())
 }
 
-/// Validate the System Project structure and each application's graph against
-/// the exact versioned block registry used by the compiler.
+/// Validate the System Project structure and each application's graph shape
+/// against the exact versioned block registry. Required inputs may remain open
+/// while engineering and be satisfied by Station Point bindings; compilation
+/// validates the aggregate Project + Station + Binding snapshot.
 pub fn validate_system_project(
     project: &SystemProject,
     registry: &BlockTypeRegistry,
@@ -427,7 +429,7 @@ pub fn validate_system_project(
         }
 
         registry
-            .validate_graph(&application.graph)
+            .validate_graph_structure(&application.graph)
             .map_err(|reason| ProjectModelError::Graph {
                 application_id: application.id.clone(),
                 reason,

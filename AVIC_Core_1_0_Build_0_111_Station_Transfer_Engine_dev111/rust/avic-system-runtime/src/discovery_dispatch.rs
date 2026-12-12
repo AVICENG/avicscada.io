@@ -3,7 +3,11 @@
 //! Discovery observations are deliberately not configuration. They are
 //! returned to the Station Inbox for explicit engineering review.
 use crate::ipc::{IpcEnvelope, WorkerScope};
+use avic_engineering_core::station_model::{
+    DiscoveryObservation, IdentityEvidence, IdentityField, ProtocolId,
+};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 pub const BACNET_DISCOVERY_TIMEOUT_MIN_MS: u32 = 100;
 pub const BACNET_DISCOVERY_TIMEOUT_MAX_MS: u32 = 10_000;
@@ -158,6 +162,83 @@ pub fn validate_bacnet_discovery_reply(
         overflow,
         elapsed_ms,
     })
+}
+
+/// Convert only validated BACnet I-Am fields into durable Inbox evidence.
+/// Manufacturer/model are intentionally absent: BACnet vendor_id is not a
+/// manufacturer string and must not be promoted into one.
+pub fn to_engineering_observations(
+    reply: &ValidatedDiscoveryReply,
+    source_driver_id: &str,
+    request_message_id: &str,
+    observed_at_unix_ms: u64,
+) -> Result<Vec<DiscoveryObservation>, &'static str> {
+    if source_driver_id.trim().is_empty()
+        || source_driver_id.len() > 128
+        || request_message_id.trim().is_empty()
+        || request_message_id.len() > 128
+        || observed_at_unix_ms == 0
+        || reply.devices.len() > BACNET_DISCOVERY_MAX_DEVICES as usize
+    {
+        return Err("invalid_discovery_observation_context");
+    }
+    let mut observations = Vec::with_capacity(reply.devices.len());
+    for device in &reply.devices {
+        let instance = device
+            .get("device_instance")
+            .and_then(Value::as_u64)
+            .ok_or("discovery_device_instance_missing")?;
+        let vendor = device
+            .get("vendor_id")
+            .and_then(Value::as_u64)
+            .filter(|value| *value <= u16::MAX as u64)
+            .ok_or("discovery_vendor_id_invalid")?;
+        let network = device
+            .get("source_network")
+            .and_then(Value::as_u64)
+            .filter(|value| *value <= u16::MAX as u64)
+            .ok_or("discovery_source_network_invalid")?;
+        let mac = device
+            .get("source_mac_hex")
+            .and_then(Value::as_str)
+            .ok_or("discovery_source_mac_missing")?;
+        let address = device
+            .get("source_address_hex")
+            .and_then(Value::as_str)
+            .ok_or("discovery_source_address_missing")?;
+        let conflict = device
+            .get("address_conflict")
+            .and_then(Value::as_bool)
+            .ok_or("discovery_address_conflict_missing")?;
+        let protocol_address = format!(
+            "device:{instance}/network:{network}/mac:{mac}/address:{address}/conflict:{conflict}"
+        );
+        let identity_seed =
+            format!("{request_message_id}|{source_driver_id}|{instance}|{network}|{mac}|{address}");
+        let digest = Sha256::digest(identity_seed.as_bytes());
+        let id = format!(
+            "bacnet-{}",
+            digest[..16]
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        );
+        observations.push(DiscoveryObservation {
+            id: id.clone(),
+            source_driver_id: source_driver_id.to_owned(),
+            protocol: ProtocolId("bacnet".to_owned()),
+            protocol_address,
+            observed_at_unix_ms,
+            confidence_basis_points: 10_000,
+            identity_evidence: vec![IdentityEvidence {
+                id: format!("{id}-vendor"),
+                field: IdentityField::VendorIdentifier,
+                value: vendor.to_string(),
+                source: "bacnet-i-am".to_owned(),
+            }],
+        });
+    }
+    Ok(observations)
 }
 
 #[cfg(test)]
@@ -365,6 +446,60 @@ mod tests {
                 &small_limit
             ),
             Err("discovery_result_exceeds_requested_limit")
+        );
+    }
+}
+
+#[cfg(test)]
+mod engineering_observation_mapping_tests {
+    use super::*;
+
+    #[test]
+    fn maps_only_protocol_evidence_and_keeps_retry_ids_stable() {
+        let reply = ValidatedDiscoveryReply {
+            devices: vec![serde_json::json!({
+                "device_instance": 1001,
+                "vendor_id": 42,
+                "source_network": 0,
+                "source_mac_hex": "0A0A0A02BAC0",
+                "source_mac_length": 6,
+                "source_address_hex": "",
+                "max_apdu": 1476,
+                "segmentation": 0,
+                "address_conflict": false
+            })],
+            complete: true,
+            overflow: false,
+            elapsed_ms: 125,
+        };
+        let first = to_engineering_observations(
+            &reply,
+            "bacnet-driver-1",
+            "request-123",
+            1_800_000_000_000,
+        )
+        .unwrap();
+        let retry = to_engineering_observations(
+            &reply,
+            "bacnet-driver-1",
+            "request-123",
+            1_800_000_000_000,
+        )
+        .unwrap();
+        assert_eq!(first, retry);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].protocol, ProtocolId("bacnet".into()));
+        assert!(first[0].protocol_address.contains("device:1001"));
+        assert_eq!(first[0].identity_evidence.len(), 1);
+        assert_eq!(
+            first[0].identity_evidence[0].field,
+            IdentityField::VendorIdentifier
+        );
+        assert_eq!(first[0].identity_evidence[0].value, "42");
+        assert_eq!(first[0].identity_evidence[0].source, "bacnet-i-am");
+        assert_eq!(
+            to_engineering_observations(&reply, "", "request-123", 1_800_000_000_000),
+            Err("invalid_discovery_observation_context")
         );
     }
 }

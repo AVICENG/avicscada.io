@@ -1,0 +1,8 @@
+//! AVIC Security Core.
+//!
+//! This crate provides the native identity, authorization, audit and policy
+//! primitives shared by the Rust Engineering Core and trusted host services.
+
+pub mod audit;
+pub mod identity;
+pub mod rbac;
