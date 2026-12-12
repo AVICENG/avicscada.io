@@ -12,6 +12,7 @@ use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use std::{error::Error, fmt};
 use zeroize::Zeroizing;
+use subtle::ConstantTimeEq;
 
 const ENVELOPE_VERSION: u8 = 1;
 const NONCE_BYTES: usize = 12;
@@ -68,6 +69,10 @@ impl SecretKey {
 
     fn expose(&self) -> &[u8; 32] {
         &self.bytes
+    }
+
+    pub(crate) fn matches_bytes(&self, candidate: &[u8; 32]) -> bool {
+        bool::from(self.bytes.ct_eq(candidate))
     }
 }
 
