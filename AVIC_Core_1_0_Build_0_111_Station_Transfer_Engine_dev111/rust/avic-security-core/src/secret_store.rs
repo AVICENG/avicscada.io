@@ -178,6 +178,17 @@ fn associated_data(context: &str) -> Vec<u8> {
     aad
 }
 
+
+impl<T: SecretKeyProvider + ?Sized> SecretKeyProvider for std::sync::Arc<T> {
+    fn active_key(&self) -> Result<SecretKey, SecretStoreError> {
+        (**self).active_key()
+    }
+
+    fn key_by_id(&self, key_id: &str) -> Result<SecretKey, SecretStoreError> {
+        (**self).key_by_id(key_id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
