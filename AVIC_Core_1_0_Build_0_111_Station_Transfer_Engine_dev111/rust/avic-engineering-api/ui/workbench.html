@@ -678,44 +678,81 @@ body[data-theme="dark"] .home-tool:hover{background:#383838}
 .context-menu{border-radius:0;box-shadow:2px 3px 7px #26344235}.context-menu button{border-radius:0;font-size:11px}
 .center.dock-collapsed{grid-template-rows:25px minmax(0,1fr) 0 24px}
 @media(max-width:760px){.brand{min-width:45px}.brand strong{display:none}.top{gap:4px}.menus{overflow:auto}.top-actions button{font-size:9px}.project-field input{width:85px}.locator-context{display:none}.left-pane .side-tab{padding:0 6px}}
+
+/* Niagara-inspired engineering color language: colored component glyphs, restrained chrome,
+   flat menu labels and classic drop-downs; no button tiles around menu names. */
+.tool-button svg{width:16px;height:16px;display:block;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.toolbar .tool-button{display:grid;place-items:center;min-width:27px;padding:2px 6px;color:#42586b}
+.toolbar .tool-button:hover{background:#dce8f2;border-color:#9eb3c5}
+.wb-menu>summary{border-radius:0!important;background:transparent!important;box-shadow:none!important}
+.wb-menu:hover>summary,.wb-menu[open]>summary{background:#dce8f2!important;border-color:#aabccc!important;color:#183d5b}
+.wb-menu-popup button{display:flex;align-items:center;gap:9px}
+.wb-menu-popup button:before{content:"";width:13px;height:13px;flex:none;border:1px solid #9aabba;background:linear-gradient(#fff,#e3eaf0)}
+.wb-menu-popup button:hover{background:#d9e8f4!important;color:#183d5b}
+.classic-nav .tree-row .glyph{color:#59758e}
+.classic-nav .tree-row .glyph[data-kind="project"],
+.classic-nav .tree-row .glyph[data-kind="applications_folder"],
+.classic-nav .tree-row .glyph[data-kind="pages_folder"],
+.classic-nav .tree-row .glyph[data-kind="fbd_folder"],
+.classic-nav .tree-row .glyph[data-kind="blocks_folder"],
+.classic-nav .tree-row .glyph[data-kind="points_folder"]{color:#c28a36}
+.classic-nav .tree-row .glyph[data-kind="application"],
+.classic-nav .tree-row .glyph[data-kind="page"],
+.classic-nav .tree-row .glyph[data-kind="block"]{color:#4e83b2}
+.classic-nav .tree-row .glyph[data-kind="station"]{color:#3f8b70}
+.classic-nav .tree-row .glyph[data-kind="networks_folder"],
+.classic-nav .tree-row .glyph[data-kind="network"]{color:#7b70a8}
+.classic-nav .tree-row .glyph[data-kind="driver_instance"]{color:#388c91}
+.classic-nav .tree-row .glyph[data-kind="device"]{color:#b8793e}
+.classic-nav .tree-row .glyph[data-kind="point"],
+.classic-nav .tree-row .glyph[data-kind="virtual_points_folder"],
+.classic-nav .tree-row .glyph[data-kind="derived_points_folder"]{color:#568b59}
+.classic-nav .tree-row .glyph[data-kind="discovery_inbox_folder"],
+.classic-nav .tree-row .glyph[data-kind="discovery_observation"]{color:#bd8a38}
+.classic-nav .tree-row.selected .glyph{color:#245b87!important}
+.classic-side-head{background:linear-gradient(#f7f8fa,#e3e8ed)!important;color:#344b60!important}
+.classic-nav .tree-search,.classic-palette .palette-search{background:#edf2f6!important}
+.classic-nav .tree-row.selected{background:#c9deef!important;color:#173f60!important;outline-color:#a9c5dc!important}
+body[data-theme="dark"] .classic-nav .tree-row .glyph{filter:saturate(.9) brightness(1.2)}
+body[data-theme="dark"] .wb-menu:hover>summary,body[data-theme="dark"] .wb-menu[open]>summary{background:#344f68!important}
 </style>
 </head>
 <body>
 <div class="shell">
 <header class="top" role="banner">
   <div class="brand"><div class="mark" aria-label="AVIC">A</div><strong>AVIC</strong></div>
-  <nav class="menus" aria-label="Workbench menu">
-    <details class="wb-menu"><summary>File</summary><div class="wb-menu-popup"><button data-menu-action="open-project">Open Project…</button><button data-menu-action="refresh">Refresh Project</button></div></details>
-    <details class="wb-menu"><summary>Edit</summary><div class="wb-menu-popup"><button data-menu-action="focus-search">Find in Nav…</button></div></details>
-    <details class="wb-menu"><summary>Search</summary><div class="wb-menu-popup"><button data-menu-action="focus-search">Find in Nav…</button></div></details>
-    <details class="wb-menu"><summary>Bookmarks</summary><div class="wb-menu-popup"><span class="menu-note">No bookmarks</span></div></details>
-    <details class="wb-menu"><summary>Tools</summary><div class="wb-menu-popup"><button data-menu-action="refresh">Refresh Project</button></div></details>
-    <details class="wb-menu"><summary>Window</summary><div class="wb-menu-popup"><button data-menu-action="inspector">Inspector</button><button data-menu-action="watch">Watch</button><button data-menu-action="journal">Journal</button></div></details>
-    <details class="wb-menu"><summary>Help</summary><div class="wb-menu-popup"><button data-menu-action="about">About AVIC Workbench</button></div></details>
+  <nav class="menus" aria-label="Меню Workbench">
+    <details class="wb-menu"><summary>Файл</summary><div class="wb-menu-popup"><button data-menu-action="open-project">Открыть проект…</button><button data-menu-action="refresh">Обновить проект</button></div></details>
+    <details class="wb-menu"><summary>Правка</summary><div class="wb-menu-popup"><button data-menu-action="focus-search">Найти в дереве…</button></div></details>
+    <details class="wb-menu"><summary>Поиск</summary><div class="wb-menu-popup"><button data-menu-action="focus-search">Find in Nav…</button></div></details>
+    <details class="wb-menu"><summary>Закладки</summary><div class="wb-menu-popup"><span class="menu-note">Нет закладок</span></div></details>
+    <details class="wb-menu"><summary>Инструменты</summary><div class="wb-menu-popup"><button data-menu-action="refresh">Refresh Project</button></div></details>
+    <details class="wb-menu"><summary>Окно</summary><div class="wb-menu-popup"><button data-menu-action="inspector">Свойства объекта</button><button data-menu-action="watch">Наблюдение</button><button data-menu-action="journal">Журнал событий</button></div></details>
+    <details class="wb-menu"><summary>Справка</summary><div class="wb-menu-popup"><button data-menu-action="about">О программе AVIC</button></div></details>
   </nav>
   <div class="top-actions"><button id="themeToggle" title="Переключить тему" aria-label="Переключить тему">Тема: светлая</button><button id="languageToggle" title="Switch language">EN</button></div>
 </header>
-<div class="toolbar" role="toolbar" aria-label="Workbench tools">
-  <button class="tool-button" id="refresh" title="Refresh Project" aria-label="Refresh Project">↻</button><span class="tool-separator"></span>
-  <button class="tool-button" data-view="logic" title="Wire Sheet / FBD">▦</button><button class="tool-button" data-view="graphics" title="Graphics">▧</button><button class="tool-button" data-view="alarms" title="Alarm Console">!</button><button class="tool-button" data-view="history" title="History">⌁</button><button class="tool-button" data-view="schedule" title="Schedule">▤</button>
-  <span class="tool-separator"></span><button class="tool-button" id="toolbarProperties" title="Property Sheet">▤</button><button class="tool-button" id="toolbarWatch" title="Watch">◉</button><span class="toolbar-spacer"></span>
-  <label class="project-field">Project <input id="projectId" autocomplete="off" placeholder="Project ID"></label><button class="primary" id="loadProject">Open</button>
+<div class="toolbar" role="toolbar" aria-label="Панель инструментов">
+  <button class="tool-button" id="refresh" title="Обновить проект" aria-label="Обновить проект"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.7-2L20 12M4 12l2.7 5a7 7 0 0 0 11.7-2"/></svg></button><span class="tool-separator"></span>
+  <button class="tool-button" data-view="logic" title="Функциональная схема"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="7" height="6"/><rect x="14" y="13" width="7" height="6"/><path d="M10 8h4v8M10 16h4"/></svg></button><button class="tool-button" data-view="graphics" title="Мнемосхемы"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18"/><path d="M5 17l5-6 3 3 3-5 3 8"/></svg></button><button class="tool-button" data-view="alarms" title="Аварии и события"><svg viewBox="0 0 24 24"><path d="M12 3 22 20H2z"/><path d="M12 9v5m0 3v.1"/></svg></button><button class="tool-button" data-view="history" title="История и тренды"><svg viewBox="0 0 24 24"><path d="M3 18V5m0 13h18M5 15l4-5 4 2 6-7"/></svg></button><button class="tool-button" data-view="schedule" title="Расписания"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17"/><path d="M7 2v4m10-4v4M3 9h18M7 13h3m-3 4h7"/></svg></button>
+  <span class="tool-separator"></span><button class="tool-button" id="toolbarProperties" title="Свойства объекта"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM8 8h8M8 12h8M8 16h5"/></svg></button><button class="tool-button" id="toolbarWatch" title="Наблюдение"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/></svg></button><span class="toolbar-spacer"></span>
+  <label class="project-field">Проект <input id="projectId" autocomplete="off" placeholder="ID проекта"></label><button class="primary" id="loadProject">Открыть</button>
 </div>
-<div class="locator-bar" role="navigation" aria-label="Object locator"><span class="locator-caption">Location</span><span class="crumb" id="location">Workspace / No project selected</span><span class="locator-spacer"></span><span class="locator-context" id="locatorContext">AVIC Station</span></div>
+<div class="locator-bar" role="navigation" aria-label="Object locator"><span class="locator-caption">Путь</span><span class="crumb" id="location">Рабочая область / Проект не выбран</span><span class="locator-spacer"></span><span class="locator-context" id="locatorContext">Станция AVIC</span></div>
 <main class="body">
   <aside class="pane left-pane">
-    <div class="side-tabs" role="tablist" aria-label="Side Bar"><button class="side-tab active" data-side-tab="nav" role="tab" aria-selected="true">Nav</button><button class="side-tab" data-side-tab="palette" role="tab" aria-selected="false">Palette</button><button class="side-tab" data-side-tab="search" role="tab" aria-selected="false">Search</button><div class="side-tab-tools"><button class="icon-btn" id="collapseTree" title="Collapse Side Bar">−</button></div></div>
-    <section id="navigatorPanel" class="side-panel classic-nav"><div class="classic-side-head"><span>Nav</span><span id="treeCount">Engineering Tree</span></div><div class="tree-search"><input id="treeSearch" placeholder="Search in Nav…" aria-label="Search in Nav"></div><div class="tree" id="tree"><div class="tree-empty">Enter a Project ID and open the project</div></div></section>
-    <section id="palettePanel" class="side-panel palette-panel classic-palette" hidden><div class="classic-side-head"><span>Palette</span><span class="classic-side-meta">FBD Types</span></div><div class="palette-search"><input id="paletteSearch" type="search" placeholder="Find a component…" aria-label="Find a component" disabled></div><div class="palette-empty"><strong>FBD Type Catalog</strong><p>Only types published by the Rust FBD Type System will appear here. Demo blocks are not inserted.</p><span>Type catalog is not yet connected to the Engineering API.</span></div></section>
+    <div class="side-tabs" role="tablist" aria-label="Side Bar"><button class="side-tab active" data-side-tab="nav" role="tab" aria-selected="true">Дерево</button><button class="side-tab" data-side-tab="palette" role="tab" aria-selected="false">Палитра</button><button class="side-tab" data-side-tab="search" role="tab" aria-selected="false">Поиск</button><div class="side-tab-tools"><button class="icon-btn" id="collapseTree" title="Collapse Side Bar">−</button></div></div>
+    <section id="navigatorPanel" class="side-panel classic-nav"><div class="classic-side-head"><span>Дерево</span><span id="treeCount">Инженерная структура</span></div><div class="tree-search"><input id="treeSearch" placeholder="Поиск по дереву…" aria-label="Поиск по дереву"></div><div class="tree" id="tree"><div class="tree-empty">Enter a Project ID and open the project</div></div></section>
+    <section id="palettePanel" class="side-panel palette-panel classic-palette" hidden><div class="classic-side-head"><span>Палитра</span><span class="classic-side-meta">Типы FBD</span></div><div class="palette-search"><input id="paletteSearch" type="search" placeholder="Найти компонент…" aria-label="Найти компонент" disabled></div><div class="palette-empty"><strong>Каталог типов FBD</strong><p>Здесь отображаются только типы, опубликованные системой типов FBD на Rust.</p><span>Каталог типов пока не подключён к Engineering API.</span></div></section>
   </aside>
   <div class="splitter splitter-left" id="leftSplitter" role="separator" aria-label="Изменить ширину дерева" aria-orientation="vertical" tabindex="0"></div>
   <section class="pane center">
     <div class="workspace-tabs"><div class="tab active" id="activeTab">Главная</div></div>
     <div class="canvas" id="canvas"><section class="home-workspace"><div class="home-heading"><div><div class="home-kicker">AVIC ENGINEERING PLATFORM <span>·</span> RUST CORE</div><h1>Engineering Workbench</h1><p>Инженерная среда для конфигурации станции, сетей, устройств, точек и прикладной логики.</p></div><div class="home-state"><i class="dot"></i><span>Ожидание выбора проекта</span></div></div><section class="home-project"><div class="home-project-copy"><span class="home-section-label">НАЧАЛО РАБОТЫ</span><h2>Откройте инженерный проект</h2><p>Введите Project ID в верхней панели и нажмите Open. Структура проекта появится в Nav слева.</p></div><div class="home-project-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="M6 13h14l4 4h18v21H6zM6 13V9h15l4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="miter"/></svg></div></section><div class="home-section-head"><div><span class="home-section-label">ИНЖЕНЕРНЫЕ ПРЕДСТАВЛЕНИЯ</span><h2>Рабочие инструменты</h2></div><span class="home-section-note">Открываются в этой рабочей области</span></div><div class="home-tools"><button class="home-tool" data-view="logic"><span class="home-tool-icon">ƒx</span><span><strong>FBD / Logic</strong><small>Функциональные блоки и связи</small></span><b>›</b></button><button class="home-tool" data-view="graphics"><span class="home-tool-icon">▧</span><span><strong>Мнемосхемы</strong><small>Графические страницы станции</small></span><b>›</b></button><button class="home-tool" data-view="alarms"><span class="home-tool-icon">!</span><span><strong>Аварии и события</strong><small>Состояния и подтверждения</small></span><b>›</b></button><button class="home-tool" data-view="history"><span class="home-tool-icon">⌁</span><span><strong>История и тренды</strong><small>Архивные значения точек</small></span><b>›</b></button><button class="home-tool" data-view="schedule"><span class="home-tool-icon">▦</span><span><strong>Расписания</strong><small>Календарь и временные правила</small></span><b>›</b></button></div><div class="home-footer"><div><strong>01</strong><span><b>Проект</b><small>Откройте Project ID</small></span></div><i></i><div><strong>02</strong><span><b>Станция</b><small>Выберите узел в Nav</small></span></div><i></i><div><strong>03</strong><span><b>Работа</b><small>Откройте нужное представление</small></span></div></div></section></div>
-    <div class="dock-splitter" id="dockSplitter" role="separator" aria-label="Resize Console" aria-orientation="horizontal" tabindex="0"></div>
+    <div class="dock-splitter" id="dockSplitter" role="separator" aria-label="Изменить высоту консоли" aria-orientation="horizontal" tabindex="0"></div>
     <section class="dock" id="bottomDock">
-      <div class="dock-head"><span class="console-title">Console</span><button class="dock-tab active" data-dock="console">Console</button><button class="dock-tab" data-dock="watch">Watch</button><button class="dock-tab" data-dock="journal">Journal</button><div class="dock-tools"><button class="icon-btn" id="refreshWatch" title="Refresh points" hidden>↻</button><button class="icon-btn" id="collapseDock" title="Collapse Console">−</button></div></div>
-      <div class="dock-content" id="dockContent"><div class="console-empty">Console output will appear here when the Rust host publishes diagnostics.</div></div>
+      <div class="dock-head"><span class="console-title">Консоль</span><button class="dock-tab active" data-dock="console">Консоль</button><button class="dock-tab" data-dock="watch">Наблюдение</button><button class="dock-tab" data-dock="journal">Журнал</button><div class="dock-tools"><button class="icon-btn" id="refreshWatch" title="Обновить точки" hidden>↻</button><button class="icon-btn" id="collapseDock" title="Свернуть консоль">−</button></div></div>
+      <div class="dock-content" id="dockContent"><div class="console-empty">Вывод диагностики появится здесь после подключения Rust Host.</div></div>
     </section>
   </section>
 </main>
