@@ -82,6 +82,18 @@ pub struct EngineeringTreeReadService {
 }
 
 impl EngineeringTreeReadService {
+    fn transactional_store(
+        &self,
+    ) -> Result<&TransactionalEngineeringStore, EngineeringTreeReadError> {
+        match &self.store {
+            EngineeringTreeStore::Transactional(store) => Ok(store),
+            #[cfg(test)]
+            EngineeringTreeStore::Legacy(_) => {
+                Err(EngineeringTreeReadError::MissingSecurityDocument)
+            }
+        }
+    }
+
     /// Test-only adapter for exercising legacy import/read compatibility.
     /// Production builds cannot construct a Legacy Engineering Tree service.
     #[cfg(test)]
@@ -174,9 +186,7 @@ impl EngineeringTreeReadService {
         if query.limit == 0 || query.limit > MAX_PAGE_SIZE {
             return Err(EngineeringTreeReadError::Projection(TreeError::InvalidPageSize));
         }
-        let EngineeringTreeStore::Transactional(store) = &self.store else {
-            return Err(EngineeringTreeReadError::MissingSecurityDocument);
-        };
+        let store = self.transactional_store()?;
         let current = store
             .load_current_with_security_document(&self.registry)
             .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
@@ -231,9 +241,7 @@ impl EngineeringTreeReadService {
         if limit == 0 || limit > MAX_PAGE_SIZE {
             return Err(EngineeringTreeReadError::Projection(TreeError::InvalidPageSize));
         }
-        let EngineeringTreeStore::Transactional(store) = &self.store else {
-            return Err(EngineeringTreeReadError::MissingSecurityDocument);
-        };
+        let store = self.transactional_store()?;
         let current = store.load_current_with_security_document(&self.registry)
             .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
         let Some((_generation, snapshot, _actor, Some(document))) = current else {
@@ -268,9 +276,7 @@ impl EngineeringTreeReadService {
         node_id: &str,
         role_ids: &BTreeSet<String>,
     ) -> Result<Vec<TreeNode>, EngineeringTreeReadError> {
-        let EngineeringTreeStore::Transactional(store) = &self.store else {
-            return Err(EngineeringTreeReadError::MissingSecurityDocument);
-        };
+        let store = self.transactional_store()?;
         let current = store.load_current_with_security_document(&self.registry)
             .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
         let Some((_generation, snapshot, _actor, Some(document))) = current else {
