@@ -155,6 +155,13 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
     await appRow.click();
     assert.equal(await appRow.locator("xpath=..").locator(":scope > .tree-children").count(), 0);
     await appRow.locator(".toggle").click();
+    const stationRow = page.locator("#tree .tree-row").filter({ hasText: "Main Station" });
+    await stationRow.waitFor();
+    await appRow.focus();
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await stationRow.getAttribute("tabindex"), "0");
+    assert.equal(await stationRow.evaluate((element) => element.classList.contains("selected")), true);
+    await page.locator("#refresh").click();
     await page.locator("#tree .tree-row").filter({ hasText: "Main Station" }).waitFor();
     await page.locator('[data-dock="inspector"]').click();
     assert.equal(await page.locator("#dockContent #inspector").count(), 1);
