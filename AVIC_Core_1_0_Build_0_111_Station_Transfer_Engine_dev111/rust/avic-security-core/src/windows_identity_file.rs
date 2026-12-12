@@ -289,13 +289,13 @@ pub fn open_existing_protected_file(path: &Path, service_sid: &[u8]) -> io::Resu
 /// one at a time by the caller; this function never recursively trusts paths.
 pub fn create_or_open_protected_directory(path: &Path, service_sid: &[u8]) -> io::Result<()> {
     let (sd, _) = descriptor(service_sid)?;
-    let mut attrs = SECURITY_ATTRIBUTES {
+    let attrs = SECURITY_ATTRIBUTES {
         nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
         lpSecurityDescriptor: sd.0,
         bInheritHandle: 0,
     };
     let path_wide = wide_path(path)?;
-    let created = unsafe { CreateDirectoryW(path_wide.as_ptr(), &mut attrs) };
+    let created = unsafe { CreateDirectoryW(path_wide.as_ptr(), &attrs) };
     if created == 0 {
         let error = unsafe { GetLastError() };
         // ERROR_ALREADY_EXISTS only: never treat arbitrary creation failure as success.
