@@ -80,6 +80,18 @@ The caller must not choose arbitrary key-file paths. File import is bounded, siz
 - Private-key material never appears in logs, audit output, API responses, or exported engineering artifacts.
 - Linux and Windows CI cover format, tests, clippy, and platform secret-store adapters; controller hardware tests verify the same Station contract.
 
+## Implemented Rust domain slice
+
+The Security Core now contains a certificate metadata model with:
+- installation / host / optional Station ownership;
+- validated public metadata fields, SHA-256 fingerprint shape, SAN bounds, and validity-window checks;
+- an opaque protected-key handle (not a filesystem path or key bytes);
+- deterministic Active / Expiring / Expired time-state refresh;
+- terminal Revoked and Replaced lifecycle handling;
+- unit tests for metadata bounds and lifecycle transitions.
+
+This is domain-model code only. It does not parse X.509, verify CA chains or SAN identity cryptographically, generate CSRs, access an OS key store, persist an inventory, or reload TLS configuration. Those capabilities remain unimplemented and must not be inferred from this model.
+
 ## Current implementation gap
 
 The current Engineering Host HTTPS path loads a PEM chain and key at startup. It has no certificate inventory, CSR generator, trust-store policy, expiry monitor, renewal/revocation workflow, protected-key adapter, or runtime TLS reload service. Those capabilities remain unimplemented until code and tests demonstrate them.
