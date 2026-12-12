@@ -27,6 +27,11 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
   assert.match(html, /id="themeToggle"/);
   assert.match(html, /body\[data-theme="dark"\]/);
   assert.match(html, /function applyTheme\(theme\)/);
+  assert.match(html, /id="avic-niagara-workbench-skin"/);
+  assert.match(html, /\.workspace-tabs\{/);
+  assert.match(html, /\.tree-row\.selected\{/);
+  assert.match(html, /--n4-toolbar:#e9edf2/);
+  assert.match(html, /body\[data-theme="dark"\] \.canvas/);
   const server = createServer((request, response) => {
     if (request.url === "/workbench") {
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
@@ -89,6 +94,10 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
     assert.equal(await page.locator("body").getAttribute("data-theme"), "dark");
     const darkCanvas = await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor);
     assert.notEqual(darkCanvas, lightCanvas);
+    const darkTree = await page.locator("#tree").evaluate((element) => getComputedStyle(element).backgroundColor);
+    assert.notEqual(darkTree, "rgb(255, 255, 255)");
+    const darkDock = await page.locator("#bottomDock").evaluate((element) => getComputedStyle(element).backgroundColor);
+    assert.notEqual(darkDock, "rgb(255, 255, 255)");
     await page.locator("#themeToggle").click();
     assert.equal(await page.locator("body").getAttribute("data-theme"), "light");
 
