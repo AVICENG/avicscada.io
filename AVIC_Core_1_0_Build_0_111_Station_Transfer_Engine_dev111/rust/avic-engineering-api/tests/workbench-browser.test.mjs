@@ -34,7 +34,7 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
   assert.match(html, /Каталог типов пока не подключён к Engineering API/);
   assert.match(html, /id="themeToggle"/);
   assert.match(html, /body\[data-theme="dark"\]/);
-  assert.match(html, /function applyTheme\(theme\)/);
+  assert.match(html, /const applyTheme=theme=>/);
   assert.match(html, /\.workspace-tabs\{/);
   assert.match(html, /\.tree-row\.selected\{/);
   assert.match(html, /grid-template-rows:25px 31px minmax\(0,1fr\) 22px/);
