@@ -24,3 +24,6 @@ pub mod windows_key_protection;
 
 #[cfg(windows)]
 pub mod windows_service_identity;
+
+#[cfg(windows)]
+pub mod windows_identity_file;
