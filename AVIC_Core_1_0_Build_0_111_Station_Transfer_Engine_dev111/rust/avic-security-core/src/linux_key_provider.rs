@@ -216,7 +216,7 @@ fn read_systemd_credential(
     }
 
     let mut raw = Zeroizing::new(Vec::with_capacity(33));
-    file.by_ref().take(33).read_to_end(&mut raw)
+    Read::by_ref(&mut file).take(33).read_to_end(&mut raw)
         .map_err(|_| SecretStoreError::KeyUnavailable)?;
     if raw.len() != 32 {
         return Err(SecretStoreError::KeyUnavailable);
