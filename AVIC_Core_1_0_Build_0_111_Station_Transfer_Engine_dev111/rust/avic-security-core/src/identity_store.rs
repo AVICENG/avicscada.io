@@ -193,7 +193,13 @@ impl StoreLock {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(0x20000); // O_NOFOLLOW: reject lock-file symlinks.
+        }
         let file = options.open(lock_path)?;
+        verify_private_file_permissions(&file.metadata()?)?;
         file.lock_exclusive()?;
         Ok(Self(file))
     }
@@ -694,13 +700,21 @@ impl IdentityStore {
     }
 
     fn load_unlocked(&self) -> Result<IdentityDatabase, IdentityStoreError> {
-        let metadata = fs::metadata(&self.path)?;
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(0x20000); // O_NOFOLLOW: reject database symlinks.
+        }
+        let mut file = options.open(&self.path)?;
+        let metadata = file.metadata()?;
         verify_private_file_permissions(&metadata)?;
         if metadata.len() > MAX_DATABASE_BYTES {
             return Err(IdentityStoreError::Corrupt("database exceeds size limit"));
         }
         let mut bytes = Vec::with_capacity(metadata.len() as usize);
-        File::open(&self.path)?.read_to_end(&mut bytes)?;
+        file.read_to_end(&mut bytes)?;
         let database: IdentityDatabase = serde_json::from_slice(&bytes)?;
         validate_database(&database)?;
         Ok(database)
