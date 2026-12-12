@@ -1103,6 +1103,128 @@ body[data-theme="dark"] .palette-type-id,body[data-theme="dark"] .palette-type-v
 body[data-theme="dark"]{background:#252b32!important;color:#e0e6ec!important}
 body[data-theme="dark"] .shell{background:#252b32!important}
 body[data-theme="dark"] .body{background:#515d69!important}
+
+/* AVIC classic Workbench chrome: neutral warm-grey engineering palette. */
+.top{
+  position:relative;gap:12px;padding:0 12px;
+  background:linear-gradient(180deg,#faf9f6 0%,#eeece7 42%,#dcd9d2 100%);
+  border-top:1px solid #fff;border-bottom:1px solid #aaa69e;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.94),inset 0 -1px 0 rgba(255,255,255,.58);
+}
+.top:after{
+  content:"";position:absolute;left:0;right:0;bottom:0;height:1px;
+  background:linear-gradient(90deg,#aaa69e 0%,#e9e6df 35%,#aaa69e 100%);
+  pointer-events:none;
+}
+.brand{min-width:174px;gap:8px}
+.mark{
+  border:1px solid #625e57;border-radius:3px;
+  background:linear-gradient(180deg,#77736b 0%,#5e5a53 48%,#49463f 100%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 1px 1px rgba(45,42,37,.18);
+}
+.brand strong{color:#383630;letter-spacing:.65px;text-shadow:0 1px rgba(255,255,255,.8)}
+.brand small{color:#716d65}
+.menus{gap:1px}
+.wb-menu{position:relative}
+.wb-menu>summary{
+  display:block;padding:6px 9px;border:1px solid transparent;border-radius:2px;
+  color:#3e3b35;text-shadow:0 1px rgba(255,255,255,.8);
+  cursor:default;list-style:none;
+}
+.wb-menu>summary::-webkit-details-marker{display:none}
+.wb-menu>summary:hover,.wb-menu[open]>summary{
+  background:linear-gradient(180deg,#fff 0%,#f1efe9 48%,#e1ded6 100%);
+  border-color:#aaa69e;box-shadow:inset 0 1px 0 #fff,0 1px 1px rgba(50,46,39,.12);
+}
+.wb-menu-popup{
+  top:calc(100% + 2px);border:1px solid #99958c;border-radius:2px;
+  background:linear-gradient(180deg,#fff 0%,#f3f1ec 100%);
+  box-shadow:0 5px 14px rgba(40,37,31,.22),inset 0 1px 0 #fff;
+}
+.wb-menu-popup button{border-radius:1px;color:#3e3b35}
+.wb-menu-popup button:hover{background:linear-gradient(180deg,#efede7,#dedbd3);color:#292721}
+.top-actions button{border:1px solid transparent;border-radius:2px;color:#48443d}
+.top-actions button:hover{border-color:#aaa69e;background:linear-gradient(180deg,#fff,#e1ded6)}
+.user-dot{border:1px solid #b9b5ac;background:linear-gradient(180deg,#fbfaf7,#dedbd4);color:#514d45}
+.toolbar{
+  background:linear-gradient(180deg,#faf9f6 0%,#eeece7 52%,#dedbd4 100%);
+  border-bottom:1px solid #aaa69e;box-shadow:inset 0 1px 0 #fff;
+}
+.toolbar .tool-button:hover{border-color:#aaa69e;background:linear-gradient(180deg,#fff,#e1ded6)}
+.toolbar .tool-button:active{background:linear-gradient(180deg,#d4d0c8,#f0eee9);box-shadow:inset 0 1px 2px rgba(40,37,31,.18)}
+.project-field input{border-color:#aaa69e;border-radius:2px;box-shadow:inset 0 1px 2px rgba(35,32,27,.08),0 1px 0 rgba(255,255,255,.8)}
+.primary{
+  background:linear-gradient(180deg,#faf9f6,#e1ded6)!important;
+  border-color:#aaa69e!important;color:#454139!important;border-radius:2px!important;
+}
+body[data-theme="dark"] .top{
+  background:linear-gradient(180deg,#45433e 0%,#37352f 48%,#2c2a25 100%);
+  border-top-color:#5b5850;border-bottom-color:#1d1c19;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08);
+}
+body[data-theme="dark"] .top:after{background:linear-gradient(90deg,#625e55,#403d36,#625e55)}
+body[data-theme="dark"] .brand strong,body[data-theme="dark"] .brand small,
+body[data-theme="dark"] .wb-menu>summary,body[data-theme="dark"] .top-actions button{color:#eeeae1;text-shadow:none}
+body[data-theme="dark"] .mark{background:linear-gradient(180deg,#77736b,#49463f);border-color:#777269}
+body[data-theme="dark"] .wb-menu>summary:hover,body[data-theme="dark"] .wb-menu[open]>summary,
+body[data-theme="dark"] .top-actions button:hover{background:linear-gradient(180deg,#5b5850,#403d36);border-color:#777269}
+body[data-theme="dark"] .wb-menu-popup{background:linear-gradient(180deg,#393730,#2d2b25);border-color:#716d63}
+body[data-theme="dark"] .wb-menu-popup button{color:#eeeae1}
+body[data-theme="dark"] .wb-menu-popup button:hover{background:#514e46;color:#fff}
+body[data-theme="dark"] .toolbar{background:linear-gradient(180deg,#3b3933,#2e2c27);border-bottom-color:#1d1c19}
+body[data-theme="dark"] .toolbar .tool-button:hover{background:linear-gradient(180deg,#5b5850,#403d36);border-color:#777269}
+body[data-theme="dark"] .project-field input{border-color:#716d63;background:#24231f}
+
+
+/* Niagara-inspired dark engineering surround: keep the work surface bright and focused. */
+:root{color-scheme:light;--bg:#252624;--panel:#f4f2ed;--line:#c9c5bc;--ink:#262724;--muted:#77766f;--soft:#e9e6df;--select:#e4e0d7;--blue:#56564f;--green:#477b59}
+html,body{background:#252624}
+.shell{background:#252624;grid-template-rows:52px 36px minmax(0,1fr) 25px;gap:0;padding:0 10px}
+.top{background:linear-gradient(180deg,#454642 0%,#30312e 55%,#292a27 100%);color:#f0eee8;border:1px solid #1e1f1d;border-bottom:1px solid #171816;padding:0 16px}
+.brand strong{color:#f5f3ed}.brand small{color:#b9b7af}.mark{background:#d7d3ca;color:#292a27;border:1px solid #aaa69d}
+.menus button,.top-actions button{color:#e5e3dc}.menus button:hover,.top-actions button:hover{background:#555650;color:#fff}
+.user-dot{background:#5b5c55;color:#f5f3ed}
+.toolbar{background:linear-gradient(180deg,#393a36,#2b2c29);color:#e7e5de;border:0;border-bottom:1px solid #1c1d1b;padding:0 14px}
+.crumb,.project-field{color:#c4c1b8}.project-field input{background:#20211f;color:#f0eee8;border:1px solid #5b5c55}
+.primary{background:#d8d4cb!important;color:#292a27!important;border:1px solid #aaa69d!important}
+.body{background:#252624;gap:8px;padding:8px 0 9px;grid-template-columns:minmax(0,var(--left)) 5px minmax(0,1fr)}
+.left-pane{border:1px solid #bcb8af;border-radius:8px;overflow:hidden;background:#f1efe9}
+.splitter{background:#353632;border-radius:3px}.splitter:after{background:#696a63}.splitter:hover,.splitter.dragging{background:#77776f}
+.center{background:#292a27;border:1px solid #171816;border-radius:15px;padding:9px;overflow:hidden;box-shadow:0 5px 18px #1113}
+.workspace-tabs{border:1px solid #c9c5bc;border-bottom:0;border-radius:9px 9px 0 0;background:#e8e5de}
+.tab{border-right:1px solid #cbc7be}.tab.active{background:#fbfaf7;color:#292a27;border-bottom:2px solid #66665e}
+.canvas{background:#fbfaf7;border-left:1px solid #c9c5bc;border-right:1px solid #c9c5bc}
+.dock{background:#f1efe9;border:1px solid #c9c5bc;border-radius:0 0 9px 9px}
+.dock-head{background:#e8e5de;border-bottom:1px solid #c9c5bc}
+.dock-tab.active{background:#d9d5cc;color:#292a27}
+.dock-splitter{background:#292a27}.dock-splitter:after{background:#696a63}
+.status{background:#292a27;color:#c5c2b9;border:0;border-top:1px solid #171816}
+.status .dot{background:#99968d}.status .dot.ok{background:#75a77f}.status .dot.warn{background:#d0a45f}
+.pane-head,.side-tabs{background:#e8e5de;border-color:#cbc7be}
+.side-tab.active{border-bottom-color:#68685f}
+.tree-row:hover{background:#e9e6df}.tree-row.selected{background:#ddd9d0;color:#292a27}
+.tree-row .glyph,.tree-row.selected .glyph{color:#56574f}
+.tree-row .kind{color:#77766f}
+.context-menu{background:#f6f4ee;border-color:#bdb9b0;box-shadow:0 8px 24px #1115}
+.context-menu button{background:#f6f4ee}.context-menu button:hover{background:#e8e5de}
+@media(max-width:650px){.shell{padding:0 5px}.body{padding:6px 0}.center{padding:6px;border-radius:11px}}
+
+
+/* Strong, continuous graphite bezel around the engineer's light work surface. */
+.shell{background:#242522;padding:0 12px}
+.top{background:linear-gradient(180deg,#41423e 0%,#30312e 48%,#252623 100%);border-color:#171815}
+.toolbar{background:linear-gradient(180deg,#343531 0%,#252623 100%);border-bottom:1px solid #151613}
+.body{background:#242522;padding:13px 0 14px;column-gap:10px}
+.left-pane{background:#efede7;border:1px solid #aaa69d;border-radius:9px;overflow:hidden}
+.center{background:#20211f;border:1px solid #151613;border-radius:17px;padding:15px;box-shadow:inset 0 1px 0 #ffffff12,0 7px 22px #1117;gap:0}
+.workspace-tabs{border-radius:10px 10px 0 0;background:#e6e3dc;border:1px solid #bcb8ae;border-bottom:0}
+.canvas{background:#fbfaf7;border-left:1px solid #bcb8ae;border-right:1px solid #bcb8ae}
+.dock{border:1px solid #bcb8ae;border-radius:0 0 10px 10px;background:#efede7}
+.dock-head{background:#e6e3dc}
+.dock-splitter{background:#20211f}
+.status{background:#20211f}
+@media(max-width:650px){.shell{padding:0 5px}.body{padding:7px 0 8px;column-gap:5px}.center{padding:8px;border-radius:12px}}
+
 </style>
 
 </head>
