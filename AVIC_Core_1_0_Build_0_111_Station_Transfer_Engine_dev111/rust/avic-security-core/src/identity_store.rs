@@ -1134,8 +1134,20 @@ fn sync_directory(path: &Path) -> Result<(), IdentityStoreError> {
     Ok(())
 }
 
-#[cfg(windows)]
-fn sync_directory(_path: &Path) -> Result<(), IdentityStoreError> { Ok(()) }
+#[cfg(all(windows, test))]
+fn sync_directory(_path: &Path) -> Result<(), IdentityStoreError> {
+    // Test fixtures do not establish production durability semantics.
+    Ok(())
+}
+
+#[cfg(all(windows, not(test)))]
+fn sync_directory(_path: &Path) -> Result<(), IdentityStoreError> {
+    // Do not report a durable commit when the Windows directory-flush
+    // implementation has not been established and tested.
+    Err(IdentityStoreError::Corrupt(
+        "identity store is unavailable: native Windows directory durability is not implemented",
+    ))
+}
 
 #[cfg(unix)]
 fn verify_private_file_permissions(metadata: &fs::Metadata) -> Result<(), IdentityStoreError> {
