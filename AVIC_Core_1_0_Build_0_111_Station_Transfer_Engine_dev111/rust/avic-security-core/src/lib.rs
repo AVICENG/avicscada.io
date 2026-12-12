@@ -15,3 +15,6 @@ pub mod rbac;
 pub mod secret_store;
 pub mod role_delegation;
 pub mod role_management;
+
+#[cfg(windows)]
+pub mod windows_key_protection;
