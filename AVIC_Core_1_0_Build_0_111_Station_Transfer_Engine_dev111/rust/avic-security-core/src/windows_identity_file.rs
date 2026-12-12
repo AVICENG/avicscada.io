@@ -26,7 +26,7 @@ use windows_sys::Win32::{
     },
     Security::{
         EqualSid, GetAce, GetSecurityDescriptorControl, GetSecurityDescriptorDacl,
-        GetSecurityDescriptorOwner, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL,
+        ACCESS_ALLOWED_ACE, ACE_HEADER, ACL,
         DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
         PSID, SECURITY_ATTRIBUTES, SE_DACL_PROTECTED,
     },
@@ -39,13 +39,15 @@ use windows_sys::Win32::{
         BY_HANDLE_FILE_INFORMATION, CREATE_NEW, FILE_ATTRIBUTE_DIRECTORY,
         FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
         FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_WRITE_THROUGH, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, OPEN_EXISTING, READ_CONTROL, GENERIC_READ, GENERIC_WRITE,
+        FILE_SHARE_WRITE, OPEN_EXISTING, READ_CONTROL,
     },
-    System::SystemServices::ACCESS_ALLOWED_ACE_TYPE,
 };
 
 const ERROR_SUCCESS: u32 = 0;
 const FILE_ALL_ACCESS_MASK: u32 = 0x001F_01FF;
+const GENERIC_READ: u32 = 0x8000_0000;
+const GENERIC_WRITE: u32 = 0x4000_0000;
+const ACCESS_ALLOWED_ACE_TYPE: u8 = 0x00;
 
 struct LocalSecurityDescriptor(PSECURITY_DESCRIPTOR);
 
@@ -135,7 +137,8 @@ fn descriptor(service_sid: &[u8]) -> io::Result<(LocalSecurityDescriptor, Vec<u1
 }
 
 fn verify_handle(handle: HANDLE, service_sid: &[u8], expect_directory: bool) -> io::Result<()> {
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: this Win32 output structure is fully initialized by the API on success.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
     if unsafe { GetFileInformationByHandle(handle, &mut info) } == 0 {
         return Err(io::Error::last_os_error());
     }
