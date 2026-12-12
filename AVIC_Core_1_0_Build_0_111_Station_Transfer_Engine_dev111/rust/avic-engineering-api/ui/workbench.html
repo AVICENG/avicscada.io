@@ -174,6 +174,30 @@ body[data-theme="dark"] .tab{background:#343e48;border-color:#596674;color:#d9e1
 @media(max-width:850px){.shell{grid-template-rows:auto 31px minmax(0,1fr) 22px}.top{min-height:25px;flex-wrap:wrap}.menus{overflow:visible}.brand{min-width:65px}}
 @media(max-width:650px){.shell{grid-template-rows:25px 54px minmax(0,1fr) 22px}.toolbar{height:54px;flex-wrap:wrap;justify-content:flex-start}.toolbar .crumb{display:none}.toolbar .toolbar-spacer{display:none}.project-field input{width:115px}.menus .wb-menu:nth-child(n+5){display:none}.top{gap:5px}.brand{min-width:50px}.top-actions button{padding:1px 3px}}
 </style>
+<style id="avic-property-sheet-view">
+.property-sheet-view{height:100%;min-height:0;display:flex;flex-direction:column;background:#fff;color:#20262d;font-size:11px}
+.property-sheet-title{height:29px;flex:none;display:flex;align-items:center;gap:12px;padding:0 9px;background:linear-gradient(#f4f6f8,#e3e7eb);border-bottom:1px solid #aeb7c0}
+.property-sheet-title strong{font-size:12px}.property-sheet-title span{color:#697581;font-size:10px}
+.property-sheet-path{padding:5px 9px;background:#f7f8f9;border-bottom:1px solid #d4d9de;color:#64717e;font:10px Consolas,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.property-sheet-table-wrap{min-height:0;overflow:auto;flex:1}
+.property-sheet-table{width:100%;border-collapse:collapse;font-size:11px}
+.property-sheet-table th{position:sticky;top:0;z-index:1;padding:5px 8px;text-align:left;background:#e8ebee;border-right:1px solid #cbd1d7;border-bottom:1px solid #aeb7c0;color:#354454;font-weight:600;white-space:nowrap}
+.property-sheet-table td{height:23px;padding:3px 8px;border-right:1px solid #e1e4e7;border-bottom:1px solid #e1e4e7;white-space:nowrap}
+.property-sheet-table tbody tr:nth-child(even){background:#f7f8f9}
+.property-sheet-table tbody tr:hover{background:#e8f0f7}
+.property-sheet-table td:nth-child(1){width:42px;color:#71808e;text-align:right;font-family:Consolas,monospace}
+.property-sheet-table td:nth-child(2){font-weight:600;color:#2d4154}
+.property-sheet-table td:nth-child(3){font-family:Consolas,monospace}
+.property-sheet-table td:last-child{color:#687582}
+.property-sheet-foot{flex:none;padding:5px 9px;border-top:1px solid #d0d6dc;background:#f6f7f8;color:#73808c;font-size:10px}
+body[data-theme="dark"] .property-sheet-view{background:#20262d;color:#e0e6ec}
+body[data-theme="dark"] .property-sheet-title,body[data-theme="dark"] .property-sheet-path,body[data-theme="dark"] .property-sheet-foot{background:#303841;border-color:#515d69;color:#aab5c0}
+body[data-theme="dark"] .property-sheet-table th{background:#343e48;color:#d9e1e8;border-color:#596674}
+body[data-theme="dark"] .property-sheet-table td{border-color:#3a4651}
+body[data-theme="dark"] .property-sheet-table tbody tr:nth-child(even){background:#252d35}
+body[data-theme="dark"] .property-sheet-table tbody tr:hover{background:#344e67}
+</style>
+
 </head>
 <body>
 <div class="shell">
@@ -304,7 +328,16 @@ body[data-theme="dark"] .tab{background:#343e48;border-color:#596674;color:#d9e1
   function selectNode(node){
    state.station=stationContext(node);state.selected=node.node_id;document.querySelectorAll(".tree-row").forEach(el=>el.classList.toggle("selected",el.dataset.id===node.node_id));
    $("location").textContent="Проект / "+node.display_name;$("activeTab").textContent=node.display_name;
-   $("canvas").innerHTML='<div class="selection-view"><h2>'+esc(node.display_name)+'</h2><div class="sub">'+esc(labelKind(node.kind))+'</div><div class="detail-grid"><div class="key">Идентификатор</div><div>'+esc(node.node_id)+'</div><div class="key">Тип объекта</div><div>'+esc(node.kind)+'</div><div class="key">Ревизия объекта</div><div>'+esc(node.object_revision)+'</div><div class="key">Ревизия проекта</div><div>'+esc(node.project_revision)+'</div><div class="key">Состояние</div><div>'+esc(node.config_state)+'</div><div class="key">Возможности</div><div>'+esc((node.capabilities||[]).join(", "))+'</div></div></div>';
+   const propertyRows=[
+    ["1","Name",node.display_name,"—","—","—","Canonical tree object display name"],
+    ["2","Object ID",node.node_id,"—","—","—","Stable Rust engineering identifier"],
+    ["3","Object Type",node.kind,"—","—","—","Canonical object kind"],
+    ["4","Object Revision",node.object_revision,"—","—","—","Revision reported by Engineering API"],
+    ["5","Project Revision",node.project_revision,"—","—","—","Project revision reported by Engineering API"],
+    ["6","Configuration State",node.config_state,"—","—","—","Configuration state reported by Engineering API"],
+    ["7","Capabilities",(node.capabilities||[]).join(", ")||"—","—","—","—","Capabilities exposed by the canonical object"]
+   ];
+   $("canvas").innerHTML='<div class="property-sheet-view"><div class="property-sheet-title"><strong>Property Sheet</strong><span>'+esc(node.display_name)+' · '+esc(labelKind(node.kind))+'</span></div><div class="property-sheet-path">'+esc(node.node_id)+'</div><div class="property-sheet-table-wrap"><table class="property-sheet-table"><thead><tr><th>Slot</th><th>Name</th><th>Value</th><th>State</th><th>Facets</th><th>Flags</th><th>Definition</th></tr></thead><tbody>'+propertyRows.map(row=>'<tr>'+row.map(value=>'<td>'+esc(value??"—")+'</td>').join("")+'</tr>').join("")+'</tbody></table></div><div class="property-sheet-foot">Показаны только поля, подтверждённые Rust Engineering API. Slot metadata и полная Niagara-совместимая property model подключаются отдельным API-контрактом.</div></div>';
    renderInspector(node);if(state.dockTab==="watch")loadWatch();
    applyLanguage();
  }
