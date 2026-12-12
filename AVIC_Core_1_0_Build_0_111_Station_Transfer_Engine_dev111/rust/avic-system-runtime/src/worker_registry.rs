@@ -254,7 +254,7 @@ impl PreparedWorkerInstance {
     /// Attach a descriptor issued by the Station Runtime endpoint manager.
     /// The descriptor cannot change Worker identity or select another
     /// Generation. It is merged by Rust into the authenticated configure
-    /// envelope; Python/Core never supplies the endpoint peer credentials.
+    /// envelope; the Workbench client never supplies endpoint peer credentials.
     pub fn inject_data_plane_descriptor(
         &mut self,
         descriptor: serde_json::Value,
@@ -956,9 +956,6 @@ fn contains_secret_key(value: &serde_json::Value) -> bool {
 fn parse_runtime_profile(value: &str) -> io::Result<WorkerRuntimeProfile> {
     match value {
         "native_c" => Ok(WorkerRuntimeProfile::NativeC),
-        "python_xknx" => Err(permission(
-            "python_xknx is forbidden: protocol Workers must use native_c",
-        )),
         _ => Err(invalid("runtime_profile must be native_c")),
     }
 }
@@ -1038,14 +1035,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_python_protocol_worker_runtime_profile() {
+    fn rejects_non_native_protocol_worker_runtime_profile() {
         assert_eq!(
             parse_runtime_profile("native_c").unwrap(),
             WorkerRuntimeProfile::NativeC
         );
-        let error = parse_runtime_profile("python_xknx").unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-        assert!(parse_runtime_profile("python").is_err());
+        assert!(parse_runtime_profile("legacy-xknx").is_err());
+        assert!(parse_runtime_profile("unknown").is_err());
     }
 }
 
