@@ -953,6 +953,45 @@ html,body,.shell,.body,.center,.left-pane,.canvas,.dock,.dock-content{background
 .dock-tab.active{color:#176ca5!important;border-bottom:2px solid #287db5!important}
 .tree-row{border-radius:0!important}.tree-row.selected{background:#dcecf7!important;color:#164e78!important}
 .locator-bar,.status{background:#f4f4f4!important;color:#444!important}
+</style><style id="avic-workbench-pane-proportions">
+:root{--left:250px;--dock-height:185px;--splitter:3px}
+.body{grid-template-columns:minmax(0,var(--left)) 3px minmax(0,1fr)!important;background:#fff!important}
+.body.sidebar-hidden{grid-template-columns:0 0 minmax(0,1fr)!important}
+.body.sidebar-hidden .left-pane,.body.sidebar-hidden #leftSplitter{display:none!important}
+.splitter,.dock-splitter,.nav-palette-splitter{background:#d4d4d4!important;border:0!important}
+.splitter{width:3px!important}.splitter:after{left:1px!important;width:1px!important;background:#a9a9a9!important}
+.dock-splitter{height:4px!important;min-height:4px!important}
+.dock-splitter:after{top:1px!important;height:1px!important;background:#aaa!important}
+.nav-palette-splitter{height:4px!important;min-height:4px!important;border:0!important}
+.nav-palette-splitter:after{height:1px!important;background:#aaa!important}
+.splitter:hover,.splitter.dragging,.dock-splitter:hover,.dock-splitter.dragging,.nav-palette-splitter:hover,.nav-palette-splitter.dragging{background:#b9c9d6!important}
+.splitter:hover:after,.dock-splitter:hover:after,.nav-palette-splitter:hover:after{background:#5686aa!important}
+.center{grid-template-rows:30px minmax(0,1fr) 4px minmax(0,var(--dock-height))!important}
+.center.dock-collapsed{grid-template-rows:30px minmax(0,1fr) 0 30px!important}
+.center.dock-collapsed .dock-splitter{display:none!important}
+.dock-head{height:30px!important;min-height:30px!important}
+#toggleSidebar{font-size:11px;padding:4px 8px!important;border:1px solid #c8c8c8!important;border-radius:0!important;background:#fff!important}
+#toggleSidebar:hover{background:#eaf2f8!important}
+@media(max-width:650px){
+ .shell{grid-template-rows:42px 48px minmax(0,1fr) 22px!important}
+ .top{min-width:0;gap:6px;padding:0 7px!important}
+ .brand{min-width:0!important}.brand strong{font-size:12px}
+ .menus{min-width:0;overflow:hidden}.menus button{padding:4px!important;font-size:11px}
+ .top-actions{gap:2px!important}.top-actions #themeToggle{display:none}
+ .toolbar{height:48px!important;min-height:48px!important;overflow-x:auto;flex-direction:row!important;align-items:center!important;justify-content:flex-start!important;white-space:nowrap;padding:3px 6px!important}
+ .project-field input{width:100px!important}
+ .body{grid-template-columns:0 0 minmax(0,1fr)!important}
+ .body .left-pane,.body #leftSplitter{display:none!important}
+ .body:not(.sidebar-hidden){grid-template-columns:minmax(150px,44vw) 3px minmax(0,1fr)!important}
+ .body:not(.sidebar-hidden) .left-pane,.body:not(.sidebar-hidden) #leftSplitter{display:flex!important}
+ .center{grid-template-rows:28px minmax(0,1fr) 0 30px!important}
+ .center .dock-splitter{display:none!important}
+ .center:not(.dock-collapsed){grid-template-rows:28px minmax(0,1fr) 4px minmax(88px,22dvh)!important}
+ .center:not(.dock-collapsed) .dock-splitter{display:block!important}
+ .center .canvas{min-height:0!important}
+ .dock-head{height:30px!important;min-height:30px!important;padding:0 4px!important}
+ .dock-tab{height:26px!important;padding:0 7px!important;font-size:11px!important}
+}
 </style></head>
 <body>
 <div class="shell">
@@ -967,7 +1006,7 @@ html,body,.shell,.body,.center,.left-pane,.canvas,.dock,.dock-content{background
     <details class="wb-menu"><summary>Окно</summary><div class="wb-menu-popup"><button data-menu-action="inspector">Свойства объекта</button><button data-menu-action="watch">Наблюдение</button><button data-menu-action="journal">Журнал событий</button></div></details>
     <details class="wb-menu"><summary>Справка</summary><div class="wb-menu-popup"><button data-menu-action="about">О программе AVIC</button></div></details>
   </nav>
-  <div class="top-actions"><button id="themeToggle" title="Переключить тему" aria-label="Переключить тему">Тема: светлая</button><button id="languageToggle" title="Switch language">EN</button></div>
+  <div class="top-actions"><button id="toggleSidebar" title="Показать или скрыть боковую панель" aria-label="Показать или скрыть боковую панель" aria-expanded="true">Панели</button><button id="themeToggle" title="Переключить тему" aria-label="Переключить тему">Тема: светлая</button><button id="languageToggle" title="Switch language">EN</button></div>
 </header>
 <div class="toolbar" role="toolbar" aria-label="Панель инструментов">
   <button class="tool-button" id="refresh" title="Обновить проект" aria-label="Обновить проект"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.7-2L20 12M4 12l2.7 5a7 7 0 0 0 11.7-2"/></svg></button><span class="tool-separator"></span>
@@ -1056,6 +1095,9 @@ html,body,.shell,.body,.center,.left-pane,.canvas,.dock,.dock-content{background
    }
    attach("leftSplitter","--left",180,520,278,1);
    $("collapseTree").addEventListener("click",()=>{state.treeCollapsed=!state.treeCollapsed;body.classList.toggle("tree-collapsed",state.treeCollapsed);$("collapseTree").textContent=state.treeCollapsed?"+":"−";$("collapseTree").title=state.treeCollapsed?"Развернуть дерево":"Свернуть дерево";saveLayout()});
+   const sidebarToggle=$("toggleSidebar");
+   sidebarToggle.addEventListener("click",()=>{body.classList.toggle("sidebar-hidden");const open=!body.classList.contains("sidebar-hidden");sidebarToggle.setAttribute("aria-expanded",String(open));sidebarToggle.textContent=open?"Скрыть панели":"Показать панели";saveLayout()});
+   if(matchMedia("(max-width:650px)").matches){body.classList.add("sidebar-hidden");sidebarToggle.setAttribute("aria-expanded","false");sidebarToggle.textContent="Панели";document.querySelector(".center").classList.add("dock-collapsed");}
 
 
    const center=document.querySelector(".center"),dockBar=$("dockSplitter");
@@ -1075,8 +1117,8 @@ html,body,.shell,.body,.center,.left-pane,.canvas,.dock,.dock-content{background
 
  }
 
- function saveLayout(){try{localStorage.setItem("avic-workbench-layout",JSON.stringify({left:getComputedStyle(document.documentElement).getPropertyValue("--left").trim(),dock:getComputedStyle(document.documentElement).getPropertyValue("--dock-height").trim(),nav:getComputedStyle(document.documentElement).getPropertyValue("--nav-height").trim(),treeCollapsed:state.treeCollapsed,dockCollapsed:state.dockCollapsed,lang:state.lang,dockTab:state.dockTab}))}catch(_){}}
- function loadLayout(){try{const v=JSON.parse(localStorage.getItem("avic-workbench-layout")||"null");if(!v)return;if(/^\d+(px)?$/.test(v.left||""))document.documentElement.style.setProperty("--left",v.left.endsWith("px")?v.left:v.left+"px");if(/^\d+(px)?$/.test(v.dock||""))document.documentElement.style.setProperty("--dock-height",v.dock.endsWith("px")?v.dock:v.dock+"px");if(/^\d+(px|%)?$/.test(v.nav||""))document.documentElement.style.setProperty("--nav-height",v.nav);state.treeCollapsed=!!v.treeCollapsed;state.dockCollapsed=!!v.dockCollapsed;if(v.lang==="ru"||v.lang==="en")state.lang=v.lang;document.querySelector(".body").classList.toggle("tree-collapsed",state.treeCollapsed);document.querySelector(".center").classList.toggle("dock-collapsed",state.dockCollapsed);$("collapseTree").textContent=state.treeCollapsed?"+":"−";$("collapseDock").textContent=state.dockCollapsed?"+":"−";if(v.dockTab)switchDock(v.dockTab==="inspector"?"console":v.dockTab)}catch(_){}}
+ function saveLayout(){try{localStorage.setItem("avic-workbench-layout",JSON.stringify({left:getComputedStyle(document.documentElement).getPropertyValue("--left").trim(),dock:getComputedStyle(document.documentElement).getPropertyValue("--dock-height").trim(),nav:getComputedStyle(document.documentElement).getPropertyValue("--nav-height").trim(),sidebarHidden:document.querySelector(".body").classList.contains("sidebar-hidden"),treeCollapsed:state.treeCollapsed,dockCollapsed:state.dockCollapsed,lang:state.lang,dockTab:state.dockTab}))}catch(_){}}
+ function loadLayout(){try{const v=JSON.parse(localStorage.getItem("avic-workbench-layout")||"null");if(!v)return;if(/^\d+(px)?$/.test(v.left||""))document.documentElement.style.setProperty("--left",v.left.endsWith("px")?v.left:v.left+"px");if(/^\d+(px)?$/.test(v.dock||""))document.documentElement.style.setProperty("--dock-height",v.dock.endsWith("px")?v.dock:v.dock+"px");if(/^\d+(px|%)?$/.test(v.nav||""))document.documentElement.style.setProperty("--nav-height",v.nav);state.treeCollapsed=!!v.treeCollapsed;state.dockCollapsed=!!v.dockCollapsed;if(v.lang==="ru"||v.lang==="en")state.lang=v.lang;document.querySelector(".body").classList.toggle("tree-collapsed",state.treeCollapsed);document.querySelector(".body").classList.toggle("sidebar-hidden",!!v.sidebarHidden);document.querySelector(".center").classList.toggle("dock-collapsed",state.dockCollapsed||matchMedia("(max-width:650px)").matches);$("toggleSidebar").setAttribute("aria-expanded",String(!document.querySelector(".body").classList.contains("sidebar-hidden")));$("collapseTree").textContent=state.treeCollapsed?"+":"−";$("collapseDock").textContent=state.dockCollapsed?"+":"−";if(v.dockTab)switchDock(v.dockTab==="inspector"?"console":v.dockTab)}catch(_){}}
  function stopWatchPolling(){if(state.watchTimer!==null){clearInterval(state.watchTimer);state.watchTimer=null}}
  function showPropertySheet(){
   $("activeTab").textContent=state.lang==="en"?"Property Sheet":"Свойства";
