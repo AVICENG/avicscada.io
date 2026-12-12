@@ -99,6 +99,18 @@ html,body{height:100%;background:var(--canvas);color:var(--ink);font:13px/1.45 "
 .context-menu{background:#fff;border:1px solid var(--line);border-radius:7px;box-shadow:0 8px 24px #24384b20;padding:4px}.context-menu button{padding:7px 10px;border-radius:5px;color:#40586b}.context-menu button:hover{background:#f0f5f6}
 @media(max-width:1100px){.layout{grid-template-columns:260px minmax(350px,1fr) 250px}}@media(max-width:800px){.layout{grid-template-columns:230px minmax(300px,1fr)}.rightcol{display:none}}
 </style>
+<style id="avic-square-engineering-ui">
+/* AVIC engineering surfaces use square geometry; signal ports remain circular. */
+:where(button,input,select,textarea,.panel,.panelhead,.canvaswrap,.context-menu,
+.context-menu button,.menu,.menu-dropdown,.menu-dropdown button,.treeitem,.tree-row,
+.core-tree-item,.item,.binding,.notice,.symbol-card,.repo,.block,.preview,
+.graphics-frame-wrap,.page-builder-toolbar,.block-inspector,.node-dialog,
+.svg-import-box,.asidehead,.toolbar,.field,.tab,.badge,.toast,.tool,.portval,
+.block-value,.point-license,.combo-cell,.smallbar,.graphics-toolbar,.node,
+.tree-item,.tree-tools button,.btn,.service-card,.modal,.dialog-body) {
+  border-radius: 0 !important;
+}
+</style>
 </head><body>
 <div class="menubar avic-menubar"><span class="avic-brand">AVIC</span><span class="menu" data-menu="File">Файл</span><span class="menu" data-menu="Project">Проект</span><span class="menu" data-menu="Edit">Правка</span><span class="menu" data-menu="Device">Каталоги</span><span class="menu" data-menu="Strategy">Strategy</span><span class="menu" data-menu="View">Вид</span><span class="menu" data-menu="Tools">Инструменты</span><span class="menu" data-menu="Window">Окно</span><span class="menu" data-menu="Help">Справка</span></div>
 <div class="toolbar" id="toolbar"><button class="tool" title="Новый проект" data-act="new">▧</button><button class="tool" title="Открыть JSON" data-act="open">📂</button><button class="tool" title="Сохранить" data-act="save">💾</button><span class="toolsep"></span><button class="tool" title="Отменить" data-act="undo">↶</button><button class="tool" title="Повторить" data-act="redo">↷</button><span class="toolsep"></span><button class="tool active" title="Выбор" data-tool="select">↖</button><button class="tool" title="Соединение: выберите выход, затем совместимый вход" data-tool="wire">↔ Связь</button><button class="tool" title="Текстовая заметка" data-tool="text">T</button><button class="tool" title="Удалить выбранное" data-act="delete">✕</button><span class="toolsep"></span><button class="tool" data-act="zoomout">−</button><button class="tool" data-act="zoomin">＋</button><button class="tool" data-act="fit">⊡</button><button class="tool" data-act="print" title="Печать листа A3 landscape">▤ Print</button><button class="tool" data-act="zoom100">100%</button><button class="tool" data-act="simulate">▶</button><button class="tool" data-act="stop">■</button><span class="toolsep"></span><button class="tool" data-act="tracker">Tracker</button><button class="tool" data-act="check">✓ Проверка</button><button class="tool" data-act="exportRuntime" title="Экспорт алгоритма и ссылок точек для AVIC Core">⇧ Экспорт Core</button><button class="tool" data-act="sensors" title="Настройка типов датчиков">◉ Sensor Types</button><span style="margin-left:auto;color:#52677c">AVIC Engineering · FBD Workbench 1.1.1</span></div>
