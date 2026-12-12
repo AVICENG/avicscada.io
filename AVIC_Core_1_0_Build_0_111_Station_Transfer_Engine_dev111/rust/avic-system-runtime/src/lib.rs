@@ -5,6 +5,10 @@
 //! Protocol codecs remain separate, versioned C Worker components; physical
 //! commands are admitted only through the dedicated Command Gateway/Engine.
 
+pub mod acquisition_dispatch;
+pub mod acquisition_plan;
+pub mod acquisition_runtime;
+pub mod acquisition_scheduler;
 pub mod ai_point_context;
 pub mod command_admission;
 pub mod command_channel;
@@ -814,15 +818,23 @@ impl ManagedWorker {
                 }
             };
 
-            let is_internal_heartbeat_ack = serde_json::from_slice::<serde_json::Value>(&frame)
+            let internal_kind = serde_json::from_slice::<serde_json::Value>(&frame)
                 .ok()
                 .and_then(|value| {
                     value
                         .get("kind")
                         .and_then(serde_json::Value::as_str)
-                        .map(|kind| kind == "heartbeat_ack")
-                })
-                .unwrap_or(false);
+                        .map(str::to_owned)
+                });
+            let is_internal_heartbeat_ack = internal_kind.as_deref() == Some("heartbeat_ack");
+            // READY/configured/RUNNING status frames are lifecycle handshakes.
+            // accept_inbound_frame has already authenticated their scope,
+            // generation, sequence and startup correlation; they must not be
+            // exposed later as application replies to discovery/acquisition.
+            let is_internal_lifecycle_ack = matches!(
+                internal_kind.as_deref(),
+                Some("ready" | "configured" | "status")
+            );
             match self.accept_inbound_frame(&frame) {
                 Ok(()) => {}
                 Err(SupervisorError::DeadlineExceeded) => {
@@ -840,7 +852,7 @@ impl ManagedWorker {
                 }
             }
 
-            if is_internal_heartbeat_ack {
+            if is_internal_heartbeat_ack || is_internal_lifecycle_ack {
                 continue;
             }
             if self.inbound_mailbox.len() >= INBOUND_MAILBOX_CAPACITY
@@ -2507,6 +2519,110 @@ impl WorkerSupervisor {
         }
     }
 
+    /// Send one typed, read-only acquisition dispatch to an authenticated
+    /// RUNNING Worker. Station generation and Worker process epoch are checked
+    /// independently; the IPC envelope is fenced by the latter. The C Worker
+    /// performs protocol I/O and publishes telemetry through its authenticated
+    /// Station Data Plane endpoint; this return value only completes the read
+    /// request lifecycle and is never itself a Point publication.
+    pub fn request_worker_read(
+        &mut self,
+        dispatch: &crate::acquisition_dispatch::AcquisitionDispatch,
+        profile: &crate::acquisition_dispatch::WorkerReadProfile,
+    ) -> Result<crate::acquisition_dispatch::AcquisitionReadReply, SupervisorError> {
+        let id = dispatch.worker_id.as_str();
+        if dispatch.timeout.is_zero() || dispatch.timeout > Duration::from_secs(30) {
+            return Err(SupervisorError::Ipc(
+                "acquisition read deadline is outside the approved bound".to_owned(),
+            ));
+        }
+        let (scope, worker_epoch, sequence, previous_worker_sequence) = {
+            let worker = self
+                .workers
+                .get(id)
+                .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+            if !worker.started || worker.startup_phase != StartupPhase::Complete {
+                return Err(SupervisorError::Ipc(
+                    "acquisition read requires an authenticated RUNNING Worker".to_owned(),
+                ));
+            }
+            (
+                worker.spec.expected_scope.clone(),
+                worker.generation.value(),
+                worker.outbound_sequence.checked_add(1).ok_or_else(|| {
+                    SupervisorError::Ipc("Worker outbound sequence is exhausted".to_owned())
+                })?,
+                worker.inbound_sequence,
+            )
+        };
+        if dispatch.worker_epoch != worker_epoch
+            || dispatch.station_id != scope.station_id
+            || dispatch.driver_instance_id != scope.driver_instance_id
+            || dispatch.worker_id != scope.worker_id
+        {
+            return Err(SupervisorError::Ipc(
+                "acquisition dispatch identity or Worker epoch is stale".to_owned(),
+            ));
+        }
+        let sent_at = utc_rfc3339_now();
+        let message_id = deterministic_uuid(&format!(
+            "acquisition-read:{id}:{worker_epoch}:{}:{}:{}",
+            dispatch.dispatch_sequence, sent_at, self.supervisor_epoch
+        ));
+        let body = dispatch
+            .encode_ipc_read_request(&scope, profile, &message_id, sequence, &sent_at)
+            .map_err(|error| {
+                SupervisorError::Ipc(format!("acquisition request rejected: {error:?}"))
+            })?;
+        self.send_frame_with_timeout(id, &body, dispatch.timeout)?;
+        let deadline = Instant::now() + dispatch.timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(SupervisorError::DeadlineExceeded);
+            }
+            let poll_timeout = remaining.min(Duration::from_millis(100));
+            match self.receive_frame(id, poll_timeout)? {
+                Some(frame) => {
+                    let response = IpcEnvelope::parse(&frame).map_err(SupervisorError::Ipc)?;
+                    if response.correlation_id.as_deref() == Some(message_id.as_str()) {
+                        return dispatch
+                            .validate_read_reply(
+                                &frame,
+                                &scope,
+                                &message_id,
+                                worker_epoch,
+                                previous_worker_sequence,
+                            )
+                            .map_err(|error| {
+                                SupervisorError::Ipc(format!(
+                                    "acquisition read reply rejected: {error:?}"
+                                ))
+                            });
+                    }
+                    if response.kind == "heartbeat_ack" {
+                        continue;
+                    }
+                    return Err(SupervisorError::Ipc(
+                        "Worker returned an unexpected response while acquisition read was outstanding"
+                            .to_owned(),
+                    ));
+                }
+                None => {
+                    let events = self.watchdog_tick();
+                    if events
+                        .iter()
+                        .any(|event| event.worker_id == id && event.action == WatchdogAction::Fault)
+                    {
+                        return Err(SupervisorError::Ipc(
+                            "Worker watchdog reported a fault during acquisition read".to_owned(),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
     /// Send one bounded protocol command to an already-running Worker and wait
     /// for its correlated response. Only the non-mutating Discovery command is
     /// exposed here; field writes remain owned by the Command Engine.
@@ -3841,6 +3957,85 @@ mod tests {
         assert!(second_generation > first_generation);
 
         supervisor.stop("restart-after-stop").unwrap();
+    }
+
+    #[test]
+    fn supervisor_dispatches_typed_read_to_authenticated_worker_and_validates_reply() {
+        let mut supervisor = WorkerSupervisor::new();
+        let mut spec = fixture_spec("acquisition-read", true);
+        let worker_id = spec.expected_scope.worker_id.clone();
+        spec.id = worker_id.clone();
+        let test_worker = crate::host_generation_ledger::test_worker_path();
+        let test_worker_sha256 = format!(
+            "{:x}",
+            Sha256::digest(std::fs::read(&test_worker).expect("read test Worker"))
+        );
+        spec.executable = test_worker;
+        spec.expected_executable_sha256 = test_worker_sha256.clone();
+        spec.expected_identity.executable_sha256 = test_worker_sha256;
+        spec.expected_identity.capabilities = ["test.lifecycle".to_owned()].into_iter().collect();
+        spec.args.clear();
+        spec.initial_config = Some(serde_json::json!({"protocol":"modbus-tcp"}));
+        supervisor.start(spec.clone()).unwrap();
+
+        let startup_deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let _ = supervisor.watchdog_tick();
+            if supervisor.status(&worker_id).unwrap().state == WorkerState::Running {
+                break;
+            }
+            assert!(
+                Instant::now() < startup_deadline,
+                "test Worker did not complete authenticated startup"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        let job = crate::acquisition_scheduler::AcquisitionJob {
+            station_id: spec.expected_scope.station_id.clone(),
+            generation: 77,
+            epoch: supervisor.generation(&worker_id).unwrap(),
+            task_id: "ahu-supply-temperature".into(),
+            worker_id: spec.expected_scope.worker_id.clone(),
+            driver_instance_id: spec.expected_scope.driver_instance_id.clone(),
+            worker_session_id: "active-session-1".into(),
+            transport: crate::acquisition_scheduler::AcquisitionTransport::ModbusTcp,
+            point_ids: vec!["ahu.supply-temperature".into()],
+            operation: crate::acquisition_scheduler::AcquisitionOperation::ModbusRead {
+                unit_id: 7,
+                function: 3,
+                address: 0,
+                count: 2,
+            },
+            dispatch_sequence: 1,
+            timeout: Duration::from_secs(2),
+            deadline: Instant::now() + Duration::from_secs(2),
+        };
+        let dispatch = crate::acquisition_dispatch::AcquisitionDispatch::try_from(&job).unwrap();
+        let reply = supervisor
+            .request_worker_read(
+                &dispatch,
+                &crate::acquisition_dispatch::WorkerReadProfile::ModbusTcp {
+                    host: "127.0.0.1".into(),
+                    port: 502,
+                    configured_unit_id: 7,
+                    timeout_ms: 1_000,
+                },
+            )
+            .expect("typed acquisition read must receive a correlated Worker reply");
+
+        assert_eq!(reply.dispatch.generation, 77);
+        assert_eq!(reply.dispatch.worker_epoch, 1);
+        assert_eq!(reply.worker_sequence, 4);
+        match reply.outcome {
+            crate::acquisition_dispatch::AcquisitionReadOutcome::Result(payload) => {
+                assert_eq!(payload["result"]["values"], serde_json::json!([215, 650]));
+            }
+            crate::acquisition_dispatch::AcquisitionReadOutcome::Error(payload) => {
+                panic!("test Worker rejected acquisition read: {payload}");
+            }
+        }
+        supervisor.stop(&worker_id).unwrap();
     }
 
     #[test]

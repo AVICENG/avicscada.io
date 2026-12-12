@@ -87,6 +87,10 @@ fn main() -> io::Result<()> {
                 "heartbeat_version":1,
                 "nonce":request.get("payload").and_then(|v|v.get("nonce")).and_then(Value::as_str).unwrap_or("")
             }),
+            "read" => json!({
+                "transport_ok": true,
+                "result": {"values": [215, 650]}
+            }),
             "stop"
                 if request["payload"]["stop_version"].as_u64() == Some(1)
                     && request["payload"]["lifecycle_attempt_id"]
@@ -117,6 +121,7 @@ fn main() -> io::Result<()> {
             }
             "stop" => "error",
             "heartbeat" => "heartbeat_ack",
+            "read" => "read_result",
             "shutdown" => "shutdown_ack",
             _ => "error",
         };
