@@ -226,6 +226,11 @@ impl EngineeringTreeReadService {
         limit: usize,
         role_ids: &BTreeSet<String>,
     ) -> Result<Vec<TreeNode>, EngineeringTreeReadError> {
+        // Match the untrusted HTTP query bounds before loading or projecting data.
+        // A zero or oversized limit must never turn into an unbounded authorized search.
+        if limit == 0 || limit > MAX_PAGE_SIZE {
+            return Err(EngineeringTreeReadError::Projection(TreeError::InvalidPageSize));
+        }
         let EngineeringTreeStore::Transactional(store) = &self.store else {
             return Err(EngineeringTreeReadError::MissingSecurityDocument);
         };
