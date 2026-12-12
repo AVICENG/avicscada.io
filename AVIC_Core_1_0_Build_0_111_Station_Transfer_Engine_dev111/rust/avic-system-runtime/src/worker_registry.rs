@@ -1040,7 +1040,7 @@ mod tests {
             parse_runtime_profile("native_c").unwrap(),
             WorkerRuntimeProfile::NativeC
         );
-        assert!(parse_runtime_profile("legacy-xknx").is_err());
+        assert!(parse_runtime_profile("legacy").is_err());
         assert!(parse_runtime_profile("unknown").is_err());
     }
 }
