@@ -860,15 +860,15 @@ mod tests {
     use super::*;
     use avic_engineering_core::{
         engineering_tree_service::EngineeringTreeReadService,
-        transactional_engineering_store::{
-            EngineeringConfigurationSnapshot, TransactionalEngineeringStore,
-        },
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
         standard_logic_block_registry,
         station_model::{
             Point, PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
             ScalarType, Station, StationDomainDocument, UnitDimension,
             STATION_MODEL_SCHEMA_VERSION,
+        },
+        transactional_engineering_store::{
+            EngineeringConfigurationSnapshot, TransactionalEngineeringStore,
         },
     };
     use avic_system_runtime::{
