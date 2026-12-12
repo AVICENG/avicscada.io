@@ -13,6 +13,7 @@ use fs2::FileExt;
 use rand_core::{OsRng, RngCore};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -140,6 +141,7 @@ pub enum IdentityStoreError {
     UserDisabled,
     RevisionExhausted,
     PasswordHash,
+    RandomnessUnavailable,
 }
 
 impl fmt::Display for IdentityStoreError {
@@ -160,6 +162,7 @@ impl fmt::Display for IdentityStoreError {
             Self::UserDisabled => formatter.write_str("user account is disabled"),
             Self::RevisionExhausted => formatter.write_str("identity database revision exhausted"),
             Self::PasswordHash => formatter.write_str("stored password hash is invalid"),
+            Self::RandomnessUnavailable => formatter.write_str("operating-system randomness source is unavailable"),
         }
     }
 }
@@ -485,12 +488,14 @@ impl IdentityStore {
             .ok_or(IdentityStoreError::InvalidField("session_ttl"))?;
         let absolute_expires_at_unix = now_unix.checked_add(absolute_ttl_secs)
             .ok_or(IdentityStoreError::InvalidField("session_ttl"))?;
-        let mut token_bytes = [0u8; 32];
-        let mut session_bytes = [0u8; 16];
-        OsRng.fill_bytes(&mut token_bytes);
-        OsRng.fill_bytes(&mut session_bytes);
-        let token = hex_encode(&token_bytes);
-        let session_id = hex_encode(&session_bytes);
+        let mut token_bytes = Zeroizing::new([0u8; 32]);
+        let mut session_bytes = Zeroizing::new([0u8; 16]);
+        OsRng.try_fill_bytes(&mut token_bytes[..])
+            .map_err(|_| IdentityStoreError::RandomnessUnavailable)?;
+        OsRng.try_fill_bytes(&mut session_bytes[..])
+            .map_err(|_| IdentityStoreError::RandomnessUnavailable)?;
+        let token = hex_encode(&token_bytes[..]);
+        let session_id = hex_encode(&session_bytes[..]);
         let token_sha256 = hex_encode(&Sha256::digest(token.as_bytes()));
 
         let _lock = StoreLock::acquire(&self.path)?;
