@@ -14,7 +14,7 @@
 - 0 Python-артефактов по проверке расширений и типовых Python manifest-файлов;
 - 10 уникальных workflow подтверждены: 11 запусков (Architecture Gate был запущен дважды), 28/28 jobs завершились успешно. Покрыты Rust Supervisor, Worker Data Plane SDK, BACnet/IP, BACnet MS/TP, Modbus TCP/RTU, KNX, SNMP, HTML5 Engineering Tree, Architecture Gate и Rust-only Release Guard.
 
-Это **интеграционная ветка, а не утверждение, что код уже находится в main**. На момент аудита main имел 125 файлов, 0 Cargo-манифестов и 0 Python-артефактов. Не переносить всю интеграционную линию в main одним большим слиянием: сначала проверить историю и целевую цепочку PR. Master compliance matrix пока содержит более ранний code-slice SHA; readiness не менять, пока её header и evidence не будут синхронизированы отдельным проверенным изменением.
+Это **интеграционная ветка, а не утверждение, что код уже находится в main**. На момент аудита main имел 125 файлов, 0 Cargo-манифестов и 0 Python-артефактов. Не переносить всю интеграционную линию в main одним большим слиянием: сначала проверить историю и целевую цепочку PR. Master compliance matrix header синхронизирован с проверенным интеграционным срезом; readiness значения сохранены без повышения. После документального обновления матрицы на новом HEAD повторно запущен CI; окончательный статус берётся только из exact-HEAD runs.
 
 ## 2. Разделение рабочих направлений
 
@@ -27,7 +27,7 @@
 
 ### Acquisition / Station Runtime
 - PR #235 — полезная отдельная реализация acquisition-модулей. На exact HEAD `e37496955a6e4254c6edc20174c3cbec556425ac` прошли 7/7 workflow и 21/21 jobs. Ветка сейчас на 21 commit ahead / 3 behind относительно HEAD основной линии; в ней есть `acquisition_runtime.rs`, но production Host pump и установка полного manifest set не подтверждены. Переносить после diff/rebase-проверки и полного CI, не сливать вслепую.
-- PR #212 — содержит ценные Workbench и acquisition изменения (15 изменённых файлов), но ветка сильно разошлась с текущей базой (19 commits ahead / 428 behind); на exact HEAD `e2dac58c75e71429dd9bc8efe4563450eda54c99` workflow runs не обнаружены. Считать только источником выборочных изменений, не интеграционной базой.
+- PR #212 — содержит ценные Workbench и acquisition изменения (15 изменённых файлов), но ветка сильно разошлась с текущей базой (19 commits ahead / 430 behind); на exact HEAD `e2dac58c75e71429dd9bc8efe4563450eda54c99` workflow runs не обнаружены. Считать только источником выборочных изменений, не интеграционной базой.
 - Открытый обязательный разрыв: VerifiedStationManifestSet должен собираться из всех проверенных driver manifests и устанавливаться в Station Runtime в Prepared до старта. Нельзя обходить эту проверку или устанавливать неполный набор после старта.
 - Следом: Windows-проверка подписанного acquisition plan через защищённые file handles; затем сквозное чтение с simulator через Supervisor → Runtime.
 
