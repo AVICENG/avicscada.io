@@ -289,14 +289,3 @@ mod tests {
         assert_eq!(store.open("station/s1/secret", &old).unwrap().as_slice(), b"legacy secret");
     }
 }
-
-
-impl<T: SecretKeyProvider + ?Sized> SecretKeyProvider for std::sync::Arc<T> {
-    fn active_key(&self) -> Result<SecretKey, SecretStoreError> {
-        (**self).active_key()
-    }
-
-    fn key_by_id(&self, key_id: &str) -> Result<SecretKey, SecretStoreError> {
-        (**self).key_by_id(key_id)
-    }
-}
