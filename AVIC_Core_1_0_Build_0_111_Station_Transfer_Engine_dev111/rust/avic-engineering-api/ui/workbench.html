@@ -224,6 +224,73 @@ body[data-theme="dark"] .tree-children{border-left-color:#566574}
 body[data-theme="dark"] .tab{background:#343e48;border-color:#596674;color:#d9e1e8}body[data-theme="dark"] .tab.active{background:#20262d;color:#e0e6ec}
 @media(max-width:850px){.shell{grid-template-rows:auto 31px minmax(0,1fr) 22px}.top{min-height:25px;flex-wrap:wrap}.menus{overflow:visible}.brand{min-width:65px}}
 @media(max-width:650px){.shell{grid-template-rows:25px 54px minmax(0,1fr) 22px}.toolbar{height:54px;flex-wrap:wrap;justify-content:flex-start}.toolbar .crumb{display:none}.toolbar .toolbar-spacer{display:none}.project-field input{width:115px}.menus .wb-menu:nth-child(n+5){display:none}.top{gap:5px}.brand{min-width:50px}.top-actions button{padding:1px 3px}}
+
+/* Unified light Niagara-inspired Workbench palette. White is the workspace base;
+   color is reserved for semantic icons, active states and status indicators. */
+:root{
+ color-scheme:light;
+ --bg:#ffffff;--panel:#ffffff;--line:#cbd3dc;--ink:#202a34;--muted:#667482;
+ --soft:#eef4f9;--select:#dcebf7;--blue:#2875ad;--green:#39875c;
+ --surface-raised:#fff;--surface-header:#fff;--surface-work:#fff;
+ --surface-hover:#edf5fb;--surface-selected:#dcebf7;--surface-input:#fff;
+ --accent:#2875ad;--accent-soft:#e4f0f9;
+}
+html,body,.shell,.body,.center,.pane,.left-pane,.canvas,.dock,.dock-content,
+.home-workspace,.property-sheet-view{background:#fff!important}
+.top,.toolbar,.classic-side-head,.workspace-tabs,.dock-head,.status{
+ background:#fff!important;color:var(--ink);box-shadow:none;
+}
+.top,.toolbar,.classic-side-head,.workspace-tabs,.dock-head,.status,
+.left-pane,.pane,.dock{border-color:#cbd3dc!important}
+.body{background:#cbd3dc!important}
+.splitter,.dock-splitter,.classic-side-splitter{background:#e8edf2!important;border-color:#cbd3dc!important}
+.splitter:hover,.dock-splitter:hover,.classic-side-splitter:hover{background:#a9cce6!important}
+.wb-menu summary{color:#283b4d!important;border-color:transparent!important;background:transparent!important}
+.wb-menu:hover summary,.wb-menu[open] summary{color:#17699f!important;background:#e8f3fb!important;border-color:#c4dced!important}
+.wb-menu-popup{background:#fff!important;border:1px solid #9fb3c5!important;box-shadow:2px 3px 9px #29445b26!important}
+.wb-menu-popup button{background:#fff!important;color:#253849!important}
+.wb-menu-popup button:hover{background:#e5f2fb!important;color:#125f96!important}
+.toolbar .tool-button,.toolbar>button{background:transparent!important;border:1px solid transparent!important;color:#3f6685!important;box-shadow:none!important}
+.toolbar .tool-button:hover,.toolbar>button:hover{background:#e8f3fb!important;border-color:#c5ddec!important}
+.toolbar .tool-button svg{stroke:currentColor!important}
+.project-field,.crumb,.locator-caption{color:#526779!important}
+.project-field input,.tree-search input,.palette-search input{background:#fff!important;border:1px solid #b9c9d6!important}
+.primary{background:#e3f1fb!important;border:1px solid #9fc5e1!important;color:#145f94!important}
+.classic-side-head{background:#f7fafc!important;color:#344b60!important;border-bottom:1px solid #cbd6df!important}
+.classic-nav .tree-search,.classic-palette .palette-search{background:#fff!important;border-color:#d6dfe7!important}
+.classic-nav .tree-row{background:#fff!important;color:#283744!important}
+.classic-nav .tree-row:hover{background:#edf6fc!important}
+.classic-nav .tree-row.selected{background:#dceefb!important;color:#125f96!important;outline:1px solid #b4d4eb!important}
+.classic-nav .tree-children{border-left-color:#d7e1e9!important}
+.classic-nav .tree-row .glyph{filter:none!important}
+.classic-nav .tree-row .glyph[data-kind="project"],
+.classic-nav .tree-row .glyph[data-kind$="_folder"]{color:#c28a32!important}
+.classic-nav .tree-row .glyph[data-kind="application"],
+.classic-nav .tree-row .glyph[data-kind="page"],
+.classic-nav .tree-row .glyph[data-kind="block"]{color:#3886c0!important}
+.classic-nav .tree-row .glyph[data-kind="station"]{color:#29936f!important}
+.classic-nav .tree-row .glyph[data-kind="network"],
+.classic-nav .tree-row .glyph[data-kind="networks_folder"]{color:#8066b2!important}
+.classic-nav .tree-row .glyph[data-kind="driver_instance"]{color:#15939b!important}
+.classic-nav .tree-row .glyph[data-kind="device"]{color:#c47736!important}
+.classic-nav .tree-row .glyph[data-kind="point"],
+.classic-nav .tree-row .glyph[data-kind="virtual_points_folder"],
+.classic-nav .tree-row .glyph[data-kind="derived_points_folder"]{color:#4b9a55!important}
+.classic-nav .tree-row.selected .glyph{color:#176da5!important}
+.side-tab.active,.tab.active{color:#176da5!important;border-bottom-color:#2386c5!important}
+.tab,.dock-tab{background:#fff!important;color:#566675!important;border-color:#d2dbe3!important}
+.dock-tab.active{background:#e7f2fa!important;color:#17699f!important;border-color:#b9d6e9!important}
+.home-project{background:#f5faff!important;border-color:#c8ddeb!important;border-left-color:#2786bd!important}
+.home-tool-icon{background:#f1f8fd!important;border-color:#d2e5f2!important;color:#287caf!important}
+.home-tool:hover{background:#f1f8fd!important}
+.context-menu,.context-menu button{background:#fff!important;color:#263747!important}
+.context-menu button:hover{background:#e7f3fb!important}
+.property-sheet-title,.property-sheet-path,.property-sheet-foot{background:#f7fafc!important}
+.property-sheet-table th{background:#eaf3f9!important;color:#31536d!important}
+.property-sheet-table tbody tr:nth-child(even){background:#f8fbfd!important}
+.property-sheet-table tbody tr:hover{background:#e8f4fc!important}
+.status{background:#fff!important}
+#themeToggle{border:1px solid #cbd9e4!important;background:#f7fafc!important;color:#4a6277!important}
 </style>
 <style id="avic-property-sheet-view">
 .property-sheet-view{height:100%;min-height:0;display:flex;flex-direction:column;background:#fff;color:#20262d;font-size:11px}
