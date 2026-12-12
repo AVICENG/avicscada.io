@@ -1543,6 +1543,40 @@ mod tests {
         assert_eq!(fs::read(&backup).unwrap(), b"do-not-overwrite");
     }
 
+    struct MissingIdentityTestKeys;
+
+    impl SecretKeyProvider for MissingIdentityTestKeys {
+        fn active_key(&self) -> Result<crate::secret_store::SecretKey, SecretStoreError> {
+            Err(SecretStoreError::KeyUnavailable)
+        }
+
+        fn key_by_id(&self, _key_id: &str) -> Result<crate::secret_store::SecretKey, SecretStoreError> {
+            Err(SecretStoreError::KeyUnavailable)
+        }
+    }
+
+    #[test]
+    fn migration_key_failure_preserves_source_and_verified_backup() {
+        let directory = tempdir().unwrap();
+        let source = directory.path().join("identity.json");
+        let backup = directory.path().join("identity.json.pre-encryption.bak");
+        let legacy = IdentityStore::open(source.clone()).unwrap();
+        create_user(&legacy);
+        drop(legacy);
+        let original = fs::read(&source).unwrap();
+
+        assert!(IdentityStore::migrate_plaintext_to_encrypted(
+            source.clone(),
+            backup.clone(),
+            Arc::new(MissingIdentityTestKeys),
+            "installation-test",
+        ).is_err());
+
+        assert_eq!(fs::read(&source).unwrap(), original);
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        assert!(!fs::read(&source).unwrap().starts_with(ENCRYPTED_DATABASE_MAGIC));
+    }
+
     #[test]
     fn encrypted_identity_store_is_bound_to_installation_context() {
         let directory = tempdir().unwrap();
