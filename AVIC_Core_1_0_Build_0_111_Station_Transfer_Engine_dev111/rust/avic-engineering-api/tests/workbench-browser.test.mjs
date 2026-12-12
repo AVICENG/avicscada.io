@@ -27,6 +27,9 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
   assert.match(html, /data-menu-action="open-project"/);
   assert.match(html, /id="navPaletteSplitter" role="separator"/);
   assert.match(html, /avic-nav-palette-splitter/);
+  assert.match(html, /class="property-sheet-view"/);
+  assert.match(html, /property-sheet-table/);
+  assert.match(html, /Показаны только поля, подтверждённые Rust Engineering API/);
   assert.match(html, /ArrowUp.*ArrowDown/);
   assert.match(html, /Каталог типов пока не подключён к Engineering API/);
   assert.match(html, /id="themeToggle"/);
