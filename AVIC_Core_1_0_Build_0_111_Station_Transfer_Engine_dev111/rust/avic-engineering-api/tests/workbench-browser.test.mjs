@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { mkdir, readFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import { chromium } from "playwright";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const htmlPath = resolve(here, "../ui/workbench.html");
+const screenshotPath = resolve(process.cwd(), "test-results/avic-rust-workbench.png");
+
+test("Rust-hosted Workbench renders and its core shell interactions work in Chromium", async () => {
+  const html = await readFile(htmlPath, "utf8");
+  const server = createServer((request, response) => {
+    if (request.url === "/workbench") {
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      response.end(html);
+      return;
+    }
+    response.writeHead(404);
+    response.end("Not found");
+  });
+
+  await new Promise((resolveListen, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolveListen);
+  });
+
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const browser = await chromium.launch({ headless: true });
+  const pageErrors = [];
+
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 1600, height: 1000 },
+      deviceScaleFactor: 1,
+    });
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    await page.goto(`http://127.0.0.1:${address.port}/workbench`, {
+      waitUntil: "domcontentloaded",
+    });
+    await page.locator(".shell").waitFor();
+
+    for (const selector of [
+      ".menus",
+      ".left-pane",
+      "#tree",
+      "#canvas",
+      "#bottomDock",
+      "#inspector",
+      "#contextMenu",
+      "#languageToggle",
+    ]) {
+      await page.locator(selector).waitFor({ state: "attached" });
+    }
+
+    await mkdir(dirname(screenshotPath), { recursive: true });
+    await page.screenshot({ path: screenshotPath, fullPage: true });
+
+    const menuRadius = await page.locator(".menus button").first().evaluate(
+      (element) => getComputedStyle(element).borderRadius,
+    );
+    const projectInputRadius = await page.locator("#projectId").evaluate(
+      (element) => getComputedStyle(element).borderRadius,
+    );
+    assert.equal(menuRadius, "0px");
+    assert.equal(projectInputRadius, "0px");
+
+    await page.locator("#languageToggle").click();
+    assert.equal(await page.locator("#languageToggle").textContent(), "RU");
+    assert.equal(await page.locator("html").getAttribute("lang"), "en");
+    await page.locator("#languageToggle").click();
+    assert.equal(await page.locator("html").getAttribute("lang"), "ru");
+
+    await page.locator('[data-dock="watch"]').click();
+    assert.match(await page.locator("#dockContent").innerText(), /Выберите станцию/);
+
+    await page.locator('[data-view="logic"]').first().click();
+    assert.equal((await page.locator("#activeTab").innerText()).trim(), "FBD / Logic");
+    assert.match(await page.locator("#canvas").innerText(), /До подключения соответствующего API/);
+
+    assert.deepEqual(pageErrors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolveClose, reject) => {
+      server.close((error) => (error ? reject(error) : resolveClose()));
+    });
+  }
+});
