@@ -720,6 +720,8 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
 
     let mut router = Router::new()
         .route("/workbench", get(workbench))
+        .route("/api/v1/projects/current", get(current_project))
+        .route("/api/v1/fbd/types", get(fbd_type_catalog))
         .route("/api/v1/projects/:project_id/tree/children", get(children))
         .route("/api/v1/projects/:project_id/tree/search", get(search))
         .route(
@@ -1097,6 +1099,32 @@ fn validate_limit(limit: usize) -> Result<(), ApiError> {
         return Err(ApiError::BadRequest("Limit must be between 1 and 500"));
     }
     Ok(())
+}
+
+async fn current_project(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_tree_scope(&principal)?;
+    let current = run_read(state.clone(), move || state.tree.current_project()).await?;
+    let Some((project_id, project_name)) = current else {
+        return Ok(Json(serde_json::json!({"available": false})));
+    };
+    require_project_access(&principal, &project_id)?;
+    Ok(Json(serde_json::json!({
+        "available": true,
+        "project_id": project_id,
+        "project_name": project_name
+    })))
+}
+
+async fn fbd_type_catalog(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+) -> Result<Json<Vec<avic_engineering_core::BlockTypeDescriptor>>, ApiError> {
+    require_tree_scope(&principal)?;
+    let catalog = run_read(state.clone(), move || Ok(state.tree.block_type_catalog())).await?;
+    Ok(Json(catalog))
 }
 
 async fn children(
