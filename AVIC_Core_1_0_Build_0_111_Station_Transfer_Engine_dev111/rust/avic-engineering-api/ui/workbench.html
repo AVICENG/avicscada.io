@@ -849,7 +849,17 @@ html,body,.shell{background:#fff!important;color:var(--avic-ink)}
 .context-menu button:hover{background:#e7f2fa!important}
 @media(max-width:760px){:root{--left:40vw}.left-pane .classic-side-head{font-size:10px}.left-pane .tree-row{font-size:10px}}
 </style>
-</head>
+<style id="avic-nav-palette-splitter">
+.left-pane{display:flex!important;flex-direction:column!important;min-height:0!important;overflow:hidden}
+#navigatorPanel{flex:0 0 var(--nav-height,58%)!important;min-height:80px!important;display:flex!important;flex-direction:column!important}
+#palettePanel{flex:1 1 0!important;min-height:75px!important;display:flex!important;flex-direction:column!important}
+.nav-palette-splitter{height:5px;min-height:5px;flex:none;cursor:row-resize;background:#d8e1e8;position:relative;touch-action:none;z-index:3}
+.nav-palette-splitter:hover,.nav-palette-splitter.dragging{background:#7faed0}
+.nav-palette-splitter:after{content:"";position:absolute;left:0;right:0;top:2px;height:1px;background:#a9bdcc}
+.nav-palette-splitter:focus-visible{outline:2px solid #3288c2;outline-offset:-2px}
+#navigatorPanel .tree{flex:1;min-height:0;overflow:auto}
+#palettePanel .palette-empty{flex:1;min-height:0;overflow:auto}
+</style></head>
 <body>
 <div class="shell">
 <header class="top" role="banner">
@@ -876,6 +886,7 @@ html,body,.shell{background:#fff!important;color:var(--avic-ink)}
   <aside class="pane left-pane">
     <div class="classic-side-tools"><button class="icon-btn" id="collapseTree" title="Свернуть дерево">−</button></div>
     <section id="navigatorPanel" class="side-panel classic-nav"><div class="classic-side-head"><span>Дерево</span><span id="treeCount">Инженерная структура</span></div><div class="tree-search"><input id="treeSearch" placeholder="Поиск по дереву…" aria-label="Поиск по дереву"></div><div class="tree" id="tree"><div class="tree-empty">Enter a Project ID and open the project</div></div></section>
+    <div class="nav-palette-splitter" id="navPaletteSplitter" role="separator" aria-label="Изменить высоту дерева и палитры" aria-orientation="horizontal" tabindex="0"></div>
     <section id="palettePanel" class="side-panel palette-panel classic-palette"><div class="classic-side-head"><span>Палитра</span><span class="classic-side-meta">Типы FBD</span></div><div class="palette-search"><input id="paletteSearch" type="search" placeholder="Найти компонент…" aria-label="Найти компонент" disabled></div><div class="palette-empty"><strong>Каталог типов FBD</strong><p>Здесь отображаются только типы, опубликованные системой типов FBD на Rust.</p><span>Каталог типов пока не подключён к Engineering API.</span></div></section>
   </aside>
   <div class="splitter splitter-left" id="leftSplitter" role="separator" aria-label="Изменить ширину дерева" aria-orientation="vertical" tabindex="0"></div>
@@ -926,6 +937,14 @@ html,body,.shell{background:#fff!important;color:var(--avic-ink)}
   if(palette)palette.hidden=false;
   $("toolbarProperties")?.addEventListener("click",()=>{showPropertySheet();if(state.selected){const node=state.nodes.get(state.selected);if(node)renderInspector(node)}});
   $("toolbarWatch")?.addEventListener("click",()=>switchDock("watch"));
+  const split=$("navPaletteSplitter"),root=document.documentElement;
+  if(split){
+   let startY=0,startRatio=58;
+   const move=e=>{const box=$(".left-pane").getBoundingClientRect();const ratio=Math.max(25,Math.min(78,((e.clientY-box.top)/box.height)*100));root.style.setProperty("--nav-height",ratio+"%")};
+   const stop=()=>{document.removeEventListener("pointermove",move);document.removeEventListener("pointerup",stop);split.classList.remove("dragging");document.body.style.userSelect=""};
+   split.addEventListener("pointerdown",e=>{if(e.button!==0)return;startY=e.clientY;startRatio=parseFloat(getComputedStyle(root).getPropertyValue("--nav-height"))||58;split.setPointerCapture?.(e.pointerId);split.classList.add("dragging");document.body.style.userSelect="none";document.addEventListener("pointermove",move);document.addEventListener("pointerup",stop,{once:true})});
+   split.addEventListener("keydown",e=>{if(!["ArrowUp","ArrowDown","Home"].includes(e.key))return;e.preventDefault();const next=e.key==="Home"?58:startRatio+(e.key==="ArrowDown"?2:-2);root.style.setProperty("--nav-height",Math.max(25,Math.min(78,next))+"%");startRatio=Math.max(25,Math.min(78,next))});
+  }
  }
  function setupSplitters(){
    const body=document.querySelector(".body");
