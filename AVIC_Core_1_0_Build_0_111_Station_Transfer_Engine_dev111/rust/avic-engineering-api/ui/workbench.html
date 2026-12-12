@@ -38,6 +38,18 @@
 .dm-tab:focus-visible{outline:2px solid #477ba5;outline-offset:2px}
 @media(max-width:760px){.dm-property{grid-template-columns:1fr;gap:3px}.dm-source{text-align:left}.dm-tab{padding:7px 8px}}
 </style>
+<style id="avic-square-engineering-ui">
+/* Niagara-reference geometry requirement: engineering surfaces are rectangular.
+   Status indicators remain circular because their shape carries state semantics. */
+:where(.mark,.menus button,.top-actions button,.toolbar button,.project-field input,
+.dock-tab,.icon-btn,.tree-search input,.tree-row,.node-more,.context-menu,
+.context-menu button,.welcome-mark,.quick button,.discovery-panel,.discovery-probe,
+.discovery-actions button,.discovery-result,.dm-driver-state,.dm-toolbar,
+.dm-actions button,.dm-table-panel,.dm-count,.dm-state,.dm-advanced,.dm-result,
+.dm-filter,.dm-tab) {
+  border-radius: 0 !important;
+}
+</style>
 </head>
 <body>
 <div class="shell">
