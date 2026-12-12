@@ -14,7 +14,7 @@ use std::{
     io,
     os::windows::{
         ffi::OsStrExt,
-        io::{FromRawHandle, IntoRawHandle},
+        io::FromRawHandle,
     },
     path::Path,
     ptr::{null, null_mut},
@@ -46,7 +46,6 @@ use windows_sys::Win32::{
 
 const ERROR_SUCCESS: u32 = 0;
 const FILE_ALL_ACCESS_MASK: u32 = 0x001F_01FF;
-const SYSTEM_SID: &str = "S-1-5-18";
 
 struct LocalSecurityDescriptor(PSECURITY_DESCRIPTOR);
 
@@ -108,13 +107,17 @@ fn sid_string(service_sid: &[u8]) -> io::Result<Vec<u16>> {
     Ok(result)
 }
 
+fn build_sddl(service_sid: &str) -> String {
+    format!("O:{service_sid}D:P(A;;FA;;;SY)(A;;FA;;;{service_sid})")
+}
+
 fn descriptor(service_sid: &[u8]) -> io::Result<(LocalSecurityDescriptor, Vec<u16>)> {
     let service = sid_string(service_sid)?;
     let service_text = String::from_utf16(&service)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid service SID text"))?;
     // Explicit owner and protected, non-inheriting DACL. Administrators are
     // deliberately excluded; only the service SID and LocalSystem are allowed.
-    let sddl = format!("O:{service_text}D:P(A;;FA;;;SY)(A;;FA;;;{service_text})");
+    let sddl = build_sddl(&service_text);
     let wide: Vec<u16> = sddl.encode_utf16().chain(std::iter::once(0)).collect();
     let mut raw = null_mut();
     let ok = unsafe {
@@ -320,12 +323,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sddl_excludes_broad_principals_and_administrators() {
-        let sid = "S-1-5-80-123-456-789-101-112".as_bytes();
-        // The production descriptor is built from a binary SID; this test
-        // checks the policy contract without requiring a running SCM service.
-        assert!(!SYSTEM_SID.is_empty());
-        assert!(!sid.is_empty());
+    fn sddl_is_protected_and_allows_only_service_sid_and_system() {
+        let sddl = build_sddl("S-1-5-80-123-456-789-101-112");
+        assert_eq!(sddl, "O:S-1-5-80-123-456-789-101-112D:P(A;;FA;;;SY)(A;;FA;;;S-1-5-80-123-456-789-101-112)");
+        assert!(!sddl.contains(";;;WD)"));
+        assert!(!sddl.contains(";;;BU)"));
+        assert!(!sddl.contains(";;;AU)"));
+        assert!(!sddl.contains(";;;BA)"));
         assert_eq!(FILE_ALL_ACCESS_MASK, 0x001F_01FF);
     }
 }
