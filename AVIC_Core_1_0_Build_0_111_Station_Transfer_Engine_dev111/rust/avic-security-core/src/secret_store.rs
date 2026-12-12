@@ -128,7 +128,7 @@ impl<P: SecretKeyProvider> SecretStore<P> {
     }
 
     /// Decrypts only when both the key and resource context match the envelope.
-    pub fn open(&self, context: &str, envelope: &EncryptedSecret) -> Result<Vec<u8>, SecretStoreError> {
+    pub fn open(&self, context: &str, envelope: &EncryptedSecret) -> Result<Zeroizing<Vec<u8>>, SecretStoreError> {
         validate_context(context)?;
         if envelope.version != ENVELOPE_VERSION {
             return Err(SecretStoreError::UnsupportedVersion);
@@ -153,6 +153,7 @@ impl<P: SecretKeyProvider> SecretStore<P> {
                 Nonce::from_slice(&envelope.nonce),
                 Payload { msg: &envelope.ciphertext, aad: &aad },
             )
+            .map(Zeroizing::new)
             .map_err(|_| SecretStoreError::AuthenticationFailed)
     }
 }
