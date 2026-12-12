@@ -121,124 +121,82 @@ body[data-theme="dark"] .quality.bad,body[data-theme="dark"] .quality.comm_lost{
 #themeToggle{min-width:105px}
 
 </style>
-<style id="avic-square-engineering-ui">
-/* Niagara-reference geometry requirement: engineering surfaces are rectangular.
-   Status indicators remain circular because their shape carries state semantics. */
-:where(.mark,.menus button,.top-actions button,.toolbar button,.project-field input,
-.dock-tab,.icon-btn,.tree-search input,.tree-row,.node-more,.context-menu,
-.context-menu button,.welcome-mark,.quick button,.discovery-panel,.discovery-probe,
-.discovery-actions button,.discovery-result,.dm-driver-state,.dm-toolbar,
-.dm-actions button,.dm-table-panel,.dm-count,.dm-state,.dm-advanced,.dm-result,
-.dm-filter,.dm-tab) {
-  border-radius: 0 !important;
-}
-</style>
-<style id="avic-niagara-workbench-skin">
-/* AVIC Workbench visual pass: classic Niagara 4-style engineering desktop.
-   This is an AVIC implementation of the interaction/layout language, not copied Tridium artwork. */
-:root{
- --bg:#d9dde3;--panel:#f4f5f7;--line:#aeb7c2;--ink:#202a35;--muted:#5e6975;
- --soft:#e7ebf0;--select:#c8d9eb;--blue:#245a87;--surface-work:#fff;
- --n4-toolbar:#e9edf2;--n4-heading:#dce2e9;--n4-tab:#e4e8ed;
- --n4-active:#fff;--n4-border:#aeb7c2;--n4-focus:#2f6ea5;
-}
-body{background:var(--bg);color:var(--ink)}
-.shell{background:var(--bg);grid-template-rows:42px 32px minmax(0,1fr) 23px}
-.top{gap:12px;padding:0 9px;background:linear-gradient(#f9fafb,#e5e9ee);border-bottom:1px solid #929eaa;box-shadow:inset 0 1px #fff}
-.brand{min-width:150px;gap:7px}.brand .mark{width:25px;height:25px;background:#344b62}
-.brand strong{font-size:13px}.brand small{font-size:9px}
-.menus{gap:0}.menus button{padding:5px 9px;font-size:12px;border:1px solid transparent}
-.menus button:hover,.menus button:focus-visible{background:#dce7f2;border-color:#aabed2;outline:0}
-.menus button[aria-current="page"],.menus button.active{background:#d4e2f0;border-color:#a6b8ca}
-.top-actions{gap:2px}.top-actions button{padding:5px 7px;font-size:11px;border:1px solid transparent}
-.toolbar{padding:0 8px;gap:6px;background:linear-gradient(#f4f6f8,#e3e7ec);border-bottom:1px solid #aeb7c2}
-.toolbar button{padding:4px 9px;border:1px solid #aeb7c2;background:linear-gradient(#fff,#e7ebef);font-size:11px}
-.toolbar button:hover{background:#dce8f4}
-.project-field{font-size:11px}.project-field input{height:22px;background:#fff;border:1px solid #9da9b5;padding:2px 6px}
-.body{gap:0;background:#b9c1ca}
-.pane{background:#fff;border-color:#aeb7c2}
-.left-pane{border-right:1px solid #8e9aa6}
-.pane-head,.dock-head{min-height:26px;padding:4px 7px;background:linear-gradient(#f4f6f8,#dfe4ea);border-bottom:1px solid #aeb7c2;color:#263646}
-.pane-head strong{font-size:11px;font-weight:600}
-.side-tabs{gap:0;background:#e4e8ed;border-bottom:1px solid #aeb7c2;padding:2px 3px 0}
-.side-tab{padding:5px 10px;background:#e1e6eb;border:1px solid #aeb7c2;border-bottom:0;color:#354454;font-size:11px}
-.side-tab.active{background:#fff;color:#1e4264;font-weight:600;position:relative;top:1px}
-.tree{background:#fff;padding:3px 0}
-.tree-row{min-height:21px;padding:2px 5px;font-size:11px;color:#263442}
-.tree-row:hover{background:#edf3f8}
-.tree-row.selected{background:#c9dced!important;color:#163d60!important;outline:1px solid #a8c0d7;outline-offset:-1px}
-.tree-search input{height:23px;border:1px solid #aeb7c2;background:#fff}
-.center{background:#b9c1ca}
-.workspace-tabs{height:27px;gap:0;padding:2px 3px 0;background:#e1e5ea;border-bottom:1px solid #9eabb8}
-.tab{padding:5px 12px;background:#e4e8ed;border:1px solid #aeb7c2;border-bottom:0;color:#526170;font-size:11px}
-.tab.active{background:#fff;color:#1f4568;font-weight:600;position:relative;top:1px}
-.canvas{background:#fff}
-.welcome-inner h1{color:#34495e;font-size:19px}
-.quick button,.icon-btn,.dock-tab{border:1px solid #aeb7c2;background:linear-gradient(#fff,#e8ecf0);color:#354657}
-.quick button:hover,.icon-btn:hover{background:#dce8f3}
-.dock{background:#fff;border-top:1px solid #8795a3}
-.dock-head{background:linear-gradient(#f2f4f6,#dfe4e9)}
-.dock-tab{margin:0 2px 0 0;padding:4px 10px;font-size:11px;border:1px solid #aeb7c2;border-bottom:0}
-.dock-tab.active{background:#fff;color:#1f4568;font-weight:600}
-.dock-content{background:#fff}
-.inspector-section{border-bottom:1px solid #d5dbe1}
-.status{background:linear-gradient(#edf0f3,#dce1e6);border-top:1px solid #aeb7c2;color:#4c5966;font-size:10px;padding:0 8px}
-.context-menu{background:#fff;border:1px solid #8997a5;box-shadow:2px 3px 7px #26344235;padding:2px}
-.context-menu button{padding:5px 18px;font-size:11px;text-align:left}
-.context-menu button:hover{background:#d9e7f4;color:#173f63}
-.splitter,.dock-splitter{background:#b9c1ca}
-.splitter:hover,.dock-splitter:hover{background:#6f91b2}
-input:focus-visible,button:focus-visible,.tree-row:focus-visible{outline:1px solid var(--n4-focus);outline-offset:-1px}
-@media(max-width:850px){.shell{grid-template-rows:auto 32px minmax(0,1fr) 23px}.top{min-height:42px;flex-wrap:wrap}.brand{min-width:115px}.menus{overflow-x:auto}}
-body[data-theme="dark"]{
- --bg:#252b32;--panel:#303841;--line:#515d69;--ink:#e0e6ec;--muted:#aab5c0;
- --soft:#3b4651;--select:#344e67;--blue:#8eb8df;--surface-work:#20262d;
- --n4-toolbar:#303841;--n4-heading:#39434e;--n4-tab:#343e48;--n4-active:#252c33;
- --n4-border:#515d69;--n4-focus:#8eb8df;
-}
-body[data-theme="dark"] .top,body[data-theme="dark"] .toolbar,body[data-theme="dark"] .pane-head,
-body[data-theme="dark"] .dock-head,body[data-theme="dark"] .status{
- background:linear-gradient(#39434e,#2d353e);border-color:#515d69;color:var(--ink)
-}
-body[data-theme="dark"] .menus button:hover,body[data-theme="dark"] .side-tab.active,
-body[data-theme="dark"] .tab.active,body[data-theme="dark"] .dock-tab.active,
-body[data-theme="dark"] .context-menu button:hover{background:#3a536b;color:#edf5fc}
-body[data-theme="dark"] .side-tabs,body[data-theme="dark"] .workspace-tabs{background:#2b333c;border-color:#515d69}
-body[data-theme="dark"] .side-tab,body[data-theme="dark"] .tab,body[data-theme="dark"] .dock-tab,
-body[data-theme="dark"] .toolbar button,body[data-theme="dark"] .quick button,
-body[data-theme="dark"] .icon-btn{background:#343e48;border-color:#596674;color:#d9e1e8}
 
-/* Classic engineering tree: compact rows, visible hierarchy rails and predictable selection. */
-.tree{padding:4px 3px}
-.tree-row{height:23px;gap:5px;padding:0 5px;font-size:11px}
-.tree-row .toggle{width:12px;font-size:11px;color:#687b8d}
-.tree-row .glyph{width:17px;height:17px}
-.tree-row .glyph svg{width:15px;height:15px}
-.tree-children{margin-left:10px;padding-left:8px;border-left:1px solid #c6cdd5}
-.tree-row.selected{outline:1px solid #9db6cc;outline-offset:-1px}
-.tree-row:focus-visible{outline:1px dotted #245a87;outline-offset:-2px}
-.tree-row.selected .node-more,.tree-row:hover .node-more,.tree-row:focus-within .node-more{display:block}
+
+<style id="avic-workbench-classic">
+/* Canonical AVIC Workbench skin, rebuilt against the Niagara 4 desktop layout.
+   One stylesheet owns the Workbench chrome; application data and commands remain Rust-owned. */
+:root{--bg:#c9cdd2;--panel:#f4f5f6;--line:#aeb5bd;--ink:#20262d;--muted:#606b76;--select:#c8dced;--accent:#2d6594;--surface-raised:#fff;--surface-header:#e5e8ec;--surface-work:#fff}
+.shell{grid-template-rows:25px 31px minmax(0,1fr) 22px;background:var(--bg)}
+.top{height:25px;min-height:25px;gap:12px;padding:0 6px;background:linear-gradient(#f7f8f9,#dfe3e7);border-bottom:1px solid #939da7;box-shadow:inset 0 1px #fff}
+.brand{min-width:72px;gap:5px}.brand .mark{width:17px;height:17px;border-radius:0;background:#40576c;font-size:10px}.brand strong{font-size:11px;letter-spacing:.2px}
+.menus{display:flex;align-items:stretch;gap:0;height:24px}.wb-menu{position:relative;height:24px}.wb-menu summary{list-style:none;height:24px;padding:3px 8px;cursor:default;font-size:11px;line-height:18px;border:1px solid transparent}.wb-menu summary::-webkit-details-marker{display:none}.wb-menu[open] summary,.wb-menu summary:hover{background:#dce7f1;border-color:#aab8c6}.wb-menu-popup{position:absolute;z-index:1500;top:23px;left:0;min-width:170px;padding:3px;background:#f8f9fa;border:1px solid #8e9aa6;box-shadow:2px 3px 7px #26344235}.wb-menu-popup button{display:block;width:100%;padding:5px 16px;text-align:left;border:0;background:transparent;font-size:11px;white-space:nowrap}.wb-menu-popup button:hover{background:#d7e5f2}.menu-note{display:block;padding:5px 12px;color:#7a838c;font-size:11px}
+.top-actions{gap:2px}.top-actions button{height:21px;padding:2px 7px;border:1px solid transparent;border-radius:0;background:transparent;font-size:10px}.top-actions button:hover{border-color:#b3bec8;background:#e6edf3}
+.toolbar{height:31px;min-height:31px;gap:4px;padding:0 6px;background:linear-gradient(#f2f4f6,#dfe3e7);border-bottom:1px solid #aeb6bf}
+.toolbar .tool-button,.toolbar>button{height:23px;min-width:25px;padding:2px 7px;border:1px solid #b1bac3;border-radius:0;background:linear-gradient(#fff,#e7eaed);font-size:10px}.toolbar .tool-button:hover,.toolbar>button:hover{background:#dce8f3}.tool-separator{height:19px;border-left:1px solid #b2bac2;border-right:1px solid #fff;margin:0 3px}
+.crumb{font-size:10px}.project-field{gap:4px;font-size:10px}.project-field input{width:150px;height:22px;padding:2px 5px;border:1px solid #9faab5;border-radius:0;font-size:11px}
+.body{gap:0;background:#aeb6bf}.pane{border-radius:0;background:#fff}.left-pane{border-right:1px solid #929da8}
+.left-pane{grid-template-rows:24px minmax(110px,1.15fr) 5px 24px minmax(90px,.85fr)}
+.classic-side-head{height:24px;background:linear-gradient(#f5f6f7,#dce1e6);border-bottom:1px solid #aeb6bf;font-size:11px}
+.classic-side-splitter{background:#b6bec7;border-color:#a2abb5;cursor:row-resize}
+.classic-nav .tree-search,.classic-palette .palette-search{padding:3px 4px;background:#eceff2;border-bottom:1px solid #c1c8cf}
+.classic-nav .tree-search input,.classic-palette .palette-search input{height:21px;padding:2px 4px;border:1px solid #aeb7c0;border-radius:0;font-size:10px}
+.classic-nav .tree{padding:2px 0}.classic-nav .tree-row{height:21px;min-height:21px;padding:0 4px;border-radius:0;font-size:11px}
+.tree-row:hover{background:#edf3f8}.tree-row.selected{background:#c9dced!important;color:#163d60!important;outline:1px solid #a8c0d7;outline-offset:-1px}
+.tree-row .glyph{width:16px;height:16px}.tree-row .glyph svg{width:14px;height:14px}
+.tree-children{margin-left:9px;padding-left:7px;border-left:1px solid #c8cfd6}
+.center{grid-template-rows:27px minmax(120px,1fr) 5px minmax(0,var(--dock-height));background:#aeb6bf}
+.workspace-tabs{height:27px;gap:0;padding:2px 3px 0;background:#e1e5e9;border-bottom:1px solid #9da8b2}
+.tab{padding:4px 11px;background:#e4e8ec;border:1px solid #aeb7c0;border-bottom:0;border-radius:0;font-size:11px}
+.tab.active{background:#fff;color:#1f4568;border-bottom:1px solid #fff;top:0}
+.canvas{background:#fff}.welcome{min-height:0}.welcome-mark{border-radius:0}.welcome h1{font-size:18px;font-weight:600}.welcome p{font-size:12px}
+.quick{gap:4px}.quick button{padding:4px 8px;border:1px solid #aeb7c0;border-radius:0;background:linear-gradient(#fff,#e8ebee);font-size:11px}
+.dock{border-top:1px solid #8f9aa5;background:#fff}.dock-head{height:25px;min-height:25px;padding:1px 4px;background:linear-gradient(#f2f4f6,#dfe3e7);border-bottom:1px solid #aeb7c0}
+.dock-tab{height:23px;padding:2px 10px;margin:0 2px 0 0;border:1px solid #aeb7c0;border-bottom:0;border-radius:0;background:#e5e9ed;font-size:11px}
+.dock-tab.active{background:#fff;color:#1f4568}.dock-content{background:#fff}
+.inspector-section{padding:7px 9px;border-bottom:1px solid #d5dbe1}.property{padding:3px 0;font-size:11px}
+.status{height:22px;background:linear-gradient(#edf0f3,#dce1e6);border-top:1px solid #aeb7c0;font-size:10px;padding:0 7px}
+.context-menu{border:1px solid #8997a5;border-radius:0;padding:2px;box-shadow:2px 3px 7px #26344235}.context-menu button{padding:5px 17px;border-radius:0;font-size:11px}
+.splitter,.dock-splitter{background:#b5bdc6}.splitter:hover,.dock-splitter:hover{background:#7798b8}
+:where(button,input,.tree-row,.wb-menu summary):focus-visible{outline:1px solid #2f6ea5;outline-offset:-1px}
+:where(button,input,.context-menu,.dm-shell,.dm-toolbar,.dm-table-panel,.dm-advanced,.dm-driver-state,.dm-result,.dm-filter,.dm-tab,.dm-count,.dm-state,.discovery-panel,.discovery-probe,.discovery-actions button){border-radius:0!important}
+body[data-theme="dark"]{--bg:#252b32;--panel:#303841;--line:#515d69;--ink:#e0e6ec;--muted:#aab5c0;--select:#344e67;--accent:#8eb8df;--surface-raised:#20262d;--surface-header:#303841;--surface-work:#20262d}
+body[data-theme="dark"] .top,body[data-theme="dark"] .toolbar,body[data-theme="dark"] .classic-side-head,body[data-theme="dark"] .dock-head,body[data-theme="dark"] .status{background:linear-gradient(#39434e,#2d353e);border-color:#515d69;color:var(--ink)}
+body[data-theme="dark"] .wb-menu-popup,body[data-theme="dark"] .wb-menu-popup button,body[data-theme="dark"] .context-menu,body[data-theme="dark"] .context-menu button{background:#252d35;color:var(--ink);border-color:#596674}
+body[data-theme="dark"] .wb-menu-popup button:hover,body[data-theme="dark"] .wb-menu[open] summary,body[data-theme="dark"] .wb-menu summary:hover{background:#3a536b}
+body[data-theme="dark"] .toolbar .tool-button,body[data-theme="dark"] .toolbar>button,body[data-theme="dark"] .quick button,body[data-theme="dark"] .dock-tab{background:#343e48;border-color:#596674;color:#d9e1e8}
+body[data-theme="dark"] .classic-nav .tree,body[data-theme="dark"] .canvas,body[data-theme="dark"] .dock,body[data-theme="dark"] .dock-content{background:#20262d;color:#e0e6ec}
+body[data-theme="dark"] .classic-nav .tree-search,body[data-theme="dark"] .classic-palette .palette-search,body[data-theme="dark"] .workspace-tabs{background:#2b333c;border-color:#515d69}
+body[data-theme="dark"] .classic-nav .tree-search input,body[data-theme="dark"] .classic-palette .palette-search input,body[data-theme="dark"] .project-field input{background:#20262d;color:#e0e6ec;border-color:#596674}
+body[data-theme="dark"] .tree-row:hover{background:#303e4b}body[data-theme="dark"] .tree-row.selected{background:#344e67!important;color:#f0f6fc!important}
 body[data-theme="dark"] .tree-children{border-left-color:#566574}
-body[data-theme="dark"] .tree-row:focus-visible{outline-color:#a6c9e8}
-
-body[data-theme="dark"] .tree,body[data-theme="dark"] .canvas,body[data-theme="dark"] .dock,body[data-theme="dark"] .dock-content,
-body[data-theme="dark"] .pane,body[data-theme="dark"] .context-menu{background:#20262d;color:#e0e6ec}
-body[data-theme="dark"] .tree-row:hover{background:#303e4b}
-body[data-theme="dark"] .tree-row.selected{background:#344e67!important;color:#f0f6fc!important}
-body[data-theme="dark"] .tree-search input,body[data-theme="dark"] .project-field input{background:#20262d;color:#e0e6ec;border-color:#596674}
+body[data-theme="dark"] .tab{background:#343e48;border-color:#596674;color:#d9e1e8}body[data-theme="dark"] .tab.active{background:#20262d;color:#e0e6ec}
+@media(max-width:850px){.shell{grid-template-rows:auto 31px minmax(0,1fr) 22px}.top{min-height:25px;flex-wrap:wrap}.menus{overflow:visible}.brand{min-width:65px}}
+@media(max-width:650px){.shell{grid-template-rows:25px 54px minmax(0,1fr) 22px}.toolbar{height:54px;flex-wrap:wrap;justify-content:flex-start}.toolbar .crumb{display:none}.toolbar .toolbar-spacer{display:none}.project-field input{width:115px}.menus .wb-menu:nth-child(n+5){display:none}.top{gap:5px}.brand{min-width:50px}.top-actions button{padding:1px 3px}}
 </style>
 </head>
 <body>
 <div class="shell">
-<header class="top">
-  <div class="brand"><div class="mark" aria-label="AVIC"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 24 13 7h6l8 17h-6l-2-5h-7l-2 5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="miter"/><path d="M13 15h6" stroke="currentColor" stroke-width="2"/></svg></div><div><strong>AVIC</strong><small>ENGINEERING WORKBENCH</small></div></div>
-  <nav class="menus" aria-label="Главное меню">
-    <button data-view="project">Проект</button><button data-view="station">Станция</button><button data-view="logic">FBD</button><button data-view="graphics">Мнемосхемы</button><button data-view="alarms">Аварии</button><button data-view="history">Тренды</button><button data-view="schedule">Расписания</button><button data-view="services">Сервисы</button>
+<header class="top" role="banner">
+  <div class="brand"><div class="mark" aria-label="AVIC">A</div><strong>AVIC</strong></div>
+  <nav class="menus" aria-label="Workbench menu">
+    <details class="wb-menu"><summary>File</summary><div class="wb-menu-popup"><button data-menu-action="open-project">Open Project…</button><button data-menu-action="refresh">Refresh Project</button></div></details>
+    <details class="wb-menu"><summary>Edit</summary><div class="wb-menu-popup"><button data-menu-action="focus-search">Find in Nav…</button></div></details>
+    <details class="wb-menu"><summary>Search</summary><div class="wb-menu-popup"><button data-menu-action="focus-search">Find in Nav…</button></div></details>
+    <details class="wb-menu"><summary>Bookmarks</summary><div class="wb-menu-popup"><span class="menu-note">No bookmarks</span></div></details>
+    <details class="wb-menu"><summary>Tools</summary><div class="wb-menu-popup"><button data-menu-action="refresh">Refresh Project</button></div></details>
+    <details class="wb-menu"><summary>Window</summary><div class="wb-menu-popup"><button data-menu-action="inspector">Inspector</button><button data-menu-action="watch">Watch</button><button data-menu-action="journal">Journal</button></div></details>
+    <details class="wb-menu"><summary>Help</summary><div class="wb-menu-popup"><button data-menu-action="about">About AVIC Workbench</button></div></details>
   </nav>
-  <div class="top-actions"><button id="themeToggle" title="Переключить светлую/тёмную тему" aria-label="Переключить тему">Тема: светлая</button><button id="languageToggle" title="Switch language">EN</button><button class="hide-mobile" id="refresh">Обновить</button><button aria-label="Справка">?</button><div class="user-dot" title="Инженер">И</div></div>
+  <div class="top-actions"><button id="themeToggle" title="Переключить тему" aria-label="Переключить тему">Тема: светлая</button><button id="languageToggle" title="Switch language">EN</button></div>
 </header>
-<div class="toolbar">
-  <div class="crumb" id="location">Рабочая среда / Проект не выбран</div><div class="toolbar-spacer"></div>
+<div class="toolbar" role="toolbar" aria-label="Workbench tools">
+  <button class="tool-button" id="refresh" title="Refresh Project" aria-label="Refresh Project">↻</button>
+  <span class="tool-separator"></span>
+  <button class="tool-button" data-view="logic" title="FBD / Logic">FBD</button><button class="tool-button" data-view="graphics" title="Graphics">Graphics</button><button class="tool-button" data-view="alarms" title="Alarms">Alarms</button><button class="tool-button" data-view="history" title="History">History</button><button class="tool-button" data-view="schedule" title="Schedules">Schedules</button>
+  <span class="toolbar-spacer"></span><div class="crumb" id="location">Рабочая среда / Проект не выбран</div><span class="tool-separator"></span>
+  <label class="project-field">Project ID <input id="projectId" autocomplete="off" placeholder="Идентификатор проекта"></label><button class="primary" id="loadProject">Open</button>
+</div><div class="toolbar-spacer"></div>
   <label class="project-field">Project ID <input id="projectId" autocomplete="off" placeholder="Идентификатор проекта"></label>
   <button class="primary" id="loadProject">Открыть</button>
 </div>
@@ -669,6 +627,20 @@ document.addEventListener("click",e=>{if(!e.target.closest("#contextMenu")&&!e.t
  if(!canvas)return;
  enhance(canvas);
  new MutationObserver(()=>enhance(canvas)).observe(canvas,{childList:true,subtree:true});
+})();
+</script>
+<script id="avic-workbench-menu-actions">
+(()=>{
+ document.querySelectorAll("[data-menu-action]").forEach(button=>button.addEventListener("click",()=>{
+  document.querySelectorAll(".wb-menu[open]").forEach(menu=>menu.removeAttribute("open"));
+  const action=button.dataset.menuAction;
+  if(action==="open-project")document.getElementById("projectId")?.focus();
+  if(action==="refresh")document.getElementById("refresh")?.click();
+  if(action==="focus-search")document.getElementById("treeSearch")?.focus();
+  if(action==="inspector"||action==="watch"||action==="journal")document.querySelector('[data-dock="'+action+'"]')?.click();
+  if(action==="about"){const tab=document.getElementById("activeTab");if(tab)tab.textContent="About AVIC Workbench";const canvas=document.getElementById("canvas");if(canvas)canvas.innerHTML='<div class="selection-view"><h2>AVIC Engineering Workbench</h2><p class="sub">Rust-owned engineering environment · HTML5 client</p><p>Protocol workers are supervised by Rust. This interface does not call workers directly.</p></div>'}
+ }));
+ document.addEventListener("click",event=>{if(!event.target.closest(".wb-menu"))document.querySelectorAll(".wb-menu[open]").forEach(menu=>menu.removeAttribute("open"))});
 })();
 </script>
 </body></html>
