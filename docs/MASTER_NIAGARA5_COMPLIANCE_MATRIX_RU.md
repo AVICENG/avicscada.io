@@ -279,3 +279,51 @@
 **Niagara 5 exact UI/UX parity:** **0% confirmed** at this audit point. This is an evidence status, not a claim that no UI code exists: no complete official Niagara 5 screen/menu reference set was available to verify exact equivalence.
 
 **Status:** HTML/Rust shell implemented; cross-platform Rust CI and Chromium smoke are evidence for this code slice; detailed Niagara 5 visual parity, full editors, authentication/RBAC end-to-end, and live device/runtime acceptance remain open. No merge or production acceptance is implied.
+
+
+## Полная функциональная матрица Niagara 5 ↔ AVIC — coverage gate
+
+Этот раздел расширяет единую матрицу с уровня протоколов и Workbench shell на весь инженерный продукт. Он не создаёт вторую матрицу. Оценка в колонке «Подтверждено в текущем Workbench PR» относится строго к PR #263 и не подменяет аудит базовой Rust-линии PR #213.
+
+Правило: 100% ставится только после функционального сценария, интеграционного теста и подтверждения на поддерживаемых ОС/целевых runtime. «0% подтверждено» означает отсутствие доказательства в текущем Workbench PR, а не утверждение, что соответствующего кода нигде в Rust-only base нет. Такие области требуют отдельной инвентаризации PR #213 и связанных driver PR до изменения общей оценки.
+
+| Функциональная область Niagara 5 | Требуемый AVIC результат / acceptance | Подтверждено в PR #263 | Текущий статус |
+|---|---|---:|---|
+| Workbench shell | Единая инженерная среда, рабочие области, панели, вкладки, сохранение layout | 36.75% | PARTIAL; shell есть, N5 parity не подтверждён |
+| Главное меню и навигация | Меню по функциям и контексту; команды доступны по типу объекта и правам | 0% | UNVERIFIED; текущие верхние вкладки AVIC не доказаны как N5-equivalent |
+| Navigator / engineering tree | Проекты, станции, платформы, сети, устройства, точки, сервисы; поиск, раскрытие, drag/drop, контекстные действия | 30% | PARTIAL; read tree и базовые действия есть, полный typed drag/drop acceptance отсутствует |
+| Platform / Station management | Connect/disconnect, start/stop/restart, station health, platform services, безопасные lifecycle-команды | 0% | NOT ACCEPTED в Workbench; live Host acceptance отсутствует |
+| Driver Manager / discovery | Каталог драйверов, создание сетей, discovery, принятие устройств, диагностика и свойства | 25% | PARTIAL; read views и Discover route есть, полный commissioning flow отсутствует |
+| Point manager / point properties | Типизированные точки, facets, status/quality, writable/read-only, links, overrides и command state | 0% | NOT ACCEPTED в Workbench; live point editing/command UI отсутствует |
+| FBD / Wire Sheet | Палитра блоков, canvas, typed ports, wires, validation, compile, runtime state, diagnostics | 0% | PLACEHOLDER в PR #263 |
+| Graphics / Px-equivalent | Редактор мнемосхем, SVG widgets, bindings, animation, reusable templates, runtime navigation | 0% | PLACEHOLDER в PR #263 |
+| Alarms / events | Alarm classes, routing, lifecycle, ack, comments, shelving/suppression, history | 0% | PLACEHOLDER в PR #263 |
+| Histories / trends | History extensions, sampling, retention, chart/table, range selection, export | 0% | PLACEHOLDER в PR #263 |
+| Schedules / calendars | Weekly/calendar schedules, exceptions, special events, effective state, write integration | 0% | PLACEHOLDER в PR #263 |
+| Users / roles / authentication | Login/session lifecycle, users, groups/roles, password policy, session expiry/revocation | 0% | NOT ACCEPTED; trusted principal boundary exists, but UI login/session E2E is absent |
+| Authorization / audit | Object-level permissions, operator/admin separation, command authorization, immutable audit trail | 0% | NOT ACCEPTED in Workbench; full UI-to-RBAC acceptance absent |
+| Licensing | Offline signed Host-ID licensing, point limits/packs, expiry/revocation and enforcement | 0% | NOT AUDITED in PR #263; must inspect Rust base before assigning product readiness |
+| Deployment / provisioning | Build immutable station artifacts, validate, stage, activate, rollback, generation fencing | 0% | NOT ACCEPTED in Workbench; production provisioning path is separately gated in base matrix |
+| Remote management | Secure remote station access, remote software management, version compatibility and signed updates | 0% | NOT ACCEPTED in Workbench; N5 capability is benchmark, AVIC E2E not shown |
+| Diagnostics / service health | Service state, logs, metrics, faults, communication quality, actionable diagnostics | 0% | PARTIAL foundations elsewhere; no complete Workbench diagnostics acceptance |
+| Backup / restore / migration | Consistent project/station backup, restore validation, versioned migration and rollback | 0% | NOT AUDITED in PR #263 |
+| Localization / themes / accessibility | RU/EN coverage, light/dark theme, keyboard navigation, focus and usable scaling | 10% | PARTIAL; RU/EN toggle exists; full translation/theme/accessibility acceptance absent |
+| Extension / module lifecycle | Versioned extension contracts, signature verification, compatibility, install/update/rollback | 0% | NOT AUDITED in PR #263 |
+
+### Workbench UI acceptance gates
+
+1. **Menu and shell gate:** verify every top-level menu, submenu, toolbar, pane, tab, context menu and keyboard shortcut against direct Niagara 5 evidence. Remove AVIC-specific invented navigation where it conflicts with verified N5 behavior. Keep only AVIC-specific additions that do not break the interaction model.
+2. **Object interaction gate:** every tree node type must have an explicit action contract for single-click, double-click, right-click, overflow menu, drag source, drop target, properties and permissions. Unsupported actions must be disabled with a reason, not silently inert.
+3. **Editor gate:** FBD, graphics, alarms, histories and schedules are separate functional editors backed by Rust-owned models and commands. A placeholder is 0%, not a partial editor.
+4. **Security gate:** browser identity comes only from the trusted Rust Host session. Login, logout, expiry, revocation, RBAC, audit and command authorization must be exercised end-to-end. No browser-to-worker path.
+5. **Runtime gate:** live device values must travel C Worker → authenticated Data Plane → Rust Station Runtime → Engineering API → HTML. Writes must use the Rust Command Engine and must be confirmed by independent device readback.
+6. **Deployment gate:** PC and controller use the same station artifact and runtime contract. Engineering UI may be absent on the controller; Station Runtime must continue operating independently.
+7. **Cross-platform gate:** acceptance evidence includes Linux and Windows for engineering host/runtime, and target controller hardware/OS for deployment-specific behavior.
+
+### Current full-product conclusion
+
+- PR #263 is a Workbench shell slice, not a complete Niagara-equivalent product.
+- The current Workbench readiness remains **36.75%** under the existing weighted formula.
+- Exact Niagara 5 visual/interaction parity remains **0% confirmed** until direct N5 captures and scenario-by-scenario comparison exist.
+- The 0% entries above are scoped to evidence in PR #263; they must not be used to erase prior Rust implementation. Each requires code inventory in the Rust-only base and a real acceptance test before its score is revised.
+- No merge, production readiness or full Niagara 5 parity is implied by this matrix update.
