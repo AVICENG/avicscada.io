@@ -98,11 +98,25 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
     });
     await page.route("**/api/v1/projects/site-a/tree/children?*", async (route) => {
       const parent = new URL(route.request().url()).searchParams.get("parent_id");
+      const node = (node_id, parent_id, kind, display_name, has_children) => ({
+        node_id, parent_id, kind, display_name, has_children,
+        config_state: "configured", object_revision: 1, project_revision: 1,
+        capabilities: ["select", "inspect", ...(has_children ? ["expand"] : [])]
+      });
       const nodes = parent === "project/site-a"
-        ? [{ node_id: "application/scada-app", parent_id: "project/site-a", kind: "application", display_name: "SCADA", has_children: true, config_state: "structural", object_revision: 1, project_revision: 1, capabilities: [] }]
-        : parent === "application/scada-app"
-          ? [{ node_id: "station/main", parent_id: "application/scada-app", kind: "station", display_name: "Main Station", has_children: true, config_state: "structural", object_revision: 1, project_revision: 1, capabilities: [] }]
-          : [];
+        ? [node("project/site-a/applications", "project/site-a", "applications_folder", "Applications", true)]
+        : parent === "project/site-a/applications"
+          ? [node("application/scada-app", "project/site-a/applications", "application", "SCADA", true)]
+          : parent === "application/scada-app"
+            ? [node("application/scada-app/station/main", "application/scada-app", "station", "Main Station", true)]
+            : parent === "application/scada-app/station/main"
+              ? [
+                  node("application/scada-app/station/main/networks", "application/scada-app/station/main", "networks_folder", "Networks", true),
+                  node("application/scada-app/station/main/points", "application/scada-app/station/main", "points_folder", "Points", true)
+                ]
+              : parent === "application/scada-app/station/main/networks"
+                ? [node("application/scada-app/station/main/networks/network/modbus", "application/scada-app/station/main/networks", "network", "Modbus LAN", true)]
+                : [];
       await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ total: nodes.length, nodes }) });
     });
     await page.goto(`http://127.0.0.1:${address.port}/workbench`, {
@@ -167,10 +181,14 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
     assert.equal(await page.locator("html").getAttribute("lang"), "ru");
 
     const appRow = page.locator("#tree .tree-row").filter({ hasText: "SCADA" });
-    await appRow.click();
-    assert.equal(await appRow.locator("xpath=..").locator(":scope > .tree-children").count(), 0);
-    await appRow.locator(".toggle").click();
     const stationRow = page.locator("#tree .tree-row").filter({ hasText: "Main Station" });
+    await stationRow.waitFor();
+    await page.locator("#tree .tree-row").filter({ hasText: "Modbus LAN" }).waitFor();
+    await appRow.click();
+    assert.equal(await stationRow.count(), 1);
+    await appRow.locator(".toggle").click();
+    await stationRow.waitFor({ state: "detached" });
+    await appRow.locator(".toggle").click();
     await stationRow.waitFor();
     await appRow.focus();
     await page.keyboard.press("ArrowDown");
