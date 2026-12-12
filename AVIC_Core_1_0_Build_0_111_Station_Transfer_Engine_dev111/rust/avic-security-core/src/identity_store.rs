@@ -346,7 +346,9 @@ impl IdentityStore {
         }
         let parent = path.parent().ok_or(IdentityStoreError::InvalidField("path"))?;
         let backup_parent = backup_path.parent().ok_or(IdentityStoreError::InvalidField("backup_path"))?;
-        if !parent.exists() || !backup_parent.exists() {
+        if !parent.exists() || !backup_parent.exists()
+            || fs::canonicalize(parent)? != fs::canonicalize(backup_parent)?
+        {
             return Err(IdentityStoreError::InvalidField("migration_parent"));
         }
 
@@ -383,6 +385,23 @@ impl IdentityStore {
         backup.write_all(plaintext.as_slice())?;
         backup.sync_all()?;
         drop(backup);
+
+        let mut backup_read_options = OpenOptions::new();
+        backup_read_options.read(true);
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            backup_read_options.custom_flags(0x20000);
+        }
+        let mut backup_check = backup_read_options.open(&backup_path)?;
+        verify_private_file_permissions(&backup_check.metadata()?)?;
+        let mut backup_bytes = Zeroizing::new(Vec::new());
+        backup_check.read_to_end(&mut backup_bytes)?;
+        if backup_bytes.as_slice() != plaintext.as_slice() {
+            return Err(IdentityStoreError::Corrupt("migration backup verification mismatch"));
+        }
+        let backup_database: IdentityDatabase = serde_json::from_slice(backup_bytes.as_slice())?;
+        validate_database(&backup_database)?;
         sync_directory(backup_parent)?;
 
         let context = format!("{IDENTITY_DATABASE_CONTEXT_PREFIX}{installation_id}");
