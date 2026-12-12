@@ -328,6 +328,92 @@ impl IdentityStore {
         Ok(store)
     }
 
+    /// Explicitly migrate a legacy plaintext database to encrypted storage.
+    /// A durable, mode-restricted backup is created first and retained after success.
+    /// The source is replaced only after the encrypted envelope has been decrypted,
+    /// byte-compared, and validated successfully.
+    pub fn migrate_plaintext_to_encrypted(
+        path: impl Into<PathBuf>,
+        backup_path: impl Into<PathBuf>,
+        keys: Arc<dyn SecretKeyProvider>,
+        installation_id: &str,
+    ) -> Result<(), IdentityStoreError> {
+        validate_identifier("installation_id", installation_id)?;
+        let path = path.into();
+        let backup_path = backup_path.into();
+        if path == backup_path {
+            return Err(IdentityStoreError::InvalidField("backup_path"));
+        }
+        let parent = path.parent().ok_or(IdentityStoreError::InvalidField("path"))?;
+        let backup_parent = backup_path.parent().ok_or(IdentityStoreError::InvalidField("backup_path"))?;
+        if !parent.exists() || !backup_parent.exists() {
+            return Err(IdentityStoreError::InvalidField("migration_parent"));
+        }
+
+        let _lock = StoreLock::acquire(&path)?;
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(0x20000);
+        }
+        let mut source = options.open(&path)?;
+        verify_private_file_permissions(&source.metadata()?)?;
+        let metadata = source.metadata()?;
+        if metadata.len() > MAX_DATABASE_BYTES {
+            return Err(IdentityStoreError::Corrupt("legacy database exceeds size limit"));
+        }
+        let mut plaintext = Zeroizing::new(Vec::with_capacity(metadata.len() as usize));
+        source.read_to_end(&mut plaintext)?;
+        if plaintext.starts_with(ENCRYPTED_DATABASE_MAGIC) {
+            return Err(IdentityStoreError::Corrupt("database is already encrypted"));
+        }
+        let database: IdentityDatabase = serde_json::from_slice(plaintext.as_slice())?;
+        validate_database(&database)?;
+
+        let mut backup_options = OpenOptions::new();
+        backup_options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            backup_options.mode(0o600);
+        }
+        let mut backup = backup_options.open(&backup_path)?;
+        backup.write_all(plaintext.as_slice())?;
+        backup.sync_all()?;
+        drop(backup);
+        sync_directory(backup_parent)?;
+
+        let context = format!("{IDENTITY_DATABASE_CONTEXT_PREFIX}{installation_id}");
+        let secret_store = SecretStore::new(keys);
+        let envelope = secret_store.seal(&context, plaintext.as_slice())?;
+        let serialized = serde_json::to_vec(&envelope)?;
+        let mut encrypted = Vec::with_capacity(ENCRYPTED_DATABASE_MAGIC.len() + serialized.len());
+        encrypted.extend_from_slice(ENCRYPTED_DATABASE_MAGIC);
+        encrypted.extend_from_slice(&serialized);
+
+        let reopened: EncryptedSecret = serde_json::from_slice(&encrypted[ENCRYPTED_DATABASE_MAGIC.len()..])?;
+        let decrypted = secret_store.open(&context, &reopened)?;
+        if decrypted.as_slice() != plaintext.as_slice() {
+            return Err(IdentityStoreError::Corrupt("encrypted migration verification mismatch"));
+        }
+        let verified: IdentityDatabase = serde_json::from_slice(decrypted.as_slice())?;
+        validate_database(&verified)?;
+
+        atomic_replace(&path, &encrypted, false)?;
+
+        let encrypted_store = IdentityStore {
+            path,
+            crypto: Some(Arc::new(IdentityStoreCrypto {
+                secrets: SecretStore::new(secret_store.keys),
+                context,
+            })),
+        };
+        encrypted_store.load_unlocked()?;
+        Ok(())
+    }
+
     /// Open an encrypted IdentityStore. Existing plaintext JSON is rejected;
     /// callers must use the explicit migration workflow rather than silently
     /// accepting or rewriting legacy data.
