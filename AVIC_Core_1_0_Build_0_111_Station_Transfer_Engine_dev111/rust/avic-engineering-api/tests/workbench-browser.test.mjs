@@ -44,7 +44,8 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
   assert.match(html, /property-sheet-table/);
   assert.match(html, /Показаны только поля, подтверждённые Rust Engineering API/);
   assert.match(html, /ArrowUp.*ArrowDown/);
-  assert.match(html, /Каталог типов пока не подключён к Engineering API/);
+  assert.match(html, /api\/v1\/fbd\/types/);
+  assert.match(html, /api\/v1\/projects\/current/);
   assert.match(html, /id="themeToggle"/);
   assert.match(html, /body\[data-theme="dark"\]/);
   assert.match(html, /const applyTheme=theme=>/);
@@ -83,6 +84,18 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
       deviceScaleFactor: 1,
     });
     page.on("pageerror", (error) => pageErrors.push(error.message));
+    await page.route("**/api/v1/projects/current", async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ available: true, project_id: "site-a", project_name: "Site A" }) });
+    });
+    await page.route("**/api/v1/fbd/types", async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([
+        { type_id: "avic.logic.and", version: 1, stateful: false, ports: [
+          { id: "A", direction: "Input", value_type: { scalar: "Bool", unit: "None" }, cardinality: "RequiredSingle" },
+          { id: "B", direction: "Input", value_type: { scalar: "Bool", unit: "None" }, cardinality: "RequiredSingle" },
+          { id: "OUT", direction: "Output", value_type: { scalar: "Bool", unit: "None" }, cardinality: null }
+        ] }
+      ]) });
+    });
     await page.route("**/api/v1/projects/site-a/tree/children?*", async (route) => {
       const parent = new URL(route.request().url()).searchParams.get("parent_id");
       const nodes = parent === "project/site-a"
@@ -97,9 +110,11 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
     });
     await page.locator(".shell").waitFor();
     await page.locator(".home-workspace").waitFor();
-    await page.locator("#projectId").fill("site-a");
-    await page.locator("#loadProject").click();
+    await page.locator("#projectId").waitFor();
     await page.locator("#tree .tree-row").filter({ hasText: "SCADA" }).waitFor();
+    await page.locator(".palette-type").filter({ hasText: "avic.logic.and" }).waitFor();
+    assert.equal(await page.locator("#projectId").inputValue(), "site-a");
+    assert.match(await page.locator("#paletteStatus").innerText(), /1 из 1/);
     assert.equal(await page.locator(".home-tool").count(), 5);
     assert.equal(await page.locator(".right-pane, #rightMenu, .right-menu").count(), 0);
     const homeRadius = await page.locator(".home-tool").first().evaluate((element) => getComputedStyle(element).borderRadius);
