@@ -93,6 +93,8 @@ pub struct ProvisionedManifestState {
     pub point_ids: Vec<String>,
     pub fbd_input_bindings: Vec<crate::host_control::FbdInputBinding>,
     pub serial_config: Option<Value>,
+    /// Present only after the trusted Artifact resolver authenticated the detached plan.
+    pub acquisition_plan: Option<crate::acquisition_plan::StationAcquisitionPlanV1>,
 }
 
 /// Ephemeral authority for one live process incarnation; never restored from ledger.
@@ -422,6 +424,14 @@ impl HostInstanceTable {
                 .serial_config
                 .as_ref()
                 .is_some_and(|config| !config.is_object())
+            || manifest.acquisition_plan.as_ref().is_some_and(|plan| {
+                plan.artifact_id != manifest.manifest_id
+                    || plan.manifest_sha256 != manifest.manifest_sha256
+                    || plan.tasks.iter().any(|task| {
+                        task.driver_instance_id.trim().is_empty()
+                            || !manifest.point_ids.contains(&task.point_id)
+                    })
+            })
         {
             return Err(InstanceTableError::InvalidManifest);
         }
@@ -707,6 +717,24 @@ impl HostInstanceTable {
     ) -> bool {
         self.get(installation_id, project_id, station_id, driver_instance_id)
             .is_some_and(|record| record.provisioned_manifest.is_some())
+    }
+
+    pub fn has_active_acquisition_plan(&self) -> bool {
+        self.current.values().any(|record| {
+            record.state == HostInstanceState::Active
+                && record.active_session.is_some()
+                && record
+                    .provisioned_manifest
+                    .as_ref()
+                    .is_some_and(|manifest| manifest.acquisition_plan.is_some())
+        })
+    }
+
+    /// Resolve a live Worker record by the Supervisor-assigned immutable ID.
+    pub fn get_by_worker_id(&self, worker_id: &str) -> Option<&HostInstanceRecord> {
+        self.current
+            .values()
+            .find(|record| record.prepared.spec.id == worker_id)
     }
 
     /// Return the Host-owned DriverInstance inventory for one exact
@@ -1234,6 +1262,7 @@ mod tests {
                     point_ids: vec!["ahu.supply_temp".into()],
                     fbd_input_bindings: Vec::new(),
                     serial_config: None,
+            acquisition_plan: None,
                 },
             )
             .unwrap();
@@ -1352,6 +1381,7 @@ mod tests {
                     point_ids: vec!["ahu.supply_temp".into()],
                     fbd_input_bindings: Vec::new(),
                     serial_config: None,
+            acquisition_plan: None,
                 },
             )
             .unwrap();
@@ -1604,6 +1634,7 @@ mod tests {
                         point_ids: vec!["ahu.supply_temp".into()],
                         fbd_input_bindings: Vec::new(),
                         serial_config: None,
+            acquisition_plan: None,
                     },
                 )
                 .unwrap();
