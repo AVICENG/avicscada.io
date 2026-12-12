@@ -1,8 +1,8 @@
 # Единая матрица соответствия Niagara 5 ↔ AVIC
 
-**Дата аудита:** 2026-12-10  
-**Кодовый срез протокольного аудита:** `5c8222f299c815c0d361f71a63b17fb0ff094620`  
-**HEAD с полным green CI:** `5c8222f299c815c0d361f71a63b17fb0ff094620` (10/10 workflow runs; 27/27 jobs)  
+**Дата аудита:** 2026-12-12  
+**Кодовый срез протокольного аудита:** `52bd7f686791699e612c9554b1325cb8306e574d`  
+**HEAD с полным green CI:** `52bd7f686791699e612c9554b1325cb8306e574d` (10/10 workflow runs; 27/27 jobs)  
 **PR:** [#213](https://github.com/AVICENG/avicscada.io/pull/213)  
 **Статус:** рабочая evidence-based оценка; ни один перечисленный драйвер не ACCEPTED.
 
@@ -146,15 +146,17 @@
 
 ### Rust Supervisor + Station Runtime — 60.50%
 
-**Подтверждено в коде и тестах:** отдельные Rust Engineering Core/API/Host/Runtime/Security crates; lifecycle, identity, generation/epoch fencing, Worker admission, bounded ingress, Runtime point publication, FBD scheduler и Windows Named Pipe/Linux UDS paths. На exact code HEAD `98ab3bf2` все 10 Rust Supervisor jobs прошли на Linux и Windows, включая cargo fmt, tests и Clippy.
+**Подтверждено в коде и тестах:** отдельные Rust Engineering Core/API/Host/Runtime/Security crates; lifecycle, identity, generation/epoch fencing, Worker admission, bounded ingress, Runtime point publication, FBD scheduler и Windows Named Pipe/Linux UDS paths. На exact code HEAD `52bd7f68` все 10 Rust Supervisor jobs прошли на Linux и Windows, включая cargo fmt, tests и Clippy.
 
 **Открыто:** успешные unit/integration suites не заменяют production deployment acceptance и полный сквозной протокольный data plane для каждого Worker. Нужны реальные сценарии provisioning → Worker READY → protocol exchange → Data Plane → Station Runtime, а также recovery/fencing под отказами.
+
+**Дополнительно подтверждённый разрыв на HEAD `52bd7f68`:** Engineering API содержит station-scoped Supervisor inventory endpoint, а Engineering Host — проверку Host Control v1 и регистрации Linux UDS / Windows Named Pipe; HTML Tree отображает lifecycle, PID, generation, restart count и session attachment. Однако исполняемый `avic-runtime-host` явно запускается с `driver_instance_provisioning=disabled`; production bootstrap, который регистрирует точные Installation/Project/Application/Station IDs в Engineering Host, не подтверждён. Поэтому этот UI/API путь пока нельзя считать действующим production provisioning или полноценной видимостью запущенных драйверов.
 
 **Следующий gate:** сквозные BACnet/Modbus/SNMP/KNX сценарии с реальным обменом и подтверждением публикации конкретных значений в Station Runtime; отдельно проверить deployment activation, recovery и generation fencing при отказах.
 
 ## CI evidence — текущий срез
 
-На exact code HEAD `5c8222f2` все **10/10 workflow runs и 27/27 jobs завершились success**:
+На exact code HEAD `52bd7f68` все **10/10 workflow runs и 27/27 jobs завершились success**:
 - Общий `cargo fmt --all -- --check` прошёл на Linux и Windows; Rust tests и Clippy прошли на обеих платформах.
 - Rust Supervisor: все 10 Linux/Windows jobs прошли, включая Engineering Host, Engineering Core, Engineering API, Security Core и Runtime.
 - Rust Runtime: 549 тестов Linux и 535 тестов Windows прошли; регрессионный тест `durable_epoch_excludes_parallel_supervisors_and_fences_restarted_processes` проходит на обеих ОС. Durable epoch lock теперь явно освобождается при Drop после остановки/reap Worker.
