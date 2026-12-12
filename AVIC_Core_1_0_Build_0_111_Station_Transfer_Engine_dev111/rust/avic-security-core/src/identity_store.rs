@@ -1161,8 +1161,26 @@ fn verify_private_file_permissions(metadata: &fs::Metadata) -> Result<(), Identi
     Ok(())
 }
 
-#[cfg(not(unix))]
-fn verify_private_file_permissions(_metadata: &fs::Metadata) -> Result<(), IdentityStoreError> { Ok(()) }
+// Unit tests may use temporary, test-owned files on non-Unix hosts. This
+// exception is compiled only into test binaries and is never present in the
+// production library.
+#[cfg(all(not(unix), test))]
+fn verify_private_file_permissions(metadata: &fs::Metadata) -> Result<(), IdentityStoreError> {
+    if !metadata.is_file() {
+        return Err(IdentityStoreError::Corrupt("identity store path is not a regular file"));
+    }
+    Ok(())
+}
+
+// Windows production must fail closed until handle-based owner/SID and DACL
+// verification is implemented. A permissive success here would make encrypted
+// database contents replaceable by an untrusted local principal.
+#[cfg(all(not(unix), not(test)))]
+fn verify_private_file_permissions(_metadata: &fs::Metadata) -> Result<(), IdentityStoreError> {
+    Err(IdentityStoreError::Corrupt(
+        "identity store is unavailable: native Windows owner and DACL verification is not implemented",
+    ))
+}
 
 #[cfg(test)]
 mod tests {
