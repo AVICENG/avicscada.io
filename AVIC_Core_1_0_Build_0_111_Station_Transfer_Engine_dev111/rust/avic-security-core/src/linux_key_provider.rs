@@ -12,8 +12,13 @@ use std::{ffi::CString, os::raw::c_char};
 use zeroize::Zeroizing;
 
 const KEY_SPEC_USER_KEYRING: libc::c_long = -4;
+const KEYCTL_REVOKE: libc::c_long = 3;
+const KEYCTL_SETPERM: libc::c_long = 5;
 const KEYCTL_SEARCH: libc::c_long = 10;
 const KEYCTL_READ: libc::c_long = 11;
+// Possessor-only permissions: inspect, read and search. No payload update,
+// relink, or access for non-possessors is granted to the key itself.
+const KEY_POS_VIEW_READ_SEARCH: libc::c_ulong = 0x0100_0000 | 0x0200_0000 | 0x0800_0000;
 const KEY_TYPE: &str = "user";
 const DESCRIPTION_PREFIX: &str = "avic-secretstore-v1:";
 
@@ -52,6 +57,23 @@ impl LinuxKernelKeyProvider {
             )
         };
         if result < 0 {
+            return Err(SecretStoreError::KeyUnavailable);
+        }
+        // The kernel's default user-key permissions are broader than the
+        // SecretStore needs. Restrict the payload to processes possessing the
+        // key through an authorized keyring. If restriction fails, revoke the
+        // key rather than leave a provisioned key with unexpected permissions.
+        let permission_result = unsafe {
+            libc::syscall(
+                libc::SYS_keyctl,
+                KEYCTL_SETPERM,
+                result,
+                KEY_POS_VIEW_READ_SEARCH,
+            )
+        };
+        if permission_result < 0 {
+            // Best effort cleanup; provisioning still fails closed.
+            let _ = unsafe { libc::syscall(libc::SYS_keyctl, KEYCTL_REVOKE, result) };
             return Err(SecretStoreError::KeyUnavailable);
         }
         Ok(())
