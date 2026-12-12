@@ -115,6 +115,7 @@ impl CertificateMetadata {
             return Err(CertificateError::InvalidValidityWindow);
         }
         validate_identifier(&self.key_algorithm)?;
+        ProtectedKeyHandle::new(self.private_key_handle.0.clone())?;
         if self.key_strength_bits == 0 {
             return Err(CertificateError::InvalidKeyStrength);
         }
