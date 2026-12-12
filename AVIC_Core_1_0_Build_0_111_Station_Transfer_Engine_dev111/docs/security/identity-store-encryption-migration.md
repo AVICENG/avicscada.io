@@ -44,3 +44,22 @@ The provider must retain old key IDs while any database envelope references them
 ## Completion gate
 
 The migration is not complete until normal IdentityStore open uses encrypted envelopes by default, the plaintext path is limited to explicit migration, the platform key providers are durable and access-controlled, and Linux plus Windows integration tests cover all failure and recovery cases. A primitive-level AES-GCM unit test is not evidence of encrypted IdentityStore persistence.
+
+## Current implementation status (PR #257, unaccepted)
+
+Implemented in the current branch:
+- `IdentityStore::open_encrypted` reads and writes the `AVICIDB1` AES-256-GCM envelope.
+- Existing plaintext is rejected by encrypted open; encrypted data is rejected by the legacy plaintext-only open.
+- The envelope AAD binds the database to the installation identifier and IdentityStore purpose.
+- `IdentityStore::migrate_plaintext_to_encrypted` is an explicit migration operation. It requires source and backup in the same directory, refuses to overwrite an existing backup, validates the source, writes and flushes a restricted backup, reopens and validates that backup, verifies the encrypted payload by decrypting and comparing it, then atomically replaces the source and reopens the encrypted store.
+- Unit tests cover encrypted persistence/reopen, plaintext rejection, tampering, installation-context mismatch, successful migration and backup collision.
+
+Still not accepted / not production-complete:
+- The public legacy `IdentityStore::open` API remains for migration and existing test consumers; production call sites have not yet been proven to use only `open_encrypted`.
+- Linux kernel keyring is volatile and still needs a durable TPM2/systemd credential provisioning path.
+- Windows DPAPI primitive exists, but a persistent provider and restrictive DACL creation/verification for database, lock, backup and parent directory are not integrated.
+- Windows directory durability and reparse-point protections need platform implementation and tests.
+- Crash-injection, backup-restore, key rotation and cross-platform migration tests remain outstanding.
+- CI for the exact latest PR HEAD must pass before these changes can be accepted.
+
+The implementation above is a code slice, not a claim of full production readiness or Niagara 5 security parity.
