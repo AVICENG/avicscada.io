@@ -4,6 +4,7 @@
 //! primitives shared by the Rust Engineering Core and trusted host services.
 
 pub mod audit;
+pub mod certificate;
 pub mod identity;
 pub mod identity_store;
 pub mod object_permissions;
