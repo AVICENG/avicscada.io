@@ -16,7 +16,7 @@ use zeroize::Zeroizing;
 const ENVELOPE_VERSION: u8 = 1;
 const NONCE_BYTES: usize = 12;
 const MAX_CONTEXT_BYTES: usize = 1024;
-const MAX_CIPHERTEXT_BYTES: usize = 1024 * 1024;
+const MAX_CIPHERTEXT_BYTES: usize = 16 * 1024 * 1024 + 16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SecretStoreError {
