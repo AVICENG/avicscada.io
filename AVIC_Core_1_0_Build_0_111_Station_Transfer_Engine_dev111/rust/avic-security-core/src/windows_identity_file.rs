@@ -55,7 +55,7 @@ const ACCESS_ALLOWED_ACE_TYPE: u8 = 0x00;
 // maintaining handwritten NT ABI declarations in AVIC.
 #[allow(dead_code)]
 fn windows_nt_api_binding_compile_probe() {
-    let _nt_create_file = windows_sys::Wdk::Storage::FileSystem::NtCreateFile as usize;
+    let _nt_create_file = windows_sys::Wdk::Storage::FileSystem::NtCreateFile as *const () as usize;
     let _object_attributes_size =
         std::mem::size_of::<windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES>();
     let _io_status_block_size =
