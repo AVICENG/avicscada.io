@@ -34,6 +34,18 @@ input,select,textarea{color:#111111!important;background:#fff!important;border-c
 .tag.info,.status.info,.state-info{background:#f0f2f4!important;color:#2563b8!important}
 .status-label,.muted{font-weight:400!important}
 </style>
+<style id="avic-square-engineering-ui">
+/* AVIC engineering surfaces use square geometry; signal ports remain circular. */
+:where(button,input,select,textarea,.panel,.panelhead,.canvaswrap,.context-menu,
+.context-menu button,.menu,.menu-dropdown,.menu-dropdown button,.treeitem,.tree-row,
+.core-tree-item,.item,.binding,.notice,.symbol-card,.repo,.block,.preview,
+.graphics-frame-wrap,.page-builder-toolbar,.block-inspector,.node-dialog,
+.svg-import-box,.asidehead,.toolbar,.field,.tab,.badge,.toast,.tool,.portval,
+.block-value,.point-license,.combo-cell,.smallbar,.graphics-toolbar,.node,
+.tree-item,.tree-tools button,.btn,.service-card,.modal,.dialog-body) {
+  border-radius: 0 !important;
+}
+</style>
 </head><body>
 <header class="top"><div class="brand">AVIC / WEB PAGES</div><small>Unified Editor · DEV86</small><span class="spacer"></span><button onclick="location.href='/'">← Engineering Workbench</button><span class="badge">Локальный авторинг · публикация отключена</span></header>
 <div class="shell"><aside><div class="asidehead"><label>Рабочая станция</label><select id="station"></select></div><div class="tree-actions"><button id="newSite">＋ Сайт</button><button id="newFolder">＋ Папка</button><button id="newPage">＋ Страница</button></div><div class="tree" id="tree"><div class="empty">Выберите станцию</div></div></aside>
