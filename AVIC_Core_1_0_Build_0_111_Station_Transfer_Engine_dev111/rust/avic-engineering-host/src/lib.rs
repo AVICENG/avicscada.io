@@ -318,12 +318,22 @@ impl EngineeringHost {
             shutdown_handle.graceful_shutdown(Some(Duration::from_secs(30)));
         });
 
+        let app = self.router().layer(middleware::from_fn(add_https_security_headers));
         axum_server::tls_rustls::bind_rustls(self.bind_addr, tls)
             .handle(handle)
-            .serve(self.router().into_make_service())
+            .serve(app.into_make_service())
             .await
             .map_err(EngineeringHostError::Serve)
     }
+}
+
+async fn add_https_security_headers(request: Request<Body>, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    response.headers_mut().insert(
+        HeaderName::from_static("strict-transport-security"),
+        HeaderValue::from_static("max-age=31536000"),
+    );
+    response
 }
 
 const WORKBENCH_HTML: &str = include_str!("../../../../web/engineering-tree/index.html");
