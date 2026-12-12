@@ -133,7 +133,7 @@ fn unprotect(input: &[u8]) -> Result<Zeroizing<Vec<u8>>, DpapiError> {
         return Err(DpapiError::InputTooLarge);
     }
     let input_blob = DataBlob { cb_data: input.len() as u32, pb_data: input.as_ptr() as *mut u8 };
-    let mut entropy_blob = DataBlob { cb_data: ENTROPY.len() as u32, pb_data: ENTROPY.as_ptr() as *mut u8 };
+    let entropy_blob = DataBlob { cb_data: ENTROPY.len() as u32, pb_data: ENTROPY.as_ptr() as *mut u8 };
     let mut output = DataBlob { cb_data: 0, pb_data: null_mut() };
     let mut description: *mut u16 = null_mut();
 
