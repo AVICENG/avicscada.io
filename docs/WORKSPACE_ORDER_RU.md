@@ -6,15 +6,15 @@
 
 ## 1. Базовая линия
 
-**Текущая интеграционная база для продолжения разработки:** ветка `feat/rust-only-python-removal-v1`, PR #213, проверенный HEAD на момент аудита: `2dad224c09dfba1977bcef1191ebb96c1ee0504f`.
+**Текущая интеграционная база для продолжения разработки:** ветка `feat/rust-only-python-removal-v1`, PR #213, проверенный HEAD на момент аудита: `31afcee9d457b56439071465641dd09a3d37b93f`.
 
 На этом SHA:
-- 838 файлов в Git tree;
+- 839 файлов в Git tree;
 - 6 Cargo-манифестов: workspace, Engineering API, Engineering Core, Engineering Host, Security Core, System Runtime;
 - 0 Python-артефактов по проверке расширений и типовых Python manifest-файлов;
-- 10/10 связанных GitHub Actions workflow завершились успешно: Architecture Gate, Rust-only Release Guard, Rust Supervisor, Worker Data Plane SDK, BACnet/IP, BACnet MS/TP, Modbus TCP/RTU, KNX, SNMP, HTML5 Engineering Tree.
+- 10 уникальных workflow подтверждены: 11 запусков (Architecture Gate был запущен дважды), 28/28 jobs завершились успешно. Покрыты Rust Supervisor, Worker Data Plane SDK, BACnet/IP, BACnet MS/TP, Modbus TCP/RTU, KNX, SNMP, HTML5 Engineering Tree, Architecture Gate и Rust-only Release Guard.
 
-Это **интеграционная ветка, а не утверждение, что код уже находится в main**. На момент аудита main имел 125 файлов, 0 Cargo-манифестов и 0 Python-артефактов. Не переносить всю интеграционную линию в main одним большим слиянием: сначала проверить историю и целевую цепочку PR.
+Это **интеграционная ветка, а не утверждение, что код уже находится в main**. На момент аудита main имел 125 файлов, 0 Cargo-манифестов и 0 Python-артефактов. Не переносить всю интеграционную линию в main одним большим слиянием: сначала проверить историю и целевую цепочку PR. Master compliance matrix пока содержит более ранний code-slice SHA; readiness не менять, пока её header и evidence не будут синхронизированы отдельным проверенным изменением.
 
 ## 2. Разделение рабочих направлений
 
@@ -26,13 +26,13 @@
 - HTML5/JavaScript — единственный новый Workbench UI. Python UI/runtime/tools не переносить.
 
 ### Acquisition / Station Runtime
-- PR #235 — полезная отдельная реализация acquisition-модулей. На его HEAD `e37496955a6e4254c6edc20174c3cbec556425ac` связанные workflow прошли. Ветка имеет небольшое расхождение с текущим HEAD базовой линии; переносить изменения после diff/rebase-проверки, не сливать целиком вслепую.
-- PR #212 — содержит ценные Workbench и acquisition изменения, но его ветка сильно разошлась с текущей базой (19 commits ahead / 427 behind по сравнению веток на момент аудита), и на точном HEAD `e2dac58c75e71429dd9bc8efe4563450eda54c99` workflow runs не обнаружены. Считать источником выборочных изменений, не интеграционной базой.
+- PR #235 — полезная отдельная реализация acquisition-модулей. На exact HEAD `e37496955a6e4254c6edc20174c3cbec556425ac` прошли 7/7 workflow и 21/21 jobs. Ветка сейчас на 21 commit ahead / 3 behind относительно HEAD основной линии; в ней есть `acquisition_runtime.rs`, но production Host pump и установка полного manifest set не подтверждены. Переносить после diff/rebase-проверки и полного CI, не сливать вслепую.
+- PR #212 — содержит ценные Workbench и acquisition изменения (15 изменённых файлов), но ветка сильно разошлась с текущей базой (19 commits ahead / 428 behind); на exact HEAD `e2dac58c75e71429dd9bc8efe4563450eda54c99` workflow runs не обнаружены. Считать только источником выборочных изменений, не интеграционной базой.
 - Открытый обязательный разрыв: VerifiedStationManifestSet должен собираться из всех проверенных driver manifests и устанавливаться в Station Runtime в Prepared до старта. Нельзя обходить эту проверку или устанавливать неполный набор после старта.
 - Следом: Windows-проверка подписанного acquisition plan через защищённые file handles; затем сквозное чтение с simulator через Supervisor → Runtime.
 
 ### Discovery / Workbench / Network / Driver
-- PR #219 и PR #218 образуют отдельную историческую цепочку; PR #219 имеет 25 commits ahead / 17 behind относительно PR #218 и требует отдельного аудита базы.
+- PR #219 остаётся открытым потомком ветки PR #218; сравнение показывает 25 commits ahead / 17 behind относительно HEAD PR #218. Сам PR #218 закрыт как устаревшая интеграционная линия; его branch и commits сохранены, но не использовать как новую базу.
 - PR #231 — полезный пакет Network/Driver Managers, discovery и HTML5 Workbench. На его точном HEAD `4c61dfc859b9f19b0c2a2bd4de15daa7287d5b2d` связанные Architecture Gate, Native Core, Rust Supervisor и Worker Data Plane workflow прошли. Переносить его функциональные изменения выборочно в основную линию; не менять базу на всю старую цепочку автоматически.
 - Сохранять единое дерево Project → Station → Network → Driver → Controller → Points. Discover не превращать в отдельную верхнеуровневую страницу.
 
@@ -46,8 +46,8 @@
 
 ## 3. Изоляция дублирующих и устаревших веток
 
-- PR #262 — отдельный трёх-crate foundation skeleton, дублирующий уже существующую шестикрейтовую архитектуру. На его точном HEAD `9626b30965d41336e592162677142ff19c59fdf6` провалены Linux и Windows Format jobs; Architecture Gate провален из-за отсутствующих обязательных секций PR review. Не интегрировать и не расширять. Сохранить ветку как архив сравнения до проверки уникальных идей.
-- PR #218 и старые DEV/driver ветки не удалять автоматически: сначала доказать, что их уникальный код перенесён или не нужен. Но не начинать в них новую разработку.
+- PR #262 закрыт как дублирующий трёх-crate foundation skeleton: основная линия уже содержит шесть crates. На exact HEAD `9626b30965d41336e592162677142ff19c59fdf6` Architecture Gate завершился failure в двух запусках, а Rust workspace jobs завершились failure на Linux и Windows. Ветка и 11 commits сохранены как архив; не интегрировать и не развивать второй foundation.
+- PR #218 закрыт без удаления ветки и коммитов: его уникальные acquisition/discovery изменения и потомки PR #219/#231 остаются источниками для выборочного переноса. Старые DEV/driver ветки не удалять автоматически; не начинать в них новую разработку.
 - Не создавать новые конкурирующие Foundation, Runtime, Workbench или Security PR, пока соответствующий пакет не интегрирован в выбранную линию.
 
 ## 4. Обязательные правила интеграции
