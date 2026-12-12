@@ -64,3 +64,28 @@ Next implementation sequence:
 2. Compare the existing AVIC shell and existing editors against those captures.
 3. Change the existing AVIC shell in place; do not create a replacement application.
 4. Capture actual running AVIC screenshots and attach them to the code review.
+
+
+## Work completed after baseline
+
+Commit sequence on this audit branch:
+- `fe0cb35` — square geometry override added to the existing main Workbench shell.
+- `b171d07` — square geometry override added to the existing FBD editor; circular signal ports are intentionally preserved.
+- `c847dd3` — square geometry override added to the Pages editor.
+- `f9aaeef` — square geometry override added to the Graphics editor.
+- `48f9884` — square geometry override added to the Repository editor.
+
+These are targeted CSS changes to existing files, not a replacement UI. They address the explicitly requested rectangular engineering controls, panels, cards, menus, editor blocks and frames. They do not establish Niagara 5 visual parity.
+
+## Niagara 5-only release facts verified from Tridium
+
+Tridium's Niagara feature timeline identifies the Niagara 5 release-specific targets:
+- Workbench UI/UX enhancements including Dark Mode.
+- Direct remote Niagara access through Workbench.
+- Remote Software Management.
+- Java 25 platform foundation.
+- Mandatory software module and program-code signing.
+
+Source: https://www.tridium.com/us/en/Learn/about-us/niagara-timeline
+
+The public release timeline does not document detailed Workbench menu layouts or every editor screen. Therefore detailed menu/screen parity remains unverified until a Niagara 5-specific reference capture or official Niagara 5 documentation is obtained. Niagara 4 documentation is not used to close these rows.
