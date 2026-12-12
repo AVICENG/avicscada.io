@@ -4,10 +4,12 @@ on:
   pull_request:
     paths:
       - 'web/engineering-tree/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/ui/workbench.html'
       - '.github/workflows/html5-engineering-tree-ci.yml'
   push:
     paths:
       - 'web/engineering-tree/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/ui/workbench.html'
       - '.github/workflows/html5-engineering-tree-ci.yml'
 
 permissions:
@@ -23,6 +25,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check native HTML Workbench JavaScript syntax and Runtime Watch contract
+        run: |
+          sed -n '/<script>/,/<\\/script>/p' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/ui/workbench.html | sed '1d;$d' > "$RUNNER_TEMP/avic-workbench.js"
+          node --check "$RUNNER_TEMP/avic-workbench.js"
+          grep -q 'function loadWatch' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/ui/workbench.html
+          grep -q '/runtime/points' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/ui/workbench.html
+          grep -q 'source_timestamp_ns' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/ui/workbench.html
+          grep -q 'receive_timestamp_ns' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/ui/workbench.html
+          grep -q 'watchRequestId' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/ui/workbench.html
       - name: Check JavaScript syntax
         run: |
           node --check web/engineering-tree/tree.js

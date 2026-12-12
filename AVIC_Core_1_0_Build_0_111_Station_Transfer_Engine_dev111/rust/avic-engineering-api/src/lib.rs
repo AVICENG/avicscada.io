@@ -905,6 +905,11 @@ mod tests {
         assert!(html.contains("Инспектор"));
         assert!(html.contains("languageToggle"));
         assert!(html.contains(r#"data-dock="watch""#));
+        assert!(html.contains("refreshWatch"));
+        assert!(html.contains("function loadWatch"));
+        assert!(html.contains("/runtime/points"));
+        assert!(html.contains("source_timestamp_ns"));
+        assert!(html.contains("generation"));
         assert!(html.contains(r#"data-dock="journal""#));
         assert!(html.contains("leftSplitter"));
         assert!(html.contains("dockSplitter"));
