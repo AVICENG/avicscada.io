@@ -190,6 +190,20 @@ body[data-theme="dark"] .side-tabs,body[data-theme="dark"] .workspace-tabs{backg
 body[data-theme="dark"] .side-tab,body[data-theme="dark"] .tab,body[data-theme="dark"] .dock-tab,
 body[data-theme="dark"] .toolbar button,body[data-theme="dark"] .quick button,
 body[data-theme="dark"] .icon-btn{background:#343e48;border-color:#596674;color:#d9e1e8}
+
+/* Classic engineering tree: compact rows, visible hierarchy rails and predictable selection. */
+.tree{padding:4px 3px}
+.tree-row{height:23px;gap:5px;padding:0 5px;font-size:11px}
+.tree-row .toggle{width:12px;font-size:11px;color:#687b8d}
+.tree-row .glyph{width:17px;height:17px}
+.tree-row .glyph svg{width:15px;height:15px}
+.tree-children{margin-left:10px;padding-left:8px;border-left:1px solid #c6cdd5}
+.tree-row.selected{outline:1px solid #9db6cc;outline-offset:-1px}
+.tree-row:focus-visible{outline:1px dotted #245a87;outline-offset:-2px}
+.tree-row.selected .node-more,.tree-row:hover .node-more,.tree-row:focus-within .node-more{display:block}
+body[data-theme="dark"] .tree-children{border-left-color:#566574}
+body[data-theme="dark"] .tree-row:focus-visible{outline-color:#a6c9e8}
+
 body[data-theme="dark"] .tree,body[data-theme="dark"] .canvas,body[data-theme="dark"] .dock,body[data-theme="dark"] .dock-content,
 body[data-theme="dark"] .pane,body[data-theme="dark"] .context-menu{background:#20262d;color:#e0e6ec}
 body[data-theme="dark"] .tree-row:hover{background:#303e4b}
