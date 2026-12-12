@@ -386,6 +386,7 @@ impl IdentityStore {
         sync_directory(backup_parent)?;
 
         let context = format!("{IDENTITY_DATABASE_CONTEXT_PREFIX}{installation_id}");
+        let key_provider = keys.clone();
         let secret_store = SecretStore::new(keys);
         let envelope = secret_store.seal(&context, plaintext.as_slice())?;
         let serialized = serde_json::to_vec(&envelope)?;
@@ -406,7 +407,7 @@ impl IdentityStore {
         let encrypted_store = IdentityStore {
             path,
             crypto: Some(Arc::new(IdentityStoreCrypto {
-                secrets: SecretStore::new(secret_store.keys),
+                secrets: SecretStore::new(key_provider),
                 context,
             })),
         };
@@ -1481,6 +1482,49 @@ mod tests {
         raw[last] ^= 0x01;
         fs::write(&path, raw).unwrap();
         assert!(encrypted_store(path).is_err());
+    }
+
+
+    #[test]
+    fn explicit_migration_keeps_backup_and_replaces_source_with_verified_ciphertext() {
+        let directory = tempdir().unwrap();
+        let source = directory.path().join("identity.json");
+        let backup = directory.path().join("identity.json.pre-encryption.bak");
+        let legacy = IdentityStore::open(source.clone()).unwrap();
+        create_user(&legacy);
+        legacy.assign_role(assignment(RoleAssignmentScope::Project)).unwrap();
+        drop(legacy);
+        let original = fs::read(&source).unwrap();
+
+        IdentityStore::migrate_plaintext_to_encrypted(
+            source.clone(), backup.clone(), Arc::new(IdentityTestKeys), "installation-test",
+        ).unwrap();
+
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        let encrypted = fs::read(&source).unwrap();
+        assert!(encrypted.starts_with(ENCRYPTED_DATABASE_MAGIC));
+        assert!(!encrypted.windows(b"Engineer.One".len()).any(|w| w == b"Engineer.One"));
+        let reopened = encrypted_store(source).unwrap();
+        assert!(reopened.verify_password("Engineer.One", "IndustrialAVIC2026").unwrap());
+        assert_eq!(reopened.role_assignments_for_user("user-1").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn migration_refuses_existing_backup_and_leaves_plaintext_source_unchanged() {
+        let directory = tempdir().unwrap();
+        let source = directory.path().join("identity.json");
+        let backup = directory.path().join("identity.backup");
+        let legacy = IdentityStore::open(source.clone()).unwrap();
+        create_user(&legacy);
+        drop(legacy);
+        let original = fs::read(&source).unwrap();
+        fs::write(&backup, b"do-not-overwrite").unwrap();
+
+        assert!(IdentityStore::migrate_plaintext_to_encrypted(
+            source.clone(), backup.clone(), Arc::new(IdentityTestKeys), "installation-test",
+        ).is_err());
+        assert_eq!(fs::read(&source).unwrap(), original);
+        assert_eq!(fs::read(&backup).unwrap(), b"do-not-overwrite");
     }
 
     #[test]
