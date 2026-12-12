@@ -19,7 +19,10 @@ use avic_engineering_core::{
     },
     BlockTypeRegistry,
 };
-use avic_security_core::audit::{AuditChain, AuditError, AuditEvent};
+use avic_security_core::{
+    audit::{AuditChain, AuditError, AuditEvent},
+    identity_store::{IdentityStore, IdentityStoreError},
+};
 use axum::{
     body::Body,
     extract::{Request, State},
@@ -35,6 +38,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::net::TcpListener;
 
@@ -55,6 +59,55 @@ pub trait EngineeringAuthenticator: Send + Sync + 'static {
         &self,
         headers: &HeaderMap,
     ) -> Result<EngineeringPrincipal, AuthenticationFailure>;
+}
+
+/// Validates opaque bearer sessions against the durable Rust IdentityStore.
+/// It deliberately returns an identity with no API grants: until scoped role
+/// checks are wired into each protected route, authentication alone must not
+/// silently become project-wide or station-wide authorization.
+#[derive(Clone)]
+pub struct IdentityStoreBearerAuthenticator {
+    identities: IdentityStore,
+    idle_ttl_secs: u64,
+}
+
+impl IdentityStoreBearerAuthenticator {
+    pub fn new(identities: IdentityStore, idle_ttl_secs: u64) -> Result<Self, AuthenticationFailure> {
+        if idle_ttl_secs == 0 {
+            return Err(AuthenticationFailure::Unavailable);
+        }
+        Ok(Self { identities, idle_ttl_secs })
+    }
+}
+
+impl EngineeringAuthenticator for IdentityStoreBearerAuthenticator {
+    fn authenticate(
+        &self,
+        headers: &HeaderMap,
+    ) -> Result<EngineeringPrincipal, AuthenticationFailure> {
+        let value = headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .ok_or(AuthenticationFailure::Unauthorized)?;
+        let token = value
+            .strip_prefix("Bearer ")
+            .filter(|token| token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .ok_or(AuthenticationFailure::Unauthorized)?;
+        let now_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| AuthenticationFailure::Unavailable)?
+            .as_secs();
+        let user_id = self.identities
+            .validate_session(token, now_unix, self.idle_ttl_secs)
+            .map_err(|error| match error {
+                IdentityStoreError::Io(_) | IdentityStoreError::Corrupt(_) |
+                IdentityStoreError::Json(_) | IdentityStoreError::UnsupportedSchema(_) |
+                IdentityStoreError::RevisionExhausted => AuthenticationFailure::Unavailable,
+                _ => AuthenticationFailure::Unauthorized,
+            })?
+            .ok_or(AuthenticationFailure::Unauthorized)?;
+        Ok(EngineeringPrincipal::new(user_id, [], []))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -414,6 +467,47 @@ mod tests {
         ) -> Result<EngineeringPrincipal, AuthenticationFailure> {
             Err(AuthenticationFailure::Unauthorized)
         }
+    }
+
+    #[test]
+    fn identity_store_authenticator_accepts_only_valid_bearer_sessions_and_grants_no_access() {
+        let directory = tempfile::tempdir().unwrap();
+        let identities = IdentityStore::open(directory.path().join("identity/identity.json")).unwrap();
+        identities.create_user(
+            "user-1", "engineer.one", "Engineer One",
+            "IndustrialAVIC2026", "2026-12-12T00:00:00Z",
+        ).unwrap();
+        let issued = identities.create_session("user-1", 1_000_000, 300, 3_600).unwrap();
+        let authenticator = IdentityStoreBearerAuthenticator::new(identities, 300).unwrap();
+
+        let headers = HeaderMap::from_iter([(
+            axum::http::header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {}", issued.token)).unwrap(),
+        )]);
+        let principal = authenticator.authenticate(&headers).unwrap();
+        assert_eq!(principal.subject, "user-1");
+        assert!(principal.scopes.is_empty());
+        assert!(principal.project_ids.is_empty());
+
+        let invalid = HeaderMap::from_iter([(
+            axum::http::header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer invalid"),
+        )]);
+        assert!(matches!(
+            authenticator.authenticate(&invalid),
+            Err(AuthenticationFailure::Unauthorized)
+        ));
+    }
+
+    #[test]
+    fn identity_store_authenticator_rejects_missing_authorization_header() {
+        let directory = tempfile::tempdir().unwrap();
+        let identities = IdentityStore::open(directory.path().join("identity/identity.json")).unwrap();
+        let authenticator = IdentityStoreBearerAuthenticator::new(identities, 300).unwrap();
+        assert!(matches!(
+            authenticator.authenticate(&HeaderMap::new()),
+            Err(AuthenticationFailure::Unauthorized)
+        ));
     }
 
     #[test]
