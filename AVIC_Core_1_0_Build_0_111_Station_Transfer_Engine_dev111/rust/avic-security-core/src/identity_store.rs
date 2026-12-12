@@ -1318,4 +1318,88 @@ mod tests {
         assert_eq!(reopened.role_assignments_for_user("user-1").unwrap().len(), 1);
         assert!(reopened.verify_password("Engineer.One", "IndustrialAVIC2026").unwrap());
     }
+
+
+    struct IdentityTestKeys;
+
+    impl SecretKeyProvider for IdentityTestKeys {
+        fn active_key(&self) -> Result<crate::secret_store::SecretKey, SecretStoreError> {
+            crate::secret_store::SecretKey::new("identity-test-key", [0x5Au8; 32])
+        }
+
+        fn key_by_id(&self, key_id: &str) -> Result<crate::secret_store::SecretKey, SecretStoreError> {
+            if key_id != "identity-test-key" {
+                return Err(SecretStoreError::KeyUnavailable);
+            }
+            self.active_key()
+        }
+    }
+
+    fn encrypted_store(path: PathBuf) -> Result<IdentityStore, IdentityStoreError> {
+        IdentityStore::open_encrypted(path, Arc::new(IdentityTestKeys), "installation-test")
+    }
+
+    #[test]
+    fn encrypted_identity_store_persists_ciphertext_and_reopens() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("identity.db");
+        let store = encrypted_store(path.clone()).unwrap();
+        create_user(&store);
+        drop(store);
+
+        let raw = fs::read(&path).unwrap();
+        assert!(raw.starts_with(ENCRYPTED_DATABASE_MAGIC));
+        assert!(!raw.windows(b"Engineer.One".len()).any(|w| w == b"Engineer.One"));
+        assert!(!raw.windows(b"IndustrialAVIC2026".len()).any(|w| w == b"IndustrialAVIC2026"));
+
+        let reopened = encrypted_store(path).unwrap();
+        assert!(reopened.verify_password("Engineer.One", "IndustrialAVIC2026").unwrap());
+        assert_eq!(reopened.list_users().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn encrypted_open_rejects_legacy_plaintext_without_modifying_it() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("identity.json");
+        let legacy = IdentityStore::open(&path).unwrap();
+        create_user(&legacy);
+        drop(legacy);
+        let before = fs::read(&path).unwrap();
+
+        assert!(matches!(
+            encrypted_store(path.clone()),
+            Err(IdentityStoreError::Corrupt("plaintext identity database requires explicit migration"))
+        ));
+        assert_eq!(fs::read(path).unwrap(), before);
+    }
+
+    #[test]
+    fn encrypted_identity_store_tampering_fails_closed() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("identity.db");
+        let store = encrypted_store(path.clone()).unwrap();
+        create_user(&store);
+        drop(store);
+
+        let mut raw = fs::read(&path).unwrap();
+        let last = raw.len() - 1;
+        raw[last] ^= 0x01;
+        fs::write(&path, raw).unwrap();
+        assert!(encrypted_store(path).is_err());
+    }
+
+    #[test]
+    fn encrypted_identity_store_is_bound_to_installation_context() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("identity.db");
+        let store = IdentityStore::open_encrypted(
+            &path, Arc::new(IdentityTestKeys), "installation-one"
+        ).unwrap();
+        create_user(&store);
+        drop(store);
+
+        assert!(IdentityStore::open_encrypted(
+            &path, Arc::new(IdentityTestKeys), "installation-two"
+        ).is_err());
+    }
 }
