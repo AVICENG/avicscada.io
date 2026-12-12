@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = [
+    "avic-engineering-core",
+    "avic-station-runtime",
+    "avic-supervisor",
+]
+
+[workspace.package]
+edition = "2021"
+license = "UNLICENSED"
+rust-version = "1.75"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = "warn"
+pedantic = "warn"
