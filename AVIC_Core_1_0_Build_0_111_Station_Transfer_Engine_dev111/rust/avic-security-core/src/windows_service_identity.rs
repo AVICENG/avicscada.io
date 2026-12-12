@@ -9,11 +9,16 @@ use windows_sys::Win32::{
     Foundation::{CloseHandle, GetLastError, HANDLE},
     Security::{
         EqualSid, GetTokenInformation, LookupAccountNameW, SID_AND_ATTRIBUTES, TokenGroups,
-        TOKEN_GROUPS, TOKEN_QUERY, SE_GROUP_ENABLED, SE_GROUP_OWNER,
-        SE_GROUP_USE_FOR_DENY_ONLY,
+        TOKEN_GROUPS, TOKEN_QUERY,
     },
     System::Threading::{GetCurrentProcess, OpenProcessToken},
 };
+
+// TOKEN_GROUPS attributes from the Windows SDK (winnt.h). windows-sys 0.59
+// does not currently re-export these SE_GROUP_* constants.
+const SE_GROUP_ENABLED: u32 = 0x0000_0004;
+const SE_GROUP_OWNER: u32 = 0x0000_0008;
+const SE_GROUP_USE_FOR_DENY_ONLY: u32 = 0x0000_0010;
 
 const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
 const MAX_TOKEN_GROUP_BUFFER: usize = 1024 * 1024;
