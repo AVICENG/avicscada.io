@@ -55,7 +55,7 @@ Implemented in the current branch:
 - Unit tests cover encrypted persistence/reopen, plaintext rejection, tampering, installation-context mismatch, successful migration and backup collision.
 
 Still not accepted / not production-complete:
-- The public legacy `IdentityStore::open` API remains for migration and existing test consumers; production call sites have not yet been proven to use only `open_encrypted`.
+- The legacy plaintext `IdentityStore::open` method is now compiled only for `avic-security-core` unit tests; production builds cannot call it. The Engineering Host authenticator tests now use `open_encrypted`. Production service wiring must still be verified before deployment.
 - Linux kernel keyring is volatile and still needs a durable TPM2/systemd credential provisioning path.
 - Windows DPAPI primitive exists, but a persistent provider and restrictive DACL creation/verification for database, lock, backup and parent directory are not integrated.
 - Windows directory durability and reparse-point protections need platform implementation and tests.
