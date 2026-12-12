@@ -5,7 +5,11 @@
 //! Protocol codecs remain separate, versioned C Worker components; physical
 //! commands are admitted only through the dedicated Command Gateway/Engine.
 
+pub mod acquisition_dispatch;
+pub mod acquisition_plan;
+pub mod acquisition_scheduler;
 pub mod ai_point_context;
+pub mod command_engine;
 pub mod control_protocol;
 pub mod control_sync;
 pub mod critical_event_journal;
@@ -2383,6 +2387,21 @@ impl WorkerSupervisor {
         body: &[u8],
         timeout: Duration,
     ) -> Result<QueuedFrameReceipt, SupervisorError> {
+        self.enqueue_frame_with_response_timeout(id, body, timeout, DEFAULT_RESPONSE_TIMEOUT)
+    }
+
+    fn enqueue_frame_with_response_timeout(
+        &mut self,
+        id: &str,
+        body: &[u8],
+        timeout: Duration,
+        response_timeout: Duration,
+    ) -> Result<QueuedFrameReceipt, SupervisorError> {
+        if response_timeout.is_zero() {
+            return Err(SupervisorError::Ipc(
+                "response timeout must be non-zero".to_owned(),
+            ));
+        }
         if body.is_empty() || body.len() > MAX_IPC_FRAME_BYTES {
             return Err(SupervisorError::Ipc(
                 "IPC payload length is outside allowed bounds".to_owned(),
@@ -2477,7 +2496,7 @@ impl WorkerSupervisor {
                 }
                 worker.outstanding_requests.insert(
                     envelope.message_id.clone(),
-                    Instant::now() + DEFAULT_RESPONSE_TIMEOUT,
+                    Instant::now() + response_timeout,
                 );
                 Ok(QueuedFrameReceipt { result, state })
             }
@@ -2496,6 +2515,52 @@ impl WorkerSupervisor {
                 ))
             }
         }
+    }
+
+    /// Send a typed acquisition read with a response deadline tied to the
+    /// scheduler task timeout. This stays crate-private: external callers cannot
+    /// construct arbitrary protocol read frames through the Supervisor API.
+    pub(crate) fn send_acquisition_read(
+        &mut self,
+        dispatch: &acquisition_dispatch::AcquisitionDispatch,
+        profile: &acquisition_dispatch::WorkerReadProfile,
+    ) -> Result<String, SupervisorError> {
+        let worker = self
+            .workers
+            .get(&dispatch.worker_id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(dispatch.worker_id.clone()))?;
+        let sequence = worker
+            .outbound_sequence
+            .checked_add(1)
+            .ok_or_else(|| SupervisorError::Ipc("outbound IPC sequence overflow".to_owned()))?;
+        let scope = worker.spec.expected_scope.clone();
+        let seed = format!(
+            "acquisition:{}:{}:{}:{}:{}",
+            dispatch.worker_id,
+            dispatch.generation,
+            dispatch.task_id,
+            dispatch.dispatch_sequence,
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        );
+        let message_id = deterministic_uuid(&seed);
+        let frame = dispatch
+            .encode_ipc_read_request(&scope, profile, &message_id, sequence, &utc_rfc3339_now())
+            .map_err(|error| {
+                SupervisorError::Ipc(format!("acquisition request rejected: {error:?}"))
+            })?;
+        // Scheduler and Supervisor must fence the same request deadline.
+        // Host rejects plans whose configured C Worker IO timeout exceeds it.
+        let response_timeout = dispatch.timeout;
+        self.enqueue_frame_with_response_timeout(
+            &dispatch.worker_id,
+            &frame,
+            DEFAULT_SEND_TIMEOUT,
+            response_timeout,
+        )?;
+        Ok(message_id)
     }
 
     /// Receive one framed worker message. None means the bounded wait expired.
