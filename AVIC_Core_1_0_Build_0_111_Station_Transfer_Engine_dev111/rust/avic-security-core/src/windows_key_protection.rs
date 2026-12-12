@@ -114,6 +114,11 @@ fn protect(input: &[u8]) -> Result<Vec<u8>, DpapiError> {
         )
     };
     if ok == 0 {
+        if !output.pb_data.is_null() {
+            // SAFETY: if DPAPI returned a partial allocation, release it even
+            // on failure. This output contains protected (not plaintext) data.
+            unsafe { LocalFree(output.pb_data as *mut c_void); }
+        }
         return Err(DpapiError::ProtectFailed);
     }
     let result = if output.pb_data.is_null() || output.cb_data == 0 {
@@ -155,6 +160,14 @@ fn unprotect(input: &[u8]) -> Result<Zeroizing<Vec<u8>>, DpapiError> {
         unsafe { LocalFree(description as *mut c_void); }
     }
     if ok == 0 {
+        if !output.pb_data.is_null() {
+            // Defensive cleanup: do not assume a failing API left the output
+            // pointer null. If present, it may contain partially produced key
+            // material, so wipe it before releasing the LocalAlloc buffer.
+            unsafe { wipe_local_buffer(output.pb_data, output.cb_data as usize); }
+            // SAFETY: DPAPI allocates output with the Windows local allocator.
+            unsafe { LocalFree(output.pb_data as *mut c_void); }
+        }
         return Err(DpapiError::UnprotectFailed);
     }
     let result = if output.pb_data.is_null() || output.cb_data == 0 {
