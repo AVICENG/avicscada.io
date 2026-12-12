@@ -1014,15 +1014,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn accepts_private_identity_files_owned_by_the_service_user() {
-        let directory = tempdir().unwrap();
-        let path = directory.path().join("identity.json");
         let (_directory, store) = store();
-        drop(store);
-        let metadata = fs::metadata(&path);
-        // The focused ownership assertion is exercised by opening a fresh
-        // store under the current service identity.
-        let _ = metadata;
-        assert!(IdentityStore::open(path).is_ok());
+        let metadata = fs::metadata(&store.path).unwrap();
+        assert!(verify_private_file_permissions(&metadata).is_ok());
     }
 
     #[cfg(unix)]
