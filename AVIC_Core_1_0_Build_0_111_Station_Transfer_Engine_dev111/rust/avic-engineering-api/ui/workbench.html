@@ -136,7 +136,7 @@ body[data-theme="dark"] .quality.bad,body[data-theme="dark"] .quality.comm_lost{
 .toolbar .tool-button,.toolbar>button{height:23px;min-width:25px;padding:2px 7px;border:1px solid #b1bac3;border-radius:0;background:linear-gradient(#fff,#e7eaed);font-size:10px}.toolbar .tool-button:hover,.toolbar>button:hover{background:#dce8f3}.tool-separator{height:19px;border-left:1px solid #b2bac2;border-right:1px solid #fff;margin:0 3px}
 .crumb{font-size:10px}.project-field{gap:4px;font-size:10px}.project-field input{width:150px;height:22px;padding:2px 5px;border:1px solid #9faab5;border-radius:0;font-size:11px}
 .body{gap:0;background:#aeb6bf}.pane{border-radius:0;background:#fff}.left-pane{border-right:1px solid #929da8}
-.left-pane{grid-template-rows:24px minmax(110px,1.15fr) 5px 24px minmax(90px,.85fr)}
+.left-pane{grid-template-rows:24px minmax(110px,var(--nav-height,55%)) 5px 24px minmax(90px,1fr)}
 .classic-side-head{height:24px;background:linear-gradient(#f5f6f7,#dce1e6);border-bottom:1px solid #aeb6bf;font-size:11px}
 .classic-side-splitter{background:#b6bec7;border-color:#a2abb5;cursor:row-resize}
 .classic-nav .tree-search,.classic-palette .palette-search{padding:3px 4px;background:#eceff2;border-bottom:1px solid #c1c8cf}
@@ -202,7 +202,7 @@ body[data-theme="dark"] .tab{background:#343e48;border-color:#596674;color:#d9e1
 </div>
 <main class="body">
   <aside class="pane left-pane">
-    <div class="classic-side-head"><span>Nav</span><span id="treeCount">Engineering Tree</span><div class="pane-tools"><button class="icon-btn" id="collapseTree" title="Свернуть дерево">−</button></div></div><section id="navigatorPanel" class="side-panel classic-nav"><div class="tree-search"><input id="treeSearch" placeholder="Поиск в проекте…" aria-label="Поиск в проекте"></div><div class="tree" id="tree"><div class="tree-empty">Укажите Project ID и откройте проект</div></div></section><div class="classic-side-splitter" aria-hidden="true"></div><div class="classic-side-head"><span>Palette</span><span class="classic-side-meta">FBD Types</span></div><section id="palettePanel" class="side-panel palette-panel classic-palette"><div class="palette-search"><input id="paletteSearch" type="search" placeholder="Поиск по типам блоков…" aria-label="Поиск по типам блоков" disabled></div><div class="palette-empty"><strong>Каталог блоков FBD</strong><p>Отображаются только типы, опубликованные Rust FBD Type System. Демонстрационные блоки не подставляются.</p><span>Каталог типов пока не подключён к Engineering API.</span></div></section>
+    <div class="classic-side-head"><span>Nav</span><span id="treeCount">Engineering Tree</span><div class="pane-tools"><button class="icon-btn" id="collapseTree" title="Свернуть дерево">−</button></div></div><section id="navigatorPanel" class="side-panel classic-nav"><div class="tree-search"><input id="treeSearch" placeholder="Поиск в проекте…" aria-label="Поиск в проекте"></div><div class="tree" id="tree"><div class="tree-empty">Укажите Project ID и откройте проект</div></div></section><div class="classic-side-splitter" id="navPaletteSplitter" role="separator" aria-label="Изменить высоту Nav и Palette" aria-orientation="horizontal" tabindex="0"></div><div class="classic-side-head"><span>Palette</span><span class="classic-side-meta">FBD Types</span></div><section id="palettePanel" class="side-panel palette-panel classic-palette"><div class="palette-search"><input id="paletteSearch" type="search" placeholder="Поиск по типам блоков…" aria-label="Поиск по типам блоков" disabled></div><div class="palette-empty"><strong>Каталог блоков FBD</strong><p>Отображаются только типы, опубликованные Rust FBD Type System. Демонстрационные блоки не подставляются.</p><span>Каталог типов пока не подключён к Engineering API.</span></div></section>
   </aside>
   <div class="splitter splitter-left" id="leftSplitter" role="separator" aria-label="Изменить ширину дерева" aria-orientation="vertical" tabindex="0"></div>
   <section class="pane center">
@@ -641,6 +641,31 @@ document.addEventListener("click",e=>{if(!e.target.closest("#contextMenu")&&!e.t
   if(action==="about"){const tab=document.getElementById("activeTab");if(tab)tab.textContent="About AVIC Workbench";const canvas=document.getElementById("canvas");if(canvas)canvas.innerHTML='<div class="selection-view"><h2>AVIC Engineering Workbench</h2><p class="sub">Rust-owned engineering environment · HTML5 client</p><p>Protocol workers are supervised by Rust. This interface does not call workers directly.</p></div>'}
  }));
  document.addEventListener("click",event=>{if(!event.target.closest(".wb-menu"))document.querySelectorAll(".wb-menu[open]").forEach(menu=>menu.removeAttribute("open"))});
+})();
+</script>
+<script id="avic-nav-palette-splitter">
+(()=>{
+ const pane=document.querySelector(".left-pane"),bar=document.getElementById("navPaletteSplitter");
+ if(!pane||!bar)return;
+ const setHeight=value=>{
+  const available=pane.clientHeight-24-5-24-90;
+  const next=Math.max(110,Math.min(available,value));
+  pane.style.setProperty("--nav-height",next+"px");
+ };
+ bar.addEventListener("pointerdown",event=>{
+  if(event.button!==0)return;
+  event.preventDefault();
+  const move=e=>setHeight(e.clientY-pane.getBoundingClientRect().top-24);
+  const stop=()=>{document.removeEventListener("pointermove",move);document.removeEventListener("pointerup",stop);bar.classList.remove("dragging");document.body.style.cursor="";document.body.style.userSelect=""};
+  bar.setPointerCapture?.(event.pointerId);bar.classList.add("dragging");document.body.style.cursor="row-resize";document.body.style.userSelect="none";
+  document.addEventListener("pointermove",move);document.addEventListener("pointerup",stop,{once:true});
+ });
+ bar.addEventListener("keydown",event=>{
+  if(!["ArrowUp","ArrowDown","Home"].includes(event.key))return;
+  event.preventDefault();
+  const current=parseFloat(getComputedStyle(pane).getPropertyValue("--nav-height"))||pane.clientHeight*.55;
+  setHeight(event.key==="Home"?pane.clientHeight*.55:current+(event.key==="ArrowDown"?24:-24));
+ });
 })();
 </script>
 </body></html>
