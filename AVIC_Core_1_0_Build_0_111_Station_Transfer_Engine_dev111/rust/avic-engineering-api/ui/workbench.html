@@ -116,6 +116,86 @@ body[data-theme="dark"] .quality.bad,body[data-theme="dark"] .quality.comm_lost{
   border-radius: 0 !important;
 }
 </style>
+<style id="avic-niagara-workbench-skin">
+/* AVIC Workbench visual pass: classic Niagara 4-style engineering desktop.
+   This is an AVIC implementation of the interaction/layout language, not copied Tridium artwork. */
+:root{
+ --bg:#d9dde3;--panel:#f4f5f7;--line:#aeb7c2;--ink:#202a35;--muted:#5e6975;
+ --soft:#e7ebf0;--select:#c8d9eb;--blue:#245a87;--surface-work:#fff;
+ --n4-toolbar:#e9edf2;--n4-heading:#dce2e9;--n4-tab:#e4e8ed;
+ --n4-active:#fff;--n4-border:#aeb7c2;--n4-focus:#2f6ea5;
+}
+body{background:var(--bg);color:var(--ink)}
+.shell{background:var(--bg);grid-template-rows:42px 32px minmax(0,1fr) 23px}
+.top{gap:12px;padding:0 9px;background:linear-gradient(#f9fafb,#e5e9ee);border-bottom:1px solid #929eaa;box-shadow:inset 0 1px #fff}
+.brand{min-width:150px;gap:7px}.brand .mark{width:25px;height:25px;background:#344b62}
+.brand strong{font-size:13px}.brand small{font-size:9px}
+.menus{gap:0}.menus button{padding:5px 9px;font-size:12px;border:1px solid transparent}
+.menus button:hover,.menus button:focus-visible{background:#dce7f2;border-color:#aabed2;outline:0}
+.menus button[aria-current="page"],.menus button.active{background:#d4e2f0;border-color:#a6b8ca}
+.top-actions{gap:2px}.top-actions button{padding:5px 7px;font-size:11px;border:1px solid transparent}
+.toolbar{padding:0 8px;gap:6px;background:linear-gradient(#f4f6f8,#e3e7ec);border-bottom:1px solid #aeb7c2}
+.toolbar button{padding:4px 9px;border:1px solid #aeb7c2;background:linear-gradient(#fff,#e7ebef);font-size:11px}
+.toolbar button:hover{background:#dce8f4}
+.project-field{font-size:11px}.project-field input{height:22px;background:#fff;border:1px solid #9da9b5;padding:2px 6px}
+.body{gap:0;background:#b9c1ca}
+.pane{background:#fff;border-color:#aeb7c2}
+.left-pane{border-right:1px solid #8e9aa6}
+.pane-head,.dock-head{min-height:26px;padding:4px 7px;background:linear-gradient(#f4f6f8,#dfe4ea);border-bottom:1px solid #aeb7c2;color:#263646}
+.pane-head strong{font-size:11px;font-weight:600}
+.side-tabs{gap:0;background:#e4e8ed;border-bottom:1px solid #aeb7c2;padding:2px 3px 0}
+.side-tab{padding:5px 10px;background:#e1e6eb;border:1px solid #aeb7c2;border-bottom:0;color:#354454;font-size:11px}
+.side-tab.active{background:#fff;color:#1e4264;font-weight:600;position:relative;top:1px}
+.tree{background:#fff;padding:3px 0}
+.tree-row{min-height:21px;padding:2px 5px;font-size:11px;color:#263442}
+.tree-row:hover{background:#edf3f8}
+.tree-row.selected{background:#c9dced!important;color:#163d60!important;outline:1px solid #a8c0d7;outline-offset:-1px}
+.tree-search input{height:23px;border:1px solid #aeb7c2;background:#fff}
+.center{background:#b9c1ca}
+.workspace-tabs{height:27px;gap:0;padding:2px 3px 0;background:#e1e5ea;border-bottom:1px solid #9eabb8}
+.tab{padding:5px 12px;background:#e4e8ed;border:1px solid #aeb7c2;border-bottom:0;color:#526170;font-size:11px}
+.tab.active{background:#fff;color:#1f4568;font-weight:600;position:relative;top:1px}
+.canvas{background:#fff}
+.welcome-inner h1{color:#34495e;font-size:19px}
+.quick button,.icon-btn,.dock-tab{border:1px solid #aeb7c2;background:linear-gradient(#fff,#e8ecf0);color:#354657}
+.quick button:hover,.icon-btn:hover{background:#dce8f3}
+.dock{background:#fff;border-top:1px solid #8795a3}
+.dock-head{background:linear-gradient(#f2f4f6,#dfe4e9)}
+.dock-tab{margin:0 2px 0 0;padding:4px 10px;font-size:11px;border:1px solid #aeb7c2;border-bottom:0}
+.dock-tab.active{background:#fff;color:#1f4568;font-weight:600}
+.dock-content{background:#fff}
+.inspector-section{border-bottom:1px solid #d5dbe1}
+.status{background:linear-gradient(#edf0f3,#dce1e6);border-top:1px solid #aeb7c2;color:#4c5966;font-size:10px;padding:0 8px}
+.context-menu{background:#fff;border:1px solid #8997a5;box-shadow:2px 3px 7px #26344235;padding:2px}
+.context-menu button{padding:5px 18px;font-size:11px;text-align:left}
+.context-menu button:hover{background:#d9e7f4;color:#173f63}
+.splitter,.dock-splitter{background:#b9c1ca}
+.splitter:hover,.dock-splitter:hover{background:#6f91b2}
+input:focus-visible,button:focus-visible,.tree-row:focus-visible{outline:1px solid var(--n4-focus);outline-offset:-1px}
+@media(max-width:850px){.shell{grid-template-rows:auto 32px minmax(0,1fr) 23px}.top{min-height:42px;flex-wrap:wrap}.brand{min-width:115px}.menus{overflow-x:auto}}
+body[data-theme="dark"]{
+ --bg:#252b32;--panel:#303841;--line:#515d69;--ink:#e0e6ec;--muted:#aab5c0;
+ --soft:#3b4651;--select:#344e67;--blue:#8eb8df;--surface-work:#20262d;
+ --n4-toolbar:#303841;--n4-heading:#39434e;--n4-tab:#343e48;--n4-active:#252c33;
+ --n4-border:#515d69;--n4-focus:#8eb8df;
+}
+body[data-theme="dark"] .top,body[data-theme="dark"] .toolbar,body[data-theme="dark"] .pane-head,
+body[data-theme="dark"] .dock-head,body[data-theme="dark"] .status{
+ background:linear-gradient(#39434e,#2d353e);border-color:#515d69;color:var(--ink)
+}
+body[data-theme="dark"] .menus button:hover,body[data-theme="dark"] .side-tab.active,
+body[data-theme="dark"] .tab.active,body[data-theme="dark"] .dock-tab.active,
+body[data-theme="dark"] .context-menu button:hover{background:#3a536b;color:#edf5fc}
+body[data-theme="dark"] .side-tabs,body[data-theme="dark"] .workspace-tabs{background:#2b333c;border-color:#515d69}
+body[data-theme="dark"] .side-tab,body[data-theme="dark"] .tab,body[data-theme="dark"] .dock-tab,
+body[data-theme="dark"] .toolbar button,body[data-theme="dark"] .quick button,
+body[data-theme="dark"] .icon-btn{background:#343e48;border-color:#596674;color:#d9e1e8}
+body[data-theme="dark"] .tree,body[data-theme="dark"] .canvas,body[data-theme="dark"] .dock-content,
+body[data-theme="dark"] .pane,body[data-theme="dark"] .context-menu{background:#20262d;color:#e0e6ec}
+body[data-theme="dark"] .tree-row:hover{background:#303e4b}
+body[data-theme="dark"] .tree-row.selected{background:#344e67!important;color:#f0f6fc!important}
+body[data-theme="dark"] .tree-search input,body[data-theme="dark"] .project-field input{background:#20262d;color:#e0e6ec;border-color:#596674}
+</style>
 </head>
 <body>
 <div class="shell">
