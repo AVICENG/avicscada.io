@@ -247,6 +247,125 @@ body[data-theme="dark"] .property-sheet-table th{background:#343e48;color:#d9e1e
 body[data-theme="dark"] .property-sheet-table td{border-color:#3a4651}
 body[data-theme="dark"] .property-sheet-table tbody tr:nth-child(even){background:#252d35}
 body[data-theme="dark"] .property-sheet-table tbody tr:hover{background:#344e67}
+
+/* Classic Workbench visual pass 01 — typography, menu and Nav tree.
+   Based on the supplied Niagara Workbench reference; AVIC keeps its own assets. */
+:root{
+ --bg:#dfe3e7;--panel:#f4f5f6;--line:#aeb7c0;--ink:#303943;--muted:#66727d;
+ --soft:#e6e9ec;--select:#cbd9e6;--surface-raised:#f7f8f9;
+ --surface-header:#e4e8ec;--surface-work:#fff;--surface-hover:#e8edf1;
+ --surface-selected:#cbd9e6;--surface-input:#fff;--accent:#315d7e;
+ --accent-soft:#dbe5ed;
+}
+html,body{font-family:"Segoe UI",Tahoma,Arial,sans-serif;font-size:12px;line-height:1.25}
+body{color:var(--ink);background:var(--bg);font-weight:400}
+button,input{font-family:inherit;font-size:12px;line-height:1.2}
+.shell{grid-template-rows:34px 34px minmax(0,1fr) 23px}
+.top{
+ min-height:34px;height:34px;padding:0 8px;gap:12px;
+ background:linear-gradient(#f7f8f9,#dfe3e7);
+ border-bottom:1px solid #aeb7c0;
+}
+.brand{min-width:145px;gap:7px}
+.mark{width:23px;height:23px;border-radius:0;background:#526b80;font-size:12px}
+.brand strong{font-size:12px;letter-spacing:0;font-weight:600}
+.menus{height:33px;gap:0;align-items:stretch}
+.wb-menu{position:relative;display:flex;align-items:stretch}
+.wb-menu>summary{
+ display:flex;align-items:center;height:33px;padding:0 10px;
+ list-style:none;cursor:default;color:#303943;font-size:12px;font-weight:400;
+ border-left:1px solid transparent;border-right:1px solid transparent;
+}
+.wb-menu>summary::-webkit-details-marker{display:none}
+.wb-menu:hover>summary,.wb-menu[open]>summary{
+ background:linear-gradient(#fff,#e8edf1);border-left-color:#c4cbd2;border-right-color:#c4cbd2;
+}
+.wb-menu-popup{
+ top:32px;left:0;min-width:190px;padding:3px 0;
+ background:#f4f5f6;border:1px solid #9faab5;border-radius:0;
+ box-shadow:2px 3px 7px #26354435;
+}
+.wb-menu-popup button,.wb-menu-popup .menu-note{
+ min-height:24px;padding:4px 22px;text-align:left;border:0;border-radius:0;
+ background:transparent;color:#303943;font-size:12px;line-height:16px;
+}
+.wb-menu-popup button:hover{background:#dce7f0;color:#1d3f5b}
+.top-actions{gap:2px}
+.top-actions button{height:25px;padding:3px 7px;border-radius:0;font-size:11px}
+.toolbar{
+ height:34px;min-height:34px;padding:0 7px;gap:4px;
+ background:linear-gradient(#f5f6f7,#e1e5e9);border-bottom:1px solid #aeb7c0;
+}
+.toolbar button{height:27px;padding:3px 9px;border:1px solid #b8c1ca;border-radius:0;
+ background:linear-gradient(#fff,#e8ecef);color:#303943;font-size:12px}
+.toolbar button:hover{background:linear-gradient(#fff,#dce5ec)}
+.project-field{gap:5px;font-size:11px;color:#596672}
+.project-field input{height:25px;padding:3px 6px;border:1px solid #aeb7c0;border-radius:0;font-size:12px}
+.crumb{font-size:11px;color:#65717c}
+.body{background:#aeb7c0}
+.left-pane{grid-template-rows:24px minmax(110px,1.15fr) 5px 24px minmax(90px,.85fr)}
+.classic-side-head{
+ height:24px;min-height:24px;padding:0 7px;gap:7px;
+ background:linear-gradient(#f4f6f8,#d9dfe5);
+ border-bottom:1px solid #aeb7c0;color:#34414d;
+ font-size:11px;font-weight:600;line-height:22px;
+}
+.classic-side-head>span:nth-child(2){font-size:10px;line-height:1.15;color:#6b7782}
+.classic-side-head .icon-btn{width:19px;height:19px;border-radius:0;font-size:12px}
+.classic-nav .tree-search,.classic-palette .palette-search{
+ padding:4px 5px;background:#edf0f3;border-bottom:1px solid #c1c9d1
+}
+.classic-nav .tree-search input,.classic-palette .palette-search input{
+ height:22px;padding:2px 5px;font-size:11px;line-height:16px;
+ border:1px solid #aeb7c0;border-radius:0;color:#303943;background:#fff
+}
+.classic-nav .tree{padding:3px 0;background:#fff;line-height:1.2}
+.classic-nav .tree-row{
+ height:20px;min-height:20px;padding:0 5px;gap:5px;
+ border-radius:0;font-size:11px;line-height:20px;color:#303943;
+}
+.classic-nav .tree-row .toggle{width:12px;font-size:10px;color:#6d7882}
+.classic-nav .tree-row .glyph{width:16px;height:16px;color:#536b80}
+.classic-nav .tree-row .glyph svg{width:14px;height:14px;stroke-width:1.4}
+.classic-nav .tree-row .node-label{font-size:11px;line-height:20px}
+.classic-nav .tree-row .kind{font-size:9px;color:#7e8993}
+.classic-nav .tree-row:hover{background:#edf2f6}
+.classic-nav .tree-row.selected{
+ background:#cbd9e6!important;color:#203e58!important;
+ outline:1px solid #b7c8d7;outline-offset:-1px;
+}
+.classic-nav .tree-row.selected .glyph{color:#244e70}
+.classic-nav .tree-children{padding-left:14px}
+.classic-nav .tree-empty{padding:10px 8px;font-size:11px;line-height:1.35;color:#727e89}
+.classic-side-splitter{background:linear-gradient(#c4cbd2,#aeb7c0);border-color:#9ea9b3}
+.classic-palette .palette-empty{padding:8px 9px;font-size:10px;line-height:1.4;color:#697580}
+.classic-palette .palette-empty strong{font-size:11px;line-height:1.3;color:#303943}
+.workspace-tabs{height:32px;background:linear-gradient(#f2f4f6,#dfe4e8);border-bottom:1px solid #aeb7c0}
+.tab{padding:0 13px;font-size:12px;color:#596672}
+.tab.active{background:#fff;color:#294a65;border-bottom:1px solid #fff;border-top:2px solid #6b879f}
+.dock-head{height:30px;min-height:30px;padding:0 6px;background:linear-gradient(#f2f4f6,#dfe4e8)}
+.dock-tab{height:25px;padding:0 10px;border-radius:0;font-size:11px}
+.dock-tab.active{background:#e2e8ed!important;color:#294a65!important;border-bottom:2px solid #557995}
+.status{height:23px;padding:0 8px;font-size:10px;line-height:22px;background:#e4e8ec}
+.context-menu{border-radius:0;border-color:#9faab5;padding:2px;box-shadow:2px 3px 7px #26354435}
+.context-menu button{border-radius:0;padding:5px 8px;font-size:11px;line-height:16px}
+body[data-theme="dark"] .top{background:linear-gradient(#303a44,#252e37);border-color:#46515c}
+body[data-theme="dark"] .wb-menu>summary{color:#e1e7ec}
+body[data-theme="dark"] .wb-menu:hover>summary,body[data-theme="dark"] .wb-menu[open]>summary{background:#3a4651;border-color:#536170}
+body[data-theme="dark"] .wb-menu-popup{background:#252e37;border-color:#596674}
+body[data-theme="dark"] .wb-menu-popup button{color:#e1e7ec;background:transparent}
+body[data-theme="dark"] .wb-menu-popup button:hover{background:#344e67}
+body[data-theme="dark"] .toolbar{background:linear-gradient(#303a44,#252e37);border-color:#46515c}
+body[data-theme="dark"] .toolbar button{background:linear-gradient(#3a4651,#2b3540);border-color:#596674;color:#e1e7ec}
+body[data-theme="dark"] .classic-side-head{background:linear-gradient(#343f49,#28323b);border-color:#53606b;color:#e0e6eb}
+body[data-theme="dark"] .classic-side-head>span:nth-child(2){color:#a7b2bc}
+body[data-theme="dark"] .classic-nav .tree-search,body[data-theme="dark"] .classic-palette .palette-search{background:#252e37;border-color:#46515c}
+body[data-theme="dark"] .classic-nav .tree-search input,body[data-theme="dark"] .classic-palette .palette-search input{background:#1b222a;border-color:#596674;color:#e1e7ec}
+body[data-theme="dark"] .classic-nav .tree{background:#202730}
+body[data-theme="dark"] .classic-nav .tree-row{color:#e1e7ec}
+body[data-theme="dark"] .classic-nav .tree-row:hover{background:#303b46}
+body[data-theme="dark"] .classic-nav .tree-row.selected{background:#30485d!important;color:#e7edf2!important;outline-color:#49647b}
+body[data-theme="dark"] .classic-nav .tree-empty,body[data-theme="dark"] .classic-palette .palette-empty{color:#a3afbb}
 </style>
 
 </head>
