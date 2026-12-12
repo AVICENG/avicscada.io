@@ -232,7 +232,7 @@ fn verify_handle(handle: HANDLE, service_sid: &[u8], expect_directory: bool) -> 
 /// The returned File owns the same HANDLE used for ACL verification and I/O.
 pub fn create_new_protected_file(path: &Path, service_sid: &[u8]) -> io::Result<std::fs::File> {
     let (sd, _) = descriptor(service_sid)?;
-    let mut attrs = SECURITY_ATTRIBUTES {
+    let attrs = SECURITY_ATTRIBUTES {
         nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
         lpSecurityDescriptor: sd.0,
         bInheritHandle: 0,
@@ -243,7 +243,7 @@ pub fn create_new_protected_file(path: &Path, service_sid: &[u8]) -> io::Result<
             path_wide.as_ptr(),
             GENERIC_READ | GENERIC_WRITE | READ_CONTROL,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
-            &mut attrs,
+            &attrs,
             CREATE_NEW,
             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_WRITE_THROUGH,
             null_mut(),
