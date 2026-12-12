@@ -954,9 +954,24 @@ fn sync_directory(_path: &Path) -> Result<(), IdentityStoreError> { Ok(()) }
 
 #[cfg(unix)]
 fn verify_private_file_permissions(metadata: &fs::Metadata) -> Result<(), IdentityStoreError> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    if !metadata.is_file() {
+        return Err(IdentityStoreError::Corrupt("identity store path is not a regular file"));
+    }
     if metadata.permissions().mode() & 0o077 != 0 {
         return Err(IdentityStoreError::Corrupt("identity database permissions are too broad"));
+    }
+
+    // Compare the opened inode owner with the effective service UID. This
+    // avoids trusting a path-level metadata check that can race with replacement.
+    unsafe extern "C" {
+        fn geteuid() -> u32;
+    }
+    // SAFETY: geteuid has no arguments and returns the process effective UID.
+    let effective_uid = unsafe { geteuid() };
+    if metadata.uid() != effective_uid {
+        return Err(IdentityStoreError::Corrupt("identity store file owner does not match service user"));
     }
     Ok(())
 }
