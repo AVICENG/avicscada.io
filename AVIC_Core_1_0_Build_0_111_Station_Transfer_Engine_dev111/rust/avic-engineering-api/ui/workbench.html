@@ -1117,9 +1117,9 @@ button,input,select,textarea{border-radius:0}input:focus,button:focus-visible,se
 <main class="body">
   <aside class="pane left-pane">
     <div class="classic-side-tools"><button class="icon-btn" id="collapseTree" title="Свернуть дерево">−</button></div>
-    <section id="navigatorPanel" class="side-panel classic-nav"><div class="classic-side-head"><span>Дерево</span><span id="treeCount">Инженерная структура</span><span class="side-head-actions"><button class="side-control" data-panel-action="maximize-nav" title="Развернуть / восстановить">□</button><button class="side-control" data-panel-action="close-nav" title="Закрыть панель">×</button></span></div><div class="tree-search"><input id="treeSearch" placeholder="Поиск по дереву…" aria-label="Поиск по дереву"></div><div class="tree" id="tree"><div class="tree-empty">Enter a Project ID and open the project</div></div></section>
+    <section id="navigatorPanel" class="side-panel classic-nav"><div class="classic-side-head"><span>Дерево</span><span id="treeCount">Инженерная структура</span><span class="side-head-actions"><button class="side-control" data-panel-action="maximize-nav" title="Развернуть / восстановить">□</button><button class="side-control" data-panel-action="close-nav" title="Закрыть панель">×</button></span></div><div class="tree-search"><input id="treeSearch" placeholder="Поиск по дереву…" aria-label="Поиск по дереву"></div><div class="tree" id="tree"><div class="tree-empty tree-start"><strong>Проект не открыт</strong><p>Введите ID проекта в верхней панели и нажмите «Открыть». После загрузки здесь появятся реальные инженерные объекты из Rust API.</p><button type="button" id="treeOpenProject">Открыть проект</button></div></div></section>
     <div class="nav-palette-splitter" id="navPaletteSplitter" role="separator" aria-label="Изменить высоту дерева и палитры" aria-orientation="horizontal" tabindex="0"></div>
-    <section id="palettePanel" class="side-panel palette-panel classic-palette"><div class="classic-side-head"><span>Палитра</span><span class="classic-side-meta">Типы FBD</span><span class="side-head-actions"><button class="side-control" data-panel-action="maximize-palette" title="Развернуть / восстановить">□</button><button class="side-control" data-panel-action="close-palette" title="Закрыть панель">×</button></span></div><div class="palette-search"><input id="paletteSearch" type="search" placeholder="Найти компонент…" aria-label="Найти компонент" disabled></div><div class="palette-empty"><strong>Каталог типов FBD</strong><p>Здесь отображаются только типы, опубликованные системой типов FBD на Rust.</p><span>Каталог типов пока не подключён к Engineering API.</span></div></section>
+    <section id="palettePanel" class="side-panel palette-panel classic-palette"><div class="classic-side-head"><span>Палитра</span><span class="classic-side-meta">Типы FBD</span><span class="side-head-actions"><button class="side-control" data-panel-action="maximize-palette" title="Развернуть / восстановить">□</button><button class="side-control" data-panel-action="close-palette" title="Закрыть панель">×</button></span></div><div class="palette-search"><input id="paletteSearch" type="search" placeholder="Найти компонент…" aria-label="Найти компонент" disabled></div><div class="palette-empty"><strong>Типы функциональных блоков</strong><p>Палитра предназначена для выбора и перетаскивания типизированных FBD-блоков на Wire Sheet.</p><span>Каталог Rust FBD Types API ещё не подключён. Компоненты-заглушки не показываются и перетаскивание не имитируется.</span></div></section>
   </aside>
   <div class="splitter splitter-left" id="leftSplitter" role="separator" aria-label="Изменить ширину дерева" aria-orientation="vertical" tabindex="0"></div>
   <section class="pane center">
@@ -1272,17 +1272,65 @@ button,input,select,textarea{border-radius:0}input:focus,button:focus-visible,se
      const data=await request('/api/v1/projects/'+encodeURIComponent(state.project)+'/tree/children?parent_id='+encodeURIComponent(parent)+'&limit=200');
      container.innerHTML="";
      for(const node of data.nodes||[]){state.nodes.set(node.node_id,node);container.appendChild(renderNode(node))}
-     if(!data.nodes?.length)container.innerHTML='<div class="tree-empty">Нет объектов в этом разделе</div>';
+     if(!data.nodes?.length)container.innerHTML='<div class="tree-empty">В этом разделе пока нет объектов</div>';
      $("treeCount").textContent=(data.total??data.nodes?.length??0)+" объектов";applyLanguage();
    }catch(e){container.innerHTML='<div class="tree-empty">'+esc(e.message)+'</div>';setConnection(false,e.message)}
  }
  function renderNode(node){
-   const wrap=document.createElement("div");const row=document.createElement("div");row.className="tree-row"+(state.selected===node.node_id?" selected":"");row.dataset.id=node.node_id;row.setAttribute("role","treeitem");row.tabIndex=0;row.setAttribute("aria-label",node.display_name+" — "+labelKind(node.kind));if(node.has_children)row.setAttribute("aria-expanded",String(state.expanded.has(node.node_id)));
-   const expandable=node.has_children;row.innerHTML='<span class="toggle">'+(expandable?(state.expanded.has(node.node_id)?"▾":"▸"):"")+'</span><span class="glyph" data-kind="'+esc(node.kind)+'">'+nodeIcon(node.kind)+'</span><span class="node-label">'+esc(node.display_name)+'</span><span class="kind">'+(node.config_state==="structural"?"·":"")+'</span><button class="node-more" aria-label="Действия" title="Действия">⋯</button>';
-   row.querySelector(".node-more").addEventListener("click",e=>{e.stopPropagation();showContextMenu(node,e.clientX,e.clientY)});
-   row.addEventListener("contextmenu",e=>{e.preventDefault();showContextMenu(node,e.clientX,e.clientY)});
-   row.addEventListener("click",()=>selectNode(node));const toggle=row.querySelector(".toggle");if(expandable){toggle.style.cursor="pointer";toggle.setAttribute("role","button");toggle.setAttribute("aria-label","Раскрыть или свернуть");toggle.addEventListener("click",async event=>{event.stopPropagation();const child=wrap.querySelector(":scope > .tree-children");if(child){child.remove();state.expanded.delete(node.node_id);toggle.textContent="▸";row.setAttribute("aria-expanded","false")}else{state.expanded.add(node.node_id);toggle.textContent="▾";row.setAttribute("aria-expanded","true");const box=document.createElement("div");box.className="tree-children";wrap.appendChild(box);await loadChildren(node.node_id,box)}})}row.addEventListener("dblclick",()=>openTreeObject(node));row.addEventListener("keydown",async event=>{const visible=[...document.querySelectorAll("#tree .tree-row")];const index=visible.indexOf(row);if(event.key==="ArrowDown"||event.key==="ArrowUp"){event.preventDefault();visible[Math.max(0,Math.min(visible.length-1,index+(event.key==="ArrowDown"?1:-1)))]?.focus()}else if(event.key==="Home"||event.key==="End"){event.preventDefault();(event.key==="Home"?visible[0]:visible.at(-1))?.focus()}else if(event.key==="ArrowRight"&&expandable){event.preventDefault();if(!state.expanded.has(node.node_id))toggle.click()}else if(event.key==="ArrowLeft"){event.preventDefault();if(expandable&&state.expanded.has(node.node_id))toggle.click();else if(node.parent_id)document.querySelector(`#tree .tree-row[data-id="${CSS.escape(node.parent_id)}"]`)?.focus()}else if(event.key==="Enter"){event.preventDefault();openTreeObject(node)}else if(event.key===" "){event.preventDefault();selectNode(node)}});
-   wrap.appendChild(row);return wrap
+   const wrap=document.createElement("div");
+   const row=document.createElement("div");
+   const expandable=Boolean(node.has_children);
+   row.className="tree-row"+(state.selected===node.node_id?" selected":"");
+   row.dataset.id=node.node_id;
+   row.setAttribute("role","treeitem");
+   row.tabIndex=state.selected===node.node_id?0:-1;
+   row.setAttribute("aria-label",node.display_name+" — "+labelKind(node.kind));
+   if(expandable)row.setAttribute("aria-expanded",String(state.expanded.has(node.node_id)));
+   row.innerHTML='<span class="toggle" aria-hidden="true">'+(expandable?(state.expanded.has(node.node_id)?"▾":"▸"):"")+'</span><span class="glyph" data-kind="'+esc(node.kind)+'">'+nodeIcon(node.kind)+'</span><span class="node-label">'+esc(node.display_name)+'</span><span class="kind">'+(node.config_state==="structural"?"·":"")+'</span><button class="node-more" aria-label="Действия" title="Действия">⋯</button>';
+   const toggle=row.querySelector(".toggle");
+   const expand=async()=>{
+     if(!expandable)return;
+     const child=wrap.querySelector(":scope > .tree-children");
+     if(child){child.remove();state.expanded.delete(node.node_id);toggle.textContent="▸";row.setAttribute("aria-expanded","false");return}
+     state.expanded.add(node.node_id);toggle.textContent="▾";row.setAttribute("aria-expanded","true");
+     const box=document.createElement("div");box.className="tree-children";wrap.appendChild(box);
+     await loadChildren(node.node_id,box);
+   };
+   row.querySelector(".node-more").addEventListener("click",e=>{e.stopPropagation();selectNode(node);showContextMenu(node,e.clientX,e.clientY)});
+   row.addEventListener("contextmenu",e=>{e.preventDefault();selectNode(node);showContextMenu(node,e.clientX,e.clientY)});
+   row.addEventListener("click",()=>selectNode(node));
+   if(expandable){toggle.style.cursor="pointer";toggle.setAttribute("role","button");toggle.setAttribute("aria-label",state.expanded.has(node.node_id)?"Свернуть":"Раскрыть");toggle.addEventListener("click",async e=>{e.stopPropagation();await expand()})}
+   row.addEventListener("dblclick",()=>openTreeObject(node));
+   row.addEventListener("keydown",async event=>{
+     const visible=[...document.querySelectorAll("#tree .tree-row")];
+     const index=visible.indexOf(row);
+     const moveTo=target=>{if(!target)return;selectNode(state.nodes.get(target.dataset.id)||node);target.focus()};
+     if(event.key==="ArrowDown"||event.key==="ArrowUp"){
+       event.preventDefault();moveTo(visible[Math.max(0,Math.min(visible.length-1,index+(event.key==="ArrowDown"?1:-1)))]);
+     }else if(event.key==="Home"||event.key==="End"){
+       event.preventDefault();moveTo(event.key==="Home"?visible[0]:visible.at(-1));
+     }else if(event.key==="ArrowRight"&&expandable){
+       event.preventDefault();
+       if(!state.expanded.has(node.node_id))await expand();
+       else wrap.querySelector(":scope > .tree-children .tree-row")?.focus();
+     }else if(event.key==="ArrowLeft"){
+       event.preventDefault();
+       if(expandable&&state.expanded.has(node.node_id))await expand();
+       else if(node.parent_id)document.querySelector('#tree .tree-row[data-id="'+CSS.escape(node.parent_id)+'"]')?.focus();
+     }else if(event.key==="Enter"){
+       event.preventDefault();openTreeObject(node);
+     }else if(event.key===" "){
+       event.preventDefault();selectNode(node);
+     }else if(event.key==="ContextMenu"||(event.shiftKey&&event.key==="F10")){
+       event.preventDefault();const r=row.getBoundingClientRect();showContextMenu(node,r.left+24,r.bottom);
+     }
+   });
+   wrap.appendChild(row);
+   if(expandable&&state.expanded.has(node.node_id)){
+     const box=document.createElement("div");box.className="tree-children";wrap.appendChild(box);
+     loadChildren(node.node_id,box);
+   }
+   return wrap;
  }
  function openTreeObject(node){selectNode(node);if(node.kind==="network")showNetworkManagerPanel(node);else if(node.kind==="driver_instance")showDriverManagerPanel(node)}
  function stationContext(node){let current=node;const seen=new Set();while(current&&!seen.has(current.node_id)){seen.add(current.node_id);const p=current.node_id.split("/");if(p[0]==="application"&&p[2]==="station"&&p.length>=4)return{applicationId:p[1],stationId:p[3]};if(p[0]==="point"&&p.length>=4)return{applicationId:p[1],stationId:p[2]};current=current.parent_id?state.nodes.get(current.parent_id):null}return null}
@@ -1523,13 +1571,16 @@ async function showDiscoveryPanel(node){
 }
 document.addEventListener("click",e=>{if(!e.target.closest("#contextMenu")&&!e.target.closest(".node-more"))$("contextMenu").hidden=true});
  $("contextMenu").addEventListener("click",async e=>{const action=e.target.dataset.action;if(!action)return;const node=state.nodes.get($("contextMenu").dataset.nodeId);$("contextMenu").hidden=true;if(!node)return;if(action==="open")openTreeObject(node);if(action==="refresh-node")refreshTreeNode(node);if(action==="inspect"){selectNode(node);switchDock("inspector")};if(action==="network-manager")showNetworkManagerPanel(node);if(action==="driver-manager")showDriverManagerPanel(node);if(action==="discover")showDiscoveryPanel(node);if(action==="point-manager")showPointManagerPanel(node);if(action==="copy"){try{await navigator.clipboard.writeText(node.node_id);setConnection(true,"ID скопирован")}catch(_){setConnection(false,"Копирование недоступно в этом контексте")}}});
- async function openProject(){
+ async function openProject(options={}){
    const id=$("projectId").value.trim();if(!id)return;
-   state.project=id;state.nodes.clear();state.expanded.clear();state.selected=null;state.station=null;state.watchRequestId++;
-   $("tree").innerHTML="";$("projectStatus").textContent="Проект: "+id;$("location").textContent="Проект / "+id;
+   const preserve=Boolean(options.preserve);
+   if(!preserve){state.expanded.clear();state.selected=null}
+   state.project=id;state.nodes.clear();state.station=null;state.watchRequestId++;
+   $("tree").innerHTML='<div class="tree-empty">Загрузка структуры проекта…</div>';$("projectStatus").textContent="Проект: "+id;$("location").textContent="Проект / "+id;
    setConnection(true,"API доступен");await loadChildren("project/"+id,$("tree"));
  }
- $("loadProject").addEventListener("click",openProject);$("refresh").addEventListener("click",()=>state.project&&openProject());$("refreshWatch").addEventListener("click",()=>loadWatch());
+ $("loadProject").addEventListener("click",()=>openProject());$("refresh").addEventListener("click",()=>state.project&&openProject({preserve:true}));
+ $("treeOpenProject")?.addEventListener("click",()=>{$("projectId").focus();$("projectId").scrollIntoView?.({block:"nearest"})});$("refreshWatch").addEventListener("click",()=>loadWatch());
  $("projectId").addEventListener("keydown",e=>{if(e.key==="Enter")openProject()});
 
  $("treeSearch").addEventListener("keydown",async e=>{if(e.key!=="Enter"||!state.project)return;const q=e.target.value.trim();if(!q)return;try{const rows=await request('/api/v1/projects/'+encodeURIComponent(state.project)+'/tree/search?q='+encodeURIComponent(q)+'&limit=100');$("tree").innerHTML="";rows.forEach(n=>{state.nodes.set(n.node_id,n);$("tree").appendChild(renderNode(n))});$("treeCount").textContent=rows.length+" результатов";applyLanguage()}catch(err){setConnection(false,err.message)}});
