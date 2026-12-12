@@ -1023,7 +1023,22 @@ html,body,.shell,.body,.center,.left-pane,.canvas,.dock,.dock-content{background
  .classic-side-head{font-size:10px!important;padding:0 4px!important}
  .side-control{width:17px!important;height:17px!important}
 }
-</style></head>
+</style>
+<style id="avic-desktop-workbench-layout">
+/* Laptop-first Workbench proportions. Mobile-specific collapse rules above are
+   intentionally superseded: AVIC is an engineering desktop, not a phone UI. */
+:root{--left:320px;--dock-height:250px;--splitter:5px}
+html,body{min-width:1180px;overflow:auto}
+.shell{min-width:1180px;min-height:760px;height:100vh}
+.body{grid-template-columns:320px 5px minmax(0,1fr);min-width:1180px}
+.left-pane{grid-template-rows:24px minmax(150px,var(--nav-height,58%)) 5px 24px minmax(130px,1fr)}
+.center{grid-template-rows:29px minmax(300px,1fr) 5px minmax(180px,var(--dock-height))}
+.canvas{min-width:0;min-height:300px}
+.dock{min-height:180px}
+.top-actions{margin-left:auto}
+</style>
+
+</head>
 <body>
 <div class="shell">
 <header class="top" role="banner">
@@ -1034,10 +1049,10 @@ html,body,.shell,.body,.center,.left-pane,.canvas,.dock,.dock-content{background
     <details class="wb-menu"><summary>Поиск</summary><div class="wb-menu-popup"><button data-menu-action="focus-search">Найти в дереве…</button></div></details>
     <details class="wb-menu"><summary>Закладки</summary><div class="wb-menu-popup"><span class="menu-note">Нет закладок</span></div></details>
     <details class="wb-menu"><summary>Инструменты</summary><div class="wb-menu-popup"><button data-menu-action="refresh">Обновить проект</button></div></details>
-    <details class="wb-menu"><summary>Окно</summary><div class="wb-menu-popup"><button data-menu-action="inspector">Свойства объекта</button><button data-menu-action="watch">Наблюдение</button><button data-menu-action="journal">Журнал событий</button><button data-menu-action="toggle-nav">Показать / скрыть Дерево</button><button data-menu-action="toggle-palette">Показать / скрыть Палитру</button><button data-menu-action="toggle-sidebar">Показать / скрыть боковые панели</button><button data-menu-action="toggle-console">Показать / скрыть Консоль</button></div></details>
+    <details class="wb-menu"><summary>Окно</summary><div class="wb-menu-popup"><button data-menu-action="inspector">Свойства объекта</button><button data-menu-action="watch">Наблюдение</button><button data-menu-action="journal">Журнал событий</button><button data-menu-action="toggle-nav">Показать / скрыть Дерево</button><button data-menu-action="toggle-palette">Показать / скрыть Палитру</button><button data-menu-action="toggle-console">Показать / скрыть Консоль</button></div></details>
     <details class="wb-menu"><summary>Справка</summary><div class="wb-menu-popup"><button data-menu-action="about">О программе AVIC</button></div></details>
   </nav>
-  <div class="top-actions"><button id="toggleSidebar" title="Показать или скрыть боковую панель" aria-label="Показать или скрыть боковую панель" aria-expanded="true">Панели</button><button id="themeToggle" title="Переключить тему" aria-label="Переключить тему">Тема: светлая</button><button id="languageToggle" title="Switch language">EN</button></div>
+  <div class="top-actions"><button id="themeToggle" title="Переключить тему" aria-label="Переключить тему">Тема: светлая</button><button id="languageToggle" title="Switch language">EN</button></div>
 </header>
 <div class="toolbar" role="toolbar" aria-label="Панель инструментов">
   <button class="tool-button" id="refresh" title="Обновить проект" aria-label="Обновить проект"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.7-2L20 12M4 12l2.7 5a7 7 0 0 0 11.7-2"/></svg></button><span class="tool-separator"></span>
@@ -1567,7 +1582,6 @@ document.addEventListener("click",e=>{if(!e.target.closest("#contextMenu")&&!e.t
   if(action==="inspector")document.getElementById("toolbarProperties")?.click();
   if(action==="watch"||action==="journal")document.querySelector('[data-dock="'+action+'"]')?.click();
   if(action==="toggle-console")document.getElementById("collapseDock")?.click();
-  if(action==="toggle-sidebar")document.getElementById("toggleSidebar")?.click();
   if(action==="toggle-nav"){const p=document.getElementById("navigatorPanel");if(p)p.hidden=!p.hidden;document.getElementById("navPaletteSplitter").hidden=!!document.getElementById("navigatorPanel").hidden||!!document.getElementById("palettePanel").hidden;document.dispatchEvent(new Event("avic-sync-sidebars"));}
   if(action==="toggle-palette"){const p=document.getElementById("palettePanel");if(p)p.hidden=!p.hidden;document.getElementById("navPaletteSplitter").hidden=!!document.getElementById("navigatorPanel").hidden||!!document.getElementById("palettePanel").hidden;document.dispatchEvent(new Event("avic-sync-sidebars"));}
   if(action==="about"){const tab=document.getElementById("activeTab");if(tab)tab.textContent="About AVIC Workbench";const canvas=document.getElementById("canvas");if(canvas)canvas.innerHTML='<div class="selection-view"><h2>AVIC Engineering Workbench</h2><p class="sub">Rust-owned engineering environment · HTML5 client</p><p>Protocol workers are supervised by Rust. This interface does not call workers directly.</p></div>'}
@@ -1609,7 +1623,6 @@ document.addEventListener("click",e=>{if(!e.target.closest("#contextMenu")&&!e.t
   const any=(nav&&!nav.hidden)||(palette&&!palette.hidden);
   body.classList.toggle("sidebar-hidden",!any);
   if(split)split.hidden=!((nav&&!nav.hidden)&&(palette&&!palette.hidden));
-  const b=$("toggleSidebar");if(b){b.setAttribute("aria-expanded",String(any));b.textContent=any?"Скрыть панели":"Показать панели"}
   try{localStorage.setItem("avic-workbench-panes",JSON.stringify({nav:!!nav&&!nav.hidden,palette:!!palette&&!palette.hidden,maximized}))}catch(_){}
  }
  function restore(){if(!maximized)return;nav.hidden=!maximized.includes("nav");palette.hidden=!maximized.includes("palette");maximized=null;syncSidebars()}
@@ -1625,10 +1638,6 @@ document.addEventListener("click",e=>{if(!e.target.closest("#contextMenu")&&!e.t
   }
   syncSidebars();
  }));
- $("toggleSidebar")?.addEventListener("click",()=>{
-  const hidden=!body.classList.contains("sidebar-hidden");
-  nav.hidden=hidden;palette.hidden=hidden;maximized=null;syncSidebars();
- });
  try{
   const v=JSON.parse(localStorage.getItem("avic-workbench-panes")||"null");
   if(v){nav.hidden=!v.nav;palette.hidden=!v.palette;maximized=v.maximized||null;syncSidebars()}
