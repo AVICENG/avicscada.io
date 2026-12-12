@@ -12,5 +12,6 @@ pub mod niagara_permissions;
 pub mod object_slot_security;
 pub mod niagara_security_document;
 pub mod rbac;
+pub mod secret_store;
 pub mod role_delegation;
 pub mod role_management;
