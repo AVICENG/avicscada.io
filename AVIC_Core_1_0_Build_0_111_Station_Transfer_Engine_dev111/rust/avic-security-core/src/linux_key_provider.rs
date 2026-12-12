@@ -8,7 +8,17 @@
 //! provision keys under the same dedicated service UID that runs AVIC.
 
 use crate::secret_store::{SecretKey, SecretKeyProvider, SecretStoreError};
-use std::{ffi::CString, os::raw::c_char};
+use std::{
+    ffi::CString,
+    fs::{File, OpenOptions},
+    io::Read,
+    os::{
+        fd::{AsRawFd, FromRawFd},
+        raw::c_char,
+        unix::{fs::{MetadataExt, OpenOptionsExt},},
+    },
+    path::Path,
+};
 use zeroize::Zeroizing;
 
 const KEY_SPEC_USER_KEYRING: libc::c_long = -4;
@@ -36,6 +46,38 @@ impl LinuxKernelKeyProvider {
         // create a different key and make existing encrypted data inaccessible.
         let _ = provider.load_key(&provider.active_key_id)?;
         Ok(provider)
+    }
+
+    /// Loads a TPM2/systemd-unsealed credential into the current service
+    /// user's kernel keyring. The credential file must be named by key_id,
+    /// contain exactly 32 raw key bytes, be owned by the effective service UID,
+    /// have no group/other permissions, and have exactly one hard link.
+    ///
+    /// If the key already exists in the keyring, its bytes are compared in
+    /// constant time with the supplied credential. A mismatch is an error;
+    /// this function never replaces an existing key silently.
+    pub fn provision_from_systemd_credential(
+        credential_directory: &Path,
+        key_id: &str,
+    ) -> Result<(), SecretStoreError> {
+        validate_key_id(key_id)?;
+        let key = read_systemd_credential(credential_directory, key_id)?;
+        match Self::open(key_id) {
+            Ok(existing) => {
+                if existing.matches_bytes(&key) {
+                    return Ok(());
+                }
+                return Err(SecretStoreError::KeyUnavailable);
+            }
+            Err(SecretStoreError::KeyUnavailable) => {}
+            Err(error) => return Err(error),
+        }
+        Self::provision_key(key_id, &key)?;
+        let provisioned = Self::open(key_id)?;
+        if !provisioned.matches_bytes(&key) {
+            return Err(SecretStoreError::KeyUnavailable);
+        }
+        Ok(())
     }
 
     /// Explicit one-time provisioning operation. Call only during installation
@@ -128,6 +170,62 @@ impl SecretKeyProvider for LinuxKernelKeyProvider {
     }
 }
 
+fn read_systemd_credential(
+    credential_directory: &Path,
+    key_id: &str,
+) -> Result<Zeroizing<[u8; 32]>, SecretStoreError> {
+    validate_key_id(key_id)?;
+    // Open the credential directory without following a symlink. All later
+    // file access is relative to this already-open directory descriptor.
+    let mut directory_options = OpenOptions::new();
+    directory_options.read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    let directory = directory_options.open(credential_directory)
+        .map_err(|_| SecretStoreError::KeyUnavailable)?;
+    let directory_metadata = directory.metadata().map_err(|_| SecretStoreError::KeyUnavailable)?;
+    if !directory_metadata.is_dir()
+        || directory_metadata.uid() != unsafe { libc::geteuid() }
+        || directory_metadata.mode() & 0o077 != 0
+    {
+        return Err(SecretStoreError::KeyUnavailable);
+    }
+
+    let name = CString::new(key_id).map_err(|_| SecretStoreError::InvalidKeyId)?;
+    // SAFETY: directory fd is live, name is NUL-terminated, and flags prevent
+    // following symlinks or inheriting the descriptor across exec.
+    let fd = unsafe {
+        libc::openat(
+            directory.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(SecretStoreError::KeyUnavailable);
+    }
+    // SAFETY: openat returned a newly owned descriptor.
+    let mut file = unsafe { File::from_raw_fd(fd) };
+    let metadata = file.metadata().map_err(|_| SecretStoreError::KeyUnavailable)?;
+    if !metadata.is_file()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o077 != 0
+        || metadata.mode() & 0o400 == 0
+        || metadata.nlink() != 1
+        || metadata.len() != 32
+    {
+        return Err(SecretStoreError::KeyUnavailable);
+    }
+
+    let mut raw = Zeroizing::new(Vec::with_capacity(33));
+    file.by_ref().take(33).read_to_end(&mut raw)
+        .map_err(|_| SecretStoreError::KeyUnavailable)?;
+    if raw.len() != 32 {
+        return Err(SecretStoreError::KeyUnavailable);
+    }
+    let mut key = Zeroizing::new([0u8; 32]);
+    key.copy_from_slice(&raw);
+    Ok(key)
+}
+
 fn validate_key_id(key_id: &str) -> Result<(), SecretStoreError> {
     if key_id.is_empty()
         || key_id.len() > 96
@@ -151,6 +249,50 @@ mod tests {
     fn rejects_invalid_key_identifiers() {
         assert_eq!(validate_key_id("../escape"), Err(SecretStoreError::InvalidKeyId));
         assert_eq!(validate_key_id(""), Err(SecretStoreError::InvalidKeyId));
+    }
+
+    #[test]
+    fn systemd_credential_loader_accepts_only_private_exact_32_byte_file() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let directory = tempfile::tempdir().unwrap();
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let path = directory.path().join("test-key");
+        fs::write(&path, [0x5Au8; 32]).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let key = read_systemd_credential(directory.path(), "test-key").unwrap();
+        assert!(key.iter().all(|byte| *byte == 0x5A));
+    }
+
+    #[test]
+    fn systemd_credential_loader_rejects_group_readable_file() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let directory = tempfile::tempdir().unwrap();
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let path = directory.path().join("test-key");
+        fs::write(&path, [0x5Au8; 32]).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+
+        assert!(matches!(
+            read_systemd_credential(directory.path(), "test-key"),
+            Err(SecretStoreError::KeyUnavailable)
+        ));
+    }
+
+    #[test]
+    fn systemd_credential_loader_rejects_symlink() {
+        use std::{fs, os::unix::{fs::PermissionsExt, fs::symlink}};
+        let directory = tempfile::tempdir().unwrap();
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let target = directory.path().join("target");
+        fs::write(&target, [0x5Au8; 32]).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&target, directory.path().join("test-key")).unwrap();
+
+        assert!(matches!(
+            read_systemd_credential(directory.path(), "test-key"),
+            Err(SecretStoreError::KeyUnavailable)
+        ));
     }
 
     #[test]
