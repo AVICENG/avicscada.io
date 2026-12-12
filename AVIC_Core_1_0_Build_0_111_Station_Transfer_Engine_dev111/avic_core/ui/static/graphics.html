@@ -46,6 +46,18 @@ input,select,textarea{color:#111111!important;background:#fff!important;border-c
 .tag.info,.status.info,.state-info{background:#f0f2f4!important;color:#2563b8!important}
 .status-label,.muted{font-weight:400!important}
 </style>
+<style id="avic-square-engineering-ui">
+/* AVIC engineering surfaces use square geometry; signal ports remain circular. */
+:where(button,input,select,textarea,.panel,.panelhead,.canvaswrap,.context-menu,
+.context-menu button,.menu,.menu-dropdown,.menu-dropdown button,.treeitem,.tree-row,
+.core-tree-item,.item,.binding,.notice,.symbol-card,.repo,.block,.preview,
+.graphics-frame-wrap,.page-builder-toolbar,.block-inspector,.node-dialog,
+.svg-import-box,.asidehead,.toolbar,.field,.tab,.badge,.toast,.tool,.portval,
+.block-value,.point-license,.combo-cell,.smallbar,.graphics-toolbar,.node,
+.tree-item,.tree-tools button,.btn,.service-card,.modal,.dialog-body) {
+  border-radius: 0 !important;
+}
+</style>
 </head><body><script>if(new URLSearchParams(location.search).has('embedded'))document.documentElement.classList.add('embedded');</script>
 <nav class="avic-rail avic-global-rail" aria-label="Общая навигация AVIC"><a href="/?page=dashboard" title="Главная">⌂</a><div class="divider"></div><a href="/?page=projects" title="Проекты">▣</a><a href="/?page=network" title="Сети">⌘</a><a href="/?page=devices" title="Устройства и Discovery">▥</a><a href="/?page=points" title="Точки">⌗</a><a class="active" href="/graphics" title="Мнемосхемы" aria-current="page">▱</a><a href="/logic" title="FBD / Logic">⌁</a><a href="/repository" title="Репозиторий">▧</a><a href="/?page=alarms" title="Аварии и события">⚑</a><a href="/?page=trends" title="Архивы и тренды">▤</a><div class="spacer"></div><a href="/?page=security" title="Безопасность">♙</a><a href="/?page=diagnostics" title="Диагностика">⚙</a></nav>
 <header class="top"><div class="brand">AVIC</div><div class="sub">Repository · Graphics Workbench</div><div style="flex:1"></div><button onclick="location.href='/'">← Инженерная среда</button></header>
