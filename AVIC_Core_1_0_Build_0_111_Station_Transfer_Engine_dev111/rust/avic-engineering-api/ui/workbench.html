@@ -898,6 +898,29 @@ html,body,.shell,.body,.center,.pane,.left-pane,.canvas,.dock,.dock-content,.hom
 .context-menu{background:#fff!important;border:1px solid #cbd1d6!important;box-shadow:0 3px 10px #0002!important;border-radius:0!important}
 .context-menu button:hover{background:#eaf3f9!important}
 @media(max-width:760px){.dock-splitter{height:10px!important;min-height:10px!important}.dock-splitter:after{left:calc(50% - 28px);width:56px}}
+</style><style id="avic-niagara-pane-final">
+:root{--nav-height:58%;--left:300px;--dock-height:230px}
+.left-pane{display:flex!important;flex-direction:column!important;min-height:0!important;overflow:hidden!important;background:#fff!important}
+#navigatorPanel{display:flex!important;flex:0 0 var(--nav-height)!important;min-height:130px!important;overflow:hidden!important;border:0!important}
+#palettePanel{display:flex!important;flex:1 1 0!important;min-height:105px!important;overflow:hidden!important;border:0!important}
+.nav-palette-splitter{height:7px!important;min-height:7px!important;flex:none!important;cursor:row-resize!important;background:#e2e2e2!important;border-top:1px solid #c5c5c5;border-bottom:1px solid #c5c5c5;touch-action:none;position:relative;z-index:8}
+.nav-palette-splitter:after{content:"";position:absolute;left:calc(50% - 22px);top:2px;width:44px;height:2px;background:#888}
+.nav-palette-splitter:hover,.nav-palette-splitter.dragging{background:#c9dff0!important}
+.nav-palette-splitter:hover:after,.nav-palette-splitter.dragging:after{background:#1769aa}
+#leftSplitter{cursor:col-resize!important;background:#d7d7d7!important}
+#leftSplitter:hover,#leftSplitter.dragging{background:#6ea7d2!important}
+.dock-splitter{height:8px!important;min-height:8px!important;cursor:row-resize!important;background:#e1e1e1!important;border-top:1px solid #c8c8c8;border-bottom:1px solid #c8c8c8;touch-action:none;position:relative;z-index:8}
+.dock-splitter:after{content:"";position:absolute;left:calc(50% - 24px);top:2px;width:48px;height:2px;background:#888}
+.dock-splitter:hover,.dock-splitter.dragging{background:#c9dff0!important}
+.dock-splitter:hover:after,.dock-splitter.dragging:after{background:#1769aa}
+.top,.toolbar,.workspace-tabs,.dock-head,.classic-side-head{background:#fff!important;color:#333!important;border-color:#d0d0d0!important}
+.locator-bar,.status{background:#f5f5f5!important;color:#444!important;border-color:#d0d0d0!important}
+.toolbar .tool-button{background:#ebebeb!important;color:#333!important;border:0!important;border-radius:0!important}
+.toolbar .tool-button:hover{background:#c9c9c9!important}
+.toolbar .tool-button svg{stroke:currentColor!important;fill:none!important}
+.toolbar #refresh{color:#287db5!important}.toolbar [data-view="logic"]{color:#8053a3!important}.toolbar [data-view="graphics"]{color:#299466!important}.toolbar [data-view="alarms"]{color:#d0443e!important}.toolbar [data-view="history"]{color:#2386a6!important}.toolbar [data-view="schedule"]{color:#b78328!important}.toolbar #toolbarProperties{color:#286eae!important}.toolbar #toolbarWatch{color:#288d69!important}
+.wb-menu-popup{background:#333!important;border:0!important;border-radius:0 6px 6px 6px!important;box-shadow:0 5px 12px #0005!important}
+.wb-menu-popup button{color:#fff!important}.wb-menu-popup button:hover{background:#ebebeb!important;color:#333!important}
 </style></head>
 <body>
 <div class="shell">
@@ -978,11 +1001,14 @@ html,body,.shell,.body,.center,.pane,.left-pane,.canvas,.dock,.dock-content,.hom
   $("toolbarWatch")?.addEventListener("click",()=>switchDock("watch"));
   const split=$("navPaletteSplitter"),root=document.documentElement;
   if(split){
-   let startY=0,startRatio=58;
-   const move=e=>{const box=$(".left-pane").getBoundingClientRect();const ratio=Math.max(25,Math.min(78,((e.clientY-box.top)/box.height)*100));root.style.setProperty("--nav-height",ratio+"%")};
-   const stop=()=>{document.removeEventListener("pointermove",move);document.removeEventListener("pointerup",stop);split.classList.remove("dragging");document.body.style.userSelect=""};
-   split.addEventListener("pointerdown",e=>{if(e.button!==0)return;startY=e.clientY;startRatio=parseFloat(getComputedStyle(root).getPropertyValue("--nav-height"))||58;split.setPointerCapture?.(e.pointerId);split.classList.add("dragging");document.body.style.userSelect="none";document.addEventListener("pointermove",move);document.addEventListener("pointerup",stop,{once:true})});
-   split.addEventListener("keydown",e=>{if(!["ArrowUp","ArrowDown","Home"].includes(e.key))return;e.preventDefault();const next=e.key==="Home"?58:startRatio+(e.key==="ArrowDown"?2:-2);root.style.setProperty("--nav-height",Math.max(25,Math.min(78,next))+"%");startRatio=Math.max(25,Math.min(78,next))});
+   const minNav=130,minPalette=105;
+   const current=()=>{const pane=$(".left-pane"),nav=$("navigatorPanel");return nav.getBoundingClientRect().height/Math.max(1,pane.getBoundingClientRect().height)*100};
+   let startY=0,startHeight=0;
+   const move=e=>{const pane=$(".left-pane").getBoundingClientRect(),splitH=split.getBoundingClientRect().height,available=pane.height-splitH-22;const px=Math.max(minNav,Math.min(available-minPalette,startHeight+(e.clientY-startY)));root.style.setProperty("--nav-height",px+"px")};
+   const stop=()=>{document.removeEventListener("pointermove",move);document.removeEventListener("pointerup",stop);split.classList.remove("dragging");document.body.style.cursor="";document.body.style.userSelect="";saveLayout()};
+   split.addEventListener("pointerdown",e=>{if(e.button!==0)return;e.preventDefault();startY=e.clientY;startHeight=$("navigatorPanel").getBoundingClientRect().height;split.setPointerCapture?.(e.pointerId);split.classList.add("dragging");document.body.style.cursor="row-resize";document.body.style.userSelect="none";document.addEventListener("pointermove",move);document.addEventListener("pointerup",stop,{once:true})});
+   split.addEventListener("dblclick",()=>{root.style.setProperty("--nav-height","58%");saveLayout()});
+   split.addEventListener("keydown",e=>{if(!["ArrowUp","ArrowDown","Home"].includes(e.key))return;e.preventDefault();const pane=$(".left-pane").getBoundingClientRect(),available=pane.height-127;const next=e.key==="Home"?available*.58:$("navigatorPanel").getBoundingClientRect().height+(e.key==="ArrowDown"?16:-16);root.style.setProperty("--nav-height",Math.max(minNav,Math.min(available-minPalette,next))+"px");saveLayout()});
   }
  }
  function setupSplitters(){
@@ -1014,8 +1040,8 @@ html,body,.shell,.body,.center,.pane,.left-pane,.canvas,.dock,.dock-content,.hom
 
  }
 
- function saveLayout(){try{localStorage.setItem("avic-workbench-layout",JSON.stringify({left:getComputedStyle(document.documentElement).getPropertyValue("--left").trim(),dock:getComputedStyle(document.documentElement).getPropertyValue("--dock-height").trim(),treeCollapsed:state.treeCollapsed,dockCollapsed:state.dockCollapsed,lang:state.lang,dockTab:state.dockTab}))}catch(_){}}
- function loadLayout(){try{const v=JSON.parse(localStorage.getItem("avic-workbench-layout")||"null");if(!v)return;if(/^\d+(px)?$/.test(v.left||""))document.documentElement.style.setProperty("--left",v.left.endsWith("px")?v.left:v.left+"px");if(/^\d+(px)?$/.test(v.dock||""))document.documentElement.style.setProperty("--dock-height",v.dock.endsWith("px")?v.dock:v.dock+"px");state.treeCollapsed=!!v.treeCollapsed;state.dockCollapsed=!!v.dockCollapsed;if(v.lang==="ru"||v.lang==="en")state.lang=v.lang;document.querySelector(".body").classList.toggle("tree-collapsed",state.treeCollapsed);document.querySelector(".center").classList.toggle("dock-collapsed",state.dockCollapsed);$("collapseTree").textContent=state.treeCollapsed?"+":"−";$("collapseDock").textContent=state.dockCollapsed?"+":"−";if(v.dockTab)switchDock(v.dockTab==="inspector"?"console":v.dockTab)}catch(_){}}
+ function saveLayout(){try{localStorage.setItem("avic-workbench-layout",JSON.stringify({left:getComputedStyle(document.documentElement).getPropertyValue("--left").trim(),dock:getComputedStyle(document.documentElement).getPropertyValue("--dock-height").trim(),nav:getComputedStyle(document.documentElement).getPropertyValue("--nav-height").trim(),treeCollapsed:state.treeCollapsed,dockCollapsed:state.dockCollapsed,lang:state.lang,dockTab:state.dockTab}))}catch(_){}}
+ function loadLayout(){try{const v=JSON.parse(localStorage.getItem("avic-workbench-layout")||"null");if(!v)return;if(/^\d+(px)?$/.test(v.left||""))document.documentElement.style.setProperty("--left",v.left.endsWith("px")?v.left:v.left+"px");if(/^\d+(px)?$/.test(v.dock||""))document.documentElement.style.setProperty("--dock-height",v.dock.endsWith("px")?v.dock:v.dock+"px");if(/^\d+(px|%)?$/.test(v.nav||""))document.documentElement.style.setProperty("--nav-height",v.nav);state.treeCollapsed=!!v.treeCollapsed;state.dockCollapsed=!!v.dockCollapsed;if(v.lang==="ru"||v.lang==="en")state.lang=v.lang;document.querySelector(".body").classList.toggle("tree-collapsed",state.treeCollapsed);document.querySelector(".center").classList.toggle("dock-collapsed",state.dockCollapsed);$("collapseTree").textContent=state.treeCollapsed?"+":"−";$("collapseDock").textContent=state.dockCollapsed?"+":"−";if(v.dockTab)switchDock(v.dockTab==="inspector"?"console":v.dockTab)}catch(_){}}
  function stopWatchPolling(){if(state.watchTimer!==null){clearInterval(state.watchTimer);state.watchTimer=null}}
  function showPropertySheet(){
   $("activeTab").textContent=state.lang==="en"?"Property Sheet":"Свойства";
