@@ -418,6 +418,12 @@ impl IdentityStore {
         let verified: IdentityDatabase = serde_json::from_slice(decrypted.as_slice())?;
         validate_database(&verified)?;
 
+        // Windows may reject replacement while the legacy source or verified backup
+        // still has an open handle. The exclusive StoreLock remains held, so
+        // closing these read handles does not release the migration lock.
+        drop(backup_check);
+        drop(source);
+
         atomic_replace(&path, &encrypted, false)?;
 
         let encrypted_store = IdentityStore {
