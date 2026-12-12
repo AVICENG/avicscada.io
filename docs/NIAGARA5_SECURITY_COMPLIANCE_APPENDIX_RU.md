@@ -56,7 +56,7 @@ Niagara Remote — отдельный сервис. Для него Tridium до
 
 ## Очерёдность закрытия
 
-1. Исправить Windows IdentityStore migration failure; завершить Windows DACL и Linux filesystem acceptance.
+1. Windows IdentityStore migration correction прошла exact-HEAD CI `ff04cc055a413dd3a747239b91e2ff7b3bfb7a1b` (Native Core: Windows + Ubuntu PASS, 2026-12-12). Это закрывает только конкретный migration regression. Следующий шаг — завершить Windows DACL и Linux filesystem acceptance.
 2. Завершить durable OS-backed key provisioning, rotation, backup и recovery; привязать ключи к installation identity.
 3. Завершить TLS trust/hostname/SAN validation, certificate lifecycle, WSS и handshake tests.
 4. Завершить login/session lifecycle, MFA policy, lockout, revocation, CSRF и server-side RBAC enforcement.
@@ -73,3 +73,29 @@ Niagara Remote — отдельный сервис. Для него Tridium до
 - F повышается только по реализации в оцениваемой ветке; I — только по проверенному межслойному пути; A — только по успешным тестам exact HEAD на заявленных ОС.
 - Критические fail-open пути, plaintext downgrade, unsigned executable artifacts, worker authority bypass, незашищённые ключи или небезопасное восстановление блокируют security acceptance.
 - Архитектура AVIC: C protocol workers → Rust authority/runtime/security → HTML5/JavaScript UI. Python исключён из продукта, runtime, UI, tests, CI и tooling.
+
+## Обязательная Niagara 5 сверка для КАЖДОГО изменения AVIC
+
+Перед проектированием, изменением кода, API, UI, протокола, безопасности, лицензирования или runtime команда обязана пройти review по соответствующим областям master-матрицы (всем 15 областям, если изменение затрагивает общую архитектуру):
+
+1. **Workbench / Engineering UX:** сравнить навигацию, структуру компонентов, инспектор, редакторы, контекстные меню, поиск, локализацию и доступность. Сохранить целевой AVIC HTML5/JavaScript UX; не переносить старую Python UI.
+2. **Project / Station:** проверить модель проекта и станции, lifecycle, конфигурацию, backup/restore и переносимость PC/controller.
+3. **Network / Drivers:** сравнить discovery, импорт, адресацию, device manager, диагностику, retry/timeout, quality и protocol-specific behavior; драйверный I/O реализуется в C workers.
+4. **Devices / Points:** проверить каноническую модель устройств/точек, facets, units, tags, status, commands, readback и видимость в Engineering Tree.
+5. **FBD / Logic:** сравнить типы блоков, типизацию, wires, validation, execution order, scheduling, fault handling и versioned artifacts; compiler/runtime принадлежат Rust.
+6. **Graphics / Pages:** проверить reusable symbols, bindings, dynamic states, navigation, alarm overlays, responsive rendering и работу на PC/JACE.
+7. **Alarms / Events:** проверить lifecycle, priorities, acknowledgment, shelving/suppression, routing, audit и operator workflows.
+8. **History / Trends / Reports:** проверить sampling, persistence, retention, time ranges, quality, aggregation, export и trend interaction.
+9. **Schedules / Automation:** проверить calendars, exceptions, timezone/DST, priority, command ownership, fail-safe и ручной override.
+10. **Users / Roles:** проверить users/groups, least privilege, resource-level scopes, session lifecycle, remote access и operator/admin разделение.
+11. **Security / Certificates:** проверить TLS/PKI, MFA, CSRF, RBAC, signed artifacts, key storage, audit, dashboard и отсутствие downgrade/bypass.
+12. **Licensing:** проверить Host-ID binding, signed offline entitlement, point accounting, expiry/grace/revocation и поведение при потере связи.
+13. **Platform / Software:** проверить install/upgrade, signed packages, compatibility, rollback, service lifecycle и software inventory.
+14. **Backup / Diagnostics:** проверить backup consistency, restore drill, logs, health, resource monitoring, support bundle и диагностику field devices.
+15. **Deployment / Redundancy / Remote:** проверить provisioning, staged rollout, version compatibility, fencing, failover, remote management и одинаковую модель безопасности на PC/JACE.
+
+Для каждого затронутого пункта review фиксирует: (а) подтверждённое поведение Niagara 5 и источник; (б) целевое поведение AVIC; (в) архитектурный владелец Rust/C/HTML; (г) негативные сценарии и security boundary; (д) тесты Windows/Linux и, где нужно, controller; (е) точный commit и CI evidence. Если поведение Niagara 5 публично не подтверждено, помечать `REFERENCE NOT VERIFIED`, не додумывать.
+
+**Gate:** изменение не принимается только потому, что оно компилируется. Оно должно пройти функциональную сверку, сохранить границы C → Rust → HTML5/JavaScript, не добавлять Python и не ломать ранее принятые Niagara-aligned функции. Readiness меняется только по правилам master-матрицы: код + реальная интеграция + успешный exact-HEAD acceptance; документы и Draft PR проценты main не повышают.
+
+**Важно о Niagara 5:** отличать функции, уже указанные Tridium как Niagara 5, от направлений/планов из Summit 2026 и функций отдельного Niagara Remote. Не приписывать локальным Niagara listeners свойства отдельного удалённого сервиса. Для фактов использовать официальные материалы Tridium, указанные выше, и фиксировать версию/дату источника.
