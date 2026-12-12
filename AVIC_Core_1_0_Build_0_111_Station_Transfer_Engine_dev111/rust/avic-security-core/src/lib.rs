@@ -21,3 +21,6 @@ pub mod role_management;
 
 #[cfg(windows)]
 pub mod windows_key_protection;
+
+#[cfg(windows)]
+pub mod windows_service_identity;
