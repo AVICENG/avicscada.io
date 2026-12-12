@@ -182,6 +182,7 @@ fn verify_handle(handle: HANDLE, service_sid: &[u8], expect_directory: bool) -> 
     let mut dacl_defaulted = 0i32;
     if unsafe { GetSecurityDescriptorDacl(info.0, &mut dacl_present, &mut dacl, &mut dacl_defaulted) } == 0
         || dacl_present == 0
+        || dacl_defaulted != 0
         || dacl.is_null()
     {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "identity file has a null or absent DACL"));
