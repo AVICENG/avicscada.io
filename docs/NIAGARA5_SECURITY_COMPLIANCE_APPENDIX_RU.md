@@ -99,3 +99,24 @@ Niagara Remote — отдельный сервис. Для него Tridium до
 **Gate:** изменение не принимается только потому, что оно компилируется. Оно должно пройти функциональную сверку, сохранить границы C → Rust → HTML5/JavaScript, не добавлять Python и не ломать ранее принятые Niagara-aligned функции. Readiness меняется только по правилам master-матрицы: код + реальная интеграция + успешный exact-HEAD acceptance; документы и Draft PR проценты main не повышают.
 
 **Важно о Niagara 5:** отличать функции, уже указанные Tridium как Niagara 5, от направлений/планов из Summit 2026 и функций отдельного Niagara Remote. Не приписывать локальным Niagara listeners свойства отдельного удалённого сервиса. Для фактов использовать официальные материалы Tridium, указанные выше, и фиксировать версию/дату источника.
+
+
+##  Текущая контрольная сверка — 2026-12-12
+
+**Проверенный PR #257 HEAD:** `033a680ceb2c21c46b6cd6cea73b627523c64831`.
+
+На этом точном HEAD завершились успешно все четыре workflow:
+- AVIC Architecture Gate — PASS (`48963005449`);
+- AVIC Rust Supervisor CI — PASS (`48963005399`), включая Rust runtime Linux/Windows, formatting, tests и Clippy;
+- AVIC Native Core CI — PASS (`48963005441`), включая security core tests Linux/Windows, Rust tests и Clippy;
+- AVIC Worker Data Plane SDK CI — PASS (`48963005426`), включая C codec Linux/Windows и ASan/UBSan.
+
+**Ограничение результата:** зелёный Windows CI подтверждает сборку и прохождение имеющихся тестов, но не подтверждает production Windows DACL enforcement. В `identity_store.rs` production-конфигурация Windows намеренно возвращает fail-closed до реализации handle-based owner/SID и DACL проверки. Ветка `cfg(all(not(unix), test))` проверяет лишь обычный файл для тестовых fixtures и не является проверкой Windows ACL. Windows directory durability в production также остаётся fail-closed. Поэтому SEC-12 остаётся **OPEN / NOT ACCEPTED**, а PR #257 остаётся Draft. Готовность Security/IdentityStore не повышается.
+
+### Уточнение Niagara reference
+
+- Tridium Niagara 5 timeline прямо указывает обязательную подпись software modules и program code как свойство Niagara 5: https://www.tridium.com/us/en/Learn/about-us/niagara-timeline
+- Tridium Niagara Cyber Defense описывает Security Audit Log и Security Dashboard, включая видимость сертификатов, небезопасных соединений и подписей модулей: https://www.tridium.com/content/tridium/language-masters/en/Products/niagara-cyber-defense.html
+- Tridium Niagara 4 Hardening Guide (редакция 2025) документирует least-privilege roles, минимум Super Users и TLS-only настройки. Это полезный vendor hardening reference, но его нельзя выдавать за доказательство конкретной реализации Niagara 5: https://www.tridium.com/content/dam/tridium/en/documents/document-lists/niagara/tri-Niagara4-Hardening-Guide-en-2025.pdf
+
+**Следующий release blocker:** реализовать Windows file creation/opening с restrictive security descriptor, handle-based owner/DACL validation, parent-directory protection, reparse-point defense и проверкой service SID; затем добавить негативные Windows tests под непривилегированной service identity и подтвердить crash/durability semantics. До этого Windows IdentityStore production не включать.
