@@ -49,6 +49,19 @@ const GENERIC_READ: u32 = 0x8000_0000;
 const GENERIC_WRITE: u32 = 0x4000_0000;
 const ACCESS_ALLOWED_ACE_TYPE: u8 = 0x00;
 
+
+// Compile-time probe for the pinned windows-sys 0.59 generated NT API surface.
+// This deliberately references Microsoft's generated bindings rather than
+// maintaining handwritten NT ABI declarations in AVIC.
+#[allow(dead_code)]
+fn windows_nt_api_binding_compile_probe() {
+    let _nt_create_file = windows_sys::Wdk::Storage::FileSystem::NtCreateFile as usize;
+    let _object_attributes_size =
+        std::mem::size_of::<windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES>();
+    let _io_status_block_size =
+        std::mem::size_of::<windows_sys::Win32::System::IO::IO_STATUS_BLOCK>();
+}
+
 struct LocalSecurityDescriptor(PSECURITY_DESCRIPTOR);
 
 impl Drop for LocalSecurityDescriptor {
