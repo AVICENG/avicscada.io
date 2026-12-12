@@ -12,6 +12,43 @@ use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+#[cfg(all(test, windows))]
+fn secure_windows_test_directory(path: &Path) {
+    use std::process::Command;
+
+    // Windows CI temp directories inherit broad Users/Authenticated Users
+    // permissions. Test trust roots must model the production service ACL:
+    // current service identity, SYSTEM and Administrators only.
+    let identity = Command::new("whoami.exe")
+        .args(["/user", "/fo", "csv", "/nh"])
+        .output()
+        .expect("whoami.exe must be available on the Windows test runner");
+    assert!(
+        identity.status.success(),
+        "could not resolve current Windows test identity: {}",
+        String::from_utf8_lossy(&identity.stderr)
+    );
+    let identity_text = String::from_utf8_lossy(&identity.stdout);
+    let sid = identity_text
+        .split('"')
+        .find(|field| field.starts_with("S-1-"))
+        .expect("whoami.exe must return the current user's SID");
+    let current_user_ace = format!("*{sid}:(OI)(CI)(F)");
+
+    let acl = Command::new("icacls.exe")
+        .arg(path)
+        .args(["/inheritance:r", "/grant:r"])
+        .arg(current_user_ace)
+        .args(["*S-1-5-18:(OI)(CI)(F)", "*S-1-5-32-544:(OI)(CI)(F)"])
+        .output()
+        .expect("icacls.exe must be available on the Windows test runner");
+    assert!(
+        acl.status.success(),
+        "could not establish restrictive test trust-root ACL: {}",
+        String::from_utf8_lossy(&acl.stderr)
+    );
+}
+
 pub const MAX_STATION_MANIFEST_BYTES: usize = 1024 * 1024;
 pub const STATION_MANIFEST_VERSION: u64 = 1;
 pub const MAX_STATION_POINT_BINDINGS: usize = 4096;
@@ -1687,6 +1724,7 @@ mod windows_trust_io {
                     .as_nanos()
             ));
             std::fs::create_dir(&path).unwrap();
+            super::super::secure_windows_test_directory(&path);
             path
         }
 
@@ -1801,9 +1839,12 @@ mod windows_trust_io {
 
             // Junction creation does not require SeCreateSymbolicLinkPrivilege,
             // so this exercises reparse-point rejection on standard Windows CI.
-            let command = format!("mklink /J \"{}\" \"{}\"", link.display(), target.display());
+            use std::os::windows::process::CommandExt;
+
+            let command = format!(" mklink /J \\"{}\\" \\"{}\\"", link.display(), target.display());
             let output = Command::new("cmd.exe")
-                .args(["/C", &command])
+                .arg("/C")
+                .raw_arg(command)
                 .output()
                 .expect("cmd.exe must be available on the Windows test runner");
             assert!(
@@ -3189,6 +3230,7 @@ mod crypto_tests {
                 .as_nanos()
         ));
         std::fs::create_dir(&root).unwrap();
+        super::secure_windows_test_directory(&root);
         let ids = if trusted {
             vec!["release-key-1".to_owned()]
         } else {
@@ -3545,6 +3587,7 @@ mod windows_resolver_integration_tests {
             NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir(&root).unwrap();
+        super::secure_windows_test_directory(&root);
         root
     }
 
