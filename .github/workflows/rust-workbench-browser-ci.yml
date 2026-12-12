@@ -1,0 +1,37 @@
+name: AVIC Rust Workbench Browser CI
+
+on:
+  pull_request:
+    paths:
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/ui/workbench.html'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/tests/workbench-browser.test.mjs'
+      - '.github/workflows/rust-workbench-browser-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  workbench-browser:
+    name: Rust Workbench / Chromium smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - name: Run Workbench browser smoke and screenshot
+        run: |
+          node --test AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/tests/workbench-browser.test.mjs
+      - name: Upload rendered Workbench screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: avic-rust-workbench-chromium
+          path: test-results/avic-rust-workbench.png
+          if-no-files-found: ignore
+          retention-days: 7
