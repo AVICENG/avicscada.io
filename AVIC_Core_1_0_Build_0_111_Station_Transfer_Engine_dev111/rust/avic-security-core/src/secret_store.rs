@@ -27,6 +27,7 @@ pub enum SecretStoreError {
     MalformedEnvelope,
     KeyUnavailable,
     AuthenticationFailed,
+    RandomnessUnavailable,
 }
 
 impl fmt::Display for SecretStoreError {
@@ -39,6 +40,7 @@ impl fmt::Display for SecretStoreError {
             Self::MalformedEnvelope => f.write_str("malformed encrypted secret envelope"),
             Self::KeyUnavailable => f.write_str("secret encryption key is unavailable"),
             Self::AuthenticationFailed => f.write_str("encrypted secret authentication failed"),
+            Self::RandomnessUnavailable => f.write_str("operating-system randomness source is unavailable"),
         }
     }
 }
@@ -109,7 +111,9 @@ impl<P: SecretKeyProvider> SecretStore<P> {
         let cipher = Aes256Gcm::new_from_slice(key.expose())
             .map_err(|_| SecretStoreError::KeyUnavailable)?;
         let mut nonce = [0u8; NONCE_BYTES];
-        OsRng.fill_bytes(&mut nonce);
+        OsRng
+            .try_fill_bytes(&mut nonce)
+            .map_err(|_| SecretStoreError::RandomnessUnavailable)?;
         let aad = associated_data(context);
         let ciphertext = cipher
             .encrypt(Nonce::from_slice(&nonce), Payload { msg: plaintext, aad: &aad })
