@@ -32,7 +32,7 @@ use axum::{
     extract::{Path, Query, Request, State},
     http::{header, HeaderName, HeaderValue, StatusCode},
     middleware::{self, Next},
-    response::{IntoResponse, Response},
+    response::{Html, IntoResponse, Response},
     routing::{get, post},
     Extension, Json, Router,
 };
@@ -44,6 +44,12 @@ use std::{
     time::Duration,
 };
 use tokio::{sync::Semaphore, task, time};
+
+const WORKBENCH_HTML: &str = include_str!("../ui/workbench.html");
+
+async fn workbench() -> Html<&'static str> {
+    Html(WORKBENCH_HTML)
+}
 
 const MAX_QUERY_TEXT_BYTES: usize = 256;
 const MAX_NODE_ID_BYTES: usize = 512;
@@ -713,6 +719,9 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
     };
 
     let mut router = Router::new()
+        .route("/workbench", get(workbench))
+        .route("/api/v1/projects/current", get(current_project))
+        .route("/api/v1/fbd/types", get(fbd_type_catalog))
         .route("/api/v1/projects/:project_id/tree/children", get(children))
         .route("/api/v1/projects/:project_id/tree/search", get(search))
         .route(
@@ -1090,6 +1099,32 @@ fn validate_limit(limit: usize) -> Result<(), ApiError> {
         return Err(ApiError::BadRequest("Limit must be between 1 and 500"));
     }
     Ok(())
+}
+
+async fn current_project(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_tree_scope(&principal)?;
+    let current = run_read(state.clone(), move || state.tree.current_project()).await?;
+    let Some((project_id, project_name)) = current else {
+        return Ok(Json(serde_json::json!({"available": false})));
+    };
+    require_project_access(&principal, &project_id)?;
+    Ok(Json(serde_json::json!({
+        "available": true,
+        "project_id": project_id,
+        "project_name": project_name
+    })))
+}
+
+async fn fbd_type_catalog(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+) -> Result<Json<Vec<avic_engineering_core::BlockTypeDescriptor>>, ApiError> {
+    require_tree_scope(&principal)?;
+    let catalog = run_read(state.clone(), move || Ok(state.tree.block_type_catalog())).await?;
+    Ok(Json(catalog))
 }
 
 async fn children(
@@ -1896,6 +1931,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn workbench_bootstrap_and_fbd_catalog_are_authenticated_rust_reads() {
+        let (app, _root) = fixture_router();
+        let response = authorized(app.clone())
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/projects/current")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let current: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(current["available"], true);
+        assert_eq!(current["project_id"], "site-a");
+        assert_eq!(current["project_name"], "Site A");
+
+        let response = authorized(app.clone())
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/fbd/types")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let catalog: Vec<serde_json::Value> = serde_json::from_slice(&body).unwrap();
+        assert!(catalog.iter().any(|item| item["type_id"] == "avic.logic.and"));
+        assert!(catalog.iter().any(|item| item["type_id"] == "avic.math.add"));
+        assert!(catalog.iter().all(|item| item["version"].as_u64().unwrap_or(0) > 0));
+        assert!(catalog.iter().all(|item| item["ports"].is_array()));
+
+        let response = app
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/v1/fbd/types")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
     async fn discovery_inbox_requires_driver_configure_scope() {
         let (app, _root) = fixture_router();
         let principal = EngineeringPrincipal::new(
@@ -2661,5 +2744,28 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn authenticated_workbench_route_serves_native_html_shell() {
+        let (app, _root) = fixture_router();
+        let response = authorized(app)
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/workbench")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 512 * 1024).await.unwrap();
+        let html = String::from_utf8(body.to_vec()).unwrap();
+        assert!(html.contains("<title>AVIC — Engineering Workbench</title>"));
+        assert!(html.contains("id=\"treeSearch\""));
+        assert!(html.contains("id=\"contextMenu\""));
+        assert!(html.contains("id=\"inspector\""));
+        assert!(html.contains("id=\"languageToggle\""));
     }
 }

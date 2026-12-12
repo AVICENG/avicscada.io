@@ -120,7 +120,8 @@ pub struct PortType {
     pub unit: Unit,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct PortDescriptor {
     pub id: String,
     pub direction: PortDirection,
@@ -128,7 +129,8 @@ pub struct PortDescriptor {
     pub cardinality: Option<InputCardinality>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct BlockTypeDescriptor {
     pub type_id: String,
     pub version: u32,
@@ -332,6 +334,11 @@ impl BlockTypeRegistry {
 
     pub fn get(&self, type_id: &str, version: u32) -> Option<&BlockTypeDescriptor> {
         self.descriptors.get(&(type_id.to_owned(), version))
+    }
+
+    /// Iterate over the canonical, versioned descriptors in deterministic key order.
+    pub fn descriptors(&self) -> impl Iterator<Item = &BlockTypeDescriptor> {
+        self.descriptors.values()
     }
 
     /// Validate an executable FBD graph, including required input completeness.

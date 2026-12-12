@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'web/engineering-tree/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/ui/workbench.html'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/tests/workbench-browser.test.mjs'
       - '.github/workflows/html5-engineering-tree-ci.yml'
   push:
     paths:
@@ -50,6 +52,16 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Run browser race regression
         run: node --test web/engineering-tree/tests/workbench-race.test.mjs
+      - name: Run Rust-hosted Workbench browser smoke
+        run: node --test AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/tests/workbench-browser.test.mjs
+      - name: Upload Rust Workbench screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: avic-rust-workbench-chromium
+          path: test-results/avic-rust-workbench.png
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload Modbus simulator Workbench screenshot
         if: always()
         uses: actions/upload-artifact@v4
@@ -65,6 +77,8 @@ jobs:
           test -s web/engineering-tree/tree.js
           test -s web/engineering-tree/README_RU.md
           test -s web/engineering-tree/tests/workbench-race.test.mjs
+          test -s AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/ui/workbench.html
+          test -s AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/tests/workbench-browser.test.mjs
       - name: Enforce Rust API-only frontend boundary
         run: |
           ! grep -R -nE 'import[[:space:]].*python|/api/.*python|subprocess|uvicorn|fastapi' web/engineering-tree
