@@ -24,7 +24,7 @@ File reviewed: `rust/avic-security-core/src/identity_store.rs`.
 ## Required remediation sequence
 
 - Complete and test the Rust SecretStore interface already started in `src/secret_store.rs`; verify nonce generation, key rotation, malformed-envelope handling, and authenticated context.
-- Implement a production key provider that keeps encryption keys outside the encrypted database: use OS-protected key storage (Windows DPAPI/CNG or an approved service identity; Linux kernel keyring/TPM-backed or a documented protected service key). Never store the wrapping key beside the ciphertext.
+- Complete the Windows DPAPI adapter with a persistent protected-blob backend and strict DACL enforcement; add a Linux key provider using kernel keyring/TPM-backed or a documented protected service key. Never store the wrapping key beside the ciphertext.
 - Add Windows DACL creation and verification for database, lock, temporary files, and parent directory; fail closed if ACLs are broader than the service identity and approved administrators.
 - Add Linux ownership/mode and symlink/reparse-point protections; avoid following attacker-controlled paths.
 - Test tampering, wrong key, missing key, nonce handling, rotation, permission denial, crash during atomic replace, and cross-platform recovery.
