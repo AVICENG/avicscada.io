@@ -64,7 +64,7 @@ impl LinuxKernelKeyProvider {
         let key = read_systemd_credential(credential_directory, key_id)?;
         match Self::open(key_id) {
             Ok(existing) => {
-                if existing.matches_bytes(&key) {
+                if existing.load_key(key_id)?.matches_bytes(&key) {
                     return Ok(());
                 }
                 return Err(SecretStoreError::KeyUnavailable);
@@ -74,7 +74,7 @@ impl LinuxKernelKeyProvider {
         }
         Self::provision_key(key_id, &key)?;
         let provisioned = Self::open(key_id)?;
-        if !provisioned.matches_bytes(&key) {
+        if !provisioned.load_key(key_id)?.matches_bytes(&key) {
             return Err(SecretStoreError::KeyUnavailable);
         }
         Ok(())
