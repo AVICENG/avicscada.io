@@ -1684,6 +1684,14 @@ pub enum HostControlOperation {
         station_id: String,
         driver_instance_id: String,
     },
+    /// Request a bounded BACnet/IP discovery from an already ACTIVE trusted instance.
+    DiscoverBacnet {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        request: crate::discovery_dispatch::BacnetDiscoveryRequest,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1887,6 +1895,64 @@ impl HostControlRequest {
                 return Err(HostControlError::UnknownOperation)
             }
             "start_driver_instance" if version == HOST_CONTROL_MUTATION_VERSION => {
+                return Err(HostControlError::InvalidPayload)
+            }
+            "discover_bacnet"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 8
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "low_device_instance",
+                        "high_device_instance",
+                        "timeout_ms",
+                        "max_devices",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let bounded_u32 = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_u64)
+                        .and_then(|value| u32::try_from(value).ok())
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let request = crate::discovery_dispatch::BacnetDiscoveryRequest {
+                    low_device_instance: bounded_u32("low_device_instance")?,
+                    high_device_instance: bounded_u32("high_device_instance")?,
+                    timeout_ms: bounded_u32("timeout_ms")?,
+                    max_devices: bounded_u32("max_devices")?,
+                };
+                request
+                    .validate()
+                    .map_err(|_| HostControlError::InvalidPayload)?;
+                HostControlOperation::DiscoverBacnet {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    request,
+                }
+            }
+            "discover_bacnet" if version == HOST_CONTROL_VERSION => {
+                return Err(HostControlError::UnknownOperation)
+            }
+            "discover_bacnet" if version == HOST_CONTROL_MUTATION_VERSION => {
                 return Err(HostControlError::InvalidPayload)
             }
             "stop_driver_instance"
@@ -2422,6 +2488,7 @@ impl HostControlRequest {
                 // state machine. Direct dispatch must never block or bypass it.
                 Err("staged_start_dispatch_required")
             }
+            HostControlOperation::DiscoverBacnet { .. } => Err("discovery_requires_owner_dispatch"),
             HostControlOperation::StopDriverInstance {
                 installation_id,
                 project_id,
@@ -2587,6 +2654,40 @@ mod dispatch_tests {
         }))
         .unwrap();
         HostControlRequest::parse(&bytes).unwrap()
+    }
+
+    #[test]
+    fn parses_only_bounded_bacnet_discovery_host_control_requests() {
+        let payload = serde_json::json!({
+            "installation_id":"install-1",
+            "project_id":"project-1",
+            "station_id":"station-1",
+            "driver_instance_id":"bacnet-1",
+            "low_device_instance":0,
+            "high_device_instance":4194303,
+            "timeout_ms":10000,
+            "max_devices":128
+        });
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "contract":HOST_CONTROL_CONTRACT,
+            "version":HOST_CONTROL_MUTATION_VERSION,
+            "request_id":"discovery-01",
+            "operation":"discover_bacnet",
+            "payload":payload
+        }))
+        .unwrap();
+        let parsed = HostControlRequest::parse(&bytes).unwrap();
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::DiscoverBacnet { .. }
+        ));
+
+        let mut invalid: Value = serde_json::from_slice(&bytes).unwrap();
+        invalid["payload"]["timeout_ms"] = Value::from(99);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&invalid).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
     }
 
     #[test]

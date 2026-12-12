@@ -14,6 +14,7 @@ pub mod control_protocol;
 pub mod control_sync;
 pub mod critical_event_journal;
 pub mod critical_event_store;
+pub mod discovery_dispatch;
 pub mod driver_admission;
 pub mod driver_instance;
 mod epoch;
@@ -2454,6 +2455,73 @@ impl WorkerSupervisor {
         self.enqueue_frame_with_response_timeout(
             &dispatch.worker_id,
             &frame,
+            DEFAULT_SEND_TIMEOUT,
+            response_timeout,
+        )?;
+        Ok(message_id)
+    }
+
+    /// Send a bounded BACnet/IP discovery request through the Supervisor's
+    /// sole outbound sequence allocator and correlated-response registry.
+    pub(crate) fn send_bacnet_discovery(
+        &mut self,
+        worker_id: &str,
+        generation: u64,
+        request: &discovery_dispatch::BacnetDiscoveryRequest,
+    ) -> Result<String, SupervisorError> {
+        request
+            .validate()
+            .map_err(|error| SupervisorError::Ipc(error.to_owned()))?;
+        if self.lifecycle_state(worker_id)? != WorkerLifecycleState::Ready {
+            return Err(SupervisorError::Ipc(
+                "BACnet discovery requires a READY Worker".to_owned(),
+            ));
+        }
+        let worker = self
+            .workers
+            .get(worker_id)
+            .ok_or_else(|| SupervisorError::UnknownWorker(worker_id.to_owned()))?;
+        if worker.generation().value() != generation {
+            return Err(SupervisorError::Ipc(
+                "BACnet discovery generation does not match active Worker".to_owned(),
+            ));
+        }
+        let sequence = worker
+            .outbound_sequence
+            .checked_add(1)
+            .ok_or_else(|| SupervisorError::Ipc("outbound IPC sequence overflow".to_owned()))?;
+        let scope = worker.spec.expected_scope.clone();
+        let seed = format!(
+            "bacnet-discovery:{worker_id}:{generation}:{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        );
+        let message_id = deterministic_uuid(&seed);
+        let frame = serde_json::json!({
+            "contract": "avic.driver.ipc",
+            "version": 1,
+            "message_id": message_id,
+            "kind": "discover",
+            "installation_id": scope.installation_id,
+            "project_id": scope.project_id,
+            "station_id": scope.station_id,
+            "driver_instance_id": scope.driver_instance_id,
+            "worker_id": scope.worker_id,
+            "generation": generation,
+            "sequence": sequence,
+            "sent_at": utc_rfc3339_now(),
+            "correlation_id": serde_json::Value::Null,
+            "payload": request.to_payload()
+        });
+        let bytes = serde_json::to_vec(&frame).map_err(|error| {
+            SupervisorError::Ipc(format!("discovery frame encode failed: {error}"))
+        })?;
+        let response_timeout = Duration::from_millis(u64::from(request.timeout_ms) + 1_500);
+        self.enqueue_frame_with_response_timeout(
+            worker_id,
+            &bytes,
             DEFAULT_SEND_TIMEOUT,
             response_timeout,
         )?;

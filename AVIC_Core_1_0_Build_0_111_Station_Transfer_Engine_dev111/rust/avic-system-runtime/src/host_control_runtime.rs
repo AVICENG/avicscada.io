@@ -8,14 +8,14 @@
 use crate::acquisition_dispatch::{AcquisitionDispatch, AcquisitionReadOutcome, WorkerReadProfile};
 use crate::acquisition_scheduler::AcquisitionTransport;
 use crate::host_control::{
-    host_control_error_response_bytes, HostControlError, HostControlOperation,
-    HostControlProvisioningDeps, HostControlRequest, StagedStartDriverInstance,
-    MAX_HOST_CONTROL_FRAME_BYTES,
+    host_control_error_response_bytes, host_control_success_response_bytes, HostControlError,
+    HostControlOperation, HostControlProvisioningDeps, HostControlRequest,
+    StagedStartDriverInstance, MAX_HOST_CONTROL_FRAME_BYTES, MAX_HOST_CONTROL_RESPONSE_BYTES,
 };
 use crate::host_generation_ledger::HostGenerationLedger;
 use crate::host_instance_table::HostInstanceState;
 use crate::host_instance_table::HostInstanceTable;
-use crate::ipc::IpcEnvelope;
+use crate::ipc::{IpcEnvelope, WorkerScope};
 use crate::worker_registry::WorkerRegistry;
 use crate::WorkerSupervisor;
 use serde_json::Value;
@@ -428,9 +428,35 @@ fn run_dispatcher_with_watchdog<F>(
     let mut pending_starts: BTreeMap<String, PendingStart> = BTreeMap::new();
     let mut pending_acquisition_reads: BTreeMap<(String, String), PendingAcquisitionRead> =
         BTreeMap::new();
+    let mut pending_discoveries: BTreeMap<(String, String), PendingDiscovery> = BTreeMap::new();
 
     'dispatcher: loop {
         let mut watchdog_events = watchdog_tick(&mut supervisor);
+        let fenced_workers: std::collections::BTreeSet<String> = watchdog_events
+            .iter()
+            .filter(|event| {
+                !matches!(
+                    event.action,
+                    crate::WatchdogAction::HeartbeatSent | crate::WatchdogAction::ProcessSpawned
+                )
+            })
+            .map(|event| event.worker_id.clone())
+            .collect();
+        let fenced_discoveries: Vec<(String, String)> = pending_discoveries
+            .keys()
+            .filter(|(worker_id, _)| fenced_workers.contains(worker_id))
+            .cloned()
+            .collect();
+        for key in fenced_discoveries {
+            if let Some(entry) = pending_discoveries.remove(&key) {
+                send_discovery_error(
+                    &entry.response,
+                    &entry.request_id,
+                    entry.version,
+                    "worker_session_fenced",
+                );
+            }
+        }
         let mut endpoint_fence_failure = None;
         if let Some(deps) = provisioning_deps.as_ref() {
             for event in &watchdog_events {
@@ -541,6 +567,7 @@ fn run_dispatcher_with_watchdog<F>(
                 instance_table,
                 deps,
                 &mut pending_acquisition_reads,
+                &mut pending_discoveries,
             );
         }
 
@@ -654,6 +681,119 @@ fn run_dispatcher_with_watchdog<F>(
                                     let _ = response.send(Ok(bytes));
                                 }
                             }
+                            HostControlOperation::DiscoverBacnet {
+                                installation_id,
+                                project_id,
+                                station_id,
+                                driver_instance_id,
+                                request: discovery_request,
+                            } => {
+                                if provisioning_deps.is_none() || generation_ledger.is_none() {
+                                    send_discovery_error(
+                                        &response,
+                                        &request_id,
+                                        version,
+                                        "driver_instance_provisioning_dependencies_unavailable",
+                                    );
+                                    continue;
+                                }
+                                let resolved = instance_table
+                                    .get(
+                                        &installation_id,
+                                        &project_id,
+                                        &station_id,
+                                        &driver_instance_id,
+                                    )
+                                    .and_then(|record| {
+                                        let active = record.active_session.as_ref()?;
+                                        if record.state != HostInstanceState::Active
+                                            || record.prepared.spec.expected_identity.driver_id
+                                                != "bacnet-ip"
+                                            || active.runtime_generation
+                                                != record.prepared.artifact_generation
+                                        {
+                                            return None;
+                                        }
+                                        Some((
+                                            record.prepared.spec.id.clone(),
+                                            record.prepared.spec.expected_scope.clone(),
+                                            active.runtime_generation,
+                                        ))
+                                    });
+                                let Some((worker_id, expected_scope, generation)) = resolved else {
+                                    send_discovery_error(
+                                        &response,
+                                        &request_id,
+                                        version,
+                                        "bacnet_discovery_requires_active_registered_instance",
+                                    );
+                                    continue;
+                                };
+                                if pending_discoveries
+                                    .keys()
+                                    .any(|(pending_worker, _)| pending_worker == &worker_id)
+                                    || pending_acquisition_reads
+                                        .keys()
+                                        .any(|(pending_worker, _)| pending_worker == &worker_id)
+                                {
+                                    send_discovery_error(
+                                        &response,
+                                        &request_id,
+                                        version,
+                                        "bacnet_discovery_worker_busy",
+                                    );
+                                    continue;
+                                }
+                                if supervisor.generation(&worker_id).ok() != Some(generation) {
+                                    send_discovery_error(
+                                        &response,
+                                        &request_id,
+                                        version,
+                                        "bacnet_discovery_generation_fence_mismatch",
+                                    );
+                                    continue;
+                                }
+                                match supervisor.send_bacnet_discovery(
+                                    &worker_id,
+                                    generation,
+                                    &discovery_request,
+                                ) {
+                                    Ok(message_id) => {
+                                        let key = (worker_id, message_id);
+                                        if pending_discoveries.contains_key(&key) {
+                                            send_discovery_error(
+                                                &response,
+                                                &request_id,
+                                                version,
+                                                "bacnet_discovery_request_collision",
+                                            );
+                                            continue;
+                                        }
+                                        let deadline = Instant::now()
+                                            + Duration::from_millis(
+                                                u64::from(discovery_request.timeout_ms) + 2_000,
+                                            );
+                                        pending_discoveries.insert(
+                                            key,
+                                            PendingDiscovery {
+                                                request_id,
+                                                version,
+                                                response,
+                                                expected_scope,
+                                                generation,
+                                                request: discovery_request,
+                                                deadline,
+                                            },
+                                        );
+                                    }
+                                    Err(_) => send_discovery_error(
+                                        &response,
+                                        &request_id,
+                                        version,
+                                        "bacnet_discovery_dispatch_rejected",
+                                    ),
+                                }
+                            }
                             operation => {
                                 let request = HostControlRequest {
                                     version,
@@ -721,6 +861,14 @@ fn run_dispatcher_with_watchdog<F>(
             )));
         }
     }
+    for (_key, entry) in pending_discoveries {
+        send_discovery_error(
+            &entry.response,
+            &entry.request_id,
+            entry.version,
+            "host_shutdown",
+        );
+    }
     // Dropping Supervisor here stops all owned workers on its sole owner thread.
 }
 
@@ -729,6 +877,26 @@ struct PendingAcquisitionRead {
     dispatch: AcquisitionDispatch,
     request_message_id: String,
     deadline: Instant,
+}
+
+struct PendingDiscovery {
+    request_id: String,
+    version: u64,
+    response: SyncSender<Result<Vec<u8>, HostControlError>>,
+    expected_scope: WorkerScope,
+    generation: u64,
+    request: crate::discovery_dispatch::BacnetDiscoveryRequest,
+    deadline: Instant,
+}
+
+fn send_discovery_error(
+    response: &SyncSender<Result<Vec<u8>, HostControlError>>,
+    request_id: &str,
+    version: u64,
+    code: &'static str,
+) {
+    let bytes = host_control_error_response_bytes(request_id, version, code);
+    let _ = response.send(Ok(bytes));
 }
 
 fn configured_timeout_ms(config: &Value) -> Option<u32> {
@@ -892,6 +1060,7 @@ fn pump_acquisition_dispatch(
     table: &crate::host_instance_table::HostInstanceTable,
     deps: &HostControlProvisioningDeps,
     pending: &mut BTreeMap<(String, String), PendingAcquisitionRead>,
+    pending_discoveries: &mut BTreeMap<(String, String), PendingDiscovery>,
 ) {
     if table.has_active_acquisition_plan() {
         match deps.runtime_client.expire_acquisition_jobs() {
@@ -908,6 +1077,15 @@ fn pump_acquisition_dispatch(
         match deps.runtime_client.poll_acquisition_jobs(8) {
             Ok(jobs) => {
                 for job in jobs {
+                    if pending_discoveries
+                        .keys()
+                        .any(|(pending_worker, _)| pending_worker == &job.worker_id)
+                    {
+                        let _ = deps
+                            .runtime_client
+                            .reject_acquisition_job(&job.task_id, job.dispatch_sequence);
+                        continue;
+                    }
                     let result = (|| {
                         let record = table
                             .get_by_worker_id(&job.worker_id)
@@ -965,10 +1143,32 @@ fn pump_acquisition_dispatch(
         }
     }
 
-    let workers: std::collections::BTreeSet<String> = pending
+    let now = Instant::now();
+    let expired: Vec<(String, String)> = pending_discoveries
+        .iter()
+        .filter(|(_, entry)| now >= entry.deadline)
+        .map(|(key, _)| key.clone())
+        .collect();
+    for key in expired {
+        if let Some(entry) = pending_discoveries.remove(&key) {
+            let bytes = host_control_error_response_bytes(
+                &entry.request_id,
+                entry.version,
+                "discovery_deadline_exceeded",
+            );
+            let _ = entry.response.send(Ok(bytes));
+        }
+    }
+
+    let mut workers: std::collections::BTreeSet<String> = pending
         .keys()
         .map(|(worker_id, _)| worker_id.clone())
         .collect();
+    workers.extend(
+        pending_discoveries
+            .keys()
+            .map(|(worker_id, _)| worker_id.clone()),
+    );
     for worker_id in workers {
         while let Ok(Some(body)) = supervisor.receive_frame(&worker_id, Duration::ZERO) {
             let envelope = match IpcEnvelope::parse(&body) {
@@ -979,6 +1179,45 @@ fn pump_acquisition_dispatch(
                 continue;
             };
             let key = (worker_id.clone(), correlation_id.to_owned());
+            if let Some(entry) = pending_discoveries.remove(&key) {
+                let result = crate::discovery_dispatch::validate_bacnet_discovery_reply(
+                    &body,
+                    &entry.expected_scope,
+                    entry.generation,
+                    correlation_id,
+                    &entry.request,
+                );
+                let response = match result {
+                    Ok(reply) => {
+                        let value = serde_json::json!({
+                            "devices": reply.devices,
+                            "complete": reply.complete,
+                            "overflow": reply.overflow,
+                            "elapsed_ms": reply.elapsed_ms,
+                            "generation": entry.generation,
+                        });
+                        let bytes = host_control_success_response_bytes(
+                            &entry.request_id,
+                            entry.version,
+                            value,
+                        );
+                        if bytes.len() <= MAX_HOST_CONTROL_RESPONSE_BYTES {
+                            bytes
+                        } else {
+                            host_control_error_response_bytes(
+                                &entry.request_id,
+                                entry.version,
+                                "discovery_response_too_large",
+                            )
+                        }
+                    }
+                    Err(code) => {
+                        host_control_error_response_bytes(&entry.request_id, entry.version, code)
+                    }
+                };
+                let _ = entry.response.send(Ok(response));
+                continue;
+            }
             let Some(entry) = pending.get(&key).cloned() else {
                 continue;
             };
