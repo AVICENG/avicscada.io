@@ -20,17 +20,18 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
   assert.match(html, /data-kind="\x27\+esc\(node\.kind\)\+\x27"/);
   assert.match(html, /\.tree-row \.glyph svg\{/);
   assert.doesNotMatch(html, /const icons=\{project:/);
-  assert.match(html, /id="navigatorTab" role="tab"/);
-  assert.match(html, /id="paletteTab" role="tab"/);
-  assert.match(html, /function setupSidebarTabs\(\)/);
+  assert.match(html, /<details class="wb-menu"><summary>File<\/summary>/);
+  assert.match(html, /<summary>Search<\/summary>/);
+  assert.match(html, /<summary>Window<\/summary>/);
+  assert.match(html, /id="avic-workbench-classic"/);
+  assert.match(html, /data-menu-action="open-project"/);
   assert.match(html, /Каталог типов пока не подключён к Engineering API/);
   assert.match(html, /id="themeToggle"/);
   assert.match(html, /body\[data-theme="dark"\]/);
   assert.match(html, /function applyTheme\(theme\)/);
-  assert.match(html, /id="avic-niagara-workbench-skin"/);
   assert.match(html, /\.workspace-tabs\{/);
   assert.match(html, /\.tree-row\.selected\{/);
-  assert.match(html, /--n4-toolbar:#e9edf2/);
+  assert.match(html, /grid-template-rows:25px 31px minmax\(0,1fr\) 22px/);
   assert.match(html, /body\[data-theme="dark"\] \.canvas/);
   const server = createServer((request, response) => {
     if (request.url === "/workbench") {
@@ -62,6 +63,9 @@ test("Rust-hosted Workbench renders and its core shell interactions work in Chro
       waitUntil: "domcontentloaded",
     });
     await page.locator(".shell").waitFor();
+    await page.locator(".wb-menu summary").first().click();
+    await page.locator("[data-menu-action=\"open-project\"]").click();
+    assert.equal(await page.locator("#projectId").evaluate((element) => element === document.activeElement), true);
 
     for (const selector of [
       ".menus",
