@@ -7,6 +7,9 @@ pub mod audit;
 pub mod certificate;
 pub mod identity;
 pub mod identity_store;
+
+#[cfg(target_os = "linux")]
+pub mod linux_key_provider;
 pub mod object_permissions;
 pub mod niagara_permissions;
 pub mod object_slot_security;
