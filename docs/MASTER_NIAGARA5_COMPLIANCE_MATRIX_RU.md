@@ -94,3 +94,54 @@
 - Не считать количество тестов самостоятельным показателем функциональной полноты.
 
 **Итог аудита:** текущая ветка main — очищенная основа/набор начальных срезов, а не готовая Rust+C+HTML платформа. Основной следующий блокирующий этап — Rust workspace + Supervisor + двунаправленный Worker IPC + Station Runtime.
+
+
+## Дополнение аудита Workbench — 2026-12-12
+
+**Проверенный базовый commit main:** `90ed3baf858ae89194e52d1f416ab904efe78a6a`  
+**Аудитная ветка:** `audit/niagara5-workbench-baseline`  
+**PR:** https://github.com/AVICENG/avicscada.io/pull/265
+
+### Найденная существующая UI-основа
+
+В main уже присутствуют:
+- `avic_core/ui/static/index.html` — основная оболочка и инженерное дерево.
+- `logic.html` — FBD/Wiresheet.
+- `pages.html` — редактор web pages.
+- `graphics.html` — графический редактор.
+- `repository.html` — repository страниц.
+- SVG-библиотека HVAC/ITP.
+
+Эти файлы сохраняются и развиваются на месте. Создавать параллельную Workbench-оболочку не требуется.
+
+### Проверка серверной интеграции
+
+Рекурсивное перечисление Git tree базового commit завершилось без truncation: 148 entries. В этом снимке найдены пять HTML UI-файлов, SVG-активы, три файла `avic-security-core` (Rust), небольшие C worker slices и документация. HTTP server/router/API implementation и application build manifest в этом снимке не обнаружены.
+
+UI вызывает API, среди прочего:
+- `/api/projects/tree`
+- `/api/network/interfaces`
+- `/api/alarms`, `/api/alarm-history`
+- `/api/stations/{id}/schedules`
+- `/api/stations/{id}/points/{id}/history`
+- `/api/platform/catalog`
+- `/api/engineering/points`
+
+Без исходников server/router нельзя подтвердить, что эти маршруты зарегистрированы и связаны с реальными сервисами. Все end-to-end claims остаются unverified.
+
+### Security boundary: точное состояние
+
+Rust `avic-security-core` содержит Argon2id password verification, opaque session/CSRF token primitives, durable user/session store и transport-agnostic login service. Его собственные комментарии прямо относят trusted HTTP middleware, MFA, audit delivery, SecretStore composition и first-admin bootstrap к отдельным слоям. RBAC role/permission enforcement по HTTP-маршрутам этим кодом не подтверждён.
+
+В аудитной ветке демонстрационный переключатель ролей заменён на `RBAC: НЕ ПОДКЛЮЧЁН`; это исключает ложное впечатление, что выбор роли ограничивает доступ. Это не реализация RBAC.
+
+### Влияние на проценты готовности
+
+Изменения PR #265 находятся вне `main`, поэтому **не повышают текущие проценты готовности main** по методике этой матрицы. UI geometry correction и source audit фиксируются как branch evidence; runtime/browser/API acceptance не запускались.
+
+### Следующий обязательный gate
+
+1. Определить фактический репозиторий/ветку, где находится Rust HTTP host и route composition, либо вернуть эти исходники в текущую рабочую сборку.
+2. Сопоставить каждый UI API call с конкретным handler, service, authorization guard и integration test.
+3. Только после этого подключать UI действия и проводить browser acceptance на работающей сборке.
+4. Не считать локальный login service доказательством RBAC: роли, permissions, object scopes, HTTP middleware, CSRF/cookie/origin policy и audit должны быть соединены и протестированы сквозным сценарием.
