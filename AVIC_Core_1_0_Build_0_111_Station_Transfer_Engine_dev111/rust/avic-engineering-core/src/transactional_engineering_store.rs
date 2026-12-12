@@ -198,7 +198,9 @@ impl TransactionalEngineeringStore {
         &self,
         registry: &BlockTypeRegistry,
     ) -> Result<CurrentEngineeringSecuritySnapshot, EngineeringSnapshotStoreError> {
-        let Some(manifest) = self.inner.load_current()
+        let Some(manifest) = self
+            .inner
+            .load_current()
             .map_err(EngineeringSnapshotStoreError::Transaction)?
         else {
             return Ok(None);
