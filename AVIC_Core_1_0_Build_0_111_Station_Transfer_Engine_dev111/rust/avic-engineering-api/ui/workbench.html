@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#f7f8fa">
 <title>AVIC — Engineering Workbench</title>
 <style>
+
 :root{color-scheme:light;--bg:#f5f6f8;--panel:#fff;--line:#dfe3e8;--ink:#202832;--muted:#687481;--soft:#f0f2f5;--select:#e8edf3;--blue:#315d86;--green:#39815c;--left:278px;--dock-height:230px;--splitter:5px}
 *{box-sizing:border-box}html,body{height:100%;margin:0}body{font:13px/1.4 "Segoe UI",Arial,sans-serif;color:var(--ink);background:var(--bg);overflow:hidden}button,input{font:inherit}button{color:inherit;cursor:pointer}.shell{height:100dvh;display:grid;grid-template-rows:52px 34px minmax(0,1fr) 25px;background:var(--bg)}
 .top{display:flex;align-items:center;gap:16px;padding:0 15px;background:var(--panel);border-bottom:1px solid var(--line)}.brand{display:flex;align-items:center;gap:9px;min-width:185px}.mark{width:29px;height:29px;border-radius:5px;background:#27394b;color:#fff;display:grid;place-items:center;font-weight:800;font-size:12px}.brand strong{font-size:14px;letter-spacing:.5px}.brand small{display:block;color:var(--muted);font-size:10px;letter-spacing:.3px}.menus{display:flex;align-items:center;gap:3px;flex:1}.menus button,.top-actions button,.toolbar button{border:0;background:transparent;padding:7px 9px;border-radius:4px}.menus button:hover,.top-actions button:hover,.toolbar button:hover{background:var(--soft)}.top-actions{display:flex;align-items:center;gap:4px}.user-dot{width:25px;height:25px;border-radius:50%;display:grid;place-items:center;background:#e9edf2;color:#44515e;font-weight:700}
@@ -171,10 +172,10 @@ body[data-theme="dark"] .home-footer small{color:#8e9ba6}
 body[data-theme="dark"] .home-footer>i{background:#3a4651}
 @media(max-width:760px){.home-workspace{padding:22px 16px}.home-heading{display:block}.home-state{display:inline-flex;margin-top:15px}.home-heading h1{font-size:22px}.home-tools{grid-template-columns:1fr}.home-section-note{display:none}.home-footer{gap:7px}.home-footer>i{min-width:8px}.home-footer small{display:none}}
 
-</style>
 
 
-<style id="avic-workbench-classic">
+/* ---- Consolidated legacy stylesheet 1 ---- */
+
 /* Canonical AVIC Workbench skin, rebuilt against the Niagara 4 desktop layout.
    One stylesheet owns the Workbench chrome; application data and commands remain Rust-owned. */
 :root{--bg:#c9cdd2;--panel:#f4f5f6;--line:#aeb5bd;--ink:#20262d;--muted:#606b76;--select:#c8dced;--accent:#2d6594;--surface-raised:#fff;--surface-header:#e5e8ec;--surface-work:#fff}
@@ -291,8 +292,10 @@ html,body,.shell,.body,.center,.pane,.left-pane,.canvas,.dock,.dock-content,
 .property-sheet-table tbody tr:hover{background:#e8f4fc!important}
 .status{background:#fff!important}
 #themeToggle{border:1px solid #cbd9e4!important;background:#f7fafc!important;color:#4a6277!important}
-</style>
-<style id="avic-property-sheet-view">
+
+
+/* ---- Consolidated legacy stylesheet 2 ---- */
+
 .property-sheet-view{height:100%;min-height:0;display:flex;flex-direction:column;background:#fff;color:#20262d;font-size:11px}
 .property-sheet-title{height:29px;flex:none;display:flex;align-items:center;gap:12px;padding:0 9px;background:linear-gradient(#f4f6f8,#e3e7eb);border-bottom:1px solid #aeb7c0}
 .property-sheet-title strong{font-size:12px}.property-sheet-title span{color:#697581;font-size:10px}
@@ -699,9 +702,10 @@ body[data-theme="dark"] .home-tool small{color:#bbb}
 body[data-theme="dark"] .home-project{background:#303030;border-color:#555}
 body[data-theme="dark"] .home-tool{background:#292929;border-color:#444}
 body[data-theme="dark"] .home-tool:hover{background:#383838}
-</style>
 
-<style id="avic-workbench-structure-v2">
+
+/* ---- Consolidated legacy stylesheet 3 ---- */
+
 :root{--left:268px;--dock-height:148px}
 .shell{grid-template-rows:25px 30px 22px minmax(0,1fr) 22px!important;background:#c9cdd2}
 .top{height:25px;min-height:25px;padding:0 7px;gap:12px;background:linear-gradient(#f7f8f9,#e2e5e8);border-bottom:1px solid #9fa7af}
@@ -789,8 +793,10 @@ body[data-theme="dark"] .home-tool:hover{background:#383838}
 .classic-nav .tree-row.selected{background:#c9deef!important;color:#173f60!important;outline-color:#a9c5dc!important}
 body[data-theme="dark"] .classic-nav .tree-row .glyph{filter:saturate(.9) brightness(1.2)}
 body[data-theme="dark"] .wb-menu:hover>summary,body[data-theme="dark"] .wb-menu[open]>summary{background:#344f68!important}
-</style>
-<style id="avic-niagara-classic-layout">
+
+
+/* ---- Consolidated legacy stylesheet 4 ---- */
+
 /* AVIC classic Workbench layout: fixed Nav above Palette, white workspace. */
 :root{--left:300px;--dock-height:190px;--avic-blue:#2476b8;--avic-line:#c7d0d8;--avic-ink:#263746}
 html,body,.shell{background:#fff!important;color:var(--avic-ink)}
@@ -848,8 +854,10 @@ html,body,.shell{background:#fff!important;color:var(--avic-ink)}
 .context-menu{background:#fff!important;border:1px solid #b8c9d6!important;border-radius:0!important}
 .context-menu button:hover{background:#e7f2fa!important}
 @media(max-width:760px){:root{--left:40vw}.left-pane .classic-side-head{font-size:10px}.left-pane .tree-row{font-size:10px}}
-</style>
-<style id="avic-nav-palette-splitter">
+
+
+/* ---- Consolidated legacy stylesheet 5 ---- */
+
 .left-pane{display:flex!important;flex-direction:column!important;min-height:0!important;overflow:hidden}
 #navigatorPanel{flex:0 0 var(--nav-height,58%)!important;min-height:80px!important;display:flex!important;flex-direction:column!important}
 #palettePanel{flex:1 1 0!important;min-height:75px!important;display:flex!important;flex-direction:column!important}
@@ -859,7 +867,10 @@ html,body,.shell{background:#fff!important;color:var(--avic-ink)}
 .nav-palette-splitter:focus-visible{outline:2px solid #3288c2;outline-offset:-2px}
 #navigatorPanel .tree{flex:1;min-height:0;overflow:auto}
 #palettePanel .palette-empty{flex:1;min-height:0;overflow:auto}
-</style><style id="avic-niagara-color-and-dock-refinement">
+
+
+/* ---- Consolidated legacy stylesheet 6 ---- */
+
 /* Reference pass: Niagara Workbench uses white surfaces, restrained chrome and meaningful icon/state color. */
 :root{--dock-height:230px;--avic-blue:#287db5;--avic-border:#c9cdd2;--avic-text:#252a30}
 html,body,.shell,.body,.center,.pane,.left-pane,.canvas,.dock,.dock-content,.home-workspace{background:#fff!important;color:var(--avic-text)!important}
@@ -898,7 +909,10 @@ html,body,.shell,.body,.center,.pane,.left-pane,.canvas,.dock,.dock-content,.hom
 .context-menu{background:#fff!important;border:1px solid #cbd1d6!important;box-shadow:0 3px 10px #0002!important;border-radius:0!important}
 .context-menu button:hover{background:#eaf3f9!important}
 @media(max-width:760px){.dock-splitter{height:10px!important;min-height:10px!important}.dock-splitter:after{left:calc(50% - 28px);width:56px}}
-</style><style id="avic-niagara-pane-final">
+
+
+/* ---- Consolidated legacy stylesheet 7 ---- */
+
 :root{--nav-height:58%;--left:300px;--dock-height:230px}
 .left-pane{display:flex!important;flex-direction:column!important;min-height:0!important;overflow:hidden!important;background:#fff!important}
 #navigatorPanel{display:flex!important;flex:0 0 var(--nav-height)!important;min-height:130px!important;overflow:hidden!important;border:0!important}
@@ -921,7 +935,10 @@ html,body,.shell,.body,.center,.pane,.left-pane,.canvas,.dock,.dock-content,.hom
 .toolbar #refresh{color:#287db5!important}.toolbar [data-view="logic"]{color:#8053a3!important}.toolbar [data-view="graphics"]{color:#299466!important}.toolbar [data-view="alarms"]{color:#d0443e!important}.toolbar [data-view="history"]{color:#2386a6!important}.toolbar [data-view="schedule"]{color:#b78328!important}.toolbar #toolbarProperties{color:#286eae!important}.toolbar #toolbarWatch{color:#288d69!important}
 .wb-menu-popup{background:#333!important;border:0!important;border-radius:0 6px 6px 6px!important;box-shadow:0 5px 12px #0005!important}
 .wb-menu-popup button{color:#fff!important}.wb-menu-popup button:hover{background:#ebebeb!important;color:#333!important}
-</style><style id="avic-tridium-inspired-final-pass">
+
+
+/* ---- Consolidated legacy stylesheet 8 ---- */
+
 /* Tridium theme architecture is split by UI surface: toolbar/menu, tree widgets, and HTML views. */
 :root{--avic-ink:#262626;--avic-line:#c9c9c9;--avic-blue:#287db5;--avic-toolbar:#ededed}
 html,body,.shell,.body,.center,.left-pane,.canvas,.dock,.dock-content{background:#fff!important;color:var(--avic-ink)!important}
@@ -953,7 +970,10 @@ html,body,.shell,.body,.center,.left-pane,.canvas,.dock,.dock-content{background
 .dock-tab.active{color:#176ca5!important;border-bottom:2px solid #287db5!important}
 .tree-row{border-radius:0!important}.tree-row.selected{background:#dcecf7!important;color:#164e78!important}
 .locator-bar,.status{background:#f4f4f4!important;color:#444!important}
-</style><style id="avic-workbench-pane-proportions">
+
+
+/* ---- Consolidated legacy stylesheet 9 ---- */
+
 :root{--left:250px;--dock-height:185px;--splitter:3px}
 .body{grid-template-columns:minmax(0,var(--left)) 3px minmax(0,1fr)!important;background:#fff!important}
 .body.sidebar-hidden{grid-template-columns:0 0 minmax(0,1fr)!important}
@@ -992,7 +1012,10 @@ html,body,.shell,.body,.center,.left-pane,.canvas,.dock,.dock-content{background
  .dock-head{height:30px!important;min-height:30px!important;padding:0 4px!important}
  .dock-tab{height:26px!important;padding:0 7px!important;font-size:11px!important}
 }
-</style><style id="avic-tridium-workbench-layout-correction">
+
+
+/* ---- Consolidated legacy stylesheet 10 ---- */
+
 :root{--left:250px;--dock-height:165px;--splitter:3px}
 .body.sidebar-hidden{grid-template-columns:0 0 minmax(0,1fr)!important}
 .left-pane{min-width:0!important;min-height:0!important}
@@ -1023,8 +1046,10 @@ html,body,.shell,.body,.center,.left-pane,.canvas,.dock,.dock-content{background
  .classic-side-head{font-size:10px!important;padding:0 4px!important}
  .side-control{width:17px!important;height:17px!important}
 }
-</style>
-<style id="avic-desktop-workbench-layout">
+
+
+/* ---- Consolidated legacy stylesheet 11 ---- */
+
 /* Laptop-first Workbench proportions. Mobile-specific collapse rules above are
    intentionally superseded: AVIC is an engineering desktop, not a phone UI. */
 :root{--left:320px;--dock-height:250px;--splitter:5px}
@@ -1036,6 +1061,34 @@ html,body{min-width:1180px;overflow:auto}
 .canvas{min-width:0;min-height:300px}
 .dock{min-height:180px}
 .top-actions{margin-left:auto}
+
+
+/* ---- Consolidated legacy stylesheet 12 ---- */
+
+/* AVIC DESKTOP WORKBENCH — final visual authority. Niagara-inspired, AVIC-owned tokens. */
+:root{color-scheme:light;--bg:#f1f2f3;--panel:#fff;--line:#bfc5cb;--ink:#242a30;--muted:#626d78;--soft:#edf1f4;--select:#cfe4f4;--blue:#2476b8;--green:#39865f;--left:300px;--dock-height:205px;--splitter:4px;--avic-toolbar:#ededed;--avic-border:#bfc5cb;--avic-text:#242a30;--avic-blue:#2476b8}
+html,body{height:100%;min-width:1180px;min-height:760px;margin:0;overflow:hidden}
+body{font-family:"Segoe UI",Tahoma,Arial,sans-serif;font-size:12px;line-height:1.35;color:var(--ink);background:#fff}
+.shell{height:100vh;min-height:760px;grid-template-rows:25px 30px 22px minmax(0,1fr) 22px!important;background:#fff}
+.top{height:25px;min-height:25px;padding:0 7px;gap:12px;background:linear-gradient(#fafafa,#e7e7e7);border-bottom:1px solid #b8bec4}
+.brand{min-width:115px;gap:7px}.brand strong{font-size:12px;letter-spacing:.25px}.brand small{font-size:9px}.mark{width:19px;height:19px;border-radius:0;background:#287db5;font-size:11px}
+.menus{gap:0}.menus button,.wb-menu>summary{padding:4px 8px;border-radius:0;font-size:12px}.wb-menu>summary{height:24px;display:flex;align-items:center;cursor:pointer;list-style:none}.wb-menu>summary::-webkit-details-marker{display:none}.wb-menu:hover>summary,.wb-menu[open]>summary{background:#dceaf5;color:#164e78}
+.wb-menu-popup{z-index:1100;background:#fff!important;color:#252a30!important;border:1px solid #aeb8c1!important;border-radius:0!important;box-shadow:0 3px 8px #0002!important}.wb-menu-popup button{color:#252a30!important;border-radius:0!important}.wb-menu-popup button:hover{background:#e5f1f9!important;color:#164e78!important}
+.toolbar{height:30px;min-height:30px;padding:0 6px;gap:3px;background:linear-gradient(#f7f7f7,#e9e9e9);border-bottom:1px solid #b9c0c6}.tool-button{width:25px;height:25px;display:inline-grid;place-items:center;padding:3px;border:1px solid transparent;background:transparent;color:#4b6173;border-radius:0}.tool-button:hover{border-color:#b8cbd9;background:#e4f1f9;color:#176ba4}.tool-button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:square;stroke-linejoin:miter}.tool-separator{height:18px;border-left:1px solid #c5cbd0;margin:0 3px}
+.body{min-height:0;grid-template-columns:minmax(230px,var(--left)) var(--splitter) minmax(0,1fr)!important;gap:0;background:#fff!important}.body.sidebar-hidden{grid-template-columns:0 0 minmax(0,1fr)!important}
+.left-pane{display:flex!important;flex-direction:column!important;min-width:0;min-height:0;overflow:hidden;background:#fff!important}#navigatorPanel{display:flex!important;flex:0 0 var(--nav-height,58%)!important;min-height:140px!important;flex-direction:column}#palettePanel{display:flex!important;flex:1 1 0!important;min-height:120px!important;flex-direction:column}#navigatorPanel[hidden],#palettePanel[hidden]{display:none!important}
+.classic-side-head{height:24px;min-height:24px;padding:0 6px;background:linear-gradient(#f5f6f7,#dfe3e6);border-bottom:1px solid #b6bec5;color:#263746;font-size:11px}.side-control{width:19px;height:19px;border:1px solid transparent;border-radius:0;background:transparent;color:#536879}.side-control:hover{border-color:#b8cbd9;background:#e4f1f9;color:#176ba4}
+.nav-palette-splitter,.classic-side-splitter{height:4px;min-height:4px;background:#d7dce0;border-top:1px solid #b9c1c8;border-bottom:1px solid #b9c1c8;cursor:row-resize}.nav-palette-splitter:hover,.nav-palette-splitter.dragging{background:#9fc4df}
+.tree-search,.palette-search{padding:4px 5px;background:#f1f3f5;border-bottom:1px solid #c6cdd3}.tree-search input,.palette-search input{height:22px;padding:2px 5px;border:1px solid #aeb8c1;border-radius:0;background:#fff;font-size:11px}.tree{padding:2px 0;overflow:auto;background:#fff}
+.tree-row{height:21px;min-height:21px;padding:1px 5px;gap:5px;border-radius:0;font-size:11px;color:#303941}.tree-row:hover{background:#edf5fa}.tree-row.selected{background:#cfe4f4;color:#164e78;outline:1px solid #a8cbe3;outline-offset:-1px}.tree-row .glyph{color:#52758f}.tree-row .glyph svg{stroke-width:1.7}.tree-row.selected .glyph{color:#176da8}.tree-row .kind{color:#7d8993}.tree-children{padding-left:14px}
+.context-menu{border:1px solid #aeb8c1!important;border-radius:0!important;box-shadow:0 3px 9px #0002!important}.context-menu button{border-radius:0!important}
+.center{min-width:0;min-height:0;grid-template-rows:29px minmax(300px,1fr) var(--splitter) minmax(180px,var(--dock-height))!important;background:#fff}.workspace-tabs{height:29px;min-height:29px;background:#ededed;border-bottom:1px solid #bfc5cb}.tab{padding:0 12px;border-right:1px solid #c9cdd2;font-size:11px;color:#53606b}.tab.active{background:#fff;color:#202a32;border-bottom:2px solid #2476b8}
+.canvas{min-width:0;min-height:300px;background:#fff!important;color:#202a30}.dock{min-height:180px;background:#fff!important}.dock-head{height:27px;min-height:27px;padding:0 5px;background:#ededed;border-bottom:1px solid #bfc5cb}.dock-tab{height:24px;padding:0 9px;border-radius:0;font-size:11px}.dock-tab.active{background:#fff;color:#176ca5;border-bottom:2px solid #2476b8}.dock-splitter{height:4px;min-height:4px;background:#d7dce0;border-top:1px solid #b9c1c8;border-bottom:1px solid #b9c1c8;cursor:row-resize}
+.pane-head{height:24px;min-height:24px;background:#ededed;border-bottom:1px solid #bfc5cb;border-radius:0;font-size:11px}.status{height:22px;min-height:22px;padding:0 7px;background:#ededed;border-top:1px solid #bfc5cb;color:#59636c;font-size:10px}.dot{width:7px;height:7px}
+button,input,select,textarea{border-radius:0}input:focus,button:focus-visible,select:focus-visible{outline:1px solid #398bc2;outline-offset:-1px}
+.quick button,.dm-actions button,.dm-toolbar,.dm-table-panel,.dm-advanced,.discovery-panel,.dm-driver-state{border-radius:0}.dm-shell{background:#fff;padding:12px 14px;gap:9px}.dm-toolbar,.dm-table-panel,.dm-advanced{border-color:#c3c9ce}.dm-table th,.watch-table th{background:#ededed;color:#46535e}.dm-table td,.watch-table td{border-bottom:1px solid #e1e4e7}.dm-table tbody tr:hover{background:#edf5fa}.dm-table tr.selected{background:#cfe4f4!important;color:#164e78}.dm-state{border-radius:0}.welcome-mark{border-radius:0;background:#f4f7f9;border-color:#c6d0d8}.selection-view{background:#fff}
+@media(max-width:1179px){html,body{min-width:1180px}.shell{min-width:1180px}}
+
 </style>
 
 </head>
