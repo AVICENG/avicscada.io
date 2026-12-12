@@ -22,6 +22,7 @@ use avic_engineering_core::{
 use avic_security_core::{
     audit::{AuditChain, AuditError, AuditEvent},
     identity_store::{IdentityStore, IdentityStoreError},
+    secret_store::{SecretKey, SecretKeyProvider, SecretStoreError},
 };
 use axum::{
     body::Body,
@@ -36,9 +37,9 @@ use std::{
     error::Error,
     fmt,
     net::{IpAddr, SocketAddr},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::net::TcpListener;
 
@@ -122,6 +123,8 @@ pub enum EngineeringHostError {
     Store(EngineeringSnapshotStoreError),
     NoCommittedSnapshot,
     Listener(std::io::Error),
+    TlsConfiguration(std::io::Error),
+    HttpsRequired,
     Serve(std::io::Error),
     Audit(AuditError),
 }
@@ -143,6 +146,8 @@ impl fmt::Display for EngineeringHostError {
                 "Engineering Host refuses to start without a committed configuration snapshot",
             ),
             Self::Listener(error) => write!(formatter, "Engineering Host listener failed: {error}"),
+            Self::TlsConfiguration(error) => write!(formatter, "Engineering Host TLS configuration failed: {error}"),
+            Self::HttpsRequired => formatter.write_str("This Engineering Host is configured for HTTPS only"),
             Self::Serve(error) => write!(formatter, "Engineering Host server failed: {error}"),
             Self::Audit(error) => write!(
                 formatter,
@@ -154,6 +159,12 @@ impl fmt::Display for EngineeringHostError {
 
 impl Error for EngineeringHostError {}
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HostTransportPolicy {
+    LoopbackDevelopment,
+    HttpsOnly,
+}
+
 /// Owns the verified configuration store and the lifecycle-managed Runtime
 /// registry used by the read-only Workbench API.
 pub struct EngineeringHost {
@@ -163,6 +174,7 @@ pub struct EngineeringHost {
     authenticator: Arc<dyn EngineeringAuthenticator>,
     audit: Arc<AuditChain>,
     bind_addr: SocketAddr,
+    transport_policy: HostTransportPolicy,
 }
 
 impl EngineeringHost {
@@ -178,7 +190,31 @@ impl EngineeringHost {
                 config.bind_addr.ip(),
             ));
         }
+        Self::open_with_policy(
+            config,
+            registry,
+            authenticator,
+            HostTransportPolicy::LoopbackDevelopment,
+        )
+    }
 
+    /// Open a Host whose network listener is HTTPS-only. Unlike `open`,
+    /// this permits a non-loopback bind address because `serve` is blocked
+    /// for this transport policy; callers must use `serve_https`.
+    pub fn open_https(
+        config: EngineeringHostConfig,
+        registry: BlockTypeRegistry,
+        authenticator: Arc<dyn EngineeringAuthenticator>,
+    ) -> Result<Self, EngineeringHostError> {
+        Self::open_with_policy(config, registry, authenticator, HostTransportPolicy::HttpsOnly)
+    }
+
+    fn open_with_policy(
+        config: EngineeringHostConfig,
+        registry: BlockTypeRegistry,
+        authenticator: Arc<dyn EngineeringAuthenticator>,
+        transport_policy: HostTransportPolicy,
+    ) -> Result<Self, EngineeringHostError> {
         let audit_path = config
             .store_root
             .join("audit")
@@ -203,6 +239,7 @@ impl EngineeringHost {
             authenticator,
             audit,
             bind_addr: config.bind_addr,
+            transport_policy,
         })
     }
 
@@ -245,9 +282,10 @@ impl EngineeringHost {
         ))
     }
 
-    /// Serve only on the configured loopback interface. Remote exposure is
-    /// intentionally delegated to a separately managed TLS reverse proxy.
+    /// Serve plaintext HTTP only for the explicitly loopback-only development mode.
+    /// HTTPS-only hosts cannot fall back to this method.
     pub async fn serve(&self) -> Result<(), EngineeringHostError> {
+        ensure_plaintext_allowed(self.transport_policy)?;
         let listener = TcpListener::bind(self.bind_addr)
             .await
             .map_err(EngineeringHostError::Listener)?;
@@ -256,6 +294,53 @@ impl EngineeringHost {
             .await
             .map_err(EngineeringHostError::Serve)
     }
+
+    /// Serve the Workbench and API over native TLS using a PEM certificate
+    /// chain and matching private key. TLS configuration errors fail startup.
+    /// The Rustls default protocol set permits TLS 1.2 and TLS 1.3 only.
+    pub async fn serve_https(
+        &self,
+        certificate_chain: impl AsRef<Path>,
+        private_key: impl AsRef<Path>,
+    ) -> Result<(), EngineeringHostError> {
+        let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(
+            certificate_chain,
+            private_key,
+        )
+        .await
+        .map_err(EngineeringHostError::TlsConfiguration)?;
+
+        let handle = axum_server::Handle::new();
+        let shutdown_handle = handle.clone();
+        tokio::spawn(async move {
+            shutdown_signal().await;
+            shutdown_handle.graceful_shutdown(Some(Duration::from_secs(30)));
+        });
+
+        let app = self.router().layer(middleware::from_fn(add_https_security_headers));
+        axum_server::tls_rustls::bind_rustls(self.bind_addr, tls)
+            .handle(handle)
+            .serve(app.into_make_service())
+            .await
+            .map_err(EngineeringHostError::Serve)
+    }
+}
+
+fn ensure_plaintext_allowed(policy: HostTransportPolicy) -> Result<(), EngineeringHostError> {
+    if policy == HostTransportPolicy::HttpsOnly {
+        Err(EngineeringHostError::HttpsRequired)
+    } else {
+        Ok(())
+    }
+}
+
+async fn add_https_security_headers(request: Request<Body>, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    response.headers_mut().insert(
+        HeaderName::from_static("strict-transport-security"),
+        HeaderValue::from_static("max-age=31536000"),
+    );
+    response
 }
 
 const WORKBENCH_HTML: &str = include_str!("../../../../web/engineering-tree/index.html");
@@ -458,6 +543,25 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use tower::ServiceExt;
 
+    struct HostTestKeys;
+
+    impl SecretKeyProvider for HostTestKeys {
+        fn active_key(&self) -> Result<SecretKey, SecretStoreError> {
+            SecretKey::new("host-test-key", [0xA5; 32])
+        }
+
+        fn key_by_id(&self, key_id: &str) -> Result<SecretKey, SecretStoreError> {
+            if key_id != "host-test-key" {
+                return Err(SecretStoreError::KeyUnavailable);
+            }
+            self.active_key()
+        }
+    }
+
+    fn encrypted_test_identity_store(path: PathBuf) -> IdentityStore {
+        IdentityStore::open_encrypted(path, Arc::new(HostTestKeys), "host-test-installation").unwrap()
+    }
+
     struct RejectAll;
 
     impl EngineeringAuthenticator for RejectAll {
@@ -472,7 +576,7 @@ mod tests {
     #[test]
     fn identity_store_authenticator_accepts_only_valid_bearer_sessions_and_grants_no_access() {
         let directory = tempfile::tempdir().unwrap();
-        let identities = IdentityStore::open(directory.path().join("identity/identity.json")).unwrap();
+        let identities = encrypted_test_identity_store(directory.path().join("identity/identity.db"));
         identities.create_user(
             "user-1", "engineer.one", "Engineer One",
             "IndustrialAVIC2026", "2026-12-12T00:00:00Z",
@@ -731,4 +835,34 @@ mod tests {
         );
         assert_eq!(audit.verify().unwrap().records, 1);
     }
+ 
+    #[test]
+    fn https_only_transport_policy_rejects_plaintext_http() {
+        assert!(matches!(
+            ensure_plaintext_allowed(HostTransportPolicy::HttpsOnly),
+            Err(EngineeringHostError::HttpsRequired)
+        ));
+    }
+
+    #[test]
+    fn loopback_development_policy_allows_only_the_development_http_path() {
+        assert!(ensure_plaintext_allowed(HostTransportPolicy::LoopbackDevelopment).is_ok());
+    }
+
+    #[tokio::test]
+    async fn https_security_middleware_adds_hsts_header() {
+        let app = Router::new()
+            .route("/", get(|| async { StatusCode::OK }))
+            .layer(middleware::from_fn(add_https_security_headers));
+        let response = app
+            .oneshot(Request::new(Body::empty()))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get("strict-transport-security").unwrap(),
+            "max-age=31536000"
+        );
+    }
+
 }

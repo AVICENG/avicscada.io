@@ -8,11 +8,13 @@
 use crate::{
     identity::{hash_password, PasswordHashRecord},
     rbac::{role_permissions, Scope},
+    secret_store::{EncryptedSecret, SecretKeyProvider, SecretStore, SecretStoreError},
 };
 use fs2::FileExt;
 use rand_core::{OsRng, RngCore};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -21,12 +23,15 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{atomic::{AtomicU64, Ordering}, Arc},
 };
 
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 const DATABASE_SCHEMA_VERSION: u16 = 1;
+const ENCRYPTED_DATABASE_MAGIC: &[u8; 8] = b"AVICIDB1";
+const IDENTITY_DATABASE_CONTEXT_PREFIX: &str = "avic/identity-store/v1/";
 const MAX_DATABASE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_ENCRYPTED_DATABASE_BYTES: u64 = 80 * 1024 * 1024;
 const MAX_USERS: usize = 100_000;
 const MAX_ROLE_ASSIGNMENTS: usize = 500_000;
 const MAX_SESSIONS: usize = 500_000;
@@ -140,6 +145,8 @@ pub enum IdentityStoreError {
     UserDisabled,
     RevisionExhausted,
     PasswordHash,
+    RandomnessUnavailable,
+    Encryption(SecretStoreError),
 }
 
 impl fmt::Display for IdentityStoreError {
@@ -160,11 +167,19 @@ impl fmt::Display for IdentityStoreError {
             Self::UserDisabled => formatter.write_str("user account is disabled"),
             Self::RevisionExhausted => formatter.write_str("identity database revision exhausted"),
             Self::PasswordHash => formatter.write_str("stored password hash is invalid"),
+            Self::RandomnessUnavailable => formatter.write_str("operating-system randomness source is unavailable"),
+            Self::Encryption(error) => write!(formatter, "identity database encryption failed: {error}"),
         }
     }
 }
 
 impl Error for IdentityStoreError {}
+
+impl From<SecretStoreError> for IdentityStoreError {
+    fn from(error: SecretStoreError) -> Self {
+        Self::Encryption(error)
+    }
+}
 
 impl From<std::io::Error> for IdentityStoreError {
     fn from(error: std::io::Error) -> Self {
@@ -190,7 +205,13 @@ impl StoreLock {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(0x20000); // O_NOFOLLOW: reject lock-file symlinks.
+        }
         let file = options.open(lock_path)?;
+        verify_private_file_permissions(&file.metadata()?)?;
         file.lock_exclusive()?;
         Ok(Self(file))
     }
@@ -270,21 +291,172 @@ impl ScopedPrincipal {
     }
 }
 
+struct IdentityStoreCrypto {
+    secrets: SecretStore<Arc<dyn SecretKeyProvider>>,
+    context: String,
+}
+
+impl fmt::Debug for IdentityStoreCrypto {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("IdentityStoreCrypto").field("context", &self.context).finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct IdentityStore {
     path: PathBuf,
+    crypto: Option<Arc<IdentityStoreCrypto>>,
 }
 
 impl IdentityStore {
-    /// Open an existing database or atomically initialize an empty v1 database.
-    /// The caller must provide a dedicated private parent directory. Existing
-    /// directory permissions are never changed as a side effect of opening.
-    /// A corrupt or newer database is never reset or silently downgraded.
+    /// Test-only legacy plaintext fixture. Production builds cannot open or create plaintext stores.
+    #[cfg(test)]
     pub fn open(path: impl Into<PathBuf>) -> Result<Self, IdentityStoreError> {
         let path = path.into();
         let parent = path.parent().ok_or(IdentityStoreError::InvalidField("path"))?;
         fs::create_dir_all(parent)?;
-        let store = Self { path };
+        let store = Self { path, crypto: None };
+        let _lock = StoreLock::acquire(&store.path)?;
+        if store.path.exists() {
+            store.load_unlocked()?;
+        } else {
+            store.write_unlocked(&IdentityDatabase::default(), true)?;
+        }
+        Ok(store)
+    }
+
+    /// Explicitly migrate a legacy plaintext database to encrypted storage.
+    /// A durable, mode-restricted backup is created first and retained after success.
+    /// The source is replaced only after the encrypted envelope has been decrypted,
+    /// byte-compared, and validated successfully.
+    pub fn migrate_plaintext_to_encrypted(
+        path: impl Into<PathBuf>,
+        backup_path: impl Into<PathBuf>,
+        keys: Arc<dyn SecretKeyProvider>,
+        installation_id: &str,
+    ) -> Result<(), IdentityStoreError> {
+        validate_identifier("installation_id", installation_id)?;
+        let path = path.into();
+        let backup_path = backup_path.into();
+        if path == backup_path {
+            return Err(IdentityStoreError::InvalidField("backup_path"));
+        }
+        let parent = path.parent().ok_or(IdentityStoreError::InvalidField("path"))?;
+        let backup_parent = backup_path.parent().ok_or(IdentityStoreError::InvalidField("backup_path"))?;
+        if !parent.exists() || !backup_parent.exists()
+            || fs::canonicalize(parent)? != fs::canonicalize(backup_parent)?
+        {
+            return Err(IdentityStoreError::InvalidField("migration_parent"));
+        }
+
+        let _lock = StoreLock::acquire(&path)?;
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(0x20000);
+        }
+        let mut source = options.open(&path)?;
+        verify_private_file_permissions(&source.metadata()?)?;
+        let metadata = source.metadata()?;
+        if metadata.len() > MAX_DATABASE_BYTES {
+            return Err(IdentityStoreError::Corrupt("legacy database exceeds size limit"));
+        }
+        let mut plaintext = Zeroizing::new(Vec::with_capacity(metadata.len() as usize));
+        source.read_to_end(&mut plaintext)?;
+        if plaintext.starts_with(ENCRYPTED_DATABASE_MAGIC) {
+            return Err(IdentityStoreError::Corrupt("database is already encrypted"));
+        }
+        let database: IdentityDatabase = serde_json::from_slice(plaintext.as_slice())?;
+        validate_database(&database)?;
+
+        let mut backup_options = OpenOptions::new();
+        backup_options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            backup_options.mode(0o600);
+        }
+        let mut backup = backup_options.open(&backup_path)?;
+        backup.write_all(plaintext.as_slice())?;
+        backup.sync_all()?;
+        drop(backup);
+
+        let mut backup_read_options = OpenOptions::new();
+        backup_read_options.read(true);
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            backup_read_options.custom_flags(0x20000);
+        }
+        let mut backup_check = backup_read_options.open(&backup_path)?;
+        verify_private_file_permissions(&backup_check.metadata()?)?;
+        let mut backup_bytes = Zeroizing::new(Vec::new());
+        backup_check.read_to_end(&mut backup_bytes)?;
+        if backup_bytes.as_slice() != plaintext.as_slice() {
+            return Err(IdentityStoreError::Corrupt("migration backup verification mismatch"));
+        }
+        let backup_database: IdentityDatabase = serde_json::from_slice(backup_bytes.as_slice())?;
+        validate_database(&backup_database)?;
+        sync_directory(backup_parent)?;
+
+        let context = format!("{IDENTITY_DATABASE_CONTEXT_PREFIX}{installation_id}");
+        let key_provider = keys.clone();
+        let secret_store = SecretStore::new(keys);
+        let envelope = secret_store.seal(&context, plaintext.as_slice())?;
+        let serialized = serde_json::to_vec(&envelope)?;
+        let mut encrypted = Vec::with_capacity(ENCRYPTED_DATABASE_MAGIC.len() + serialized.len());
+        encrypted.extend_from_slice(ENCRYPTED_DATABASE_MAGIC);
+        encrypted.extend_from_slice(&serialized);
+
+        let reopened: EncryptedSecret = serde_json::from_slice(&encrypted[ENCRYPTED_DATABASE_MAGIC.len()..])?;
+        let decrypted = secret_store.open(&context, &reopened)?;
+        if decrypted.as_slice() != plaintext.as_slice() {
+            return Err(IdentityStoreError::Corrupt("encrypted migration verification mismatch"));
+        }
+        let verified: IdentityDatabase = serde_json::from_slice(decrypted.as_slice())?;
+        validate_database(&verified)?;
+
+        // Windows may reject replacement while the legacy source or verified backup
+        // still has an open handle. The exclusive StoreLock remains held, so
+        // closing these read handles does not release the migration lock.
+        drop(backup_check);
+        drop(source);
+
+        atomic_replace(&path, &encrypted, false)?;
+
+        let encrypted_store = IdentityStore {
+            path,
+            crypto: Some(Arc::new(IdentityStoreCrypto {
+                secrets: SecretStore::new(key_provider),
+                context,
+            })),
+        };
+        encrypted_store.load_unlocked()?;
+        Ok(())
+    }
+
+    /// Open an encrypted IdentityStore. Existing plaintext JSON is rejected;
+    /// callers must use the explicit migration workflow rather than silently
+    /// accepting or rewriting legacy data.
+    pub fn open_encrypted(
+        path: impl Into<PathBuf>,
+        keys: Arc<dyn SecretKeyProvider>,
+        installation_id: &str,
+    ) -> Result<Self, IdentityStoreError> {
+        validate_identifier("installation_id", installation_id)?;
+        let path = path.into();
+        let parent = path.parent().ok_or(IdentityStoreError::InvalidField("path"))?;
+        fs::create_dir_all(parent)?;
+        let context = format!("{IDENTITY_DATABASE_CONTEXT_PREFIX}{installation_id}");
+        let store = Self {
+            path,
+            crypto: Some(Arc::new(IdentityStoreCrypto {
+                secrets: SecretStore::new(keys),
+                context,
+            })),
+        };
         let _lock = StoreLock::acquire(&store.path)?;
         if store.path.exists() {
             store.load_unlocked()?;
@@ -485,12 +657,14 @@ impl IdentityStore {
             .ok_or(IdentityStoreError::InvalidField("session_ttl"))?;
         let absolute_expires_at_unix = now_unix.checked_add(absolute_ttl_secs)
             .ok_or(IdentityStoreError::InvalidField("session_ttl"))?;
-        let mut token_bytes = [0u8; 32];
-        let mut session_bytes = [0u8; 16];
-        OsRng.fill_bytes(&mut token_bytes);
-        OsRng.fill_bytes(&mut session_bytes);
-        let token = hex_encode(&token_bytes);
-        let session_id = hex_encode(&session_bytes);
+        let mut token_bytes = Zeroizing::new([0u8; 32]);
+        let mut session_bytes = Zeroizing::new([0u8; 16]);
+        OsRng.try_fill_bytes(&mut token_bytes[..])
+            .map_err(|_| IdentityStoreError::RandomnessUnavailable)?;
+        OsRng.try_fill_bytes(&mut session_bytes[..])
+            .map_err(|_| IdentityStoreError::RandomnessUnavailable)?;
+        let token = hex_encode(&token_bytes[..]);
+        let session_id = hex_encode(&session_bytes[..]);
         let token_sha256 = hex_encode(&Sha256::digest(token.as_bytes()));
 
         let _lock = StoreLock::acquire(&self.path)?;
@@ -689,14 +863,35 @@ impl IdentityStore {
     }
 
     fn load_unlocked(&self) -> Result<IdentityDatabase, IdentityStoreError> {
-        let metadata = fs::metadata(&self.path)?;
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(0x20000); // O_NOFOLLOW: reject database symlinks.
+        }
+        let mut file = options.open(&self.path)?;
+        let metadata = file.metadata()?;
         verify_private_file_permissions(&metadata)?;
-        if metadata.len() > MAX_DATABASE_BYTES {
+        let maximum_file_size = if self.crypto.is_some() { MAX_ENCRYPTED_DATABASE_BYTES } else { MAX_DATABASE_BYTES };
+        if metadata.len() > maximum_file_size {
             return Err(IdentityStoreError::Corrupt("database exceeds size limit"));
         }
         let mut bytes = Vec::with_capacity(metadata.len() as usize);
-        File::open(&self.path)?.read_to_end(&mut bytes)?;
-        let database: IdentityDatabase = serde_json::from_slice(&bytes)?;
+        file.read_to_end(&mut bytes)?;
+        let database_bytes = if let Some(crypto) = &self.crypto {
+            if !bytes.starts_with(ENCRYPTED_DATABASE_MAGIC) {
+                return Err(IdentityStoreError::Corrupt("plaintext identity database requires explicit migration"));
+            }
+            let envelope: EncryptedSecret = serde_json::from_slice(&bytes[ENCRYPTED_DATABASE_MAGIC.len()..])?;
+            crypto.secrets.open(&crypto.context, &envelope)?
+        } else {
+            if bytes.starts_with(ENCRYPTED_DATABASE_MAGIC) {
+                return Err(IdentityStoreError::Corrupt("encrypted identity database requires open_encrypted"));
+            }
+            Zeroizing::new(bytes)
+        };
+        let database: IdentityDatabase = serde_json::from_slice(database_bytes.as_slice())?;
         validate_database(&database)?;
         Ok(database)
     }
@@ -713,11 +908,20 @@ impl IdentityStore {
         database: &IdentityDatabase,
         create_new: bool,
     ) -> Result<(), IdentityStoreError> {
-        let bytes = serde_json::to_vec(database)?;
+        let bytes = Zeroizing::new(serde_json::to_vec(database)?);
         if bytes.len() as u64 > MAX_DATABASE_BYTES {
             return Err(IdentityStoreError::InvalidField("database_capacity"));
         }
-        atomic_replace(&self.path, &bytes, create_new)
+        if let Some(crypto) = &self.crypto {
+            let envelope = crypto.secrets.seal(&crypto.context, bytes.as_slice())?;
+            let serialized = serde_json::to_vec(&envelope)?;
+            let mut encrypted = Vec::with_capacity(ENCRYPTED_DATABASE_MAGIC.len() + serialized.len());
+            encrypted.extend_from_slice(ENCRYPTED_DATABASE_MAGIC);
+            encrypted.extend_from_slice(&serialized);
+            atomic_replace(&self.path, &encrypted, create_new)
+        } else {
+            atomic_replace(&self.path, bytes.as_slice(), create_new)
+        }
     }
 }
 
@@ -930,20 +1134,65 @@ fn sync_directory(path: &Path) -> Result<(), IdentityStoreError> {
     Ok(())
 }
 
-#[cfg(windows)]
-fn sync_directory(_path: &Path) -> Result<(), IdentityStoreError> { Ok(()) }
+#[cfg(all(windows, test))]
+fn sync_directory(_path: &Path) -> Result<(), IdentityStoreError> {
+    // Test fixtures do not establish production durability semantics.
+    Ok(())
+}
+
+#[cfg(all(windows, not(test)))]
+fn sync_directory(_path: &Path) -> Result<(), IdentityStoreError> {
+    // Do not report a durable commit when the Windows directory-flush
+    // implementation has not been established and tested.
+    Err(IdentityStoreError::Corrupt(
+        "identity store is unavailable: native Windows directory durability is not implemented",
+    ))
+}
 
 #[cfg(unix)]
 fn verify_private_file_permissions(metadata: &fs::Metadata) -> Result<(), IdentityStoreError> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    if !metadata.is_file() {
+        return Err(IdentityStoreError::Corrupt("identity store path is not a regular file"));
+    }
     if metadata.permissions().mode() & 0o077 != 0 {
         return Err(IdentityStoreError::Corrupt("identity database permissions are too broad"));
+    }
+
+    // Compare the opened inode owner with the effective service UID. This
+    // avoids trusting a path-level metadata check that can race with replacement.
+    extern "C" {
+        fn geteuid() -> u32;
+    }
+    // SAFETY: geteuid has no arguments and returns the process effective UID.
+    let effective_uid = unsafe { geteuid() };
+    if metadata.uid() != effective_uid {
+        return Err(IdentityStoreError::Corrupt("identity store file owner does not match service user"));
     }
     Ok(())
 }
 
-#[cfg(not(unix))]
-fn verify_private_file_permissions(_metadata: &fs::Metadata) -> Result<(), IdentityStoreError> { Ok(()) }
+// Unit tests may use temporary, test-owned files on non-Unix hosts. This
+// exception is compiled only into test binaries and is never present in the
+// production library.
+#[cfg(all(not(unix), test))]
+fn verify_private_file_permissions(metadata: &fs::Metadata) -> Result<(), IdentityStoreError> {
+    if !metadata.is_file() {
+        return Err(IdentityStoreError::Corrupt("identity store path is not a regular file"));
+    }
+    Ok(())
+}
+
+// Windows production must fail closed until handle-based owner/SID and DACL
+// verification is implemented. A permissive success here would make encrypted
+// database contents replaceable by an untrusted local principal.
+#[cfg(all(not(unix), not(test)))]
+fn verify_private_file_permissions(_metadata: &fs::Metadata) -> Result<(), IdentityStoreError> {
+    Err(IdentityStoreError::Corrupt(
+        "identity store is unavailable: native Windows owner and DACL verification is not implemented",
+    ))
+}
 
 #[cfg(test)]
 mod tests {
@@ -975,6 +1224,45 @@ mod tests {
             "user-1", "Engineer.One", "Engineer One",
             "IndustrialAVIC2026", "2026-12-11T00:00:00Z",
         ).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn accepts_private_identity_files_owned_by_the_service_user() {
+        let (_directory, store) = store();
+        let metadata = fs::metadata(&store.path).unwrap();
+        assert!(verify_private_file_permissions(&metadata).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_non_regular_identity_store_paths() {
+        let directory = tempdir().unwrap();
+        assert!(IdentityStore::open(directory.path()).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn rejects_database_symlink_without_following_it() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let directory = tempdir().unwrap();
+        let target = directory.path().join("target.json");
+        fs::write(&target, b"{}").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&target, directory.path().join("identity.json")).unwrap();
+        assert!(IdentityStore::open(directory.path().join("identity.json")).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn rejects_lock_symlink_without_following_it() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let directory = tempdir().unwrap();
+        let target = directory.path().join("lock-target");
+        File::create(&target).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&target, directory.path().join("identity.json.lock")).unwrap();
+        assert!(IdentityStore::open(directory.path().join("identity.json")).is_err());
     }
 
     #[test]
@@ -1177,5 +1465,166 @@ mod tests {
         let reopened = IdentityStore::open(directory.path().join("identity.json")).unwrap();
         assert_eq!(reopened.role_assignments_for_user("user-1").unwrap().len(), 1);
         assert!(reopened.verify_password("Engineer.One", "IndustrialAVIC2026").unwrap());
+    }
+
+
+    struct IdentityTestKeys;
+
+    impl SecretKeyProvider for IdentityTestKeys {
+        fn active_key(&self) -> Result<crate::secret_store::SecretKey, SecretStoreError> {
+            crate::secret_store::SecretKey::new("identity-test-key", [0x5Au8; 32])
+        }
+
+        fn key_by_id(&self, key_id: &str) -> Result<crate::secret_store::SecretKey, SecretStoreError> {
+            if key_id != "identity-test-key" {
+                return Err(SecretStoreError::KeyUnavailable);
+            }
+            self.active_key()
+        }
+    }
+
+    fn encrypted_store(path: PathBuf) -> Result<IdentityStore, IdentityStoreError> {
+        IdentityStore::open_encrypted(path, Arc::new(IdentityTestKeys), "installation-test")
+    }
+
+    #[test]
+    fn encrypted_identity_store_persists_ciphertext_and_reopens() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("identity.db");
+        let store = encrypted_store(path.clone()).unwrap();
+        create_user(&store);
+        drop(store);
+
+        let raw = fs::read(&path).unwrap();
+        assert!(raw.starts_with(ENCRYPTED_DATABASE_MAGIC));
+        assert!(!raw.windows(b"Engineer.One".len()).any(|w| w == b"Engineer.One"));
+        assert!(!raw.windows(b"IndustrialAVIC2026".len()).any(|w| w == b"IndustrialAVIC2026"));
+
+        let reopened = encrypted_store(path).unwrap();
+        assert!(reopened.verify_password("Engineer.One", "IndustrialAVIC2026").unwrap());
+        assert_eq!(reopened.list_users().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn encrypted_open_rejects_legacy_plaintext_without_modifying_it() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("identity.json");
+        let legacy = IdentityStore::open(&path).unwrap();
+        create_user(&legacy);
+        drop(legacy);
+        let before = fs::read(&path).unwrap();
+
+        assert!(matches!(
+            encrypted_store(path.clone()),
+            Err(IdentityStoreError::Corrupt("plaintext identity database requires explicit migration"))
+        ));
+        assert_eq!(fs::read(path).unwrap(), before);
+    }
+
+    #[test]
+    fn encrypted_identity_store_tampering_fails_closed() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("identity.db");
+        let store = encrypted_store(path.clone()).unwrap();
+        create_user(&store);
+        drop(store);
+
+        let mut raw = fs::read(&path).unwrap();
+        let last = raw.len() - 1;
+        raw[last] ^= 0x01;
+        fs::write(&path, raw).unwrap();
+        assert!(encrypted_store(path).is_err());
+    }
+
+
+    #[test]
+    fn explicit_migration_keeps_backup_and_replaces_source_with_verified_ciphertext() {
+        let directory = tempdir().unwrap();
+        let source = directory.path().join("identity.json");
+        let backup = directory.path().join("identity.json.pre-encryption.bak");
+        let legacy = IdentityStore::open(source.clone()).unwrap();
+        create_user(&legacy);
+        legacy.assign_role(assignment(RoleAssignmentScope::Project)).unwrap();
+        drop(legacy);
+        let original = fs::read(&source).unwrap();
+
+        IdentityStore::migrate_plaintext_to_encrypted(
+            source.clone(), backup.clone(), Arc::new(IdentityTestKeys), "installation-test",
+        ).unwrap();
+
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        let encrypted = fs::read(&source).unwrap();
+        assert!(encrypted.starts_with(ENCRYPTED_DATABASE_MAGIC));
+        assert!(!encrypted.windows(b"Engineer.One".len()).any(|w| w == b"Engineer.One"));
+        let reopened = encrypted_store(source).unwrap();
+        assert!(reopened.verify_password("Engineer.One", "IndustrialAVIC2026").unwrap());
+        assert_eq!(reopened.role_assignments_for_user("user-1").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn migration_refuses_existing_backup_and_leaves_plaintext_source_unchanged() {
+        let directory = tempdir().unwrap();
+        let source = directory.path().join("identity.json");
+        let backup = directory.path().join("identity.backup");
+        let legacy = IdentityStore::open(source.clone()).unwrap();
+        create_user(&legacy);
+        drop(legacy);
+        let original = fs::read(&source).unwrap();
+        fs::write(&backup, b"do-not-overwrite").unwrap();
+
+        assert!(IdentityStore::migrate_plaintext_to_encrypted(
+            source.clone(), backup.clone(), Arc::new(IdentityTestKeys), "installation-test",
+        ).is_err());
+        assert_eq!(fs::read(&source).unwrap(), original);
+        assert_eq!(fs::read(&backup).unwrap(), b"do-not-overwrite");
+    }
+
+    struct MissingIdentityTestKeys;
+
+    impl SecretKeyProvider for MissingIdentityTestKeys {
+        fn active_key(&self) -> Result<crate::secret_store::SecretKey, SecretStoreError> {
+            Err(SecretStoreError::KeyUnavailable)
+        }
+
+        fn key_by_id(&self, _key_id: &str) -> Result<crate::secret_store::SecretKey, SecretStoreError> {
+            Err(SecretStoreError::KeyUnavailable)
+        }
+    }
+
+    #[test]
+    fn migration_key_failure_preserves_source_and_verified_backup() {
+        let directory = tempdir().unwrap();
+        let source = directory.path().join("identity.json");
+        let backup = directory.path().join("identity.json.pre-encryption.bak");
+        let legacy = IdentityStore::open(source.clone()).unwrap();
+        create_user(&legacy);
+        drop(legacy);
+        let original = fs::read(&source).unwrap();
+
+        assert!(IdentityStore::migrate_plaintext_to_encrypted(
+            source.clone(),
+            backup.clone(),
+            Arc::new(MissingIdentityTestKeys),
+            "installation-test",
+        ).is_err());
+
+        assert_eq!(fs::read(&source).unwrap(), original);
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        assert!(!fs::read(&source).unwrap().starts_with(ENCRYPTED_DATABASE_MAGIC));
+    }
+
+    #[test]
+    fn encrypted_identity_store_is_bound_to_installation_context() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("identity.db");
+        let store = IdentityStore::open_encrypted(
+            path.clone(), Arc::new(IdentityTestKeys), "installation-one"
+        ).unwrap();
+        create_user(&store);
+        drop(store);
+
+        assert!(IdentityStore::open_encrypted(
+            path.clone(), Arc::new(IdentityTestKeys), "installation-two"
+        ).is_err());
     }
 }

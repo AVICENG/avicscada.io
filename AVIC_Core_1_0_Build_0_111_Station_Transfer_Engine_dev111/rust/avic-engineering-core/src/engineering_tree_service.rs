@@ -16,15 +16,15 @@ use crate::tree_api::{
     breadcrumbs_with_station_resources, children_with_station_resources,
     search_with_station_resources, TreeError, TreeNode, TreePage, TreeQuery, MAX_PAGE_SIZE,
 };
-use avic_security_core::niagara_permissions::NiagaraPermissionAction;
-use avic_security_core::niagara_security_document::ValidatedNiagaraSecurity;
-use std::collections::BTreeSet;
 use crate::{
     station_model::{
         DiscoveryObservation, DriverInstance, DriverManifest, Network, Point, PointOwner,
     },
     BlockTypeRegistry,
 };
+use avic_security_core::niagara_permissions::NiagaraPermissionAction;
+use avic_security_core::niagara_security_document::ValidatedNiagaraSecurity;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineeringTreeReadError {
@@ -82,6 +82,18 @@ pub struct EngineeringTreeReadService {
 }
 
 impl EngineeringTreeReadService {
+    fn transactional_store(
+        &self,
+    ) -> Result<&TransactionalEngineeringStore, EngineeringTreeReadError> {
+        match &self.store {
+            EngineeringTreeStore::Transactional(store) => Ok(store),
+            #[cfg(test)]
+            EngineeringTreeStore::Legacy(_) => {
+                Err(EngineeringTreeReadError::MissingSecurityDocument)
+            }
+        }
+    }
+
     /// Test-only adapter for exercising legacy import/read compatibility.
     /// Production builds cannot construct a Legacy Engineering Tree service.
     #[cfg(test)]
@@ -172,11 +184,11 @@ impl EngineeringTreeReadService {
         role_ids: &BTreeSet<String>,
     ) -> Result<TreePage, EngineeringTreeReadError> {
         if query.limit == 0 || query.limit > MAX_PAGE_SIZE {
-            return Err(EngineeringTreeReadError::Projection(TreeError::InvalidPageSize));
+            return Err(EngineeringTreeReadError::Projection(
+                TreeError::InvalidPageSize,
+            ));
         }
-        let EngineeringTreeStore::Transactional(store) = &self.store else {
-            return Err(EngineeringTreeReadError::MissingSecurityDocument);
-        };
+        let store = self.transactional_store()?;
         let current = store
             .load_current_with_security_document(&self.registry)
             .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
@@ -194,17 +206,20 @@ impl EngineeringTreeReadService {
         let mut full_query = query.clone();
         full_query.offset = 0;
         full_query.limit = MAX_PAGE_SIZE;
-        let page = children_with_station_resources(
-            &snapshot.project, &snapshot.stations, &full_query
-        ).map_err(EngineeringTreeReadError::Projection)?;
+        let page =
+            children_with_station_resources(&snapshot.project, &snapshot.stations, &full_query)
+                .map_err(EngineeringTreeReadError::Projection)?;
         if !can_read_tree_object(&security, role_ids, &query.parent_id) {
             return Err(EngineeringTreeReadError::AccessDenied);
         }
-        let mut visible: Vec<TreeNode> = page.nodes.into_iter()
+        let mut visible: Vec<TreeNode> = page
+            .nodes
+            .into_iter()
             .filter(|node| can_read_tree_object(&security, role_ids, &node.node_id))
             .collect();
         let total = visible.len();
-        let nodes = visible.drain(..)
+        let nodes = visible
+            .drain(..)
             .skip(query.offset)
             .take(query.limit)
             .collect();
@@ -229,12 +244,13 @@ impl EngineeringTreeReadService {
         // Match the untrusted HTTP query bounds before loading or projecting data.
         // A zero or oversized limit must never turn into an unbounded authorized search.
         if limit == 0 || limit > MAX_PAGE_SIZE {
-            return Err(EngineeringTreeReadError::Projection(TreeError::InvalidPageSize));
+            return Err(EngineeringTreeReadError::Projection(
+                TreeError::InvalidPageSize,
+            ));
         }
-        let EngineeringTreeStore::Transactional(store) = &self.store else {
-            return Err(EngineeringTreeReadError::MissingSecurityDocument);
-        };
-        let current = store.load_current_with_security_document(&self.registry)
+        let store = self.transactional_store()?;
+        let current = store
+            .load_current_with_security_document(&self.registry)
             .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
         let Some((_generation, snapshot, _actor, Some(document))) = current else {
             return Err(EngineeringTreeReadError::MissingSecurityDocument);
@@ -244,7 +260,8 @@ impl EngineeringTreeReadService {
                 DurableProjectStoreError::NotFound(project_id.to_owned()),
             ));
         }
-        let security = document.validate()
+        let security = document
+            .validate()
             .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
         let results = search_with_station_resources(
             &snapshot.project,
@@ -268,10 +285,9 @@ impl EngineeringTreeReadService {
         node_id: &str,
         role_ids: &BTreeSet<String>,
     ) -> Result<Vec<TreeNode>, EngineeringTreeReadError> {
-        let EngineeringTreeStore::Transactional(store) = &self.store else {
-            return Err(EngineeringTreeReadError::MissingSecurityDocument);
-        };
-        let current = store.load_current_with_security_document(&self.registry)
+        let store = self.transactional_store()?;
+        let current = store
+            .load_current_with_security_document(&self.registry)
             .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
         let Some((_generation, snapshot, _actor, Some(document))) = current else {
             return Err(EngineeringTreeReadError::MissingSecurityDocument);
@@ -281,7 +297,8 @@ impl EngineeringTreeReadService {
                 DurableProjectStoreError::NotFound(project_id.to_owned()),
             ));
         }
-        let security = document.validate()
+        let security = document
+            .validate()
             .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
         let crumbs =
             breadcrumbs_with_station_resources(&snapshot.project, &snapshot.stations, node_id)

@@ -17,10 +17,10 @@
 
 До редактирования кода автор обязан:
 - прочитать ADR и связанные разделы;
-- определить владельца каждого затронутого состояния/ресурса: Python AVIC Core, Rust Supervisor, Rust Station Runtime, C Worker или KNX Python Worker;
+- определить владельца каждого затронутого состояния/ресурса: Rust Supervisor, Rust Station Runtime или C Worker;
 - определить, меняется ли Control Plane, Data Plane или оба;
 - проверить, не появляется ли второй владелец процесса, точки, WAL, FBD Scheduler, команды или Generation;
-- проверить языковую политику: C для всех протокольных драйверов, единственное исключение KNX/Python;
+- проверить языковую политику: C для всех протокольных драйверов без исключений; инженерная модель и orchestration принадлежат Rust;
 - для command path проверить OWN / Authority / Lease → ARB → VALID, interlocks и разделение ACK/NACK/readback;
 - для deployment проверить Artifact ID, Generation, stage/activate и fencing;
 - для telemetry persistence проверить WAL ownership, volatile/durable ACK boundary, idempotency, atomic Point/Sequence publish и no-command-replay;
@@ -31,7 +31,7 @@
 После изменения проверяется фактический diff, а не только намерение:
 - новые импорты, процессы, очереди, файлы, API и фоновые циклы не нарушают ownership;
 - Supervisor не получает telemetry hot path/WAL/Point Runtime/FBD/Command Engine;
-- Python Core не запускает C Workers напрямую и не становится persistence fallback;
+- Rust Supervisor запускает и контролирует C Workers; Rust Station Runtime остаётся единственным владельцем durable persistence;
 - Worker не получает прямой доступ к Point Runtime, RBAC, secrets, command arbitration или WAL;
 - никакой источник команд не обходит Command Engine;
 - ACK/NACK не выдаётся за физический readback или durable commit;
@@ -52,7 +52,7 @@
 - [ ] Для команд: OWN, Authority/Lease, ARB, VALID
 - [ ] Для deployment: Release ID/Artifact ID/Generation
 - [ ] Проверено разделение Control Plane / Data Plane
-- [ ] Проверена языковая политика C-only, KNX/Python exception
+- [ ] Подтверждено разделение Rust core / C protocol workers / HTML5-JavaScript UI
 - [ ] Проверены Windows/Linux и negative/fault-injection tests
 
 **Затронутые ADR / разделы:**
@@ -73,7 +73,7 @@ Checkbox может быть отмечен только после фактич
 - `.github/workflows/architecture-gate.yml` запускается на opened, synchronize, reopened и edited.
 - Workflow проверяет наличие нормативного ADR и обязательных разделов, а также PR body.
 - Gate обязателен для merge; failure блокирует PR.
-- Workflow не заменяет Rust/C/Python tests, security scans, Windows/Linux acceptance или hardware acceptance.
+- Workflow не заменяет Rust/C tests, security scans, Windows/Linux acceptance или hardware acceptance.
 - Stacked PR branches обязаны наследовать идентичный Gate workflow и актуальную нормативную архитектуру.
 - Изменение самого Gate требует проверки на положительный и отрицательный PR-body fixture.
 

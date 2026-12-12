@@ -45,6 +45,14 @@ pub struct EngineeringConfigurationSnapshot {
     pub bindings: Vec<StationBindingDocument>,
 }
 
+/// One immutable engineering generation and its optional Niagara security policy.
+pub type CurrentEngineeringSecuritySnapshot = Option<(
+    String,
+    EngineeringConfigurationSnapshot,
+    String,
+    Option<NiagaraSecurityDocument>,
+)>;
+
 /// FBD compilation result derived from one immutable committed snapshot.
 /// The generation and revisions travel with the IR so a future Artifact builder
 /// can reject stale/mixed Station outputs before Stage/Activate.
@@ -189,16 +197,10 @@ impl TransactionalEngineeringStore {
     pub fn load_current_with_security_document(
         &self,
         registry: &BlockTypeRegistry,
-    ) -> Result<
-        Option<(
-            String,
-            EngineeringConfigurationSnapshot,
-            String,
-            Option<NiagaraSecurityDocument>,
-        )>,
-        EngineeringSnapshotStoreError,
-    > {
-        let Some(manifest) = self.inner.load_current()
+    ) -> Result<CurrentEngineeringSecuritySnapshot, EngineeringSnapshotStoreError> {
+        let Some(manifest) = self
+            .inner
+            .load_current()
             .map_err(EngineeringSnapshotStoreError::Transaction)?
         else {
             return Ok(None);
