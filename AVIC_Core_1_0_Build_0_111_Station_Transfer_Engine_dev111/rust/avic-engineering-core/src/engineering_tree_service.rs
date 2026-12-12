@@ -120,6 +120,30 @@ impl EngineeringTreeReadService {
         }
     }
 
+    /// Return the current committed Project identity for Workbench bootstrap.
+    /// This store currently has one active committed project snapshot.
+    pub fn current_project(&self) -> Result<Option<(String, String)>, EngineeringTreeReadError> {
+        match &self.store {
+            #[cfg(test)]
+            EngineeringTreeStore::Legacy(_) => Ok(None),
+            EngineeringTreeStore::Transactional(store) => {
+                let current = store.load_current(&self.registry).map_err(
+                    |error: EngineeringSnapshotStoreError| {
+                        EngineeringTreeReadError::Transactional(format!("{error:?}"))
+                    },
+                )?;
+                Ok(current.map(|(_transaction_id, snapshot, _actor)| {
+                    (snapshot.project.id, snapshot.project.name)
+                }))
+            }
+        }
+    }
+
+    /// Return the immutable FBD block contracts published by the Rust type system.
+    pub fn block_type_catalog(&self) -> Vec<crate::BlockTypeDescriptor> {
+        self.registry.descriptors().cloned().collect()
+    }
+
     /// Return a bounded page of direct children from one persisted snapshot.
     pub fn children(
         &self,
