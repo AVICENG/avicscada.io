@@ -43,7 +43,7 @@ if(host&&tabStrip&&content&&title&&subtitle){
   }
  }
  function closeView(id=activeId){
-  if(id==="property-sheet")return;
+  if(views.length<=1)return;
   const index=views.findIndex(v=>v.id===id);if(index<0)return;
   views.splice(index,1);
   if(activeId===id){const next=views[Math.max(0,index-1)]||views[0];activeId="";activate(next.id);}
