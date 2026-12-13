@@ -11,21 +11,22 @@ const refresh=document.getElementById("refresh-runtime");
 if(host&&tabStrip&&content&&title&&subtitle){
  const views=[];
  let activeId="property-sheet";
- const initial={id:activeId,label:"Property Sheet",subtitle:"Выберите объект в Nav",title:"Property Sheet",content:content.cloneNode(true),refreshDisabled:true,kind:"native"};
+ const initial={id:activeId,label:"Property Sheet",subtitle:"Выберите объект в Nav",title:"Property Sheet",content:document.createElement("div"),refreshDisabled:true,kind:"native"};
+ initial.content.replaceChildren(...content.childNodes);
  views.push(initial);
  const tabHost=document.getElementById("view-tab-list");
  if(!tabHost)return;
  function persistActive(){
   const current=views.find(v=>v.id===activeId);if(!current)return;
   current.title=title.textContent;current.subtitle=subtitle.textContent;
-  current.content=content.cloneNode(true);
+  current.content.replaceChildren(...content.childNodes);
   current.refreshDisabled=refresh?.disabled??true;
  }
  function activate(id){
   persistActive();
   const view=views.find(v=>v.id===id);if(!view)return;
   activeId=id;title.textContent=view.title||view.label;subtitle.textContent=view.subtitle||"";
-  content.replaceChildren(...[...view.content.childNodes].map(n=>n.cloneNode(true)));
+  content.replaceChildren(...view.content.childNodes);
   if(refresh)refresh.disabled=view.refreshDisabled;
   renderTabs();
   document.dispatchEvent(new CustomEvent("avic:view-activated",{detail:{id:view.id,kind:view.kind}}));
