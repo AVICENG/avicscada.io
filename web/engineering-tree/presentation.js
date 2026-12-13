@@ -18,7 +18,7 @@ const elementKinds=[
 const makeId=()=>globalThis.crypto?.randomUUID?.()||("draft-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2));
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
 function mount(host){
-  let mode="editor",selectedId=null,selectedPoint=null;
+  let mode="editor",selectedId=null;
   const draft={id:makeId(),name:tr("Новая страница","New page"),slug:"new-page",viewport:{width:1440,height:900},elements:[]};
   const root=el("div","presentation-workspace");host.replaceChildren(root);
   const apiState=el("div","presentation-warning",tr(
@@ -118,7 +118,8 @@ function mount(host){
     const item=selected();
     if(!node||!item||item.kind!=="PointValue")return;
     if(node.kind!=="point"&&node.kind!=="virtual-point"&&node.kind!=="derived-point")return;
-    selectedPoint=node.node_id;item.point_ref=node.node_id;item.text=node.display_name||node.node_id;
+    event.preventDefault();
+    item.point_ref=node.node_id;item.text=node.display_name||node.node_id;
     if(mode==="editor"&&host.isConnected)render();
   });
   render();
