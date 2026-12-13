@@ -96,3 +96,16 @@ PR не считается готовым к merge, если:
 ## Исполняемый контроль в CI
 
 `.github/workflows/architecture-gate.yml` проверяет наличие заполненных архитектурных секций и отмеченных обязательных пунктов в теле каждого PR. Этот CI check должен быть настроен как required status check в branch protection для main. Сам workflow не может заменить настройку branch protection на стороне GitHub. Любое исключение — только отдельное ADR с ограниченной областью и сроком.
+## Дополнительный исполняемый gate: Niagara module dependency registry
+
+`.github/workflows/architecture-gate.yml` запускает `scripts/architecture/validate-niagara-dependency-registry.mjs` на push в `main` и на каждый pull request. Validator проверяет:
+
+- уникальность module IDs и dependency edges;
+- наличие каждого target node и согласованность descriptorStatus;
+- provenance и полноту каждого dependency list;
+- точное совпадение module ID, runtime profile, ordered dependencies и moduleParts для raw XML в `docs/niagara-workbench/source-descriptors/`;
+- запрет удаления ранее зарегистрированных модулей/рёбер без `approvedModuleRemovals` / `approvedEdgeRemovals`, содержащих ADR и причину.
+
+Полные списки, восстановленные из предыдущих пользовательских XML-сообщений, помечаются `conversation_recovered`; сводки из reference — `reference_summary` и всегда остаются partial. Gate проверяет структуру и provenance, но не объявляет partial graph полным и не подменяет получение исходного XML.
+
+Для PR обязательны отдельный раздел `## Niagara dependency graph review` и отмеченный пункт `Проверены Niagara dependency edges и изменения реестра`.
