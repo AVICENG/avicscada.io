@@ -104,13 +104,8 @@ function mount(host){
       "No published page is available for this session. Engineering drafts are not exposed to end users."
     )));
     const stage=el("section","presentation-mimic");
-    stage.append(el("h3",null,draft.name));
-    if(!draft.elements.length)stage.append(el("p",null,tr("Опубликованное содержимое отсутствует.","No published content.")));
-    for(const item of draft.elements){
-      const block=el("div","presentation-editor-note",item.text||item.label||item.kind);
-      if(item.kind==="PointValue")block.append(el("small",null,item.point_ref||tr("Нет связи с точкой","No point binding")));
-      stage.append(block);
-    }
+    stage.append(el("h3",null,tr("Опубликованные страницы станции","Published Station pages")));
+    stage.append(el("p",null,tr("Опубликованное содержимое отсутствует. Локальные инженерные черновики не доступны конечному пользователю.","No published content is available. Local engineering drafts are not exposed to end users.")));
     shell.append(stage);body.append(shell);canvas.append(body);
   }
   document.addEventListener("avic:node-selected",event=>{
