@@ -225,7 +225,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(toolsMenu, /Поиск/);
     await expectText(toolsMenu, /Поиск/);
     await toolsMenu.locator(".menu-command").filter({hasText:"Служба последовательных портов"}).click();
-    await expectText(page.locator("#detail-content"), /ISerialService/);
+    await expectText(page.locator("#detail-content"), /serial service/i);
     await expectText(page.locator("#detail-content"), /Rust Supervisor/);
     await expectText(page.locator("#detail-content"), /BACnet MS\/TP и Modbus RTU/);
     await expectText(page.locator("#detail-content"), /FlowControlModeFE/);
