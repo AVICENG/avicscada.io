@@ -1143,6 +1143,19 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     assert.match(acceptancePayload.device_id, /^device-/);
     assert.equal(acceptancePayload.device_name, "modbus · 127.0.0.1:15020/unit/7");
 
+    // End-user page presentation is a first-class Workbench view.
+    await page.locator('[data-menu="view"]').click();
+    await page.locator(".menu-popup:not([hidden]) .menu-command").filter({ hasText: /Редактор и публикация страниц|Page Editor & Presentation Runtime/ }).click();
+    await expectText(page.locator("#detail-content"), /Страницы конечного пользователя|End-user pages/);
+    await expectText(page.locator("#detail-content"), /Просмотр пользователя|End-user preview/);
+    await expectText(page.locator("#detail-content"), /Приточная установка AHU-01|Air Handling Unit AHU-01/);
+    await page.locator("#detail-content .presentation-actions button").filter({ hasText: /Редактор страниц|Page editor/ }).click();
+    await expectText(page.locator("#detail-content"), /Point binding: supply_temperature/);
+    await page.locator("#detail-content .presentation-actions button").filter({ hasText: /Просмотр пользователя|End-user preview/ }).click();
+    await expectText(page.locator("#detail-content"), /DEMO|демонстрационный экран|sample screen/);
+    assert.equal(await page.locator("#detail-content .presentation-actions button").filter({ hasText: /Публикация|Publish/ }).isDisabled(), true,
+      "Publish must remain disabled until the Rust publish/deployment API is connected.");
+
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
