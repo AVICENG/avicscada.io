@@ -1,0 +1,6272 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-13",
+  "description": "Structured inventory extracted from preserved raw Niagara module descriptors. Counts and identifiers are source-derived; no AVIC implementation readiness is implied.",
+  "parserPolicy": {
+    "wellFormedXmlRequired": true,
+    "knownSourceException": {
+      "module": "baja",
+      "reason": "The supplied descriptor contains an unescaped <<ALL FILES>> value in a java.io.FilePermission name attribute under workbench permissions. The source file is preserved unchanged; extraction uses a recovery parser and records this exception."
+    }
+  },
+  "modules": [
+    {
+      "id": "bacnet-rt",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.26",
+        "description": "Niagara BACnet Driver",
+        "preferredSymbol": "bac",
+        "moduleName": "bacnet",
+        "runtimeProfile": "rt",
+        "releaseDate": "2018-10-09",
+        "buildMillis": "1552670095253"
+      },
+      "source": {
+        "path": "docs/niagara-workbench/source-descriptors/bacnet-rt.xml",
+        "gitBlobSha": "ae4123487cbfc10dc99af6fec5dcfde95dd8c8de",
+        "wellFormedXml": true,
+        "parseMode": "strict"
+      },
+      "dependencies": [
+        {
+          "name": "driver-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "history-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "schedule-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "web-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "net-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "backup-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "baja",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "platSerial-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "platform-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "platMstp-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "platBacnet-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "control-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "bql-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "chart-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "gx-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "alarm-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "entityIo-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "serial-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "file-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "query-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "fox-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        }
+      ],
+      "moduleParts": [
+        {
+          "name": "bacnet-wb",
+          "runtimeProfile": "wb"
+        },
+        {
+          "name": "bacnet-ux",
+          "runtimeProfile": "ux"
+        }
+      ],
+      "types": [
+        {
+          "name": "AddArrayElementAction",
+          "class": "com.tridium.bacnet.datatypes.BAddArrayElementAction",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AddListElementAction",
+          "class": "com.tridium.bacnet.datatypes.BAddListElementAction",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "RequestConfig",
+          "class": "com.tridium.bacnet.datatypes.BRequestConfig",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ChangeDeviceIdConfig",
+          "class": "com.tridium.bacnet.datatypes.BChangeDeviceIdConfig",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DeviceDiscoveryConfig",
+          "class": "com.tridium.bacnet.datatypes.BDeviceDiscoveryConfig",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DiscoveryNetworks",
+          "class": "com.tridium.bacnet.datatypes.BDiscoveryNetworks",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "EventSaver",
+          "class": "com.tridium.bacnet.datatypes.BEventSaver",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NcRecipientList",
+          "class": "com.tridium.bacnet.datatypes.BNcRecipientList",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NextInstArgs",
+          "class": "com.tridium.bacnet.datatypes.BNextInstArgs",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "PriorityFilter",
+          "class": "com.tridium.bacnet.datatypes.BPriorityFilter",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ReadFileConfig",
+          "class": "com.tridium.bacnet.datatypes.BReadFileConfig",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "RemoveArrayElementAction",
+          "class": "com.tridium.bacnet.datatypes.BRemoveArrayElementAction",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "RemoveListElementAction",
+          "class": "com.tridium.bacnet.datatypes.BRemoveListElementAction",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SvoSubordinate",
+          "class": "com.tridium.bacnet.datatypes.BSvoSubordinate",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TrendEvent",
+          "class": "com.tridium.bacnet.datatypes.BTrendEvent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TimeSynchConfig",
+          "class": "com.tridium.bacnet.datatypes.BTimeSynchConfig",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "WhoHasConfig",
+          "class": "com.tridium.bacnet.datatypes.BWhoHasConfig",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "WriteFileConfig",
+          "class": "com.tridium.bacnet.datatypes.BWriteFileConfig",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AcknowledgmentFilter",
+          "class": "com.tridium.bacnet.enums.BAcknowledgmentFilter",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetMstpBaudRate",
+          "class": "com.tridium.bacnet.enums.BBacnetMstpBaudRate",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "EventStateFilter",
+          "class": "com.tridium.bacnet.enums.BEventStateFilter",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IpDeviceType",
+          "class": "com.tridium.bacnet.enums.BIpDeviceType",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetMstpUsageTimeout",
+          "class": "com.tridium.bacnet.enums.BBacnetMstpUsageTimeout",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IBacnetTrendLogExt",
+          "class": "com.tridium.bacnet.history.BIBacnetTrendLogExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetHistoryDeviceExt",
+          "class": "com.tridium.bacnet.history.BBacnetHistoryDeviceExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AbstractBacnetHistory",
+          "class": "com.tridium.bacnet.history.BAbstractBacnetHistory",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetHistoryImport",
+          "class": "com.tridium.bacnet.history.BBacnetHistoryImport",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBooleanCovTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetBooleanCovTrendLogExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBooleanIntervalTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetBooleanIntervalTrendLogExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBooleanTrendRecord",
+          "class": "com.tridium.bacnet.history.BBacnetBooleanTrendRecord",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetNumericCovTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetNumericCovTrendLogExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetNumericIntervalTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetNumericIntervalTrendLogExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetNumericTrendRecord",
+          "class": "com.tridium.bacnet.history.BBacnetNumericTrendRecord",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetEnumCovTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetEnumCovTrendLogExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetEnumIntervalTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetEnumIntervalTrendLogExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetEnumTrendRecord",
+          "class": "com.tridium.bacnet.history.BBacnetEnumTrendRecord",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetStringCovTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetStringCovTrendLogExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetStringIntervalTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetStringIntervalTrendLogExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetStringTrendRecord",
+          "class": "com.tridium.bacnet.history.BBacnetStringTrendRecord",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetTrendLogAlarmSourceExt",
+          "class": "com.tridium.bacnet.history.BBacnetTrendLogAlarmSourceExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetTrendRecord",
+          "class": "com.tridium.bacnet.history.BBacnetTrendRecord",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetActivePeriod",
+          "class": "com.tridium.bacnet.history.BBacnetActivePeriod",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetTrendLogMultipleImport",
+          "class": "com.tridium.bacnet.history.BBacnetTrendLogMultipleImport",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetNumericTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetNumericTrendLogExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetStringTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetStringTrendLogExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBooleanTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetBooleanTrendLogExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetEnumTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetEnumTrendLogExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetNumericTrendLogRemoteExt",
+          "class": "com.tridium.bacnet.history.BBacnetNumericTrendLogRemoteExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetTrendLogRemoteExt",
+          "class": "com.tridium.bacnet.history.BBacnetTrendLogRemoteExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetStringTrendLogRemoteExt",
+          "class": "com.tridium.bacnet.history.BBacnetStringTrendLogRemoteExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBooleanTrendLogRemoteExt",
+          "class": "com.tridium.bacnet.history.BBacnetBooleanTrendLogRemoteExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetEnumTrendLogRemoteExt",
+          "class": "com.tridium.bacnet.history.BBacnetEnumTrendLogRemoteExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBitStringTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetBitStringTrendLogExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBitStringTrendRecord",
+          "class": "com.tridium.bacnet.history.BBacnetBitStringTrendRecord",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBitStringTrendLogRemoteExt",
+          "class": "com.tridium.bacnet.history.BBacnetBitStringTrendLogRemoteExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDiscoverJob",
+          "class": "com.tridium.bacnet.job.BBacnetDiscoverJob",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDiscoverConfigJob",
+          "class": "com.tridium.bacnet.job.BBacnetDiscoverConfigJob",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDiscoverDevicesJob",
+          "class": "com.tridium.bacnet.job.BBacnetDiscoverDevicesJob",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDiscoverPointsJob",
+          "class": "com.tridium.bacnet.job.BBacnetDiscoverPointsJob",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDiscoverSchedulesJob",
+          "class": "com.tridium.bacnet.job.BBacnetDiscoverSchedulesJob",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDiscoverTrendLogsJob",
+          "class": "com.tridium.bacnet.job.BBacnetDiscoverTrendLogsJob",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetScheduleTypeChangeJob",
+          "class": "com.tridium.bacnet.job.BBacnetScheduleTypeChangeJob",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ChangeDeviceIdJob",
+          "class": "com.tridium.bacnet.job.BChangeDeviceIdJob",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DeviceManagerJob",
+          "class": "com.tridium.bacnet.job.BDeviceManagerJob",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DiscoveryConfig",
+          "class": "com.tridium.bacnet.job.BDiscoveryConfig",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DiscoveryDevice",
+          "class": "com.tridium.bacnet.job.BDiscoveryDevice",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DiscoveryLog",
+          "class": "com.tridium.bacnet.job.BDiscoveryLog",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DiscoveryPoint",
+          "class": "com.tridium.bacnet.job.BDiscoveryPoint",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DiscoveryPointTable",
+          "class": "com.tridium.bacnet.job.BDiscoveryPointTable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DiscoverySchedule",
+          "class": "com.tridium.bacnet.job.BDiscoverySchedule",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TimeSynchJob",
+          "class": "com.tridium.bacnet.job.BTimeSynchJob",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "WhoHasJob",
+          "class": "com.tridium.bacnet.job.BWhoHasJob",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetScheduleDeviceExt",
+          "class": "com.tridium.bacnet.schedule.BBacnetScheduleDeviceExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetScheduleExport",
+          "class": "com.tridium.bacnet.schedule.BBacnetScheduleExport",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetScheduleImportExt",
+          "class": "com.tridium.bacnet.schedule.BBacnetScheduleImportExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetChangeTypeParm",
+          "class": "com.tridium.bacnet.schedule.BBacnetChangeTypeParm",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetClientLayer",
+          "class": "com.tridium.bacnet.stack.client.BBacnetClientLayer",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ClientDebugListener",
+          "class": "com.tridium.bacnet.stack.client.BClientDebugListener",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetEthernetLinkLayer",
+          "class": "com.tridium.bacnet.stack.link.ethernet.BBacnetEthernetLinkLayer",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetIpLinkLayer",
+          "class": "com.tridium.bacnet.stack.link.ip.BBacnetIpLinkLayer",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BdtEntry",
+          "class": "com.tridium.bacnet.stack.link.ip.BBdtEntry",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BroadcastDistributionTable",
+          "class": "com.tridium.bacnet.stack.link.ip.BBroadcastDistributionTable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "FdtEntry",
+          "class": "com.tridium.bacnet.stack.link.ip.BFdtEntry",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ForeignDeviceTable",
+          "class": "com.tridium.bacnet.stack.link.ip.BForeignDeviceTable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ForeignDeviceRegistration",
+          "class": "com.tridium.bacnet.stack.link.ip.BForeignDeviceRegistration",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetMstpLinkLayer",
+          "class": "com.tridium.bacnet.stack.link.mstp.BBacnetMstpLinkLayer",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetLinkLayer",
+          "class": "com.tridium.bacnet.stack.link.BBacnetLinkLayer",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "LinkLayerChoice",
+          "class": "com.tridium.bacnet.stack.link.BLinkLayerChoice",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetNetworkLayer",
+          "class": "com.tridium.bacnet.stack.network.BBacnetNetworkLayer",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetRouterEntry",
+          "class": "com.tridium.bacnet.stack.network.BBacnetRouterEntry",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetRouterTable",
+          "class": "com.tridium.bacnet.stack.network.BBacnetRouterTable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NetworkPort",
+          "class": "com.tridium.bacnet.stack.network.BNetworkPort",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NetworkPriority",
+          "class": "com.tridium.bacnet.stack.network.BNetworkPriority",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "RouterStatus",
+          "class": "com.tridium.bacnet.stack.network.BRouterStatus",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetServerLayer",
+          "class": "com.tridium.bacnet.stack.server.BBacnetServerLayer",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "EventHandler",
+          "class": "com.tridium.bacnet.stack.server.BEventHandler",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetExportFolder",
+          "class": "com.tridium.bacnet.stack.server.BBacnetExportFolder",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetExportTable",
+          "class": "com.tridium.bacnet.stack.server.BBacnetExportTable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "HashedEventBuffer",
+          "class": "com.tridium.bacnet.stack.server.BHashedEventBuffer",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IBacnetExportFolder",
+          "class": "com.tridium.bacnet.stack.server.BIBacnetExportFolder",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetTransportLayer",
+          "class": "com.tridium.bacnet.stack.transport.BBacnetTransportLayer",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetMultiPoll",
+          "class": "com.tridium.bacnet.stack.BBacnetMultiPoll",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetPoll",
+          "class": "com.tridium.bacnet.stack.BBacnetPoll",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetStack",
+          "class": "com.tridium.bacnet.stack.BBacnetStack",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetPollOrder",
+          "class": "com.tridium.bacnet.stack.BBacnetPollOrder",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetOrdScheme",
+          "class": "com.tridium.bacnet.BBacnetOrdScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAlarmDeviceExt",
+          "class": "javax.baja.bacnet.alarm.BBacnetAlarmDeviceExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetEventProcessor",
+          "class": "javax.baja.bacnet.alarm.BBacnetEventProcessor",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IBacnetConfigFolder",
+          "class": "javax.baja.bacnet.config.BIBacnetConfigFolder",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetConfigDeviceExt",
+          "class": "javax.baja.bacnet.config.BBacnetConfigDeviceExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetConfigFolder",
+          "class": "javax.baja.bacnet.config.BBacnetConfigFolder",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDeviceObject",
+          "class": "javax.baja.bacnet.config.BBacnetDeviceObject",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAnalog",
+          "class": "javax.baja.bacnet.config.BBacnetAnalog",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAnalogInput",
+          "class": "javax.baja.bacnet.config.BBacnetAnalogInput",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAnalogOutput",
+          "class": "javax.baja.bacnet.config.BBacnetAnalogOutput",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAnalogValue",
+          "class": "javax.baja.bacnet.config.BBacnetAnalogValue",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAveraging",
+          "class": "javax.baja.bacnet.config.BBacnetAveraging",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBinary",
+          "class": "javax.baja.bacnet.config.BBacnetBinary",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBinaryInput",
+          "class": "javax.baja.bacnet.config.BBacnetBinaryInput",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBinaryOutput",
+          "class": "javax.baja.bacnet.config.BBacnetBinaryOutput",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBinaryValue",
+          "class": "javax.baja.bacnet.config.BBacnetBinaryValue",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetCalendar",
+          "class": "javax.baja.bacnet.config.BBacnetCalendar",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetEventEnrollment",
+          "class": "javax.baja.bacnet.config.BBacnetEventEnrollment",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetFile",
+          "class": "javax.baja.bacnet.config.BBacnetFile",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetGroup",
+          "class": "javax.baja.bacnet.config.BBacnetGroup",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetLoop",
+          "class": "javax.baja.bacnet.config.BBacnetLoop",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetMultistate",
+          "class": "javax.baja.bacnet.config.BBacnetMultistate",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetMultistateInput",
+          "class": "javax.baja.bacnet.config.BBacnetMultistateInput",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetMultistateOutput",
+          "class": "javax.baja.bacnet.config.BBacnetMultistateOutput",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetMultistateValue",
+          "class": "javax.baja.bacnet.config.BBacnetMultistateValue",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetNotificationClass",
+          "class": "javax.baja.bacnet.config.BBacnetNotificationClass",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetProgram",
+          "class": "javax.baja.bacnet.config.BBacnetProgram",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetSchedule",
+          "class": "javax.baja.bacnet.config.BBacnetSchedule",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetTrendLog",
+          "class": "javax.baja.bacnet.config.BBacnetTrendLog",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetTrendLogMultiple",
+          "class": "javax.baja.bacnet.config.BBacnetTrendLogMultiple",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IBacnetDataType",
+          "class": "javax.baja.bacnet.datatypes.BIBacnetDataType",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBitString",
+          "class": "javax.baja.bacnet.datatypes.BBacnetBitString",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDate",
+          "class": "javax.baja.bacnet.datatypes.BBacnetDate",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetNull",
+          "class": "javax.baja.bacnet.datatypes.BBacnetNull",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetObjectIdentifier",
+          "class": "javax.baja.bacnet.datatypes.BBacnetObjectIdentifier",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetOctetString",
+          "class": "javax.baja.bacnet.datatypes.BBacnetOctetString",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetTime",
+          "class": "javax.baja.bacnet.datatypes.BBacnetTime",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetUnsigned",
+          "class": "javax.baja.bacnet.datatypes.BBacnetUnsigned",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAddress",
+          "class": "javax.baja.bacnet.datatypes.BBacnetAddress",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAddressBinding",
+          "class": "javax.baja.bacnet.datatypes.BBacnetAddressBinding",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetArray",
+          "class": "javax.baja.bacnet.datatypes.BBacnetArray",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetClientCov",
+          "class": "javax.baja.bacnet.datatypes.BBacnetClientCov",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetCovSubscription",
+          "class": "javax.baja.bacnet.datatypes.BBacnetCovSubscription",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDailySchedule",
+          "class": "javax.baja.bacnet.datatypes.BBacnetDailySchedule",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDateRange",
+          "class": "javax.baja.bacnet.datatypes.BBacnetDateRange",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDateTime",
+          "class": "javax.baja.bacnet.datatypes.BBacnetDateTime",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDestination",
+          "class": "javax.baja.bacnet.datatypes.BBacnetDestination",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDeviceObjectPropertyReference",
+          "class": "javax.baja.bacnet.datatypes.BBacnetDeviceObjectPropertyReference",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDeviceObjectReference",
+          "class": "javax.baja.bacnet.datatypes.BBacnetDeviceObjectReference",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ErrorType",
+          "class": "javax.baja.bacnet.datatypes.BErrorType",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetListOf",
+          "class": "javax.baja.bacnet.datatypes.BBacnetListOf",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetLogMultipleRecord",
+          "class": "javax.baja.bacnet.datatypes.BBacnetLogMultipleRecord",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetLogRecord",
+          "class": "javax.baja.bacnet.datatypes.BBacnetLogRecord",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetObjectPropertyReference",
+          "class": "javax.baja.bacnet.datatypes.BBacnetObjectPropertyReference",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetPrescale",
+          "class": "javax.baja.bacnet.datatypes.BBacnetPrescale",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetPropertyReference",
+          "class": "javax.baja.bacnet.datatypes.BBacnetPropertyReference",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetPropertyValue",
+          "class": "javax.baja.bacnet.datatypes.BBacnetPropertyValue",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetRecipientProcess",
+          "class": "javax.baja.bacnet.datatypes.BBacnetRecipientProcess",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetSetpointReference",
+          "class": "javax.baja.bacnet.datatypes.BBacnetSetpointReference",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetSpecialEvent",
+          "class": "javax.baja.bacnet.datatypes.BBacnetSpecialEvent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetTimeValue",
+          "class": "javax.baja.bacnet.datatypes.BBacnetTimeValue",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ReadAccessResult",
+          "class": "javax.baja.bacnet.datatypes.BReadAccessResult",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ReadAccessSpecification",
+          "class": "javax.baja.bacnet.datatypes.BReadAccessSpecification",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ReadPropertyResult",
+          "class": "javax.baja.bacnet.datatypes.BReadPropertyResult",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetGroupChannelValue",
+          "class": "javax.baja.bacnet.datatypes.BBacnetGroupChannelValue",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetLightingCommand",
+          "class": "javax.baja.bacnet.datatypes.BBacnetLightingCommand",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAny",
+          "class": "javax.baja.bacnet.datatypes.BBacnetAny",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetCalendarEntry",
+          "class": "javax.baja.bacnet.datatypes.BBacnetCalendarEntry",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetEventParameter",
+          "class": "javax.baja.bacnet.datatypes.BBacnetEventParameter",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetPriorityValue",
+          "class": "javax.baja.bacnet.datatypes.BBacnetPriorityValue",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetPropertyStates",
+          "class": "javax.baja.bacnet.datatypes.BBacnetPropertyStates",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetRecipient",
+          "class": "javax.baja.bacnet.datatypes.BBacnetRecipient",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetScale",
+          "class": "javax.baja.bacnet.datatypes.BBacnetScale",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetTimeStamp",
+          "class": "javax.baja.bacnet.datatypes.BBacnetTimeStamp",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetOptionalCharacterString",
+          "class": "javax.baja.bacnet.datatypes.BBacnetOptionalCharacterString",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetChannelValue",
+          "class": "javax.baja.bacnet.datatypes.BBacnetChannelValue",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetFaultParameter",
+          "class": "javax.baja.bacnet.datatypes.BBacnetFaultParameter",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ExtensibleEnumList",
+          "class": "javax.baja.bacnet.enums.BExtensibleEnumList",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAction",
+          "class": "javax.baja.bacnet.enums.BBacnetAction",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBackupState",
+          "class": "javax.baja.bacnet.enums.BBacnetBackupState",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBinaryPv",
+          "class": "javax.baja.bacnet.enums.BBacnetBinaryPv",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetFileAccessMethod",
+          "class": "javax.baja.bacnet.enums.BBacnetFileAccessMethod",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetNodeType",
+          "class": "javax.baja.bacnet.enums.BBacnetNodeType",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetNotifyType",
+          "class": "javax.baja.bacnet.enums.BBacnetNotifyType",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetPolarity",
+          "class": "javax.baja.bacnet.enums.BBacnetPolarity",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetSegmentation",
+          "class": "javax.baja.bacnet.enums.BBacnetSegmentation",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetFaultType",
+          "class": "javax.baja.bacnet.enums.BBacnetFaultType",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAbortReason",
+          "class": "javax.baja.bacnet.enums.BBacnetAbortReason",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDeviceStatus",
+          "class": "javax.baja.bacnet.enums.BBacnetDeviceStatus",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetEngineeringUnits",
+          "class": "javax.baja.bacnet.enums.BBacnetEngineeringUnits",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetErrorClass",
+          "class": "javax.baja.bacnet.enums.BBacnetErrorClass",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetErrorCode",
+          "class": "javax.baja.bacnet.enums.BBacnetErrorCode",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetEventState",
+          "class": "javax.baja.bacnet.enums.BBacnetEventState",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetEventType",
+          "class": "javax.baja.bacnet.enums.BBacnetEventType",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetLifeSafetyMode",
+          "class": "javax.baja.bacnet.enums.BBacnetLifeSafetyMode",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetLifeSafetyOperation",
+          "class": "javax.baja.bacnet.enums.BBacnetLifeSafetyOperation",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetLifeSafetyState",
+          "class": "javax.baja.bacnet.enums.BBacnetLifeSafetyState",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetLoggingType",
+          "class": "javax.baja.bacnet.enums.BBacnetLoggingType",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetMaintenance",
+          "class": "javax.baja.bacnet.enums.BBacnetMaintenance",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetObjectType",
+          "class": "javax.baja.bacnet.enums.BBacnetObjectType",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetProgramState",
+          "class": "javax.baja.bacnet.enums.BBacnetProgramState",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetProgramError",
+          "class": "javax.baja.bacnet.enums.BBacnetProgramError",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetProgramRequest",
+          "class": "javax.baja.bacnet.enums.BBacnetProgramRequest",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetPropertyIdentifier",
+          "class": "javax.baja.bacnet.enums.BBacnetPropertyIdentifier",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetRejectReason",
+          "class": "javax.baja.bacnet.enums.BBacnetRejectReason",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetReliability",
+          "class": "javax.baja.bacnet.enums.BBacnetReliability",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetRestartReason",
+          "class": "javax.baja.bacnet.enums.BBacnetRestartReason",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetSilencedState",
+          "class": "javax.baja.bacnet.enums.BBacnetSilencedState",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetVtClass",
+          "class": "javax.baja.bacnet.enums.BBacnetVtClass",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetWriteStatus",
+          "class": "javax.baja.bacnet.enums.BBacnetWriteStatus",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetCommControl",
+          "class": "javax.baja.bacnet.enums.BBacnetCommControl",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetReinitializedDeviceState",
+          "class": "javax.baja.bacnet.enums.BBacnetReinitializedDeviceState",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "CharacterSetEncoding",
+          "class": "javax.baja.bacnet.enums.BCharacterSetEncoding",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetLightingInProgress",
+          "class": "javax.baja.bacnet.enums.lighting.BBacnetLightingInProgress",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetLightingOperation",
+          "class": "javax.baja.bacnet.enums.lighting.BBacnetLightingOperation",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetLightingTransition",
+          "class": "javax.baja.bacnet.enums.lighting.BBacnetLightingTransition",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "LocalBacnetDevice",
+          "class": "javax.baja.bacnet.export.BLocalBacnetDevice",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IBacnetExportObject",
+          "class": "javax.baja.bacnet.export.BIBacnetExportObject",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IBacnetCovSource",
+          "class": "javax.baja.bacnet.export.BIBacnetCovSource",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetEventSource",
+          "class": "javax.baja.bacnet.export.BBacnetEventSource",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetPointDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetPointDescriptor",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAnalogPointDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetAnalogPointDescriptor",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAnalogWritableDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetAnalogWritableDescriptor",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBinaryPointDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetBinaryPointDescriptor",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBinaryWritableDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetBinaryWritableDescriptor",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetMultiStatePointDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetMultiStatePointDescriptor",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetMultiStateWritableDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetMultiStateWritableDescriptor",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetScheduleDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetScheduleDescriptor",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "OutOfServiceExt",
+          "class": "javax.baja.bacnet.export.BOutOfServiceExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetRemoteUnsignedPropertyExt",
+          "class": "javax.baja.bacnet.export.extensions.BBacnetRemoteUnsignedPropertyExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetUnsignedPropertyExt",
+          "class": "javax.baja.bacnet.export.extensions.BBacnetUnsignedPropertyExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetIntegerValueDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetIntegerValueDescriptor",
+          "agentOn": [
+            "control:NumericPoint"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetIntegerValuePrioritizedDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetIntegerValuePrioritizedDescriptor",
+          "agentOn": [
+            "control:NumericWritable"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetPositiveIntegerValueDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetPositiveIntegerValueDescriptor",
+          "agentOn": [
+            "control:NumericPoint"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetPositiveIntegerValuePrioritizedDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetPositiveIntegerValuePrioritizedDescriptor",
+          "agentOn": [
+            "control:NumericWritable"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetCharacterStringDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetCharacterStringDescriptor",
+          "agentOn": [
+            "control:StringWritable"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAnalogInputDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetAnalogInputDescriptor",
+          "agentOn": [
+            "control:NumericPoint"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAnalogOutputDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetAnalogOutputDescriptor",
+          "agentOn": [
+            "control:NumericWritable"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAnalogValueDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetAnalogValueDescriptor",
+          "agentOn": [
+            "control:NumericPoint"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAnalogValuePrioritizedDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetAnalogValuePrioritizedDescriptor",
+          "agentOn": [
+            "control:NumericWritable"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetLargeAnalogValueDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetLargeAnalogValueDescriptor",
+          "agentOn": [
+            "control:NumericPoint"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetLargeAnalogValuePrioritizedDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetLargeAnalogValuePrioritizedDescriptor",
+          "agentOn": [
+            "control:NumericWritable"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBinaryInputDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetBinaryInputDescriptor",
+          "agentOn": [
+            "control:BooleanPoint"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBinaryOutputDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetBinaryOutputDescriptor",
+          "agentOn": [
+            "control:BooleanWritable"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBinaryValueDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetBinaryValueDescriptor",
+          "agentOn": [
+            "control:BooleanPoint"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBinaryValuePrioritizedDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetBinaryValuePrioritizedDescriptor",
+          "agentOn": [
+            "control:BooleanWritable"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetLoopDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetLoopDescriptor",
+          "agentOn": [
+            "kitControl:LoopPoint"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetMultiStateInputDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetMultiStateInputDescriptor",
+          "agentOn": [
+            "control:EnumPoint"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetMultiStateOutputDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetMultiStateOutputDescriptor",
+          "agentOn": [
+            "control:EnumWritable"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetMultiStateValueDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetMultiStateValueDescriptor",
+          "agentOn": [
+            "control:EnumPoint"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetMultiStateValuePrioritizedDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetMultiStateValuePrioritizedDescriptor",
+          "agentOn": [
+            "control:EnumWritable"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetNotificationClassDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetNotificationClassDescriptor",
+          "agentOn": [
+            "alarm:AlarmClass"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetFileDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetFileDescriptor",
+          "agentOn": [
+            "baja:AbstractFile"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetCalendarDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetCalendarDescriptor",
+          "agentOn": [
+            "schedule:CalendarSchedule"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBooleanScheduleDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetBooleanScheduleDescriptor",
+          "agentOn": [
+            "schedule:BooleanSchedule"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetNumericScheduleDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetNumericScheduleDescriptor",
+          "agentOn": [
+            "schedule:NumericSchedule"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetEnumScheduleDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetEnumScheduleDescriptor",
+          "agentOn": [
+            "schedule:EnumSchedule"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetStringScheduleDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetStringScheduleDescriptor",
+          "agentOn": [
+            "schedule:StringSchedule"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetNiagaraHistoryDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetNiagaraHistoryDescriptor",
+          "agentOn": [
+            "history:IHistory"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetTrendLogDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetTrendLogDescriptor",
+          "agentOn": [
+            "bacnet:IBacnetTrendLogExt"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetEventEnrollmentDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetEventEnrollmentDescriptor",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetComm",
+          "class": "javax.baja.bacnet.io.BBacnetComm",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetProxyExt",
+          "class": "javax.baja.bacnet.point.BBacnetProxyExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetPointDeviceExt",
+          "class": "javax.baja.bacnet.point.BBacnetPointDeviceExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetPointFolder",
+          "class": "javax.baja.bacnet.point.BBacnetPointFolder",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBooleanProxyExt",
+          "class": "javax.baja.bacnet.point.BBacnetBooleanProxyExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetNumericProxyExt",
+          "class": "javax.baja.bacnet.point.BBacnetNumericProxyExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetEnumProxyExt",
+          "class": "javax.baja.bacnet.point.BBacnetEnumProxyExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetStringProxyExt",
+          "class": "javax.baja.bacnet.point.BBacnetStringProxyExt",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetTuningPolicy",
+          "class": "javax.baja.bacnet.point.BBacnetTuningPolicy",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetTuningPolicyMap",
+          "class": "javax.baja.bacnet.point.BBacnetTuningPolicyMap",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IBacnetPollable",
+          "class": "javax.baja.bacnet.util.BIBacnetPollable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetWorker",
+          "class": "javax.baja.bacnet.util.BBacnetWorker",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetWorkerPool",
+          "class": "javax.baja.bacnet.util.worker.BBacnetWorkerPool",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetCovWorker",
+          "class": "com.tridium.bacnet.stack.server.cov.BBacnetCovWorker",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "PriorityArrayDetector",
+          "class": "javax.baja.bacnet.util.BPriorityArrayDetector",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetVirtualArray",
+          "class": "javax.baja.bacnet.virtual.BBacnetVirtualArray",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetVirtualComponent",
+          "class": "javax.baja.bacnet.virtual.BBacnetVirtualComponent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetVirtualGateway",
+          "class": "javax.baja.bacnet.virtual.BBacnetVirtualGateway",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetVirtualObject",
+          "class": "javax.baja.bacnet.virtual.BBacnetVirtualObject",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetVirtualProperty",
+          "class": "javax.baja.bacnet.virtual.BBacnetVirtualProperty",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "LocalBacnetVirtualGateway",
+          "class": "javax.baja.bacnet.virtual.BLocalBacnetVirtualGateway",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "LocalBacnetVirtualObject",
+          "class": "javax.baja.bacnet.virtual.BLocalBacnetVirtualObject",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "LocalBacnetVirtualProperty",
+          "class": "javax.baja.bacnet.virtual.BLocalBacnetVirtualProperty",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "VirtualPropertyWrite",
+          "class": "javax.baja.bacnet.virtual.BVirtualPropertyWrite",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetObject",
+          "class": "javax.baja.bacnet.BBacnetObject",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDevice",
+          "class": "javax.baja.bacnet.BBacnetDevice",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDeviceFolder",
+          "class": "javax.baja.bacnet.BBacnetDeviceFolder",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetNetwork",
+          "class": "javax.baja.bacnet.BBacnetNetwork",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IBacnetObjectContainer",
+          "class": "javax.baja.bacnet.BIBacnetObjectContainer",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBalancedPollOrder",
+          "class": "com.tridium.bacnet.stack.poll.BBacnetBalancedPollOrder",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetRandomPollOrder",
+          "class": "com.tridium.bacnet.stack.poll.BBacnetRandomPollOrder",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetObjectCreator",
+          "class": "com.tridium.bacnet.stack.server.object.BBacnetObjectCreator",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetObjectDeletor",
+          "class": "com.tridium.bacnet.stack.server.object.BBacnetObjectDeletor",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "CalendarCreator",
+          "class": "com.tridium.bacnet.stack.server.object.BCalendarCreator",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "CalendarDeletor",
+          "class": "com.tridium.bacnet.stack.server.object.BCalendarDeletor",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ObjectHandler",
+          "class": "com.tridium.bacnet.stack.server.object.BObjectHandler",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "EventEnrollmentCreator",
+          "class": "com.tridium.bacnet.stack.server.object.BEventEnrollmentCreator",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ScheduleCreator",
+          "class": "com.tridium.bacnet.stack.server.object.BScheduleCreator",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ScheduleDeletor",
+          "class": "com.tridium.bacnet.stack.server.object.BScheduleDeletor",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDynamicScheduleDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetDynamicScheduleDescriptor",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetStatusAlgorithm",
+          "class": "javax.baja.bacnet.alarm.BBacnetStatusAlgorithm",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NotificationClassCreator",
+          "class": "com.tridium.bacnet.stack.server.object.BNotificationClassCreator",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NotificationClassDeletor",
+          "class": "com.tridium.bacnet.stack.server.object.BNotificationClassDeletor",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TrendLogCreator",
+          "class": "com.tridium.bacnet.stack.server.object.BTrendLogCreator",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "EventEnrollmentDeletor",
+          "class": "com.tridium.bacnet.stack.server.object.BEventEnrollmentDeletor",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TrendLogDeletor",
+          "class": "com.tridium.bacnet.stack.server.object.BTrendLogDeletor",
+          "agentOn": [],
+          "requiredPermissions": null
+        }
+      ],
+      "permissionProfiles": [
+        {
+          "type": "station",
+          "permissionCount": 19
+        },
+        {
+          "type": "all",
+          "permissionCount": 2
+        },
+        {
+          "type": "workbench",
+          "permissionCount": 6
+        }
+      ],
+      "installationDependencies": [],
+      "counts": {
+        "dependencies": 21,
+        "moduleParts": 2,
+        "types": 312,
+        "agentMappings": 29,
+        "permissionProfiles": 3,
+        "javaPermissions": 27,
+        "installationDependencies": 0
+      }
+    },
+    {
+      "id": "bacnet-ux",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "description": "Bajaux for the bacnet module",
+        "preferredSymbol": "bcnt",
+        "moduleName": "bacnet",
+        "runtimeProfile": "ux",
+        "releaseDate": "2018-10-09",
+        "buildMillis": "1554410860631"
+      },
+      "source": {
+        "path": "docs/niagara-workbench/source-descriptors/bacnet-ux.xml",
+        "gitBlobSha": "d46bf16a99c3aa0450ca98e647cb731d55e1ff68",
+        "wellFormedXml": true,
+        "parseMode": "strict"
+      },
+      "dependencies": [
+        {
+          "name": "driver-ux",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "bajaScript-ux",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "schedule-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "web-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "net-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "backup-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "baja",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "platSerial-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "control-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "chart-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "jetty-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "bacnet-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "webEditors-ux",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "gx-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "alarm-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "serial-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "file-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "box-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "fox-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "driver-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "history-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "platform-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "platMstp-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "platBacnet-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "bajaux-ux",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "js-ux",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "bql-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "bajaux-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "entityIo-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "query-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        }
+      ],
+      "moduleParts": [],
+      "types": [
+        {
+          "name": "BacnetObjectTypeExt",
+          "class": "com.tridium.bacnet.baja.BBacnetObjectTypeExt",
+          "agentOn": [
+            "bacnet:BacnetObject"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAnalogOutputTypeExt",
+          "class": "com.tridium.bacnet.baja.config.BBacnetAnalogOutputTypeExt",
+          "agentOn": [
+            "bacnet:BacnetAnalogOutput"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAnalogTypeExt",
+          "class": "com.tridium.bacnet.baja.config.BBacnetAnalogTypeExt",
+          "agentOn": [
+            "bacnet:BacnetAnalog"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAveragingTypeExt",
+          "class": "com.tridium.bacnet.baja.config.BBacnetAveragingTypeExt",
+          "agentOn": [
+            "bacnet:BacnetAveraging"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBinaryTypeExt",
+          "class": "com.tridium.bacnet.baja.config.BBacnetBinaryTypeExt",
+          "agentOn": [
+            "bacnet:BacnetBinary"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBinaryOutputTypeExt",
+          "class": "com.tridium.bacnet.baja.config.BBacnetBinaryOutputTypeExt",
+          "agentOn": [
+            "bacnet:BacnetBinaryOutput"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetMultistateTypeExt",
+          "class": "com.tridium.bacnet.baja.config.BBacnetMultistateTypeExt",
+          "agentOn": [
+            "bacnet:BacnetMultistate"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetScheduleTypeExt",
+          "class": "com.tridium.bacnet.baja.config.BBacnetScheduleTypeExt",
+          "agentOn": [
+            "bacnet:BacnetSchedule"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAddressTypeExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BBacnetAddressTypeExt",
+          "agentOn": [
+            "bacnet:BacnetAddress"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBitStringTypeExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BBacnetBitStringTypeExt",
+          "agentOn": [
+            "bacnet:BacnetBitString"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDateTypeExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BBacnetDateTypeExt",
+          "agentOn": [
+            "bacnet:BacnetDate"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetObjectIdentifierExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BBacnetObjectIdentifierExt",
+          "agentOn": [
+            "bacnet:BacnetObjectIdentifier"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetOctetStringTypeExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BBacnetOctetStringTypeExt",
+          "agentOn": [
+            "bacnet:BacnetOctetString"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetRecipientTypeExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BBacnetRecipientTypeExt",
+          "agentOn": [
+            "bacnet:BacnetRecipient"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetScaleTypeExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BBacnetScaleTypeExt",
+          "agentOn": [
+            "bacnet:BacnetScale"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetTimeTypeExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BBacnetTimeTypeExt",
+          "agentOn": [
+            "bacnet:BacnetTime"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetUnsignedTypeExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BBacnetUnsignedTypeExt",
+          "agentOn": [
+            "bacnet:BacnetUnsigned"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAnyTypeExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BBacnetAnyTypeExt",
+          "agentOn": [
+            "bacnet:BacnetAny"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DiscoveryNetworksTypeExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BDiscoveryNetworksTypeExt",
+          "agentOn": [
+            "bacnet:DiscoveryNetworks"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetObjectTypeTypeExt",
+          "class": "com.tridium.bacnet.baja.enums.BBacnetObjectTypeTypeExt",
+          "agentOn": [
+            "bacnet:BacnetObjectType"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetPropertyIdentifierTypeExt",
+          "class": "com.tridium.bacnet.baja.enums.BBacnetPropertyIdentifierTypeExt",
+          "agentOn": [
+            "bacnet:BacnetPropertyIdentifier"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ExtensibleEnumListTypeExt",
+          "class": "com.tridium.bacnet.baja.enums.BExtensibleEnumListTypeExt",
+          "agentOn": [
+            "bacnet:ExtensibleEnumList"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAddressEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetAddressEditor",
+          "agentOn": [
+            "bacnet:BacnetAddress"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAnyEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetAnyEditor",
+          "agentOn": [
+            "bacnet:BacnetAny"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBitStringEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetBitStringEditor",
+          "agentOn": [
+            "bacnet:BacnetBitString"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetCalendarEntryEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetCalendarEntryEditor",
+          "agentOn": [
+            "bacnet:BacnetCalendarEntry"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDateEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetDateEditor",
+          "agentOn": [
+            "bacnet:BacnetDate"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetJsBuild",
+          "class": "com.tridium.bacnet.fe.BBacnetJsBuild",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetNullEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetNullEditor",
+          "agentOn": [
+            "bacnet:BacnetNull"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetObjectIdEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetObjectIdEditor",
+          "agentOn": [
+            "bacnet:BacnetObjectIdentifier"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetPriorityValueEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetPriorityValueEditor",
+          "agentOn": [
+            "bacnet:BacnetPriorityValue"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetRecipientEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetRecipientEditor",
+          "agentOn": [
+            "bacnet:BacnetRecipient"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetScaleEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetScaleEditor",
+          "agentOn": [
+            "bacnet:BacnetScale"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetTimeEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetTimeEditor",
+          "agentOn": [
+            "bacnet:BacnetTime"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetTimeStampEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetTimeStampEditor",
+          "agentOn": [
+            "bacnet:BacnetTimeStamp"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetTimeValueEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetTimeValueEditor",
+          "agentOn": [
+            "bacnet:BacnetTimeValue"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetUnsignedEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetUnsignedEditor",
+          "agentOn": [
+            "bacnet:BacnetUnsigned"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetWeekNDayEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetWeekNDayEditor",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DiscoveryNetworksEditor",
+          "class": "com.tridium.bacnet.fe.BDiscoveryNetworksEditor",
+          "agentOn": [
+            "bacnet:DiscoveryNetworks"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetProxyExtTypeExt",
+          "class": "com.tridium.bacnet.baja.point.BBacnetProxyExtTypeExt",
+          "agentOn": [
+            "bacnet:BacnetProxyExt"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DiscoveryPointTypeExt",
+          "class": "com.tridium.bacnet.job.BDiscoveryPointTypeExt",
+          "agentOn": [
+            "bacnet:DiscoveryPoint"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetConfigUxManager",
+          "class": "com.tridium.bacnet.wb.BBacnetConfigUxManager",
+          "agentOn": [
+            "bacnet:BacnetConfigDeviceExt",
+            "bacnet:BacnetConfigFolder"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDeviceUxManager",
+          "class": "com.tridium.bacnet.wb.BBacnetDeviceUxManager",
+          "agentOn": [
+            "bacnet:BacnetNetwork",
+            "bacnet:BacnetDeviceFolder"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetPointUxManager",
+          "class": "com.tridium.bacnet.wb.BBacnetPointUxManager",
+          "agentOn": [
+            "bacnet:BacnetPointDeviceExt",
+            "bacnet:BacnetPointFolder"
+          ],
+          "requiredPermissions": null
+        }
+      ],
+      "permissionProfiles": [
+        {
+          "type": "station",
+          "permissionCount": 7
+        },
+        {
+          "type": "all",
+          "permissionCount": 2
+        },
+        {
+          "type": "workbench",
+          "permissionCount": 6
+        }
+      ],
+      "installationDependencies": [],
+      "counts": {
+        "dependencies": 30,
+        "moduleParts": 0,
+        "types": 44,
+        "agentMappings": 45,
+        "permissionProfiles": 3,
+        "javaPermissions": 15,
+        "installationDependencies": 0
+      }
+    },
+    {
+      "id": "bacnet-wb",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.26",
+        "description": "Niagara BACnet Driver",
+        "preferredSymbol": "bac",
+        "moduleName": "bacnet",
+        "runtimeProfile": "wb",
+        "releaseDate": "2018-10-09",
+        "buildMillis": "1552670111792"
+      },
+      "source": {
+        "path": "docs/niagara-workbench/source-descriptors/bacnet-wb.xml",
+        "gitBlobSha": "4531d2b8b3c8bfdf37310ec162b7731cfdea2df3",
+        "wellFormedXml": true,
+        "parseMode": "strict"
+      },
+      "dependencies": [
+        {
+          "name": "wiresheet-wb",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "bajaScript-ux",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "pxEditor-wb",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "web-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "net-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "template-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "tagdictionary-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "backup-wb",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "control-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "smartTableHx-wb",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "chart-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "neql-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "driver-wb",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "workbench-wb",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "serial-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "file-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "schedule-wb",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "gx-wb",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "platform-wb",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "converters-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "platBacnet-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "bajaui-wb",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "history-wb",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "bql-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "bajaux-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "query-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "search-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "schedule-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "backup-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "baja",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "platSerial-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "nsh-wb",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "wbutil-wb",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "jetty-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "bacnet-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "webEditors-ux",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "gx-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "chart-wb",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "alarm-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "template-wb",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "box-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "fox-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "driver-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "history-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "pdf-wb",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "platform-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "platMstp-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "queryTable-wb",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "bajaux-ux",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "js-ux",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "hx-wb",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "entityIo-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        }
+      ],
+      "moduleParts": [],
+      "types": [
+        {
+          "name": "BacnetConfigManager",
+          "class": "com.tridium.bacnet.ui.config.BBacnetConfigManager",
+          "agentOn": [
+            "bacnet:BacnetConfigDeviceExt",
+            "bacnet:BacnetConfigFolder"
+          ],
+          "requiredPermissions": "W"
+        },
+        {
+          "name": "BacnetDeviceManager",
+          "class": "com.tridium.bacnet.ui.device.BBacnetDeviceManager",
+          "agentOn": [
+            "bacnet:BacnetNetwork",
+            "bacnet:BacnetDeviceFolder"
+          ],
+          "requiredPermissions": "W"
+        },
+        {
+          "name": "BacnetLearnTable",
+          "class": "com.tridium.bacnet.ui.device.BBacnetLearnTable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetNiagaraLogExportManager",
+          "class": "com.tridium.bacnet.ui.export.BBacnetNiagaraLogExportManager",
+          "agentOn": [
+            "bacnet:BacnetExportTable",
+            "bacnet:BacnetExportFolder"
+          ],
+          "requiredPermissions": "W"
+        },
+        {
+          "name": "BacnetFileExportManager",
+          "class": "com.tridium.bacnet.ui.export.BBacnetFileExportManager",
+          "agentOn": [
+            "bacnet:BacnetExportTable",
+            "bacnet:BacnetExportFolder"
+          ],
+          "requiredPermissions": "W"
+        },
+        {
+          "name": "BacnetExportManager",
+          "class": "com.tridium.bacnet.ui.export.BBacnetExportManager",
+          "agentOn": [
+            "bacnet:BacnetExportTable",
+            "bacnet:BacnetExportFolder"
+          ],
+          "requiredPermissions": "W"
+        },
+        {
+          "name": "SvoSubordinateManager",
+          "class": "com.tridium.bacnet.ui.export.BSvoSubordinateManager",
+          "agentOn": [
+            "bacnet:BacnetExportFolder"
+          ],
+          "requiredPermissions": "W"
+        },
+        {
+          "name": "WritableSlotsEditor",
+          "class": "com.tridium.bacnet.ui.export.BWritableSlotsEditor",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "MultiWildcardableFieldFE",
+          "class": "com.tridium.bacnet.ui.fe.BMultiWildcardableFieldFE",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAnyFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetAnyFE",
+          "agentOn": [
+            "bacnet:BacnetAny"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetAddressFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetAddressFE",
+          "agentOn": [
+            "bacnet:BacnetAddress"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBinaryPvFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetBinaryPvFE",
+          "agentOn": [
+            "bacnet:BacnetBinaryPv"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetBitStringFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetBitStringFE",
+          "agentOn": [
+            "bacnet:BacnetBitString"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetCalendarEntryFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetCalendarEntryFE",
+          "agentOn": [
+            "bacnet:BacnetCalendarEntry"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetDateFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetDateFE",
+          "agentOn": [
+            "bacnet:BacnetDate"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetNotifyTypeFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetNotifyTypeFE",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetNullFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetNullFE",
+          "agentOn": [
+            "bacnet:BacnetNull"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetObjectIdentifierFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetObjectIdentifierFE",
+          "agentOn": [
+            "bacnet:BacnetObjectIdentifier"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetPriorityValueFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetPriorityValueFE",
+          "agentOn": [
+            "bacnet:BacnetPriorityValue"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetRecipientFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetRecipientFE",
+          "agentOn": [
+            "bacnet:BacnetRecipient"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetScaleFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetScaleFE",
+          "agentOn": [
+            "bacnet:BacnetScale"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetTimeFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetTimeFE",
+          "agentOn": [
+            "bacnet:BacnetTime"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetTimeStampFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetTimeStampFE",
+          "agentOn": [
+            "bacnet:BacnetTimeStamp"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetTimeValueFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetTimeValueFE",
+          "agentOn": [
+            "bacnet:BacnetTimeValue"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetUnsignedFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetUnsignedFE",
+          "agentOn": [
+            "bacnet:BacnetUnsigned"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetWeekNDayFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetWeekNDayFE",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DiscoveryNetworksFE",
+          "class": "com.tridium.bacnet.ui.fe.BDiscoveryNetworksFE",
+          "agentOn": [
+            "bacnet:DiscoveryNetworks"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "VirtualTuningPolicyNameFE",
+          "class": "com.tridium.bacnet.ui.fe.BVirtualTuningPolicyNameFE",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetEventTypeFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetEventTypeFE",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetHexFileEditor",
+          "class": "com.tridium.bacnet.ui.file.BBacnetHexFileEditor",
+          "agentOn": [
+            "bacnet:BacnetFile"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetHistoryImportManager",
+          "class": "com.tridium.bacnet.ui.history.BBacnetHistoryImportManager",
+          "agentOn": [
+            "bacnet:BacnetHistoryDeviceExt"
+          ],
+          "requiredPermissions": "W"
+        },
+        {
+          "name": "BacnetTrendMultipleView",
+          "class": "com.tridium.bacnet.ui.history.BBacnetTrendMultipleView",
+          "agentOn": [
+            "bacnet:BacnetTrendLogMultipleImport"
+          ],
+          "requiredPermissions": "W"
+        },
+        {
+          "name": "MultiRecordTable",
+          "class": "com.tridium.bacnet.ui.history.BMultiRecordTable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "MultiRecord",
+          "class": "com.tridium.bacnet.ui.history.BMultiRecord",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BdtManager",
+          "class": "com.tridium.bacnet.ui.ip.BBdtManager",
+          "agentOn": [
+            "bacnet:BroadcastDistributionTable"
+          ],
+          "requiredPermissions": "W"
+        },
+        {
+          "name": "FdtManager",
+          "class": "com.tridium.bacnet.ui.ip.BFdtManager",
+          "agentOn": [
+            "bacnet:ForeignDeviceTable"
+          ],
+          "requiredPermissions": "W"
+        },
+        {
+          "name": "BacnetPointManager",
+          "class": "com.tridium.bacnet.ui.point.BBacnetPointManager",
+          "agentOn": [
+            "bacnet:BacnetPointDeviceExt",
+            "bacnet:BacnetPointFolder"
+          ],
+          "requiredPermissions": "W"
+        },
+        {
+          "name": "BacnetScheduleExportManager",
+          "class": "com.tridium.bacnet.ui.schedule.BBacnetScheduleExportManager",
+          "agentOn": [
+            "bacnet:BacnetScheduleDeviceExt"
+          ],
+          "requiredPermissions": "W"
+        },
+        {
+          "name": "BacnetScheduleImportManager",
+          "class": "com.tridium.bacnet.ui.schedule.BBacnetScheduleImportManager",
+          "agentOn": [
+            "bacnet:BacnetScheduleDeviceExt"
+          ],
+          "requiredPermissions": "W"
+        },
+        {
+          "name": "ChangeTypeDialog",
+          "class": "com.tridium.bacnet.ui.schedule.BChangeTypeDialog",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BacnetVirtualPropertyView",
+          "class": "com.tridium.bacnet.ui.virtual.BBacnetVirtualPropertyView",
+          "agentOn": [
+            "bacnet:BacnetVirtualProperty"
+          ],
+          "requiredPermissions": null
+        }
+      ],
+      "permissionProfiles": [
+        {
+          "type": "station",
+          "permissionCount": 8
+        },
+        {
+          "type": "all",
+          "permissionCount": 2
+        },
+        {
+          "type": "workbench",
+          "permissionCount": 6
+        }
+      ],
+      "installationDependencies": [],
+      "counts": {
+        "dependencies": 52,
+        "moduleParts": 0,
+        "types": 41,
+        "agentMappings": 37,
+        "permissionProfiles": 3,
+        "javaPermissions": 16,
+        "installationDependencies": 0
+      }
+    },
+    {
+      "id": "baja",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "description": "Niagara Framework",
+        "preferredSymbol": "b",
+        "moduleName": "baja",
+        "runtimeProfile": "rt",
+        "releaseDate": "2018-10-09",
+        "buildMillis": "1554410694657"
+      },
+      "source": {
+        "path": "docs/niagara-workbench/source-descriptors/baja-rt.xml",
+        "gitBlobSha": "1bf17dc55b8dede8fb027d949d011f696701d7f2",
+        "wellFormedXml": false,
+        "parseMode": "recovery-required"
+      },
+      "dependencies": [],
+      "moduleParts": [],
+      "types": [
+        {
+          "name": "AbstractPxView",
+          "class": "javax.baja.agent.BAbstractPxView",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DynamicPxView",
+          "class": "javax.baja.agent.BDynamicPxView",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IAgent",
+          "class": "javax.baja.agent.BIAgent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "PxView",
+          "class": "javax.baja.agent.BPxView",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AuthenticationScheme",
+          "class": "javax.baja.authn.BAuthenticationScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "PasswordAuthenticationScheme",
+          "class": "javax.baja.authn.BPasswordAuthenticationScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SSOAuthenticationScheme",
+          "class": "javax.baja.authn.BSSOAuthenticationScheme",
+          "agentOn": [
+            "baja:AuthenticationScheme"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AbstractCategory",
+          "class": "javax.baja.category.BAbstractCategory",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Category",
+          "class": "javax.baja.category.BCategory",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "CategoryMask",
+          "class": "javax.baja.category.BCategoryMask",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "CategoryMode",
+          "class": "javax.baja.category.BCategoryMode",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "CategoryService",
+          "class": "javax.baja.category.BCategoryService",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ICategorizable",
+          "class": "javax.baja.category.BICategorizable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "OrdToCategoryMap",
+          "class": "javax.baja.category.BOrdToCategoryMap",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IRandomAccessTable",
+          "class": "javax.baja.collection.BIRandomAccessTable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ITable",
+          "class": "javax.baja.collection.BITable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "InMemoryTable",
+          "class": "javax.baja.collection.BInMemoryTable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IDataTable",
+          "class": "javax.baja.data.BIDataTable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IDataValue",
+          "class": "javax.baja.data.BIDataValue",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IDataRecoveryService",
+          "class": "javax.baja.dataRecovery.BIDataRecoveryService",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IDataRecoverySource",
+          "class": "javax.baja.dataRecovery.BIDataRecoverySource",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IDataRecoverySourceService",
+          "class": "javax.baja.dataRecovery.BIDataRecoverySourceService",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AbstractFile",
+          "class": "javax.baja.file.BAbstractFile",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AbstractFileStore",
+          "class": "javax.baja.file.BAbstractFileStore",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DataFile",
+          "class": "javax.baja.file.BDataFile",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Directory",
+          "class": "javax.baja.file.BDirectory",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Exporter",
+          "class": "javax.baja.file.BExporter",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "FileScheme",
+          "class": "javax.baja.file.BFileScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "FileSpace",
+          "class": "javax.baja.file.BFileSpace",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "FileSystem",
+          "class": "javax.baja.file.BFileSystem",
+          "agentOn": [
+            "baja:LocalHost"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IDeployable",
+          "class": "javax.baja.file.BIDeployable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IComponentFile",
+          "class": "javax.baja.file.BIComponentFile",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IDataFile",
+          "class": "javax.baja.file.BIDataFile",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IDirectory",
+          "class": "javax.baja.file.BIDirectory",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IFile",
+          "class": "javax.baja.file.BIFile",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IFileSpace",
+          "class": "javax.baja.file.BIFileSpace",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IFileStore",
+          "class": "javax.baja.file.BIFileStore",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IScopedFileSpace",
+          "class": "javax.baja.file.BIScopedFileSpace",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "LocalFileStore",
+          "class": "javax.baja.file.BLocalFileStore",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "MemoryFileStore",
+          "class": "javax.baja.file.BMemoryFileStore",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ScopedFileSpace",
+          "class": "javax.baja.file.BScopedFileSpace",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SubSpaceFile",
+          "class": "javax.baja.file.BSubSpaceFile",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ITemplate",
+          "class": "javax.baja.file.BITemplate",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ZipFile",
+          "class": "javax.baja.file.zip.BZipFile",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ZipFileDirectory",
+          "class": "javax.baja.file.zip.BZipFileDirectory",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ZipFileEntry",
+          "class": "javax.baja.file.zip.BZipFileEntry",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ZipScheme",
+          "class": "javax.baja.file.zip.BZipScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ZipSpace",
+          "class": "javax.baja.file.zip.BZipSpace",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ZipZipSpace",
+          "class": "javax.baja.file.zip.BZipZipSpace",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IContextEncodable",
+          "class": "javax.baja.io.BIContextEncodable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IEncodable",
+          "class": "javax.baja.io.BIEncodable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IJobService",
+          "class": "javax.baja.job.BIJobService",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Job",
+          "class": "javax.baja.job.BJob",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "JobService",
+          "class": "javax.baja.job.BJobService",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "JobState",
+          "class": "javax.baja.job.BJobState",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "RunnableJob",
+          "class": "javax.baja.job.BRunnableJob",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SimpleJob",
+          "class": "javax.baja.job.BSimpleJob",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "JobLogSequence",
+          "class": "javax.baja.job.BJobLogSequence",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ILicensed",
+          "class": "javax.baja.license.BILicensed",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Host",
+          "class": "javax.baja.naming.BHost",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IAlias",
+          "class": "javax.baja.naming.BIAlias",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ISession",
+          "class": "javax.baja.naming.BISession",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IpHost",
+          "class": "javax.baja.naming.BIpHost",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IpScheme",
+          "class": "javax.baja.naming.BIpScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "LocalHost",
+          "class": "javax.baja.naming.BLocalHost",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "LocalScheme",
+          "class": "javax.baja.naming.BLocalScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ModuleScheme",
+          "class": "javax.baja.naming.BModuleScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Ord",
+          "class": "javax.baja.naming.BOrd",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "OrdList",
+          "class": "javax.baja.naming.BOrdList",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "OrdScheme",
+          "class": "javax.baja.naming.BOrdScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ResolveScheme",
+          "class": "javax.baja.naming.BResolveScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ServiceScheme",
+          "class": "javax.baja.naming.BServiceScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Session",
+          "class": "javax.baja.naming.BSession",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SlotScheme",
+          "class": "javax.baja.naming.BSlotScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "StationSessionScheme",
+          "class": "javax.baja.naming.BStationSessionScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ViewScheme",
+          "class": "javax.baja.naming.BViewScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TypeScheme",
+          "class": "javax.baja.naming.BTypeScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IIndirectNavNode",
+          "class": "javax.baja.nav.BIIndirectNavNode",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "INavContainer",
+          "class": "javax.baja.nav.BINavContainer",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "INavNode",
+          "class": "javax.baja.nav.BINavNode",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NavContainer",
+          "class": "javax.baja.nav.BNavContainer",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NavFileNode",
+          "class": "javax.baja.nav.BNavFileNode",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NavFileSpace",
+          "class": "javax.baja.nav.BNavFileSpace",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NavRoot",
+          "class": "javax.baja.nav.BNavRoot",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "RootScheme",
+          "class": "javax.baja.nav.BRootScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IQueryHandler",
+          "class": "javax.baja.query.BIQueryHandler",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "QueryResult",
+          "class": "javax.baja.query.BQueryResult",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "QueryScheme",
+          "class": "javax.baja.query.BQueryScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AbstractPasswordEncoder",
+          "class": "javax.baja.security.BAbstractPasswordEncoder",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Aes256PasswordEncoder",
+          "class": "javax.baja.security.BAes256PasswordEncoder",
+          "agentOn": [
+            "baja:Password"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "HttpFoxCredentials",
+          "class": "javax.baja.security.BHttpFoxCredentials",
+          "agentOn": [
+            "baja:ClientCredentials"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ICredentials",
+          "class": "javax.baja.security.BICredentials",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IProtected",
+          "class": "javax.baja.security.BIProtected",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IUserCredentials",
+          "class": "javax.baja.security.BIUserCredentials",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NullPasswordEncoder",
+          "class": "javax.baja.security.BNullPasswordEncoder",
+          "agentOn": [
+            "baja:Password"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Password",
+          "class": "javax.baja.security.BPassword",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "PasswordHistory",
+          "class": "javax.baja.security.BPasswordHistory",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Pbkdf2HmacSha256PasswordEncoder",
+          "class": "javax.baja.security.BPbkdf2HmacSha256PasswordEncoder",
+          "agentOn": [
+            "baja:Password"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Permissions",
+          "class": "javax.baja.security.BPermissions",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "PermissionsMap",
+          "class": "javax.baja.security.BPermissionsMap",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "PlainPasswordEncoder",
+          "class": "javax.baja.security.BPlainPasswordEncoder",
+          "agentOn": [
+            "baja:Password"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "UsernameAndPassword",
+          "class": "javax.baja.security.BUsernameAndPassword",
+          "agentOn": [
+            "baja:ClientCredentials"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "X509Certificate",
+          "class": "javax.baja.security.BX509Certificate",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "X509CertificateCredential",
+          "class": "javax.baja.security.BX509CertificateCredential",
+          "agentOn": [
+            "baja:ClientCredentials"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "UsernameCredential",
+          "class": "javax.baja.security.BUsernameCredential",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AbstractAuthenticator",
+          "class": "javax.baja.security.BAbstractAuthenticator",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BlankAuthenticator",
+          "class": "javax.baja.security.BBlankAuthenticator",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "PasswordAuthenticator",
+          "class": "javax.baja.security.BPasswordAuthenticator",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "PasswordCache",
+          "class": "javax.baja.security.BPasswordCache",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ClientCredentials",
+          "class": "javax.baja.security.BClientCredentials",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IPasswordValidator",
+          "class": "javax.baja.security.BIPasswordValidator",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ReversiblePasswordEncoder",
+          "class": "javax.baja.security.BReversiblePasswordEncoder",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IDeferOwnership",
+          "class": "javax.baja.security.BIDeferOwnership",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SslTlsEnum",
+          "class": "javax.baja.security.crypto.BSslTlsEnum",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TlsCipherSuiteGroup",
+          "class": "javax.baja.security.crypto.BTlsCipherSuiteGroup",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "KerberosCredentials",
+          "class": "javax.baja.security.kerberos.BKerberosCredentials",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ComponentSpace",
+          "class": "javax.baja.space.BComponentSpace",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "HandleScheme",
+          "class": "javax.baja.space.BHandleScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ISpace",
+          "class": "javax.baja.space.BISpace",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ISpaceContainer",
+          "class": "javax.baja.space.BISpaceContainer",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ISpaceNode",
+          "class": "javax.baja.space.BISpaceNode",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Space",
+          "class": "javax.baja.space.BSpace",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SpaceScheme",
+          "class": "javax.baja.space.BSpaceScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Spy",
+          "class": "javax.baja.spy.BSpy",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SpyScheme",
+          "class": "javax.baja.spy.BSpyScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SpySpace",
+          "class": "javax.baja.spy.BSpySpace",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IStatus",
+          "class": "javax.baja.status.BIStatus",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IStatusValue",
+          "class": "javax.baja.status.BIStatusValue",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Status",
+          "class": "javax.baja.status.BStatus",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "StatusBoolean",
+          "class": "javax.baja.status.BStatusBoolean",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "StatusEnum",
+          "class": "javax.baja.status.BStatusEnum",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "StatusNumeric",
+          "class": "javax.baja.status.BStatusNumeric",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "StatusString",
+          "class": "javax.baja.status.BStatusString",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "StatusValue",
+          "class": "javax.baja.status.BStatusValue",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ProxyComponentSpace",
+          "class": "javax.baja.sync.BProxyComponentSpace",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AbsTime",
+          "class": "javax.baja.sys.BAbsTime",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AbstractService",
+          "class": "javax.baja.sys.BAbstractService",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Action",
+          "class": "javax.baja.sys.BAction",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BitString",
+          "class": "javax.baja.sys.BBitString",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Blob",
+          "class": "javax.baja.sys.BBlob",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Boolean",
+          "class": "javax.baja.sys.BBoolean",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Complex",
+          "class": "javax.baja.sys.BComplex",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Component",
+          "class": "javax.baja.sys.BComponent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ComponentEvent",
+          "class": "javax.baja.sys.BComponentEvent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ComponentEventMask",
+          "class": "javax.baja.sys.BComponentEventMask",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ConversionLink",
+          "class": "javax.baja.sys.BConversionLink",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Date",
+          "class": "javax.baja.sys.BDate",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Double",
+          "class": "javax.baja.sys.BDouble",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DynamicEnum",
+          "class": "javax.baja.sys.BDynamicEnum",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Enum",
+          "class": "javax.baja.sys.BEnum",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "EnumRange",
+          "class": "javax.baja.sys.BEnumRange",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Facets",
+          "class": "javax.baja.sys.BFacets",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Float",
+          "class": "javax.baja.sys.BFloat",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "FrozenEnum",
+          "class": "javax.baja.sys.BFrozenEnum",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IBoolean",
+          "class": "javax.baja.sys.BIBoolean",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IComparable",
+          "class": "javax.baja.sys.BIComparable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IDate",
+          "class": "javax.baja.sys.BIDate",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IEnum",
+          "class": "javax.baja.sys.BIEnum",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IMixIn",
+          "class": "javax.baja.sys.BIMixIn",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "INumeric",
+          "class": "javax.baja.sys.BINumeric",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IObject",
+          "class": "javax.baja.sys.BIObject",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IPropertyContainer",
+          "class": "javax.baja.sys.BIPropertyContainer",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IPropertySpace",
+          "class": "javax.baja.sys.BIPropertySpace",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IService",
+          "class": "javax.baja.sys.BIService",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ITime",
+          "class": "javax.baja.sys.BITime",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IUnlinkable",
+          "class": "javax.baja.sys.BIUnlinkable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IUnlinkableSource",
+          "class": "javax.baja.sys.BIUnlinkableSource",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IUnlinkableTarget",
+          "class": "javax.baja.sys.BIUnlinkableTarget",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Icon",
+          "class": "javax.baja.sys.BIcon",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Integer",
+          "class": "javax.baja.sys.BInteger",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Interface",
+          "class": "javax.baja.sys.BInterface",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Link",
+          "class": "javax.baja.sys.BLink",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Long",
+          "class": "javax.baja.sys.BLong",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Marker",
+          "class": "javax.baja.sys.BMarker",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Module",
+          "class": "javax.baja.sys.BModule",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ModuleDirectory",
+          "class": "javax.baja.sys.BModuleDirectory",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ModuleSpace",
+          "class": "javax.baja.sys.BModuleSpace",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Month",
+          "class": "javax.baja.sys.BMonth",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Namespace",
+          "class": "javax.baja.sys.BNamespace",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Number",
+          "class": "javax.baja.sys.BNumber",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Object",
+          "class": "javax.baja.sys.BObject",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "RelTime",
+          "class": "javax.baja.sys.BRelTime",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Simple",
+          "class": "javax.baja.sys.BSimple",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Singleton",
+          "class": "javax.baja.sys.BSingleton",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Station",
+          "class": "javax.baja.sys.BStation",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "String",
+          "class": "javax.baja.sys.BString",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Struct",
+          "class": "javax.baja.sys.BStruct",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Time",
+          "class": "javax.baja.sys.BTime",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Topic",
+          "class": "javax.baja.sys.BTopic",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Value",
+          "class": "javax.baja.sys.BValue",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Vector",
+          "class": "javax.baja.sys.BVector",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Weekday",
+          "class": "javax.baja.sys.BWeekday",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IEntity",
+          "class": "javax.baja.tag.BIEntity",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IEntitySpace",
+          "class": "javax.baja.tag.BIEntitySpace",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IDataPolicy",
+          "class": "javax.baja.tag.BIDataPolicy",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Relation",
+          "class": "javax.baja.sys.BRelation",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TimeZone",
+          "class": "javax.baja.timezone.BTimeZone",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Dimension",
+          "class": "javax.baja.units.BDimension",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Unit",
+          "class": "javax.baja.units.BUnit",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "UnitConversion",
+          "class": "javax.baja.units.BUnitConversion",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AbstractRole",
+          "class": "javax.baja.role.BAbstractRole",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Role",
+          "class": "javax.baja.role.BRole",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AdminRole",
+          "class": "javax.baja.role.BAdminRole",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IRole",
+          "class": "javax.baja.role.BIRole",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "RoleService",
+          "class": "javax.baja.role.BRoleService",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IRoleService",
+          "class": "javax.baja.role.BIRoleService",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IRoleListener",
+          "class": "javax.baja.role.BIRoleListener",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "PasswordStrength",
+          "class": "javax.baja.user.BPasswordStrength",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "User",
+          "class": "javax.baja.user.BUser",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "UserEvent",
+          "class": "javax.baja.user.BUserEvent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "UserPrototypes",
+          "class": "javax.baja.user.BUserPrototypes",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "UserService",
+          "class": "javax.baja.user.BUserService",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AutoLogoffSettings",
+          "class": "javax.baja.user.BAutoLogoffSettings",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "UserPrototype",
+          "class": "javax.baja.user.BUserPrototype",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "UserPrototypeProperty",
+          "class": "javax.baja.user.BUserPrototypeProperty",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AbsTimeRange",
+          "class": "javax.baja.util.BAbsTimeRange",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BitSet",
+          "class": "javax.baja.util.BBitSet",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ClassSpec",
+          "class": "javax.baja.util.BClassSpec",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "CompositeAction",
+          "class": "javax.baja.util.BCompositeAction",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "CompositeTopic",
+          "class": "javax.baja.util.BCompositeTopic",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Converter",
+          "class": "javax.baja.util.BConverter",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DataSet",
+          "class": "javax.baja.util.BDataSet",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DaysOfWeekBits",
+          "class": "javax.baja.util.BDaysOfWeekBits",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "EnumSet",
+          "class": "javax.baja.util.BEnumSet",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "FacetsMap",
+          "class": "javax.baja.util.BFacetsMap",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Folder",
+          "class": "javax.baja.util.BFolder",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Format",
+          "class": "javax.baja.util.BFormat",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IFormatPropertyHandler",
+          "class": "javax.baja.util.BIFormatPropertyHandler",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IRestrictedComponent",
+          "class": "javax.baja.util.BIRestrictedComponent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IValidator",
+          "class": "javax.baja.util.BIValidator",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NameList",
+          "class": "javax.baja.util.BNameList",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NameMap",
+          "class": "javax.baja.util.BNameMap",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Notification",
+          "class": "javax.baja.util.BNotification",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NullConverter",
+          "class": "javax.baja.util.BNullConverter",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ServiceContainer",
+          "class": "javax.baja.util.BServiceContainer",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "StationNameValidator",
+          "class": "javax.baja.util.BStationNameValidator",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "StreetAddress",
+          "class": "javax.baja.util.BStreetAddress",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ThreadPoolWorker",
+          "class": "javax.baja.util.BThreadPoolWorker",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TimeRange",
+          "class": "javax.baja.util.BTimeRange",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TypeConfig",
+          "class": "javax.baja.util.BTypeConfig",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TypeSpec",
+          "class": "javax.baja.util.BTypeSpec",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "UnrestrictedFolder",
+          "class": "javax.baja.util.BUnrestrictedFolder",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Uuid",
+          "class": "javax.baja.util.BUuid",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "VersionValidator",
+          "class": "javax.baja.util.BVersionValidator",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Worker",
+          "class": "javax.baja.util.BWorker",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "WsAnnotation",
+          "class": "javax.baja.util.BWsAnnotation",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "WsTextBlock",
+          "class": "javax.baja.util.BWsTextBlock",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "VirtualComponent",
+          "class": "javax.baja.virtual.BVirtualComponent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "VirtualComponentSpace",
+          "class": "javax.baja.virtual.BVirtualComponentSpace",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "VirtualGateway",
+          "class": "javax.baja.virtual.BVirtualGateway",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "VirtualScheme",
+          "class": "javax.baja.virtual.BVirtualScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IpProtocolEnum",
+          "class": "javax.baja.firewall.BIpProtocolEnum",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ServerPort",
+          "class": "javax.baja.firewall.BServerPort",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ILoadablePxView",
+          "class": "com.tridium.agent.BILoadablePxView",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AuthenticationService",
+          "class": "com.tridium.authn.BAuthenticationService",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AuthenticationSchemeFolder",
+          "class": "com.tridium.authn.BAuthenticationSchemeFolder",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DigestAuthenticationScheme",
+          "class": "com.tridium.authn.BDigestAuthenticationScheme",
+          "agentOn": [
+            "baja:AuthenticationScheme"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "LegacyDigestAuthenticationScheme",
+          "class": "com.tridium.authn.BLegacyDigestAuthenticationScheme",
+          "agentOn": [
+            "baja:AuthenticationScheme"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "LegacyBasicAuthenticationScheme",
+          "class": "com.tridium.authn.BLegacyBasicAuthenticationScheme",
+          "agentOn": [
+            "baja:AuthenticationScheme"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SessionIdAuthenticationScheme",
+          "class": "com.tridium.authn.BSessionIdAuthenticationScheme",
+          "agentOn": [
+            "baja:AuthenticationScheme"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "HTTPBasicAuthenticationScheme",
+          "class": "com.tridium.authn.BHTTPBasicAuthenticationScheme",
+          "agentOn": [
+            "baja:AuthenticationScheme"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "CallbackHandler",
+          "class": "com.tridium.authn.BCallbackHandler",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SSOConfiguration",
+          "class": "com.tridium.authn.BSSOConfiguration",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "CellScheme",
+          "class": "com.tridium.collection.BCellScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "EmptyTable",
+          "class": "com.tridium.collection.BEmptyTable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "FilteredTable",
+          "class": "com.tridium.collection.BFilteredTable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "GenericTable",
+          "class": "com.tridium.collection.BGenericTable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ListTable",
+          "class": "com.tridium.collection.BListTable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DataRow",
+          "class": "com.tridium.data.BDataRow",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DataTable",
+          "class": "com.tridium.data.BDataTable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ToDataTable",
+          "class": "com.tridium.data.BToDataTable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DataRecoveryComponentEvent",
+          "class": "com.tridium.dataRecovery.BDataRecoveryComponentEvent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DataRecoveryComponentRecorder",
+          "class": "com.tridium.dataRecovery.BDataRecoveryComponentRecorder",
+          "agentOn": [
+            "baja:IDataRecoveryService"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IExprFactory",
+          "class": "com.tridium.expressions.BIExprFactory",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ILoggingService",
+          "class": "com.tridium.logging.BILoggingService",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "LoggingService",
+          "class": "com.tridium.logging.BLoggingService",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IAliasNavNode",
+          "class": "com.tridium.nav.BIAliasNavNode",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NavMonitorRpc",
+          "class": "com.tridium.rpc.BNavMonitorRpc",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "FormatRpc",
+          "class": "com.tridium.rpc.BFormatRpc",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Gateway",
+          "class": "com.tridium.space.BGateway",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IGatewaySpace",
+          "class": "com.tridium.space.BIGatewaySpace",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IPlatform",
+          "class": "com.tridium.sys.BIPlatform",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NullPlatform",
+          "class": "com.tridium.sys.BNullPlatform",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ISubLicenseable",
+          "class": "com.tridium.sys.metrics.BISubLicenseable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ModuleFile",
+          "class": "com.tridium.sys.module.BModuleFile",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ModuleNavNode",
+          "class": "com.tridium.sys.module.BModuleNavNode",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ModuleTypesContainer",
+          "class": "com.tridium.sys.module.BModuleTypesContainer",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SyntheticModuleFile",
+          "class": "com.tridium.sys.module.BSyntheticModuleFile",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TypeNavNode",
+          "class": "com.tridium.sys.module.BTypeNavNode",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ModulePaletteNode",
+          "class": "com.tridium.sys.module.BModulePaletteNode",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ServiceEvent",
+          "class": "com.tridium.sys.service.BServiceEvent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "StationSaveJob",
+          "class": "com.tridium.sys.station.BStationSaveJob",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "StationScheme",
+          "class": "com.tridium.sys.station.BStationScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "EntityObjectWrapper",
+          "class": "com.tridium.sys.tag.BEntityObjectWrapper",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "RetrievePasswordCredential",
+          "class": "com.tridium.user.BRetrievePasswordCredential",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "UserPasswordConfiguration",
+          "class": "com.tridium.user.BUserPasswordConfiguration",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "GlobalPasswordConfiguration",
+          "class": "com.tridium.user.BGlobalPasswordConfiguration",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "RetryableAction",
+          "class": "com.tridium.util.BRetryableAction",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SessionInfo",
+          "class": "com.tridium.util.BSessionInfo",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TempUnrestrictedFolder",
+          "class": "com.tridium.util.BTempUnrestrictedFolder",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IStationTheme",
+          "class": "com.tridium.util.BIStationTheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "PermissionGroupInfo",
+          "class": "com.tridium.security.BPermissionGroupInfo",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ISecurityService",
+          "class": "com.tridium.security.BISecurityService",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ISecurityInfoSource",
+          "class": "com.tridium.security.BISecurityInfoSource",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SecurityInfo",
+          "class": "com.tridium.security.BSecurityInfo",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AliasedAes256PasswordEncoder",
+          "class": "javax.baja.security.BAliasedAes256PasswordEncoder",
+          "agentOn": [
+            "baja:Password"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AbstractAes256PasswordEncoder",
+          "class": "javax.baja.security.BAbstractAes256PasswordEncoder",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SMANotificationSettings",
+          "class": "com.tridium.sys.license.BSMANotificationSettings",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "UnresolvedVirtualHandler",
+          "class": "com.tridium.virtual.BUnresolvedVirtualHandler",
+          "agentOn": [],
+          "requiredPermissions": null
+        }
+      ],
+      "permissionProfiles": [
+        {
+          "type": "all",
+          "permissionCount": 26
+        },
+        {
+          "type": "workbench",
+          "permissionCount": 15
+        },
+        {
+          "type": "station",
+          "permissionCount": 26
+        }
+      ],
+      "installationDependencies": [
+        {
+          "name": "nre-core-*",
+          "version": "4.7.110.32",
+          "description": "NRE core",
+          "solvers": "commissioning"
+        }
+      ],
+      "counts": {
+        "dependencies": 0,
+        "moduleParts": 0,
+        "types": 309,
+        "agentMappings": 16,
+        "permissionProfiles": 3,
+        "javaPermissions": 67,
+        "installationDependencies": 1
+      }
+    },
+    {
+      "id": "bajaui-wb",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "description": "Niagara User Interface Framework",
+        "preferredSymbol": "ui",
+        "moduleName": "bajaui",
+        "runtimeProfile": "wb",
+        "releaseDate": "2018-10-09",
+        "buildMillis": "1554410775240"
+      },
+      "source": {
+        "path": "docs/niagara-workbench/source-descriptors/bajaui-wb.xml",
+        "gitBlobSha": "09850efd47011079bef01e35006cbcd4df39fe90",
+        "wellFormedXml": true,
+        "parseMode": "strict"
+      },
+      "dependencies": [
+        {
+          "name": "gx-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "net-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "baja",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "entityIo-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "file-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "gx-wb",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        },
+        {
+          "name": "fox-rt",
+          "vendorVersion": "4.7",
+          "vendor": "Tridium"
+        }
+      ],
+      "moduleParts": [],
+      "types": [
+        {
+          "name": "IHyperlinkShell",
+          "class": "javax.baja.ui.BIHyperlinkShell",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IActiveOrdShell",
+          "class": "javax.baja.ui.BIActiveOrdShell",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AbstractBar",
+          "class": "javax.baja.ui.BAbstractBar",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AbstractButton",
+          "class": "javax.baja.ui.BAbstractButton",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Accelerator",
+          "class": "javax.baja.ui.BAccelerator",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ActionMenuItem",
+          "class": "javax.baja.ui.BActionMenuItem",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Binding",
+          "class": "javax.baja.ui.BBinding",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Border",
+          "class": "javax.baja.ui.BBorder",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Button",
+          "class": "javax.baja.ui.BButton",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "CheckBox",
+          "class": "javax.baja.ui.BCheckBox",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "CheckBoxMenuItem",
+          "class": "javax.baja.ui.BCheckBoxMenuItem",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Dialog",
+          "class": "javax.baja.ui.BDialog",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DropDown",
+          "class": "javax.baja.ui.BDropDown",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Frame",
+          "class": "javax.baja.ui.BFrame",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "HyperlinkLabel",
+          "class": "javax.baja.ui.BHyperlinkLabel",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "HyperlinkMode",
+          "class": "javax.baja.ui.BHyperlinkMode",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Label",
+          "class": "javax.baja.ui.BLabel",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Layout",
+          "class": "javax.baja.ui.BLayout",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "LayoutDimension",
+          "class": "javax.baja.ui.BLayoutDimension",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ListDropDown",
+          "class": "javax.baja.ui.BListDropDown",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NullWidget",
+          "class": "javax.baja.ui.BNullWidget",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Menu",
+          "class": "javax.baja.ui.BMenu",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "MenuBar",
+          "class": "javax.baja.ui.BMenuBar",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "MenuItem",
+          "class": "javax.baja.ui.BMenuItem",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Picture",
+          "class": "javax.baja.ui.BPicture",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ProgressBar",
+          "class": "javax.baja.ui.BProgressBar",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ProgressDialog",
+          "class": "javax.baja.ui.BProgressDialog",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "RadioButton",
+          "class": "javax.baja.ui.BRadioButton",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "RadioButtonMenuItem",
+          "class": "javax.baja.ui.BRadioButtonMenuItem",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ScrollBar",
+          "class": "javax.baja.ui.BScrollBar",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Separator",
+          "class": "javax.baja.ui.BSeparator",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Slider",
+          "class": "javax.baja.ui.BSlider",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SpinnerButton",
+          "class": "javax.baja.ui.BSpinnerButton",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SubMenuItem",
+          "class": "javax.baja.ui.BSubMenuItem",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TextDropDown",
+          "class": "javax.baja.ui.BTextDropDown",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TextField",
+          "class": "javax.baja.ui.BTextField",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ToggleButton",
+          "class": "javax.baja.ui.BToggleButton",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ToggleMenuItem",
+          "class": "javax.baja.ui.BToggleMenuItem",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ToolBar",
+          "class": "javax.baja.ui.BToolBar",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ValueBinding",
+          "class": "javax.baja.ui.BValueBinding",
+          "agentOn": [
+            "bajaui:Widget",
+            "baja:Value"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Widget",
+          "class": "javax.baja.ui.BWidget",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "WidgetApplication",
+          "class": "javax.baja.ui.BWidgetApplication",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "WidgetShell",
+          "class": "javax.baja.ui.BWidgetShell",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Window",
+          "class": "javax.baja.ui.BWindow",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Align",
+          "class": "javax.baja.ui.enums.BAlign",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ButtonStyle",
+          "class": "javax.baja.ui.enums.BButtonStyle",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DegradeBehavior",
+          "class": "javax.baja.ui.enums.BDegradeBehavior",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Halign",
+          "class": "javax.baja.ui.enums.BHalign",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Orientation",
+          "class": "javax.baja.ui.enums.BOrientation",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ScaleMode",
+          "class": "javax.baja.ui.enums.BScaleMode",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ScrollBarPolicy",
+          "class": "javax.baja.ui.enums.BScrollBarPolicy",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Valign",
+          "class": "javax.baja.ui.enums.BValign",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "FocusEvent",
+          "class": "javax.baja.ui.event.BFocusEvent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "InputEvent",
+          "class": "javax.baja.ui.event.BInputEvent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "KeyEvent",
+          "class": "javax.baja.ui.event.BKeyEvent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "MouseEvent",
+          "class": "javax.baja.ui.event.BMouseEvent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "MouseWheelEvent",
+          "class": "javax.baja.ui.event.BMouseWheelEvent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ScrollEvent",
+          "class": "javax.baja.ui.event.BScrollEvent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SliderEvent",
+          "class": "javax.baja.ui.event.BSliderEvent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "WidgetEvent",
+          "class": "javax.baja.ui.event.BWidgetEvent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "WindowEvent",
+          "class": "javax.baja.ui.event.BWindowEvent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "InputMethodEvent",
+          "class": "javax.baja.ui.event.BInputMethodEvent",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "PxMedia",
+          "class": "javax.baja.ui.px.BPxMedia",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "PxInclude",
+          "class": "javax.baja.ui.px.BPxInclude",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "LayerTag",
+          "class": "javax.baja.ui.px.BLayerTag",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "LayerStatus",
+          "class": "javax.baja.ui.px.BLayerStatus",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "PxTemplateInfo",
+          "class": "javax.baja.ui.px.BPxTemplateInfo",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "RootContainer",
+          "class": "javax.baja.ui.naming.BRootContainer",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "WidgetScheme",
+          "class": "javax.baja.ui.naming.BWidgetScheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Shape",
+          "class": "javax.baja.ui.shape.BShape",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Ellipse",
+          "class": "javax.baja.ui.shape.BEllipse",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Line",
+          "class": "javax.baja.ui.shape.BLine",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Path",
+          "class": "javax.baja.ui.shape.BPath",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Polygon",
+          "class": "javax.baja.ui.shape.BPolygon",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Rect",
+          "class": "javax.baja.ui.shape.BRect",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SpellChecker",
+          "class": "javax.baja.ui.spell.BSpellChecker",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "CheckList",
+          "class": "javax.baja.ui.list.BCheckList",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "List",
+          "class": "javax.baja.ui.list.BList",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IMruWidget",
+          "class": "javax.baja.ui.options.BIMruWidget",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Options",
+          "class": "javax.baja.ui.options.BOptions",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "UserOptions",
+          "class": "javax.baja.ui.options.BUserOptions",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "MruOptions",
+          "class": "javax.baja.ui.options.BMruOptions",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "MruButton",
+          "class": "javax.baja.ui.options.BMruButton",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "MruTextDropDown",
+          "class": "javax.baja.ui.options.BMruTextDropDown",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "FipsOptions",
+          "class": "javax.baja.ui.options.BFipsOptions",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TextEditor",
+          "class": "javax.baja.ui.text.BTextEditor",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TextEditorOptions",
+          "class": "javax.baja.ui.text.BTextEditorOptions",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ColorCoding",
+          "class": "javax.baja.ui.text.BColorCoding",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "KeyBindings",
+          "class": "javax.baja.ui.text.BKeyBindings",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TransferWidget",
+          "class": "javax.baja.ui.transfer.BTransferWidget",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BorderPane",
+          "class": "javax.baja.ui.pane.BBorderPane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "CanvasPane",
+          "class": "javax.baja.ui.pane.BCanvasPane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ConstrainedPane",
+          "class": "javax.baja.ui.pane.BConstrainedPane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "EdgePane",
+          "class": "javax.baja.ui.pane.BEdgePane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ExpandablePane",
+          "class": "javax.baja.ui.pane.BExpandablePane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "FlowPane",
+          "class": "javax.baja.ui.pane.BFlowPane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "GridPane",
+          "class": "javax.baja.ui.pane.BGridPane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "LabelPane",
+          "class": "javax.baja.ui.pane.BLabelPane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "LabelPaneContainer",
+          "class": "javax.baja.ui.pane.BLabelPaneContainer",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Pane",
+          "class": "javax.baja.ui.pane.BPane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ScrollPane",
+          "class": "javax.baja.ui.pane.BScrollPane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SplitPane",
+          "class": "javax.baja.ui.pane.BSplitPane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TabbedPane",
+          "class": "javax.baja.ui.pane.BTabbedPane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TextEditorPane",
+          "class": "javax.baja.ui.pane.BTextEditorPane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ToolPane",
+          "class": "javax.baja.ui.pane.BToolPane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TreePane",
+          "class": "javax.baja.ui.pane.BTreePane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ResponsivePane",
+          "class": "javax.baja.ui.pane.BResponsivePane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Table",
+          "class": "javax.baja.ui.table.BTable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BoundTable",
+          "class": "javax.baja.ui.table.binding.BBoundTable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TableBinding",
+          "class": "javax.baja.ui.table.binding.BTableBinding",
+          "agentOn": [
+            "bajaui:BoundTable",
+            "baja:ITable"
+          ],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TreeTable",
+          "class": "javax.baja.ui.treetable.BTreeTable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Wizard",
+          "class": "javax.baja.ui.wizard.BWizard",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "WizardHeader",
+          "class": "javax.baja.ui.wizard.BWizardHeader",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Tree",
+          "class": "javax.baja.ui.tree.BTree",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "AuxWidget",
+          "class": "javax.baja.ui.util.BAuxWidget",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TitlePane",
+          "class": "javax.baja.ui.util.BTitlePane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BookmarkOptions",
+          "class": "javax.baja.ui.bookmark.BBookmarkOptions",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BookmarkItem",
+          "class": "javax.baja.ui.bookmark.BBookmarkItem",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "BookmarkFolder",
+          "class": "javax.baja.ui.bookmark.BBookmarkFolder",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Bookmark",
+          "class": "javax.baja.ui.bookmark.BBookmark",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "DirectoryChooser",
+          "class": "javax.baja.ui.file.BDirectoryChooser",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "FileChooser",
+          "class": "javax.baja.ui.file.BFileChooser",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "SwingWidget",
+          "class": "com.tridium.ui.swing.BSwingWidget",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "FxWidget",
+          "class": "com.tridium.ui.fx.BFxWidget",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "FxContentPane",
+          "class": "com.tridium.ui.fx.BFxContentPane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "FxMenuBar",
+          "class": "com.tridium.ui.fx.menu.BFxMenuBar",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "FxToolBar",
+          "class": "com.tridium.ui.fx.toolbar.BFxToolBar",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "PagedTable",
+          "class": "com.tridium.ui.table.BPagedTable",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "PageNavigator",
+          "class": "com.tridium.ui.table.BPageNavigator",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NDirectoryChooser",
+          "class": "com.tridium.ui.file.BNDirectoryChooser",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NFileChooser",
+          "class": "com.tridium.ui.file.BNFileChooser",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "FilePathBar",
+          "class": "com.tridium.ui.file.BFilePathBar",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "FilePreview",
+          "class": "com.tridium.ui.file.BFilePreview",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ListView",
+          "class": "com.tridium.ui.file.BListView",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "TreeView",
+          "class": "com.tridium.ui.file.BTreeView",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "FileSpaceList",
+          "class": "com.tridium.ui.file.BFileSpaceList",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ClipWidget",
+          "class": "com.tridium.ui.BClipWidget",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "FindPane",
+          "class": "com.tridium.ui.BFindPane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "Keyboard",
+          "class": "com.tridium.ui.BKeyboard",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ListDropDownDisplay",
+          "class": "com.tridium.ui.BListDropDownDisplay",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NiagaraWidgetApplication",
+          "class": "com.tridium.ui.BNiagaraWidgetApplication",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "NPxInclude",
+          "class": "com.tridium.ui.BNPxInclude",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "PxIncludeFolder",
+          "class": "com.tridium.ui.BPxIncludeFolder",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "OptionDialog",
+          "class": "com.tridium.ui.BOptionDialog",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ReplaceDialog",
+          "class": "com.tridium.ui.BReplaceDialog",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "RoundedPopup",
+          "class": "com.tridium.ui.BRoundedPopup",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ZoomPane",
+          "class": "com.tridium.ui.BZoomPane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "PxCacheShell",
+          "class": "com.tridium.ui.BPxCacheShell",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "StationTheme",
+          "class": "com.tridium.ui.theme.BStationTheme",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ProgressTextPane",
+          "class": "com.tridium.ui.util.BProgressTextPane",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "WizardButtonMode",
+          "class": "com.tridium.ui.wizard.step.BWizardButtonMode",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "RoundedDialog",
+          "class": "javax.baja.ui.BRoundedDialog",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "RoundedFrame",
+          "class": "javax.baja.ui.BRoundedFrame",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "RoundedWindow",
+          "class": "javax.baja.ui.BRoundedWindow",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IQuickSearch",
+          "class": "javax.baja.ui.menu.BIQuickSearch",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IMenu",
+          "class": "javax.baja.ui.menu.BIMenu",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IMenuBar",
+          "class": "javax.baja.ui.menu.BIMenuBar",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IMenuItem",
+          "class": "javax.baja.ui.menu.BIMenuItem",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "ISubMenuItem",
+          "class": "javax.baja.ui.menu.BISubMenuItem",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IToggleMenuItem",
+          "class": "javax.baja.ui.menu.BIToggleMenuItem",
+          "agentOn": [],
+          "requiredPermissions": null
+        },
+        {
+          "name": "IToolBar",
+          "class": "javax.baja.ui.toolbar.BIToolBar",
+          "agentOn": [],
+          "requiredPermissions": null
+        }
+      ],
+      "permissionProfiles": [
+        {
+          "type": "workbench",
+          "permissionCount": 9
+        },
+        {
+          "type": "station",
+          "permissionCount": 10
+        },
+        {
+          "type": "all",
+          "permissionCount": 3
+        }
+      ],
+      "installationDependencies": [],
+      "counts": {
+        "dependencies": 7,
+        "moduleParts": 0,
+        "types": 161,
+        "agentMappings": 4,
+        "permissionProfiles": 3,
+        "javaPermissions": 22,
+        "installationDependencies": 0
+      }
+    }
+  ]
+}
