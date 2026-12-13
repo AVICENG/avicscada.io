@@ -296,7 +296,14 @@ function runMenuAction(action){
   const click=id=>document.getElementById(id)?.click();
   switch(action){
     case "workspace-modules": document.dispatchEvent(new CustomEvent("avic:open-modules")); break;
-    case "open-fbd": case "open-graphics": case "open-history": case "open-schedules": case "open-alarms": case "open-network": case "open-security": case "open-licensing": case "open-deployment": {
+    case "open-fbd":
+      document.dispatchEvent(new CustomEvent("avic:open-view",{detail:{
+        id:"module-fbd",label:menuLanguage()==="en"?"FBD / Wire Sheet":"FBD / Wire Sheet",
+        title:"FBD / Wire Sheet",subtitle:menuLanguage()==="en"?"Station logic editor":"Редактор логики Station",
+        category:"FBD / Scheduler",kind:"fbd-editor"
+      }}));
+      break;
+    case "open-graphics": case "open-history": case "open-schedules": case "open-alarms": case "open-network": case "open-security": case "open-licensing": case "open-deployment": {
       const catalog={
         "open-fbd":["module-fbd","FBD / Wire Sheet","FBD / Wire Sheet","Редактор ожидает подключения графического canvas и Rust page/command API.","Editor awaits the graphical canvas and Rust page/command API.","FBD / Scheduler"],
         "open-graphics":["module-graphics","Graphics / Mnemoschemes","Graphics / Mnemoschemes","Редактор мнемосхем ожидает SVG canvas, binding inspector и Graphics API.","Graphics editor awaits the SVG canvas, binding inspector and Graphics API.","Graphics / PX"],
