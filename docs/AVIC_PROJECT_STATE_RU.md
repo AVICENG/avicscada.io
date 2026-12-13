@@ -3,7 +3,7 @@
 **Назначение:** обязательная стартовая точка для любого продолжения AVIC в новом разговоре.  
 **Последнее обновление:** 2026-12-13  
 **Репозиторий:** https://github.com/AVICENG/avicscada.io  
-**HEAD main на последней сверке перед этим обновлением:** `d0072381cee03caa9bc7d1197de84bce7804888d`
+**HEAD main на последней сверке перед этим обновлением:** `33d6347ad3d17a14b2e7071ffd7bc4f83c818098`
 
 > Этот паспорт — навигация по проекту, а не замена коду, тестам и профильным документам. Если сведения расходятся, приоритет: текущий код и CI на точном SHA → реестры/контракты в main → журнал решений → память разговора.
 
@@ -60,8 +60,8 @@ SHA получены из GitHub после документальных ком�
 
 | Branch | HEAD SHA |
 |---|---|
-| `main` | `d0072381cee03caa9bc7d1197de84bce7804888d` |
-| `work/niagara-workbench-html5` | `1a1e53ada60aa7aee6105fe1b0aa09d1fbb892ac` |
+| `main` | `33d6347ad3d17a14b2e7071ffd7bc4f83c818098` |
+| `work/niagara-workbench-html5` | `3f29181a4cf77deeb44de4f3034fbcb6e9afe509` |
 | `work/niagara-drivers-network` | `fb6e8ba3e1f30e19410da494153ca7dd8a4e8cb7` |
 | `work/niagara-fbd-control` | `e69f63b6cd28aac9ab06b323105563280c4f4265` |
 | `work/niagara-graphics-mnemoschemes` | `f4836b829cd3eab2d2ad2bdaeb9c2cd7a1145601` |
@@ -122,3 +122,10 @@ SHA получены из GitHub после документальных ком�
 В Library найден и локально проанализирован архив `tridium.zip` (не публикуется из-за реальных сетевых адресов, учётных данных и эксплуатационных данных). Извлечена обезличенная структурная карта в `docs/niagara-workbench/NIAGARA_STATION_AND_PX_REFERENCE_RU.md`. Реальный station BOG подтверждает верхнее дерево `Station → Services / Drivers / Apps / Graphics / Schedule`; 4 сети `NiagaraNetwork`, `ModbusTcpNetwork`, `BacnetOwsNetwork`, `KnxNetwork`; 37 Modbus TCP devices, 11 BACnet devices, 1 KNX device; 1,341 основных point objects, 120 HistoryConfig, 430 AlarmSourceExt. Архив содержит 77 активных PX pages с 10,409 presentation XML elements и binding/widget patterns (`BoundLabel`, `ValueBinding`, `SetPointBinding`, `ActionBinding`, `PopupBinding`, `PxInclude`, `AlarmConsole`, `AnalogMeter`, SVG `Picture`). Workbench profiles сохраняют sidebar, console, split position, path bar и profile state. Данные используются для уточнения AVIC HTML5 tree/page contracts; raw station archive, point identifiers, credentials and network endpoints не публикуются.
 
 Architecture Gate run `49148025005` на commit `73a4664ca0d045f148f852f4a4349fd8269b768c` — PASS. F/I/A readiness не повышалась: это reference analysis, не AVIC implementation evidence.
+
+
+## Обновление 2026-12-13 — Workbench branch browser regression
+
+В `work/niagara-workbench-html5` HEAD `3f29181a4cf77deeb44de4f3034fbcb6e9afe509` прошёл CI run `49151119446` (success): native Modbus TCP simulator build, JS syntax, Playwright browser race regression, module menu action contract test, Niagara Station tree node kind test, static asset checks и Rust API-only frontend boundary. Из исправлений: 51 module cards; все 23 menu catalog actions теперь имеют switch handlers; context-menu bilingual actions; explicit first-result handling and cleared-result count in SearchSideBar tests; end-user preview test selects AHU page before editor; added presentation.js test route; module descriptions aligned with source XML type/agent details. This is branch evidence only; branch not merged to main, so main readiness percentages are unchanged.
+
+The UI branch now recognizes Services/Graphics/Schedule/History/Alarms/User/Role icon kinds. Backend `TreeNodeKind` and `station_tree_api.rs` still do not emit these Niagara branches. The real station reference and documented target tree must not be confused with implemented API nodes. Published-page preview remains demo/sample; Publish stays disabled until Rust page publish/deployment APIs are connected. The browser test's Modbus TCP simulator value path explicitly does not prove C Worker → Rust Runtime admission or production driver integration.
