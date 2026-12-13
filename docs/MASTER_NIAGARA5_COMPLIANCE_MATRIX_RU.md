@@ -226,3 +226,15 @@
 - До полного прохождения gate физическая запись остаётся отключённой (SIMULATION_ONLY / fail-closed). Наличие UI-кнопки или тестового simulator write не разрешает production write.
 - Readiness BACnet/Modbus увеличивается только после exact-HEAD CI и доказанного round-trip; этот документ сам по себе не меняет проценты.
 
+
+## HTML5 Workbench — Navigator и главное меню (2026-12-13)
+
+**Кодовый evidence:** `AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/avic_core/ui/static/index.html`, commit `6442cfdab66ee1aafabc05feca50296475cd9f40` на ветке `work/niagara-workbench-html5`.
+
+**Подтверждено в изменённом HTML/JavaScript:**
+- Сохранение ширины левого Navigator pane в пользовательских настройках; изменение ширины мышью с ограничением 220–460 px и двойным щелчком для возврата к 270 px.
+- Фильтр по фактическим строкам дерева; при совпадении раскрываются родительские ветви, при очистке восстанавливается состояние свёрнутости.
+- Клавиатурная навигация главного меню: открытие через ArrowDown/Enter/Space, переход по пунктам ArrowUp/ArrowDown, Home/End, закрытие Escape с возвратом фокуса на trigger.
+- Существующие menu actions и загрузка Project → Station → Network → Protocol Channel → Device → Point из `/api/engineering/tree` сохранены.
+
+**Граница проверки:** выполнены статические проверки наличия новых элементов и обработчиков в содержимом файла. Для этого commit GitHub Actions push workflow runs не вернул; браузерная проверка, accessibility audit и end-to-end test не подтверждены. Поэтому readiness Workbench не повышается и процент не назначается. Следующий gate — browser smoke tests на Linux/Windows viewport, tree filtering/restore, pointer resize/persistence, keyboard-only menu flow, menu action routing и regression по загрузке дерева.
