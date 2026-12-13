@@ -1,6 +1,7 @@
 import { workbenchI18n, getWorkbenchLanguage } from "./shell.js";
 import { iconFor, labelFor, nodePath, stationKey } from "./tree-model.js";
 import { createEngineeringTreeApi } from "./tree-api.js";
+import { renderInspector } from "./inspector.js";
 
 const $ = (id) => document.getElementById(id);
 const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
@@ -176,7 +177,7 @@ function selectNode(node,row) {
   $("current-path").textContent=nodePath(node,state.nodes);
   $("refresh-runtime").disabled=node.kind!=="station";
   renderNodeDetails(node);
-  renderInspector(node);
+  renderInspector($("inspector-content"),node);
   if (node.kind === "station") void refreshRuntime();
   getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/tree/breadcrumbs?node_id=${encodeURIComponent(node.node_id)}`).then(path=>{ if(state.projectId===projectId && state.selectionEpoch===selectionEpoch && state.selected?.node_id===node.node_id) $("current-path").textContent=path.map(item=>item.display_name).join(" / "); }).catch(()=>{});
 }
@@ -188,13 +189,6 @@ function addMeta(container, entries) {
     dl.append(dt,dd);
   }
   container.append(dl);
-}
-function renderInspector(node) {
-  const host=$("inspector-content");host.replaceChildren();
-  const dl=document.createElement("dl");dl.className="meta-grid";
-  const entries=[["Name",node.display_name],["Type",node.kind],["Node ID",node.node_id],["Parent",node.parent_id],["Revision",node.object_revision],["State",node.config_state],["Device origin",node.device_origin]];
-  for(const [key,value] of entries){const dt=document.createElement("dt");dt.textContent=key;const dd=document.createElement("dd");dd.textContent=value===null||value===undefined?"—":String(value);dl.append(dt,dd);}
-  host.append(dl);
 }
 function renderNodeDetails(node) {
   const host=$("detail-content");host.replaceChildren();
