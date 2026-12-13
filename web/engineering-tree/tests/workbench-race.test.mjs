@@ -172,6 +172,23 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await page.locator("#language-toggle").click();
     await page.waitForFunction(() => document.documentElement.lang === "ru");
 
+    // Navigator context actions must follow the active RU/EN Workbench language.
+    const alphaRow = page.locator(".tree-row").filter({ hasText: "Alpha Application" });
+    await alphaRow.waitFor({ state: "visible" });
+    await alphaRow.click({ button: "right" });
+    const contextMenu = page.locator("#tree-context-menu");
+    await expectText(contextMenu, /Открыть Property Sheet/);
+    await expectText(contextMenu, /Копировать Node ID/);
+    await page.keyboard.press("Escape");
+    await page.locator("#language-toggle").click();
+    await page.waitForFunction(() => document.documentElement.lang === "en");
+    await alphaRow.click({ button: "right" });
+    await expectText(contextMenu, /Open Property Sheet/);
+    await expectText(contextMenu, /Copy Node ID/);
+    await page.keyboard.press("Escape");
+    await page.locator("#language-toggle").click();
+    await page.waitForFunction(() => document.documentElement.lang === "ru");
+
     await page.locator("#project-id").fill("beta");
     await page.locator("#project-form button[type=submit]").click();
     await page.waitForFunction(() => document.querySelector("#status-message")?.textContent.includes("Project beta"));
