@@ -71,8 +71,17 @@ function applyWorkbenchLanguage(language) {
   if(headings[0])headings[0].textContent=t.myNetwork;
   const inspectorHeading=document.querySelector(".inspector-dock .dock-heading strong");
   if(inspectorHeading)inspectorHeading.textContent=t.inspector;
-  const inspectorMeta=document.querySelector(".inspector-dock .dock-heading span");
+  const inspectorMeta=document.querySelector("#inspector-panel .dock-heading span");
   if(inspectorMeta)inspectorMeta.textContent=t.properties;
+  const inspectorTabs=document.querySelectorAll("[data-inspector-tab]");
+  if(inspectorTabs[0])inspectorTabs[0].textContent=t.inspector;
+  if(inspectorTabs[1]){
+    const count=inspectorTabs[1].querySelector("span");
+    inspectorTabs[1].firstChild.nodeValue=workbenchLanguage==="en"?"Search ":"Поиск ";
+    if(count)inspectorTabs[1].append(count);
+  }
+  const searchSidebarTitle=$("search-sidebar-title");
+  if(searchSidebarTitle)searchSidebarTitle.textContent=workbenchLanguage==="en"?"Search Results":"Результаты поиска";
   const projectLabel=document.querySelector('label[for="project-id"]');
   if(projectLabel)projectLabel.textContent=t.projectId;
   const openButton=document.querySelector("#project-form button[type=submit]");
