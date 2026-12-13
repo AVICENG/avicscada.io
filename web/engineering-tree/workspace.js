@@ -13,6 +13,7 @@ const modules = [
     ["Networks & Drivers","network","Частично подключено","Driver Interface показывает реальные manifest, protocol, transport, devices и physical points. Discovery доступен для поддерживаемых конфигураций. Полный Driver Manager и редактирование конфигурации ещё не подключены.","Открыть Nav"],
     ["Points / Runtime","points","Чтение подключено","Physical Points отображаются в Driver Property Sheet; Station Runtime snapshot доступен отдельным read-only запросом.","Открыть Station"],
     ["FBD / Wire Sheet","fbd","Частично подключено","HTML5 Wire Sheet подключён к выбору Point из Navigator и показывает локальные ссылки на точки. Каталог блоков, проверка портов, компиляция и сохранение ожидают Rust FBD API.","Открыть Wire Sheet"],
+    ["Program Editor","program","Ожидает Program UI/API","Niagara program-wb задаёт Program Editor, Field Sheet, Recompile, Robot Editor, Module Builder, Batch Editor и подпись кода. В AVIC эти инструменты должны работать через Rust ProgramService; интерфейс ещё не подключён.","Program module"],
     ["Graphics / Mnemoschemes","graphics","Редактор ожидает интеграции","Редактор мнемосхем, SVG-библиотека HVAC и point bindings должны работать поверх канонической модели и Rust API.","Контракт Rust → UI"],
     ["Trends / History","history","Ожидает History UI/API","Вкладка и графики должны подключаться к History API; готового экрана здесь пока нет.","History module"],
     ["Schedules","schedules","Ожидает Schedule UI/API","Редактор календарей и расписаний ещё не подключён.","Schedule module"],
@@ -33,6 +34,7 @@ const englishDescriptions = {
   "network": "Driver Interface displays real manifests, protocol, transport, devices and physical points. Discovery is available for supported configurations. Full Driver Manager and configuration editing are not connected.",
   "points": "Physical Points are shown in Driver Property Sheet; Station Runtime snapshots are available through a separate read-only request.",
   "fbd": "The HTML5 Wire Sheet is connected to Navigator point selection and displays local point references. The component registry, port validation, compilation and persistence still require the Rust FBD API.",
+  "program": "Niagara program-wb defines Program Editor, Field Sheet, Recompile, Robot Editor, Module Builder, Batch Editor and code signing. AVIC will provide these tools through the Rust ProgramService; the UI is not connected yet.",
   "graphics": "The graphics editor, HVAC SVG library and point bindings must use the canonical model and Rust API.",
   "history": "Trend charts and History views must connect to the History API; the finished screen is not available yet.",
   "schedules": "Calendar and schedule editing is not connected yet.",
@@ -82,7 +84,7 @@ function openModules(){
     "Каталог ожидает интеграции":"Registry integration pending","Редактор ожидает интеграции":"Editor integration pending","Частично подключено":"Partially connected",
     "Ожидает History UI/API":"History UI/API pending","Ожидает Schedule UI/API":"Schedule UI/API pending",
     "Ожидает Alarm UI/API":"Alarm UI/API pending","Ожидает интеграции":"Integration pending",
-    "Ожидает Licensing UI/API":"Licensing UI/API pending","Ожидает Deployment UI/API":"Deployment UI/API pending",
+    "Ожидает Licensing UI/API":"Licensing UI/API pending","Ожидает Deployment UI/API":"Deployment UI/API pending","Ожидает Program UI/API":"Program UI/API pending",
     "Архитектурная точка интеграции":"Integration entry point"
    }[status]||status);top.append(heading,badge);
    const body=document.createElement("p");body.textContent=isRu()?description:(englishDescriptions[id]||description);
@@ -93,7 +95,7 @@ function openModules(){
     "Открыть Nav":"Open Nav","Выбрать объект":"Select object","Панель справа":"Right dock","Открыть Palette":"Open Palette",
     "Открыть Station":"Open Station","Контракт Rust → UI":"Rust → UI contract","Открыть Wire Sheet":"Open Wire Sheet","History module":"History module",
     "Schedule module":"Schedule module","Alarm module":"Alarm module","Security module":"Security module",
-    "Licensing module":"Licensing module","Deployment module":"Deployment module","AI Gateway":"AI Gateway"
+    "Licensing module":"Licensing module","Deployment module":"Deployment module","Program module":"Program module","AI Gateway":"AI Gateway"
    }[action]||action);
    button.addEventListener("click",()=>{
     if(id==="nav"||id==="network"||id==="points")document.querySelector('.dock-tab[data-dock="nav"]')?.click();
