@@ -965,6 +965,14 @@ The descriptor declares a shared Modbus model: `ModbusNetwork`, `ModbusDevice`, 
 
 **Transport boundary:** this descriptor does not prove TCP, RTU or any particular link layer. It also does not establish function codes, exact address offsets, byte/word order algorithms, poll grouping/coalescing, retry/timeout policy, discovery, concurrency limits or conformance. Those must be obtained from the concrete transport/profile descriptors and verified implementation/tests. The AVIC Modbus Core, Client/Server adapters and functional editors are not yet confirmed as implemented; this catalog entry records the Niagara contract only.
 
+## Niagara `modbusTcpSlaveMigrator-wb` → AVIC Modbus TCP Slave Migration
+
+The Workbench descriptor declares exactly one type: `ModbusTcpSlaveConverter`. Its dependencies include `modbusTcpSlave-rt` and `modbusTcpSlave-wb` (the legacy source family), `modbusCore-rt/wb`, `migration-rt` and `converters-rt`. This establishes a migration/conversion component associated with the legacy Modbus TCP Slave model, not a new driver, network, TCP Gateway or live protocol endpoint.
+
+The descriptor does not specify source/target object mappings, supported source versions, property conversion rules, dropped/unsupported fields, reversibility, validation, conflict handling, transaction boundaries or wizard steps. Dependency presence does not prove which Core types are the conversion target or that conversion is lossless.
+
+**AVIC mapping:** provide a separate Migration/Import workspace command, not a permanent node in the runtime Driver Tree. The workflow should inventory the source read-only, produce a compatibility report, stage converted objects outside the canonical model, show a before/after diff and unsupported/lossy fields, validate references and point bindings, then require explicit engineer approval before applying changes. Record source artifact, converter version, decisions and audit trail; provide rollback/recovery. Preserve the original input. Lossless conversion must not be claimed until representative fixtures and round-trip/semantic tests establish it. No AVIC Modbus TCP Slave converter or migration wizard is verified as implemented by this descriptor mapping.
+
 ## Niagara `modbusTcp-rt` → AVIC Modbus TCP Transport Profile
 
 The module descriptor identifies the driver as `ModbusTcp Driver` and declares seven types:
