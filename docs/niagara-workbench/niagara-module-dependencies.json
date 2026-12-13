@@ -4377,8 +4377,9 @@
         "description": "Bajaux UX integration"
       },
       "source": {
-        "kind": "conversation_recovered",
-        "timestamp": "2026-12-13T13:49:34Z",
+        "kind": "reference_summary",
+        "path": "docs/niagara-workbench/NIAGARA_REFERENCE_RU.md",
+        "sourceCommit": "d34c5fa2ad4ef84a94684a2adf9a4af3c6212b16",
         "note": "Dependency names recovered from the user's supplied XML analysis; 19 visible dependencies, completeness not reasserted."
       },
       "dependencies": [
@@ -5536,8 +5537,9 @@
         "description": "Modbus TCP runtime"
       },
       "source": {
-        "kind": "conversation_recovered",
-        "timestamp": "2026-12-13T17:38:00Z",
+        "kind": "reference_summary",
+        "path": "docs/niagara-workbench/NIAGARA_REFERENCE_RU.md",
+        "sourceCommit": "d34c5fa2ad4ef84a94684a2adf9a4af3c6212b16",
         "note": "Partial dependency list from NIAGARA_REFERENCE_RU.md; full descriptor list not retained in retrieved context."
       },
       "dependencies": [
@@ -5571,8 +5573,9 @@
         "description": "Modbus Slave runtime"
       },
       "source": {
-        "kind": "conversation_recovered",
-        "timestamp": "2026-12-13T17:38:00Z",
+        "kind": "reference_summary",
+        "path": "docs/niagara-workbench/NIAGARA_REFERENCE_RU.md",
+        "sourceCommit": "d34c5fa2ad4ef84a94684a2adf9a4af3c6212b16",
         "note": "Partial dependency list from NIAGARA_REFERENCE_RU.md; full descriptor list not retained in retrieved context."
       },
       "dependencies": [
@@ -5606,8 +5609,9 @@
         "description": "Modbus Async runtime"
       },
       "source": {
-        "kind": "conversation_recovered",
-        "timestamp": "2026-12-13T17:38:00Z",
+        "kind": "reference_summary",
+        "path": "docs/niagara-workbench/NIAGARA_REFERENCE_RU.md",
+        "sourceCommit": "d34c5fa2ad4ef84a94684a2adf9a4af3c6212b16",
         "note": "Partial dependency list from NIAGARA_REFERENCE_RU.md; full descriptor list not retained in retrieved context."
       },
       "dependencies": [
@@ -5665,8 +5669,9 @@
         "description": "SNMP Workbench"
       },
       "source": {
-        "kind": "conversation_recovered",
-        "timestamp": "2026-12-13T17:37:38Z",
+        "kind": "reference_summary",
+        "path": "docs/niagara-workbench/NIAGARA_REFERENCE_RU.md",
+        "sourceCommit": "d34c5fa2ad4ef84a94684a2adf9a4af3c6212b16",
         "note": "Partial dependency names recovered from NIAGARA_REFERENCE_RU.md; full descriptor array not retained."
       },
       "dependencies": [
@@ -5712,8 +5717,9 @@
         "description": "BACnet OWS runtime"
       },
       "source": {
-        "kind": "conversation_recovered",
-        "timestamp": "2026-12-13T17:38:00Z",
+        "kind": "reference_summary",
+        "path": "docs/niagara-workbench/NIAGARA_REFERENCE_RU.md",
+        "sourceCommit": "d34c5fa2ad4ef84a94684a2adf9a4af3c6212b16",
         "note": "Dependency list summarized in NIAGARA_REFERENCE_RU.md; full XML descriptor not retained here."
       },
       "dependencies": [
@@ -5799,8 +5805,9 @@
         "description": "BACnet OWS UX"
       },
       "source": {
-        "kind": "conversation_recovered",
-        "timestamp": "2026-12-13T17:38:00Z",
+        "kind": "reference_summary",
+        "path": "docs/niagara-workbench/NIAGARA_REFERENCE_RU.md",
+        "sourceCommit": "d34c5fa2ad4ef84a94684a2adf9a4af3c6212b16",
         "note": "Dependency list summarized in NIAGARA_REFERENCE_RU.md; full XML descriptor not retained here."
       },
       "dependencies": [
@@ -5842,8 +5849,9 @@
         "description": "BACnet OWS Workbench"
       },
       "source": {
-        "kind": "conversation_recovered",
-        "timestamp": "2026-12-13T17:38:00Z",
+        "kind": "reference_summary",
+        "path": "docs/niagara-workbench/NIAGARA_REFERENCE_RU.md",
+        "sourceCommit": "d34c5fa2ad4ef84a94684a2adf9a4af3c6212b16",
         "note": "Dependency list summarized in NIAGARA_REFERENCE_RU.md; full XML descriptor not retained here."
       },
       "dependencies": [
