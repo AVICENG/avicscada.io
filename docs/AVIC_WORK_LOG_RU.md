@@ -13,3 +13,13 @@
 - **Проверки:** чтение существующих документов и получение main HEAD выполнены. Документальные изменения сами по себе не являются CI PASS.
 - **Ограничения:** исходные raw XML не представлены в репозитории полным архивом; текущий реестр отмечает это и не утверждает, что все XML edges уже нормализованы. Последний известный UI CI status не был подтверждён как полностью зелёный.
 - **Следующий шаг:** проверить созданные файлы и index links; затем сделать dependency graph extraction с evidence, обновить gate; отдельно аудит UI branch и визуальная проверка Workbench + end-user pages.
+## 2026-12-13 — Niagara dependency graph and executable Architecture Gate
+
+- **Library source recovery:** found the user's original XML text uploads in ChatGPT Library. Preserved exact module bodies in `docs/niagara-workbench/source-descriptors/`: `bacnet-rt`, `bacnet-ux`, `bacnet-wb`, `baja`, `bajaui-wb`.
+- **Prior conversation recovery:** recovered full ordered dependency arrays for 13 additional profiles from earlier user-provided XML messages; they are labelled `conversation_recovered`, not raw archived XML. Eight further profiles carry only partial dependency summaries and remain `dependenciesComplete: false`.
+- **Machine graph:** `docs/niagara-workbench/niagara-module-dependencies.json` — 26 descriptor records, 383 directed edges, 98 nodes.
+- **Validator:** `scripts/architecture/validate-niagara-dependency-registry.mjs` checks descriptor identity/profile, raw XML dependency order and moduleParts, unique IDs/edges, node coverage, evidence provenance, and requires ADR + reason for edge/module removal.
+- **Workflow:** `.github/workflows/architecture-gate.yml` now checks the registry on `push` to `main` and PRs; PR body requires a dedicated Niagara dependency review section/checklist.
+- **CI evidence:** Architecture Gate run `49146839435` (run #4231), commit `878af114ff682f7f5ffd66140d6dd64756c67078` — PASS. Run `49146856384`, commit `7112e4d592c4a069d815dad9f5e9fe449b89bc1f` — PASS. First run initially failed because modulePart-only profiles were not added to graph nodes; fixed by including every descriptor as a node, then reran successfully.
+- **Remaining limits:** graph is partial. Raw XML is archived for five descriptors only; recovered conversation arrays are not byte-for-byte XML archives; eight lists are partial; all remaining Niagara module profiles still need source recovery/normalization. Branch protection required-check configuration was not changed or verified.
+- **Next:** recover raw descriptors for remaining profiles, especially Modbus Core/Slave/TCP, SNMP, BACnet OWS/AWS, Workbench/Graphics, History/Alarm/Schedule; expand JSON and keep the gate green.
