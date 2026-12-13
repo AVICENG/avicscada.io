@@ -1156,15 +1156,16 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     await page.locator('[data-menu="view"]').click();
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({ hasText: /Редактор и публикация страниц|Page Editor & Presentation Runtime/ }).click();
     await expectText(page.locator("#detail-content"), /Страницы конечного пользователя|End-user pages/);
-    await expectText(page.locator("#detail-content"), /Просмотр пользователя|End-user preview/);
-    await expectText(page.locator("#detail-content"), /Приточная установка AHU-01|Air Handling Unit AHU-01/);
-    await page.locator("#detail-content .presentation-page-button").filter({ hasText: /AHU-01/ }).click();
-    await page.locator("#detail-content .presentation-actions button").filter({ hasText: /Редактор страниц|Page editor/ }).click();
-    await expectText(page.locator("#detail-content"), /Point binding: supply_temperature/);
-    await page.locator("#detail-content .presentation-actions button").filter({ hasText: /Просмотр пользователя|End-user preview/ }).click();
-    await expectText(page.locator("#detail-content"), /DEMO|демонстрационный экран|sample screen/);
-    assert.equal(await page.locator("#detail-content .presentation-actions button").filter({ hasText: /Публикация|Publish/ }).isDisabled(), true,
-      "Publish must remain disabled until the Rust publish/deployment API is connected.");
+    await expectText(page.locator("#detail-content"), /Просмотр пользователя|End-user view/);
+    await expectText(page.locator("#detail-content"), /Новая страница|New page/);
+    await page.locator("#detail-content .presentation-actions button").filter({ hasText: /Значение точки|Point value/ }).click();
+    await expectText(page.locator("#detail-content"), /Выберите точку в Navigator|Select a point in Navigator/);
+    await page.locator("#detail-content .presentation-actions button").filter({ hasText: /Просмотр пользователя|End-user view/ }).click();
+    await expectText(page.locator("#detail-content"), /Нет опубликованной страницы|No published page is available/);
+    assert.equal(await page.locator("#detail-content .presentation-actions button").filter({ hasText: /Опубликовать|Publish/ }).isDisabled(), true,
+      "Publish must remain disabled until the Rust page store, RBAC and Published Runtime are connected.");
+    assert.doesNotMatch(await page.locator("#detail-content").innerText(), /18\.6 °C|1 284 kWh|DEMO|demo\.operator/,
+      "The end-user page must not display fabricated equipment values or demo identities.");
 
     assert.deepEqual(errors, []);
   } finally {
