@@ -202,6 +202,11 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(toolsMenu, /FBD \/ Wire Sheet/);
     await expectText(toolsMenu, /Program Editor/);
     await expectText(toolsMenu, /Graphics \/ Mnemoschemes/);
+    await expectText(toolsMenu, /Query \/ Data Explorer/);
+    await toolsMenu.locator(".menu-command").filter({hasText:"Query / Data Explorer"}).click();
+    await expectText(page.locator("#detail-content"), /типизированный контракт Niagara query-rt/);
+    await expectText(page.locator("#detail-content"), /Rust Query Engine/);
+    await page.locator('[data-menu="tools"]').click();
     await page.locator('[data-menu="help"]').click();
     await expectText(page.locator('.menu-popup:not([hidden])'), /Состояние подключения/);
     await page.locator("#language-toggle").click();
