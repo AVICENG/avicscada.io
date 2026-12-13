@@ -2,6 +2,7 @@ import { workbenchI18n, getWorkbenchLanguage } from "./shell.js";
 import { iconFor, labelFor, nodePath, stationKey } from "./tree-model.js";
 import { createEngineeringTreeApi } from "./tree-api.js";
 import { renderInspector } from "./inspector.js";
+import { createPropertySheetRenderer } from "./property-sheet.js";
 import { createTreeNodeRow, updateTreeNodeLive } from "./tree-renderer.js";
 
 const $ = (id) => document.getElementById(id);
@@ -17,6 +18,15 @@ const createNodeRow = (node, depthContainer) => createTreeNodeRow(node, depthCon
   selectNode,
   toggleNode,
   updateNodeLive: (item, element) => updateTreeNodeLive(item, element, state)
+});
+const propertySheet = createPropertySheetRenderer({
+  state,
+  getElement: $,
+  iconFor,
+  labelFor,
+  stationKey,
+  loadDriverInterface,
+  renderDiscoveryObservation
 });
 function beginViewTransition() {
   state.activeController?.abort();
@@ -131,52 +141,10 @@ function selectNode(node,row) {
   $("detail-subtitle").textContent=labelFor(node.kind);
   $("current-path").textContent=nodePath(node,state.nodes);
   $("refresh-runtime").disabled=node.kind!=="station";
-  renderNodeDetails(node);
+  propertySheet.renderNodeDetails(node);
   renderInspector($("inspector-content"),node);
   if (node.kind === "station") void refreshRuntime();
   getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/tree/breadcrumbs?node_id=${encodeURIComponent(node.node_id)}`).then(path=>{ if(state.projectId===projectId && state.selectionEpoch===selectionEpoch && state.selected?.node_id===node.node_id) $("current-path").textContent=path.map(item=>item.display_name).join(" / "); }).catch(()=>{});
-}
-function addMeta(container, entries) {
-  const dl=document.createElement("dl"); dl.className="meta-grid";
-  for (const [key,value] of entries) {
-    const dt=document.createElement("dt");dt.textContent=key;
-    const dd=document.createElement("dd");dd.textContent=value===null||value===undefined?"—":String(value);
-    dl.append(dt,dd);
-  }
-  container.append(dl);
-}
-function renderNodeDetails(node) {
-  const host=$("detail-content");host.replaceChildren();
-  const heading=document.createElement("div");heading.className="object-heading";
-  const icon=document.createElement("span");icon.className="object-icon";icon.textContent=iconFor(node.kind);
-  const titles=document.createElement("div");const h=document.createElement("h2");h.textContent=node.display_name;
-  const p=document.createElement("p");p.textContent=labelFor(node.kind);titles.append(h,p);heading.append(icon,titles);host.append(heading);
-  addMeta(host,[["Node ID",node.node_id],["Parent ID",node.parent_id],["Kind",node.kind],["Object revision",node.object_revision],["Project revision",node.project_revision],["Configuration",node.config_state],["Device origin",node.device_origin],["Capabilities",(node.capabilities||[]).join(", ")]]);
-  if(node.kind==="station") {
-    const key=stationKey(node.node_id);
-    const cached=key?state.runtimeByStation.get(key):null;
-    if(cached) renderRuntime(host,cached);
-    else {const note=document.createElement("p");note.className="notice";note.textContent="Runtime ещё не запрошен. Нажмите «Обновить Runtime». Для чтения необходимы engineering.tree.read и engineering.runtime.read.";host.append(note);}
-  }
-  if(node.kind==="driver_instance") {
-    const title=document.createElement("h3"); title.className="section-title"; title.textContent="Driver Interface"; host.append(title);
-    const note=document.createElement("p"); note.className="notice"; note.textContent="Загрузка канонической конфигурации драйвера из Rust Engineering API…"; host.append(note);
-    loadDriverInterface(node,host,note);
-  }
-  if(node.kind==="network") {
-    const title=document.createElement("h3"); title.className="section-title"; title.textContent="Network Interface"; host.append(title);
-    const note=document.createElement("p"); note.className="notice"; note.textContent="Драйверы и устройства отображаются только если они сохранены в Station-модели. Параметры транспорта и состояние канала показываются после подключения соответствующего Rust API."; host.append(note);
-  }
-  if(node.kind==="discovery_observation") renderDiscoveryObservation(node,host);
-  if(node.kind==="point") {
-    const match=node.node_id.match(/^point\/([^/]+)\/([^/]+)\/(.+)$/);
-    const runtime=match?state.runtimeByStation.get(`${match[1]}::${match[2]}`):null;
-    const entry=runtime?.points?.find(p=>p.point_id===match[3]);
-    const note=document.createElement("p");note.className="notice";
-    if(entry?.value) note.textContent=`Runtime: ${entry.value.value ?? "нет значения"} · Quality: ${entry.value.quality} · Generation: ${entry.value.generation} · Sequence: ${entry.value.sequence}`;
-    else note.textContent="Live snapshot отсутствует или ещё не запрошен. Выберите родительскую Station и обновите Runtime.";
-    host.append(note);
-  }
 }
 function renderDiscoveryObservation(node,host) {
   const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)\/discovery-inbox\/observation\/([^/]+)$/);
@@ -420,24 +388,6 @@ async function loadDriverInterface(node,host,note) {
     if(!isAbortError(error) && isCurrentView(viewEpoch) && state.projectId===projectId && state.selected?.node_id===node.node_id && host.isConnected) note.textContent=error.status===403?"Нет разрешения engineering.driver.read для просмотра Driver Interface.":"Driver Interface API недоступен: "+error.message;
   }
 }
-function renderRuntime(host,snapshot) {
-  const title=document.createElement("h3");title.className="section-title";title.textContent="Live Runtime Overlay";host.append(title);
-  const info=document.createElement("p");info.className="notice";info.textContent=`State: ${snapshot.runtime_state} · Generation: ${snapshot.generation ?? "—"} · Config revision: ${snapshot.application_revision}/${snapshot.station_revision}`;host.append(info);
-  const table=document.createElement("table");table.className="runtime-table";
-  const thead=document.createElement("thead");const tr=document.createElement("tr");
-  for(const text of ["Point ID","Value","Quality","Sequence"]) {const th=document.createElement("th");th.textContent=text;tr.append(th);}
-  thead.append(tr);table.append(thead);
-  const tbody=document.createElement("tbody");
-  for(const point of snapshot.points||[]) {
-    const row=document.createElement("tr");
-    const id=document.createElement("td");id.textContent=point.point_id;
-    const value=document.createElement("td");value.textContent=point.value?.value===null||point.value?.value===undefined?"—":String(point.value.value);
-    const quality=document.createElement("td");const badge=document.createElement("span");badge.className=`quality ${point.value?.quality||""}`;badge.textContent=point.value?.quality||"no sample";quality.append(badge);
-    const seq=document.createElement("td");seq.textContent=point.value?.sequence===undefined?"—":String(point.value.sequence);
-    row.append(id,value,quality,seq);tbody.append(row);
-  }
-  table.append(tbody);host.append(table);
-}
 async function refreshRuntime() {
   const node=state.selected;if(!node||node.kind!=="station")return;
   const epoch = state.viewEpoch;
@@ -451,7 +401,7 @@ async function refreshRuntime() {
     if (!isCurrentView(epoch) || state.projectId!==projectId || state.selected?.node_id!==node.node_id) return;
     state.runtimeByStation.set(`${appId}::${stationId}`,snapshot);
     document.querySelectorAll(".tree-row").forEach(row=>{const node=state.nodes.get(row.dataset.nodeId);if(node){const live=row.querySelector(".node-live");if(live)updateTreeNodeLive(node,live,state);}});
-    renderNodeDetails(node);setStatus(`Runtime snapshot получен · Generation ${snapshot.generation ?? "—"}`,true);
+    propertySheet.renderNodeDetails(node);setStatus(`Runtime snapshot получен · Generation ${snapshot.generation ?? "—"}`,true);
   } catch(error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); }
 }
 function showError(error) {
