@@ -458,6 +458,13 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /does not reveal its API, editor, script model, sandbox/i);
     await expectText(page.locator("#detail-content"), /automation logic.*Rust Station Runtime/i);
     await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
+    const bajauxRuntimeCard = page.locator(".module-card").filter({hasText:"Bajaux Web UI Architecture Runtime"});
+    await expectText(bajauxRuntimeCard, /WbOrdTargetResolver/);
+    await expectText(bajauxRuntimeCard, /bajaux-ux/);
+    await bajauxRuntimeCard.locator(".module-open").click();
+    await expectText(page.locator("#detail-content"), /typed Object Reference Resolver/i);
+    await expectText(page.locator("#detail-content"), /does not disclose the resolver algorithm/i);
+    await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
     const bajaUiCard = page.locator(".module-card").filter({hasText:"Niagara UI Framework"});
     await expectText(bajaUiCard, /MenuBar/);
     await expectText(bajaUiCard, /ResponsivePane/);
