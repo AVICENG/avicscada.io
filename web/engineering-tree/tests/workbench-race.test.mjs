@@ -128,12 +128,14 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await page.locator('[data-menu="help"]').click();
     await expectText(page.locator('.menu-popup:not([hidden])'), /Состояние подключения/);
     await page.locator("#language-toggle").click();
+    await page.waitForFunction(() => document.documentElement.lang === "en");
     await page.locator('[data-menu="tools"]').click();
     toolsMenu = page.locator('.menu-popup:not([hidden])');
     await expectText(toolsMenu, /Discover Devices/);
     await expectText(toolsMenu, /BACnet MS\/TP/);
     await expectText(toolsMenu, /Graphics \/ Mnemoschemes/);
     await page.locator("#language-toggle").click();
+    await page.waitForFunction(() => document.documentElement.lang === "ru");
 
     await page.locator("#project-id").fill("beta");
     await page.locator("#project-form button[type=submit]").click();
