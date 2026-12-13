@@ -218,6 +218,14 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /ForEachDeviceStage/);
     await expectText(page.locator("#detail-content"), /NetworkBatchAgent/);
     await expectText(page.locator("#detail-content"), /KeepNExecutionsRetentionPolicy/);
+    await expectText(page.locator("#detail-content"), /batchJob-wb/);
+    await expectText(page.locator("#detail-content"), /BatchJobList/);
+    await expectText(page.locator("#detail-content"), /PrototypeJobList/);
+    await expectText(page.locator("#detail-content"), /JobStageBuilder/);
+    await expectText(page.locator("#detail-content"), /DeviceNetworkJobView/);
+    await expectText(page.locator("#detail-content"), /DeviceTree/);
+    await expectText(page.locator("#detail-content"), /BatchJobLogFileView/);
+    await expectText(page.locator("#detail-content"), /KeepNExecutionsRetentionPolicyFE/);
     await expectText(page.locator("#detail-content"), /KeepNPerDeviceRetentionPolicy/);
     await expectText(page.locator("#detail-content"), /System Database/);
     await expectText(page.locator("#detail-content"), /systemDb-rt/);
@@ -304,6 +312,9 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /ThreadPoolJobQueue/);
     await expectText(page.locator("#detail-content"), /DeviceNetworkJob/);
     await expectText(page.locator("#detail-content"), /BatchJobHistoryRecord/);
+    await expectText(page.locator("#detail-content"), /JobStageBuilder/);
+    await expectText(page.locator("#detail-content"), /DeviceNetworkJobView/);
+    await expectText(page.locator("#detail-content"), /BatchJobStepLogFileView/);
     await page.locator('[data-menu="tools"]').click();
     toolsMenu = page.locator('.menu-popup:not([hidden])');
     await toolsMenu.locator(".menu-command").filter({hasText:"Словарь тегов"}).click();
