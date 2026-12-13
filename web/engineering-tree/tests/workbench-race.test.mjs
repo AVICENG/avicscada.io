@@ -219,6 +219,9 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /ISerialService/);
     await expectText(page.locator("#detail-content"), /Rust Supervisor/);
     await expectText(page.locator("#detail-content"), /BACnet MS\/TP и Modbus RTU/);
+    await expectText(page.locator("#detail-content"), /FlowControlModeFE/);
+    await expectText(page.locator("#detail-content"), /SerialFlowControlMode/);
+    await expectText(page.locator("#detail-content"), /Property Sheet/);
     await page.locator('[data-menu="tools"]').click();
     toolsMenu = page.locator('.menu-popup:not([hidden])');
     await toolsMenu.locator(".menu-command").filter({hasText:"Query / Data Explorer"}).click();
