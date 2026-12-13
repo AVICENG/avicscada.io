@@ -88,7 +88,7 @@ document.addEventListener("keydown",event=>{
     $("quick-search")?.select();
   }else if(event.shiftKey&&event.key.toLowerCase()==="m"){
     event.preventDefault();
-    document.dispatchEvent(new CustomEvent("avic:activate-workspace-view"));
+    document.dispatchEvent(new CustomEvent("avic:open-modules"));
   }
 });
 
