@@ -5,6 +5,11 @@
 
 ## Область работ
 - Светлый Workbench shell: верхние меню/toolbar, левое дерево, центральное рабочее место, нижний Inspector/property sheet.
+- Shell contracts по `workbench-wb`: app shell/profile/plugin/editor/view, tabbed workspace, locator/path bar, status/job bars, resizable sidebars/panes, notifications, save-all and recent items. Реализовать AVIC-native HTML5 equivalents, не переносить Java/AWT/JavaFX shell.
+- Navigation contracts: `NavTree`, `NavSideBar`, `NavMenuAgent` и отдельные menu agents для Component/File/Host/Session/FOX session/VirtualGateway/BogFile. Действия меню формируются по типу объекта и permissions; контекстное меню не должно быть одинаковым для всех узлов.
+- Workspace/tool contracts: Workbench/Tool schemes, ToolSpace, `ViewTab`/`ViewTabbedPane`, `WbView`/`WbComponentView`, bookmark manager/tree/menu, palette/job/bookmark sidebars, tool/service manager, console, component finder and file search.
+- Inspector/editor contracts: `PropertySheet` с root/complex/atomic entries, field-editor bindings, typed editors (Boolean/Integer/Float/String/Password/Time/Status/Ord/Permissions/Image/Font/Geometry/Units etc.), `SlotSheet` и `TypeSlotSheet`. AVIC editors должны быть типизированы по Rust schema и проверять права на чтение/запись.
+- Connection/auth surfaces: Platform/Device/Station connection types, FOX/Host connection handlers, login panes, credential manager and authentication response handlers. Это evidence наличия поверхностей подключения/входа, не спецификация криптографии или session protocol.
 - RU/EN localization.
 - Resizable navigation tree и панели; сохранение layout/preferences.
 - Project → Station → Network → Driver → Controller/Device → Points.
@@ -44,5 +49,5 @@ Rust владеет canonical tree model, commands, validation, page/binding con
 ## Источники
 - docs/NIAGARA5_DERIVED_AVIC_ARCHITECTURE_RU.md
 - docs/NIAGARA_MODULE_EVIDENCE_REGISTER_RU.md
-- Niagara evidence: html-wb, bajaui-wb, bajaux-rt/ux, js-ux, bajaScript-ux, web-rt, webEditors-ux, hx-wb, gx-rt/gx-wb, pxEditor-wb, svgBatik-wb, hierarchy-rt/ux.
+- Niagara evidence: `workbench-wb`, `html-wb`, `bajaui-wb`, `bajaux-rt/ux`, `js-ux`, `bajaScript-ux`, `web-rt`, `webEditors-ux`, `hx-wb`, `gx-rt/gx-wb`, `pxEditor-wb`, `svgBatik-wb`, `hierarchy-rt/ux/wb`. `nsh-wb` встречается как dependency, его manifest ещё не получен.
 - Не копировать Niagara proprietary implementation; использовать функциональные наблюдения и AVIC-native код.
