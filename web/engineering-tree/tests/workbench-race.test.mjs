@@ -345,6 +345,9 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /BqlEngine/);
     await expectText(page.locator("#detail-content"), /DynamicTimeRange/);
     await expectText(page.locator("#detail-content"), /typed Rust query-rt AST/);
+    await expectText(page.locator("#detail-content"), /bql-ux/);
+    await expectText(page.locator("#detail-content"), /FilterSetEditor/);
+    await expectText(page.locator("#detail-content"), /DynamicTimeRangeEditor/);
 
     await page.locator('[data-menu="tools"]').click();
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"Query Table"}).click();
