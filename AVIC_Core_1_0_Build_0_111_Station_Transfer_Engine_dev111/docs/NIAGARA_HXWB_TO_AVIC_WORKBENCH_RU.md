@@ -371,3 +371,78 @@ Binding не хранит отдельную копию значения и не
 - Запустить read-only extension и попытаться выполнить невыданную write capability — операция должна быть отклонена сервером.
 - Проверить, что запросы history/alarms/trends проходят через Rust API с paging/limits и проверкой доступа.
 - Опубликовать Station artifact и запустить Station Runtime без Engineering Workbench.
+
+
+## Дополнение: Niagara `workbench-wb` 4.7.110.32 — инженерная оболочка Workbench
+
+Манифест `workbench-wb` описывает центральный Workbench module Niagara. В нём перечислены shell, views/editors, дерево навигации, path bar, palette/sidebar, property/slot sheets, field editors, connection/authentication handlers, managers, jobs, console, query builder, bookmarks, file tools, PX views и browser widgets. Это наиболее широкий из полученных манифестов Workbench.
+
+### Функциональная карта Workbench → AVIC
+
+| Niagara типы/группы | Подтверждённая роль по именам и агентам манифеста | Целевой компонент AVIC |
+|---|---|---|
+| `WbShell`, `WbPlugin`, `WbProfile`, `WbApplication`, `NiagaraWbShell`, `NiagaraWbWebShell` | Shell, плагины и профили Workbench | Единый HTML5 Workbench Shell, профили рабочего пространства и контролируемый Extension Registry |
+| `WbView`, `WbViewBinding`, `WbComponentView`, `WbEditor`, `ViewTab`, `ViewTabbedPane` | Представления, редакторы и вкладки | View Registry + View Host; canonical object ID и revision общие для вкладки, дерева и Inspector |
+| `NavTree`, `NavContainerView`, `NavSideBar`, `NavMenuAgent`, `PathBar` | Дерево и навигационный путь | Иерархическое дерево Project → Station → Network → Driver → Device → Points, breadcrumb и контекстные действия |
+| `PaletteSideBar`, `PalettePane`, `WbTool`, `WbNavNodeTool`, `ToolsContainer` | Палитра и инструменты | Palette с типизированными объектами/символами и командами, доступными по контексту и правам |
+| `PropertySheet`, `PropertySheetFE`, `PropertyEntry`, `SlotSheet`, `TypeSlotSheet` | Свойства и слоты объекта | Schema-driven Inspector и Metadata Inspector с dirty state, revision, read-only и server validation |
+| `WbFieldEditor`, `FieldEditorBinding`, типизированные `BooleanFE`, `FloatFE`, `IntegerFE`, `EnumFE`, `PasswordFE`, `TimeFE`, `UnitFE`, `PermissionsFE` и другие | Редакторы значений по типу | Единая библиотека typed field editors, выбираемая по Rust schema; секреты маскируются, запись проверяется сервером |
+| `ComponentTable`, `CollectionTable`, `MgrTable`, `LearnTable`, `TemplateTable`, `BqlTable` | Таблицы компонентов, коллекций, менеджеров и запросов | Унифицированные server-driven tables для points, devices, alarms, history, discovery и templates |
+| `AbstractManager`, `FolderManager`, `ServiceManager`, `WbServiceManager` | Менеджеры инженерных ресурсов и сервисов | Типизированные AVIC managers с единым lifecycle команд, audit и состояниями операций |
+| `StationCnxType`, `PlatformCnxType`, `DeviceCnxType`, `CnxHandler`, `FoxCnxHandler`, `HostCnxHandler` | Разные типы подключений и обработчики | AVIC Connection Manager: Station/Controller/Host targets, TLS/session, проверка доверия и явный статус подключения; FOX не переносить |
+| `WbLoginPane`, `CredentialsManager`, `CredentialStoreFE`, `PasswordResetDialog`, auth response handlers | Вход, учётные данные и обработка аутентификации | Login/session UX, RBAC, безопасное хранилище секретов и смена пароля; никаких постоянных master/developer backdoors |
+| `BookmarkManager`, `BookmarkTree`, `RecentList`, `Mru`-подобные функции | Избранное и недавние объекты | Персональные bookmarks/recent items, хранящие canonical IDs и проверяющие доступ при открытии |
+| `BqlQueryBuilder`, filter editors, `TimeQueryBuilder`, `ExtentChooser` | Построение запросов и фильтров | Typed Query Builder для инженерных объектов, истории и тревог; Rust исполняет запрос с paging, лимитами и RBAC |
+| `Console`, `ConsolePane`, `ConsoleBuffer`, `LoggerConfigurationTool` | Диагностика и логирование | Диагностическая консоль и журнал с RBAC, audit и ограниченными командами; не предоставлять произвольный shell/process execution |
+| `JobBar`, `JobMonitorPane`, `WbJobService`, `TimeoutMeter` | Фоновые задачи и состояние выполнения | Job Manager с progress, cancellation, timeout, result/error и устойчивой идентичностью операции |
+| `WizardView`, `MgrEditDialog`, `SaveAllDialog`, connection/config panes | Многошаговая настройка и подтверждения | Commissioning/configuration wizards с предварительной проверкой, явным подтверждением, rollback и audit |
+| `WbPxView`, `WbPxMedia`, `PropertySheetToPdf`, `PdfCollectionTable` | PX views/media и экспорт | AVIC Page/Mnemoscheme Host, SVG assets и экспорт через Rust artifact service |
+| `DirectoryList`, `DirTable`, `TextFileViewer`, `TextFileEditor`, `FileSearch`, `FileIndexer` | Файловые представления, поиск и редакторы | Scoped Artifact Browser/API; разрешённые форматы редактируются в UI, файловый доступ и публикация принадлежат Rust |
+| `WebBrowserView`, `WebWidget`, browser implementations | Встроенное web-содержимое | Sandboxed Web View с allowlist origins, CSP и отдельными capabilities |
+| `KioskProfile`, `BasicKioskProfile`, `HandheldKioskProfile`, web profiles | Профили интерфейса и ограниченные режимы | AVIC operator/published-page profiles с минимальным набором доступных действий и отдельной авторизацией |
+
+### Обязательная целостная структура AVIC Workbench
+
+1. **Shell:** верхнее меню и toolbar, рабочая область с вкладками, статус/задачи и общие диалоги.
+2. **Левая колонка из двух независимых панелей:** Nav Tree и Palette; обе панели изменяют ширину независимо.
+3. **Центральная область:** View Host открывает представление по типу выбранного объекта и сохраняет контекст вкладки.
+4. **Inspector:** свойства и metadata выбранного canonical object ID; смена вкладки/выбора не должна приводить к рассинхронизации.
+5. **Нижний dock:** Watch, Journal, Console, Jobs, Alarms/Events и другие панели по контексту.
+6. **Connection Manager:** отдельные подключения к Station, Controller и Host; credential handling не смешивается с UI preferences.
+7. **Command Registry:** menu, toolbar, context menu, keyboard shortcut и 3-dot menu вызывают одну команду по одному ID. RBAC проверяется на сервере независимо от видимости команды.
+8. **Managers и Wizards:** Discovery, Drivers, Devices, Points, Templates, Services, Users и Licensing должны быть полноценными рабочими представлениями, а не статическими пунктами меню.
+9. **Published runtime:** операторские страницы и Station Runtime отделены от инженерного Workbench и продолжают работать без него.
+
+### Безопасность: что не переносим
+
+Манифест Workbench содержит `java.security.AllPermission`, доступ к station/user filesystem, широким socket ranges, environment, process exit, clipboard, AWT, management APIs, потокам и session identity mutation. Это доверенная Java desktop среда Niagara, а не шаблон для AVIC.
+
+- Browser UI не получает произвольный доступ к файловой системе, процессам, environment или raw sockets.
+- Никаких прямых UI → C worker вызовов; lifecycle, leases и fencing остаются под Rust Supervisor.
+- Station/Controller команды проходят Rust Command Manager, RBAC, validation, audit и readback.
+- Credentials и лицензии хранятся/проверяются отдельными Rust security services; секреты не попадают в обычные properties, logs или browser storage.
+- Console не становится системной оболочкой; WebWidget работает в sandbox; file tools используют scoped Artifact API.
+- Niagara Java/Baja/FOX/Jetty/Swing/JavaFX runtime и proprietary code не переносятся.
+- Python не добавляется в продукт, UI, runtime, build, tests или CI.
+
+### Границы доказательств
+
+Манифест подтверждает существование типов, групп функций, dependency graph и ряда agent bindings/permission requirements. Он не раскрывает полный UX, внутренние методы, алгоритмы, протоколы подключения, формат файлов, поведение менеджеров или качество реализации. Перечисленные AVIC-компоненты являются целевыми архитектурными соответствиями, а не утверждением об их готовности.
+
+### Сквозные критерии приёмки
+
+- Открыть Station, Network, Driver, Device и Point из дерева; проверить breadcrumb, вкладку, Inspector и context menu на одном canonical ID/revision.
+- Открыть несколько views, переключить и закрыть их; проверить сохранение контекста и освобождение subscriptions/resources.
+- Изменить numeric/boolean/enum/time/secret property; проверить dirty state, validation, RBAC, optimistic revision conflict, audit и подтверждённый readback.
+- Выполнить одну команду из menu, toolbar, context menu и shortcut; доказать общий command ID и одинаковую серверную проверку.
+- Запустить manager/wizard job; проверить progress, cancellation, timeout, error и rollback.
+- Выполнить query с фильтрами и временным диапазоном; проверить paging, limits и отсутствие утечки запрещённых объектов.
+- Подключиться к Station и Controller с корректными credentials; проверить TLS/session, отказ неверных данных и отсутствие обходного доступа.
+- Открыть published page в operator profile; убедиться, что Engineering Workbench не требуется.
+- Проверить запрет filesystem/process/raw socket доступа из browser extension и embedded WebWidget.
+
+### Переход от изучения манифестов к проверке реализации
+
+Полученные манифесты `hx-wb`, `html-wb`, `gx-rt`, `gx-wb`, `gx-ux`, `bajaScript-ux`, `bajaui-wb`, `bajaux-ux` и `workbench-wb` дают достаточную функциональную карту для следующего этапа. Дальнейший прогресс не должен измеряться количеством изученных XML.
+
+Следующий этап — аудит текущего AVIC Workbench branch: реальные handlers и DOM для Nav/Palette/Shell/View tabs/Inspector/menus, Rust API contracts, тесты и запуск UI. Каждая строка Niagara 5 ↔ AVIC matrix получает readiness только по проверенному коду, тестам и сквозному пользовательскому сценарию. Непроверенные функции остаются «не оценены».
