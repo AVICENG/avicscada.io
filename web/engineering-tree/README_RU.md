@@ -22,6 +22,51 @@ Workbench включает единый обзор модулей AVIC SCADA (`w
 - Nav dock сворачивается в узкую полосу. Нижние Console / Validation / Events / Jobs переключаются; для неподключённых сервисов интерфейс прямо показывает отсутствие API.
 - Запросы same-origin используют текущую пользовательскую сессию (`credentials: same-origin`). Секреты, токены и пароли в HTML/JS не хранятся.
 
+## Niagara baja → AVIC Platform Foundation Contract
+
+Source: supplied module descriptor, Niagara Framework 4.7.110.32, runtime profile rt, release date 2018-10-09. It depends on nre-core-* and is a foundational runtime module, not a protocol driver or a dedicated Workbench module.
+
+### Declared framework areas
+
+| Area | Types declared in the XML | AVIC responsibility |
+|---|---|---|
+| Component model | Component, Station, Folder, AbstractService, ServiceContainer, Action, Topic, Link, Relation | Rust canonical engineering model, Station lifecycle and typed relationships |
+| Navigation | NavRoot, NavContainer, NavFileNode, NavFileSpace, INavNode, INavContainer, IIndirectNavNode, RootScheme | One HTML5 Navigator over canonical Project/Station/Network/Driver/Device/Point and scoped file views |
+| Views | PxView, AbstractPxView, DynamicPxView, ILoadablePxView | HTML5 workspace/view registry and future graphics/mnemoscheme rendering; exact PX behavior is not disclosed |
+| Jobs | JobService, Job, RunnableJob, SimpleJob, JobState, JobLogSequence, StationSaveJob | Rust Job Service with lifecycle, cancellation, bounded execution, logs and audit |
+| Files/artifacts | FileSystem, FileSpace, Directory, DataFile, Exporter, IDeployable, ComponentFile, ScopedFileSpace, MemoryFileStore, ZIP types | Rust-owned scoped artifact/file APIs, validated import/export and deployment packages |
+| Naming/reference | Ord, OrdScheme, ModuleScheme, ServiceScheme, SlotScheme, ViewScheme, TypeScheme, StationScheme, IP/Local/Root/Query/Spy schemes | Typed Rust object-reference resolver; no unrestricted browser scheme execution |
+| Authentication/security | AuthenticationService, Password/SSO/HTTP Basic/Digest/Session ID schemes, credentials, Permissions, PermissionsMap, SecurityService, SecurityInfo | Rust Security Core, authentication/session lifecycle, capability-based authorization and audit |
+| Users/roles | UserService, User, UserPrototype, RoleService, Role, AdminRole, AutoLogoffSettings, password strength/history/configuration | HTML5 Users/Roles administration backed by Rust Security Core |
+| Typed data/status | Value, Status, StatusBoolean, StatusNumeric, StatusEnum, Facets, Unit, Dimension, TimeZone, AbsTime, RelTime, Date, Time | Rust typed values, quality/status, engineering units, time handling and HTML5 type-aware editors |
+| Recovery/platform | IDataRecoveryService, recovery sources, platform interfaces, module/type navigation, module files | Rust recovery/diagnostics and platform-aware deployment |
+
+### Security and file-system boundary
+
+The descriptor lists broad Java permissions for Niagara runtime, Workbench and Station profiles, including file access, sockets, threads, class loading and key-ring/security operations. These are properties of the Niagara Java/NRE sandbox model, not permissions to reproduce in AVIC.
+
+- Rust Host/Supervisor owns process, file and network access; C workers receive only explicitly leased protocol resources.
+- HTML5 uses same-origin authenticated Rust APIs; no direct filesystem, arbitrary socket, class-loading or shell access.
+- File operations are scoped to project/station/artifact identity, size-limited, validated and audited.
+- Passwords and private keys remain in Security Core/SecretStore; no plaintext or reversible password encoder is introduced.
+- No permanent developer/master backdoor. User, role and session actions require explicit authorization and audit.
+- Recovery is a typed, bounded Rust service with explicit source/target scope and integrity checks.
+
+### Workbench implications
+
+This module supplies concepts used throughout the interface, not a separate Baja window:
+
+- Navigator: component hierarchy, navigation nodes and scoped file navigation.
+- Workspace: registered views and object-specific editors.
+- Inspector / Property Sheet: typed values, facets, units, status and permissions.
+- Jobs dock: shared job state, progress and logs for discovery, import/export, backup and deployment.
+- Security administration: users, roles, authentication schemes, sessions and auto-logoff.
+- File/artifact workflows: project/station files, templates, backups, exports and deployment artifacts.
+
+### Evidence boundary
+
+The XML confirms type declarations, agent attachments where present, module dependencies and Java permission declarations. It does not provide complete API semantics, field definitions, UI layouts, algorithms or operational guarantees. It does not prove that corresponding AVIC Rust services or HTML5 screens are implemented. This mapping is the target architecture, not a readiness claim.
+
 ## Главная оболочка Workbench
 
 - Главное меню содержит восемь согласованных разделов File / Edit / View / Search / Bookmarks / Tools / Window / Help; RU/EN переключает все восемь пунктов в правильном порядке.
