@@ -30,3 +30,19 @@ body.is-resizing-y{cursor:row-resize!important;user-select:none!important}
 .discovery-action{border:1px solid #cbd0d6;background:#f7f8f9;color:#303740;border-radius:3px;padding:7px 10px;font:inherit;font-size:10px;cursor:pointer;margin:12px 0 4px}.discovery-action:hover:not(:disabled){background:#edf0f2}.discovery-action:disabled{opacity:.55;cursor:wait}.discovery-hint{font-size:10px;color:#707780;line-height:1.5;margin:4px 0 10px}
 
 .device-origin-badge{flex:0 0 auto;margin-left:6px;padding:1px 5px;border:1px solid #cbd6dd;border-radius:4px;background:#f4f7f9;color:#526675;font-size:9px;font-weight:700;letter-spacing:.25px;line-height:16px}.device-origin-badge[data-origin="simulator"]{background:#edf6ff;color:#285d87;border-color:#c5dced}.device-origin-badge[data-origin="real_device"]{background:#edf7ef;color:#376a43;border-color:#c8dfcc}
+
+/* Niagara-style compact menu bar and populated dropdowns. */
+.menubar{gap:1px;min-width:0}
+.menu-item{position:relative;height:100%;display:flex;align-items:center}
+.menubar .menu-label{border:1px solid transparent;background:transparent;font:inherit;cursor:pointer;white-space:nowrap}
+.menubar .menu-label:hover,.menubar .menu-label[aria-expanded="true"]{background:#e9ecef;border-color:#d5d9de;color:#20252b}
+.menubar .menu-label:focus-visible,.menu-command:focus-visible{outline:1px solid #65717d;outline-offset:-1px}
+.menu-popup{position:absolute;z-index:1200;top:calc(100% - 1px);left:0;min-width:236px;max-width:min(320px,calc(100vw - 16px));padding:3px 0;background:#fdfdfd;border:1px solid #aeb5bd;box-shadow:0 3px 8px #20242a20}
+.menu-popup[hidden]{display:none}
+.menu-group-title{padding:5px 22px 3px;color:#7a828b;font-size:9px;font-weight:650;letter-spacing:.02em;text-transform:uppercase}
+.menu-command{display:block;width:100%;min-height:24px;padding:4px 22px;text-align:left;border:0;background:transparent;color:#303740;font:inherit;font-size:10px;white-space:nowrap;cursor:pointer}
+.menu-command:hover:not(:disabled),.menu-command:focus-visible{background:#e8ebee;color:#171c21}
+.menu-command:disabled{color:#a5abb2;cursor:default}
+.menu-divider{height:1px;margin:3px 0;background:#e0e3e6}
+@media(max-width:1050px){.app-header{gap:12px}.brand{min-width:150px}.menubar .menu-label{padding:0 6px}}
+@media(max-width:760px){.menubar{gap:0}.menubar .menu-label{padding:0 4px;font-size:10px}.brand{min-width:116px}.brand-name small{display:none}}
