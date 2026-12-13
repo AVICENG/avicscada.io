@@ -1,55 +1,20 @@
 import { workbenchI18n, getWorkbenchLanguage } from "./shell.js";
 import { iconFor, labelFor, nodePath, stationKey } from "./tree-model.js";
+import { createEngineeringTreeApi } from "./tree-api.js";
 
 const $ = (id) => document.getElementById(id);
 const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
+const api = createEngineeringTreeApi({
+  getSignal: () => state.activeController?.signal,
+  getProjectId: () => state.projectId
+});
+const { getJson, postJson, makeTreeUrl } = api;
 function setStatus(message, connected = null) {
   $("status-message").textContent = message;
   if (connected !== null) {
     $("connection-state").textContent = connected ? "Rust API подключён" : "Нет соединения";
     $("connection-state").classList.toggle("connected", connected);
   }
-}
-function apiUrl(path) { return path; }
-function beginViewTransition() {
-  state.activeController?.abort();
-  state.activeController = new AbortController();
-  state.viewEpoch += 1;
-  state.selectionEpoch += 1;
-  return state.viewEpoch;
-}
-function isCurrentView(epoch) { return epoch === state.viewEpoch; }
-function isAbortError(error) { return error?.name === "AbortError"; }
-async function getJson(path) {
-  const response = await fetch(apiUrl(path), { method:"GET", credentials:"same-origin", headers:{ "Accept":"application/json" }, cache:"no-store", signal:state.activeController?.signal });
-  if (!response.ok) {
-    const detail = await response.text().catch(() => "");
-    const error = new Error(detail || `HTTP ${response.status}`);
-    error.status = response.status;
-    throw error;
-  }
-  return response.json();
-}
-async function postJson(path, body) {
-  const response = await fetch(apiUrl(path), {
-    method:"POST",
-    credentials:"same-origin",
-    headers:{ "Accept":"application/json", "Content-Type":"application/json" },
-    cache:"no-store",
-    signal:state.activeController?.signal,
-    body:JSON.stringify(body)
-  });
-  if (!response.ok) {
-    const detail = await response.text().catch(() => "");
-    const error = new Error(detail || `HTTP ${response.status}`);
-    error.status = response.status;
-    throw error;
-  }
-  return response.json();
-}
-function makeTreeUrl(parentId, offset = 0) {
-  const q = new URLSearchParams({ parent_id:parentId, offset:String(offset), limit:"100" });
-  return `/api/v1/projects/${encodeURIComponent(state.projectId)}/tree/children?${q}`;
 }
 function createNodeRow(node, depthContainer) {
   const wrap = document.createElement("div");
