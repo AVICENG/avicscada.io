@@ -317,3 +317,57 @@ Binding не хранит отдельную копию значения и не
 - Попробовать неразрешённый file/network/process доступ из UI extension: доступ должен быть невозможен; разрешённый импорт/экспорт идёт через Rust API.
 - Закрыть view и проверить снятие realtime subscriptions и event handlers.
 
+
+
+## Дополнение: Niagara `bajaux-ux` 4.7.110.32 — Open Web UI Architecture
+
+Манифест `bajaux-ux` описывает открытый web UI architecture module. Он не объявляет собственных типов в `<types>`, но связывает клиентский слой с `bajaScript-ux`, `bajaux-rt`, web/network, control, graphics, alarms, history, queries и file/platform services.
+
+### Что подтверждает манифест
+
+| Элемент | Подтверждённый факт | Решение AVIC |
+|---|---|---|
+| `description="Open Web User Interface Architecture"` | Назначение модуля — открытая веб-архитектура UI | AVIC строит собственную HTML5/JavaScript component architecture, а не набор несвязанных экранов |
+| `runtimeProfile="ux"` | Модуль относится к UX-профилю | Клиентская UI-среда отделена от Station Runtime и инженерных backend services |
+| `bajaScript-ux` | Зависимость от JS extension layer | JS extensions используют стабильный версионированный AVIC API и registry |
+| `bajaux-rt` | Зависимость от runtime-компонента Bajaux | UI/runtime contracts AVIC должны быть явно определены; это не основание переносить Niagara runtime |
+| `history-rt`, `alarm-rt`, `chart-rt`, `query-rt`, `bql-rt` | Интеграция с историей, тревогами, графиками и запросами | Общие typed read/query/subscription APIs для History, Alarms, Trends и инженерных объектов |
+| `gx-rt`, `control-rt`, `entityIo-rt`, `box-rt` | Интеграция с графикой, control и I/O моделью | SVG views и typed bindings поверх Rust-owned Point/Signal Runtime |
+| `web-rt`, `net-rt`, `jetty-rt`, `fox-rt` | Web/network зависимости Niagara | Rust HTTPS/API gateway и ограниченные realtime channels; Jetty/FOX не переносить |
+| `file-rt`, `platform-rt` | Интеграция с файлами и platform services | Scoped Artifact API и Rust platform/deployment services |
+| `installation noRunningStation="true"` | Установка Niagara-модуля требует остановленной Station | Не копировать это ограничение; AVIC использует собственную версионированную процедуру обновления с проверкой и rollback |
+| `<types/>` пуст | В этом манифесте нет объявленных типов | Не приписывать ему конкретные widgets, views или API, не подтверждённые исходниками |
+
+### Целевая структура AVIC Web UI
+
+1. **Component Registry:** регистрация компонентов и views по стабильным ID, версии API и поддерживаемым типам объектов.
+2. **View Host:** единый lifecycle для открытия, активации, деактивации и закрытия view; очистка subscriptions и event handlers обязательна.
+3. **Typed UI Contracts:** единые схемы для object identity, revisions, property metadata, quality, permissions и binding descriptors.
+4. **Data Access Layer:** чтение, запросы и realtime subscriptions проходят через Rust API; UI не обращается к внутренним таблицам или C workers.
+5. **Command Boundary:** все записи и инженерные операции идут через Rust Command Manager с RBAC, validation, audit и readback.
+6. **Extension Boundary:** сторонний JS получает только явно выданные capabilities; лимитируются ресурсы, подписки и частота обновлений.
+7. **Independent Station Runtime:** опубликованная Station работает без Engineering Workbench и без клиентского UX-пакета.
+
+### Границы безопасности
+
+Манифест повторяет широкие Niagara station/workbench Java permissions: filesystem logging, сетевые сокеты, system properties, environment, process exit, clipboard, AWT и управление потоками. Это описание доверенной Java/Niagara среды, а не безопасная модель для браузерного AVIC.
+
+- Browser UI и JS extensions не получают произвольный filesystem, process, environment или raw socket доступ.
+- Сетевой обмен идёт только через Rust gateway и разрешённые каналы.
+- Files/artifacts доступны через scoped Rust APIs.
+- C protocol workers изолированы; ими и их lifecycle управляет Rust Supervisor.
+- Никакие Baja/Bajaux/Java/Jetty/FOX runtime dependencies не добавляются в AVIC.
+- Python не добавляется в UI, runtime, build, tests или CI.
+
+### Что манифест не доказывает
+
+Манифест не содержит списка конкретных компонентов, API методов, event lifecycle, binding semantics, rendering rules или кода виджетов. Поэтому он подтверждает архитектурную роль и dependency envelope, но не поведение интерфейса. Для проверки реальной модели нужны исходники Bajaux UI components и рабочие сценарии Niagara.
+
+### Приёмочные сценарии AVIC
+
+- Зарегистрировать тестовый view для типа Point и открыть его из дерева через View Host.
+- Переключить и закрыть view; проверить отмену всех subscriptions и обработчиков.
+- Открыть typed properties и realtime value; проверить canonical object ID, revision, quality и permissions.
+- Запустить read-only extension и попытаться выполнить невыданную write capability — операция должна быть отклонена сервером.
+- Проверить, что запросы history/alarms/trends проходят через Rust API с paging/limits и проверкой доступа.
+- Опубликовать Station artifact и запустить Station Runtime без Engineering Workbench.
