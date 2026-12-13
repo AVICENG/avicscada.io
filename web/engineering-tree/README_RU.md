@@ -965,6 +965,18 @@ The descriptor declares a shared Modbus model: `ModbusNetwork`, `ModbusDevice`, 
 
 **Transport boundary:** this descriptor does not prove TCP, RTU or any particular link layer. It also does not establish function codes, exact address offsets, byte/word order algorithms, poll grouping/coalescing, retry/timeout policy, discovery, concurrency limits or conformance. Those must be obtained from the concrete transport/profile descriptors and verified implementation/tests. The AVIC Modbus Core, Client/Server adapters and functional editors are not yet confirmed as implemented; this catalog entry records the Niagara contract only.
 
+## Niagara `modbusTcp-rt` → AVIC Modbus TCP Transport Profile
+
+The module descriptor identifies the driver as `ModbusTcp Driver` and declares seven types:
+
+- Standard TCP branch: `ModbusTcpNetwork`, `ModbusTcpDevice`, `ModbusTcpDeviceFolder`.
+- Gateway branch: `ModbusTcpGateway`, `ModbusTcpGatewayDevice`, `ModbusTcpGatewayDeviceFolder`.
+- Socket state type: `SocketStatusEnum`.
+
+This confirms that Niagara models an ordinary Modbus TCP network and a distinct TCP Gateway object family. The descriptor depends on `modbusCore-rt`, `serial-rt` and legacy `basicDriver-rt`, and declares `modbusTcp-wb` as its Workbench module part. It does not disclose endpoint property names, default port, gateway routing semantics, socket state transitions, reconnect policy, timeouts, concurrency limits, polling behavior or register/function-code details. Do not infer those contracts from type names or dependency presence. The Workbench manager bindings must be taken from `modbusTcp-wb`, not guessed from the runtime descriptor.
+
+**AVIC mapping:** implement a distinct Modbus TCP transport adapter over the shared Rust Modbus Core. In the common Navigator, represent the standard branch as Network → Devices → Points and the gateway branch as Gateway → Gateway Devices → Points, with shared Inspector/Property Sheet and point managers where the later WB descriptor confirms reuse. C worker performs socket I/O only; Rust Supervisor owns process lifecycle, fencing and bounded restart. Validate endpoint configuration, enforce network ACLs, bound connections and timeouts, and keep credentials in SecretStore. The presence of `serial-rt` in Niagara dependencies does not prove this TCP profile uses a serial transport. This descriptor alone does not prove a complete AVIC TCP manager or runtime adapter is implemented.
+
 ## Niagara `modbusSlave-rt` → AVIC Modbus Slave Profile
 
 The descriptor declares three runtime types: `ModbusSlaveNetwork`, `ModbusSlaveDevice` and `ModbusSlaveDeviceFolder`. It also declares a module part `modbusSlave-wb`, so a dedicated Workbench descriptor exists and should be inspected separately. Dependencies include `modbusCore-rt` and `serial-rt`, plus Niagara's legacy `basicDriver-rt` framework.
