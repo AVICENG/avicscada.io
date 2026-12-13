@@ -191,7 +191,24 @@ AVIC mapping:
 - Correlate diagnostics with the BOX session/channel lifecycle from `box-rt`, and expose transport errors/latency without turning the analyzer into a command path. Analyzer is read-only and must never send frames or bypass typed channel APIs.
 - Keep capture and parsing on the Rust server side. The browser receives sanitized, paginated diagnostic records via same-origin APIs; it gains no raw socket, process, environment or station filesystem access.
 
-**Status:** Niagara's runtime analyzer types and a `boxAnalyzer-wb` companion are declared. The companion's UI inventory is unknown until its own descriptor is supplied. AVIC has no confirmed BOX frame capture/parser, diagnostic store, query API or live diagnostics screen from this XML alone. Do not mark the feature implemented.
+**Status:** the companion Workbench descriptor has now been inspected: it confirms `BoxAnalyzerView` and `BoxAnalyzerViewExporter`. This confirms the Niagara UI entry point, but not AVIC implementation or the exact diagnostic record schema.
+
+## Niagara `boxAnalyzer-wb` → AVIC BOX Analyzer Workbench View
+
+The Workbench descriptor confirms two concrete UI types:
+- `BoxAnalyzerView` is an agent on `boxAnalyzer:BoxAnalyzer`: the analyzer is opened as a dedicated view bound to the runtime analyzer object.
+- `BoxAnalyzerViewExporter` is an agent on `boxAnalyzer:BoxAnalyzerView`: the view has an associated exporter agent.
+
+This establishes a dedicated analyzer view and an export integration point. It does **not** disclose the view's internal columns, exact `BoxFrameRecord` fields, capture start/stop controls, filtering options, retention policy, export formats or whether payload bytes are shown. Dependencies on `box-rt`, FOX, history, BQL/query, chart/GX, PDF, Workbench/Bajaux and command shell show the surrounding integration surface; they do not prove every dependency appears as a control inside this view.
+
+AVIC Workbench mapping:
+- Add **BOX Analyzer / Sessions** to Help → Diagnostics and the module catalog, reusing the existing Workbench shell rather than creating a separate application.
+- The target view is a read-only, session-scoped diagnostic table/timeline. Candidate filters include session, channel, direction, result and time range, but they must be enabled only when the Rust diagnostic API supplies those fields.
+- Export is a view-level action, matching the Niagara exporter agent. AVIC must export only the currently authorized, filtered diagnostic representation through Rust Host; no arbitrary station file paths or direct browser downloads from station storage.
+- Keep frame capture, decoding, storage, redaction and authorization server-side. Default to metadata-only records; never expose credentials, tokens or sensitive payloads. Any future payload capture requires explicit elevated permission, bounded capture duration/size and audit.
+- Reuse shared Query/Smart Table, History/Chart and PDF/export infrastructure where supported; do not build a second table or export engine.
+
+**AVIC status:** the module catalog and Diagnostics menu now identify this capability and explain the intended view. The actual BOX capture/parser, Rust diagnostic persistence/API, filters, timeline and exporter are not implemented by these metadata changes. UI contract mapping is not runtime readiness.
 
 ## Niagara `box-rt` → AVIC Session Transport / Host Gateway
 
