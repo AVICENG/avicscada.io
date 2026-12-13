@@ -24,3 +24,13 @@
 - **Remaining limits:** graph is partial. Raw XML is archived for five descriptors only; recovered conversation arrays are not byte-for-byte XML archives; eight lists are partial; all remaining Niagara module profiles still need source recovery/normalization. Branch protection required-check configuration was not changed or verified.
 - **Next:** recover raw descriptors for remaining profiles, especially Modbus Core/Slave/TCP, SNMP, BACnet OWS/AWS, Workbench/Graphics, History/Alarm/Schedule; expand JSON and keep the gate green.
 - **Push-baseline regression check:** workflow now supplies `BASE_SHA` from the PR base commit or previous push commit. Architecture Gate run `49146993277` on commit `a895c9fa3e7a33dd9e20562cf7c81646caec32b1` — PASS with baseline comparison enabled; no unapproved dependency/module removals detected.
+
+## 2026-12-13 — Niagara descriptor type/agent/permission catalog
+
+- Recovered five raw XML descriptors from Library are now structurally catalogued in `docs/niagara-workbench/niagara-module-descriptor-catalog.json` and explained in `NIAGARA_DESCRIPTOR_CATALOG_RU.md`.
+- Extracted from the five descriptors: 867 type definitions, 131 agent `on` mappings, 15 permission profiles, 147 Java permission entries; two BACnet `modulePart` relationships; one NRE installation requirement (`nre-core-*`, version `4.7.110.32`) in `baja`.
+- Preserved source XML unchanged. `baja` includes unescaped `<<ALL FILES>>` in a FilePermission attribute; catalog explicitly marks recovery parsing and CI reports the exception instead of silently modifying source.
+- Architecture validator now checks raw descriptor Git blob SHA, every type name/class/agent mapping, permission profile counts, moduleParts, and NRE installation requirements against the structured catalog.
+- CI: Architecture Gate run `49147515657` on `0e6902fff27fa9237f7139403459d82cf9191555` — PASS. Earlier intermediate runs failed due to regex escaping; fixed and re-run. Do not treat those failed runs as accepted evidence.
+- No AVIC readiness percentages changed: descriptor extraction is Niagara reference evidence, not AVIC implementation/test evidence.
+- Remaining source gap: only five raw module descriptors are currently archived. Other modules such as `snmp-wb`, `snmpMigrator-wb`, `bacnetAlarmRouter-rt/doc`, Modbus, Workbench, Graphics, History, Alarm and Schedule must be upgraded from conversation/reference summaries to exact raw descriptors when their source text is available. The exact full `snmp-wb` arrays were not available in the recovered context, so no edges were invented.
