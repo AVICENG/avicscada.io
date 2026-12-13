@@ -21,3 +21,15 @@
 В DEV51 левую панель можно переключать между Навигатором и Палитрой. Locator Bar принимает название раздела либо видимое имя/ID объекта из текущего дерева. Кнопки «назад/вперёд» и Alt+Left/Alt+Right перемещают по истории открытых страниц. View Changer направляет к доступным представлениям: свойства, список точек, Wiresheet/FBD, PX/мнемосхема, Scheduler, Alarm Console и History/Trend. Правый клик по разделу дерева открывает команды навигации; правый клик по инженерному объекту — объектное меню.
 
 Палитра DEV51 пока является каталогом-навигатором, а не полноценным drag-and-drop Palette IQVISION. Фактическая вставка блоков/символов и bindings будет приниматься только после реализации редактора и сохранения модели.
+
+## Niagara hx-wb reference — DEV68 interface architecture
+
+Для целевой модели HTML5 Workbench используется отдельная функциональная карта:
+`docs/NIAGARA_HXWB_TO_AVIC_WORKBENCH_RU.md`.
+
+Она сопоставляет Niagara `HxNavContainerView`, `HxPathBar`, `HxPropertySheet`, `HxPxView`, `HxPxBinding`, `HxPxGraphics`, `HxPxToolbar`, `HxPxSplitPane`, таблицы и field editors с компонентами AVIC.
+
+Ключевое архитектурное решение: все редакторы должны открываться через общий View Host и работать с canonical Project/Station/Device/Point IDs. Views не создают собственные копии инженерных объектов. Bindings разрешаются в Rust-owned Point/Signal Runtime; UI не обращается к C workers напрямую. Любая запись проходит серверные permissions, validation, audit и Command Manager.
+
+Наличие DOM-элемента, CSS-класса или навигационного пункта не считается готовой функцией. Readiness подтверждается только сквозным пользовательским сценарием и автоматизированными тестами. До получения доказательств статус остаётся «не оценён».
+
