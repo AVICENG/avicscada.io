@@ -154,7 +154,7 @@ Project
 - 0 файлов с расширением .py в дереве этой ветки.
 - HTML/CSS/JS Workbench присутствует в web/engineering-tree/.
 - Отдельные pages.html и graphics.html существуют в avic_core/ui/static/.
-- Rust Engineering API/Core, Station Tree API, Transactional Engineering Store, Point Binding Contract/Store и Runtime/Worker modules присутствуют в дереве.
+- Rust Engineering API/Core, Station Tree API, Transactional Engineering Store, Point Binding Contract/Store, Web Application typed contract и Runtime/Worker modules присутствуют в дереве. В ходе следующего этапа добавлен DurableWebApplicationStore (revisioned CAS store) в Rust Engineering Core.
 
 ### Подтверждённые элементы
 
@@ -163,7 +163,7 @@ Project
 | Workbench shell | web/engineering-tree/index.html, tree.css, tree.js, tree-api.js; дерево, workspace, Inspector, нижние панели и same-origin Engineering API client | код существует; полный acceptance не проверен |
 | Canonical Point / FBD bindings | point_binding_contract.rs, point_binding_store.rs, point_dependency_index.rs | часть core реализована; production host/API wiring не подтверждён |
 | Graphics editor | graphics.html — самостоятельный editor UI | UI-файл существует; общий shell integration и persistence надо проверить |
-| Page Builder | pages.html — Web Application editor, visual/code/preview/graphics tabs, save/publish/unpublish/rollback controls | UI-код существует; backend route implementation и operator acceptance требуют проверки |
+| Page Builder | pages.html — Web Application editor; Rust web_application.rs typed model + DurableWebApplicationStore с shared OS lock, revision history, CAS save и reference validation | Document persistence core теперь добавлен; API routes, graphics reference resolver, publish/unpublish/rollback и operator acceptance ещё не подключены |
 | Published Runtime | DEV104/107 описывают /published/{station_id}/{page_path}, immutable snapshots и read-only Point Runtime polling | документированный контракт; реализация route не подтверждена просмотренным source tree |
 | Security | avic-security-core identity/RBAC/audit source; Security requirements document | foundation есть; production authentication/RBAC enforcement для всех page routes не подтверждён |
 | Alarms/Events/History | ALARMS_EVENTS_HISTORY_RU.md описывает разделение; Alarm/Audit services упомянуты как существующие, Event/History — незавершённые | не считать функционально готовыми |
@@ -171,7 +171,7 @@ Project
 
 ### Важная несогласованность ветки
 
-Документация DEV104/DEV107 описывает Page Builder backend endpoints и Published Runtime, но в просматриваемом дереве work/niagara-workbench-html5 обнаружены UI pages.html и документы, но не найдены Rust source files, реализующие WebPageNode store, publish/rollback service и /published/* route. Это не доказывает отсутствие реализации во всех ветках/коммитах, но означает, что текущий source tree не даёт права считать backend реализованным. Перед подключением UI надо найти правильный код/ветку или восстановить backend на Rust.
+В целевой ветке work/niagara-workbench-html5 теперь есть Rust Web Application typed contract и durable document store. Однако в просматриваемом дереве пока не найдены HTTP routes для /api/web-pages/* и /published/*, Graphics document store/resolver, publish/rollback service и операторская сессия. Это следующий незакрытый интеграционный слой; наличие document store не означает, что публикация уже работает.
 
 ## 6. Обязательные архитектурные правила
 
@@ -309,3 +309,23 @@ Project
 
 Следовательно, правильная работа — не возвращать legacy Python backend, а портировать его поведение в Rust и подключить существующие HTML/JS editors к Rust endpoints. Пока Rust Page/Graphics backend не найден в другой целевой ветке или не реализован, эти функции не могут получить readiness выше NOT VERIFIED.
 
+
+
+## 10. Изменения, зафиксированные после базового среза
+
+- Commit a5b31133d3d38f5c2f46aed81296021e30b18244: добавлен `web_application_store.rs` — durable revisioned Web Application store.
+- Commit b55a39eae1f5f5f453248c480eae8205064495e7: атомарная замена файла адаптирована для Windows через MoveFileExW; Unix использует rename + directory sync.
+- Commit 185a8e16181247f88bbe513a6626c525235f8b14: модуль зарегистрирован в `avic-engineering-core/src/lib.rs`.
+
+Функциональность store:
+- Create revision 1 без перезаписи существующего документа.
+- Load с повторной полной валидацией.
+- Save с compare-and-swap по expected revision.
+- Неизменяемые revision envelope files + current document pointer.
+- Shared `.avic-project-store.lock` — синхронизация с Project/Station transactional store и point binding store.
+- Ограничение размера документа, actor validation, безопасные временные файлы и atomic replace для Linux/Windows.
+- Тесты в исходнике: create/load/update, stale writer conflict, unknown Point binding rejection.
+
+Проверка: commits зафиксированы в GitHub branch. Rust compilation, rustfmt, Clippy и Linux/Windows tests ещё НЕ запускались; readiness не повышается до появления CI evidence.
+
+Следующий этап: добавить API endpoints поверх этого store, получать PointValidationContext из committed Engineering Snapshot, подключить Graphics reference registry, а затем отдельный Published Runtime route с end-user authentication и read-only live Point polling. Нельзя включать publish до готовности этих зависимостей.
