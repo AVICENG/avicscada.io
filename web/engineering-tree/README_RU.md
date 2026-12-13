@@ -23,6 +23,8 @@
 Исходники frontend остаются отдельными файлами:
 - `index.html`
 - `tree.css`
+- `tree-model.js` — чистые функции модели Navigator: иконки/названия типов, пути узлов и ключи станций.
+- `tree-api.js` — same-origin клиент Engineering API; получает project ID и AbortSignal через внедрённые функции.
 - `tree.js` — Navigator state, tree rendering, Rust API requests, selection and node details.
 - `shell.js` — Workbench shell language preferences and resizable dock layout.
 
