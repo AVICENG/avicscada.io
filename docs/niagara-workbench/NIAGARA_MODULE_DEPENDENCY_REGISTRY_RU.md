@@ -6,7 +6,7 @@
 
 ## 1. Правила достоверности
 
-Этот реестр — начальная инвентаризация модулей, не заявление о полном графе. Reference содержит разбор предоставленных пользователем XML/дескрипторов, но полный архив raw XML не хранится в main как отдельные исходные файлы. Поэтому:
+Реестр разделяет подтверждённые XML-рёбра, списки зависимостей, восстановленные из ранее присланных пользователем XML, и частичные сводки из NIAGARA_REFERENCE. Полный Niagara descriptor archive ещё не собран, поэтому граф пока не объявляется полным. На текущем этапе сохранено 5 raw XML в репозитории, восстановлено 13 полных списков зависимостей из предыдущих сообщений, ещё 8 списков остаются частичными. Поэтому:
 - `XML DECLARED` ставится ребру только когда в доступном исходном descriptor явно указан dependency.
 - `AVIC TARGET` — целевая связь подсистем AVIC из архитектурной карты; она не выдаётся за Niagara dependency.
 - `UNKNOWN / NOT NORMALIZED` — исходный descriptor или dependency edge пока нельзя подтвердить.
@@ -68,7 +68,15 @@
 | `batchJob-rt` | Batch job service | Rust Station Services | UNKNOWN — normalize from descriptor | Partial reference |
 | `batchJob-wb` | Batch jobs UI | HTML5 Workbench | UNKNOWN — normalize from descriptor | Partial reference |
 
-## 3. AVIC target dependency map (not Niagara XML edges)
+## 3. Нормализованный граф Niagara XML
+
+Машиночитаемый реестр: [niagara-module-dependencies.json](./niagara-module-dependencies.json). В нём сейчас **26 descriptor records, 383 directed edges, 98 graph nodes**. Из descriptor records: 5 проверяются непосредственно против сохранённых raw XML, 13 содержат полные списки, восстановленные из прежних пользовательских XML-сообщений, и 8 имеют только частичный список из reference analysis.
+
+Raw XML, извлечённые из Library, сохранены в [source-descriptors](./source-descriptors/README_RU.md): `bacnet-rt`, `bacnet-ux`, `bacnet-wb`, `baja` и `bajaui-wb`. Validator сверяет module ID, runtime profile, полный ordered dependency list и moduleParts с raw XML. Для recovered lists provenance и timestamp записаны в JSON; они не выдаются за архив исходных XML.
+
+Рёбра направлены от потребляющего модуля к требуемому: `source module → dependency target`. Наличие target node не означает, что его собственный descriptor уже извлечён. Узлы без descriptor помечены `referenced_only`.
+
+## 4. AVIC target dependency map (not Niagara XML edges)
 
 Следующие связи — целевые AVIC contracts, подтверждаемые архитектурной картой, а не автоматически перенесённые из Niagara XML:
 
@@ -82,15 +90,15 @@
 - Security/RBAC → page access, point reads, commands, alarm acknowledgement, history and schedule operations.
 - Workbench UI → versioned Rust APIs; no direct UI-to-worker protocol connection.
 
-## 4. Dependency edge ledger
+## 5. Dependency edge ledger
 
-Пока raw descriptor archive и нормализованные XML dependency rows не восстановлены, таблица ниже намеренно не содержит вымышленных рёбер. Новые подтверждённые рёбра добавляются в таком формате:
+Полные и частичные рёбра хранятся в JSON. Для новых рёбер обязательно указывать source evidence и класс доказательства. Удаление уже зарегистрированного ребра блокируется CI без явной записи в `approvedEdgeRemovals` с ADR и причиной:
 
 | Source module | Target module | Relation | Evidence class | Exact evidence | Status |
 |---|---|---|---|---|---|
 | — | — | — | XML DECLARED | raw descriptor path + exact dependency fragment | Pending source normalization |
 
-## 5. Definition of Done для каждого модуля
+## 6. Definition of Done для каждого модуля
 
 - [ ] Descriptor source сохранён или его отсутствие явно задокументировано.
 - [ ] Module ID, profile, vendor/version, types зарегистрированы.
@@ -101,6 +109,8 @@
 - [ ] CI/test run на exact SHA записан; readiness пересчитан только по подтверждённым результатам.
 - [ ] Изменение не нарушает соседние модули, общую Workbench shell и end-user presentation.
 
-## 6. Текущий статус реестра
+## 7. Текущий статус реестра
 
-**Initial inventory only.** Имена 48 уникальных Niagara module headings и назначение AVIC взяты из reference/map. Dependency edge extraction не завершён. Это сознательно видимое ограничение, а не скрытая полнота. Следующая работа — восстановить raw XML из доступных файлов/источников и нормализовать dependency fragments по одному модулю за раз.
+**Initial normalized graph — partial coverage.** В графе есть 383 зарегистрированных направленных ребра от 26 descriptor records и 98 узлов. 5 descriptor records имеют raw XML в репозитории и машинную сверку в CI; 13 полных списков recovered из прежних пользовательских сообщений; 8 списков остаются частичными и явно помечены `dependenciesComplete: false`. Полнота всех 48+ Niagara профилей ещё не достигнута.
+
+Следующий этап — восстановить и сохранить raw XML для оставшихся профилей из ранее предоставленных материалов, в первую очередь Workbench/Graphics, Modbus, SNMP, BACnet OWS/AWS, History/Alarm/Schedule и Niagara core. Частичные списки расширять только по источнику, не превращать summary в complete.
