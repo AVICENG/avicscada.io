@@ -82,8 +82,9 @@ function mount(host){
       inspector.append(el("p","presentation-editor-note",tr("Тип элемента: ","Element type: ")+item.kind));
       if(item.kind==="PointValue"){
         inspector.append(el("p","presentation-editor-note",item.point_ref
-          ?tr("Связь: ","Binding: ")+item.point_ref
+          ?tr("Каноническая ссылка: ","Canonical reference: ")+item.point_ref
           :tr("Связь не задана. Выберите Point в Navigator слева.","No binding. Select a Point in the Navigator.")));
+        if(item.point_id)inspector.append(el("p","presentation-editor-note",tr("Rust Point ID: ","Rust Point ID: ")+item.point_id));
       }
       if(item.kind==="Graphic")inspector.append(el("p","presentation-editor-note",tr("Graphic reference будет доступен после подключения Graphics Page Registry.","Graphic reference will be available when Graphics Page Registry is connected.")));
       const remove=el("button","secondary-button",tr("Удалить элемент","Remove element"));remove.type="button";remove.addEventListener("click",()=>{draft.elements=draft.elements.filter(x=>x.id!==item.id);selectedId=null;render();});inspector.append(remove);
