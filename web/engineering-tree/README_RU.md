@@ -321,7 +321,22 @@ AVIC requirements for the corresponding Rust Host transfer API:
 - Validate artifact identity, size, integrity and compatibility before restore; never execute or trust uploaded content. Audit actor, target device, operation, result and artifact digest without logging secrets.
 - Downloads must be authorized against the selected station/device and must not expose another tenant's or station's backup.
 
-**Evidence boundary:** this XML is the `bacnetAws-rt` descriptor and declares companion module parts `bacnetAws-wb` and `bacnetAws-ux`, but their descriptors were not supplied. Therefore it does not confirm the actual Workbench/UX view inventory, property editors, menu actions or detailed interaction flows. The broad dependencies are integration surfaces, not proof that every dependency is used by each AWS view.
+### BACnet AWS UX descriptor (`bacnetAws-ux`)
+
+The UX module confirms two declared types:
+
+- `BacnetAwsJsBuild` (`com.tridium.bacnetAws.wb.BBacnetAwsJsBuild`): JavaScript build integration type. The descriptor does not reveal its build inputs, output layout or bundling rules.
+- `BacnetAwsDeviceUxManager` (`com.tridium.bacnetAws.wb.BBacnetAwsDeviceUxManager`): a Bajaux UX manager registered on both `bacnetAws:BacnetAwsNetwork` and `bacnetAws:BacnetAwsDeviceFolder`.
+
+This is concrete evidence that Niagara provides a context-sensitive UX manager at the BACnet AWS network and device-folder levels. It does **not** disclose the manager's actual views, actions, forms, discovery workflow, device operations, or point/object editors. The `bacnetAws-wb` descriptor is still needed to identify the dedicated Workbench agents and views. UX dependencies include `driver-ux`, `webEditors-ux`, `bacnetOws-ux`, `bacnet-ux`, `bajaux-ux` and `js-ux`; these are framework/integration dependencies, not proof that every feature in those modules appears in the AWS manager.
+
+AVIC mapping:
+- Attach an AWS-specific context panel/action provider to the existing Navigator selection when the selected object is a `BacnetAwsNetwork` or `BacnetAwsDeviceFolder`. Do not create a second tree or a separate application shell.
+- Keep network-level and folder-level actions scoped to the selected canonical object. Device-specific operations must resolve an explicit device target and pass Security Core authorization, preview/confirmation and audit checks.
+- Build the UI with the existing HTML5/JavaScript Workbench and Rust-owned APIs; `BacnetAwsJsBuild` is a Niagara build type, not a reason to introduce a JavaScript build runtime into AVIC's Rust core.
+- Do not invent the UX manager's menu items or editor fields until the `bacnetAws-wb` descriptor or further evidence supplies them.
+
+**Evidence boundary:** the `bacnetAws-rt` and `bacnetAws-ux` descriptors plus the backup-transfer `web-app` descriptor are available, but `bacnetAws-wb` is still missing. The UX descriptor confirms only `BacnetAwsDeviceUxManager` on `BacnetAwsNetwork` and `BacnetAwsDeviceFolder`, and `BacnetAwsJsBuild`; it does not establish detailed screens, property editors, menu actions or interaction flows. The Workbench view inventory remains unverified. The broad dependencies are integration surfaces, not proof that every dependency is used by each AWS view.
 
 **AVIC status:** the AWS runtime contract is now mapped in the shared driver catalog. No dedicated AVIC AWS screens, Rust adapter, BACnet AWS command jobs, backup/restore pipeline or AWS-specific C worker behavior is claimed as implemented.
 
