@@ -129,6 +129,12 @@ Rust Engineering Host включает их в бинарную сборку ч�
 - На узких экранах разделители скрываются, а компоновка переключается в компактный режим.
 - Это оболочечные функции. Они не означают, что ещё не подключённые редакторы, Runtime API или сервисы уже реализованы.
 
+## Niagara `systemMonitor-rt` → AVIC System Monitor Service
+
+The runtime descriptor defines `SystemMonitorService`, `SysMonWorker`, abstract monitor/alarm bases, CPU monitors (`IdleCPUMonitor`, `UsedCPUMonitor`), memory monitors (heap, system, metaspace, code cache and loaded classes), RAM-disk, platform and socket-state monitors, plus `SystemRebootTimeTrigger`. Its dependencies on history, alarm, chart, query, platform and control services indicate an operational monitoring subsystem whose metrics can feed trends and alarm workflows.
+
+AVIC maps this to a Rust-owned Station Health Monitor shared by desktop Station Runtime and embedded/controller deployments. The common metric model should expose CPU utilization/load, memory and process/runtime memory where available, storage/RAM-disk capacity, platform/uptime/reboot information, worker/service health, and network/socket health with explicit platform capability metadata. Niagara JVM-specific measurements (metaspace, code cache, loaded Java classes) must not be copied as if they existed in Rust/C; expose equivalent runtime counters only when the target runtime can measure them. Monitors need bounded sampling, timestamps, units, health state, configurable thresholds, hysteresis/rate limiting and lifecycle-safe cancellation. Alarm and history publication must use shared AVIC services and Security Core; browser code must not receive Niagara station filesystem, environment, socket or process permissions. The current catalog/menu entry records the contract only: no Rust collector, metric API, threshold engine or alarm/history adapter is yet connected.
+
 ## Niagara `systemIndex-rt` → AVIC System Index Service
 
 The runtime descriptor defines `SystemIndexService`, `SystemIndexer`, `LocalSystemIndexer`, `SystemIndexJob`, `SystemIndexSource`, `SystemIndexDescriptor` and `IIndexQueryProvider`. Its declared dependencies span drivers, history, schedules, alarms, control, system database, typed query, BQL/NEQL and platform/runtime services. This indicates a station-wide index/query infrastructure, not merely a Navigator tree search.
