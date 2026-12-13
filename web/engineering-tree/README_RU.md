@@ -27,12 +27,13 @@ Frontend разделён на независимые модули:
 - `tree-api.js` — same-origin клиент Engineering API; получает project ID и AbortSignal через внедрённые функции.
 - `inspector.js` — отдельный Property Inspector renderer; получает DOM host и выбранный объект через параметры.
 - `property-sheet.js` — renderer центрального Property Sheet; получает canonical node, runtime cache и callbacks через dependency injection, не владеет API/state.
+- `tree-interactions.js` — контекстное меню Navigator и clipboard; выбор узла, раскрытие дерева и статус передаются через callbacks, модуль не владеет моделью.
 - `tree-renderer.js` — формирует строки Navigator и обновляет live-значения; state и handlers получает через dependency injection.
 - `menus.js` — верхние раскрывающиеся меню, RU/EN подписи и безопасные состояния команд.
 - `tree.js` — Navigator state, tree interactions, selection и асинхронные операции; передаёт отображение Property Sheet отдельному модулю.
 - `shell.js` — Workbench shell language preferences and resizable dock layout.
 
-Rust Engineering Host включает их в бинарную сборку через `include_str!` и монтирует маршруты `/`, `/tree.css`, `/tree.js`, `/shell.js`, `/tree-model.js`, `/tree-api.js`, `/inspector.js`, `/tree-renderer.js`, `/menus.js`, `/property-sheet.js`. Эти маршруты проходят через общий Host authentication middleware и audit chain вместе с Engineering API. Ответы задают MIME-типы, CSP, `no-cache` и `nosniff`. Браузер обращается к API same-origin; CORS не открывается.
+Rust Engineering Host включает их в бинарную сборку через `include_str!` и монтирует маршруты `/`, `/tree.css`, `/tree.js`, `/shell.js`, `/tree-model.js`, `/tree-api.js`, `/inspector.js`, `/tree-renderer.js`, `/menus.js`, `/property-sheet.js`, `/tree-interactions.js`. Эти маршруты проходят через общий Host authentication middleware и audit chain вместе с Engineering API. Ответы задают MIME-типы, CSP, `no-cache` и `nosniff`. Браузер обращается к API same-origin; CORS не открывается.
 
 Ограничение: `EngineeringHost::serve()` уже реализован как библиотечный метод, но отдельный production executable/launcher и конкретная реализация `EngineeringAuthenticator`, связанная с Security Core session/token validation, ещё не подтверждены. Поэтому пока нельзя объявлять Workbench доступным как готовую службу.
 
