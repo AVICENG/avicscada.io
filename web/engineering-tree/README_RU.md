@@ -279,6 +279,33 @@ The `search-wb` descriptor adds the Workbench integration layer above `search-ux
 AVIC maps `FxQuickSearch` to the always-available HTML5 Quick Search in the Workbench shell, and `SearchSideBar` to a dockable results panel shared by Navigator and engineering editors. The current implementation has Quick Search, a Search Workspace and a docked Search Results sidebar backed by the Rust Tree Search API. Cross-domain providers remain unimplemented. Niagara's broad Workbench Java permissions (filesystem, sockets, process/runtime and clipboard) are not browser permissions to reproduce: Rust Host owns filesystem/network access and Security Core enforces scoped search/read grants. The browser receives only authorized result data.
 
 
+## Niagara `bacnetOws-rt` → AVIC BACnet OWS Driver Contract
+
+The descriptor identifies **Niagara BACnet OWS Driver** (`bacnetOws-rt`, Niagara 4.7.110.26). It declares these runtime types:
+
+- Network/device model: `BacnetOwsNetwork`, `BacnetOwsDeviceFolder`, `LocalBacnetOwsDevice`.
+- Typed request/configuration objects: `GetESummConfig`, `GetEventInfoConfig`.
+- Jobs: `GetEnrollmentSummaryJob`, `GetEventInformationJob`.
+- Worker: `BacnetThreadPoolWorker`.
+
+The job names indicate operations to retrieve an Enrollment Summary and Event Information. The descriptor does not reveal their wire-level request/response formats, config fields, target selection rules, paging, timeout/retry semantics, result persistence or event acknowledgement behavior. Do not infer those details or expand “OWS” beyond the module's declared name.
+
+### Runtime integration signals
+
+Dependencies include `bacnet-rt`, `platBacnet-rt`, `platMstp-rt`, `platSerial-rt`, `serial-rt`, `driver-rt`, `history-rt`, `schedule-rt`, `alarm-rt`, `backup-rt`, `query-rt`, `bql-rt`, `chart-rt`, `entityIo-rt`, `file-rt` and `fox-rt`. These indicate declared integration surfaces with the shared BACnet/serial driver stack and station services; they do not prove that every OWS job uses each service.
+
+The descriptor declares `bacnetOws-wb` and `bacnetOws-ux` as module parts. Their descriptors are needed to identify exact Workbench managers, UX agents, editors and interaction surfaces.
+
+### AVIC mapping
+
+- Model OWS as its own BACnet driver family/profile under the common `Station → Network → Driver → Device → Points` tree. Do not merge it into BACnet AWS merely because AWS depends on OWS.
+- Represent Enrollment Summary and Event Information retrieval as typed, target-scoped Rust jobs. Validate configuration, device identity and permissions before dispatch; record job state, results and errors through shared job/history services where supported.
+- Keep protocol I/O in an isolated C worker only after the OWS transport and wire contract are established. Rust owns scheduling, job lifecycle, validation, persistence and the canonical station model.
+- Treat `BacnetThreadPoolWorker` as evidence that Niagara declares a worker type, not as proof of its concurrency limits or scheduling behavior. AVIC must use bounded queues, per-device isolation, cancellation and explicit timeouts.
+- Reuse shared Alarm/Event, History, Schedule, Backup, Query and Chart services through their actual APIs; do not create parallel OWS-only subsystems.
+
+**Evidence boundary:** this runtime descriptor confirms the named types and dependencies only. It does not prove a complete driver implementation in AVIC, detailed job semantics, or any specific Workbench screen. The `bacnetOws-wb` and `bacnetOws-ux` module-part descriptors remain necessary for the UI inventory.
+
 ## Niagara `bacnetAws-rt` → AVIC BACnet AWS Driver Contract
 
 The descriptor identifies **Niagara BACnet AWS Driver** (`bacnetAws-rt`, Niagara 4.7.110.26). Its dependency on `bacnet-rt`, plus `platBacnet-rt`, `platMstp-rt`, `platSerial-rt` and `bacnetOws-rt`, places it in the BACnet driver family. Treat it as a specialized BACnet extension/profile, not as a new unrelated protocol. Do not expand the acronym AWS without authoritative documentation.
