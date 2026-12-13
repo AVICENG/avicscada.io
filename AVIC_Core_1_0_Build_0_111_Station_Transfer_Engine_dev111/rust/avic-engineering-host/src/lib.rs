@@ -750,7 +750,32 @@ mod tests {
             js.headers().get(axum::http::header::CONTENT_TYPE).unwrap(),
             "text/javascript; charset=utf-8"
         );
-        assert_eq!(audit.verify().unwrap().records, 6);
+
+        for asset in [
+            "/shell.js",
+            "/tree-model.js",
+            "/tree-api.js",
+            "/inspector.js",
+            "/tree-renderer.js",
+            "/menus.js",
+        ] {
+            let response = app
+                .clone()
+                .oneshot(Request::builder().uri(asset).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{asset}");
+            assert_eq!(
+                response.headers().get(axum::http::header::CONTENT_TYPE).unwrap(),
+                "text/javascript; charset=utf-8",
+                "{asset}"
+            );
+            let body = axum::body::to_bytes(response.into_body(), 1_000_000)
+                .await
+                .unwrap();
+            assert!(!body.is_empty(), "{asset}");
+        }
+        assert_eq!(audit.verify().unwrap().records, 18);
     }
 
     #[tokio::test]
