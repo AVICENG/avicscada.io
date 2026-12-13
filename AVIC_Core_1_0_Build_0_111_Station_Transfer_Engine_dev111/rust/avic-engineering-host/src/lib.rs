@@ -807,7 +807,7 @@ mod tests {
                 .unwrap();
             assert!(!body.is_empty(), "{asset}");
         }
-        assert_eq!(audit.verify().unwrap().records, 18);
+        assert_eq!(audit.verify().unwrap().records, 22);
     }
 
     #[tokio::test]
