@@ -13,10 +13,8 @@ if(host&&tabStrip&&content&&title&&subtitle){
  let activeId="property-sheet";
  const initial={id:activeId,label:"Property Sheet",subtitle:"Выберите объект в Nav",title:"Property Sheet",content:content.cloneNode(true),refreshDisabled:true,kind:"native"};
  views.push(initial);
- const tabHost=document.createElement("div");
- tabHost.className="view-tab-list";
- tabHost.id="view-tab-list";
- tabStrip.insertBefore(tabHost,tabStrip.querySelector(".view-spacer"));
+ const tabHost=document.getElementById("view-tab-list");
+ if(!tabHost)return;
  function persistActive(){
   const current=views.find(v=>v.id===activeId);if(!current)return;
   current.title=title.textContent;current.subtitle=subtitle.textContent;
@@ -48,7 +46,7 @@ if(host&&tabStrip&&content&&title&&subtitle){
   if(id==="property-sheet")return;
   const index=views.findIndex(v=>v.id===id);if(index<0)return;
   views.splice(index,1);
-  if(activeId===id){const next=views[Math.max(0,index-1)]||views[0];activeId=next.id;activate(activeId);}
+  if(activeId===id){const next=views[Math.max(0,index-1)]||views[0];activeId="";activate(next.id);}
   else renderTabs();
  }
  function openView(spec){
