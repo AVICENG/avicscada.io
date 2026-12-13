@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createConnection } from "node:net";
 import { createServer } from "node:http";
-import { mkdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -578,8 +578,6 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     assert.match(acceptancePayload.device_id, /^device-/);
     assert.equal(acceptancePayload.device_name, "modbus · 127.0.0.1:15020/unit/7");
 
-    await mkdir("test-results", { recursive: true });
-    await page.screenshot({ path: "test-results/modbus-simulator-workbench.png", fullPage: true });
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
