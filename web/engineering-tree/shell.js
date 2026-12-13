@@ -5,7 +5,7 @@
 const $ = (id) => document.getElementById(id);
 export const workbenchI18n = {
   ru: {
-    menus:["Файл","Правка","Поиск","Закладки","Инструменты","Окно","Справка"],
+    menus:["Файл","Правка","Вид","Поиск","Закладки","Инструменты","Окно","Справка"],
     nav:"Навигация", palette:"Палитра", myNetwork:"Моя сеть", projectId:"ID проекта", open:"Открыть",
     inspector:"Инспектор", properties:"Свойства", propertySheet:"Панель свойств", chooseObject:"Выберите объект в навигации",
     refreshRuntime:"Обновить Runtime", bottom:["Консоль","Проверка","События","Задачи"],
@@ -22,7 +22,7 @@ export const workbenchI18n = {
     discoverFailed:"Не удалось выполнить Discovery: {error}"
   },
   en: {
-    menus:["File","Edit","Search","Bookmarks","Tools","Window","Help"],
+    menus:["File","Edit","View","Search","Bookmarks","Tools","Window","Help"],
     nav:"Nav", palette:"Palette", myNetwork:"My Network", projectId:"Project ID", open:"Open",
     inspector:"Inspector", properties:"Properties", propertySheet:"Property Sheet", chooseObject:"Select an object in Nav",
     refreshRuntime:"Refresh Runtime", bottom:["Console","Validation","Events","Jobs"],
@@ -80,6 +80,17 @@ function applyWorkbenchLanguage(language) {
   const bottomHandle=$("bottom-resize-handle");if(bottomHandle)bottomHandle.setAttribute("aria-label",t.bottomResize);
 }
 $("language-toggle")?.addEventListener("click",()=>applyWorkbenchLanguage(workbenchLanguage==="ru"?"en":"ru"));
+document.addEventListener("keydown",event=>{
+  if(!(event.ctrlKey||event.metaKey)||event.altKey)return;
+  if(event.key.toLowerCase()==="k"){
+    event.preventDefault();
+    $("quick-search")?.focus();
+    $("quick-search")?.select();
+  }else if(event.shiftKey&&event.key.toLowerCase()==="m"){
+    event.preventDefault();
+    document.dispatchEvent(new CustomEvent("avic:activate-workspace-view"));
+  }
+});
 
 function installWorkbenchSplitter(id, axis, cssVariable, min, max, direction) {
   const handle=$(id);if(!handle)return;
