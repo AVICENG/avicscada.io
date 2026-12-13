@@ -279,6 +279,31 @@ The `search-wb` descriptor adds the Workbench integration layer above `search-ux
 AVIC maps `FxQuickSearch` to the always-available HTML5 Quick Search in the Workbench shell, and `SearchSideBar` to a dockable results panel shared by Navigator and engineering editors. The current implementation has Quick Search, a Search Workspace and a docked Search Results sidebar backed by the Rust Tree Search API. Cross-domain providers remain unimplemented. Niagara's broad Workbench Java permissions (filesystem, sockets, process/runtime and clipboard) are not browser permissions to reproduce: Rust Host owns filesystem/network access and Security Core enforces scoped search/read grants. The browser receives only authorized result data.
 
 
+## Niagara `bacnetAws-rt` → AVIC BACnet AWS Driver Contract
+
+The descriptor identifies **Niagara BACnet AWS Driver** (`bacnetAws-rt`, Niagara 4.7.110.26). Its dependency on `bacnet-rt`, plus `platBacnet-rt`, `platMstp-rt`, `platSerial-rt` and `bacnetOws-rt`, places it in the BACnet driver family. Treat it as a specialized BACnet extension/profile, not as a new unrelated protocol. Do not expand the acronym AWS without authoritative documentation.
+
+Declared runtime model:
+
+- Network/device objects: `BacnetAwsNetwork`, `BacnetAwsDevice`, `BacnetAwsDeviceFolder`, `LocalBacnetAwsDevice`.
+- Configuration extensions and BACnet object families: `BacnetAwsConfigDeviceExt`, `BacnetAwsConfigFolder`, `BacnetAccessDoor`, `BacnetAccumulator`, `BacnetCommand`, `BacnetEventLog`, `BacnetLoadControl`, `BacnetPulseConverter`, `BacnetStructuredView`.
+- Device lifecycle/control jobs: `BackupJob`, `RestoreJob`, `DeviceCommControlJob`, `ReinitializeDeviceJob`; associated typed configs and `ReinitializeCommand`.
+- Object management: `BacnetCreateObjectJob`, `BacnetDeleteObjectJob`, `ObjectParameters`, `CreateObjectParameters`.
+- History/event integration: `BacnetAwsDiscoverTrendLogsJob`, `BacnetAwsHistoryDeviceExt`, `BacnetEventLogImport`, `BacnetEventRecord`, `BacnetEventLogRecord`.
+- Additional typed data: accumulator records/status, action commands/lists, shed level/state, VT session/session key and door value.
+
+AVIC integration:
+- Reuse the shared BACnet driver model and the canonical Network → Driver → Device → Point tree. Show AWS-specific configuration/object families as typed capabilities of a BACnet device/profile.
+- Reuse the shared Rust Supervisor serial/transport ownership for BACnet/IP and MS/TP as applicable; do not create a second port owner or bypass the BACnet worker lifecycle.
+- Expose Trend Log discovery through the shared History acquisition path and Event Log import through the shared Alarm/Event/History services, preserving source identity, timestamps and deduplication.
+- Treat Backup/Restore as protected device lifecycle operations: inspect target and compatibility, stage/validate backup artifacts, require explicit operator confirmation, preserve rollback evidence, and audit both operations. Never silently overwrite a live device configuration.
+- Communication Control and Reinitialize affect device availability/state; require elevated capability, explicit target scope, confirmation, bounded execution and audit. Create/Delete Object are configuration mutations, not ordinary point writes; require preview, object-type validation, compatibility checks and separate authorization.
+- Keep Access Door, Accumulator, Load Control, Pulse Converter, Command, Event Log and Structured View semantics typed. Do not flatten them into generic writable points or infer writable capabilities from the type name.
+
+**Evidence boundary:** this XML is the `bacnetAws-rt` descriptor and declares companion module parts `bacnetAws-wb` and `bacnetAws-ux`, but their descriptors were not supplied. Therefore it does not confirm the actual Workbench/UX view inventory, property editors, menu actions or detailed interaction flows. The broad dependencies are integration surfaces, not proof that every dependency is used by each AWS view.
+
+**AVIC status:** the AWS runtime contract is now mapped in the shared driver catalog. No dedicated AVIC AWS screens, Rust adapter, BACnet AWS command jobs, backup/restore pipeline or AWS-specific C worker behavior is claimed as implemented.
+
 ## Niagara `ccn-rt` → AVIC CCN Driver Contract
 
 The descriptor identifies a Niagara CCN Driver and declares a substantial runtime model:
