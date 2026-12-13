@@ -30,6 +30,14 @@
 | `hx-wb` | Разобран | Hx/PX views, bindings, widgets, layouts, navigation, responsive profiles |
 | `themeIQVision-ux` | Разобран | IQVision theme module; manifest не содержит полную визуальную спецификацию |
 
+### Hierarchy / navigation / role-based hierarchy
+
+| Материал | Статус | Зафиксированная область |
+|---|---|---|
+| `hierarchy-ux` | Разобран | BajaUX implementation of Hierarchies. Подтверждены UX-типы `HierarchySpaceTypeExt` для `hierarchy:HierarchySpace`, JavaScript menu agent и chart factory для `hierarchy:LevelElem`, JS build component, compact/full editors и type extension для `hierarchy:RoleHierarchies`. Зависит от `hierarchy-rt`, `web-rt`, `webEditors-ux`, `alarm-rt`, `history-rt`, `schedule-rt`, `fox-rt`, `entityIo-rt` и других модулей. Подтверждает UX-интеграцию и связь иерархии с ролями/графиками/операторскими подсистемами; не раскрывает полную структуру дерева, алгоритм навигации или конкретный Workbench Navigator UI. |
+
+**Важное различие:** `hierarchy-rt` указан как зависимость в manifest `hierarchy-ux`, но его собственный XML manifest пока не получен. Наличие зависимости не считается получением runtime-модуля.
+
 ### Graphics, PX, mnemoschemes и templates
 
 | Материал | Статус | Зафиксированная область |
