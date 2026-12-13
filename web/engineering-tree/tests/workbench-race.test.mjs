@@ -45,6 +45,11 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
       response.end(await readFile(path.join(webRoot, "tree.js")));
       return;
     }
+    if (url.pathname === "/engineering-tree/menus.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "menus.js")));
+      return;
+    }
 
     const match = url.pathname.match(/^\/api\/v1\/projects\/([^/]+)\/tree\/children$/);
     if (match) {
@@ -111,6 +116,25 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
     await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=alpha`);
+
+    // Every top-level Workbench menu must render its populated, bilingual command catalog.
+    await page.locator('[data-menu="tools"]').click();
+    let toolsMenu = page.locator('.menu-popup:not([hidden])');
+    await expectText(toolsMenu, /Обнаружить устройства/);
+    await expectText(toolsMenu, /BACnet MS\/TP/);
+    await expectText(toolsMenu, /Modbus RTU/);
+    await expectText(toolsMenu, /FBD \/ Wire Sheet/);
+    await expectText(toolsMenu, /Graphics \/ Mnemoschemes/);
+    await page.locator('[data-menu="help"]').click();
+    await expectText(page.locator('.menu-popup:not([hidden])'), /Состояние подключения/);
+    await page.locator("#language-toggle").click();
+    await page.locator('[data-menu="tools"]').click();
+    toolsMenu = page.locator('.menu-popup:not([hidden])');
+    await expectText(toolsMenu, /Discover Devices/);
+    await expectText(toolsMenu, /BACnet MS\/TP/);
+    await expectText(toolsMenu, /Graphics \/ Mnemoschemes/);
+    await page.locator("#language-toggle").click();
+
     await page.locator("#project-id").fill("beta");
     await page.locator("#project-form button[type=submit]").click();
     await page.waitForFunction(() => document.querySelector("#status-message")?.textContent.includes("Project beta"));
@@ -281,6 +305,11 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     if (url.pathname === "/engineering-tree/tree.js") {
       response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
       response.end(await readFile(path.join(webRoot, "tree.js")));
+      return;
+    }
+    if (url.pathname === "/engineering-tree/menus.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "menus.js")));
       return;
     }
     if (url.pathname.endsWith("/tree/children")) {
