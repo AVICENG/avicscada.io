@@ -455,7 +455,7 @@ document.querySelectorAll(".dock-tab").forEach(tab=>tab.addEventListener("click"
   $("nav-dock-content").hidden=palette;
   $("palette-dock-content").hidden=!palette;
 }));
-$("close-view").addEventListener("click",()=>{
+$("close-view")?.addEventListener("click",()=>{
   state.selected=null;
   state.selectionEpoch += 1;
   document.querySelectorAll(".tree-row.selected").forEach(el=>el.classList.remove("selected"));
