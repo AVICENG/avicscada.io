@@ -965,6 +965,24 @@ The descriptor declares a shared Modbus model: `ModbusNetwork`, `ModbusDevice`, 
 
 **Transport boundary:** this descriptor does not prove TCP, RTU or any particular link layer. It also does not establish function codes, exact address offsets, byte/word order algorithms, poll grouping/coalescing, retry/timeout policy, discovery, concurrency limits or conformance. Those must be obtained from the concrete transport/profile descriptors and verified implementation/tests. The AVIC Modbus Core, Client/Server adapters and functional editors are not yet confirmed as implemented; this catalog entry records the Niagara contract only.
 
+## Niagara `snmp-rt` → AVIC SNMP Driver and Agent Workspaces
+
+The runtime descriptor declares a broad SNMP object model:
+
+- Network/device hierarchy: `SnmpNetwork`, `SnmpNetworkObject`, `SnmpDevice`, `SnmpDeviceFolder`.
+- Agent/server side: `SnmpAgent`, `SnmpMipServer`, `SnmpAgentPointDeviceExt`, `SnmpAgentPointFolder` and typed Agent proxy extensions.
+- Polling and external points: `SnmpPollScheduler`, `SnmpPointDeviceExt`, `SnmpPointFolder`, `SnmpProxyExt` and Boolean/Numeric/String/Enum proxy types.
+- MIB discovery: `MibListEntry`, `MibListTable`, `CreateMibParameters`, `SnmpWalkMibJob`, `SnmpTableWalkMibJob`.
+- Traps/alarms: `SnmpAlarmDeviceExt`, `TrapType`, `SnmpRecipient`.
+- Tables and export: `SnmpTable`, `SnmpSequence`, `SnmpSequenceElement`, `SnmpTableRow`, `SnmpExportFolder`, `SnmpExportTable` and typed Boolean/Enum/Numeric/String exports.
+- Configuration/value types: `SnmpVersions`, `SnmpAccessEnum`, `SnmpVariableTypeEnum`, agent default-value types and network-manager configuration/list types.
+
+This establishes two distinct functional roles: collect and monitor values from external SNMP devices, and expose selected local values through an SNMP Agent. Keep these roles separate in the Station tree and contextual workspaces. MIB discovery, Trap intake, Agent point configuration and SNMP export are separate workflows; they should reuse the common Navigator, point model, Inspector, Property Sheet, tables, jobs and security services rather than creating a second Workbench shell.
+
+The descriptor does not disclose supported SNMP versions in detail, v1/v2c/v3 security behavior, USM credential handling, OID mapping semantics, polling/retry/coalescing algorithms, trap listener lifecycle, MIB file format/validation, table indexing semantics, access-control rules or exact editor layouts. Type names alone do not establish those contracts.
+
+**AVIC mapping:** use a dedicated SNMP adapter and isolated C worker for protocol I/O, supervised by Rust. Rust owns the canonical point model, polling schedule, quality/state and job lifecycle. Keep SNMPv3 credentials in SecretStore; never expose community strings or USM secrets to browser state/logs. Enforce endpoint allowlists, network ACLs, bounded polling/trap queues, timeouts and per-OID read/write authorization. Treat received traps as untrusted input, validate source and payload, rate-limit and audit them. Do not port Niagara's deprecated `basicDriver-rt` framework or its broad Java socket/file/thread permissions. This descriptor confirms Niagara runtime types, not a working AVIC SNMP worker, manager, MIB browser or Trap service.
+
 ## Niagara `modbusTcp-wb` → AVIC Modbus TCP and Gateway Managers
 
 The Workbench descriptor declares exactly two managers:
