@@ -151,7 +151,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
       if (response.destroyed) return;
       const label = query === "slow" ? "Slow Search Result" : "Fast Search Result";
       response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-      response.end(JSON.stringify([{
+      const results=[{
         node_id: `search/${query}`,
         parent_id: `project/${searchMatch[1]}`,
         kind: "point",
@@ -161,7 +161,19 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
         project_revision: 1,
         config_state: "valid",
         capabilities: [],
-      }]));
+      }];
+      if(query==="Quick UI Search")results.push({
+        node_id:`search/${query}/second`,
+        parent_id:`project/${searchMatch[1]}`,
+        kind:"point",
+        display_name:"Second Search Result",
+        has_children:false,
+        object_revision:1,
+        project_revision:1,
+        config_state:"valid",
+        capabilities:[]
+      });
+      response.end(JSON.stringify(results));
       return;
     }
 
@@ -316,16 +328,16 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#tree-root"), /Fast Search Result/);
     await expectText(page.locator("#search-results-list"), /Fast Search Result/);
     await expectText(page.locator("#detail-content .search-workspace"), /Поиск/);
-    assert.equal(await page.locator("#search-results-count").innerText(), "1", "SearchSideBar must show the current result count");
+    assert.equal(await page.locator("#search-results-count").innerText(), "2", "SearchSideBar must show the current result count");
     await page.locator("#search-results-list .search-result-item").click();
     assert.equal(await page.locator("#tree-root .tree-row.selected").getAttribute("data-node-id"), "search/Quick UI Search", "SearchSideBar selection must select the same Navigator object");
     await expectText(page.locator("#search-results-list .search-result-meta"), /Alpha Project \/ Fast Search Result/);
     await page.locator('[data-menu="search"]').click();
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"Следующий результат"}).click();
-    assert.equal(await page.locator("#tree-root .tree-row.selected").getAttribute("data-node-id"), "search/Quick UI Search", "Next Result must navigate the current result");
+    assert.equal(await page.locator("#tree-root .tree-row.selected").getAttribute("data-node-id"), "search/Quick UI Search/second", "Next Result must select the next Navigator result");
     await page.locator('[data-menu="search"]').click();
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"Предыдущий результат"}).click();
-    assert.equal(await page.locator("#tree-root .tree-row.selected").getAttribute("data-node-id"), "search/Quick UI Search", "Previous Result must navigate the current result");
+    assert.equal(await page.locator("#tree-root .tree-row.selected").getAttribute("data-node-id"), "search/Quick UI Search", "Previous Result must select the previous Navigator result");
     await page.locator('[data-menu="search"]').click();
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"Очистить поиск"}).click();
     await expectText(page.locator("#tree-root"), /Alpha Application/);
