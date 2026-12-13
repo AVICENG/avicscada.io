@@ -31,7 +31,7 @@
     <details class="wb-menu"><summary>Search</summary><div class="wb-menu-popup"><button data-menu-action="focus-search">Find…</button></div></details>
     <details class="wb-menu"><summary>Bookmarks</summary><div class="wb-menu-popup"><span class="menu-note">No bookmarks</span></div></details>
     <details class="wb-menu"><summary>Tools</summary><div class="wb-menu-popup"><button data-menu-action="toggle-palette">Palette</button></div></details>
-    <details class="wb-menu"><summary>Window</summary><div class="wb-menu-popup"><button data-menu-action="inspector">Property Sheet</button><button data-menu-action="watch">Watch</button><button data-menu-action="journal">Journal</button><button data-menu-action="toggle-nav">Nav</button><button data-menu-action="toggle-palette">Palette</button></div></details>
+    <details class="wb-menu"><summary>Window</summary><div class="wb-menu-popup"><button data-menu-action="toggle-nav">Nav</button><button data-menu-action="toggle-palette">Palette</button></div></details>
     <details class="wb-menu"><summary>Help</summary><div class="wb-menu-popup"><button data-menu-action="about">About Workbench</button></div></details>
   </nav>
   <div class="top-actions" aria-hidden="true"><button id="themeToggle" tabindex="-1">Theme</button><button id="languageToggle" tabindex="-1">EN</button></div>
@@ -39,8 +39,7 @@
 <div class="toolbar" role="toolbar" aria-label="Workbench tools">
   <button class="tool-button" id="refresh" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.7-2L20 12M4 12l2.7 5a7 7 0 0 0 11.7-2"/></svg></button>
   <span class="tool-separator"></span>
-  <button class="tool-button" id="toolbarProperties" title="Property Sheet" aria-label="Property Sheet"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18"/><path d="M8 7h8M8 11h8M8 15h5"/></svg></button>
-  <button class="tool-button" id="toolbarWatch" title="Watch" aria-label="Watch"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/></svg></button>
+  
   <span class="toolbar-spacer"></span>
   <span class="toolbar-connection"><i class="dot" id="connectionDot"></i><span id="connectionText">API not connected</span></span>
   <input id="projectId" autocomplete="off" aria-hidden="true" tabindex="-1"><button class="primary" id="loadProject" tabindex="-1">Open</button>
@@ -626,7 +625,7 @@ document.addEventListener("click",e=>{if(!e.target.closest("#contextMenu")&&!e.t
    setConnection(true,"API доступен");await loadChildren("project/"+id,$("tree"));await expandDefaultTreePath(id);
  }
  $("loadProject").addEventListener("click",()=>openProject());$("refresh").addEventListener("click",()=>state.project&&openProject({preserve:true}));
- $("treeOpenProject")?.addEventListener("click",()=>{$("projectId").focus();$("projectId").scrollIntoView?.({block:"nearest"})});$("refreshWatch").addEventListener("click",()=>loadWatch());
+ $("treeOpenProject")?.addEventListener("click",()=>{const id=window.prompt("Project ID");if(id){$("projectId").value=id.trim();$("loadProject").click()}});$("refreshWatch").addEventListener("click",()=>loadWatch());
  $("projectId").addEventListener("keydown",e=>{if(e.key==="Enter")openProject()});
 
  $("paletteSearch").addEventListener("input",renderFbdCatalog);
