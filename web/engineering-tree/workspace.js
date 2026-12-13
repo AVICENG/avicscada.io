@@ -9,7 +9,8 @@ const modules = [
     ["Inspector","inspector","Подключено","Контекстные сведения о выбранном объекте.","Панель справа"],
     ["Palette","palette","Каталог ожидает интеграции","Панель предусмотрена в оболочке. Компоненты появятся из Rust Component Registry; фиктивные блоки не отображаются.","Открыть Palette"],
     ["Query / Data Explorer","query","Контракт определён","Niagara query-rt описывает типизированный Query API: Extent, Projection, Predicate, Expression, Ordering, Grouping, Having, QueryEngine и CompiledQuery. В AVIC это должен быть Rust Query Engine над канонической моделью; реализация и UI ещё не подключены.","Открыть Query"],
-    ["Query Table","query-table","Контракт определён","Niagara queryTable-wb задаёт таблицу результатов типизированного запроса: выбор источника и свойств, настройку колонок, конфигурацию и просмотр таблицы, добавление Query Table на страницу и пакетное редактирование. AVIC должен связать это с Rust Query Engine и API точек, истории и аварий; рабочая таблица ещё не подключена.","Открыть Query Table"]
+    ["Query Table","query-table","Контракт определён","Niagara queryTable-wb задаёт таблицу результатов типизированного запроса: выбор источника и свойств, настройку колонок, конфигурацию и просмотр таблицы, добавление Query Table на страницу и пакетное редактирование. AVIC должен связать это с Rust Query Engine и API точек, истории и аварий; рабочая таблица ещё не подключена.","Открыть Query Table"],
+    ["Raster Images","raster","Контракт определён","Niagara raster-wb задаёт просмотр PNG, GIF, JPEG и SVG, просмотр изображений из каталогов с миниатюрами, сетку изображений и объект Picture. В AVIC это должен быть безопасный HTML5 asset browser/editor с проверкой типов файлов, прав доступа и ограничением размера; полноценный редактор и библиотека изображений ещё не подключены.","Открыть изображения"]
   ]},
   {group:"Станция и инженерные редакторы",items:[
     ["Networks & Drivers","network","Частично подключено","Driver Interface показывает реальные manifest, protocol, transport, devices и physical points. Discovery доступен для поддерживаемых конфигураций. Полный Driver Manager и редактирование конфигурации ещё не подключены.","Открыть Nav"],
@@ -36,6 +37,7 @@ const englishDescriptions = {
   "query": "Niagara query-rt defines a typed query model: extents, projections, predicates, expressions, ordering, grouping, HAVING and compiled queries. AVIC will implement this in the Rust Query Engine over the canonical model; the engine and UI are not connected yet.",
   "query-table": "Niagara queryTable-wb defines a query-result table with source and property selection, configurable columns, saved configuration, result viewing, page insertion and batch editing. AVIC will connect it to the Rust Query Engine; the working table and API are not connected yet.",
   "query-table": "Niagara queryTable-wb defines a query-result table: source and property selection, configurable columns, table configuration and viewing, adding a Query Table to a page, and batch field editing. AVIC must connect it to the Rust Query Engine and canonical points, history and alarm APIs; the working table is not connected yet.",
+  "raster": "Niagara raster-wb defines PNG, GIF, JPEG and SVG viewing, directory thumbnails, picture grids and Picture objects. AVIC maps this to a secure HTML5 asset browser/editor with file-type validation, access checks and size limits; the full editor and image library are not connected yet.",
   "network": "Driver Interface displays real manifests, protocol, transport, devices and physical points. Discovery is available for supported configurations. Full Driver Manager and configuration editing are not connected.",
   "points": "Physical Points are shown in Driver Property Sheet; Station Runtime snapshots are available through a separate read-only request.",
   "fbd": "The HTML5 Wire Sheet is connected to Navigator point selection and displays local point references. The component registry, port validation, compilation and persistence still require the Rust FBD API.",
@@ -100,6 +102,7 @@ function openModules(){
     "Открыть Nav":"Open Nav","Выбрать объект":"Select object","Панель справа":"Right dock","Открыть Palette":"Open Palette",
     "Открыть Query":"Open Query",
     "Открыть Query Table":"Open Query Table",
+    "Открыть изображения":"Open Images",
     "Открыть Station":"Open Station","Контракт Rust → UI":"Rust → UI contract","Открыть Wire Sheet":"Open Wire Sheet","History module":"History module",
     "Schedule module":"Schedule module","Alarm module":"Alarm module","Security module":"Security module",
     "Licensing module":"Licensing module","Deployment module":"Deployment module","Program module":"Program module","AI Gateway":"AI Gateway"
