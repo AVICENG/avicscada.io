@@ -26,6 +26,21 @@
 .wb-pane-head{height:43px;padding:0 8px;gap:5px}.wb-pane-tabs{display:flex;align-items:center;gap:2px}.wb-pane-tab{border:0;background:transparent;color:#738493;padding:7px 9px;border-radius:6px;font-size:11px}.wb-pane-tab.active{background:#edf6f4;color:#087d72;font-weight:700}.wb-palette-panel{overflow:auto;flex:1;background:#fff}.palette-search-wrap{padding:9px;border-bottom:1px solid var(--line)}.palette-search-wrap input{width:100%;border:1px solid var(--line);border-radius:6px;padding:8px;font-size:11px;outline:none}.palette-category{padding:11px 10px;border-bottom:1px solid #edf1f4}.palette-category>b{display:block;color:#667b8a;font-size:10px;margin-bottom:7px}.palette-items{display:grid;grid-template-columns:1fr 1fr;gap:5px}.palette-item{display:flex;align-items:center;gap:7px;text-align:left;border:1px solid #e8edf0;background:#fff;border-radius:6px;padding:7px;color:#506778;font-size:10px}.palette-item:hover{border-color:#9dcfc7;background:#f7fbfa}.palette-item[hidden]{display:none!important}.palette-item span{width:17px;text-align:center;color:#168d82;font-size:13px}.palette-note{margin:10px;padding:9px;border-radius:6px;background:#f7f9fa;color:#85939d;font-size:9px;line-height:1.45}.wb-contextbar{gap:5px}.wb-nav-btn{width:25px;height:25px;border:1px solid var(--line);border-radius:5px;background:#fff;color:#607483;font-size:17px;line-height:1}.wb-nav-btn:disabled{opacity:.35;cursor:default}.locator-wrap{display:flex;align-items:center;gap:5px;min-width:180px;max-width:43%;flex:1;border:1px solid #e5eaee;border-radius:6px;padding:0 6px;background:#fbfcfd}.locator-prefix{font-size:9px;color:#94a1aa;text-transform:uppercase;letter-spacing:.6px}.locator-input{min-width:0;flex:1;border:0;outline:0;background:transparent;padding:6px 2px;color:#415a6c;font-size:10px}.locator-go{border:0;background:transparent;color:#168b80;font-size:14px}.view-changer{max-width:160px;border:1px solid #e5eaee;border-radius:6px;background:white;padding:5px 6px;color:#607483;font-size:10px}.context-menu button .menu-hint{float:right;color:#a2adb5;font-size:9px}.context-menu .menu-divider{height:1px;background:#edf0f2;margin:4px 2px}.menu-dropdown button:not(:disabled):hover{background:#f0f7f6}.menu-dropdown button:disabled{opacity:.45;cursor:not-allowed}.menu-status{font-size:9px;color:#84949e;letter-spacing:.4px}.tree-item[data-page]{user-select:none}@media(max-width:1050px){.menu-status{display:none}.menu-trigger{padding-left:7px;padding-right:7px}}
 @media(max-width:900px){.view-changer{max-width:118px}.locator-wrap{max-width:none}.wb-contextbar .status{display:none}}
 
+
+/* Workbench navigation refinement: resizable tree, native-feeling filter and keyboard menus. */
+.left{position:relative;min-width:220px}
+.left::after{content:"";position:absolute;z-index:15;top:0;right:-4px;width:8px;height:100%;cursor:col-resize;background:transparent}
+.left:focus-within::after{background:transparent}
+body.tree-resizing,body.tree-resizing *{cursor:col-resize!important;user-select:none!important}
+.tree-tools{align-items:center}
+.tree-tools #treeSearchInput{flex:1 1 90px;min-width:45px;width:100%;height:27px;padding:4px 7px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--ink);font-size:10px;outline:none}
+.tree-tools #treeSearchInput:focus{border-color:#a9cfc9;box-shadow:0 0 0 2px #edf7f5}
+.tree-tools button{flex:0 0 auto;white-space:nowrap}
+.tree-item[hidden],.tree-label[hidden]{display:none!important}
+.menu-trigger:focus-visible,.menu-dropdown button:focus-visible{outline:2px solid #7ebcb4;outline-offset:1px}
+.menu-dropdown button[aria-disabled="true"]{color:#aab2b9;cursor:not-allowed}
+@media(max-width:850px){.left::after{display:none}}
+
 </style><style id="avic-theme-dev67">
 :root{--ink:#111111!important;--muted:#454b52!important;--line:#d9dde2!important;--paper:#ffffff!important;--canvas:#f4f5f6!important;--bg:#f4f5f6!important;--navy:#111111!important;--accent:#2563b8!important;--accent-soft:#f0f2f4!important;--teal:#2563b8!important;--shadow:0 2px 8px rgba(0,0,0,.045)!important;color:#111111!important}
 html,body{color:#111111!important;background:#f4f5f6!important;font-weight:400!important}
@@ -103,7 +118,7 @@ input,select,textarea{color:#111111!important;background:#fff!important;border-c
 </nav>
 <aside class="left" id="leftPane">
   <div class="pane-head wb-pane-head"><div class="wb-pane-tabs" role="tablist" aria-label="Панели Workbench"><button class="wb-pane-tab active" id="navigatorTab" role="tab" aria-selected="true" data-left-view="navigator">Навигатор</button><button class="wb-pane-tab" id="paletteTab" role="tab" aria-selected="false" data-left-view="palette">Палитра</button></div><div class="pane-actions"><button class="mini-btn" id="expandTree" title="Развернуть всё дерево">＋</button><button class="mini-btn" id="collapseTree" title="Свернуть всё дерево">−</button></div></div>
-  <div class="tree-tools"><button data-open="devices" title="Перейти к поиску и подключению контроллеров">＋ Подключить</button><button data-open="graphics" title="Открыть редактор мнемосхем">▱ Мнемосхема</button><button id="treeFilter" title="Найти раздел или действие">⌕ Поиск</button></div>
+  <div class="tree-tools"><input id="treeSearchInput" type="search" placeholder="Фильтр дерева…" aria-label="Фильтр дерева" autocomplete="off"><button data-open="devices" title="Перейти к поиску и подключению контроллеров">＋</button><button data-open="graphics" title="Открыть редактор мнемосхем">▱</button><button id="treeFilter" title="Открыть поиск команд и разделов">⌕</button></div>
   <div class="tree" id="tree">
     <div class="tree-label">Рабочая среда</div>
     <div class="tree-item active" data-page="dashboard"><span class="ico">⌂</span>Главная</div>
@@ -377,5 +392,114 @@ const oldSelectEngineeringEntity=selectEngineeringEntity;selectEngineeringEntity
 try{const saved=localStorage.getItem('avic.leftView');if(saved==='palette')setLeftWorkbenchView('palette');else setLeftWorkbenchView('navigator')}catch(e){setLeftWorkbenchView('navigator')}
 updateWorkbenchLocation();
 
+
+function setupWorkbenchNavigationChrome(){
+  const pane=$('leftPane'),layout=$('layout'),tree=$('tree'),search=$('treeSearchInput');
+  if(pane){
+    let dragging=false,startX=0,startWidth=270;
+    const saved=Number(localStorage.getItem('avic.treeWidth'));
+    if(Number.isFinite(saved)&&saved>=220&&saved<=460)layout.style.setProperty('--left',saved+'px');
+    pane.addEventListener('pointerdown',e=>{
+      if(e.button!==0||e.clientX<pane.getBoundingClientRect().right-7)return;
+      dragging=true;startX=e.clientX;startWidth=pane.getBoundingClientRect().width;
+      pane.setPointerCapture?.(e.pointerId);document.body.classList.add('tree-resizing');e.preventDefault();
+    });
+    pane.addEventListener('pointermove',e=>{
+      if(!dragging)return;
+      const width=Math.max(220,Math.min(460,startWidth+e.clientX-startX));
+      layout.style.setProperty('--left',width+'px');
+    });
+    const stopResize=()=>{
+      if(!dragging)return;dragging=false;document.body.classList.remove('tree-resizing');
+      const width=Math.round(pane.getBoundingClientRect().width);
+      try{localStorage.setItem('avic.treeWidth',String(width))}catch(e){}
+    };
+    pane.addEventListener('pointerup',stopResize);pane.addEventListener('pointercancel',stopResize);
+    pane.addEventListener('dblclick',e=>{
+      if(e.clientX<pane.getBoundingClientRect().right-7)return;
+      layout.style.setProperty('--left','270px');
+      try{localStorage.setItem('avic.treeWidth','270')}catch(err){}
+    });
+  }
+  if(search&&tree){
+    let filtering=false;
+    const allRows=()=>[...tree.querySelectorAll('.tree-item')];
+    const applyTreeFilter=()=>{
+      const q=search.value.trim().toLocaleLowerCase('ru');
+      const rows=allRows();
+      if(!q){
+        if(filtering){
+          tree.querySelectorAll('.tree-child[data-filter-expanded]').forEach(child=>{
+            child.hidden=child.dataset.filterExpanded==='true';
+            delete child.dataset.filterExpanded;
+          });
+          rows.forEach(row=>{row.hidden=false;delete row.dataset.filterMatch});
+        }
+        filtering=false;return;
+      }
+      if(!filtering){
+        tree.querySelectorAll('.tree-child').forEach(child=>child.dataset.filterExpanded=String(child.hidden));
+        filtering=true;
+      }
+      rows.forEach(row=>{
+        const text=(row.textContent+' '+(row.title||'')).toLocaleLowerCase('ru');
+        const match=text.includes(q);
+        row.hidden=!match;
+        row.dataset.filterMatch=match?'yes':'no';
+      });
+      rows.forEach(row=>{
+        if(row.hidden)return;
+        let node=row.closest('.tree-node');
+        while(node){
+          const parent=node.parentElement;
+          if(parent&&parent.classList.contains('tree-child')){
+            parent.hidden=false;
+            const owner=parent.parentElement;
+            const ownerRow=owner?.querySelector(':scope > .tree-item');
+            if(ownerRow)ownerRow.hidden=false;
+            node=owner;
+          }else break;
+        }
+      });
+    };
+    search.addEventListener('input',applyTreeFilter);
+    search.addEventListener('keydown',e=>{
+      if(e.key==='Escape'){search.value='';applyTreeFilter();search.blur();}
+      if(e.key==='Enter'){
+        const first=allRows().find(row=>!row.hidden&&row.dataset.entity);
+        if(first){selectEngineeringEntity(first.dataset.entity,first.dataset.entityType);first.scrollIntoView({block:'nearest'});}
+      }
+    });
+    $('treeFilter')?.addEventListener('click',()=>{search.focus();search.select()});
+  }
+  document.addEventListener('keydown',e=>{
+    const trigger=e.target.closest?.('[data-menu-toggle]');
+    const item=e.target.closest?.('.menu-dropdown button');
+    if(trigger&&(e.key==='ArrowDown'||e.key==='Enter'||e.key===' ')){
+      e.preventDefault();
+      const menu=$('menu-'+trigger.dataset.menuToggle);
+      if(!menu.classList.contains('open'))trigger.click();
+      requestAnimationFrame(()=>menu.querySelector('button:not(:disabled)')?.focus());
+      return;
+    }
+    if(item){
+      const menu=item.closest('.menu-dropdown');
+      const items=[...menu.querySelectorAll('button:not(:disabled)')];
+      const index=items.indexOf(item);
+      if(e.key==='ArrowDown'||e.key==='ArrowUp'||e.key==='Home'||e.key==='End'){
+        e.preventDefault();
+        const next=e.key==='Home'?0:e.key==='End'?items.length-1:(index+(e.key==='ArrowDown'?1:-1)+items.length)%items.length;
+        items[next]?.focus();return;
+      }
+      if(e.key==='Escape'){
+        e.preventDefault();
+        const id=menu.id.replace(/^menu-/,'');
+        closeTopMenus();document.querySelector('[data-menu-toggle="'+id+'"]')?.focus();
+      }
+    }
+  });
+}
+
+setupWorkbenchNavigationChrome();
 init();
 </script></body></html>
