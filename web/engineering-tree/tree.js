@@ -413,7 +413,7 @@ async function runTreeSearch(query) {
 }
 async function openProject(projectId) {
   const epoch = beginViewTransition();
-  state.projectId=projectId.trim();state.selected=null;state.searchActive=false;state.runtimeByStation.clear();state.nodes.clear();state.expanded.clear();
+  state.projectId=projectId.trim();state.selected=null;document.dispatchEvent(new CustomEvent("avic:node-selected",{detail:{node:null}}));document.dispatchEvent(new CustomEvent("avic:project-changed",{detail:{projectId:state.projectId}}));state.searchActive=false;state.runtimeByStation.clear();state.nodes.clear();state.expanded.clear();
   $("project-id").value=state.projectId;
   $("tree-root").replaceChildren();$("detail-title").textContent="Property Sheet";$("detail-subtitle").textContent=state.projectId?"Project: "+state.projectId:"Выберите Project";$("current-path").textContent=state.projectId;$("detail-content").replaceChildren();$("inspector-content").replaceChildren();$("quick-search").disabled=true;
   if(!state.projectId){setStatus("Введите Project ID для подключения к Rust API");return;}
