@@ -12,7 +12,7 @@ const modules = [
   {group:"Станция и инженерные редакторы",items:[
     ["Networks & Drivers","network","Частично подключено","Driver Interface показывает реальные manifest, protocol, transport, devices и physical points. Discovery доступен для поддерживаемых конфигураций. Полный Driver Manager и редактирование конфигурации ещё не подключены.","Открыть Nav"],
     ["Points / Runtime","points","Чтение подключено","Physical Points отображаются в Driver Property Sheet; Station Runtime snapshot доступен отдельным read-only запросом.","Открыть Station"],
-    ["FBD / Wire Sheet","fbd","Редактор ожидает интеграции","Модуль должен использовать Rust FBD type system, compiler и scheduler. Графический редактор и сохранение схемы в этой оболочке ещё не подключены.","Контракт Rust → UI"],
+    ["FBD / Wire Sheet","fbd","Частично подключено","HTML5 Wire Sheet подключён к выбору Point из Navigator и показывает локальные ссылки на точки. Каталог блоков, проверка портов, компиляция и сохранение ожидают Rust FBD API.","Открыть Wire Sheet"],
     ["Graphics / Mnemoschemes","graphics","Редактор ожидает интеграции","Редактор мнемосхем, SVG-библиотека HVAC и point bindings должны работать поверх канонической модели и Rust API.","Контракт Rust → UI"],
     ["Trends / History","history","Ожидает History UI/API","Вкладка и графики должны подключаться к History API; готового экрана здесь пока нет.","History module"],
     ["Schedules","schedules","Ожидает Schedule UI/API","Редактор календарей и расписаний ещё не подключён.","Schedule module"],
@@ -32,7 +32,7 @@ const englishDescriptions = {
   "palette": "The dock is present. Components will be supplied by the Rust Component Registry; no placeholder blocks are fabricated.",
   "network": "Driver Interface displays real manifests, protocol, transport, devices and physical points. Discovery is available for supported configurations. Full Driver Manager and configuration editing are not connected.",
   "points": "Physical Points are shown in Driver Property Sheet; Station Runtime snapshots are available through a separate read-only request.",
-  "fbd": "The editor must use the Rust FBD type system, compiler and scheduler. The graphical editor and persistence workflow are not connected to this shell yet.",
+  "fbd": "The HTML5 Wire Sheet is connected to Navigator point selection and displays local point references. The component registry, port validation, compilation and persistence still require the Rust FBD API.",
   "graphics": "The graphics editor, HVAC SVG library and point bindings must use the canonical model and Rust API.",
   "history": "Trend charts and History views must connect to the History API; the finished screen is not available yet.",
   "schedules": "Calendar and schedule editing is not connected yet.",
@@ -79,7 +79,7 @@ function openModules(){
    const heading=document.createElement("h4");heading.textContent=name;
    const badge=document.createElement("span");badge.className="module-status "+statusClass(status);badge.textContent=isRu()?status:({
     "Подключено":"Connected","Чтение подключено":"Read connected","Частично подключено":"Partially connected",
-    "Каталог ожидает интеграции":"Registry integration pending","Редактор ожидает интеграции":"Editor integration pending",
+    "Каталог ожидает интеграции":"Registry integration pending","Редактор ожидает интеграции":"Editor integration pending","Частично подключено":"Partially connected",
     "Ожидает History UI/API":"History UI/API pending","Ожидает Schedule UI/API":"Schedule UI/API pending",
     "Ожидает Alarm UI/API":"Alarm UI/API pending","Ожидает интеграции":"Integration pending",
     "Ожидает Licensing UI/API":"Licensing UI/API pending","Ожидает Deployment UI/API":"Deployment UI/API pending",
@@ -91,7 +91,7 @@ function openModules(){
    const button=document.createElement("button");button.type="button";button.className="module-open";
    button.textContent=isRu()?action:({
     "Открыть Nav":"Open Nav","Выбрать объект":"Select object","Панель справа":"Right dock","Открыть Palette":"Open Palette",
-    "Открыть Station":"Open Station","Контракт Rust → UI":"Rust → UI contract","History module":"History module",
+    "Открыть Station":"Open Station","Контракт Rust → UI":"Rust → UI contract","Открыть Wire Sheet":"Open Wire Sheet","History module":"History module",
     "Schedule module":"Schedule module","Alarm module":"Alarm module","Security module":"Security module",
     "Licensing module":"Licensing module","Deployment module":"Deployment module","AI Gateway":"AI Gateway"
    }[action]||action);
