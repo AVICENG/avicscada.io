@@ -57,8 +57,11 @@ if(host&&tabStrip&&content&&title&&subtitle){
   view.label=spec.label;view.title=spec.title||spec.label;view.subtitle=spec.subtitle||"";
   view.kind=spec.kind||"module";view.refreshDisabled=true;
   if(view.kind==="fbd-editor"){
-   view.content.replaceChildren();
-   document.dispatchEvent(new CustomEvent("avic:mount-fbd",{detail:{host:view.content}}));
+   if(!view.mounted){
+    view.content.replaceChildren();
+    document.dispatchEvent(new CustomEvent("avic:mount-fbd",{detail:{host:view.content}}));
+    view.mounted=true;
+   }
   }else{
    const panel=document.createElement("section");panel.className="editor-status-surface";
    const eyebrow=document.createElement("div");eyebrow.className="editor-status-eyebrow";eyebrow.textContent=spec.category||"AVIC ENGINEERING MODULE";
