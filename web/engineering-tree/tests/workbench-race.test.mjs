@@ -189,6 +189,10 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /Query \/ Data Explorer/);
     await expectText(page.locator("#detail-content"), /QueryEngine/);
     await expectText(page.locator("#detail-content"), /Query Table/);
+    await expectText(page.locator("#detail-content"), /Smart Table Framework/);
+    await expectText(page.locator("#detail-content"), /smartTableHx-wb/);
+    await expectText(page.locator("#detail-content"), /HxFieldSheet/);
+    await expectText(page.locator("#detail-content"), /CSV\/PDF/);
     await expectText(page.locator("#detail-content"), /Raster Images/);
     await expectText(page.locator("#detail-content"), /Search \/ Поиск/);
     await expectText(page.locator("#detail-content"), /SearchService/);
@@ -212,6 +216,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(toolsMenu, /Graphics \/ Mnemoschemes/);
     await expectText(toolsMenu, /Query \/ Data Explorer/);
     await expectText(toolsMenu, /Query Table/);
+    await expectText(toolsMenu, /Smart Table \/ CSV \/ PDF/);
     await expectText(toolsMenu, /Raster Images/);
     await expectText(toolsMenu, /Поиск/);
     await expectText(toolsMenu, /Поиск/);
@@ -232,6 +237,11 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /queryTable-wb/);
     await expectText(page.locator("#detail-content"), /пакетное редактирование/);
     await expectText(page.locator("#detail-content"), /Rust Query Engine/);
+    await page.locator('[data-menu="tools"]').click();
+    await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"Smart Table / CSV / PDF"}).click();
+    await expectText(page.locator("#detail-content"), /smartTableHx-wb/);
+    await expectText(page.locator("#detail-content"), /HxFieldSheet/);
+    await expectText(page.locator("#detail-content"), /permission-checked field editing/);
     await page.locator('[data-menu="tools"]').click();
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"Raster Images"}).click();
     await expectText(page.locator("#detail-content"), /raster-wb/);
