@@ -673,4 +673,64 @@ mod tests {
             Err(WebApplicationStoreError::InvalidDocument(_))
         ));
     }
+
+    #[test]
+    fn publishes_immutable_snapshot_and_resolves_current_revision() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = DurableWebApplicationStore::open(temp.path()).unwrap();
+        let page = document(1, "Operator Overview").nodes[1].page.clone().unwrap();
+        let snapshot = PublishedPageSnapshot::build(
+            "station-1",
+            "page-1",
+            1,
+            1,
+            page,
+            vec![],
+        ).unwrap();
+        let pointer = store.publish(snapshot, 0, "engineer-1").unwrap();
+        assert_eq!(pointer.publication_revision, 1);
+        let resolved = store.resolve_published("station-1", "page-1").unwrap();
+        assert_eq!(resolved.publication_revision, 1);
+        assert_eq!(resolved.page.title, "Operator Overview");
+    }
+
+    #[test]
+    fn rollback_creates_a_new_publication_revision_without_mutating_history() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = DurableWebApplicationStore::open(temp.path()).unwrap();
+        let first = PublishedPageSnapshot::build(
+            "station-1",
+            "page-1",
+            1,
+            1,
+            document(1, "First").nodes[1].page.clone().unwrap(),
+            vec![],
+        ).unwrap();
+        store.publish(first, 0, "engineer-1").unwrap();
+        let second = PublishedPageSnapshot::build(
+            "station-1",
+            "page-1",
+            2,
+            2,
+            document(2, "Second").nodes[1].page.clone().unwrap(),
+            vec![],
+        ).unwrap();
+        store.publish(second, 1, "engineer-1").unwrap();
+
+        let rollback = store.rollback_publication(
+            "station-1",
+            "page-1",
+            1,
+            2,
+            "engineer-2",
+        ).unwrap();
+        assert_eq!(rollback.publication_revision, 3);
+        let resolved = store.resolve_published("station-1", "page-1").unwrap();
+        assert_eq!(resolved.publication_revision, 3);
+        assert_eq!(resolved.page.title, "First");
+        assert!(store.publication_revision_path("station-1", "page-1", 1).exists());
+        assert!(store.publication_revision_path("station-1", "page-1", 2).exists());
+        assert!(store.publication_revision_path("station-1", "page-1", 3).exists());
+    }
+
 }
