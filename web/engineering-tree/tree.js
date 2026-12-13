@@ -1,9 +1,8 @@
 import { workbenchI18n, getWorkbenchLanguage } from "./shell.js";
+import { iconFor, labelFor, nodePath, stationKey } from "./tree-model.js";
 
 const $ = (id) => document.getElementById(id);
 const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
-const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
-const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
   $("status-message").textContent = message;
   if (connected !== null) {
@@ -175,11 +174,6 @@ async function copyText(value) {
     const ok=document.execCommand("copy"); field.remove(); setStatus(ok?"Скопировано в буфер обмена":"Браузер запретил копирование");
   }
 }
-function nodePath(node) {
-  const parts=[node.display_name]; let parent=node.parent_id; let guard=0;
-  while(parent && guard++<32) { const item=state.nodes.get(parent); if(!item) break; parts.unshift(item.display_name); parent=item.parent_id; }
-  return parts.join(" / ");
-}
 function showContextMenu(node,row,x,y) {
   const menu=$("tree-context-menu"); menu.replaceChildren();
   const addAction=(label,run)=>{
@@ -190,7 +184,7 @@ function showContextMenu(node,row,x,y) {
   if(node.has_children) addAction(state.expanded.has(node.node_id)?"Свернуть":"Раскрыть",()=>toggleNode(node,row.parentElement,row,row.querySelector(".twisty")));
   const separator=document.createElement("div"); separator.className="menu-separator"; menu.append(separator);
   addAction("Копировать Node ID",()=>copyText(node.node_id));
-  addAction("Копировать путь объекта",()=>copyText(nodePath(node)));
+  addAction("Копировать путь объекта",()=>copyText(nodePath(node,state.nodes)));
   menu.hidden=false;
   const bounds=menu.getBoundingClientRect();
   menu.style.left=`${Math.max(6,Math.min(x||8,window.innerWidth-bounds.width-6))}px`;
@@ -205,7 +199,7 @@ function selectNode(node,row) {
   state.selected=node;
   $("detail-title").textContent=node.display_name;
   $("detail-subtitle").textContent=labelFor(node.kind);
-  $("current-path").textContent=nodePath(node);
+  $("current-path").textContent=nodePath(node,state.nodes);
   $("refresh-runtime").disabled=node.kind!=="station";
   renderNodeDetails(node);
   renderInspector(node);
@@ -502,10 +496,6 @@ async function loadDriverInterface(node,host,note) {
   } catch(error) {
     if(!isAbortError(error) && isCurrentView(viewEpoch) && state.projectId===projectId && state.selected?.node_id===node.node_id && host.isConnected) note.textContent=error.status===403?"Нет разрешения engineering.driver.read для просмотра Driver Interface.":"Driver Interface API недоступен: "+error.message;
   }
-}
-function stationKey(nodeId) {
-  const m=nodeId.match(/^application\/([^/]+)\/station\/([^/]+)$/);
-  return m?`${m[1]}::${m[2]}`:null;
 }
 function renderRuntime(host,snapshot) {
   const title=document.createElement("h3");title.className="section-title";title.textContent="Live Runtime Overlay";host.append(title);
