@@ -8,8 +8,15 @@
 <body>
   <header class="app-header">
     <div class="brand"><span class="brand-mark">A</span><span class="brand-name"><strong>AVIC</strong><small>Engineering Workbench</small></span></div>
-    <nav class="menubar" aria-label="Главное меню">
-      <span class="menu-label">File</span><span class="menu-label">Edit</span><span class="menu-label">Search</span><span class="menu-label">Bookmarks</span><span class="menu-label">Tools</span><span class="menu-label">Window</span><span class="menu-label">Help</span>
+    <nav class="menubar" aria-label="Главное меню" id="main-menubar">
+      <div class="menu-item"><button class="menu-label" type="button" data-menu="file" aria-haspopup="true" aria-expanded="false">File</button></div>
+      <div class="menu-item"><button class="menu-label" type="button" data-menu="edit" aria-haspopup="true" aria-expanded="false">Edit</button></div>
+      <div class="menu-item"><button class="menu-label" type="button" data-menu="view" aria-haspopup="true" aria-expanded="false">View</button></div>
+      <div class="menu-item"><button class="menu-label" type="button" data-menu="search" aria-haspopup="true" aria-expanded="false">Search</button></div>
+      <div class="menu-item"><button class="menu-label" type="button" data-menu="bookmarks" aria-haspopup="true" aria-expanded="false">Bookmarks</button></div>
+      <div class="menu-item"><button class="menu-label" type="button" data-menu="tools" aria-haspopup="true" aria-expanded="false">Tools</button></div>
+      <div class="menu-item"><button class="menu-label" type="button" data-menu="window" aria-haspopup="true" aria-expanded="false">Window</button></div>
+      <div class="menu-item"><button class="menu-label" type="button" data-menu="help" aria-haspopup="true" aria-expanded="false">Help</button></div>
     </nav>
     <div class="header-right"><button id="language-toggle" class="language-toggle" type="button" aria-label="Switch language">EN</button><span id="connection-state" class="connection-state" role="status">Не подключено</span><span class="user-indicator" title="Текущая сессия">●</span></div>
   </header>
@@ -52,5 +59,6 @@
   <footer class="statusbar"><span id="status-message">Введите Project ID</span><span>Rust owns model & runtime · HTML5 client · read-only</span></footer>
   <div id="tree-context-menu" class="tree-context-menu" role="menu" aria-label="Действия объекта" hidden></div>
   <script type="module" src="./tree.js"></script>
+  <script type="module" src="./menus.js"></script>
 </body>
 </html>
