@@ -47,6 +47,7 @@ const isRu=()=>document.documentElement.lang!=="en";
 function statusClass(status){return status==="Подключено"||status==="Чтение подключено"?"ready":status==="Частично подключено"?"partial":"pending";}
 function openModules(){
  const host=$("detail-content");if(!host)return;
+ document.dispatchEvent(new CustomEvent("avic:activate-workspace-view"));
  $("detail-title").textContent=isRu()?"Модули AVIC SCADA":"AVIC SCADA Modules";
  $("detail-subtitle").textContent=isRu()?"Единая рабочая среда · состояние интеграции":"Unified Workbench · integration status";
  const refresh=$("refresh-runtime");if(refresh)refresh.disabled=true;
