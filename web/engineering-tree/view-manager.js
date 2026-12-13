@@ -52,7 +52,6 @@ if(host&&tabStrip&&content&&title&&subtitle){
  }
  function openView(spec){
   if(!spec||!spec.id||!spec.label)return;
-  persistActive();
   let view=views.find(v=>v.id===spec.id);
   if(!view){view={id:spec.id,label:spec.label,title:spec.label,subtitle:spec.subtitle||"",content:document.createElement("div"),refreshDisabled:true,kind:spec.kind||"module"};views.push(view);}
   view.label=spec.label;view.title=spec.title||spec.label;view.subtitle=spec.subtitle||"";
@@ -70,13 +69,13 @@ if(host&&tabStrip&&content&&title&&subtitle){
   activate(view.id);
  }
  function activateWorkspaceView(){
-  persistActive();let view=views.find(v=>v.id==="workspace-modules");
+  let view=views.find(v=>v.id==="workspace-modules");
   if(!view){view={id:"workspace-modules",label:"SCADA Modules",title:"AVIC SCADA Modules",subtitle:"Unified Workbench · integration status",content:document.createElement("div"),refreshDisabled:true,kind:"module-catalog"};views.push(view);}
   activate("workspace-modules");
  }
  document.addEventListener("avic:activate-workspace-view",activateWorkspaceView);
  function activatePropertySheet(){
-  persistActive();let view=views.find(v=>v.id==="property-sheet");
+  let view=views.find(v=>v.id==="property-sheet");
   if(!view){view={id:"property-sheet",label:"Property Sheet",title:"Property Sheet",subtitle:"Выберите объект в Nav",content:document.createElement("div"),refreshDisabled:true,kind:"native"};views.push(view);}
   activate("property-sheet");
  }
@@ -90,7 +89,7 @@ if(host&&tabStrip&&content&&title&&subtitle){
  });
  document.addEventListener("avic:close-view",()=>closeView());
  function stepView(step){
-  persistActive();const index=views.findIndex(v=>v.id===activeId);
+  const index=views.findIndex(v=>v.id===activeId);
   activate(views[(index+step+views.length)%views.length].id);
  }
  document.addEventListener("avic:next-view",()=>stepView(1));
@@ -99,7 +98,7 @@ if(host&&tabStrip&&content&&title&&subtitle){
  document.addEventListener("keydown",event=>{
   if(!(event.ctrlKey||event.metaKey))return;
   if(event.key==="Tab"){
-   event.preventDefault();persistActive();
+   event.preventDefault();
    const i=views.findIndex(v=>v.id===activeId);
    const step=event.shiftKey?-1:1;activate(views[(i+step+views.length)%views.length].id);
   }
