@@ -108,6 +108,13 @@ function openModules(){
     }
     else if(id==="palette")document.querySelector('.dock-tab[data-dock="palette"]')?.click();
     else if(id==="inspector")document.querySelector(".inspector-dock")?.scrollIntoView({block:"nearest"});
+    else if(id==="fbd"){
+     document.dispatchEvent(new CustomEvent("avic:open-view",{detail:{
+      id:"module-fbd",label:name,title:name,
+      subtitle:isRu()?"Редактор логики Station":"Station logic editor",
+      category:"FBD / Scheduler",kind:"fbd-editor"
+     }}));
+    }
     else {
      document.dispatchEvent(new CustomEvent("avic:open-view",{detail:{
       id:"module-"+id,label:name,title:name,
