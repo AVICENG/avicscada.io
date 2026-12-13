@@ -15,7 +15,7 @@ if(host&&tabStrip&&content&&title&&subtitle){
  initial.content.replaceChildren(...content.childNodes);
  views.push(initial);
  const tabHost=document.getElementById("view-tab-list");
- if(!tabHost)return;
+
  function persistActive(){
   const current=views.find(v=>v.id===activeId);if(!current)return;
   current.title=title.textContent;current.subtitle=subtitle.textContent;
@@ -69,6 +69,12 @@ if(host&&tabStrip&&content&&title&&subtitle){
   view.content.replaceChildren(panel);view.kind=spec.kind||"module";view.refreshDisabled=true;
   activate(view.id);
  }
+ function activateWorkspaceView(){
+  persistActive();let view=views.find(v=>v.id==="workspace-modules");
+  if(!view){view={id:"workspace-modules",label:"SCADA Modules",title:"AVIC SCADA Modules",subtitle:"Unified Workbench · integration status",content:document.createElement("div"),refreshDisabled:true,kind:"module-catalog"};views.push(view);}
+  activate("workspace-modules");
+ }
+ document.addEventListener("avic:activate-workspace-view",activateWorkspaceView);
  function activatePropertySheet(){
   persistActive();let view=views.find(v=>v.id==="property-sheet");
   if(!view){view={id:"property-sheet",label:"Property Sheet",title:"Property Sheet",subtitle:"Выберите объект в Nav",content:document.createElement("div"),refreshDisabled:true,kind:"native"};views.push(view);}
