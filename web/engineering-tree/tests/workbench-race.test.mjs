@@ -442,6 +442,17 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({ hasText: "All AVIC SCADA Modules" }).click();
     await expectText(page.locator("#detail-content"), /AVIC Engineering Environment/);
     await expectText(page.locator("#detail-content"), /Reads canonical Project/);
+    const bacnetCoreCard = page.locator(".module-card").filter({hasText:"BACnet Core Driver"});
+    await expectText(bacnetCoreCard, /BacnetConfigManager/);
+    await expectText(bacnetCoreCard, /BacnetPointManager/);
+    await expectText(bacnetCoreCard, /BdtManager/);
+    await expectText(bacnetCoreCard, /BacnetHistoryImportManager/);
+    await expectText(bacnetCoreCard, /BacnetScheduleImportManager/);
+    await bacnetCoreCard.locator(".module-open").click();
+    await expectText(page.locator("#detail-content"), /BacnetDeviceUxManager/);
+    await expectText(page.locator("#detail-content"), /BacnetTrendMultipleView/);
+    await expectText(page.locator("#detail-content"), /BacnetHexFileEditor/);
+    await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
     const bacnetUtilCard = page.locator(".module-card").filter({hasText:"BACnet Utilities"});
     await expectText(bacnetUtilCard, /ApduSizeOverride/);
     await expectText(bacnetUtilCard, /AverageLatency/);
