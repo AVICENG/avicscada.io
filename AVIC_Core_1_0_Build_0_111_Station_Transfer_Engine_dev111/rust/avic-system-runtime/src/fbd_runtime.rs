@@ -540,13 +540,21 @@ impl FbdExecutionEngine {
         let input_ports: &[&str] = match type_id {
             "avic.logic.and"
             | "avic.logic.or"
+            | "avic.logic.xor"
             | "avic.math.add"
             | "avic.math.subtract"
             | "avic.math.multiply"
             | "avic.math.divide"
+            | "avic.math.minimum"
+            | "avic.math.maximum"
+            | "avic.math.average"
+            | "avic.compare.equal"
+            | "avic.compare.not_equal"
             | "avic.compare.greater_than"
-            | "avic.compare.less_than" => &["A", "B"],
-            "avic.logic.not" => &["IN"],
+            | "avic.compare.greater_than_equal"
+            | "avic.compare.less_than"
+            | "avic.compare.less_than_equal" => &["A", "B"],
+            "avic.logic.not" | "avic.math.absolute" => &["IN"],
             _ => {
                 return FbdSignal::unavailable(
                     FbdQuality::Bad,
@@ -601,11 +609,21 @@ impl FbdExecutionEngine {
                 [FbdValue::Bool(a), FbdValue::Bool(b)] => Some(FbdValue::Bool(*a || *b)),
                 _ => None,
             },
+            "avic.logic.xor" => match values.as_slice() {
+                [FbdValue::Bool(a), FbdValue::Bool(b)] => Some(FbdValue::Bool(*a ^ *b)),
+                _ => None,
+            },
             "avic.logic.not" => match values.as_slice() {
                 [FbdValue::Bool(value)] => Some(FbdValue::Bool(!*value)),
                 _ => None,
             },
-            "avic.math.add" | "avic.math.subtract" | "avic.math.multiply" | "avic.math.divide" => {
+            "avic.math.add"
+            | "avic.math.subtract"
+            | "avic.math.multiply"
+            | "avic.math.divide"
+            | "avic.math.minimum"
+            | "avic.math.maximum"
+            | "avic.math.average" => {
                 let (FbdValue::F64(a), FbdValue::F64(b)) = (values[0], values[1]) else {
                     return unavailable(FbdQuality::Bad);
                 };
@@ -617,6 +635,9 @@ impl FbdExecutionEngine {
                     "avic.math.subtract" => a - b,
                     "avic.math.multiply" => a * b,
                     "avic.math.divide" => a / b,
+                    "avic.math.minimum" => a.min(b),
+                    "avic.math.maximum" => a.max(b),
+                    "avic.math.average" => (a + b) / 2.0,
                     _ => return unavailable(FbdQuality::Bad),
                 };
                 if !result.is_finite() {
@@ -624,15 +645,32 @@ impl FbdExecutionEngine {
                 }
                 Some(FbdValue::F64(result))
             }
-            "avic.compare.greater_than" | "avic.compare.less_than" => {
+            "avic.math.absolute" => match values.as_slice() {
+                [FbdValue::F64(value)] => {
+                    let result = value.abs();
+                    result.is_finite().then_some(FbdValue::F64(result))
+                }
+                _ => None,
+            },
+            "avic.compare.equal"
+            | "avic.compare.not_equal"
+            | "avic.compare.greater_than"
+            | "avic.compare.greater_than_equal"
+            | "avic.compare.less_than"
+            | "avic.compare.less_than_equal" => {
                 let (FbdValue::F64(a), FbdValue::F64(b)) = (values[0], values[1]) else {
                     return unavailable(FbdQuality::Bad);
                 };
-                Some(FbdValue::Bool(if type_id == "avic.compare.greater_than" {
-                    a > b
-                } else {
-                    a < b
-                }))
+                let result = match type_id {
+                    "avic.compare.equal" => a == b,
+                    "avic.compare.not_equal" => a != b,
+                    "avic.compare.greater_than" => a > b,
+                    "avic.compare.greater_than_equal" => a >= b,
+                    "avic.compare.less_than" => a < b,
+                    "avic.compare.less_than_equal" => a <= b,
+                    _ => return unavailable(FbdQuality::Bad),
+                };
+                Some(FbdValue::Bool(result))
             }
             _ => None,
         };
