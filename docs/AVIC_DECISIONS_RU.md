@@ -48,3 +48,10 @@ C workers не владеют station disk/WAL/history/canonical model. Rust Sup
 
 ## Правило изменения решений
 Любое противоречащее изменение должно включать: старое решение, новое решение, причину, затронутые модули/ветки, миграционный план и тесты. Молчаливое изменение архитектуры запрещено.
+### ADR-AVIC-011 — Niagara dependency registry is a protected architecture contract
+- `docs/niagara-workbench/niagara-module-dependencies.json` is the machine-readable source for normalized Niagara module dependency edges.
+- Each descriptor must declare provenance (`raw_xml`, `conversation_recovered` or `reference_summary`), runtime profile, ordered dependencies and completeness status. Partial summaries must never be treated as complete descriptors.
+- Raw XML archived in `source-descriptors/` is parsed in CI; module ID, runtime profile, dependency order and moduleParts must match the registry exactly.
+- Every referenced dependency must exist as a graph node. A node without its own descriptor remains `referenced_only` until its source descriptor is ingested.
+- CI blocks accidental deletion of a registered dependency edge or descriptor. Intentional removal requires an explicit approved removal record with an ADR identifier and reason.
+- Niagara XML edges and AVIC target-architecture relationships are separate graph layers; never infer an XML edge from functional similarity or an AVIC design choice.
