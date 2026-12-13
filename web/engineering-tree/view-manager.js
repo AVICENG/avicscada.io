@@ -81,6 +81,7 @@ if(host&&tabStrip&&content&&title&&subtitle){
  const searchList=document.getElementById("search-results-list");
  const searchCount=document.getElementById("search-results-count");
  const searchSummary=document.getElementById("search-sidebar-summary");
+ let currentSearchResultIndex=-1;
  function activateInspectorDockTab(name){
   const search=name==="search";
   if(inspectorPanel)inspectorPanel.hidden=search;
@@ -103,6 +104,7 @@ if(host&&tabStrip&&content&&title&&subtitle){
  });
  document.addEventListener("avic:search-results",event=>{
   const detail=event.detail||{},results=Array.isArray(detail.results)?detail.results:[];
+  currentSearchResultIndex=-1;
   activateInspectorDockTab("search");
   if(searchCount)searchCount.textContent=String(results.length);
   if(searchSummary)searchSummary.textContent=document.documentElement.lang==="en"?String(results.length)+" found":String(results.length)+" найдено";
@@ -117,6 +119,7 @@ if(host&&tabStrip&&content&&title&&subtitle){
    const id=document.createElement("span");id.className="search-result-id";id.textContent=node.node_id;
    button.append(name,meta,id);
    button.addEventListener("click",()=>{
+    currentSearchResultIndex=Array.from(searchList.querySelectorAll(".search-result-item")).indexOf(button);
     const row=Array.from(document.querySelectorAll("#tree-root .tree-row")).find(item=>item.dataset.nodeId===node.node_id);
     if(row){row.click();return;}
     const status=document.getElementById("status-message");
@@ -134,6 +137,7 @@ if(host&&tabStrip&&content&&title&&subtitle){
   if(searchSummary)searchSummary.textContent=document.documentElement.lang==="en"?"Error":"Ошибка";
  });
  document.addEventListener("avic:search-cleared",()=>{
+  currentSearchResultIndex=-1;
   if(searchCount)searchCount.textContent="0";
   if(searchSummary)searchSummary.textContent="0";
   emptySearchResults(document.documentElement.lang==="en"?"No results. Search the current Project.":"Нет результатов. Выполните поиск по текущему Project.");
@@ -142,6 +146,17 @@ if(host&&tabStrip&&content&&title&&subtitle){
  document.addEventListener("avic:node-selected",event=>{
   const selectedId=event.detail?.node?.node_id||"";
   searchList?.querySelectorAll(".search-result-item").forEach(button=>button.setAttribute("aria-current",String(button.dataset.nodeId===selectedId)));
+ });
+ document.addEventListener("avic:search-result-step",event=>{
+  const buttons=Array.from(searchList?.querySelectorAll(".search-result-item")||[]);
+  if(!buttons.length){
+   const status=document.getElementById("status-message");
+   if(status)status.textContent=document.documentElement.lang==="en"?"There are no search results to navigate.":"Нет результатов для перехода.";
+   return;
+  }
+  const step=Number(event.detail?.step)||1;
+  currentSearchResultIndex=(currentSearchResultIndex+step+buttons.length)%buttons.length;
+  buttons[currentSearchResultIndex].click();
  });
  document.addEventListener("avic:node-breadcrumbs",event=>{
   const detail=event.detail||{};
