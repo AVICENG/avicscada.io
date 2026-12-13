@@ -138,6 +138,13 @@ AVIC maps this to a Query Table workspace with source/extent selection, typed pr
 The Niagara descriptor lists dependencies including `query-rt`, `history-rt`, `alarm-rt`, `chart-rt`, `smartTableHx-wb`, `gx-wb`, `bajaux-rt` and `bajaux-ux`. Treat these as capability/dependency evidence, not a requirement to reproduce Niagara's Java/JavaScript implementation or copy its permission model verbatim.
 
 
+## Niagara `search-rt` → AVIC Search Service
+
+`search-rt` defines a station-wide search service rather than a standalone search window. Its runtime contract includes `SearchService`, the provider interface `ISearchProvider`, `BqlSearchProvider`, `SearchParams`, `SearchScope`, `SearchTask`, `SearchResult`, `SearchResultSet` and `ResultsRequest`. Providers can expose searchable component spaces and BQL scopes; the task/result-set/request types indicate asynchronous execution and incremental result retrieval. The module depends on `query-rt`, `bql-rt`, `neql-rt`, `history-rt`, `chart-rt`, `entityIo-rt`, `file-rt`, `net-rt`, `control-rt`, `web-rt` and platform/runtime services.
+
+AVIC maps this to a Rust-owned Search Service with typed, permission-filtered providers over the canonical engineering model. The existing tree search endpoint (`/tree/search`) is already used by the HTML5 Workbench through the Rust Engineering API; it is evidence of tree-search integration, not proof that every Niagara search provider exists. The target provider registry should cover project/station topology, networks and drivers, devices and points, FBD/program objects, graphics/assets, alarms/events, history/trends and schedules. Results need stable object IDs, type, display path, matched fields and paging/cursor metadata; selecting a result should navigate to the owning Workbench editor or Inspector. Query execution and authorization remain in Rust; the browser must not execute BQL/SQL directly or access station files/sockets. Current UI status is partial: tree search exists, while the unified cross-domain provider set and SearchService API are not yet implemented.
+
+
 ## Niagara `raster-wb` → AVIC Raster Images
 
 `raster-wb` describes the Workbench raster/image surface. Its descriptor exposes `ImageViewer` for PNG/GIF/JPEG/SVG file types, `DirectoryThumbnails` for directory browsing, `PictureGrid`, and `Picture`. The declared agents are read-permission gated for supported image files and directory resources. Its dependencies include `gx-rt`/`gx-wb`, `file-rt`, `template-rt`, `schedule-rt`, `history-rt`, `alarm-rt`, `query-rt`, `search-rt`, and `driver-rt`, indicating that images belong to the wider station/workbench asset and graphics workflow.
