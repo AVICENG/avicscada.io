@@ -180,11 +180,11 @@ const menuDefinitions = {
         ["Modbus RTU",null,"disabled","RTU требует подтверждённого serial-port lease workflow."]
       ]},
       {title:"Инженерные редакторы",items:[
-        ["FBD / Wire Sheet",null,"disabled","FBD editor подключается после готовности Rust page/command API."],
-        ["Graphics / Mnemoschemes",null,"disabled","PX/graphics editor ещё не подключён."],
-        ["Trends / Histories",null,"disabled","Trend и History views ожидают History API."],
-        ["Schedules",null,"disabled","Schedule editor ожидает Schedule API."],
-        ["Alarms / Events",null,"disabled","Alarm console ожидает Alarm API."]
+        ["FBD / Wire Sheet","open-fbd","enabled"],
+        ["Graphics / Mnemoschemes","open-graphics","enabled"],
+        ["Trends / Histories","open-history","enabled"],
+        ["Schedules","open-schedules","enabled"],
+        ["Alarms / Events","open-alarms","enabled"]
       ]},
       {title:"Контроль и эксплуатация",items:[
         ["Проверить конфигурацию",null,"disabled","Validation command ещё не подключена."],
@@ -320,7 +320,7 @@ function runMenuAction(action){
     case "view-console": case "view-validation": case "view-events": case "view-jobs":
       document.querySelector('.bottom-tab[data-bottom="'+action.slice(5)+'"]')?.click(); break;
     case "view-property": document.querySelector("#tree-root .tree-row.selected")?.click(); break;
-    case "close-view": click("close-view"); break;
+    case "close-view": document.dispatchEvent(new CustomEvent("avic:close-view")); break;
     case "runtime-refresh":
       if(document.getElementById("refresh-runtime")?.disabled){menuStatus(menuLanguage()==="ru"?"Выберите Station для обновления Runtime.":"Select a Station to refresh Runtime.");}
       else click("refresh-runtime");
