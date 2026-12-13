@@ -66,7 +66,7 @@ if(host&&tabStrip&&content&&title&&subtitle){
   }
   panel.append(eyebrow,heading,state,description,contract);
   view.content.replaceChildren(panel);view.kind=spec.kind||"module";view.refreshDisabled=true;
-  activeId=view.id;activate(activeId);
+  activate(view.id);
  }
  document.addEventListener("avic:open-view",event=>openView(event.detail));
  document.addEventListener("avic:register-current-view",event=>{
