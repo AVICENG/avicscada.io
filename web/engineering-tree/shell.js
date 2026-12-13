@@ -7,7 +7,7 @@ export const workbenchI18n = {
   ru: {
     menus:["Файл","Правка","Вид","Поиск","Закладки","Инструменты","Окно","Справка"],
     network:"Моя сеть", project:"Проект", currentProject:"Проект", viewMode:"AVIC · Инженерная среда", paletteComponents:"Компоненты", paletteNote:"Палитра подключается к Rust Component Registry. Пока каталог блоков не подключён, фиктивные элементы не отображаются.",
-    consoleText:"AVIC Engineering Workbench · Rust Engineering API · ожидание подключения", footer:"Rust управляет моделью и Runtime · HTML5-клиент · режим чтения", searchShortcut:"Ctrl K",
+    consoleText:"AVIC Engineering Workbench · Rust Engineering API · ожидание подключения", footer:"Rust управляет моделью и Runtime · HTML5-клиент · режим чтения", searchShortcut:"Ctrl K", searchRun:"Search", searchClear:"Clear search", searchRun:"Выполнить поиск", searchClear:"Очистить поиск",
     nav:"Навигация", palette:"Палитра", myNetwork:"Моя сеть", projectId:"ID проекта", open:"Открыть",
     inspector:"Инспектор", properties:"Свойства", propertySheet:"Панель свойств", chooseObject:"Выберите объект в навигации",
     refreshRuntime:"Обновить Runtime", bottom:["Консоль","Проверка","События","Задачи"],
@@ -78,6 +78,8 @@ function applyWorkbenchLanguage(language) {
   const openButton=document.querySelector("#project-form button[type=submit]");
   if(openButton)openButton.textContent=t.open;
   const search=$("quick-search");if(search)search.placeholder=t.search;
+  const searchRun=$("run-quick-search");if(searchRun){searchRun.title=t.searchRun;searchRun.setAttribute("aria-label",t.searchRun);}
+  const searchClear=$("clear-quick-search");if(searchClear){searchClear.title=t.searchClear;searchClear.setAttribute("aria-label",t.searchClear);}
   document.querySelectorAll(".bottom-tab").forEach((tab,index)=>{if(t.bottom[index])tab.textContent=t.bottom[index];});
   const emptyTitle=document.querySelector("#detail-content .empty-state strong");
   if(emptyTitle)emptyTitle.textContent=t.emptyTitle;
