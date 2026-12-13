@@ -307,6 +307,7 @@ function runMenuAction(action){
       break;
     case "open-program": case "open-graphics": case "open-history": case "open-schedules": case "open-alarms": case "open-network": case "open-security": case "open-licensing": case "open-deployment": {
       const catalog={
+        "open-program":["module-program","Program Editor","Program Editor","Program Editor ожидает HTML5 source editor, Field Sheet, ProgramService API, безопасную компиляцию и подпись артефактов Rust. Выполнение не будет запускаться из браузера.","Program Editor awaits the HTML5 source editor, Field Sheet, ProgramService API, safe compilation and Rust artifact signing. Execution will not be launched by the browser.","Program / ProgramService"],
         "open-fbd":["module-fbd","FBD / Wire Sheet","FBD / Wire Sheet","Редактор ожидает подключения графического canvas и Rust page/command API.","Editor awaits the graphical canvas and Rust page/command API.","FBD / Scheduler"],
         "open-graphics":["module-graphics","Graphics / Mnemoschemes","Graphics / Mnemoschemes","Редактор мнемосхем ожидает SVG canvas, binding inspector и Graphics API.","Graphics editor awaits the SVG canvas, binding inspector and Graphics API.","Graphics / PX"],
         "open-history":["module-history","Trends / Histories","Trends / Histories","Просмотр истории и графиков ожидает History API и поток временных рядов.","History and trend views await the History API and time-series stream.","History / Trends"],
