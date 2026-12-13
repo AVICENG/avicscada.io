@@ -54,6 +54,14 @@ Frontend разделён на независимые модули:
   - В AVIC это не перенос Java/Baja-классов: Rust задаёт типизированный AST, проверку полей/типов и операторов, компиляцию в безопасный план чтения канонической модели и единые фильтры. Никакого произвольного SQL или доступа к файловой системе из UI.
   - Планируемые потребители: Navigator search, таблицы Points/Devices, History/Trends, Alarms/Events и отчётные выборки. Один query contract должен переиспользоваться этими модулями.
   - **Статус:** capability зарегистрирована в Workbench module catalog; Rust Query Engine, API endpoint, сохранённые запросы и Data Explorer UI ещё не реализованы/не подтверждены. Не считать функцию готовой.
+- `BQL / Query Language` добавлен отдельным слоем по Niagara `bql-rt` (Niagara 4.7.110.32), не смешивая язык запросов с типизированной моделью `query-rt` и UI-таблицей `queryTable-wb`:
+  - язык/выполнение: `BqlEngine`, `BqlScheme` (`bql:`), `BqlExprFactory`, `BqlLibrary`, `Select`, `Path`, `Extent`, `Top`;
+  - разрешение источников: `IBqlResolver`, `LocalBqlResolver` на `LocalHost`, `FoxBqlResolver` на `FoxSession`; движок объявлен для `ComponentSpace` и `HistorySpace`;
+  - фильтры: `FilterSet`, `FilterEntry`, `RangeFilter`, `NullFilter` и типизированные фильтры Boolean, numeric, Enum, String/Ord, AbsTime, BitString, Facets;
+  - результаты: `ProjectionTable`, `ObjectTable`, `DistinctTable`, `AggregateTable`, `TopTable`, `ObjectList`, `BogCollection`;
+  - агрегаты и время: `Avg`, `Count`, `Max`, `Min`, `Sum`, `DynamicTimeRange`, `DynamicTimeRangeType`;
+  - AVIC архитектура: BQL-подобный ограниченный язык компилируется в AST/план Rust Query Engine по контракту `query-rt`. Query Table и Smart Table отображают результаты, Search/History/Alarms/Points используют общие типизированные провайдеры. Не выполнять произвольный SQL, выражения как пользовательский код или прямой доступ браузера к файлам/сокетам; resolver и авторизация остаются в Rust.
+  - **Статус:** каталог и Tools entry фиксируют Niagara capability contract. BQL parser/compiler, resolver/provider registry, saved queries и Data Explorer UI ещё не реализованы/не подтверждены.
 - `tree.js` — Navigator state, tree interactions, selection и асинхронные операции; передаёт отображение Property Sheet отдельному модулю.
 - `shell.js` — Workbench shell language preferences and resizable dock layout.
 
