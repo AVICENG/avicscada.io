@@ -153,3 +153,9 @@ Project
         ├── Alarms / Events
         └── Schedules
 ```
+
+### 7.1. Existing AVIC Page Model contract and integration gap
+
+Rust already contains `avic-engineering-core/src/web_application.rs`: `WebApplicationDocument` with Site/Folder/Page nodes, `PageDocument` viewport and elements, typed `PageElementKind` (Heading/Text/Card/Image/PointValue/Graphic/Divider/Link), stable point/graphic/asset references, validation and immutable publication payload construction. This is useful foundation, but the module header explicitly leaves transactional persistence, server-side RBAC, HTTP routing and Published Runtime to the Host. `station_tree_api.rs` does not yet accept/project `WebApplicationDocument`, so Graphics → Pages is not yet present in the canonical Navigator. Do not confuse an existing typed contract with a complete persisted/published end-user system.
+
+`station_model.rs` currently models Station → Networks → Drivers → Devices and station-owned Points; it does not yet persist Station Services, schedules, history or alarm configuration. Those need typed Rust-owned models and stores before their tree branches are emitted.
