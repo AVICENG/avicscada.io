@@ -32,6 +32,8 @@ jobs:
           node-version: 22
       - name: Check JavaScript syntax
         run: |
+          node --check web/engineering-tree/workspace.js
+          node --check web/engineering-tree/menus.js
           node --check web/engineering-tree/tree.js
           node --check web/engineering-tree/shell.js
           node --check web/engineering-tree/tree-model.js
@@ -58,6 +60,10 @@ jobs:
           grep -q 'property-sheet.js' web/engineering-tree/tree.js
           grep -q 'createTreeContextMenu' web/engineering-tree/tree-interactions.js
           grep -q 'tree-interactions.js' web/engineering-tree/tree.js
+          grep -q 'route("/workspace.js"' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-host/src/lib.rs
+          grep -q 'workspace.js' web/engineering-tree/index.html
+          grep -q 'workspace.js' web/engineering-tree/tests/workbench-race.test.mjs
+          grep -q 'Все модули AVIC SCADA' web/engineering-tree/menus.js
           grep -q 'route("/tree-interactions.js"' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-host/src/lib.rs
           grep -q 'route("/property-sheet.js"' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-host/src/lib.rs
           grep -q 'menus.js' web/engineering-tree/index.html
@@ -85,6 +91,7 @@ jobs:
         run: |
           test -s web/engineering-tree/index.html
           test -s web/engineering-tree/tree.css
+          test -s web/engineering-tree/workspace.js
           test -s web/engineering-tree/tree.js
           test -s web/engineering-tree/shell.js
           test -s web/engineering-tree/tree-model.js
