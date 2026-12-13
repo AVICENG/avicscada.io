@@ -215,6 +215,11 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /SmartTagDictionary/);
     await expectText(page.locator("#detail-content"), /ChildPointRelation/);
     await expectText(page.locator("#detail-content"), /TagRuleCondition/);
+    await expectText(page.locator("#detail-content"), /tagdictionary-wb/);
+    await expectText(page.locator("#detail-content"), /TagDictionaryManager/);
+    await expectText(page.locator("#detail-content"), /SelectFromListDialog/);
+    await expectText(page.locator("#detail-content"), /SelectTagGroupDialog/);
+    await expectText(page.locator("#detail-content"), /requiredPermissions=W/);
     await expectText(page.locator("#detail-content"), /Частично подключено/);
     await expectText(page.locator("#detail-content"), /Graphics \/ Mnemoschemes/);
     await expectText(page.locator("#detail-content"), /Trends \/ History/);
@@ -237,6 +242,12 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(toolsMenu, /System Index Service/);
     await expectText(toolsMenu, /Монитор системы/);
     await expectText(toolsMenu, /Словарь тегов/);
+    await toolsMenu.locator(".menu-command").filter({hasText:"Словарь тегов"}).click();
+    await expectText(page.locator("#detail-content"), /tagdictionary-wb/);
+    await expectText(page.locator("#detail-content"), /TagDictionaryManager/);
+    await expectText(page.locator("#detail-content"), /Security Core/);
+    await page.locator('[data-menu="tools"]').click();
+    toolsMenu = page.locator('.menu-popup:not([hidden])');
     await expectText(toolsMenu, /Raster Images/);
     await expectText(toolsMenu, /Поиск/);
     await expectText(toolsMenu, /Поиск/);
