@@ -279,6 +279,62 @@ The `search-wb` descriptor adds the Workbench integration layer above `search-ux
 AVIC maps `FxQuickSearch` to the always-available HTML5 Quick Search in the Workbench shell, and `SearchSideBar` to a dockable results panel shared by Navigator and engineering editors. The current implementation has Quick Search, a Search Workspace and a docked Search Results sidebar backed by the Rust Tree Search API. Cross-domain providers remain unimplemented. Niagara's broad Workbench Java permissions (filesystem, sockets, process/runtime and clipboard) are not browser permissions to reproduce: Rust Host owns filesystem/network access and Security Core enforces scoped search/read grants. The browser receives only authorized result data.
 
 
+## Niagara `bacnetUtil-rt` → AVIC BACnet Utilities Contract
+
+The supplied descriptor is Niagara `bacnetUtil-rt` (Niagara 4.7.110.26, runtime profile `rt`), described as **Niagara BACnet Utilities**. It depends on `bacnet-rt` and the shared driver, history, schedule, alarm, query, chart, serial, platform, MS/TP and BACnet platform modules. It is a supporting utility module, not an independent BACnet driver or network profile.
+
+### 1. Device and service capability overrides
+
+Declared types:
+
+- `DeviceOverride`
+- `ServiceOverride`
+- `ApduSizeOverride`
+- `ServicesSupportedOverride`
+- `RpmOverride`
+- `SegmentationOverride`
+
+These names indicate override/configuration surfaces for BACnet device/service capabilities, APDU size, supported services, RPM and segmentation. The XML does not specify precedence, negotiation, validation rules, default values or when an override is safe to apply. AVIC must not automatically weaken or fabricate device capability declarations: overrides need explicit engineer configuration, validation against observed device behavior, target scoping and audit.
+
+### 2. Utility points and worker integration
+
+- `PeriodicNumericPoint`: a declared periodic numeric point type; the descriptor does not expose its sampling/update algorithm.
+- `PooledWorkerPoint`: a point type associated with pooled worker functionality; its lifecycle and scheduling semantics are not disclosed.
+
+These should remain typed BACnet utility objects in the engineering model rather than being flattened into ordinary physical points without their metadata.
+
+### 3. Communication and MS/TP metrics
+
+Declared metric types:
+
+- Bytes: `ReceivedBytes`, `SentBytes`.
+- Messages: `ReceivedMessages`, `SentMessages`.
+- Latency: `AverageLatency`.
+- MS/TP: `Tokens`.
+
+AVIC mapping: expose these as read-only diagnostics in the selected BACnet device/network Inspector and a shared Driver Diagnostics view. Where available, show trends over time through the common History/Chart services. The descriptor does not define units, reset behavior, aggregation windows, sampling frequency or whether each metric is device-, port- or station-scoped; those details must come from verified runtime contracts, not assumptions.
+
+### 4. Message observation and forwarding
+
+- `ForwardingWiretap`
+- `ForwardedMessageSink`
+
+These types establish a declared message observation/forwarding utility surface. They do not disclose capture filters, payload format, buffering, retention, replay or security behavior. AVIC diagnostics should be disabled by default, bounded in memory and duration, access-controlled and audited. Sensitive payloads must be redacted; wiretap must never become a browser-side packet capture or unrestricted network proxy.
+
+### 5. Permissions and platform constraints
+
+The descriptor declares station file-read permissions for paths named `/dev/mstp1` through `/dev/mstp6`, logging file access, broad Niagara socket permissions and runtime thread permissions. It also declares Workbench environment, socket and clipboard permissions. These are Niagara sandbox declarations, not an AVIC permission design. AVIC serial devices remain exclusively owned by Rust Supervisor through the Serial Service; no component receives broad filesystem or socket access merely because Niagara declares it.
+
+### 6. AVIC Workbench integration
+
+- Add a **BACnet Diagnostics** section to the existing BACnet Device/Network Inspector: communication counters, average latency, MS/TP token metrics and worker health where supported.
+- Put capability overrides in a separate, permission-gated **BACnet Device Tuning** property group. Display configured value, observed capability and validation state separately; require confirmation and audit for changes.
+- Keep wiretap/message forwarding under an advanced diagnostics action with explicit scope, time/size bounds, redaction and audit. Do not expose it as an ordinary always-on point.
+- Reuse the common Navigator, Inspector, Property Sheet, History/Chart and Security Core. Do not create another BACnet tree or a separate utilities application.
+- Implement authoritative values, validation, metric collection and capture lifecycle in Rust services; C workers provide only isolated protocol I/O under Supervisor control.
+
+**Evidence boundary:** this Runtime descriptor confirms the named override, utility-point, metric and message-tap types and their Niagara permission declarations. It does not establish detailed algorithms, screen layouts, data units, capture format or AVIC implementation. No `bacnetUtil-wb` or `bacnetUtil-ux` descriptor was supplied, so dedicated Niagara Workbench/UX managers are unknown.
+
 ## Niagara `bacnet-rt` → AVIC BACnet Core Runtime Contract
 
 The supplied descriptor is Niagara `bacnet-rt` (Niagara 4.7.110.26, runtime profile `rt`), described as **Niagara BACnet Driver**. This is the shared BACnet foundation, not the OWS or AWS profile itself.
