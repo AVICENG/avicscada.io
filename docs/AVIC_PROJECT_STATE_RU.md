@@ -3,7 +3,7 @@
 **Назначение:** обязательная стартовая точка для любого продолжения AVIC в новом разговоре.  
 **Последнее обновление:** 2026-12-13  
 **Репозиторий:** https://github.com/AVICENG/avicscada.io  
-**HEAD main после создания документов:** `af2c25586b9dba2071ff267aa5eff792aa36ba09`
+**HEAD main на последней сверке перед этим обновлением:** `05abf2687c21ab5839f4eb2bc4008c6075007ddd`
 
 > Этот паспорт — навигация по проекту, а не замена коду, тестам и профильным документам. Если сведения расходятся, приоритет: текущий код и CI на точном SHA → реестры/контракты в main → журнал решений → память разговора.
 
@@ -60,7 +60,7 @@ SHA получены из GitHub после документальных ком�
 
 | Branch | HEAD SHA |
 |---|---|
-| `main` | `af2c25586b9dba2071ff267aa5eff792aa36ba09` |
+| `main` | `05abf2687c21ab5839f4eb2bc4008c6075007ddd` |
 | `work/niagara-workbench-html5` | `1a1e53ada60aa7aee6105fe1b0aa09d1fbb892ac` |
 | `work/niagara-drivers-network` | `fb6e8ba3e1f30e19410da494153ca7dd8a4e8cb7` |
 | `work/niagara-fbd-control` | `e69f63b6cd28aac9ab06b323105563280c4f4265` |
@@ -76,7 +76,7 @@ SHA получены из GitHub после документальных ком�
 - Общая матрица содержит 15 продуктовых областей и исходный аудит от 2026-12-08.
 - Проверенный HEAD `main` сейчас: `9adecaedb17cbb56f4a2dd8d9b06d3a2840d8764`. Матрица указывает старый baseline `8eb57f4cdfb8e0074e5a1bb6cbdd23f435eeab01`; её readiness и CI-сведения необходимо перепроверить на актуальном HEAD прежде чем считать текущим статусом.
 - Последние известные UI-изменения в ветке Workbench включали presentation workspace, Rust-hosted script route, кнопку «Страницы» и RU/EN View menu entry. CI на последнем известном срезе не был подтверждён как полностью PASS. Перед продолжением обязательно проверить фактический HEAD и workflow.
-- В Library обнаружены исходные XML и восстановлены из них 5 raw descriptors в `docs/niagara-workbench/source-descriptors/`: `bacnet-rt`, `bacnet-ux`, `bacnet-wb`, `baja`, `bajaui-wb`. Ещё 13 полных dependency lists восстановлены из предыдущих пользовательских XML-сообщений и отмечены как `conversation_recovered`; 8 списков остаются частичными. Машиночитаемый граф: 26 descriptor records, 383 directed edges, 98 nodes. Это начальное покрытие, не полный Niagara graph.
+- В Library обнаружены исходные XML и восстановлены из них 5 raw descriptors в `docs/niagara-workbench/source-descriptors/`: `bacnet-rt`, `bacnet-ux`, `bacnet-wb`, `baja`, `bajaui-wb`. Ещё 13 полных dependency lists восстановлены из предыдущих пользовательских XML-сообщений и отмечены как `conversation_recovered`; 8 списков остаются частичными. Машиночитаемый граф: 26 descriptor records, 383 directed edges, 98 nodes. Architecture Gate run `49146839435` (run #4231) завершился PASS на commit `878af114ff682f7f5ffd66140d6dd64756c67078`; последующий run `49146856384` также PASS на commit `7112e4d592c4a069d815dad9f5e9fe449b89bc1f`. Это начальное покрытие, не полный Niagara graph.
 
 ## 7. Текущие открытые задачи — приоритет
 
@@ -85,7 +85,7 @@ SHA получены из GitHub после документальных ком�
 3. **Расширить подтверждённый dependency graph Niagara.** Сохранить raw XML для оставшихся профилей, заменить conversation-recovered списки на точные raw descriptors и довести частичные рёбра до полной проверки; UNKNOWN не заполнять догадкой.
 4. **Сверить шесть профильных веток.** Проверить текущие SHA и divergence, не сливать их автоматически; определить нужные тематические изменения и синхронизацию.
 5. **Обновить общую матрицу Niagara 5 → AVIC.** Пересчитать readiness только по проверенному коду/тестам на актуальных SHA; охватить тело, инструменты/«руки», пользовательский интерфейс/«голову», включая users и licensing.
-6. **Закрепить реестр в CI/gates.** Сначала проверка полноты структуры/связей реестра, затем блокировка изменений, теряющих зарегистрированные зависимости.
+6. **Расширить и закрепить registry gate.** Validator уже подключён к `architecture-gate.yml` на push в main и PR; требуется настроить branch protection required status check и расширить coverage до всех предоставленных raw descriptors.
 
 ## 8. Обязательная процедура начала каждого сеанса
 
