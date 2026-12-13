@@ -407,7 +407,7 @@ async function runTreeSearch(query) {
   const epoch = beginViewTransition();
   document.dispatchEvent(new CustomEvent("avic:search-started",{detail:{query:value}}));
   state.selected=null; document.dispatchEvent(new CustomEvent("avic:node-selected",{detail:{node:null}})); state.runtimeByStation.clear(); state.nodes.clear(); state.expanded.clear();
-  $("tree-root").replaceChildren(); $("detail-title").textContent="Property Sheet"; $("detail-subtitle").textContent="Результаты поиска"; $("detail-content").replaceChildren(); $("inspector-content").replaceChildren();
+  $("tree-root").replaceChildren(); $("inspector-content").replaceChildren();
   setStatus("Поиск объектов в Rust Engineering Tree…");
   try {
     const q=new URLSearchParams({q:value,limit:"100"});
