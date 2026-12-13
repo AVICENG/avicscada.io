@@ -172,3 +172,10 @@ The `serial-rt` descriptor defines the Baja serial API: `ISerialService`, `ISeri
 AVIC maps this to a Rust-owned Serial Port Service. The Rust Supervisor is the sole owner of physical-port leases and must serialize acquisition, hold, release, restart and OS-level reap. BACnet MS/TP and Modbus RTU consume the same lease lifecycle while keeping protocol framing and state in their isolated C workers. Configuration must validate baud rate, data bits, parity, stop bits and flow control against the selected adapter/driver. On Linux use an inherited UART file descriptor with exclusive access; on Windows use a supervised exclusive handle. A worker must never independently open a port outside the lease handshake.
 
 The `serial-rt` descriptor also declares a `serial-wb` module part, but this XML contains no `serial-wb` UI types. AVIC therefore records the service contract and adds a Workbench entry point for its integration status; it does not claim that a serial-port manager screen or Rust serial API is already implemented. Niagara's station socket, filesystem and runtime permissions are not copied into the browser.
+
+
+## Niagara `search-wb` → AVIC SearchSideBar (HTML5)
+
+The shared right dock now has Inspector and Search tabs. A Rust Tree Search response populates the SearchSideBar with the result name, object type, parent and stable `node_id`; the result count and empty/loading/error states are shown explicitly. Selecting a result activates the same Navigator row, so the existing selection pipeline opens its Property Sheet and updates Inspector. The Navigator remains the source of selection and object details; the sidebar does not fabricate objects or bypass Rust permissions.
+
+This implementation uses the existing Project tree search endpoint and its current response shape only. It does not claim cross-domain SearchService providers, pagination, or a full station-wide search service. The browser only renders Rust-authorized result records.
