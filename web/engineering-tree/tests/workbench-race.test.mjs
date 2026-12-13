@@ -604,7 +604,6 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /PooledWorkerPoint/);
     await expectText(page.locator("#detail-content"), /SegmentationOverride/);
     await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
-    const bacnetCoreCard = page.locator(".module-card").filter({hasText:"BACnet Core Driver"});
     await expectText(bacnetCoreCard, /BacnetIpLinkLayer/);
     await expectText(bacnetCoreCard, /BacnetDiscoverDevicesJob/);
     await bacnetCoreCard.locator(".module-open").click();
