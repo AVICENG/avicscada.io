@@ -35,7 +35,7 @@ function mount(host){
     root.replaceChildren();
     const hero=el("section","presentation-hero");
     const copy=el("div");
-    copy.append(el("h2",null,tr("Страницы и мнемосхемы","Pages and mnemoschemes")),
+    copy.append(el("h2",null,tr("Страницы конечного пользователя","End-user pages")),
       el("p",null,tr(
         "Инженер собирает страницу из типизированных элементов, связывает их с объектами Station и точками, проверяет и публикует. Конечный пользователь открывает только опубликованные страницы в отдельном браузерном интерфейсе.",
         "Engineers compose pages from typed elements, bind them to Station objects and points, validate and publish. End users access only published pages in a separate browser interface."
