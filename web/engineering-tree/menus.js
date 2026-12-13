@@ -893,6 +893,7 @@ const menuDefinitions = {
         ["Сочетания клавиш",null,"disabled","Полная таблица shortcuts появится после фиксации keyboard map."]
       ]},
       {title:"Диагностика",items:[
+        ["Анализатор BOX / Сеансы","open-box-analyzer","enabled","Просмотр read-only диагностики BOX session/channel; экспорт только разрешённых записей."],
         ["Состояние подключения","connection-info","enabled"],
         ["Версия Workbench","about-workbench","enabled"]
       ]}
@@ -905,6 +906,7 @@ const menuDefinitions = {
         ["Keyboard Shortcuts",null,"disabled","Full shortcut map is not finalized."]
       ]},
       {title:"Diagnostics",items:[
+        ["BOX Analyzer / Sessions","open-box-analyzer","enabled","Read-only BOX session/channel diagnostics; export only authorized records."],
         ["Connection Status","connection-info","enabled"],
         ["Workbench Version","about-workbench","enabled"]
       ]}
@@ -1009,6 +1011,19 @@ function runMenuAction(action){
       const button=document.querySelector("#detail-content .discovery-action");
       if(button)button.click();
       else menuStatus(menuLanguage()==="ru"?"Выберите BACnet или Modbus Driver в дереве.":"Select a BACnet or Modbus Driver in Nav.");
+      break;
+    }
+    case "open-box-analyzer": {
+      const en=menuLanguage()==="en";
+      document.dispatchEvent(new CustomEvent("avic:open-view",{detail:{
+        id:"module-box-analyzer",label:en?"BOX Analyzer / Sessions":"Анализатор BOX / Сеансы",
+        title:en?"BOX Analyzer / Session Diagnostics":"Анализатор BOX / Диагностика сеансов",
+        subtitle:en?"Read-only BOX transport diagnostics":"Диагностика BOX-транспорта только для чтения",
+        category:"BOX / boxAnalyzer-rt + boxAnalyzer-wb",
+        status:en?"UI contract confirmed · runtime pending":"Контракт UI подтверждён · Runtime ожидает интеграции",
+        description:en?"Niagara boxAnalyzer-rt declares BoxAnalyzer and BoxFrameRecord. boxAnalyzer-wb confirms BoxAnalyzerView on BoxAnalyzer and BoxAnalyzerViewExporter on BoxAnalyzerView. AVIC target: a read-only, session-scoped frame/event table with time ordering, channel/direction filters and authorized export through Rust Host. Exact frame fields, capture/retention controls and export format are not established by this descriptor. AVIC capture/parser/store/API and live diagnostics are not connected yet; secrets and payloads remain redacted by default.":"Niagara boxAnalyzer-rt объявляет BoxAnalyzer и BoxFrameRecord. boxAnalyzer-wb подтверждает BoxAnalyzerView на BoxAnalyzer и BoxAnalyzerViewExporter на BoxAnalyzerView. Цель AVIC: таблица кадров/событий с привязкой к сессии, сортировкой по времени, фильтрами канала/направления и разрешённым экспортом через Rust Host. Точные поля кадра, управление захватом/хранением и формат экспорта этот XML не раскрывает. Захват, parser, store, API и живая диагностика AVIC ещё не подключены; секреты и payload по умолчанию скрыты.",
+        kind:"module-status"
+      }}));
       break;
     }
     case "connection-info": {
