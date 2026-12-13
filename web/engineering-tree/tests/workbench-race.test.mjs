@@ -465,6 +465,9 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /BacnetOwsNetwork/);
     await expectText(page.locator("#detail-content"), /GetEventInformationJob/);
     await expectText(page.locator("#detail-content"), /BacnetThreadPoolWorker/);
+    await expectText(page.locator("#detail-content"), /BacnetOwsDeviceUxManager/);
+    await expectText(page.locator("#detail-content"), /BacnetOwsJsBuild/);
+    await expectText(page.locator("#detail-content"), /BacnetOwsDeviceFolder/);
 
     await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
     const migrationCard = page.locator(".module-card").filter({hasText:"BACnet Migration"});
