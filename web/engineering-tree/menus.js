@@ -330,6 +330,8 @@ function runMenuAction(action){
         subtitle:menuLanguage()==="en"?"Project search":"Поиск по Project",
         category:"Search / search-ux",kind:"search-workspace"
       }}));
+      document.getElementById("quick-search")?.focus();
+      menuStatus(menuLanguage()==="ru"?"Рабочая область поиска открыта; Quick Search готов к вводу.":"Search Workspace is open; Quick Search is ready.");
       break;
     }
     case "open-query": case "open-query-table": case "open-raster": case "open-program": case "open-graphics": case "open-history": case "open-schedules": case "open-alarms": case "open-network": case "open-security": case "open-licensing": case "open-deployment": {
