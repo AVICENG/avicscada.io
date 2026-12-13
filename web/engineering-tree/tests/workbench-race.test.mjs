@@ -217,6 +217,12 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /BatchJobService/);
     await expectText(page.locator("#detail-content"), /ForEachDeviceStage/);
     await expectText(page.locator("#detail-content"), /NetworkBatchAgent/);
+    await expectText(page.locator("#detail-content"), /IPrivilegedDeviceJobStep/);
+    await expectText(page.locator("#detail-content"), /ThreadPoolJobQueue/);
+    await expectText(page.locator("#detail-content"), /HistoryJobSummaryManager/);
+    await expectText(page.locator("#detail-content"), /DeviceNetworkJobHistoryRecord/);
+    await expectText(page.locator("#detail-content"), /KeepNPerDeviceRetentionPolicy/);
+    await expectText(page.locator("#detail-content"), /driver:DeviceNetwork/);
     await expectText(page.locator("#detail-content"), /KeepNExecutionsRetentionPolicy/);
     await expectText(page.locator("#detail-content"), /batchJob-wb/);
     await expectText(page.locator("#detail-content"), /BatchJobList/);
