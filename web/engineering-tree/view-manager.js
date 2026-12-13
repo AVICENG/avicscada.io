@@ -57,7 +57,7 @@ if(host&&tabStrip&&content&&title&&subtitle){
   const heading=document.createElement("h2");heading.textContent=en?"Search":"Поиск";
   const intro=document.createElement("p");intro.textContent=en?"Search the current Project through the Rust Engineering API. Results open in Navigator.":"Поиск по текущему Project через Rust Engineering API. Результаты открываются в Navigator.";
   const form=document.createElement("form");form.className="search-workspace-form";
-  const queryLabel=document.createElement("label");queryLabel.textContent="Поисковый запрос";
+  const queryLabel=document.createElement("label");queryLabel.textContent=en?"Search query":"Поисковый запрос";
   const query=document.createElement("input");query.type="search";query.name="query";query.required=true;query.placeholder=en?"Object name or partial name":"Имя объекта или часть имени";query.autocomplete="off";
   queryLabel.append(query);
   const scopeLabel=document.createElement("label");scopeLabel.textContent=en?"Search scope":"Область поиска";
