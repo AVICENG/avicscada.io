@@ -189,15 +189,15 @@ const menuDefinitions = {
       {title:"Контроль и эксплуатация",items:[
         ["Проверить конфигурацию",null,"disabled","Validation command ещё не подключена."],
         ["Собрать Station Artifact",null,"disabled","Artifact build command ещё не подключена."],
-        ["Развернуть Station",null,"disabled","Deployment command ещё не подключена."],
-        ["Пользователи и роли",null,"disabled","Откроется после подключения Security Core UI API."],
-        ["Менеджер лицензий",null,"disabled","Откроется после подключения Licensing API."]
+        ["Развернуть Station","open-deployment","enabled"],
+        ["Пользователи и роли","open-security","enabled"],
+        ["Менеджер лицензий","open-licensing","enabled"]
       ]}
     ]},
     en:{label:"Tools",groups:[
       {title:"Network and Drivers",items:[
         ["Discover Devices…","discover","dynamic"],
-        ["Driver Manager",null,"disabled","Driver Manager awaits the driver command API."],
+        ["Driver Manager","open-network","enabled"],
         ["BACnet/IP",null,"disabled","Select a BACnet/IP Driver in Nav for available actions."],
         ["BACnet MS/TP",null,"disabled","MS/TP requires a dedicated serial-port lease workflow."],
         ["Modbus TCP",null,"disabled","Select a Modbus TCP Driver in Nav for available actions."],
@@ -213,9 +213,9 @@ const menuDefinitions = {
       {title:"Commissioning and Operations",items:[
         ["Validate Configuration",null,"disabled","Validation command is not connected."],
         ["Build Station Artifact",null,"disabled","Artifact build command is not connected."],
-        ["Deploy Station",null,"disabled","Deployment command is not connected."],
-        ["Users and Roles",null,"disabled","Requires the Security Core UI API."],
-        ["License Manager",null,"disabled","Requires the Licensing API."]
+        ["Deploy Station","open-deployment","enabled"],
+        ["Users and Roles","open-security","enabled"],
+        ["License Manager","open-licensing","enabled"]
       ]}
     ]}
   },
@@ -296,13 +296,17 @@ function runMenuAction(action){
   const click=id=>document.getElementById(id)?.click();
   switch(action){
     case "workspace-modules": document.dispatchEvent(new CustomEvent("avic:open-modules")); break;
-    case "open-fbd": case "open-graphics": case "open-history": case "open-schedules": case "open-alarms": {
+    case "open-fbd": case "open-graphics": case "open-history": case "open-schedules": case "open-alarms": case "open-network": case "open-security": case "open-licensing": case "open-deployment": {
       const catalog={
         "open-fbd":["module-fbd","FBD / Wire Sheet","FBD / Wire Sheet","Редактор ожидает подключения графического canvas и Rust page/command API.","Editor awaits the graphical canvas and Rust page/command API.","FBD / Scheduler"],
         "open-graphics":["module-graphics","Graphics / Mnemoschemes","Graphics / Mnemoschemes","Редактор мнемосхем ожидает SVG canvas, binding inspector и Graphics API.","Graphics editor awaits the SVG canvas, binding inspector and Graphics API.","Graphics / PX"],
         "open-history":["module-history","Trends / Histories","Trends / Histories","Просмотр истории и графиков ожидает History API и поток временных рядов.","History and trend views await the History API and time-series stream.","History / Trends"],
         "open-schedules":["module-schedules","Schedules","Schedules","Редактор календарей и расписаний ожидает Schedule API и модель календаря.","Calendar and schedule editor awaits the Schedule API and calendar model.","Schedules"],
-        "open-alarms":["module-alarms","Alarms / Events","Alarms / Events","Консоль аварий ожидает Alarm API, подтверждения и журнал событий.","Alarm console awaits the Alarm API, acknowledgement and event journal.","Alarms / Events"]
+        "open-alarms":["module-alarms","Alarms / Events","Alarms / Events","Консоль аварий ожидает Alarm API, подтверждения и журнал событий.","Alarm console awaits the Alarm API, acknowledgement and event journal.","Alarms / Events"],
+        "open-network":["module-network","Networks & Drivers","Networks & Drivers","Менеджер сетей и драйверов должен управлять Rust-owned driver manifests, transport bindings, устройствами и командами конфигурации. Полный редактор пока не подключён.","Network and Driver Manager must manage Rust-owned driver manifests, transport bindings, devices and configuration commands. The full editor is not connected yet.","Network / Driver Manager"],
+        "open-security":["module-security","Users / Roles","Users / Roles","Экран пользователей и ролей ожидает интеграции с Security Core, сессиями, RBAC и аудитом. Никаких обходных учётных записей не предусмотрено.","User and Role Manager awaits Security Core, sessions, RBAC and audit integration. No bypass accounts are provided.","Security / Identity"],
+        "open-licensing":["module-licensing","Licensing","Licensing","Экран лицензирования должен показывать Host-ID, подпись offline-лицензии, срок действия и лимиты точек. UI ещё не подключён к Licensing API.","License Manager must display Host-ID, offline license signature, expiry and point limits. The UI is not connected to the Licensing API yet.","Licensing"],
+        "open-deployment":["module-deployment","Deployment","Deployment","Deployment workspace должен собирать Station Artifact, проверять Generation и управлять доставкой и активацией на PC/JACE-like controller.","Deployment workspace must build Station Artifacts, verify Generation and coordinate delivery and activation on PC/JACE-like controllers.","Deployment"]
       };
       const v=catalog[action];const en=document.documentElement.lang==="en";
       document.dispatchEvent(new CustomEvent("avic:open-view",{detail:{id:v[0],label:en?v[2]:v[1],title:en?v[2]:v[1],subtitle:en?"Integration status":"Состояние интеграции",category:v[5],status:en?"Editor integration pending":"Редактор ожидает интеграции",description:en?v[4]:v[3],kind:"module-status"}}));
