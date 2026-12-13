@@ -179,7 +179,8 @@ const menuDefinitions = {
         ["BACnet/IP",null,"disabled","Откройте BACnet/IP Driver в дереве для доступных действий."],
         ["BACnet MS/TP",null,"disabled","MS/TP требует отдельного serial-port lease workflow."],
         ["Modbus TCP",null,"disabled","Откройте Modbus TCP Driver в дереве для доступных действий."],
-        ["Modbus RTU",null,"disabled","RTU требует подтверждённого serial-port lease workflow."]
+        ["Modbus RTU",null,"disabled","RTU требует подтверждённого serial-port lease workflow."],
+        ["Служба последовательных портов","open-serial-service","enabled"]
       ]},
       {title:"Инженерные редакторы",items:[
         ["FBD / Wire Sheet","open-fbd","enabled"],
@@ -208,7 +209,8 @@ const menuDefinitions = {
         ["BACnet/IP",null,"disabled","Select a BACnet/IP Driver in Nav for available actions."],
         ["BACnet MS/TP",null,"disabled","MS/TP requires a dedicated serial-port lease workflow."],
         ["Modbus TCP",null,"disabled","Select a Modbus TCP Driver in Nav for available actions."],
-        ["Modbus RTU",null,"disabled","RTU requires a verified serial-port lease workflow."]
+        ["Modbus RTU",null,"disabled","RTU requires a verified serial-port lease workflow."],
+        ["Serial Port Service","open-serial-service","enabled"]
       ]},
       {title:"Engineering Editors",items:[
         ["FBD / Wire Sheet","open-fbd","enabled"],
@@ -334,8 +336,9 @@ function runMenuAction(action){
       menuStatus(menuLanguage()==="ru"?"Рабочая область поиска открыта; Quick Search готов к вводу.":"Search Workspace is open; Quick Search is ready.");
       break;
     }
-    case "open-query": case "open-query-table": case "open-raster": case "open-program": case "open-graphics": case "open-history": case "open-schedules": case "open-alarms": case "open-network": case "open-security": case "open-licensing": case "open-deployment": {
+    case "open-serial-service": case "open-query": case "open-query-table": case "open-raster": case "open-program": case "open-graphics": case "open-history": case "open-schedules": case "open-alarms": case "open-network": case "open-security": case "open-licensing": case "open-deployment": {
       const catalog={
+        "open-serial-service":["module-serial","Serial Port Service","Serial Port Service","Niagara serial-rt задаёт ISerialService и ISerialPort, параметры baud rate, data bits, parity, stop bits, flow control и SerialHelper. В AVIC Rust Supervisor должен единолично выдавать и отзывать эксклюзивную lease на физический порт; BACnet MS/TP и Modbus RTU используют общий lifecycle. Менеджер портов и API ещё не подключены.","Niagara serial-rt defines ISerialService and ISerialPort, baud rate, data bits, parity, stop bits, flow control and SerialHelper. In AVIC the Rust Supervisor exclusively grants and revokes physical-port leases; BACnet MS/TP and Modbus RTU share this lifecycle. The port manager and API are not connected yet.","Serial / serial-rt"],
         "open-query":["module-query","Query / Data Explorer","Query / Data Explorer","Query / Data Explorer использует типизированный контракт Niagara query-rt. В AVIC требуется Rust Query Engine над канонической моделью; экран, сохранённые запросы и API ещё не подключены.","Query / Data Explorer follows the typed Niagara query-rt contract. AVIC requires a Rust Query Engine over the canonical model; the screen, saved queries and API are not connected yet.","Query / Data Explorer"],
         "open-query-table":["module-query-table","Query Table","Query Table","Query Table использует контракт Niagara queryTable-wb: источник, свойства, колонки, конфигурация и просмотр результата, добавление таблицы на страницу и пакетное редактирование. В AVIC рабочая таблица будет читать типизированные запросы через Rust Query Engine; UI и API ещё не подключены.","Query Table follows Niagara queryTable-wb: source, properties, columns, configuration and result viewing, page insertion and batch editing. AVIC will read typed queries through the Rust Query Engine; UI and API are not connected yet.","Query Table / queryTable-wb"],
         "open-raster":["module-raster","Raster Images","Raster Images","Raster Images использует контракт Niagara raster-wb: просмотр PNG/GIF/JPEG/SVG, миниатюры каталогов, сетка изображений и Picture. AVIC должен предоставлять изображения как проверенные assets через Rust Host, без прямого доступа браузера к файловой системе; редактор и asset API ещё не подключены.","Raster Images follows Niagara raster-wb: PNG/GIF/JPEG/SVG viewing, directory thumbnails, picture grids and Picture objects. AVIC must serve validated assets through the Rust Host without browser filesystem access; the editor and asset API are not connected yet.","Raster / Asset Browser"],
