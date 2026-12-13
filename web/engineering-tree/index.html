@@ -23,7 +23,7 @@
   <div class="toolbar">
     <div class="toolbar-actions"><button id="reload-tree" type="button" title="Обновить дерево" aria-label="Обновить дерево">↻</button><button type="button" title="Назад" disabled>←</button><button type="button" title="Вперёд" disabled>→</button></div>
     <div class="breadcrumb"><span id="toolbar-network">Моя сеть</span><span class="crumb-sep">›</span><strong id="current-path">Project</strong></div>
-    <div class="quick-search"><span>⌕</span><input id="quick-search" type="search" placeholder="Поиск объектов…" aria-label="Поиск объектов"><kbd>Ctrl K</kbd></div>
+    <div class="quick-search" role="search"><span aria-hidden="true">⌕</span><input id="quick-search" type="search" placeholder="Поиск объектов…" aria-label="Поиск объектов" autocomplete="off"><button id="run-quick-search" class="quick-search-action" type="button" aria-label="Выполнить поиск" title="Выполнить поиск">↵</button><button id="clear-quick-search" class="quick-search-action clear" type="button" aria-label="Очистить поиск" title="Очистить поиск">×</button><kbd>Ctrl K</kbd></div>
   </div>
   <main class="workbench">
     <aside class="nav-dock">
