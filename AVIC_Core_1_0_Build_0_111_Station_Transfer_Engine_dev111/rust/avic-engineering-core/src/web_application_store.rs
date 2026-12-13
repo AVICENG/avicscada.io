@@ -6,7 +6,7 @@
 //! PageValidationContext. Runtime values are never persisted here.
 
 use crate::web_application::{
-    PageValidationContext, WebApplicationDocument, WebApplicationError,
+    PageValidationContext, PublishedPageSnapshot, WebApplicationDocument, WebApplicationError,
 };
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -40,6 +40,23 @@ pub enum WebApplicationStoreError {
     InvalidDocument(WebApplicationError),
     CorruptStore(String),
     Io(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicationPointer {
+    pub station_id: String,
+    pub page_id: String,
+    pub publication_revision: u64,
+    pub snapshot_sha256: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PublicationEnvelope {
+    schema_version: u16,
+    actor: String,
+    snapshot: PublishedPageSnapshot,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -105,6 +122,25 @@ impl DurableWebApplicationStore {
         self.root.join(format!(
             "{}.webapp.rev-{revision}.json",
             Self::key(station_id)
+        ))
+    }
+    fn publication_pointer_path(&self, station_id: &str, page_id: &str) -> PathBuf {
+        self.root.join(format!(
+            "{}.{}.published.current.json",
+            Self::key(station_id),
+            Self::key(page_id)
+        ))
+    }
+    fn publication_revision_path(
+        &self,
+        station_id: &str,
+        page_id: &str,
+        revision: u64,
+    ) -> PathBuf {
+        self.root.join(format!(
+            "{}.{}.published.rev-{revision}.json",
+            Self::key(station_id),
+            Self::key(page_id)
         ))
     }
 
@@ -190,6 +226,195 @@ impl DurableWebApplicationStore {
             .validate(context)
             .map_err(WebApplicationStoreError::InvalidDocument)?;
         self.commit(document, Some(current.revision), actor)
+    }
+
+    /// Publish an already validated, immutable page snapshot. Publication
+    /// revisions advance with CAS; an older editor cannot replace a newer
+    /// publication. The snapshot digest is verified before it is persisted.
+    pub fn publish(
+        &self,
+        snapshot: PublishedPageSnapshot,
+        expected_publication_revision: u64,
+        actor: &str,
+    ) -> Result<PublicationPointer, WebApplicationStoreError> {
+        validate_actor(actor)?;
+        let _lock = SharedProjectLock::acquire(&self.root)?;
+        self.publish_locked(snapshot, expected_publication_revision, actor)
+    }
+
+    fn publish_locked(
+        &self,
+        snapshot: PublishedPageSnapshot,
+        expected_publication_revision: u64,
+        actor: &str,
+    ) -> Result<PublicationPointer, WebApplicationStoreError> {
+        let pointer_path =
+            self.publication_pointer_path(&snapshot.station_id, &snapshot.page_id);
+        let actual_revision = if pointer_path.exists() {
+            self.read_publication_pointer(&snapshot.station_id, &snapshot.page_id)?
+                .publication_revision
+        } else {
+            0
+        };
+        if actual_revision != expected_publication_revision {
+            return Err(WebApplicationStoreError::Conflict {
+                expected: expected_publication_revision,
+                actual: actual_revision,
+            });
+        }
+        let next_revision = actual_revision.checked_add(1).ok_or_else(|| {
+            WebApplicationStoreError::CorruptStore("publication revision exhausted".into())
+        })?;
+        if snapshot.publication_revision != next_revision
+            || snapshot.station_id.trim().is_empty()
+            || snapshot.page_id.trim().is_empty()
+        {
+            return Err(WebApplicationStoreError::InvalidIdentity);
+        }
+        if !snapshot.verify().map_err(WebApplicationStoreError::InvalidDocument)? {
+            return Err(WebApplicationStoreError::CorruptStore(
+                "published snapshot digest verification failed".into(),
+            ));
+        }
+        let revision_path = self.publication_revision_path(
+            &snapshot.station_id,
+            &snapshot.page_id,
+            next_revision,
+        );
+        if revision_path.exists() {
+            return Err(WebApplicationStoreError::AlreadyExists(
+                revision_path.display().to_string(),
+            ));
+        }
+        let envelope = PublicationEnvelope {
+            schema_version: STORE_SCHEMA,
+            actor: actor.to_owned(),
+            snapshot: snapshot.clone(),
+        };
+        let bytes = serde_json::to_vec(&envelope)
+            .map_err(|error| WebApplicationStoreError::CorruptStore(error.to_string()))?;
+        if bytes.len() > MAX_DOCUMENT_BYTES + 8 * 1024 * 1024 {
+            return Err(WebApplicationStoreError::CorruptStore(
+                "published snapshot exceeds size limit".into(),
+            ));
+        }
+        atomic_replace(&revision_path, &bytes)?;
+        let pointer = PublicationPointer {
+            station_id: snapshot.station_id,
+            page_id: snapshot.page_id,
+            publication_revision: next_revision,
+            snapshot_sha256: snapshot.sha256,
+        };
+        let pointer_bytes = serde_json::to_vec(&pointer)
+            .map_err(|error| WebApplicationStoreError::CorruptStore(error.to_string()))?;
+        atomic_replace(&pointer_path, &pointer_bytes)?;
+        Ok(pointer)
+    }
+
+    /// Resolve only the current immutable publication. A missing, mismatched,
+    /// or modified snapshot fails closed.
+    pub fn resolve_published(
+        &self,
+        station_id: &str,
+        page_id: &str,
+    ) -> Result<PublishedPageSnapshot, WebApplicationStoreError> {
+        let _lock = SharedProjectLock::acquire(&self.root)?;
+        let pointer = self.read_publication_pointer(station_id, page_id)?;
+        let path = self.publication_revision_path(
+            station_id,
+            page_id,
+            pointer.publication_revision,
+        );
+        let bytes = read_limited(&path, MAX_DOCUMENT_BYTES + 8 * 1024 * 1024)?;
+        let envelope: PublicationEnvelope = serde_json::from_slice(&bytes)
+            .map_err(|error| WebApplicationStoreError::CorruptStore(error.to_string()))?;
+        let snapshot = envelope.snapshot;
+        if envelope.schema_version != STORE_SCHEMA
+            || envelope.actor.trim().is_empty()
+            || snapshot.station_id != station_id
+            || snapshot.page_id != page_id
+            || snapshot.publication_revision != pointer.publication_revision
+            || snapshot.sha256 != pointer.snapshot_sha256
+            || !snapshot.verify().map_err(WebApplicationStoreError::InvalidDocument)?
+        {
+            return Err(WebApplicationStoreError::CorruptStore(
+                "published snapshot identity or digest mismatch".into(),
+            ));
+        }
+        Ok(snapshot)
+    }
+
+    /// Roll back by publishing the selected historical content as a NEW
+    /// publication revision. The currently published pointer never moves
+    /// backwards, and the historical snapshot remains immutable.
+    pub fn rollback_publication(
+        &self,
+        station_id: &str,
+        page_id: &str,
+        target_revision: u64,
+        expected_current_revision: u64,
+        actor: &str,
+    ) -> Result<PublicationPointer, WebApplicationStoreError> {
+        validate_actor(actor)?;
+        let _lock = SharedProjectLock::acquire(&self.root)?;
+        let current = self.read_publication_pointer(station_id, page_id)?;
+        if current.publication_revision != expected_current_revision {
+            return Err(WebApplicationStoreError::Conflict {
+                expected: expected_current_revision,
+                actual: current.publication_revision,
+            });
+        }
+        if target_revision == 0 || target_revision >= current.publication_revision {
+            return Err(WebApplicationStoreError::InvalidIdentity);
+        }
+        let target_path = self.publication_revision_path(station_id, page_id, target_revision);
+        let target_bytes = read_limited(&target_path, MAX_DOCUMENT_BYTES + 8 * 1024 * 1024)?;
+        let target: PublicationEnvelope = serde_json::from_slice(&target_bytes)
+            .map_err(|error| WebApplicationStoreError::CorruptStore(error.to_string()))?;
+        if target.schema_version != STORE_SCHEMA
+            || target.snapshot.station_id != station_id
+            || target.snapshot.page_id != page_id
+            || target.snapshot.publication_revision != target_revision
+            || !target.snapshot.verify().map_err(WebApplicationStoreError::InvalidDocument)?
+        {
+            return Err(WebApplicationStoreError::CorruptStore(
+                "rollback target snapshot is invalid".into(),
+            ));
+        }
+        let next_revision = current.publication_revision.checked_add(1).ok_or_else(|| {
+            WebApplicationStoreError::CorruptStore("publication revision exhausted".into())
+        })?;
+        let republished = PublishedPageSnapshot::build(
+            station_id,
+            page_id,
+            next_revision,
+            target.snapshot.source_page_revision,
+            target.snapshot.page,
+            target.snapshot.graphics,
+        )
+        .map_err(WebApplicationStoreError::InvalidDocument)?;
+        self.publish_locked(republished, expected_current_revision, actor)
+    }
+
+    fn read_publication_pointer(
+        &self,
+        station_id: &str,
+        page_id: &str,
+    ) -> Result<PublicationPointer, WebApplicationStoreError> {
+        let path = self.publication_pointer_path(station_id, page_id);
+        let bytes = read_limited(&path, 16 * 1024)?;
+        let pointer: PublicationPointer = serde_json::from_slice(&bytes)
+            .map_err(|error| WebApplicationStoreError::CorruptStore(error.to_string()))?;
+        if pointer.station_id != station_id
+            || pointer.page_id != page_id
+            || pointer.publication_revision == 0
+            || pointer.snapshot_sha256.len() != 64
+        {
+            return Err(WebApplicationStoreError::CorruptStore(
+                "published pointer identity is invalid".into(),
+            ));
+        }
+        Ok(pointer)
     }
 
     fn commit(
