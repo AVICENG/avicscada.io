@@ -19,6 +19,8 @@
 | Материал | Статус | Зафиксированная область |
 |---|---|---|
 | `html-wb` | Разобран; был повтор | Workbench UI framework |
+| `workbench-wb` | Разобран | Главный Workbench module. Подтверждены shell/plugin/profile/editor/view contracts; locator/status bars; tabbed workspace; NavTree/NavSideBar и type-specific menu agents; bookmarks; PropertySheet/field editors/slot sheets; Palette/Job/Bookmark sidebars; tools/service manager/console; login/credentials/connection handlers; file/PX views, search, component finder, job monitor, kiosk profiles и web browser widgets. Зависит от `nsh-wb`, `bajaui-wb`, `bajaux-rt/ux`, `web-rt`, `fox-rt`, `platform-rt`, `history-rt`, `alarm-rt`, `gx-rt/wb` и других модулей. Manifest подтверждает архитектурные точки расширения Workbench, но не раскрывает точный экранный layout, все меню или поведение каждого editor. |
+| `nsh-wb` | Указан как зависимость `workbench-wb` и `hierarchy-wb`; собственный manifest ещё не получен | Не считать его содержимое известным по одной зависимости. Запрашивать только если модуль реально присутствует в inventory пользователя. |
 | `bajaui-wb` | Разобран | UI-компоненты, меню, toolbar, tree, panes, dialogs, widgets, tables, events |
 | `bajaux-rt` | Разобран | Open Web UI Architecture, Workbench ORD target resolver |
 | `bajaux-ux` | Разобран | UX интеграционные зависимости |
@@ -32,6 +34,8 @@
 
 ### Hierarchy / navigation / role-based hierarchy
 
+| Материал | Статус | Зафиксированная область |
+|---|---|---|
 | `hierarchy-rt` | Разобран | Runtime-модель иерархий по tag queries. Подтверждены `HierarchyService`, `Hierarchy`, `HierarchyScheme`, `HierarchyScope`, `HierarchySpace`, `HierarchyTags`, `LevelDef`, `LevelElem`, сортировка уровней, определения группировок/списков/запросов/отношений, `RoleHierarchies`; присутствуют cache status/caching job и FOX hierarchy channel/space. Зависимости включают history/web/net/control/BQL/NEQL/chart/GX/alarm/entityIo/query/FOX. Manifest подтверждает типы и зависимости, но не раскрывает точный язык tag query, алгоритм формирования уровней, cache invalidation или wire/API semantics. |
 | `hierarchy-wb` | Разобран | Workbench UI implementation of Hierarchies. Подтверждены `HierarchyPA` для `HierarchyScheme`, `LevelElemMenuAgent` для контекстных меню элементов, `RoleHierarchiesFE` и `RoleHierarchiesMgrAgent` для редактирования/управления ролевыми иерархиями. Зависит от `workbench-wb`, `bajaui-wb`, `nsh-wb`, `hierarchy-rt`, `fox-rt`, `pdf-wb`, `bajaux-rt/ux` и других модулей. Manifest подтверждает Workbench integration points, но не раскрывает полный экран Navigator, точный layout, команды меню или сценарии редактирования схемы. |
 | Материал | Статус | Зафиксированная область |
