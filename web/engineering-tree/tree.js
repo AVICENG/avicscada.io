@@ -2,6 +2,7 @@ import { workbenchI18n, getWorkbenchLanguage } from "./shell.js";
 import { iconFor, labelFor, nodePath, stationKey } from "./tree-model.js";
 import { createEngineeringTreeApi } from "./tree-api.js";
 import { renderInspector } from "./inspector.js";
+import { createTreeNodeRow, updateTreeNodeLive } from "./tree-renderer.js";
 
 const $ = (id) => document.getElementById(id);
 const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
@@ -10,6 +11,13 @@ const api = createEngineeringTreeApi({
   getProjectId: () => state.projectId
 });
 const { getJson, postJson, makeTreeUrl } = api;
+const createNodeRow = (node, depthContainer) => createTreeNodeRow(node, depthContainer, {
+  state,
+  showContextMenu,
+  selectNode,
+  toggleNode,
+  updateNodeLive: (item, element) => updateTreeNodeLive(item, element, state)
+});
 function beginViewTransition() {
   state.activeController?.abort();
   state.activeController = new AbortController();
@@ -25,59 +33,6 @@ function setStatus(message, connected = null) {
     $("connection-state").textContent = connected ? "Rust API подключён" : "Нет соединения";
     $("connection-state").classList.toggle("connected", connected);
   }
-}
-function createNodeRow(node, depthContainer) {
-  const wrap = document.createElement("div");
-  const row = document.createElement("div");
-  row.className = "tree-row";
-  row.setAttribute("role","treeitem");
-  row.tabIndex = 0;
-  row.setAttribute("aria-haspopup","menu");
-  row.dataset.nodeId = node.node_id;
-  row.setAttribute("aria-expanded", node.has_children ? "false" : "true");
-  const twisty = document.createElement("span"); twisty.className = "twisty"; twisty.textContent = node.has_children ? "▸" : "";
-  const icon = document.createElement("span"); icon.className = "node-icon"; icon.textContent = iconFor(node.kind);
-  const name = document.createElement("span"); name.className = "node-name"; name.textContent = node.display_name;
-  const originBadge = node.kind === "device" ? document.createElement("span") : null;
-  if (originBadge) {
-    originBadge.className = "device-origin-badge";
-    originBadge.textContent = ({simulator:"SIM",real_device:"REAL",unknown:"UNKNOWN"})[node.device_origin || "unknown"] || "UNKNOWN";
-    originBadge.dataset.origin = node.device_origin || "unknown";
-    originBadge.title = "Provenance from trusted Host Worker profile";
-  }
-  const live = document.createElement("span"); live.className = "node-live";
-  const menuButton = document.createElement("button"); menuButton.type="button"; menuButton.className="tree-row-menu"; menuButton.textContent="⋮"; menuButton.title=`Действия: ${node.display_name}`; menuButton.setAttribute("aria-label",`Действия: ${node.display_name}`); menuButton.setAttribute("aria-haspopup","menu");
-  row.append(twisty,icon,name); if (originBadge) row.append(originBadge); row.append(live,menuButton);
-  menuButton.addEventListener("click", event => { event.stopPropagation(); showContextMenu(node,row,event.clientX,event.clientY); });
-  menuButton.addEventListener("keydown", event => event.stopPropagation());
-  row.addEventListener("contextmenu", event => { event.preventDefault(); showContextMenu(node,row,event.clientX,event.clientY); });
-  row.addEventListener("keydown", async event => {
-    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectNode(node,row); if (node.has_children) await toggleNode(node,wrap,row,twisty); }
-    else if (event.key === "ArrowRight" && node.has_children) { event.preventDefault(); if (!state.expanded.has(node.node_id)) await toggleNode(node,wrap,row,twisty); }
-    else if (event.key === "ArrowLeft" && state.expanded.has(node.node_id)) { event.preventDefault(); await toggleNode(node,wrap,row,twisty); }
-    else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); const r=row.getBoundingClientRect(); showContextMenu(node,row,r.left+Math.min(r.width,180),r.bottom); }
-  });
-  row.addEventListener("click", async () => {
-    selectNode(node, row);
-    if (node.has_children) await toggleNode(node, wrap, row, twisty);
-  });
-  wrap.append(row);
-  const children = document.createElement("div"); children.className = "tree-children"; children.hidden = true; children.setAttribute("role","group");
-  wrap.append(children);
-  depthContainer.append(wrap);
-  state.nodes.set(node.node_id,node);
-  updateNodeLive(node, live);
-  return {wrap,row,children,twisty,live};
-}
-function updateNodeLive(node, element) {
-  const match = node.node_id.match(/^point\/([^/]+)\/([^/]+)\/(.+)$/);
-  if (!match) return;
-  const runtime = state.runtimeByStation.get(`${match[1]}::${match[2]}`);
-  const entry = runtime?.points?.find(p => p.point_id === match[3]);
-  const value = entry?.value;
-  if (value && value.value !== null && value.value !== undefined) element.textContent = `${value.value} ${value.quality || ""}`;
-  else if (value) element.textContent = value.quality || "—";
-  else if (runtime) element.textContent = "нет выборки";
 }
 async function loadChildren(parentId, container) {
   const epoch = state.viewEpoch;
@@ -495,7 +450,7 @@ async function refreshRuntime() {
     const snapshot=await getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/applications/${encodeURIComponent(appId)}/stations/${encodeURIComponent(stationId)}/runtime/points`);
     if (!isCurrentView(epoch) || state.projectId!==projectId || state.selected?.node_id!==node.node_id) return;
     state.runtimeByStation.set(`${appId}::${stationId}`,snapshot);
-    document.querySelectorAll(".tree-row").forEach(row=>{const node=state.nodes.get(row.dataset.nodeId);if(node){const live=row.querySelector(".node-live");if(live)updateNodeLive(node,live);}});
+    document.querySelectorAll(".tree-row").forEach(row=>{const node=state.nodes.get(row.dataset.nodeId);if(node){const live=row.querySelector(".node-live");if(live)updateTreeNodeLive(node,live,state);}});
     renderNodeDetails(node);setStatus(`Runtime snapshot получен · Generation ${snapshot.generation ?? "—"}`,true);
   } catch(error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); }
 }
