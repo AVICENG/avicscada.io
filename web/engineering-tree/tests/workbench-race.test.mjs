@@ -242,8 +242,16 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     assert.equal(await page.locator("#current-path").innerText(), "Project");
     assert.equal(await page.locator("#view-mode-label").innerText(), "AVIC · Engineering");
     assert.equal(await page.locator("#palette-components-label").innerText(), "Components");
+    assert.equal(await page.locator("#run-quick-search").getAttribute("aria-label"), "Search", "Quick Search submit control must be localized");
+    assert.equal(await page.locator("#clear-quick-search").getAttribute("aria-label"), "Clear search", "Quick Search clear control must be localized");
+    assert.equal(await page.locator("#run-quick-search").isEnabled(), true, "Quick Search submit must be enabled after Project load");
     assert.equal(await page.locator("#footer-contract").innerText(), "Rust owns model & runtime · HTML5 client · read-only");
     assert.equal(await page.locator("#palette-note").count(), 1, "Palette must have one clear integration note");
+    await page.locator("#quick-search").fill("Fast");
+    await page.locator("#run-quick-search").click();
+    await expectText(page.locator("#tree-root"), /Fast Search Result/);
+    await page.locator("#clear-quick-search").click();
+    await expectText(page.locator("#tree-root"), /Alpha Application/);
     await page.keyboard.press("Control+k");
     assert.equal(await page.evaluate(() => document.activeElement?.id), "quick-search", "Ctrl+K must focus global search");
     await page.keyboard.press("Control+Shift+m");
