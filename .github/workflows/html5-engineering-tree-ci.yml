@@ -96,6 +96,8 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Run browser race regression
         run: node --test web/engineering-tree/tests/workbench-race.test.mjs
+      - name: Verify module catalog menu actions
+        run: node --test web/engineering-tree/tests/menu-actions.test.mjs
       - name: Check required static assets
         run: |
           test -s web/engineering-tree/index.html
@@ -114,6 +116,7 @@ jobs:
           test -s web/engineering-tree/tree-interactions.js
           test -s web/engineering-tree/README_RU.md
           test -s web/engineering-tree/tests/workbench-race.test.mjs
+          test -s web/engineering-tree/tests/menu-actions.test.mjs
       - name: Enforce Rust API-only frontend boundary
         run: |
           ! grep -R -nE 'import[[:space:]].*python|/api/.*python|subprocess|uvicorn|fastapi' web/engineering-tree
