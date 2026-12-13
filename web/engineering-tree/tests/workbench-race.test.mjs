@@ -196,7 +196,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await page.locator("#view-tab-list .view-tab-select").filter({ hasText: "AVIC SCADA Modules" }).click();
     await expectText(page.locator("#detail-content"), /AVIC Engineering Environment/);
     await page.locator("#view-tab-list .view-tab-select").filter({ hasText: "FBD / Wire Sheet" }).click();
-    await page.locator("#view-tab-list .view-tab-close").filter({ has: page.locator("..") }).first().click();
+    await page.locator("#view-tab-list .view-tab").filter({ hasText: "FBD / Wire Sheet" }).locator(".view-tab-close").click();
     await page.locator('[data-menu="tools"]').click();
     toolsMenu = page.locator('.menu-popup:not([hidden])');
     await expectText(toolsMenu, /Discover Devices/);
