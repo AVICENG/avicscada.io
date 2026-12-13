@@ -1,6 +1,8 @@
 name: Architecture Gate
 
 on:
+  push:
+    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
@@ -14,6 +16,16 @@ jobs:
     name: architecture-gate
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout repository and base history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate Niagara module dependency registry
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/architecture/validate-niagara-dependency-registry.mjs
+
       - name: Validate mandatory architecture review in PR body
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
@@ -28,6 +40,7 @@ jobs:
 
           required_sections=(
             "## Архитектурная сверка"
+            "## Niagara dependency graph review"
             "**Затронутые ADR / разделы:**"
             "**Почему изменение соответствует архитектуре:**"
             "**Отклонения / legacy / временные обходы:**"
@@ -37,6 +50,7 @@ jobs:
 
           required_checks=(
             "До изменения сверены действующие ADR"
+            "Проверены Niagara dependency edges и изменения реестра"
             "Указаны затронутые компоненты"
             "После изменения фактический diff повторно сверён"
             "Для команд: OWN, Authority/Lease"
