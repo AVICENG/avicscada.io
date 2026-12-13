@@ -607,6 +607,10 @@ pub fn standard_logic_block_registry() -> Result<BlockTypeRegistry, TypeSystemEr
             "avic.logic.or",
             vec![bool_input("A"), bool_input("B"), bool_output("OUT")],
         ),
+        (
+            "avic.logic.xor",
+            vec![bool_input("A"), bool_input("B"), bool_output("OUT")],
+        ),
         ("avic.logic.not", vec![bool_input("IN"), bool_output("OUT")]),
     ] {
         registry.register(BlockTypeDescriptor {
@@ -668,6 +672,9 @@ pub fn standard_logic_block_registry() -> Result<BlockTypeRegistry, TypeSystemEr
         "avic.math.subtract",
         "avic.math.multiply",
         "avic.math.divide",
+        "avic.math.minimum",
+        "avic.math.maximum",
+        "avic.math.average",
     ] {
         registry.register(BlockTypeDescriptor {
             type_id: type_id.into(),
@@ -680,7 +687,14 @@ pub fn standard_logic_block_registry() -> Result<BlockTypeRegistry, TypeSystemEr
             ],
         })?;
     }
-    for type_id in ["avic.compare.greater_than", "avic.compare.less_than"] {
+    for type_id in [
+        "avic.compare.equal",
+        "avic.compare.not_equal",
+        "avic.compare.greater_than",
+        "avic.compare.greater_than_equal",
+        "avic.compare.less_than",
+        "avic.compare.less_than_equal",
+    ] {
         registry.register(BlockTypeDescriptor {
             type_id: type_id.into(),
             version: 1,
@@ -688,6 +702,13 @@ pub fn standard_logic_block_registry() -> Result<BlockTypeRegistry, TypeSystemEr
             ports: vec![float64_input("A"), float64_input("B"), bool_output("OUT")],
         })?;
     }
+
+    registry.register(BlockTypeDescriptor {
+        type_id: "avic.math.absolute".into(),
+        version: 1,
+        stateful: false,
+        ports: vec![float64_input("IN"), float64_output("OUT")],
+    })?;
 
     // DELAY is explicitly stateful: it is the only initial feedback boundary.
     registry.register(BlockTypeDescriptor {
