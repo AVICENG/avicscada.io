@@ -182,3 +182,39 @@ body.is-resizing-y{cursor:row-resize!important;user-select:none!important}
 
 /* One-click access to the integrated Niagara-derived module registry. */
 .toolbar-actions .module-catalog-launch{width:auto;min-width:58px;padding:0 8px;border:1px solid #d6dade;background:#f8f9fa;font-size:10px;white-space:nowrap}.toolbar-actions .module-catalog-launch:hover{background:#edf0f2;border-color:#c5cbd1}
+
+
+/* End-user presentation workspace */
+.presentation-workspace{display:flex;flex-direction:column;gap:12px;min-height:100%;color:#303740}
+.presentation-hero{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:14px 16px;background:#f5f7f9;border:1px solid #dfe4e9;border-radius:4px}
+.presentation-hero h2{font-size:16px;margin:0 0 5px}.presentation-hero p{font-size:11px;line-height:1.5;color:#68727d;margin:0;max-width:720px}
+.presentation-actions{display:flex;flex-wrap:wrap;gap:6px}
+.presentation-actions button,.presentation-toolbar button{border:1px solid #c8ced5;background:#fff;border-radius:3px;padding:7px 10px;font:inherit;font-size:10px;color:#303740;cursor:pointer}
+.presentation-actions button.primary,.presentation-toolbar button.active{background:#e7edf4;border-color:#9baaba}
+.presentation-warning{padding:8px 10px;border-left:3px solid #b58a42;background:#fbf7ee;color:#705a32;font-size:10px;line-height:1.5}
+.presentation-layout{display:grid;grid-template-columns:210px minmax(0,1fr);gap:10px;min-height:460px}
+.presentation-page-list,.presentation-canvas{border:1px solid #dce1e6;background:#fff;border-radius:4px;overflow:hidden}
+.presentation-page-list h3,.presentation-canvas-head{font-size:11px;margin:0;padding:10px 12px;background:#f6f7f8;border-bottom:1px solid #e1e5e9}
+.presentation-page-button{display:block;width:100%;border:0;border-bottom:1px solid #edf0f2;background:#fff;text-align:left;padding:10px 12px;font:inherit;font-size:10px;color:#39424b;cursor:pointer}
+.presentation-page-button.active{background:#edf2f7;border-left:3px solid #647d98;padding-left:9px}
+.presentation-page-button small{display:block;color:#7b838c;margin-top:4px;font-size:9px}
+.presentation-canvas-head{display:flex;justify-content:space-between;gap:10px;align-items:center}
+.presentation-canvas-body{padding:12px;background:#f0f2f4;min-height:410px}
+.presentation-enduser{max-width:1100px;margin:0 auto;background:#f7f9fb;border:1px solid #d5dce3;box-shadow:0 2px 10px #17212b12}
+.presentation-enduser-header{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:#fff;border-bottom:1px solid #dfe4e9}
+.presentation-enduser-header strong{font-size:13px}.presentation-enduser-header span{font-size:10px;color:#68727d}
+.presentation-dashboard{padding:14px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+.presentation-kpi{background:#fff;border:1px solid #e0e5e9;padding:10px;border-radius:3px}.presentation-kpi small{display:block;color:#77818b;font-size:9px}.presentation-kpi strong{display:block;font-size:18px;margin-top:5px;font-weight:600}.presentation-kpi em{font-size:9px;color:#72808b;font-style:normal}
+.presentation-mimic{grid-column:span 3;background:#fff;border:1px solid #e0e5e9;padding:12px;min-height:235px}
+.presentation-mimic h3,.presentation-side h3{font-size:11px;margin:0 0 10px}
+.presentation-side{background:#fff;border:1px solid #e0e5e9;padding:12px}
+.presentation-equipment{display:flex;align-items:center;justify-content:center;gap:10px;min-height:145px}
+.presentation-unit{border:1px solid #82909d;background:#f1f4f6;border-radius:3px;padding:17px 12px;text-align:center;font-size:10px;min-width:105px}
+.presentation-duct{height:5px;flex:1;max-width:90px;background:#93a2af;position:relative}
+.presentation-duct:after{content:"";position:absolute;right:0;top:-4px;border-left:9px solid #93a2af;border-top:6px solid transparent;border-bottom:6px solid transparent}
+.presentation-fan{width:38px;height:38px;border:2px solid #82909d;border-radius:50%;display:grid;place-items:center;font-size:18px;color:#647d98}
+.presentation-side p{font-size:9px;color:#66717c;line-height:1.5;border-bottom:1px solid #edf0f2;padding:5px 0;margin:0}
+.presentation-alarm{color:#9b6c2c!important}
+.presentation-page-footer{padding:8px 14px;border-top:1px solid #e1e5e9;background:#fff;font-size:9px;color:#7a838c;display:flex;justify-content:space-between}
+.presentation-editor-note{font-size:10px;line-height:1.5;color:#65717c;padding:10px 12px;background:#fff;border:1px dashed #cbd3db;margin-top:9px}
+@media(max-width:760px){.presentation-layout{grid-template-columns:1fr}.presentation-page-list{max-height:170px;overflow:auto}.presentation-dashboard{grid-template-columns:repeat(2,minmax(0,1fr))}.presentation-mimic{grid-column:span 2}.presentation-hero{flex-direction:column}}
