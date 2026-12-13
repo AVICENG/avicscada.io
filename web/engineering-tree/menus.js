@@ -187,7 +187,612 @@ const menuDefinitions = {
         ["FBD / Wire Sheet","open-fbd","enabled"],
         ["Program Editor","open-program","enabled"],
         ["Graphics / Mnemoschemes","open-graphics","enabled"],
+const menuDefinitions = {
+  file: {
+    ru: { label:"Файл", groups:[
+      {title:"Проект",items:[
+        ["Новый проект…",null,"disabled","Создание проекта требует Project Store command API."],
+        ["Открыть проект…","project-open","enabled"],
+        ["Закрыть проект",null,"disabled","Закрытие проекта требует безопасного завершения Project session."],
+        ["Свойства проекта",null,"disabled","Откроется после подключения Project Property Sheet."]
+      ]},
+      {title:"Station",items:[
+        ["Создать Station",null,"disabled","Создание Station выполняется через Rust Project Store."],
+        ["Открыть Station",null,"disabled","Открытие Station view будет подключено к Station workspace."],
+        ["Закрыть Station",null,"disabled","Команда требует Station session lifecycle."]
+      ]},
+      {title:"Импорт и экспорт",items:[
+        ["Импортировать конфигурацию…",null,"disabled","Импорт требует проверяемого Rust import pipeline."],
+        ["Экспортировать конфигурацию…",null,"disabled","Экспорт требует Rust artifact/export command."],
+        ["Создать резервную копию…",null,"disabled","Backup workflow ещё не подключён к Workbench."]
+      ]},
+      {title:"Сеанс",items:[["Выход из сеанса",null,"disabled","Завершение сеанса выполняется через Security Core."]]}
+    ]},
+    en: { label:"File", groups:[
+      {title:"Project",items:[
+        ["New Project…",null,"disabled","Requires the Project Store command API."],
+        ["Open Project…","project-open","enabled"],
+        ["Close Project",null,"disabled","Requires safe Project session shutdown."],
+        ["Project Properties",null,"disabled","Project Property Sheet is not connected."]
+      ]},
+      {title:"Station",items:[
+        ["Create Station",null,"disabled","Station creation is owned by the Rust Project Store."],
+        ["Open Station",null,"disabled","Station workspace is not connected."],
+        ["Close Station",null,"disabled","Requires Station session lifecycle."]
+      ]},
+      {title:"Import and Export",items:[
+        ["Import Configuration…",null,"disabled","Requires a validated Rust import pipeline."],
+        ["Export Configuration…",null,"disabled","Requires a Rust artifact/export command."],
+        ["Create Backup…",null,"disabled","Backup workflow is not connected."]
+      ]},
+      {title:"Session",items:[["Sign Out",null,"disabled","Session termination is owned by Security Core."]]}
+    ]}
+  },
+  edit: {
+    ru:{label:"Правка",groups:[
+      {title:"История изменений",items:[
+        ["Отменить",null,"disabled","Undo появится вместе с транзакционной моделью команд."],
+        ["Повторить",null,"disabled","Redo появится вместе с транзакционной моделью команд."]
+      ]},
+      {title:"Буфер обмена",items:[
+        ["Вырезать",null,"disabled","Редактирование объектов пока не подключено."],
+        ["Копировать",null,"disabled","Копирование конфигурационных узлов пока не подключено."],
+        ["Вставить",null,"disabled","Вставка требует Rust command API и проверки прав."],
+        ["Удалить",null,"disabled","Удаление требует подтверждения, revision/CAS и permission checks."]
+      ]},
+      {title:"Выбор и свойства",items:[
+        ["Выделить всё",null,"disabled","Команда зависит от активного редактора."],
+        ["Найти объект…","search-focus","enabled"],
+        ["Свойства выбранного объекта","view-property","enabled"],
+        ["Настройки Workbench",null,"disabled","Диалог настроек будет добавлен вместе с persistent preferences."]
+      ]}
+    ]},
+    en:{label:"Edit",groups:[
+      {title:"Change History",items:[
+        ["Undo",null,"disabled","Undo requires transactional command history."],
+        ["Redo",null,"disabled","Redo requires transactional command history."]
+      ]},
+      {title:"Clipboard",items:[
+        ["Cut",null,"disabled","Object editing is not connected."],
+        ["Copy",null,"disabled","Configuration-node copy is not connected."],
+        ["Paste",null,"disabled","Paste requires Rust commands and permission checks."],
+        ["Delete",null,"disabled","Delete requires confirmation, revision/CAS and permission checks."]
+      ]},
+      {title:"Selection and Properties",items:[
+        ["Select All",null,"disabled","Depends on the active editor."],
+        ["Find Object…","search-focus","enabled"],
+        ["Selected Object Properties","view-property","enabled"],
+        ["Workbench Preferences",null,"disabled","Persistent preferences dialog is not connected."]
+      ]}
+    ]}
+  },
+  view: {
+    ru:{label:"Вид",groups:[
+      {title:"Обзор системы",items:[[ "Все модули AVIC SCADA","workspace-modules","enabled" ]]},
+      {title:"Навигация и каталоги",items:[
+        ["Nav — дерево проекта","view-nav","enabled"],
+        ["Palette — библиотека компонентов","view-palette","enabled"],
+        ["Inspector — свойства объекта","view-inspector","enabled"]
+      ]},
+      {title:"Рабочие панели",items:[
+        ["Property Sheet","view-property","enabled"],
+        ["Console","view-console","enabled"],
+        ["Validation","view-validation","enabled"],
+        ["Events","view-events","enabled"],
+        ["Jobs","view-jobs","enabled"]
+      ]},
+      {title:"Обновление",items:[
+        ["Обновить дерево","project-refresh","enabled"],
+        ["Обновить Runtime","runtime-refresh","dynamic"],
+        ["Закрыть текущее представление","close-view","enabled"]
+      ]}
+    ]},
+    en:{label:"View",groups:[
+      {title:"System Overview",items:[[ "All AVIC SCADA Modules","workspace-modules","enabled" ]]},
+      {title:"Navigation and Catalogs",items:[
+        ["Nav — Project Tree","view-nav","enabled"],
+        ["Palette — Component Library","view-palette","enabled"],
+        ["Inspector — Object Properties","view-inspector","enabled"]
+      ]},
+      {title:"Workbenches",items:[
+        ["Property Sheet","view-property","enabled"],
+        ["Console","view-console","enabled"],
+        ["Validation","view-validation","enabled"],
+        ["Events","view-events","enabled"],
+        ["Jobs","view-jobs","enabled"]
+      ]},
+      {title:"Refresh",items:[
+        ["Refresh Tree","project-refresh","enabled"],
+        ["Refresh Runtime","runtime-refresh","dynamic"],
+        ["Close Current View","close-view","enabled"]
+      ]}
+    ]}
+  },
+  search: {
+    ru:{label:"Поиск",groups:[
+      {title:"Поиск объектов",items:[
+        ["Открыть рабочую область поиска…","open-search-workspace","enabled"],
+        ["Найти в дереве…","search-focus","enabled"],
+        ["Найти по имени или части имени",null,"disabled","Расширенный поиск появится после подключения фильтров Rust Tree Search."],
+        ["Найти по типу объекта",null,"disabled","Фильтр типов ещё не опубликован в Tree Search API."],
+        ["Найти по Node ID",null,"disabled","Поиск по ID будет добавлен в расширенный поиск."]
+      ]},
+      {title:"Навигация по результатам",items:[
+        ["Следующий результат","next-search-result","enabled"],
+        ["Предыдущий результат","previous-search-result","enabled"],
+        ["Очистить поиск","clear-search","enabled"]
+      ]}
+    ]},
+    en:{label:"Search",groups:[
+      {title:"Find Objects",items:[
+        ["Open Search Workspace…","open-search-workspace","enabled"],
+        ["Find in Tree…","search-focus","enabled"],
+        ["Find by Name",null,"disabled","Advanced filters are not exposed by the Rust Tree Search API yet."],
+        ["Find by Object Type",null,"disabled","Object-type filtering is not exposed yet."],
+        ["Find by Node ID",null,"disabled","ID search belongs to the advanced search workflow."]
+      ]},
+      {title:"Search Results",items:[
+        ["Next Result","next-search-result","enabled"],
+        ["Previous Result","previous-search-result","enabled"],
+        ["Clear Search","clear-search","enabled"]
+      ]}
+    ]}
+  },
+  bookmarks: {
+    ru:{label:"Закладки",groups:[
+      {title:"Объекты",items:[
+        ["Добавить выбранный объект",null,"disabled","Закладки требуют persistent user preferences."],
+        ["Добавить текущий путь",null,"disabled","Закладки путей ещё не реализованы."]
+      ]},
+      {title:"Управление",items:[
+        ["Открыть закладки",null,"disabled","Панель закладок ещё не реализована."],
+        ["Управление закладками…",null,"disabled","Управление закладками требует пользовательского хранилища."]
+      ]}
+    ]},
+    en:{label:"Bookmarks",groups:[
+      {title:"Objects",items:[
+        ["Bookmark Selected Object",null,"disabled","Bookmarks require persistent user preferences."],
+        ["Bookmark Current Path",null,"disabled","Path bookmarks are not implemented."]
+      ]},
+      {title:"Manage",items:[
+        ["Open Bookmarks",null,"disabled","Bookmarks panel is not implemented."],
+        ["Manage Bookmarks…",null,"disabled","Requires user-scoped bookmark storage."]
+      ]}
+    ]}
+  },
+  tools: {
+    ru:{label:"Инструменты",groups:[
+      {title:"Сеть и драйверы",items:[
+        ["Обнаружить устройства…","discover","dynamic"],
+        ["Менеджер драйверов","open-network","enabled"],
+        ["BACnet/IP",null,"disabled","Откройте BACnet/IP Driver в дереве для доступных действий."],
+        ["BACnet MS/TP",null,"disabled","MS/TP требует отдельного serial-port lease workflow."],
+        ["Modbus TCP",null,"disabled","Откройте Modbus TCP Driver в дереве для доступных действий."],
+        ["Modbus RTU",null,"disabled","RTU требует подтверждённого serial-port lease workflow."],
+        ["Служба последовательных портов","open-serial-service","enabled"],
+        ["Пакетные задания / Batch Jobs","open-batch-jobs","enabled"]
+      ]},
+      {title:"Инженерные редакторы",items:[
+        ["FBD / Wire Sheet","open-fbd","enabled"],
+        ["Program Editor","open-program","enabled"],
+        ["Graphics / Mnemoschemes","open-graphics","enabled"],
         ["Query / Data Explorer","open-query","enabled"],
+        ["BQL / Query Language","open-bql","enabled"],
+        ["Query Table","open-query-table","enabled"],
+        ["Smart Table / CSV / PDF","open-smart-table","enabled"],
+        ["Raster Images","open-raster","enabled"],
+        ["Поиск","open-search","enabled"],
+        ["System Database","open-system-db","enabled"],
+        ["System Index Service","open-system-index","enabled"],
+        ["Монитор системы","open-system-monitor","enabled"],
+        ["Словарь тегов","open-tag-dictionary","enabled"],
+        ["Шаблоны / Установка приложения","open-templates","enabled"],
+        ["Trends / Histories","open-history","enabled"],
+        ["Schedules","open-schedules","enabled"],
+        ["Alarms / Events","open-alarms","enabled"]
+      ]},
+      {title:"Контроль и эксплуатация",items:[
+        ["Проверить конфигурацию",null,"disabled","Validation command ещё не подключена."],
+        ["Собрать Station Artifact",null,"disabled","Artifact build command ещё не подключена."],
+        ["Развернуть Station","open-deployment","enabled"],
+        ["Пользователи и роли","open-security","enabled"],
+        ["Менеджер лицензий","open-licensing","enabled"]
+      ]}
+    ]},
+    en:{label:"Tools",groups:[
+      {title:"Network and Drivers",items:[
+        ["Discover Devices…","discover","dynamic"],
+        ["Driver Manager","open-network","enabled"],
+        ["BACnet/IP",null,"disabled","Select a BACnet/IP Driver in Nav for available actions."],
+        ["BACnet MS/TP",null,"disabled","MS/TP requires a dedicated serial-port lease workflow."],
+        ["Modbus TCP",null,"disabled","Select a Modbus TCP Driver in Nav for available actions."],
+        ["Modbus RTU",null,"disabled","RTU requires a verified serial-port lease workflow."],
+        ["Serial Port Service","open-serial-service","enabled"]
+      ]},
+      {title:"Engineering Editors",items:[
+        ["FBD / Wire Sheet","open-fbd","enabled"],
+        ["Program Editor","open-program","enabled"],
+        ["Graphics / Mnemoschemes","open-graphics","enabled"],
+const menuDefinitions = {
+  file: {
+    ru: { label:"Файл", groups:[
+      {title:"Проект",items:[
+        ["Новый проект…",null,"disabled","Создание проекта требует Project Store command API."],
+        ["Открыть проект…","project-open","enabled"],
+        ["Закрыть проект",null,"disabled","Закрытие проекта требует безопасного завершения Project session."],
+        ["Свойства проекта",null,"disabled","Откроется после подключения Project Property Sheet."]
+      ]},
+      {title:"Station",items:[
+        ["Создать Station",null,"disabled","Создание Station выполняется через Rust Project Store."],
+        ["Открыть Station",null,"disabled","Открытие Station view будет подключено к Station workspace."],
+        ["Закрыть Station",null,"disabled","Команда требует Station session lifecycle."]
+      ]},
+      {title:"Импорт и экспорт",items:[
+        ["Импортировать конфигурацию…",null,"disabled","Импорт требует проверяемого Rust import pipeline."],
+        ["Экспортировать конфигурацию…",null,"disabled","Экспорт требует Rust artifact/export command."],
+        ["Создать резервную копию…",null,"disabled","Backup workflow ещё не подключён к Workbench."]
+      ]},
+      {title:"Сеанс",items:[["Выход из сеанса",null,"disabled","Завершение сеанса выполняется через Security Core."]]}
+    ]},
+    en: { label:"File", groups:[
+      {title:"Project",items:[
+        ["New Project…",null,"disabled","Requires the Project Store command API."],
+        ["Open Project…","project-open","enabled"],
+        ["Close Project",null,"disabled","Requires safe Project session shutdown."],
+        ["Project Properties",null,"disabled","Project Property Sheet is not connected."]
+      ]},
+      {title:"Station",items:[
+        ["Create Station",null,"disabled","Station creation is owned by the Rust Project Store."],
+        ["Open Station",null,"disabled","Station workspace is not connected."],
+        ["Close Station",null,"disabled","Requires Station session lifecycle."]
+      ]},
+      {title:"Import and Export",items:[
+        ["Import Configuration…",null,"disabled","Requires a validated Rust import pipeline."],
+        ["Export Configuration…",null,"disabled","Requires a Rust artifact/export command."],
+        ["Create Backup…",null,"disabled","Backup workflow is not connected."]
+      ]},
+      {title:"Session",items:[["Sign Out",null,"disabled","Session termination is owned by Security Core."]]}
+    ]}
+  },
+  edit: {
+    ru:{label:"Правка",groups:[
+      {title:"История изменений",items:[
+        ["Отменить",null,"disabled","Undo появится вместе с транзакционной моделью команд."],
+        ["Повторить",null,"disabled","Redo появится вместе с транзакционной моделью команд."]
+      ]},
+      {title:"Буфер обмена",items:[
+        ["Вырезать",null,"disabled","Редактирование объектов пока не подключено."],
+        ["Копировать",null,"disabled","Копирование конфигурационных узлов пока не подключено."],
+        ["Вставить",null,"disabled","Вставка требует Rust command API и проверки прав."],
+        ["Удалить",null,"disabled","Удаление требует подтверждения, revision/CAS и permission checks."]
+      ]},
+      {title:"Выбор и свойства",items:[
+        ["Выделить всё",null,"disabled","Команда зависит от активного редактора."],
+        ["Найти объект…","search-focus","enabled"],
+        ["Свойства выбранного объекта","view-property","enabled"],
+        ["Настройки Workbench",null,"disabled","Диалог настроек будет добавлен вместе с persistent preferences."]
+      ]}
+    ]},
+    en:{label:"Edit",groups:[
+      {title:"Change History",items:[
+        ["Undo",null,"disabled","Undo requires transactional command history."],
+        ["Redo",null,"disabled","Redo requires transactional command history."]
+      ]},
+      {title:"Clipboard",items:[
+        ["Cut",null,"disabled","Object editing is not connected."],
+        ["Copy",null,"disabled","Configuration-node copy is not connected."],
+        ["Paste",null,"disabled","Paste requires Rust commands and permission checks."],
+        ["Delete",null,"disabled","Delete requires confirmation, revision/CAS and permission checks."]
+      ]},
+      {title:"Selection and Properties",items:[
+        ["Select All",null,"disabled","Depends on the active editor."],
+        ["Find Object…","search-focus","enabled"],
+        ["Selected Object Properties","view-property","enabled"],
+        ["Workbench Preferences",null,"disabled","Persistent preferences dialog is not connected."]
+      ]}
+    ]}
+  },
+  view: {
+    ru:{label:"Вид",groups:[
+      {title:"Обзор системы",items:[[ "Все модули AVIC SCADA","workspace-modules","enabled" ]]},
+      {title:"Навигация и каталоги",items:[
+        ["Nav — дерево проекта","view-nav","enabled"],
+        ["Palette — библиотека компонентов","view-palette","enabled"],
+        ["Inspector — свойства объекта","view-inspector","enabled"]
+      ]},
+      {title:"Рабочие панели",items:[
+        ["Property Sheet","view-property","enabled"],
+        ["Console","view-console","enabled"],
+        ["Validation","view-validation","enabled"],
+        ["Events","view-events","enabled"],
+        ["Jobs","view-jobs","enabled"]
+      ]},
+      {title:"Обновление",items:[
+        ["Обновить дерево","project-refresh","enabled"],
+        ["Обновить Runtime","runtime-refresh","dynamic"],
+        ["Закрыть текущее представление","close-view","enabled"]
+      ]}
+    ]},
+    en:{label:"View",groups:[
+      {title:"System Overview",items:[[ "All AVIC SCADA Modules","workspace-modules","enabled" ]]},
+      {title:"Navigation and Catalogs",items:[
+        ["Nav — Project Tree","view-nav","enabled"],
+        ["Palette — Component Library","view-palette","enabled"],
+        ["Inspector — Object Properties","view-inspector","enabled"]
+      ]},
+      {title:"Workbenches",items:[
+        ["Property Sheet","view-property","enabled"],
+        ["Console","view-console","enabled"],
+        ["Validation","view-validation","enabled"],
+        ["Events","view-events","enabled"],
+        ["Jobs","view-jobs","enabled"]
+      ]},
+      {title:"Refresh",items:[
+        ["Refresh Tree","project-refresh","enabled"],
+        ["Refresh Runtime","runtime-refresh","dynamic"],
+        ["Close Current View","close-view","enabled"]
+      ]}
+    ]}
+  },
+  search: {
+    ru:{label:"Поиск",groups:[
+      {title:"Поиск объектов",items:[
+        ["Открыть рабочую область поиска…","open-search-workspace","enabled"],
+        ["Найти в дереве…","search-focus","enabled"],
+        ["Найти по имени или части имени",null,"disabled","Расширенный поиск появится после подключения фильтров Rust Tree Search."],
+        ["Найти по типу объекта",null,"disabled","Фильтр типов ещё не опубликован в Tree Search API."],
+        ["Найти по Node ID",null,"disabled","Поиск по ID будет добавлен в расширенный поиск."]
+      ]},
+      {title:"Навигация по результатам",items:[
+        ["Следующий результат","next-search-result","enabled"],
+        ["Предыдущий результат","previous-search-result","enabled"],
+        ["Очистить поиск","clear-search","enabled"]
+      ]}
+    ]},
+    en:{label:"Search",groups:[
+      {title:"Find Objects",items:[
+        ["Open Search Workspace…","open-search-workspace","enabled"],
+        ["Find in Tree…","search-focus","enabled"],
+        ["Find by Name",null,"disabled","Advanced filters are not exposed by the Rust Tree Search API yet."],
+        ["Find by Object Type",null,"disabled","Object-type filtering is not exposed yet."],
+        ["Find by Node ID",null,"disabled","ID search belongs to the advanced search workflow."]
+      ]},
+      {title:"Search Results",items:[
+        ["Next Result","next-search-result","enabled"],
+        ["Previous Result","previous-search-result","enabled"],
+        ["Clear Search","clear-search","enabled"]
+      ]}
+    ]}
+  },
+  bookmarks: {
+    ru:{label:"Закладки",groups:[
+      {title:"Объекты",items:[
+        ["Добавить выбранный объект",null,"disabled","Закладки требуют persistent user preferences."],
+        ["Добавить текущий путь",null,"disabled","Закладки путей ещё не реализованы."]
+      ]},
+      {title:"Управление",items:[
+        ["Открыть закладки",null,"disabled","Панель закладок ещё не реализована."],
+        ["Управление закладками…",null,"disabled","Управление закладками требует пользовательского хранилища."]
+      ]}
+    ]},
+    en:{label:"Bookmarks",groups:[
+      {title:"Objects",items:[
+        ["Bookmark Selected Object",null,"disabled","Bookmarks require persistent user preferences."],
+        ["Bookmark Current Path",null,"disabled","Path bookmarks are not implemented."]
+      ]},
+      {title:"Manage",items:[
+        ["Open Bookmarks",null,"disabled","Bookmarks panel is not implemented."],
+        ["Manage Bookmarks…",null,"disabled","Requires user-scoped bookmark storage."]
+      ]}
+    ]}
+  },
+  tools: {
+    ru:{label:"Инструменты",groups:[
+      {title:"Сеть и драйверы",items:[
+        ["Обнаружить устройства…","discover","dynamic"],
+        ["Менеджер драйверов","open-network","enabled"],
+        ["BACnet/IP",null,"disabled","Откройте BACnet/IP Driver в дереве для доступных действий."],
+        ["BACnet MS/TP",null,"disabled","MS/TP требует отдельного serial-port lease workflow."],
+        ["Modbus TCP",null,"disabled","Откройте Modbus TCP Driver в дереве для доступных действий."],
+        ["Modbus RTU",null,"disabled","RTU требует подтверждённого serial-port lease workflow."],
+        ["Служба последовательных портов","open-serial-service","enabled"],
+        ["Пакетные задания / Batch Jobs","open-batch-jobs","enabled"]
+      ]},
+      {title:"Инженерные редакторы",items:[
+        ["FBD / Wire Sheet","open-fbd","enabled"],
+        ["Program Editor","open-program","enabled"],
+        ["Graphics / Mnemoschemes","open-graphics","enabled"],
+const menuDefinitions = {
+  file: {
+    ru: { label:"Файл", groups:[
+      {title:"Проект",items:[
+        ["Новый проект…",null,"disabled","Создание проекта требует Project Store command API."],
+        ["Открыть проект…","project-open","enabled"],
+        ["Закрыть проект",null,"disabled","Закрытие проекта требует безопасного завершения Project session."],
+        ["Свойства проекта",null,"disabled","Откроется после подключения Project Property Sheet."]
+      ]},
+      {title:"Station",items:[
+        ["Создать Station",null,"disabled","Создание Station выполняется через Rust Project Store."],
+        ["Открыть Station",null,"disabled","Открытие Station view будет подключено к Station workspace."],
+        ["Закрыть Station",null,"disabled","Команда требует Station session lifecycle."]
+      ]},
+      {title:"Импорт и экспорт",items:[
+        ["Импортировать конфигурацию…",null,"disabled","Импорт требует проверяемого Rust import pipeline."],
+        ["Экспортировать конфигурацию…",null,"disabled","Экспорт требует Rust artifact/export command."],
+        ["Создать резервную копию…",null,"disabled","Backup workflow ещё не подключён к Workbench."]
+      ]},
+      {title:"Сеанс",items:[["Выход из сеанса",null,"disabled","Завершение сеанса выполняется через Security Core."]]}
+    ]},
+    en: { label:"File", groups:[
+      {title:"Project",items:[
+        ["New Project…",null,"disabled","Requires the Project Store command API."],
+        ["Open Project…","project-open","enabled"],
+        ["Close Project",null,"disabled","Requires safe Project session shutdown."],
+        ["Project Properties",null,"disabled","Project Property Sheet is not connected."]
+      ]},
+      {title:"Station",items:[
+        ["Create Station",null,"disabled","Station creation is owned by the Rust Project Store."],
+        ["Open Station",null,"disabled","Station workspace is not connected."],
+        ["Close Station",null,"disabled","Requires Station session lifecycle."]
+      ]},
+      {title:"Import and Export",items:[
+        ["Import Configuration…",null,"disabled","Requires a validated Rust import pipeline."],
+        ["Export Configuration…",null,"disabled","Requires a Rust artifact/export command."],
+        ["Create Backup…",null,"disabled","Backup workflow is not connected."]
+      ]},
+      {title:"Session",items:[["Sign Out",null,"disabled","Session termination is owned by Security Core."]]}
+    ]}
+  },
+  edit: {
+    ru:{label:"Правка",groups:[
+      {title:"История изменений",items:[
+        ["Отменить",null,"disabled","Undo появится вместе с транзакционной моделью команд."],
+        ["Повторить",null,"disabled","Redo появится вместе с транзакционной моделью команд."]
+      ]},
+      {title:"Буфер обмена",items:[
+        ["Вырезать",null,"disabled","Редактирование объектов пока не подключено."],
+        ["Копировать",null,"disabled","Копирование конфигурационных узлов пока не подключено."],
+        ["Вставить",null,"disabled","Вставка требует Rust command API и проверки прав."],
+        ["Удалить",null,"disabled","Удаление требует подтверждения, revision/CAS и permission checks."]
+      ]},
+      {title:"Выбор и свойства",items:[
+        ["Выделить всё",null,"disabled","Команда зависит от активного редактора."],
+        ["Найти объект…","search-focus","enabled"],
+        ["Свойства выбранного объекта","view-property","enabled"],
+        ["Настройки Workbench",null,"disabled","Диалог настроек будет добавлен вместе с persistent preferences."]
+      ]}
+    ]},
+    en:{label:"Edit",groups:[
+      {title:"Change History",items:[
+        ["Undo",null,"disabled","Undo requires transactional command history."],
+        ["Redo",null,"disabled","Redo requires transactional command history."]
+      ]},
+      {title:"Clipboard",items:[
+        ["Cut",null,"disabled","Object editing is not connected."],
+        ["Copy",null,"disabled","Configuration-node copy is not connected."],
+        ["Paste",null,"disabled","Paste requires Rust commands and permission checks."],
+        ["Delete",null,"disabled","Delete requires confirmation, revision/CAS and permission checks."]
+      ]},
+      {title:"Selection and Properties",items:[
+        ["Select All",null,"disabled","Depends on the active editor."],
+        ["Find Object…","search-focus","enabled"],
+        ["Selected Object Properties","view-property","enabled"],
+        ["Workbench Preferences",null,"disabled","Persistent preferences dialog is not connected."]
+      ]}
+    ]}
+  },
+  view: {
+    ru:{label:"Вид",groups:[
+      {title:"Обзор системы",items:[[ "Все модули AVIC SCADA","workspace-modules","enabled" ]]},
+      {title:"Навигация и каталоги",items:[
+        ["Nav — дерево проекта","view-nav","enabled"],
+        ["Palette — библиотека компонентов","view-palette","enabled"],
+        ["Inspector — свойства объекта","view-inspector","enabled"]
+      ]},
+      {title:"Рабочие панели",items:[
+        ["Property Sheet","view-property","enabled"],
+        ["Console","view-console","enabled"],
+        ["Validation","view-validation","enabled"],
+        ["Events","view-events","enabled"],
+        ["Jobs","view-jobs","enabled"]
+      ]},
+      {title:"Обновление",items:[
+        ["Обновить дерево","project-refresh","enabled"],
+        ["Обновить Runtime","runtime-refresh","dynamic"],
+        ["Закрыть текущее представление","close-view","enabled"]
+      ]}
+    ]},
+    en:{label:"View",groups:[
+      {title:"System Overview",items:[[ "All AVIC SCADA Modules","workspace-modules","enabled" ]]},
+      {title:"Navigation and Catalogs",items:[
+        ["Nav — Project Tree","view-nav","enabled"],
+        ["Palette — Component Library","view-palette","enabled"],
+        ["Inspector — Object Properties","view-inspector","enabled"]
+      ]},
+      {title:"Workbenches",items:[
+        ["Property Sheet","view-property","enabled"],
+        ["Console","view-console","enabled"],
+        ["Validation","view-validation","enabled"],
+        ["Events","view-events","enabled"],
+        ["Jobs","view-jobs","enabled"]
+      ]},
+      {title:"Refresh",items:[
+        ["Refresh Tree","project-refresh","enabled"],
+        ["Refresh Runtime","runtime-refresh","dynamic"],
+        ["Close Current View","close-view","enabled"]
+      ]}
+    ]}
+  },
+  search: {
+    ru:{label:"Поиск",groups:[
+      {title:"Поиск объектов",items:[
+        ["Открыть рабочую область поиска…","open-search-workspace","enabled"],
+        ["Найти в дереве…","search-focus","enabled"],
+        ["Найти по имени или части имени",null,"disabled","Расширенный поиск появится после подключения фильтров Rust Tree Search."],
+        ["Найти по типу объекта",null,"disabled","Фильтр типов ещё не опубликован в Tree Search API."],
+        ["Найти по Node ID",null,"disabled","Поиск по ID будет добавлен в расширенный поиск."]
+      ]},
+      {title:"Навигация по результатам",items:[
+        ["Следующий результат","next-search-result","enabled"],
+        ["Предыдущий результат","previous-search-result","enabled"],
+        ["Очистить поиск","clear-search","enabled"]
+      ]}
+    ]},
+    en:{label:"Search",groups:[
+      {title:"Find Objects",items:[
+        ["Open Search Workspace…","open-search-workspace","enabled"],
+        ["Find in Tree…","search-focus","enabled"],
+        ["Find by Name",null,"disabled","Advanced filters are not exposed by the Rust Tree Search API yet."],
+        ["Find by Object Type",null,"disabled","Object-type filtering is not exposed yet."],
+        ["Find by Node ID",null,"disabled","ID search belongs to the advanced search workflow."]
+      ]},
+      {title:"Search Results",items:[
+        ["Next Result","next-search-result","enabled"],
+        ["Previous Result","previous-search-result","enabled"],
+        ["Clear Search","clear-search","enabled"]
+      ]}
+    ]}
+  },
+  bookmarks: {
+    ru:{label:"Закладки",groups:[
+      {title:"Объекты",items:[
+        ["Добавить выбранный объект",null,"disabled","Закладки требуют persistent user preferences."],
+        ["Добавить текущий путь",null,"disabled","Закладки путей ещё не реализованы."]
+      ]},
+      {title:"Управление",items:[
+        ["Открыть закладки",null,"disabled","Панель закладок ещё не реализована."],
+        ["Управление закладками…",null,"disabled","Управление закладками требует пользовательского хранилища."]
+      ]}
+    ]},
+    en:{label:"Bookmarks",groups:[
+      {title:"Objects",items:[
+        ["Bookmark Selected Object",null,"disabled","Bookmarks require persistent user preferences."],
+        ["Bookmark Current Path",null,"disabled","Path bookmarks are not implemented."]
+      ]},
+      {title:"Manage",items:[
+        ["Open Bookmarks",null,"disabled","Bookmarks panel is not implemented."],
+        ["Manage Bookmarks…",null,"disabled","Requires user-scoped bookmark storage."]
+      ]}
+    ]}
+  },
+  tools: {
+    ru:{label:"Инструменты",groups:[
+      {title:"Сеть и драйверы",items:[
+        ["Обнаружить устройства…","discover","dynamic"],
+        ["Менеджер драйверов","open-network","enabled"],
+        ["BACnet/IP",null,"disabled","Откройте BACnet/IP Driver в дереве для доступных действий."],
+        ["BACnet MS/TP",null,"disabled","MS/TP требует отдельного serial-port lease workflow."],
+        ["Modbus TCP",null,"disabled","Откройте Modbus TCP Driver в дереве для доступных действий."],
+        ["Modbus RTU",null,"disabled","RTU требует подтверждённого serial-port lease workflow."],
+        ["Служба последовательных портов","open-serial-service","enabled"],
+        ["Пакетные задания / Batch Jobs","open-batch-jobs","enabled"]
+      ]},
+      {title:"Инженерные редакторы",items:[
+        ["FBD / Wire Sheet","open-fbd","enabled"],
+        ["Program Editor","open-program","enabled"],
+        ["Graphics / Mnemoschemes","open-graphics","enabled"],
+        ["Query / Data Explorer","open-query","enabled"],
+        ["BQL / Query Language","open-bql","enabled"],
         ["Query Table","open-query-table","enabled"],
         ["Smart Table / CSV / PDF","open-smart-table","enabled"],
         ["Raster Images","open-raster","enabled"],
@@ -224,6 +829,7 @@ const menuDefinitions = {
         ["Program Editor","open-program","enabled"],
         ["Graphics / Mnemoschemes","open-graphics","enabled"],
         ["Query / Data Explorer","open-query","enabled"],
+        ["BQL / Query Language","open-bql","enabled"],
         ["Query Table","open-query-table","enabled"],
         ["Smart Table / CSV / PDF","open-smart-table","enabled"],
         ["Raster Images","open-raster","enabled"],
@@ -349,10 +955,11 @@ function runMenuAction(action){
       menuStatus(menuLanguage()==="ru"?"Рабочая область поиска открыта; Quick Search готов к вводу.":"Search Workspace is open; Quick Search is ready.");
       break;
     }
-    case "open-batch-jobs": case "open-serial-service": case "open-query": case "open-query-table": case "open-smart-table": case "open-system-index": case "open-raster": case "open-program": case "open-graphics": case "open-history": case "open-schedules": case "open-alarms": case "open-network": case "open-security": case "open-licensing": case "open-deployment": {
+    case "open-bql": case "open-batch-jobs": case "open-serial-service": case "open-query": case "open-query-table": case "open-smart-table": case "open-system-index": case "open-raster": case "open-program": case "open-graphics": case "open-history": case "open-schedules": case "open-alarms": case "open-network": case "open-security": case "open-licensing": case "open-deployment": {
       const catalog={
         "open-serial-service":["module-serial","Serial Port Service","Serial Port Service","Niagara serial-rt defines the serial service and channel parameters. serial-wb adds FlowControlModeFE, a Workbench property editor for SerialFlowControlMode—not a standalone port manager. AVIC maps this to the Property Sheet; allowed modes must come from Rust Serial Service and selected-adapter capabilities. The Rust Supervisor retains exclusive physical-port lease ownership for BACnet MS/TP and Modbus RTU. The port manager and API are not connected yet.","Niagara serial-rt defines ISerialService and ISerialPort, baud rate, data bits, parity, stop bits, flow control and SerialHelper. In AVIC the Rust Supervisor exclusively grants and revokes physical-port leases; BACnet MS/TP and Modbus RTU share this lifecycle. The port manager and API are not connected yet.","Serial / serial-rt + serial-wb"],
-        "open-query":["module-query","Query / Data Explorer","Query / Data Explorer","Query / Data Explorer использует типизированный контракт Niagara query-rt. В AVIC требуется Rust Query Engine над канонической моделью; экран, сохранённые запросы и API ещё не подключены.","Query / Data Explorer follows the typed Niagara query-rt contract. AVIC requires a Rust Query Engine over the canonical model; the screen, saved queries and API are not connected yet.","Query / Data Explorer"],
+"open-bql":["module-bql","BQL / Query Language","BQL / Query Language","Niagara bql-rt declares BqlEngine on ComponentSpace and HistorySpace, BqlScheme with the bql: ORD scheme, local and FOX resolvers, Select/Path/Extent/Top, typed filter agents, ProjectionTable, ObjectTable, DistinctTable, AggregateTable and TopTable. It also declares Avg/Count/Max/Min/Sum and DynamicTimeRange. AVIC maps this to a constrained query-language layer compiled into the typed Rust query-rt AST/plan; permissions and data access remain in Rust. No arbitrary SQL, browser filesystem/socket access or user-code execution. The parser, resolver and editor are not connected yet.","Niagara bql-rt defines BqlEngine, the bql: scheme, Select/Path/Extent, typed filters, result table forms, aggregate functions and dynamic time ranges. AVIC maps this to a constrained language compiled into the typed Rust query-rt AST/plan; execution and authorization stay in Rust. The parser, resolver and editor are not connected yet.","BQL / bql-rt"],
+                "open-query":["module-query","Query / Data Explorer","Query / Data Explorer","Query / Data Explorer использует типизированный контракт Niagara query-rt. В AVIC требуется Rust Query Engine над канонической моделью; экран, сохранённые запросы и API ещё не подключены.","Query / Data Explorer follows the typed Niagara query-rt contract. AVIC requires a Rust Query Engine over the canonical model; the screen, saved queries and API are not connected yet.","Query / Data Explorer"],
         "open-query-table":["module-query-table","Query Table","Query Table","Query Table использует контракт Niagara queryTable-wb: источник, свойства, колонки, конфигурация и просмотр результата, добавление таблицы на страницу и пакетное редактирование. В AVIC рабочая таблица будет читать типизированные запросы через Rust Query Engine; UI и API ещё не подключены.","Query Table follows Niagara queryTable-wb: source, properties, columns, configuration and result viewing, page insertion and batch editing. AVIC will read typed queries through the Rust Query Engine; UI and API are not connected yet.","Query Table / queryTable-wb"],
         "open-smart-table":["module-smart-table","Smart Table Framework","Smart Table Framework","Niagara smartTableHx-wb defines Smart and Collection Table views, HxFieldSheet, typed filters, tabbed views and CSV/PDF export. AVIC maps this to one reusable Table Framework shared by Query, Points, Alarms, History and Navigator. The Rust-backed data provider, permission-checked field editing and export pipeline are not connected yet.","Niagara smartTableHx-wb defines Smart and Collection Table views, HxFieldSheet, typed filters, tabbed views and CSV/PDF export. AVIC maps this to one reusable Table Framework shared by Query, Points, Alarms, History and Navigator. The Rust-backed data provider, permission-checked field editing and export pipeline are not connected yet.","Smart Table / smartTableHx-wb"],
         "open-templates":["module-templates","Templates / Application Templates","Шаблоны","Niagara template-rt defines TemplateService, ApplicationService, TemplateConfig/Values/State/Info, ConfigBinding, PasswordBinding, TemplateChannel/RelationInfo, NTPL file abstractions, MemoryFileSpace/MemoryScheme, InstallApplicationTemplateJob and UpgradeApplicationTemplateJob. template-wb confirms TemplateSideBarNavTree, TemplateManager, TemplateBogEditor, TemplateConfigEditor, TemplateRelationEditor, TemplateIOEditor, TemplatePxEditor, TemplateHistoryDialog, duplicate/options dialogs, TemplateDeployProgressDialog, TagTable/TemplateTagChooser and input/output/tag-group selection dialogs. WbDeployableNtplFile supports deployable .ntpl/.napl files and a file context-menu agent; dependencies include Wire Sheet, PX Editor and Backup. AVIC maps this to one Rust Template Service and integrated HTML5 Template Workbench with library/tree, structure/configuration/relation/I-O editors, FBD/Graphics integration, history, duplication, tags and staged deployment. PasswordBinding resolves only to SecretStore references. TemplateManager and TemplateView agents declare requiredPermissions metadata for read access; installation/mutation still require separate explicit Security Core authorization. AVIC API, package format, installer and full UI are not connected yet.","Niagara template-rt defines TemplateService, ApplicationService, TemplateConfig/Values/State/Info, ConfigBinding, PasswordBinding, TemplateChannel/RelationInfo, NTPL file abstractions, MemoryFileSpace/MemoryScheme and install/upgrade jobs. template-wb confirms TemplateSideBar/NavTree, TemplateManager, BOG/Config/Relation/IO editors, PX editor/view, history, duplicate/options dialogs, deploy progress, TagTable/TemplateTagChooser and input/output/tag-group selection dialogs. Deployable files use .ntpl/.napl and have a file context-menu agent; dependencies include Wire Sheet, PX Editor and Backup. AVIC maps this to one Rust Template Service and integrated HTML5 Template Workbench with library/tree, structure/configuration/relation/I-O editors, FBD/Graphics integration, history, duplication, tags and staged deployment. PasswordBinding resolves only to SecretStore references. TemplateManager and TemplateView declare read permission on their agents; installation/mutation still require separate explicit Security Core authorization. AVIC API, package format, installer and full UI are not connected yet.","Templates / template-rt"],
