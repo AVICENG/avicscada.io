@@ -415,14 +415,14 @@ async function openProject(projectId) {
   const epoch = beginViewTransition();
   state.projectId=projectId.trim();state.selected=null;document.dispatchEvent(new CustomEvent("avic:node-selected",{detail:{node:null}}));document.dispatchEvent(new CustomEvent("avic:project-changed",{detail:{projectId:state.projectId}}));state.searchActive=false;state.runtimeByStation.clear();state.nodes.clear();state.expanded.clear();
   $("project-id").value=state.projectId;
-  $("tree-root").replaceChildren();$("detail-title").textContent="Property Sheet";$("detail-subtitle").textContent=state.projectId?"Project: "+state.projectId:"Выберите Project";$("current-path").textContent=state.projectId;$("detail-content").replaceChildren();$("inspector-content").replaceChildren();$("quick-search").disabled=true;
+  $("tree-root").replaceChildren();$("detail-title").textContent="Property Sheet";$("detail-subtitle").textContent=state.projectId?"Project: "+state.projectId:"Выберите Project";$("current-path").textContent=state.projectId;$("detail-content").replaceChildren();$("inspector-content").replaceChildren();$("quick-search").disabled=true;$("run-quick-search").disabled=true;
   if(!state.projectId){setStatus("Введите Project ID для подключения к Rust API");return;}
   setStatus("Загрузка конфигурационного дерева…");
   try {
     const page=await getJson(makeTreeUrl(`project/${state.projectId}`));
     if (!isCurrentView(epoch)) return;
     for(const node of page.nodes)createNodeRow(node,$("tree-root"));
-    $("quick-search").disabled=false;
+    $("quick-search").disabled=false;$("run-quick-search").disabled=false;
     setStatus(`Project ${state.projectId} · ${page.total} корневых узлов`,true);
   } catch(error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); }
 }
@@ -445,7 +445,24 @@ document.querySelectorAll(".bottom-tab").forEach(tab=>tab.addEventListener("clic
   document.querySelectorAll(".bottom-tab").forEach(item=>item.classList.toggle("active",item===tab));
   $("console-content").textContent=bottomMessages[tab.dataset.bottom]||bottomMessages.console;
 }));
-$("quick-search").addEventListener("keydown",event=>{ if(event.key==="Enter"){event.preventDefault();runTreeSearch(event.currentTarget.value);} if(event.key==="Escape"){event.currentTarget.value="";openProject(state.projectId);} });
+const quickSearch=$("quick-search");
+const runQuickSearch=$("run-quick-search");
+const clearQuickSearch=$("clear-quick-search");
+function submitQuickSearch(){if(!quickSearch?.disabled)runTreeSearch(quickSearch.value);}
+runQuickSearch?.addEventListener("click",submitQuickSearch);
+clearQuickSearch?.addEventListener("click",()=>{
+  if(quickSearch)quickSearch.value="";
+  if(state.searchActive)openProject(state.projectId);
+  else quickSearch?.focus();
+});
+quickSearch?.addEventListener("keydown",event=>{
+  if(event.key==="Enter"){event.preventDefault();submitQuickSearch();}
+  if(event.key==="Escape"){
+    event.preventDefault();quickSearch.value="";
+    if(state.searchActive)openProject(state.projectId);
+    else quickSearch.blur();
+  }
+});
 document.addEventListener("pointerdown",event=>{if(!event.target.closest("#tree-context-menu")&&!event.target.closest(".tree-row-menu"))hideContextMenu();});
 document.addEventListener("keydown",event=>{if(event.key==="Escape")hideContextMenu();});
 
