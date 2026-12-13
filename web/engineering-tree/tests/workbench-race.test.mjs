@@ -194,11 +194,16 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await page.waitForFunction(() => document.querySelectorAll("#tree-root .tree-row").length > 0 || /ошибка|HTTP/i.test(document.querySelector("#status-message")?.textContent || ""), null, { timeout: 5000 }).catch(async () => { assert.fail(`Project root did not load; status=${await page.locator("#status-message").innerText()}; errors=${pageErrors.join(" | ")}`); });
     assert.ok(await page.locator("#tree-root .tree-row").count(), `Alpha root must load; status=${await page.locator("#status-message").innerText()}; errors=${pageErrors.join(" | ")}`);
 
-    // The integrated module overview is reachable from the View menu and exposes real integration states.
+    // The module catalog is directly reachable from the Workbench toolbar and remains available in View.
+    await page.locator("#open-module-catalog").click();
+    await expectText(page.locator("#detail-content"), /FBD \/ Wire Sheet/);
+    assert.equal(await page.locator("#detail-content .module-card").count(), 50, "all 50 registered Workbench modules must be visible in the shared catalog");
+    await expectText(page.locator("#detail-content"), /Graphics \/ Mnemoschemes/);
+    await expectText(page.locator("#detail-content"), /Users \/ Roles/);
+    await expectText(page.locator("#detail-content"), /Licensing/);
     await page.locator('[data-menu="view"]').click();
     await expectText(page.locator(".menu-popup:not([hidden])"), /Все модули AVIC SCADA/);
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({ hasText: "Все модули AVIC SCADA" }).click();
-    await expectText(page.locator("#detail-content"), /FBD \/ Wire Sheet/);
     await expectText(page.locator("#detail-content"), /Program Editor/);
     await expectText(page.locator("#detail-content"), /Query \/ Data Explorer/);
     await expectText(page.locator("#detail-content"), /QueryEngine/);
