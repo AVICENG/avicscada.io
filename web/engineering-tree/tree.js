@@ -3,6 +3,7 @@ import { iconFor, labelFor, nodePath, stationKey } from "./tree-model.js";
 import { createEngineeringTreeApi } from "./tree-api.js";
 import { renderInspector } from "./inspector.js";
 import { createPropertySheetRenderer } from "./property-sheet.js";
+import { createTreeContextMenu } from "./tree-interactions.js";
 import { createTreeNodeRow, updateTreeNodeLive } from "./tree-renderer.js";
 
 const $ = (id) => document.getElementById(id);
@@ -28,6 +29,15 @@ const propertySheet = createPropertySheetRenderer({
   loadDriverInterface,
   renderDiscoveryObservation
 });
+const treeContextMenu = createTreeContextMenu({
+  getElement: $,
+  state,
+  nodePath,
+  selectNode,
+  toggleNode,
+  setStatus
+});
+const { hideContextMenu, showContextMenu } = treeContextMenu;
 function beginViewTransition() {
   state.activeController?.abort();
   state.activeController = new AbortController();
@@ -103,33 +113,6 @@ async function revealDiscoveryInbox(projectId,appId,stationId) {
   await expandTreeNode(applicationNode);
   await expandTreeNode(stationNode);
   await expandTreeNode(stationNode+"/discovery-inbox");
-}
-function hideContextMenu() {
-  const menu=$("tree-context-menu"); menu.hidden=true; menu.replaceChildren();
-}
-async function copyText(value) {
-  try { await navigator.clipboard.writeText(value); setStatus("Скопировано в буфер обмена"); }
-  catch (_) {
-    const field=document.createElement("textarea"); field.value=value; field.style.position="fixed"; field.style.opacity="0"; document.body.append(field); field.select();
-    const ok=document.execCommand("copy"); field.remove(); setStatus(ok?"Скопировано в буфер обмена":"Браузер запретил копирование");
-  }
-}
-function showContextMenu(node,row,x,y) {
-  const menu=$("tree-context-menu"); menu.replaceChildren();
-  const addAction=(label,run)=>{
-    const button=document.createElement("button"); button.type="button"; button.setAttribute("role","menuitem"); button.textContent=label;
-    button.addEventListener("click",async()=>{hideContextMenu();await run();}); menu.append(button);
-  };
-  addAction("Открыть Property Sheet",()=>selectNode(node,row));
-  if(node.has_children) addAction(state.expanded.has(node.node_id)?"Свернуть":"Раскрыть",()=>toggleNode(node,row.parentElement,row,row.querySelector(".twisty")));
-  const separator=document.createElement("div"); separator.className="menu-separator"; menu.append(separator);
-  addAction("Копировать Node ID",()=>copyText(node.node_id));
-  addAction("Копировать путь объекта",()=>copyText(nodePath(node,state.nodes)));
-  menu.hidden=false;
-  const bounds=menu.getBoundingClientRect();
-  menu.style.left=`${Math.max(6,Math.min(x||8,window.innerWidth-bounds.width-6))}px`;
-  menu.style.top=`${Math.max(6,Math.min(y||8,window.innerHeight-bounds.height-6))}px`;
-  menu.querySelector("button")?.focus();
 }
 function selectNode(node,row) {
   const selectionEpoch = ++state.selectionEpoch;
