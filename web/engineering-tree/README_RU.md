@@ -638,6 +638,21 @@ The descriptor declares station file-read permissions for paths named `/dev/mstp
 
 **Evidence boundary:** this Runtime descriptor confirms the named override, utility-point, metric and message-tap types and their Niagara permission declarations. It does not establish detailed algorithms, screen layouts, data units, capture format or AVIC implementation. No `bacnetUtil-wb` or `bacnetUtil-ux` descriptor was supplied, so dedicated Niagara Workbench/UX managers are unknown.
 
+## Niagara `bacnetAlarmRouter-rt` → AVIC BACnet Alarm Routing
+
+The supplied Niagara Europe descriptor (4.7.5) declares four types:
+
+- `BacnetAlarmClassReassigner`
+- `CustomBacnetEventProcessor`
+- `NCAlarmClassReassign`
+- `RoundRobinCollector`
+
+Dependencies on `alarm-rt`, `bacnet-rt`, `driver-rt`, `control-rt` and `history-rt` place this module in the BACnet alarm/event and history pipeline. Its description explicitly concerns reassignment of alarm classes for received BACnet alarms. `RoundRobinCollector` indicates a trend-collection surface, but the descriptor does not specify its sampling algorithm or prove how it is connected to the alarm processors.
+
+The XML does not disclose class-mapping rules, precedence, event ordering, the behavior of `NCAlarmClassReassign`, collector interval/buffering, backpressure, retry or delivery guarantees. The station permission group `LOGGING` is a Niagara permission requirement for the reassigner; it is not an AVIC authorization grant.
+
+**AVIC mapping:** integrate the functions into the existing BACnet Event → Rust Alarm/Event Service → History pipeline. Do not create another BACnet driver, network branch or parallel alarm subsystem. Class/routing changes require Rust Security Core authorization, scoped preview, explicit confirmation and audit. Trend collection must use bounded queues, explicit sampling policy, quality propagation and backpressure behavior. Treat the converter/processor names as declared extension points, not proof of AVIC implementation.
+
 ## Niagara `bacnet-rt` → AVIC BACnet Core Runtime Contract
 
 The supplied descriptor is Niagara `bacnet-rt` (Niagara 4.7.110.26, runtime profile `rt`), described as **Niagara BACnet Driver**. This is the shared BACnet foundation, not the OWS or AWS profile itself.
