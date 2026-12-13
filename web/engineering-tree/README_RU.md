@@ -4,6 +4,10 @@
 
 ## Назначение
 
+Workbench включает единый обзор модулей AVIC SCADA (`workspace.js`), открываемый через Вид → Все модули AVIC SCADA. Он группирует инженерную основу, редакторы Station и эксплуатационные модули, показывает фактический уровень подключения и ведёт к существующим панелям Nav / Palette. Для отсутствующих редакторов явно отображается состояние интеграции; обзор не подменяет FBD, Graphics, History, Schedule, Alarm, Security, Licensing или Deployment рабочими макетами и не выдаёт их за готовые функции.
+
+
+
 Это отдельный HTML/CSS/JavaScript consumer для Rust Engineering API. Он не импортирует Python, не вызывает Python endpoints и не содержит runtime execution logic.
 
 - Конфигурационное дерево читает через `GET /api/v1/projects/{project_id}/tree/children`.
@@ -30,10 +34,11 @@ Frontend разделён на независимые модули:
 - `tree-interactions.js` — контекстное меню Navigator и clipboard; выбор узла, раскрытие дерева и статус передаются через callbacks, модуль не владеет моделью.
 - `tree-renderer.js` — формирует строки Navigator и обновляет live-значения; state и handlers получает через dependency injection.
 - `menus.js` — верхние раскрывающиеся меню, RU/EN подписи и безопасные состояния команд.
+- `workspace.js` — единый каталог модулей SCADA с группировкой и фактическими статусами подключения; не содержит фиктивных редакторов.
 - `tree.js` — Navigator state, tree interactions, selection и асинхронные операции; передаёт отображение Property Sheet отдельному модулю.
 - `shell.js` — Workbench shell language preferences and resizable dock layout.
 
-Rust Engineering Host включает их в бинарную сборку через `include_str!` и монтирует маршруты `/`, `/tree.css`, `/tree.js`, `/shell.js`, `/tree-model.js`, `/tree-api.js`, `/inspector.js`, `/tree-renderer.js`, `/menus.js`, `/property-sheet.js`, `/tree-interactions.js`. Эти маршруты проходят через общий Host authentication middleware и audit chain вместе с Engineering API. Ответы задают MIME-типы, CSP, `no-cache` и `nosniff`. Браузер обращается к API same-origin; CORS не открывается.
+Rust Engineering Host включает их в бинарную сборку через `include_str!` и монтирует маршруты `/`, `/tree.css`, `/tree.js`, `/shell.js`, `/workspace.js`, `/tree-model.js`, `/tree-api.js`, `/inspector.js`, `/tree-renderer.js`, `/menus.js`, `/property-sheet.js`, `/tree-interactions.js`. Эти маршруты проходят через общий Host authentication middleware и audit chain вместе с Engineering API. Ответы задают MIME-типы, CSP, `no-cache` и `nosniff`. Браузер обращается к API same-origin; CORS не открывается.
 
 Ограничение: `EngineeringHost::serve()` уже реализован как библиотечный метод, но отдельный production executable/launcher и конкретная реализация `EngineeringAuthenticator`, связанная с Security Core session/token validation, ещё не подтверждены. Поэтому пока нельзя объявлять Workbench доступным как готовую службу.
 
