@@ -74,3 +74,22 @@ body.is-resizing-y{cursor:row-resize!important;user-select:none!important}
 .module-detail-note strong{font-size:11px;color:#303740}
 .module-detail-note p{margin:5px 0 0;font-size:10px;color:#68717b;line-height:1.5}
 @media(max-width:760px){.module-overview{grid-template-columns:1fr}.module-summary{justify-content:flex-start}.module-grid{grid-template-columns:1fr}}
+
+
+/* Multi-view Workbench tab strip and module editor surface */
+.view-tabs{min-width:0}
+.view-tab-list{display:flex;align-items:stretch;gap:0;min-width:0;overflow-x:auto;scrollbar-width:thin}
+.view-tab-list .view-tab{height:29px;min-width:116px;max-width:220px;flex:none;display:flex;align-items:center;gap:0;padding:0 0 0 9px;background:#eef0f2;border-top:2px solid transparent;border-right:1px solid #d5d9dd}
+.view-tab-list .view-tab.active{background:#fff;border-top-color:#69737e;color:#252b32}
+.view-tab-select{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;border:0;background:transparent;padding:0 7px 0 0;color:inherit;font:inherit;font-size:10px;cursor:pointer}
+.view-tab-close{width:23px;height:23px;flex:none;border:0;background:transparent;color:#858d96;font-size:14px;cursor:pointer}
+.view-tab-close:hover{background:#e4e7ea;color:#303740}
+.editor-status-surface{max-width:900px;margin:12px auto;padding:24px 26px;border:1px solid #d9dde1;background:#fbfcfc;min-height:260px}
+.editor-status-eyebrow{font-size:9px;letter-spacing:.09em;text-transform:uppercase;color:#87909a}
+.editor-status-surface h2{margin:10px 0 12px;font-size:17px;font-weight:600;color:#2c333b}
+.editor-status-state{display:inline-block;padding:4px 7px;border:1px solid #e3d9c4;background:#faf6ec;color:#806b3d;font-size:9px}
+.editor-status-surface>p{max-width:650px;margin:15px 0 22px;color:#626c76;font-size:11px;line-height:1.65}
+.editor-contract{display:grid;grid-template-columns:150px minmax(0,1fr);max-width:560px;margin:0;border-top:1px solid #e3e6e9}
+.editor-contract dt,.editor-contract dd{margin:0;padding:9px 7px;border-bottom:1px solid #e3e6e9;font-size:10px}
+.editor-contract dt{color:#7b848d}.editor-contract dd{color:#3b434c}
+@media(max-width:700px){.view-tab-list .view-tab{min-width:95px;max-width:150px}.editor-status-surface{padding:16px;margin:6px}}
