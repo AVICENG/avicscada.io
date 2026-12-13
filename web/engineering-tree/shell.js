@@ -13,7 +13,7 @@ export const workbenchI18n = {
     refreshRuntime:"Обновить Runtime", bottom:["Консоль","Проверка","События","Задачи"],
     search:"Поиск объектов…", emptyTitle:"Рабочая область пуста", emptyBody:"Выберите объект в дереве навигации, чтобы открыть его свойства.",
     noSelection:"Объект не выбран", inspectorHint:"Сведения об объекте и его конфигурации.",
-    language:"EN", navResize:"Изменить ширину дерева", inspectorResize:"Изменить ширину инспектора", bottomResize:"Изменить высоту нижней панели",
+    openModules:"Модули", language:"EN", navResize:"Изменить ширину дерева", inspectorResize:"Изменить ширину инспектора", bottomResize:"Изменить высоту нижней панели",
     discoverDevices:"Обнаружить устройства · только чтение", discoverRunning:"Идёт обнаружение…", retryDiscovery:"Повторить обнаружение",
     discoverBacnetHint:"BACnet/IP Who-Is/I-Am. Кандидаты появятся в Discovery Inbox; конфигурация станции не изменяется.",
     discoverModbusHint:"Проба Modbus только на чтение: FC03, адрес 0, 2 регистра, основной Unit ID драйвера. Записи в устройство нет.",
@@ -32,7 +32,7 @@ export const workbenchI18n = {
     refreshRuntime:"Refresh Runtime", bottom:["Console","Validation","Events","Jobs"],
     search:"Search objects…", emptyTitle:"Workspace is empty", emptyBody:"Select an object in the navigation tree to open its Property Sheet.",
     noSelection:"No object selected", inspectorHint:"Object details and configuration.",
-    language:"RU", navResize:"Resize navigation tree", inspectorResize:"Resize inspector", bottomResize:"Resize bottom panel",
+    openModules:"Modules", language:"RU", navResize:"Resize navigation tree", inspectorResize:"Resize inspector", bottomResize:"Resize bottom panel",
     discoverDevices:"Discover devices · read only", discoverRunning:"Discovery running…", retryDiscovery:"Retry Discovery",
     discoverBacnetHint:"BACnet/IP Who-Is/I-Am. Candidates appear in Discovery Inbox; Station configuration is unchanged.",
     discoverModbusHint:"Read-only Modbus probe: FC03, address 0, 2 registers, the driver's configured primary Unit ID. No device writes are performed.",
@@ -53,6 +53,7 @@ function applyWorkbenchLanguage(language) {
   document.querySelectorAll(".menubar .menu-label").forEach((node,index)=>{ if(t.menus[index]) node.textContent=t.menus[index]; });
   const setText=(id,value)=>{const node=$(id);if(node)node.textContent=value;};
   setText("language-toggle",t.language);
+  setText("open-module-catalog",t.openModules);
   setText("toolbar-network",t.network);
   setText("current-path",t.currentProject);
   setText("view-mode-label",t.viewMode);
@@ -151,4 +152,5 @@ function installWorkbenchSplitter(id, axis, cssVariable, min, max, direction) {
 installWorkbenchSplitter("nav-resize-handle","x","--nav-width",180,520,1);
 installWorkbenchSplitter("inspector-resize-handle","x","--inspector-width",190,520,-1);
 installWorkbenchSplitter("bottom-resize-handle","y","--bottom-height",72,320,1);
+$("open-module-catalog")?.addEventListener("click",()=>document.dispatchEvent(new CustomEvent("avic:open-modules")));
 applyWorkbenchLanguage(workbenchLanguage);
