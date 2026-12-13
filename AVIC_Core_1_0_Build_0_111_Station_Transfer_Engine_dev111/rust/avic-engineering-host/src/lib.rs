@@ -302,6 +302,7 @@ impl EngineeringHost {
             .route("/workspace.js", get(workbench_workspace_script))
             .route("/view-manager.js", get(workbench_view_manager_script))
             .route("/fbd-editor.js", get(workbench_fbd_editor_script))
+            .route("/presentation.js", get(workbench_presentation_script))
         .layer(middleware::from_fn_with_state(
             HostMiddlewareState {
                 authenticator: self.authenticator.clone(),
@@ -338,6 +339,7 @@ const WORKBENCH_TREE_INTERACTIONS_JS: &str = include_str!("../../../../web/engin
 const WORKBENCH_WORKSPACE_JS: &str = include_str!("../../../../web/engineering-tree/workspace.js");
 const WORKBENCH_VIEW_MANAGER_JS: &str = include_str!("../../../../web/engineering-tree/view-manager.js");
 const WORKBENCH_FBD_EDITOR_JS: &str = include_str!("../../../../web/engineering-tree/fbd-editor.js");
+const WORKBENCH_PRESENTATION_JS: &str = include_str!("../../../../web/engineering-tree/presentation.js");
 
 async fn workbench_index() -> Response {
     workbench_asset(WORKBENCH_HTML, "text/html; charset=utf-8")
@@ -393,6 +395,10 @@ async fn workbench_view_manager_script() -> Response {
 
 async fn workbench_fbd_editor_script() -> Response {
     workbench_asset(WORKBENCH_FBD_EDITOR_JS, "text/javascript; charset=utf-8")
+}
+
+async fn workbench_presentation_script() -> Response {
+    workbench_asset(WORKBENCH_PRESENTATION_JS, "text/javascript; charset=utf-8")
 }
 
 fn workbench_asset(content: &'static str, content_type: &'static str) -> Response {
