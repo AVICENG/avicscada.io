@@ -58,3 +58,5 @@
 - The browser smoke test builds the native Modbus TCP simulator and verifies the simulator→browser value path; it explicitly does **not** verify C Worker→Rust Runtime admission or production driver integration.
 - End-user page preview is still marked demo/sample and Publish remains disabled until Rust page publish/deployment APIs are implemented.
 - No code was merged to `main`; UI branch remains separate. No Niagara 5 compliance readiness percentages were increased on main.
+
+- Follow-up Rust source inspection: `web_application.rs` already provides a typed Site/Folder/Page and PageElement contract plus validation/immutable publication payload creation, but persistence, RBAC, HTTP API and Published Runtime are not implemented in that module. `station_tree_api.rs` does not yet project this WebApplicationDocument; `station_model.rs` still has no Services/History/Alarms/Schedules model. This is the next concrete backend integration slice; keep the HTML5 preview labelled demo until the store/API/runtime chain is connected.
