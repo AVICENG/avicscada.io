@@ -458,6 +458,15 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /does not reveal its API, editor, script model, sandbox/i);
     await expectText(page.locator("#detail-content"), /automation logic.*Rust Station Runtime/i);
     await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
+    const bajaUiCard = page.locator(".module-card").filter({hasText:"Niagara UI Framework"});
+    await expectText(bajaUiCard, /MenuBar/);
+    await expectText(bajaUiCard, /ResponsivePane/);
+    await expectText(bajaUiCard, /TreeTable/);
+    await expectText(bajaUiCard, /ValueBinding/);
+    await bajaUiCard.locator(".module-open").click();
+    await expectText(page.locator("#detail-content"), /native HTML\/CSS\/JavaScript/i);
+    await expectText(page.locator("#detail-content"), /do not port Niagara Java\/Swing\/JavaFX/i);
+    await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
     const bajaCard = page.locator(".module-card").filter({hasText:"Niagara Platform Foundation"});
     await expectText(bajaCard, /NavRoot/);
     await expectText(bajaCard, /JobService/);
