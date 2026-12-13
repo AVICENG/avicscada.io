@@ -464,6 +464,9 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await bajauxRuntimeCard.locator(".module-open").click();
     await expectText(page.locator("#detail-content"), /typed Object Reference Resolver/i);
     await expectText(page.locator("#detail-content"), /does not disclose the resolver algorithm/i);
+    await expectText(page.locator("#detail-content"), /WbWebWidgetServlet/);
+    await expectText(page.locator("#detail-content"), /\/webwidget\/\*/);
+    await expectText(page.locator("#detail-content"), /same-origin Rust Host/i);
     await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
     const bajaUiCard = page.locator(".module-card").filter({hasText:"Niagara UI Framework"});
     await expectText(bajaUiCard, /MenuBar/);
