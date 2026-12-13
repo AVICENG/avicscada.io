@@ -279,6 +279,29 @@ The `search-wb` descriptor adds the Workbench integration layer above `search-ux
 AVIC maps `FxQuickSearch` to the always-available HTML5 Quick Search in the Workbench shell, and `SearchSideBar` to a dockable results panel shared by Navigator and engineering editors. The current implementation has Quick Search, a Search Workspace and a docked Search Results sidebar backed by the Rust Tree Search API. Cross-domain providers remain unimplemented. Niagara's broad Workbench Java permissions (filesystem, sockets, process/runtime and clipboard) are not browser permissions to reproduce: Rust Host owns filesystem/network access and Security Core enforces scoped search/read grants. The browser receives only authorized result data.
 
 
+## Niagara `ccn-rt` → AVIC CCN Driver Contract
+
+The descriptor identifies a Niagara CCN Driver and declares a substantial runtime model:
+
+- Network/device hierarchy: `CcnNetwork`, `CcnDevice`, `CcnDeviceFolder`, `CcnTunnelHelper`, `CcnUnsolicitedReceive`.
+- Discovery/learning and creation jobs: `CcnLearnDevicesJob` / `CcnAddDevicesJob`, matching Learn/Add pairs for data points, data tables, FID points, PIC points and tables.
+- Point model: input/output proxies, numeric/boolean/enum/string writable points, non-forcable proxy, FID output proxy, point tuning policy and device extension.
+- Data models: controller, point, byte, bridge, table, alarm-history and time-schedule entries/lists; FID/PIC/POC/data/alarm-history tables and table groups.
+- Protocol metadata: device/data/table types, baud rate, discrete states, force status, alarm state/status/level, unit mapping and table formats.
+
+The dependency on `platCcn-rt` is a platform-specific integration dependency. The XML does not provide the wire protocol, frame format, transport details, supported controller models, licensing terms or the semantics of each Learn/Add job. Do not infer these from type names alone.
+
+AVIC mapping:
+- Represent CCN as a distinct driver family under the canonical `Station → Networks → Network → Driver → Device → Point` tree. Keep it separate from BACnet and Modbus.
+- Reuse shared driver infrastructure: manifests, device identity, point ownership, command authorization, history/alarm/schedule services and Batch Job execution where those contracts are applicable.
+- Model Learn/Add operations as typed, bounded discovery/configuration jobs with explicit target scope, preview, validation, cancellation, audit and no automatic promotion of unverified observations into canonical Devices/Points.
+- Preserve protocol-specific point capabilities: read-only input proxies, writable numeric/boolean/enum/string points, non-forcable points and FID output semantics must not be flattened into generic writable values. Force/write operations require explicit per-point capability and Security Core authorization.
+- Keep CCN-specific table/FID/PIC/POC data structures in a protocol adapter; map only verified fields into shared History, Alarm, Schedule and Point services.
+- The runtime descriptor is not a driver implementation recipe. AVIC requires a lawful protocol specification and supported transport details before implementing an isolated C worker. Do not add a guessed parser or advertise CCN as supported.
+- The supplied descriptor is `ccn-rt` only. The declared companion `ccn-wb` has not yet been inspected, so its Workbench editors, discovery views and property sheets remain unknown.
+
+**AVIC status:** CCN now appears in the unified module catalog as a runtime contract, not as an available driver. No CCN C worker, Rust adapter, discovery implementation, point mapping or CCN Workbench editor is confirmed.
+
 ## Niagara serial-rt → AVIC Serial Port Service
 
 The `serial-rt` descriptor defines the Baja serial API: `ISerialService`, `ISerialPort`, `SerialFlowControlMode`, `SerialBaudRate` / `BaudRate`, `SerialDataBits`, `SerialParity`, `SerialStopBits`, `SerialHelper` and `ISerialHelperParent`. These are shared transport primitives for serial protocol drivers, not a BACnet- or Modbus-specific configuration model.
