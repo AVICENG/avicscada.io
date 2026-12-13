@@ -80,6 +80,11 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
       response.end(await readFile(path.join(webRoot, "property-sheet.js")));
       return;
     }
+    if (url.pathname === "/engineering-tree/workspace.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "workspace.js")));
+      return;
+    }
     if (url.pathname === "/engineering-tree/tree-interactions.js") {
       response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
       response.end(await readFile(path.join(webRoot, "tree-interactions.js")));
@@ -152,6 +157,16 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
 
     await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=alpha`);
 
+    // The integrated module overview is reachable from the View menu and exposes real integration states.
+    await page.locator('[data-menu="view"]').click();
+    await expectText(page.locator(".menu-popup:not([hidden])"), /Все модули AVIC SCADA/);
+    await page.locator(".menu-popup:not([hidden]) .menu-command").filter({ hasText: "Все модули AVIC SCADA" }).click();
+    await expectText(page.locator("#detail-content"), /FBD \/ Wire Sheet/);
+    await expectText(page.locator("#detail-content"), /Graphics \/ Mnemoschemes/);
+    await expectText(page.locator("#detail-content"), /Trends \/ History/);
+    await expectText(page.locator("#detail-content"), /Alarms \/ Events/);
+    await expectText(page.locator("#detail-content"), /Ожидает/);
+    await expectText(page.locator("#detail-content"), /Подключено/);
     // Every top-level Workbench menu must render its populated, bilingual command catalog.
     await page.locator('[data-menu="tools"]').click();
     let toolsMenu = page.locator('.menu-popup:not([hidden])');
