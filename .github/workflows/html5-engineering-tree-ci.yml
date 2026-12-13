@@ -35,6 +35,7 @@ jobs:
           node --check web/engineering-tree/tree.js
           node --check web/engineering-tree/shell.js
           node --check web/engineering-tree/tree-model.js
+          node --check web/engineering-tree/tree-api.js
           grep -q 'new AbortController()' web/engineering-tree/tree.js
           grep -q 'signal:state.activeController?.signal' web/engineering-tree/tree.js
           grep -q 'viewEpoch' web/engineering-tree/tree.js
@@ -43,6 +44,8 @@ jobs:
           grep -q 'applyWorkbenchLanguage' web/engineering-tree/shell.js
           grep -q 'tree-model.js' web/engineering-tree/tree.js
           grep -q 'export function nodePath' web/engineering-tree/tree-model.js
+          grep -q 'createEngineeringTreeApi' web/engineering-tree/tree-api.js
+          grep -q 'tree-api.js' web/engineering-tree/tree.js
           grep -q 'installWorkbenchSplitter' web/engineering-tree/shell.js
           grep -q 'nav-resize-handle' web/engineering-tree/index.html
           grep -q 'inspector-resize-handle' web/engineering-tree/index.html
@@ -69,6 +72,7 @@ jobs:
           test -s web/engineering-tree/tree.js
           test -s web/engineering-tree/shell.js
           test -s web/engineering-tree/tree-model.js
+          test -s web/engineering-tree/tree-api.js
           test -s web/engineering-tree/README_RU.md
           test -s web/engineering-tree/tests/workbench-race.test.mjs
       - name: Enforce Rust API-only frontend boundary
