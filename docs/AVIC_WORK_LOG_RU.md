@@ -36,3 +36,14 @@
 - Remaining source gap: only five raw module descriptors are currently archived. Other modules such as `snmp-wb`, `snmpMigrator-wb`, `bacnetAlarmRouter-rt/doc`, Modbus, Workbench, Graphics, History, Alarm and Schedule must be upgraded from conversation/reference summaries to exact raw descriptors when their source text is available. The exact full `snmp-wb` arrays were not available in the recovered context, so no edges were invented.
 - Updated the single Niagara 5 compliance matrix with a separate **source descriptor coverage** section. F/I/A readiness percentages were intentionally not changed because source XML is reference evidence, not AVIC implementation or acceptance evidence.
 - Attempted to verify GitHub `main` branch protection through the available integration; GitHub returned 403 Resource not accessible by integration. Required-status branch protection therefore remains **NOT VERIFIED**, not assumed enabled.
+## 2026-12-13 — Real Niagara station tree and PX reference
+
+- Found archived `tridium.zip` in Library. Inspected it locally; it contains a station backup, Workbench navigation/profile state, 82 PX files (77 active, 5 in trash), shared images/SVGs and `config.bog` as a ZIP containing a 2.19 MB bajaObjectGraph XML. The archive is not copied to GitHub because it contains real network endpoints, credentials and operational station data.
+- Added sanitized structural inventory `docs/niagara-workbench/NIAGARA_STATION_AND_PX_REFERENCE_RU.md` and linked it from the Niagara index and architecture module map.
+- Verified real Station top-level branches: 22 Services, 4 Drivers networks, Apps, Graphics (11 folders), Schedule. Network types: NiagaraNetwork, ModbusTcpNetwork (37 devices), BacnetOwsNetwork (11 BACnet devices), KnxNetwork (1 device).
+- Verified 1,341 objects across NumericPoint/BooleanPoint/NumericWritable/BooleanWritable; 120 HistoryConfig; 430 AlarmSourceExt; 69 PxView nodes.
+- Parsed 77 active PX files: 10,409 presentation elements; 1,370 BoundLabelBinding, 324 ValueBinding, 65 SetPointBinding, 135 ActionBinding, 51 PopupBinding, 75 PxInclude, 243 ImageButton, 2 AlarmConsole, 8 AnalogMeter and SVG Picture references. This is concrete source evidence for Page Model / Widget Registry / Binding Resolver design, not AVIC implementation.
+- Workbench saved profiles confirm persistent sidebar, console, horizontal split, path bar and profile state; operator page navigation is separate from Workbench navigation.
+- Added this evidence to the single Niagara 5 compliance matrix as reference-only. No F/I/A readiness values were changed.
+- Architecture Gate run `49148025005` on commit `73a4664ca0d045f148f852f4a4349fd8269b768c` — PASS.
+- Next: use this source map to refine the HTML5 Workbench tree and Page Editor contracts, then inspect/verify the current Workbench branch and its browser tests. Do not upload the original site archive or publish point names, users, addresses or secrets.
