@@ -9,6 +9,7 @@ const modules = [
     ["Inspector","inspector","Подключено","Контекстные сведения о выбранном объекте.","Панель справа"],
     ["Palette","palette","Каталог ожидает интеграции","Панель предусмотрена в оболочке. Компоненты появятся из Rust Component Registry; фиктивные блоки не отображаются.","Открыть Palette"],
     ["Query / Data Explorer","query","Контракт определён","Niagara query-rt описывает типизированный Query API: Extent, Projection, Predicate, Expression, Ordering, Grouping, Having, QueryEngine и CompiledQuery. В AVIC это должен быть Rust Query Engine над канонической моделью; реализация и UI ещё не подключены.","Открыть Query"]
+    ["Query Table","query-table","Контракт определён","Niagara queryTable-wb задаёт таблицу результатов типизированного запроса: выбор источника и свойств, настройку колонок, конфигурацию и просмотр таблицы, добавление Query Table на страницу и пакетное редактирование. AVIC должен связать это с Rust Query Engine и API точек, истории и аварий; рабочая таблица ещё не подключена.","Открыть Query Table"]
   ]},
   {group:"Станция и инженерные редакторы",items:[
     ["Networks & Drivers","network","Частично подключено","Driver Interface показывает реальные manifest, protocol, transport, devices и physical points. Discovery доступен для поддерживаемых конфигураций. Полный Driver Manager и редактирование конфигурации ещё не подключены.","Открыть Nav"],
@@ -33,6 +34,7 @@ const englishDescriptions = {
   "inspector": "Contextual information about the selected object.",
   "palette": "The dock is present. Components will be supplied by the Rust Component Registry; no placeholder blocks are fabricated.",
   "query": "Niagara query-rt defines a typed query model: extents, projections, predicates, expressions, ordering, grouping, HAVING and compiled queries. AVIC will implement this in the Rust Query Engine over the canonical model; the engine and UI are not connected yet.",
+  "query-table": "Niagara queryTable-wb defines a query-result table: source and property selection, configurable columns, table configuration and viewing, adding a Query Table to a page, and batch field editing. AVIC must connect it to the Rust Query Engine and canonical points, history and alarm APIs; the working table is not connected yet.",
   "network": "Driver Interface displays real manifests, protocol, transport, devices and physical points. Discovery is available for supported configurations. Full Driver Manager and configuration editing are not connected.",
   "points": "Physical Points are shown in Driver Property Sheet; Station Runtime snapshots are available through a separate read-only request.",
   "fbd": "The HTML5 Wire Sheet is connected to Navigator point selection and displays local point references. The component registry, port validation, compilation and persistence still require the Rust FBD API.",
