@@ -206,6 +206,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(toolsMenu, /Обнаружить устройства/);
     await expectText(toolsMenu, /BACnet MS\/TP/);
     await expectText(toolsMenu, /Modbus RTU/);
+    await expectText(toolsMenu, /Служба последовательных портов/);
     await expectText(toolsMenu, /FBD \/ Wire Sheet/);
     await expectText(toolsMenu, /Program Editor/);
     await expectText(toolsMenu, /Graphics \/ Mnemoschemes/);
@@ -214,6 +215,12 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(toolsMenu, /Raster Images/);
     await expectText(toolsMenu, /Поиск/);
     await expectText(toolsMenu, /Search/);
+    await toolsMenu.locator(".menu-command").filter({hasText:"Служба последовательных портов"}).click();
+    await expectText(page.locator("#detail-content"), /ISerialService/);
+    await expectText(page.locator("#detail-content"), /Rust Supervisor/);
+    await expectText(page.locator("#detail-content"), /BACnet MS\/TP и Modbus RTU/);
+    await page.locator('[data-menu="tools"]').click();
+    toolsMenu = page.locator('.menu-popup:not([hidden])');
     await toolsMenu.locator(".menu-command").filter({hasText:"Query / Data Explorer"}).click();
     await expectText(page.locator("#detail-content"), /типизированный контракт Niagara query-rt/);
     await expectText(page.locator("#detail-content"), /Rust Query Engine/);
