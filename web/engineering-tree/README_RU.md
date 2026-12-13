@@ -983,6 +983,26 @@ The descriptor does not disclose supported SNMP versions in detail, v1/v2c/v3 se
 
 **AVIC mapping:** use a dedicated SNMP adapter and isolated C worker for protocol I/O, supervised by Rust. Rust owns the canonical point model, polling schedule, quality/state and job lifecycle. Keep SNMPv3 credentials in SecretStore; never expose community strings or USM secrets to browser state/logs. Enforce endpoint allowlists, network ACLs, bounded polling/trap queues, timeouts and per-OID read/write authorization. Treat received traps as untrusted input, validate source and payload, rate-limit and audit them. Do not port Niagara's deprecated `basicDriver-rt` framework or its broad Java socket/file/thread permissions. This descriptor confirms Niagara runtime types, not a working AVIC SNMP worker, manager, MIB browser or Trap service.
 
+## Niagara `snmp-wb` → AVIC SNMP Workbench Managers
+
+The Workbench descriptor confirms the following contextual managers and editors, attached to the existing `snmp-rt` object model:
+
+- `SnmpDeviceManager`: `SnmpNetwork` and `SnmpDeviceFolder`.
+- `SnmpPointManager`: `SnmpPointDeviceExt` and `SnmpPointFolder`.
+- `SnmpObjectManager`: `SnmpObjectDeviceExt`.
+- `SnmpTableManager`: `SnmpTable`.
+- `SnmpAgentPointManager`: `SnmpAgentPointDeviceExt` and `SnmpAgentPointFolder`.
+- `SnmpTrapManager`: `SnmpAlarmDeviceExt`.
+- `SnmpExportManager`: `SnmpExportTable` and `SnmpExportFolder`.
+- Supporting UI types: `SnmpMgrTable`, `SnmpPointMgrTable`, `MibListDialog`, `MibPathDialog` and `SnmpAutoMibOptions`.
+- Agent plugins: `SnmpAgentDefaultValuePlugin` on `SnmpAgentDefaultValue`, and `NetworkManagerConfigurationPlugin` on `NetworkManagerConfiguration`.
+
+This establishes separate Workbench entry points for external device management, external points, SNMP objects and tables, local Agent points, incoming Trap/alarm management, exported local values, and MIB selection/options. Keep the external polling/client side distinct from the local SNMP Agent/server side. These are contextual views within the shared Workbench, not separate shells or duplicate SNMP drivers.
+
+Every listed manager agent declares `requiredPermissions="r"`. This is Niagara descriptor metadata only; it does not grant write access in AVIC. Rust Security Core must authorize every mutating command independently and enforce object scope, confirmation and audit. The descriptor names managers and dialog types but does not disclose exact columns, commands, layouts, MIB parser/import semantics, OID mapping, supported SNMP security levels, SNMPv3 USM handling, polling behavior or Trap listener lifecycle. Dependencies on backup, schedules, charts, PDF, query tables, templates, tags and search identify integration surfaces, not proof that those features are implemented inside each manager.
+
+**AVIC mapping:** add these as contextual routes in the existing HTML5 Navigator/Workspace, reusing shared point tables, Inspector, Property Sheet, dialogs, jobs, alarms and export services. MIB operations must stage and validate imported definitions before applying them to the canonical model. Keep community strings and SNMPv3 USM secrets in SecretStore, never browser state or logs. Validate and rate-limit incoming Traps, apply source ACLs, and audit accepted/rejected events. Do not port Niagara's broad Java permissions or deprecated `basicDriver-rt`. The combined RT+WB descriptors describe Niagara's contract; they do not prove the AVIC managers, MIB browser, Trap service or Agent UI are implemented.
+
 ## Niagara `modbusTcp-wb` → AVIC Modbus TCP and Gateway Managers
 
 The Workbench descriptor declares exactly two managers:
