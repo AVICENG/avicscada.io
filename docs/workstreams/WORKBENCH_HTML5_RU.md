@@ -8,6 +8,7 @@
 - Shell contracts по `workbench-wb`: app shell/profile/plugin/editor/view, tabbed workspace, locator/path bar, status/job bars, resizable sidebars/panes, notifications, save-all and recent items. Реализовать AVIC-native HTML5 equivalents, не переносить Java/AWT/JavaFX shell.
 - Navigation contracts: `NavTree`, `NavSideBar`, `NavMenuAgent` и отдельные menu agents для Component/File/Host/Session/FOX session/VirtualGateway/BogFile. Действия меню формируются по типу объекта и permissions; контекстное меню не должно быть одинаковым для всех узлов.
 - Workspace/tool contracts: Workbench/Tool schemes, ToolSpace, `ViewTab`/`ViewTabbedPane`, `WbView`/`WbComponentView`, bookmark manager/tree/menu, palette/job/bookmark sidebars, tool/service manager, console, component finder and file search.
+- Command Shell evidence (`nsh-wb`): Niagara manifest identifies a Workbench Command Shell module but exposes no command classes, command catalog, syntax or execution contract. AVIC console must therefore be designed from AVIC requirements, not guessed from this manifest: Rust-owned allowlisted command registry, per-command capabilities/RBAC, argument validation, audit records, safe output handling, and explicit confirmation for destructive/privileged operations. Never reproduce Niagara's broad Java file/socket permissions.
 - Inspector/editor contracts: `PropertySheet` с root/complex/atomic entries, field-editor bindings, typed editors (Boolean/Integer/Float/String/Password/Time/Status/Ord/Permissions/Image/Font/Geometry/Units etc.), `SlotSheet` и `TypeSlotSheet`. AVIC editors должны быть типизированы по Rust schema и проверять права на чтение/запись.
 - Connection/auth surfaces: Platform/Device/Station connection types, FOX/Host connection handlers, login panes, credential manager and authentication response handlers. Это evidence наличия поверхностей подключения/входа, не спецификация криптографии или session protocol.
 - RU/EN localization.
@@ -49,5 +50,5 @@ Rust владеет canonical tree model, commands, validation, page/binding con
 ## Источники
 - docs/NIAGARA5_DERIVED_AVIC_ARCHITECTURE_RU.md
 - docs/NIAGARA_MODULE_EVIDENCE_REGISTER_RU.md
-- Niagara evidence: `workbench-wb`, `html-wb`, `bajaui-wb`, `bajaux-rt/ux`, `js-ux`, `bajaScript-ux`, `web-rt`, `webEditors-ux`, `hx-wb`, `gx-rt/gx-wb`, `pxEditor-wb`, `svgBatik-wb`, `hierarchy-rt/ux/wb`. `nsh-wb` встречается как dependency, его manifest ещё не получен.
+- Niagara evidence: `workbench-wb`, `html-wb`, `bajaui-wb`, `bajaux-rt/ux`, `js-ux`, `bajaScript-ux`, `web-rt`, `webEditors-ux`, `hx-wb`, `gx-rt/gx-wb`, `pxEditor-wb`, `svgBatik-wb`, `hierarchy-rt/ux/wb`. `nsh-wb` получен: manifest подтверждает только Niagara Command Shell module и Java permission declarations; командный API/синтаксис в нём не раскрыт.
 - Не копировать Niagara proprietary implementation; использовать функциональные наблюдения и AVIC-native код.
