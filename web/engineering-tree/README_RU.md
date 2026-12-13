@@ -336,7 +336,36 @@ AVIC mapping:
 - Build the UI with the existing HTML5/JavaScript Workbench and Rust-owned APIs; `BacnetAwsJsBuild` is a Niagara build type, not a reason to introduce a JavaScript build runtime into AVIC's Rust core.
 - Do not invent the UX manager's menu items or editor fields until the `bacnetAws-wb` descriptor or further evidence supplies them.
 
-**Evidence boundary:** the `bacnetAws-rt` and `bacnetAws-ux` descriptors plus the backup-transfer `web-app` descriptor are available, but `bacnetAws-wb` is still missing. The UX descriptor confirms only `BacnetAwsDeviceUxManager` on `BacnetAwsNetwork` and `BacnetAwsDeviceFolder`, and `BacnetAwsJsBuild`; it does not establish detailed screens, property editors, menu actions or interaction flows. The Workbench view inventory remains unverified. The broad dependencies are integration surfaces, not proof that every dependency is used by each AWS view.
+### BACnet AWS Workbench descriptor (`bacnetAws-wb`)
+
+The Workbench module confirms three agents and their exact attachment types. Each declares `requiredPermissions="W"`:
+
+| Agent | Attached Niagara type | AVIC Workbench responsibility |
+|---|---|---|
+| `BacnetAwsConfigManager` | `BacnetAwsConfigDeviceExt`, `BacnetAwsConfigFolder` | AWS device configuration and configuration-folder context |
+| `BacnetAwsHistoryImportManager` | `BacnetAwsHistoryDeviceExt` | History import workflow for an AWS history-enabled device |
+| `BacnetAwsDeviceManager` | `BacnetAwsNetwork`, `BacnetAwsDeviceFolder` | Network and device-folder management |
+
+This pairs with the UX-side `BacnetAwsDeviceUxManager`, also attached to `BacnetAwsNetwork` and `BacnetAwsDeviceFolder`. Therefore the same network/folder selection has both a Bajaux UX manager and a Workbench device manager. The descriptors establish the agents and their attachment points, **not** their exact tabs, forms, buttons, job launch sequences, table columns or editor layouts.
+
+The declared Workbench dependencies are notable integration signals:
+- `bacnet-wb` / `bacnetOws-wb`: reuse the BACnet and OWS Workbench layers rather than treating AWS as a standalone driver shell.
+- `backup-wb`: backup/restore Workbench integration.
+- `history-wb`: history management/import UI.
+- `smartTableHx-wb`, `queryTable-wb`, `bql-rt`, `neql-rt`, `query-rt`, `search-rt`: table/query/search integration surfaces.
+- `wiresheet-wb`, `pxEditor-wb`, `schedule-wb`, `chart-wb`, `template-wb`, `tagdictionary-rt`: shared engineering capabilities available to the module.
+These dependencies do not prove that every dependency is surfaced by each AWS agent.
+
+**Permission interpretation:** `requiredPermissions="W"` is the Niagara agent's declared write permission requirement. AVIC must map each operation to explicit Security Core capabilities and audit it; do not collapse this into a blanket administrator bypass.
+
+AVIC implementation mapping:
+1. In the existing Navigator, selecting `BacnetAwsNetwork` or `BacnetAwsDeviceFolder` resolves both the UX/device-manager context; show one integrated AWS workspace, not duplicate windows.
+2. Selecting `BacnetAwsConfigDeviceExt` or `BacnetAwsConfigFolder` opens the configuration manager surface.
+3. Selecting `BacnetAwsHistoryDeviceExt` opens the History Import surface, backed by shared History/Alarm services and a bounded, auditable job.
+4. Reuse shared Backup, BACnet, History, Smart Table, Query and Search components where their actual APIs support the operation; do not create AWS-only copies of generic editors.
+5. Keep device configuration, history import, backup/restore and device lifecycle commands separately permissioned and auditable.
+
+**Evidence boundary:** the `bacnetAws-rt`, `bacnetAws-ux` and `bacnetAws-wb` descriptors plus the backup-transfer `web-app` descriptor are available. The UX and WB descriptors confirm `BacnetAwsDeviceUxManager`, `BacnetAwsConfigManager`, `BacnetAwsHistoryImportManager`, `BacnetAwsDeviceManager` and their attachment types; they do not establish detailed screen layouts, property fields, menu labels, table columns or interaction sequences. The agent inventory is verified, but detailed UI behavior remains unverified. The broad dependencies are integration surfaces, not proof that every dependency is used by each AWS view.
 
 **AVIC status:** the AWS runtime contract is now mapped in the shared driver catalog. No dedicated AVIC AWS screens, Rust adapter, BACnet AWS command jobs, backup/restore pipeline or AWS-specific C worker behavior is claimed as implemented.
 
