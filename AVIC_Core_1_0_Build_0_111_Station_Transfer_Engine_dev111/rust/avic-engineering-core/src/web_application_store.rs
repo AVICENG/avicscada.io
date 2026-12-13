@@ -61,6 +61,16 @@ struct PublicationEnvelope {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct PublicationTombstone {
+    schema_version: u16,
+    station_id: String,
+    page_id: String,
+    disabled_publication_revision: u64,
+    actor: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RevisionEnvelope {
     schema_version: u16,
     station_id: String,
@@ -139,6 +149,14 @@ impl DurableWebApplicationStore {
     ) -> PathBuf {
         self.root.join(format!(
             "{}.{}.published.rev-{revision}.json",
+            Self::key(station_id),
+            Self::key(page_id)
+        ))
+    }
+
+    fn publication_tombstone_path(&self, station_id: &str, page_id: &str) -> PathBuf {
+        self.root.join(format!(
+            "{}.{}.published.disabled.json",
             Self::key(station_id),
             Self::key(page_id)
         ))
@@ -311,8 +329,41 @@ impl DurableWebApplicationStore {
         Ok(pointer)
     }
 
+    /// Unpublish with compare-and-swap. Historical immutable snapshots remain
+    /// available for rollback; the tombstone disables only the exact current
+    /// publication revision. A later successful publish advances the pointer
+    /// and automatically makes that newer revision active.
+    pub fn unpublish(
+        &self,
+        station_id: &str,
+        page_id: &str,
+        expected_publication_revision: u64,
+        actor: &str,
+    ) -> Result<PublicationPointer, WebApplicationStoreError> {
+        validate_actor(actor)?;
+        let _lock = SharedProjectLock::acquire(&self.root)?;
+        let pointer = self.read_publication_pointer(station_id, page_id)?;
+        if pointer.publication_revision != expected_publication_revision {
+            return Err(WebApplicationStoreError::Conflict {
+                expected: expected_publication_revision,
+                actual: pointer.publication_revision,
+            });
+        }
+        let tombstone = PublicationTombstone {
+            schema_version: STORE_SCHEMA,
+            station_id: station_id.to_owned(),
+            page_id: page_id.to_owned(),
+            disabled_publication_revision: pointer.publication_revision,
+            actor: actor.to_owned(),
+        };
+        let bytes = serde_json::to_vec(&tombstone)
+            .map_err(|error| WebApplicationStoreError::CorruptStore(error.to_string()))?;
+        atomic_replace(&self.publication_tombstone_path(station_id, page_id), &bytes)?;
+        Ok(pointer)
+    }
+
     /// Resolve only the current immutable publication. A missing, mismatched,
-    /// or modified snapshot fails closed.
+    /// disabled, or modified snapshot fails closed.
     pub fn resolve_published(
         &self,
         station_id: &str,
@@ -320,6 +371,27 @@ impl DurableWebApplicationStore {
     ) -> Result<PublishedPageSnapshot, WebApplicationStoreError> {
         let _lock = SharedProjectLock::acquire(&self.root)?;
         let pointer = self.read_publication_pointer(station_id, page_id)?;
+        let tombstone_path = self.publication_tombstone_path(station_id, page_id);
+        if tombstone_path.exists() {
+            let bytes = read_limited(&tombstone_path, 16 * 1024)?;
+            let tombstone: PublicationTombstone = serde_json::from_slice(&bytes)
+                .map_err(|error| WebApplicationStoreError::CorruptStore(error.to_string()))?;
+            if tombstone.schema_version != STORE_SCHEMA
+                || tombstone.station_id != station_id
+                || tombstone.page_id != page_id
+                || tombstone.disabled_publication_revision == 0
+                || tombstone.actor.trim().is_empty()
+            {
+                return Err(WebApplicationStoreError::CorruptStore(
+                    "publication tombstone identity is invalid".into(),
+                ));
+            }
+            if tombstone.disabled_publication_revision == pointer.publication_revision {
+                return Err(WebApplicationStoreError::NotFound(format!(
+                    "published page {station_id}/{page_id} is unpublished"
+                )));
+            }
+        }
         let path = self.publication_revision_path(
             station_id,
             page_id,
@@ -692,6 +764,66 @@ mod tests {
         let resolved = store.resolve_published("station-1", "page-1").unwrap();
         assert_eq!(resolved.publication_revision, 1);
         assert_eq!(resolved.page.title, "Operator Overview");
+    }
+
+    #[test]
+    fn unpublish_disables_current_revision_without_deleting_history() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = DurableWebApplicationStore::open(temp.path()).unwrap();
+        let first = PublishedPageSnapshot::build(
+            "station-1",
+            "page-1",
+            1,
+            1,
+            document(1, "First").nodes[1].page.clone().unwrap(),
+            vec![],
+        ).unwrap();
+        store.publish(first, 0, "engineer-1").unwrap();
+
+        let disabled = store.unpublish("station-1", "page-1", 1, "engineer-1").unwrap();
+        assert_eq!(disabled.publication_revision, 1);
+        assert!(matches!(
+            store.resolve_published("station-1", "page-1"),
+            Err(WebApplicationStoreError::NotFound(_))
+        ));
+        assert!(store.publication_revision_path("station-1", "page-1", 1).exists());
+
+        let second = PublishedPageSnapshot::build(
+            "station-1",
+            "page-1",
+            2,
+            1,
+            document(1, "Republished").nodes[1].page.clone().unwrap(),
+            vec![],
+        ).unwrap();
+        store.publish(second, 1, "engineer-2").unwrap();
+        assert_eq!(
+            store.resolve_published("station-1", "page-1").unwrap().page.title,
+            "Republished"
+        );
+    }
+
+    #[test]
+    fn unpublish_rejects_stale_publication_revision() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = DurableWebApplicationStore::open(temp.path()).unwrap();
+        let first = PublishedPageSnapshot::build(
+            "station-1",
+            "page-1",
+            1,
+            1,
+            document(1, "First").nodes[1].page.clone().unwrap(),
+            vec![],
+        ).unwrap();
+        store.publish(first, 0, "engineer-1").unwrap();
+        assert_eq!(
+            store.unpublish("station-1", "page-1", 0, "engineer-2"),
+            Err(WebApplicationStoreError::Conflict { expected: 0, actual: 1 })
+        );
+        assert_eq!(
+            store.resolve_published("station-1", "page-1").unwrap().page.title,
+            "First"
+        );
     }
 
     #[test]
