@@ -570,7 +570,7 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     await pointRow.click();
     await page.locator('[data-menu="tools"]').click();
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({ hasText: "FBD / Wire Sheet" }).click();
-    await expectText(page.locator("#detail-content"), /Wire Sheet ready/);
+    await expectText(page.locator("#detail-content"), /Рабочий лист готов|Wire Sheet ready/);
     assert.equal(await page.locator("#fbd-add-point").isEnabled(), true, "selected Navigator Point must be available to the FBD sheet");
     await page.locator("#fbd-add-point").click();
     await expectText(page.locator("#detail-content"), /Supply Air Temperature/);
