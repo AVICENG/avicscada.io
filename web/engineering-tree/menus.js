@@ -324,8 +324,12 @@ function runMenuAction(action){
       }}));
       break;
     case "open-search": {
-      document.getElementById("quick-search")?.focus();
-      menuStatus(menuLanguage()==="ru"?"Поиск доступен по объектам дерева. Общий поиск по истории, тревогам, файлам и графике будет подключён через SearchService.":"Tree object search is available. Unified search across history, alarms, files and graphics will be connected through SearchService.");
+      document.dispatchEvent(new CustomEvent("avic:open-view",{detail:{
+        id:"search-workspace",label:menuLanguage()==="en"?"Search":"Поиск",
+        title:menuLanguage()==="en"?"Search":"Поиск",
+        subtitle:menuLanguage()==="en"?"Project search":"Поиск по Project",
+        category:"Search / search-ux",kind:"search-workspace"
+      }}));
       break;
     }
     case "open-query": case "open-query-table": case "open-raster": case "open-program": case "open-graphics": case "open-history": case "open-schedules": case "open-alarms": case "open-network": case "open-security": case "open-licensing": case "open-deployment": {
