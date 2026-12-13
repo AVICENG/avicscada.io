@@ -23,6 +23,7 @@ mod station_tree_api;
 pub mod transaction_manifest;
 pub mod transactional_engineering_store;
 pub mod tree_api;
+pub mod web_application;
 
 pub const FBD_TYPE_SCHEMA_VERSION: u16 = 1;
 pub const MAX_TYPE_ID_BYTES: usize = 128;
