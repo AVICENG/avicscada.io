@@ -128,6 +128,44 @@ This module supplies concepts used throughout the interface, not a separate Baja
 
 The XML confirms type declarations, agent attachments where present, module dependencies and Java permission declarations. It does not provide complete API semantics, field definitions, UI layouts, algorithms or operational guarantees. It does not prove that corresponding AVIC Rust services or HTML5 screens are implemented. This mapping is the target architecture, not a readiness claim.
 
+## Niagara `bajaui-wb` → AVIC HTML5 Workbench UI Framework
+
+Source: supplied Niagara 4.7.110.32 descriptor, module `bajaui-wb`, description “Niagara User Interface Framework”, runtime profile `wb`, release date 2018-10-09.
+
+### Confirmed component families
+
+| Family | Declared Niagara examples | AVIC Workbench mapping |
+|---|---|---|
+| Menus and commands | MenuBar, Menu, MenuItem, SubMenuItem, ActionMenuItem, Accelerator | Shared top menu, contextual menus, keyboard command registry |
+| Toolbar | ToolBar, AbstractBar, Button, ToggleButton | Main toolbar and contextual action strips |
+| Inputs and feedback | CheckBox, RadioButton, DropDown, TextField, Slider, SpinnerButton, ProgressBar, ProgressDialog | Typed Property Sheet editors, filters, operation progress |
+| Windows and dialogs | Frame, Window, Dialog, RoundedDialog, OptionDialog, ReplaceDialog | Workspace dialogs and confirmations |
+| Layout | BorderPane, CanvasPane, EdgePane, FlowPane, GridPane, SplitPane, TabbedPane, ScrollPane, ResponsivePane, ExpandablePane | Resizable Navigator/workspace/Inspector docks, tabs and responsive panels |
+| Trees and tables | Tree, TreePane, TreeTable, Table, BoundTable, TableBinding, PagedTable, PageNavigator | Navigator, device/point tables, batch lists, paged histories |
+| Graphics | Shape, Ellipse, Line, Path, Polygon, Rect, Picture | HTML/SVG graphics and engineering page primitives |
+| Data binding | Binding, ValueBinding, TableBinding | Explicit typed bindings between Rust API data and HTML view models |
+| Engineering utilities | Wizard, Bookmark, QuickSearch, FindPane, TextEditor, ColorCoding, KeyBindings | Guided workflows, favorites, search, find, code/config editors and keyboard map |
+| Files and artifacts | FileChooser, DirectoryChooser, FileSpaceList, FilePreview, TreeView, ListView | Scoped Rust artifact browser and import/export dialogs |
+| Events | FocusEvent, InputEvent, KeyEvent, MouseEvent, MouseWheelEvent, ScrollEvent, WidgetEvent, WindowEvent | Accessible browser event handling and interaction state |
+
+### Dependencies and implementation boundary
+
+The descriptor depends on `gx-rt`, `net-rt`, `baja`, `entityIo-rt`, `file-rt`, `gx-wb` and `fox-rt`. These establish module integration, not exact screen behavior.
+
+Niagara also declares Swing/JavaFX widget wrappers and broad Workbench Java permissions, including `AllPermission`, clipboard, environment and socket access. These are not a design target for AVIC. The AVIC Workbench is native HTML5/CSS/JavaScript, uses Rust-owned APIs and must not expose arbitrary browser filesystem or socket access.
+
+### AVIC shell design implications
+
+1. One persistent Workbench shell: top menu + toolbar, left Navigator, central tabbed workspace, bottom Inspector/Property Sheet dock.
+2. Split panes must be resizable; tabs and dock panels share one workspace manager rather than opening disconnected pages.
+3. Menus, toolbar buttons, row context menus and keyboard shortcuts must dispatch through one command registry with permission checks and visible disabled/unavailable states.
+4. Tables, trees, dialogs, wizards, progress views, search and bookmarks are reusable shared components, not driver-specific copies.
+5. Property editors are typed by Rust schema/capabilities; bindings are explicit and validated.
+6. File pickers operate on scoped Rust artifact references, never arbitrary local filesystem paths.
+7. Graphics use HTML/SVG; no Java Swing/JavaFX compatibility layer is required.
+
+**Evidence boundary:** the descriptor provides a broad inventory of Niagara UI types. It does not specify exact layouts, interaction semantics, shortcut mappings, accessibility behavior, responsive breakpoints or AVIC implementation readiness. The AVIC catalog card is a contract map, not a claim that every listed control already exists.
+
 ## Главная оболочка Workbench
 
 - Главное меню содержит восемь согласованных разделов File / Edit / View / Search / Bookmarks / Tools / Window / Help; RU/EN переключает все восемь пунктов в правильном порядке.
