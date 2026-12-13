@@ -130,6 +130,21 @@ The XML confirms type declarations, agent attachments where present, module depe
 
 ## Niagara `bajaux-rt` → AVIC Object Reference / View Target Resolution
 
+### Companion web-app descriptor: Workbench Web View servlet
+
+A separate supplied `web-app` descriptor names the display name `bajaux Servlets` and declares:
+
+- Servlet name: `webwidget`.
+- Servlet class: `com.tridium.ux.WbWebWidgetServlet`.
+- URL mapping: `/webwidget/*`.
+- XML comment: “Workbench Web View Servlet”.
+
+This proves the existence of a mapped HTTP servlet entry point for Workbench Web View. It does **not** specify HTTP methods, request/response schemas, authentication/session requirements, returned markup or scripts, widget serialization, error behavior, cache policy, or how the servlet interacts with `WbOrdTargetResolver`. Do not infer those details or equate this servlet with a documented public REST API.
+
+**AVIC mapping:** expose authorized view metadata/resources through the existing same-origin Rust Host and typed route handlers. Resolve object identity and view capability first; apply Security Core authorization and path/scheme allowlists; return only the resources required by that view. No generic URL fetch/proxy, arbitrary file access, raw socket access, or Java servlet compatibility layer. The descriptor is a Niagara reference point, not evidence that an AVIC HTTP route is implemented.
+
+
+
 Source: supplied Niagara 4.7.110.32 descriptor, module `bajaux-rt`, runtime profile `rt`, description “Open Web User Interface Architecture”.
 
 ### What this exact RT descriptor confirms
