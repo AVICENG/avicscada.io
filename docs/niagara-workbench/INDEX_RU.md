@@ -9,6 +9,8 @@
 - [AVIC_WORK_LOG_RU.md](../AVIC_WORK_LOG_RU.md) — хронология изменений, commit SHA, тесты и следующие действия.
 - [NIAGARA_MODULE_DEPENDENCY_REGISTRY_RU.md](./NIAGARA_MODULE_DEPENDENCY_REGISTRY_RU.md) — реестр модулей, provenance и правила полноты зависимостей.
 - [niagara-module-dependencies.json](./niagara-module-dependencies.json) — машиночитаемый граф Niagara: descriptor records, directed dependency edges и nodes.
+- [NIAGARA_DESCRIPTOR_CATALOG_RU.md](./NIAGARA_DESCRIPTOR_CATALOG_RU.md) — типы, agent mappings, moduleParts, permission profiles и NRE installation requirements из raw XML.
+- [niagara-module-descriptor-catalog.json](./niagara-module-descriptor-catalog.json) — полный структурированный инвентарь пяти сохранённых XML descriptors.
 - [source-descriptors](./source-descriptors/README_RU.md) — сохранённые raw XML descriptors и их происхождение.
 
 ## Канонический источник
