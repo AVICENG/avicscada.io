@@ -22,6 +22,8 @@ flowchart TB
     OPS["Operational Services\nHistory · Trends · Alarms · Events · Schedules"]
     SECURITY["Security Core\nUsers · Roles · Permissions · Sessions"]
     LICENSE["Licensing · Host binding · Entitlements"]
+    PAGES["Page Model · Binding Resolver · Publish Service"]
+    PRESENT["Station Presentation Runtime · Web Delivery · User Sessions"]
     DEPLOY["Artifact Builder · Deployment Manager"]
     AI["AI Gateway\ncontrolled engineering actions"]
     SUP --> IO
@@ -33,11 +35,14 @@ flowchart TB
     POINT <--> OPS
     MODEL <--> SECURITY
     SECURITY <--> LICENSE
+    MODEL <--> PAGES
+    PAGES --> PRESENT
+    PRESENT <--> POINT
     MODEL --> DEPLOY
     MODEL <--> AI
   end
 
-  subgraph UI["HTML5 / JavaScript Workbench — единая оболочка"]
+  subgraph UI["HTML5 / JavaScript Workbench — инженерная оболочка"]
     SHELL["Workbench Shell\nTop Menu · Toolbar · RU/EN"]
     TREE["Navigator Tree"]
     WS["Shared Workspace / Editors"]
@@ -52,6 +57,20 @@ flowchart TB
     MENUS <--> WS
   end
 
+  subgraph ENDUSER["AVIC Web Presentation — конечный пользователь"]
+    PORTAL["Browser / Tablet / Phone · User Login"]
+    PUBPAGES["Published Station Pages"]
+    MIMIC["HVAC / Equipment Mimics"]
+    CONTROLS["Authorized Setpoints / Commands"]
+    ALARMVIEW["Alarms · Events"]
+    TRENDVIEW["Trends · History · Schedules"]
+    PORTAL --> PUBPAGES
+    PUBPAGES --> MIMIC
+    PUBPAGES --> CONTROLS
+    PUBPAGES --> ALARMVIEW
+    PUBPAGES --> TRENDVIEW
+  end
+
   subgraph EDITORS["Инженерные модули Workbench"]
     NETUI["Networks & Drivers"]
     FBDUI["Points · FBD / Wire Sheet · Program"]
@@ -59,11 +78,14 @@ flowchart TB
     OPSUI["History · Trends · Alarms · Schedules"]
     ADMINUI["Users · Roles · Licensing · Deployment"]
     DATAUI["Query · Search · Tables · Tags · Templates"]
+    PAGEUI["Page Editor · SVG/HVAC Library · Typed Bindings"]
   end
 
   IO -->|"telemetry / command contract"| CORE
   CORE <-->|"typed APIs / station artifacts"| UI
   WS --> EDITORS
+  PAGEUI --> PAGES
+  PRESENT <-->|"authorized page data / commands"| ENDUSER
   EDITORS <--> CORE
   TREE -->|"Project → Station → Network → Driver → Device → Points"| MODEL
 ```
@@ -114,6 +136,7 @@ flowchart TB
 | Network / BACnet / Modbus / SNMP / CCN | Network tree, device managers, discovery, point managers, diagnostics | `work/niagara-drivers-network` |
 | Points / FBD / Program | Point browser, FBD Wire Sheet, block palette, properties and validation | `work/niagara-fbd-control` |
 | Graphics / Mnemoschemes | SVG/HVAC library, page editor, bindings, templates, runtime view | `work/niagara-graphics-mnemoschemes` |
+| End-user Presentation Runtime | Published page delivery, browser sessions, responsive rendering, navigation and typed bindings | Rust Core + `work/niagara-graphics-mnemoschemes` + `work/niagara-web-security-users` |
 | History / Trends / Alarms / Schedules | Trend charts, alarm console, event history, schedule editor | `work/niagara-history-alarms-schedules` |
 | Users / Roles / Licensing / Deployment | Login, user/role administration, permission editor, license and deployment views | `work/niagara-web-security-users` |
 | Query / Search / Tables / Tags / Templates / Jobs | Shared data explorer, result tables, search, tag/template browser, job queue/logs | `work/niagara-workbench-html5` + relevant service owner |
@@ -195,7 +218,10 @@ batchJob-wb
 5. **FBD → Point Runtime:** compiled graph and scheduler consume typed signals; writes проходят command authorization.
 6. **Graphics → Point Runtime:** bindings подписываются на Point/Signal API; мнемосхема не содержит protocol logic.
 7. **History/Alarms/Schedules → Security:** все операции чтения/подтверждения/изменения проверяют permissions и audit.
-8. **Deployment:** один Station Artifact model для PC и JACE-like target; engineering UI не является обязательной частью controller runtime.
+8. **Page authoring → publish:** инженер создаёт Page Definition в Workbench; Rust проверяет typed bindings, assets и права, затем собирает versioned Page Bundle в Station Artifact.
+9. **End-user presentation:** отдельный Station Presentation Runtime обслуживает только опубликованные страницы через authenticated same-origin HTTPS; браузер не обращается к C workers напрямую.
+10. **Commands:** read bindings и write commands разделены; write проходит Rust authorization, validation, interlocks, audit и explicit confirmation.
+11. **Deployment:** один Station Artifact и Page Bundle model для PC и JACE-like target; engineering Workbench не является обязательной частью controller runtime.
 
 ## 6. Статус и дальнейшее уточнение
 
@@ -205,3 +231,35 @@ batchJob-wb
 - Для каждого узла матрица Niagara 5 ↔ AVIC должна содержать: owner branch, API/data contract, dependency, code evidence, test evidence, readiness %.
 - Readiness не повышать за документацию, схему или карточку; только за проверенный код и тесты.
 - Архитектурный запрет: Python отсутствует в продукте, UI, runtime, tests, scripts, dependencies и CI.
+
+
+## 7. Главный пользовательский результат — опубликованные SCADA-страницы
+
+AVIC имеет два самостоятельных web-контекста:
+
+1. **Engineering Workbench** — только для инженера: дерево, редакторы, SVG/HVAC library, FBD, bindings, проверка и публикация.
+2. **End-user Presentation** — для оператора/пользователя: вход в систему, навигация по объекту, опубликованные мнемосхемы, реальные значения, разрешённые команды, аварии, тренды и расписания.
+
+Целевой поток:
+
+Engineering Workbench → Page Definition → Rust Validation/Compiler → Versioned Page Bundle → Deployment → Station Presentation Runtime → Browser
+
+### Разделение ответственности
+
+- **HTML5/JavaScript:** page editor и renderer; никакой прямой связи с BACnet/Modbus.
+- **Rust Core:** canonical Page Model, typed binding resolver, validation, access control, publishing, artifact generation и runtime page delivery.
+- **Station Runtime:** Point/Signal subscriptions, FBD, alarms, history, schedules и командный pipeline.
+- **C workers:** только protocol I/O под управлением Rust Supervisor.
+- **End-user session:** отдельная сессия и RBAC; пользователь не получает инженерный доступ по факту просмотра страницы.
+
+### Требуемые свойства
+
+- Опубликованная страница открывается в обычном браузере на ПК/планшете/телефоне без инженерного Workbench.
+- Одинаковый Page Bundle и API contract на PC и JACE-class controller.
+- Page Definition версионируется; публикация создаёт неизменяемый bundle с revision/hash.
+- Read binding и write command — разные capability; команды авторизуются и журналируются в Rust.
+- SVG assets проходят проверку/пакетирование; страницы не загружают произвольный исполняемый код.
+- Offline/connection-lost и stale/uncertain quality отображаются явно.
+- Доступ к страницам, точкам, командам, авариям и истории ограничен RBAC.
+
+**Граница доказательств:** в work/niagara-workbench-html5 добавлена демонстрационная UI-область редактора/просмотра страниц. Это не подтверждает production Page Model, live bindings, Publish API, end-user authentication или PC/JACE delivery. Эти функции остаются отдельными задачами реализации и не получают readiness за демонстрационный экран.
