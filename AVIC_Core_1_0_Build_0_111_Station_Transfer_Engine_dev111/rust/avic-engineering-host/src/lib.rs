@@ -298,6 +298,7 @@ impl EngineeringHost {
             .route("/tree-renderer.js", get(workbench_tree_renderer_script))
             .route("/menus.js", get(workbench_menus_script))
             .route("/property-sheet.js", get(workbench_property_sheet_script))
+            .route("/tree-interactions.js", get(workbench_tree_interactions_script))
         .layer(middleware::from_fn_with_state(
             HostMiddlewareState {
                 authenticator: self.authenticator.clone(),
@@ -330,6 +331,7 @@ const WORKBENCH_INSPECTOR_JS: &str = include_str!("../../../../web/engineering-t
 const WORKBENCH_TREE_RENDERER_JS: &str = include_str!("../../../../web/engineering-tree/tree-renderer.js");
 const WORKBENCH_MENUS_JS: &str = include_str!("../../../../web/engineering-tree/menus.js");
 const WORKBENCH_PROPERTY_SHEET_JS: &str = include_str!("../../../../web/engineering-tree/property-sheet.js");
+const WORKBENCH_TREE_INTERACTIONS_JS: &str = include_str!("../../../../web/engineering-tree/tree-interactions.js");
 
 async fn workbench_index() -> Response {
     workbench_asset(WORKBENCH_HTML, "text/html; charset=utf-8")
@@ -369,6 +371,10 @@ async fn workbench_menus_script() -> Response {
 
 async fn workbench_property_sheet_script() -> Response {
     workbench_asset(WORKBENCH_PROPERTY_SHEET_JS, "text/javascript; charset=utf-8")
+}
+
+async fn workbench_tree_interactions_script() -> Response {
+    workbench_asset(WORKBENCH_TREE_INTERACTIONS_JS, "text/javascript; charset=utf-8")
 }
 
 fn workbench_asset(content: &'static str, content_type: &'static str) -> Response {
@@ -701,6 +707,7 @@ mod tests {
             .route("/tree-renderer.js", get(workbench_tree_renderer_script))
             .route("/menus.js", get(workbench_menus_script))
             .route("/property-sheet.js", get(workbench_property_sheet_script))
+            .route("/tree-interactions.js", get(workbench_tree_interactions_script))
             .layer(middleware::from_fn_with_state(
                 HostMiddlewareState {
                     authenticator: Arc::new(AllowTreeRead),
@@ -766,6 +773,7 @@ mod tests {
             "/tree-renderer.js",
             "/menus.js",
             "/property-sheet.js",
+            "/tree-interactions.js",
         ] {
             let response = app
                 .clone()
