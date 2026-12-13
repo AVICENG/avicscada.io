@@ -263,6 +263,8 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     const menuLabels = page.locator(".menubar .menu-label");
     assert.deepEqual(await menuLabels.allTextContents(), ["File","Edit","View","Search","Bookmarks","Tools","Window","Help"]);
     assert.equal(await page.locator("#toolbar-network").innerText(), "My Network");
+    assert.match(await page.locator('[data-inspector-tab="search"]').innerText(), /^Search\s*1$/, "SearchSideBar tab must localize while preserving its result count");
+    assert.equal(await page.locator("#search-sidebar-title").innerText(), "Search Results");
     assert.equal(await page.locator("#current-path").innerText(), "Project");
     assert.equal(await page.locator("#view-mode-label").innerText(), "AVIC · Engineering");
     assert.equal(await page.locator("#palette-components-label").innerText(), "Components");
