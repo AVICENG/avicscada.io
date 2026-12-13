@@ -162,8 +162,8 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     page.on("console", (message) => { if (message.type() === "error") pageErrors.push(message.text()); });
 
     await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=alpha`);
-    await page.waitForFunction(() => document.querySelectorAll("#tree-root .tree-row").length > 0 || /ошибка|HTTP/i.test(document.querySelector("#status-message")?.textContent || ""), { timeout: 5000 });
-    assert.ok(page.locator("#tree-root .tree-row").count(), `Alpha root must load; status=${await page.locator("#status-message").innerText()}; errors=${pageErrors.join(" | ")}`);
+    await page.waitForFunction(() => document.querySelectorAll("#tree-root .tree-row").length > 0 || /ошибка|HTTP/i.test(document.querySelector("#status-message")?.textContent || ""), null, { timeout: 5000 });
+    assert.ok(await page.locator("#tree-root .tree-row").count(), `Alpha root must load; status=${await page.locator("#status-message").innerText()}; errors=${pageErrors.join(" | ")}`);
 
     // The integrated module overview is reachable from the View menu and exposes real integration states.
     await page.locator('[data-menu="view"]').click();
