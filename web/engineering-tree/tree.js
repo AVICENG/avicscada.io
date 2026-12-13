@@ -394,6 +394,7 @@ function showError(error) {
   setStatus(`${status}: ${error.message}`,false);
   const host=$("detail-content");const note=document.createElement("p");note.className="notice error";note.textContent=`${status}. Проверьте сессию, права доступа и доступность Rust Engineering API.`;host.prepend(note);
 }
+document.addEventListener("avic:run-tree-search",event=>runTreeSearch(event.detail?.query||""));
 async function runTreeSearch(query) {
   const value=query.trim(); if(!value) { if(state.searchActive) openProject(state.projectId); return; }
   if(!state.projectId) return;
