@@ -33,13 +33,14 @@ jobs:
       - name: Check JavaScript syntax
         run: |
           node --check web/engineering-tree/tree.js
+          node --check web/engineering-tree/shell.js
           grep -q 'new AbortController()' web/engineering-tree/tree.js
           grep -q 'signal:state.activeController?.signal' web/engineering-tree/tree.js
           grep -q 'viewEpoch' web/engineering-tree/tree.js
           grep -q 'loadingNodes' web/engineering-tree/tree.js
           grep -q 'isAbortError' web/engineering-tree/tree.js
-          grep -q 'applyWorkbenchLanguage' web/engineering-tree/tree.js
-          grep -q 'installWorkbenchSplitter' web/engineering-tree/tree.js
+          grep -q 'applyWorkbenchLanguage' web/engineering-tree/shell.js
+          grep -q 'installWorkbenchSplitter' web/engineering-tree/shell.js
           grep -q 'nav-resize-handle' web/engineering-tree/index.html
           grep -q 'inspector-resize-handle' web/engineering-tree/index.html
           grep -q 'bottom-resize-handle' web/engineering-tree/index.html
@@ -63,6 +64,7 @@ jobs:
           test -s web/engineering-tree/index.html
           test -s web/engineering-tree/tree.css
           test -s web/engineering-tree/tree.js
+          test -s web/engineering-tree/shell.js
           test -s web/engineering-tree/README_RU.md
           test -s web/engineering-tree/tests/workbench-race.test.mjs
       - name: Enforce Rust API-only frontend boundary
