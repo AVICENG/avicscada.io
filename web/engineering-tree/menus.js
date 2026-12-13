@@ -280,7 +280,7 @@ const menuDefinitions = {
 const menubar=document.getElementById("main-menubar");
 const status=document.getElementById("status-message");
 let activeMenu=null;
-let menuLanguage=document.documentElement.lang==="en"?"en":"ru";
+const menuLanguage=()=>document.documentElement.lang==="en"?"en":"ru";
 
 function menuStatus(message){if(status)status.textContent=message;}
 function closeMenus(returnFocus=false){
@@ -293,40 +293,40 @@ function closeMenus(returnFocus=false){
 function runMenuAction(action){
   const click=id=>document.getElementById(id)?.click();
   switch(action){
-    case "project-open": document.getElementById("project-id")?.focus(); menuStatus(menuLanguage==="ru"?"Введите Project ID и нажмите «Открыть».":"Enter a Project ID and select Open."); break;
+    case "project-open": document.getElementById("project-id")?.focus(); menuStatus(menuLanguage()==="ru"?"Введите Project ID и нажмите «Открыть».":"Enter a Project ID and select Open."); break;
     case "project-refresh": click("reload-tree"); break;
-    case "search-focus": document.getElementById("quick-search")?.focus(); menuStatus(menuLanguage==="ru"?"Введите запрос и нажмите Enter.":"Enter a query and press Enter."); break;
+    case "search-focus": document.getElementById("quick-search")?.focus(); menuStatus(menuLanguage()==="ru"?"Введите запрос и нажмите Enter.":"Enter a query and press Enter."); break;
     case "view-nav": document.querySelector('.dock-tab[data-dock="nav"]')?.click(); break;
     case "view-palette": document.querySelector('.dock-tab[data-dock="palette"]')?.click(); break;
-    case "view-inspector": document.querySelector(".inspector-dock")?.scrollIntoView({block:"nearest"}); menuStatus(menuLanguage==="ru"?"Панель Inspector расположена справа.":"Inspector is docked on the right."); break;
+    case "view-inspector": document.querySelector(".inspector-dock")?.scrollIntoView({block:"nearest"}); menuStatus(menuLanguage()==="ru"?"Панель Inspector расположена справа.":"Inspector is docked on the right."); break;
     case "view-console": case "view-validation": case "view-events": case "view-jobs":
       document.querySelector('.bottom-tab[data-bottom="'+action.slice(5)+'"]')?.click(); break;
     case "view-property": document.querySelector("#tree-root .tree-row.selected")?.click(); break;
     case "close-view": click("close-view"); break;
     case "runtime-refresh":
-      if(document.getElementById("refresh-runtime")?.disabled){menuStatus(menuLanguage==="ru"?"Выберите Station для обновления Runtime.":"Select a Station to refresh Runtime.");}
+      if(document.getElementById("refresh-runtime")?.disabled){menuStatus(menuLanguage()==="ru"?"Выберите Station для обновления Runtime.":"Select a Station to refresh Runtime.");}
       else click("refresh-runtime");
       break;
     case "discover": {
       const button=document.querySelector("#detail-content .discovery-action");
       if(button)button.click();
-      else menuStatus(menuLanguage==="ru"?"Выберите BACnet или Modbus Driver в дереве.":"Select a BACnet or Modbus Driver in Nav.");
+      else menuStatus(menuLanguage()==="ru"?"Выберите BACnet или Modbus Driver в дереве.":"Select a BACnet or Modbus Driver in Nav.");
       break;
     }
     case "connection-info": {
       const value=document.getElementById("connection-state")?.textContent||"—";
-      menuStatus((menuLanguage==="ru"?"Состояние подключения: ":"Connection status: ")+value);
+      menuStatus((menuLanguage()==="ru"?"Состояние подключения: ":"Connection status: ")+value);
       break;
     }
     case "about-workbench":
-      menuStatus(menuLanguage==="ru"?"AVIC Engineering Workbench · HTML5/JavaScript UI · Rust-owned model и runtime.":"AVIC Engineering Workbench · HTML5/JavaScript UI · Rust-owned model and runtime.");
+      menuStatus(menuLanguage()==="ru"?"AVIC Engineering Workbench · HTML5/JavaScript UI · Rust-owned model и runtime.":"AVIC Engineering Workbench · HTML5/JavaScript UI · Rust-owned model and runtime.");
       break;
   }
 }
 function renderMenu(button){
   const id=button.dataset.menu;
   const popup=button.parentElement.querySelector(".menu-popup");
-  const definition=menuDefinitions[id]?.[menuLanguage];
+  const definition=menuDefinitions[id]?.[menuLanguage()];
   if(!definition)return;
   popup.replaceChildren();
   for(const group of definition.groups){
@@ -337,10 +337,10 @@ function renderMenu(button){
       const enabled=state==="enabled"||(state==="dynamic"&&((action==="runtime-refresh"&&!document.getElementById("refresh-runtime")?.disabled)||(action==="discover"&&!!document.querySelector("#detail-content .discovery-action"))));
       item.disabled=!enabled;
       item.setAttribute("role","menuitem");
-      if(!enabled)item.title=note||(menuLanguage==="ru"?"Команда появится после подключения соответствующего редактора или сервиса.":"Available when the corresponding editor or service is connected.");
+      if(!enabled)item.title=note||(menuLanguage()==="ru"?"Команда появится после подключения соответствующего редактора или сервиса.":"Available when the corresponding editor or service is connected.");
       if(action)item.dataset.action=action;
       item.addEventListener("click",()=>{
-        if(!enabled){menuStatus(note||(menuLanguage==="ru"?"Команда пока не подключена.":"Command is not connected yet."));return;}
+        if(!enabled){menuStatus(note||(menuLanguage()==="ru"?"Команда пока не подключена.":"Command is not connected yet."));return;}
         closeMenus();runMenuAction(action);
       });
       popup.append(item);
@@ -377,6 +377,6 @@ if(menubar){
   });
   document.addEventListener("pointerdown",event=>{if(!event.target.closest("#main-menubar"))closeMenus();});
   document.addEventListener("keydown",event=>{if(event.key==="Escape"&&activeMenu)closeMenus(true);});
-  document.getElementById("language-toggle")?.addEventListener("click",()=>{menuLanguage=menuLanguage==="ru"?"en":"ru";closeMenus();});
+  document.getElementById("language-toggle")?.addEventListener("click",()=>{menuLanguage=menuLanguage()==="ru"?"en":"ru";closeMenus();});
   new MutationObserver(()=>{menuLanguage=document.documentElement.lang==="en"?"en":"ru";closeMenus();}).observe(document.documentElement,{attributes:true,attributeFilter:["lang"]});
 }
