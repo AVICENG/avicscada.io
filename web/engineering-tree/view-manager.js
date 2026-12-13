@@ -1,0 +1,88 @@
+/* AVIC Workbench multi-view host.
+ * Keeps editor tabs independent while reusing the central content surface.
+ * A module is marked informational until its actual editor/API is connected.
+ */
+const host=document.querySelector(".center-dock");
+const tabStrip=document.querySelector(".view-tabs");
+const content=document.getElementById("detail-content");
+const title=document.getElementById("detail-title");
+const subtitle=document.getElementById("detail-subtitle");
+const refresh=document.getElementById("refresh-runtime");
+if(host&&tabStrip&&content&&title&&subtitle){
+ const views=[];
+ let activeId="property-sheet";
+ const initial={id:activeId,label:"Property Sheet",subtitle:"Выберите объект в Nav",title:"Property Sheet",content:content.cloneNode(true),refreshDisabled:true,kind:"native"};
+ views.push(initial);
+ const tabHost=document.createElement("div");
+ tabHost.className="view-tab-list";
+ tabHost.id="view-tab-list";
+ tabStrip.insertBefore(tabHost,tabStrip.querySelector(".view-spacer"));
+ function persistActive(){
+  const current=views.find(v=>v.id===activeId);if(!current)return;
+  current.title=title.textContent;current.subtitle=subtitle.textContent;
+  current.content=content.cloneNode(true);
+  current.refreshDisabled=refresh?.disabled??true;
+ }
+ function activate(id){
+  persistActive();
+  const view=views.find(v=>v.id===id);if(!view)return;
+  activeId=id;title.textContent=view.title||view.label;subtitle.textContent=view.subtitle||"";
+  content.replaceChildren(...[...view.content.childNodes].map(n=>n.cloneNode(true)));
+  if(refresh)refresh.disabled=view.refreshDisabled;
+  renderTabs();
+  document.dispatchEvent(new CustomEvent("avic:view-activated",{detail:{id:view.id,kind:view.kind}}));
+ }
+ function renderTabs(){
+  tabHost.replaceChildren();
+  for(const view of views){
+   const tab=document.createElement("div");tab.className="view-tab"+(view.id===activeId?" active":"");
+   tab.setAttribute("role","tab");tab.setAttribute("aria-selected",String(view.id===activeId));tab.tabIndex=0;
+   const label=document.createElement("button");label.type="button";label.className="view-tab-select";label.textContent=view.label;label.addEventListener("click",()=>activate(view.id));
+   const close=document.createElement("button");close.type="button";close.className="view-tab-close";close.textContent="×";close.title="Закрыть представление";close.setAttribute("aria-label","Закрыть "+view.label);
+   close.addEventListener("click",event=>{event.stopPropagation();closeView(view.id);});
+   tab.append(label,close);tabHost.append(tab);
+   tab.addEventListener("keydown",event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();activate(view.id);}});
+  }
+ }
+ function closeView(id=activeId){
+  if(id==="property-sheet")return;
+  const index=views.findIndex(v=>v.id===id);if(index<0)return;
+  views.splice(index,1);
+  if(activeId===id){const next=views[Math.max(0,index-1)]||views[0];activeId=next.id;activate(activeId);}
+  else renderTabs();
+ }
+ function openView(spec){
+  if(!spec||!spec.id||!spec.label)return;
+  persistActive();
+  let view=views.find(v=>v.id===spec.id);
+  if(!view){view={id:spec.id,label:spec.label,title:spec.label,subtitle:spec.subtitle||"",content:document.createElement("div"),refreshDisabled:true,kind:spec.kind||"module"};views.push(view);}
+  view.label=spec.label;view.title=spec.title||spec.label;view.subtitle=spec.subtitle||"";
+  const panel=document.createElement("section");panel.className="editor-status-surface";
+  const eyebrow=document.createElement("div");eyebrow.className="editor-status-eyebrow";eyebrow.textContent=spec.category||"AVIC ENGINEERING MODULE";
+  const heading=document.createElement("h2");heading.textContent=spec.label;
+  const state=document.createElement("span");state.className="editor-status-state";state.textContent=spec.status||"Интеграция ожидается";
+  const description=document.createElement("p");description.textContent=spec.description||"Этот редактор будет подключён к соответствующему Rust API. Сейчас интерактивные операции не заявляются как готовые.";
+  const contract=document.createElement("dl");contract.className="editor-contract";
+  for(const [k,v] of [["Владелец модели","Rust Core"],["Клиент","HTML5 / JavaScript"],["Исполнение","Station Runtime"]]){
+   const dt=document.createElement("dt");dt.textContent=k;const dd=document.createElement("dd");dd.textContent=v;contract.append(dt,dd);
+  }
+  panel.append(eyebrow,heading,state,description,contract);
+  view.content.replaceChildren(panel);view.kind=spec.kind||"module";view.refreshDisabled=true;
+  activeId=view.id;activate(activeId);
+ }
+ document.addEventListener("avic:open-view",event=>openView(event.detail));
+ document.addEventListener("avic:close-view",()=>closeView());
+ const closeButton=document.getElementById("close-view");
+ closeButton?.addEventListener("click",()=>closeView());
+ document.addEventListener("keydown",event=>{
+  if(!(event.ctrlKey||event.metaKey))return;
+  if(event.key==="Tab"){
+   event.preventDefault();persistActive();
+   const i=views.findIndex(v=>v.id===activeId);
+   const step=event.shiftKey?-1:1;activate(views[(i+step+views.length)%views.length].id);
+  }
+  if(event.key.toLowerCase()==="w"){event.preventDefault();closeView();}
+ });
+ renderTabs();
+ window.addEventListener("beforeunload",persistActive);
+}
