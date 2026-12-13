@@ -159,8 +159,11 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     const page = await browser.newPage();
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
+    page.on("console", (message) => { if (message.type() === "error") pageErrors.push(message.text()); });
 
     await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=alpha`);
+    await page.waitForFunction(() => document.querySelectorAll("#tree-root .tree-row").length > 0 || /ошибка|HTTP/i.test(document.querySelector("#status-message")?.textContent || ""), { timeout: 5000 });
+    assert.ok(page.locator("#tree-root .tree-row").count(), `Alpha root must load; status=${await page.locator("#status-message").innerText()}; errors=${pageErrors.join(" | ")}`);
 
     // The integrated module overview is reachable from the View menu and exposes real integration states.
     await page.locator('[data-menu="view"]').click();
@@ -532,7 +535,10 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     const page = await browser.newPage();
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
+    page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
     await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=sim`);
+    await page.waitForFunction(() => document.querySelectorAll("#tree-root .tree-row").length > 0 || /ошибка|HTTP/i.test(document.querySelector("#status-message")?.textContent || ""), { timeout: 5000 });
+    assert.ok(await page.locator("#tree-root .tree-row").count(), `Simulator project root must load; status=${await page.locator("#status-message").innerText()}; errors=${errors.join(" | ")}`);
     const expand = async (label) => {
       const row = page.locator(".tree-row").filter({ hasText: label }).first();
       await row.click();
