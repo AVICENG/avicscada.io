@@ -4,6 +4,8 @@
 
 ## Канонический источник
 
+- Архитектурная схема всех модулей Niagara → AVIC: [AVIC_ARCHITECTURE_MODULE_MAP_RU.md](./AVIC_ARCHITECTURE_MODULE_MAP_RU.md).
+
 - Полный разбор модулей и соответствий Niagara → AVIC: [NIAGARA_REFERENCE_RU.md](./NIAGARA_REFERENCE_RU.md).
 - Рабочая HTML5-реализация и браузерные проверки находятся в ветке `work/niagara-workbench-html5`, каталог: `web/engineering-tree/`.
 - Реестр модулей в интерфейсе: 50 карточек, три группы. Карточки — навигация по интеграционным контрактам, а не заявление, что каждый backend/editor уже реализован.
