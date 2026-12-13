@@ -199,7 +199,9 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /Reads canonical Project/);
     await page.locator('[data-menu="tools"]').click();
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({ hasText: "FBD / Wire Sheet" }).click();
-    await expectText(page.locator("#detail-content"), /Editor awaits the graphical canvas/);
+    await expectText(page.locator("#detail-content"), /Wire Sheet ready/);
+    await expectText(page.locator("#detail-content"), /Rust Component Registry/);
+    assert.equal(await page.locator("#fbd-add-point").isDisabled(), true);
     await expectText(page.locator("#view-tab-list"), /FBD \/ Wire Sheet/);
     await page.locator("#view-tab-list .view-tab-select").filter({ hasText: "SCADA Modules" }).click();
     await expectText(page.locator("#detail-content"), /AVIC Engineering Environment/);
@@ -565,6 +567,15 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     const pointRow = page.locator(".tree-row").filter({ hasText: "Supply Air Temperature" });
     await pointRow.waitFor({ state: "visible" });
     await expectText(pointRow, /21\.5 good/);
+    await pointRow.click();
+    await page.locator('[data-menu="tools"]').click();
+    await page.locator(".menu-popup:not([hidden]) .menu-command").filter({ hasText: "FBD / Wire Sheet" }).click();
+    await expectText(page.locator("#detail-content"), /Wire Sheet ready/);
+    assert.equal(await page.locator("#fbd-add-point").isEnabled(), true, "selected Navigator Point must be available to the FBD sheet");
+    await page.locator("#fbd-add-point").click();
+    await expectText(page.locator("#detail-content"), /Supply Air Temperature/);
+    await expectText(page.locator("#inspector-content"), /Node ID/);
+    assert.equal(await page.locator(".fbd-point-node").count(), 1, "FBD sheet must add one point reference from Navigator");
 
     // The HTTP fixture models a candidate persisted by Rust Engineering API.
     // Simulator -> C Worker transport is covered separately by the native CTest.
