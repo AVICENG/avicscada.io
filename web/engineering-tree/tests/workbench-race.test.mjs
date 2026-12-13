@@ -236,8 +236,8 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"Поиск"}).click();
     assert.equal(await page.evaluate(() => document.activeElement?.id), "quick-search", "Tools > Search must focus the existing Quick Search input");
     await expectText(page.locator("#status-message"), /Quick Search|поиск доступен/i);
-    await expectText(page.locator("#detail-content"), /поиск по дереву через Rust Engineering API/);
-    await expectText(page.locator("#detail-content"), /истории, тревогам, файлам и графике/);
+    await expectText(page.locator("#detail-content"), /SearchService/);
+    await expectText(page.locator("#detail-content"), /только провайдер дерева Project/);
     await page.locator('[data-menu="tools"]').click();
     await page.locator('[data-menu="help"]').click();
     await expectText(page.locator('.menu-popup:not([hidden])'), /Состояние подключения/);
