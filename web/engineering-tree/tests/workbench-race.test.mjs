@@ -85,6 +85,11 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
       response.end(await readFile(path.join(webRoot, "view-manager.js")));
       return;
     }
+    if (url.pathname === "/engineering-tree/fbd-editor.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "fbd-editor.js")));
+      return;
+    }
     if (url.pathname === "/engineering-tree/workspace.js") {
       response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
       response.end(await readFile(path.join(webRoot, "workspace.js")));
@@ -162,7 +167,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     page.on("console", (message) => { if (message.type() === "error") pageErrors.push(message.text()); });
 
     await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=alpha`);
-    await page.waitForFunction(() => document.querySelectorAll("#tree-root .tree-row").length > 0 || /ошибка|HTTP/i.test(document.querySelector("#status-message")?.textContent || ""), null, { timeout: 5000 });
+    await page.waitForFunction(() => document.querySelectorAll("#tree-root .tree-row").length > 0 || /ошибка|HTTP/i.test(document.querySelector("#status-message")?.textContent || ""), null, { timeout: 5000 }).catch(async () => { assert.fail(`Project root did not load; status=${await page.locator("#status-message").innerText()}; errors=${pageErrors.join(" | ")}`); });
     assert.ok(await page.locator("#tree-root .tree-row").count(), `Alpha root must load; status=${await page.locator("#status-message").innerText()}; errors=${pageErrors.join(" | ")}`);
 
     // The integrated module overview is reachable from the View menu and exposes real integration states.
@@ -449,6 +454,11 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
       response.end(await readFile(path.join(webRoot, "view-manager.js")));
       return;
     }
+    if (url.pathname === "/engineering-tree/fbd-editor.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "fbd-editor.js")));
+      return;
+    }
     if (url.pathname.endsWith("/tree/children")) {
       const parent = url.searchParams.get("parent_id");
       let nodes = children.get(parent) || [];
@@ -537,7 +547,7 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
     await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=sim`);
-    await page.waitForFunction(() => document.querySelectorAll("#tree-root .tree-row").length > 0 || /ошибка|HTTP/i.test(document.querySelector("#status-message")?.textContent || ""), { timeout: 5000 });
+    await page.waitForFunction(() => document.querySelectorAll("#tree-root .tree-row").length > 0 || /ошибка|HTTP/i.test(document.querySelector("#status-message")?.textContent || ""), null, { timeout: 5000 }).catch(async () => { assert.fail(`Simulator root did not load; status=${await page.locator("#status-message").innerText()}; errors=${errors.join(" | ")}`); });
     assert.ok(await page.locator("#tree-root .tree-row").count(), `Simulator project root must load; status=${await page.locator("#status-message").innerText()}; errors=${errors.join(" | ")}`);
     const expand = async (label) => {
       const row = page.locator(".tree-row").filter({ hasText: label }).first();
