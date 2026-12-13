@@ -478,6 +478,15 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /broad integration context/i);
     await expectText(page.locator("#detail-content"), /does not prove that every capability appears/i);
     await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
+    const rtspCard = page.locator(".module-card").filter({hasText:"RTSP Basic Support"});
+    await expectText(rtspCard, /Basic RTSP Support Functions/);
+    await expectText(rtspCard, /no own.*types/i);
+    await rtspCard.locator(".module-open").click();
+    await expectText(page.locator("#detail-content"), /does not confirm an RTSP client\/player/i);
+    await expectText(page.locator("#detail-content"), /Do not port Niagara Java permissions/i);
+    await expectText(page.locator("#detail-content"), /SSRF/i);
+    await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
+    await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
     await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
     const bajaUiCard = page.locator(".module-card").filter({hasText:"Niagara UI Framework"});
     await expectText(bajaUiCard, /MenuBar/);
