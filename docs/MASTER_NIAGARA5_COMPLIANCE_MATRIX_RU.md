@@ -94,3 +94,13 @@
 - Не считать количество тестов самостоятельным показателем функциональной полноты.
 
 **Итог аудита:** текущая ветка main — очищенная основа/набор начальных срезов, а не готовая Rust+C+HTML платформа. Основной следующий блокирующий этап — Rust workspace + Supervisor + двунаправленный Worker IPC + Station Runtime.
+
+## 9. Niagara source descriptor coverage — reference evidence only (2026-12-13)
+
+Это новый слой исходных материалов Niagara, а не изменение F/I/A и не повышение готовности AVIC. Сохранено пять raw XML descriptors: `baja`, `bajaui-wb`, `bacnet-rt`, `bacnet-ux`, `bacnet-wb`. Их полный структурированный каталог: [`NIAGARA_DESCRIPTOR_CATALOG_RU.md`](./niagara-workbench/NIAGARA_DESCRIPTOR_CATALOG_RU.md) и [`niagara-module-descriptor-catalog.json`](./niagara-workbench/niagara-module-descriptor-catalog.json).
+
+Извлечено: 867 Niagara type definitions, 131 agent `on` mappings, 15 permission profiles, 147 Java permission entries, две BACnet `modulePart` связи и одно NRE installation requirement (`nre-core-*`, 4.7.110.32). Dependency graph отдельно содержит 26 descriptor records, 383 directed edges и 98 nodes; 18 списков отмечены complete, 8 — partial. Только пять descriptor payloads архивированы как raw XML; conversation-recovered lists не считаются архивом исходников.
+
+**Source exception:** `baja` содержит неэкранированный `<<ALL FILES>>` в `java.io.FilePermission` атрибуте. Исходник сохранён без правок; CI проверяет задокументированное исключение и сравнивает извлечённые типы, agent mappings, permissions и NRE requirements с catalog.
+
+**Влияние на readiness:** отсутствует. XML/reference inventory не подтверждает AVIC functional code, integration или acceptance tests; все F/I/A percentages выше остаются прежними до отдельной проверки реализации на актуальном `main`.
