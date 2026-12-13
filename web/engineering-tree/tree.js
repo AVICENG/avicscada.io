@@ -394,11 +394,18 @@ function showError(error) {
   setStatus(`${status}: ${error.message}`,false);
   const host=$("detail-content");const note=document.createElement("p");note.className="notice error";note.textContent=`${status}. Проверьте сессию, права доступа и доступность Rust Engineering API.`;host.prepend(note);
 }
-document.addEventListener("avic:run-tree-search",event=>{if(!state.projectId){setStatus(document.documentElement.lang==="en"?"Open a Project before searching.":"Сначала откройте Project.");return;}runTreeSearch(event.detail?.query||"");});
+document.addEventListener("avic:run-tree-search",event=>{
+  const value=String(event.detail?.query||"").trim();
+  if($("quick-search"))$("quick-search").value=value;
+  if(!state.projectId){setStatus(document.documentElement.lang==="en"?"Open a Project before searching.":"Сначала откройте Project.");return;}
+  runTreeSearch(value);
+});
 async function runTreeSearch(query) {
-  const value=query.trim(); if(!value) { if(state.searchActive) openProject(state.projectId); return; }
+  const value=query.trim();
+  if(!value) { document.dispatchEvent(new CustomEvent("avic:search-cleared")); if(state.searchActive) openProject(state.projectId); return; }
   if(!state.projectId) return;
   const epoch = beginViewTransition();
+  document.dispatchEvent(new CustomEvent("avic:search-started",{detail:{query:value}}));
   state.selected=null; document.dispatchEvent(new CustomEvent("avic:node-selected",{detail:{node:null}})); state.runtimeByStation.clear(); state.nodes.clear(); state.expanded.clear();
   $("tree-root").replaceChildren(); $("detail-title").textContent="Property Sheet"; $("detail-subtitle").textContent="Результаты поиска"; $("detail-content").replaceChildren(); $("inspector-content").replaceChildren();
   setStatus("Поиск объектов в Rust Engineering Tree…");
@@ -408,14 +415,21 @@ async function runTreeSearch(query) {
     if (!isCurrentView(epoch)) return;
     state.searchActive=true; $("tree-root").replaceChildren(); state.nodes.clear();
     for(const node of results) createNodeRow(node,$("tree-root"));
+    document.dispatchEvent(new CustomEvent("avic:search-results",{detail:{query:value,projectId:state.projectId,results}}));
     setStatus(`Найдено объектов: ${results.length}`,true);
     $("current-path").textContent=`Search: ${value}`;
-  } catch(error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); }
+  } catch(error) {
+    if (!isAbortError(error) && isCurrentView(epoch)) {
+      document.dispatchEvent(new CustomEvent("avic:search-error",{detail:{message:error.message,status:error.status||0}}));
+      showError(error);
+    }
+  }
 }
 async function openProject(projectId) {
   const epoch = beginViewTransition();
   state.projectId=projectId.trim();state.selected=null;document.dispatchEvent(new CustomEvent("avic:node-selected",{detail:{node:null}}));document.dispatchEvent(new CustomEvent("avic:project-changed",{detail:{projectId:state.projectId}}));state.searchActive=false;state.runtimeByStation.clear();state.nodes.clear();state.expanded.clear();
   $("project-id").value=state.projectId;
+  document.dispatchEvent(new CustomEvent("avic:search-cleared"));
   $("tree-root").replaceChildren();$("detail-title").textContent="Property Sheet";$("detail-subtitle").textContent=state.projectId?"Project: "+state.projectId:"Выберите Project";$("current-path").textContent=state.projectId;$("detail-content").replaceChildren();$("inspector-content").replaceChildren();$("quick-search").disabled=true;$("run-quick-search").disabled=true;
   if(!state.projectId){setStatus("Введите Project ID для подключения к Rust API");return;}
   setStatus("Загрузка конфигурационного дерева…");
