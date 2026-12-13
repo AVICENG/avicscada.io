@@ -295,6 +295,7 @@ impl EngineeringHost {
             .route("/tree-model.js", get(workbench_tree_model_script))
             .route("/tree-api.js", get(workbench_tree_api_script))
             .route("/inspector.js", get(workbench_inspector_script))
+            .route("/tree-renderer.js", get(workbench_tree_renderer_script))
         .layer(middleware::from_fn_with_state(
             HostMiddlewareState {
                 authenticator: self.authenticator.clone(),
@@ -324,6 +325,7 @@ const WORKBENCH_SHELL_JS: &str = include_str!("../../../../web/engineering-tree/
 const WORKBENCH_TREE_MODEL_JS: &str = include_str!("../../../../web/engineering-tree/tree-model.js");
 const WORKBENCH_TREE_API_JS: &str = include_str!("../../../../web/engineering-tree/tree-api.js");
 const WORKBENCH_INSPECTOR_JS: &str = include_str!("../../../../web/engineering-tree/inspector.js");
+const WORKBENCH_TREE_RENDERER_JS: &str = include_str!("../../../../web/engineering-tree/tree-renderer.js");
 
 async fn workbench_index() -> Response {
     workbench_asset(WORKBENCH_HTML, "text/html; charset=utf-8")
@@ -351,6 +353,10 @@ async fn workbench_tree_api_script() -> Response {
 
 async fn workbench_inspector_script() -> Response {
     workbench_asset(WORKBENCH_INSPECTOR_JS, "text/javascript; charset=utf-8")
+}
+
+async fn workbench_tree_renderer_script() -> Response {
+    workbench_asset(WORKBENCH_TREE_RENDERER_JS, "text/javascript; charset=utf-8")
 }
 
 fn workbench_asset(content: &'static str, content_type: &'static str) -> Response {
@@ -680,6 +686,7 @@ mod tests {
             .route("/tree-model.js", get(workbench_tree_model_script))
             .route("/tree-api.js", get(workbench_tree_api_script))
             .route("/inspector.js", get(workbench_inspector_script))
+            .route("/tree-renderer.js", get(workbench_tree_renderer_script))
             .layer(middleware::from_fn_with_state(
                 HostMiddlewareState {
                     authenticator: Arc::new(AllowTreeRead),
