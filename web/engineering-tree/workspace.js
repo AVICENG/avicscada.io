@@ -25,6 +25,23 @@ const modules = [
     ["AI Assistant","ai","Архитектурная точка интеграции","AI entry points проектируются через Rust AI Gateway; любые изменения конфигурации требуют подтверждения инженера.","AI Gateway"]
   ]}
 ];
+const englishDescriptions = {
+  "nav": "Reads canonical Project / Station / Network / Driver / Device / Point topology through the Rust Engineering API.",
+  "properties": "Displays the selected object's properties and configuration, subject to object type and permissions.",
+  "inspector": "Contextual information about the selected object.",
+  "palette": "The dock is present. Components will be supplied by the Rust Component Registry; no placeholder blocks are fabricated.",
+  "network": "Driver Interface displays real manifests, protocol, transport, devices and physical points. Discovery is available for supported configurations. Full Driver Manager and configuration editing are not connected.",
+  "points": "Physical Points are shown in Driver Property Sheet; Station Runtime snapshots are available through a separate read-only request.",
+  "fbd": "The editor must use the Rust FBD type system, compiler and scheduler. The graphical editor and persistence workflow are not connected to this shell yet.",
+  "graphics": "The graphics editor, HVAC SVG library and point bindings must use the canonical model and Rust API.",
+  "history": "Trend charts and History views must connect to the History API; the finished screen is not available yet.",
+  "schedules": "Calendar and schedule editing is not connected yet.",
+  "alarms": "The alarm console needs active alarms, acknowledgement, filtering and event history.",
+  "security": "AVIC has Rust Security / Identity / Role Management contracts. The complete login/session host and interactive User Manager still need integration with this shell.",
+  "licensing": "Host-ID, signed offline licensing, point limits and the License Manager screen are not connected to Workbench yet.",
+  "deployment": "Station Artifact build, Generation verification, delivery and activation on PC / controller must be coordinated by Rust.",
+  "ai": "AI entry points are designed through the Rust AI Gateway; an engineer must approve configuration changes."
+};
 const $=id=>document.getElementById(id);
 const ru=(document.documentElement.lang||"ru")!=="en";
 function statusClass(status){return status==="Подключено"||status==="Чтение подключено"?"ready":status==="Частично подключено"?"partial":"pending";}
@@ -67,7 +84,7 @@ function openModules(){
     "Ожидает Licensing UI/API":"Licensing UI/API pending","Ожидает Deployment UI/API":"Deployment UI/API pending",
     "Архитектурная точка интеграции":"Integration entry point"
    }[status]||status);top.append(heading,badge);
-   const body=document.createElement("p");body.textContent=ru?description:description;
+   const body=document.createElement("p");body.textContent=ru?description:(englishDescriptions[id]||description);
    const footer=document.createElement("div");footer.className="module-card-footer";
    const code=document.createElement("code");code.textContent=id.toUpperCase();
    const button=document.createElement("button");button.type="button";button.className="module-open";
@@ -82,7 +99,7 @@ function openModules(){
     else if(id==="palette")document.querySelector('.dock-tab[data-dock="palette"]')?.click();
     else if(id==="inspector")document.querySelector(".inspector-dock")?.scrollIntoView({block:"nearest"});
     else {
-     const message=ru?description:"This module is not yet connected as an interactive editor in this Workbench build.";
+     const message=ru?description:(englishDescriptions[id]||"This module is not yet connected as an interactive editor in this Workbench build.");
      const note=document.createElement("div");note.className="module-detail-note";
      const strong=document.createElement("strong");strong.textContent=name;
      const text=document.createElement("p");text.textContent=message;
