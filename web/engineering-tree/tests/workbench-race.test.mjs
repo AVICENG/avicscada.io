@@ -191,7 +191,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /Query Table/);
     await expectText(page.locator("#detail-content"), /Smart Table Framework/);
     await expectText(page.locator("#detail-content"), /smartTableHx-wb/);
-    await expectText(page.locator("#detail-content"), /HxFieldSheet/);
+    await expectText(page.locator("#detail-content"), /Field Sheet/);
     await expectText(page.locator("#detail-content"), /CSV\/PDF/);
     await expectText(page.locator("#detail-content"), /Raster Images/);
     await expectText(page.locator("#detail-content"), /Search \/ Поиск/);
