@@ -47,3 +47,14 @@
 - Added this evidence to the single Niagara 5 compliance matrix as reference-only. No F/I/A readiness values were changed.
 - Architecture Gate run `49148025005` on commit `73a4664ca0d045f148f852f4a4349fd8269b768c` — PASS.
 - Next: use this source map to refine the HTML5 Workbench tree and Page Editor contracts, then inspect/verify the current Workbench branch and its browser tests. Do not upload the original site archive or publish point names, users, addresses or secrets.
+
+
+## 2026-12-13 — HTML5 Workbench branch regression and module menu fixes
+
+- Workbench branch HEAD `3f29181a4cf77deeb44de4f3034fbcb6e9afe509` passed CI run `49151119446`: native Modbus TCP simulator build, JavaScript syntax, Playwright browser race regression, menu action contract test, Niagara tree node kind test, static asset checks and Rust API-only frontend boundary.
+- Fixed an unterminated Batch Jobs menu catalog array that broke JavaScript parsing; added handlers for all 23 module catalog actions and a regression test that blocks unhandled/dead menu routes.
+- Expanded Navigator icon mapping for Niagara station service, graphics, schedule, history, alarm, user and role kinds; added a test covering these types. This is UI presentation support only; backend does not yet emit those branches.
+- Corrected stale browser assertions and missing module descriptions for Niagara UI Framework, Baja foundation, Modbus Core/Async, Batch Jobs, BACnet Core/AWS/Utilities, SNMP, CCN, Serial and Search. Added a test route for `presentation.js`, fixed AHU editor selection and search-result selectors/count assertions.
+- The browser smoke test builds the native Modbus TCP simulator and verifies the simulator→browser value path; it explicitly does **not** verify C Worker→Rust Runtime admission or production driver integration.
+- End-user page preview is still marked demo/sample and Publish remains disabled until Rust page publish/deployment APIs are implemented.
+- No code was merged to `main`; UI branch remains separate. No Niagara 5 compliance readiness percentages were increased on main.
