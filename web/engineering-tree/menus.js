@@ -204,11 +204,11 @@ const menuDefinitions = {
         ["Modbus RTU",null,"disabled","RTU requires a verified serial-port lease workflow."]
       ]},
       {title:"Engineering Editors",items:[
-        ["FBD / Wire Sheet",null,"disabled","FBD editor awaits Rust page and command APIs."],
-        ["Graphics / Mnemoschemes",null,"disabled","Graphics editor is not connected."],
-        ["Trends / Histories",null,"disabled","Trend and History views await the History API."],
-        ["Schedules",null,"disabled","Schedule editor awaits the Schedule API."],
-        ["Alarms / Events",null,"disabled","Alarm console awaits the Alarm API."]
+        ["FBD / Wire Sheet","open-fbd","enabled"],
+        ["Graphics / Mnemoschemes","open-graphics","enabled"],
+        ["Trends / Histories","open-history","enabled"],
+        ["Schedules","open-schedules","enabled"],
+        ["Alarms / Events","open-alarms","enabled"]
       ]},
       {title:"Commissioning and Operations",items:[
         ["Validate Configuration",null,"disabled","Validation command is not connected."],
@@ -226,8 +226,8 @@ const menuDefinitions = {
         ["Console","view-console","enabled"],["Validation","view-validation","enabled"],["Events","view-events","enabled"],["Jobs","view-jobs","enabled"]
       ]},
       {title:"Представления",items:[
-        ["Следующее представление",null,"disabled","Переключение вкладок появится после реализации многовкладочного workspace."],
-        ["Предыдущее представление",null,"disabled","Переключение вкладок появится после реализации многовкладочного workspace."],
+        ["Следующее представление","next-view","enabled"],
+        ["Предыдущее представление","previous-view","enabled"],
         ["Закрыть текущее представление","close-view","enabled"]
       ]},
       {title:"Расположение",items:[
@@ -241,8 +241,8 @@ const menuDefinitions = {
         ["Console","view-console","enabled"],["Validation","view-validation","enabled"],["Events","view-events","enabled"],["Jobs","view-jobs","enabled"]
       ]},
       {title:"Views",items:[
-        ["Next View",null,"disabled","Tab navigation awaits the multi-view workspace."],
-        ["Previous View",null,"disabled","Tab navigation awaits the multi-view workspace."],
+        ["Next View","next-view","enabled"],
+        ["Previous View","previous-view","enabled"],
         ["Close Current View","close-view","enabled"]
       ]},
       {title:"Layout",items:[
@@ -296,6 +296,21 @@ function runMenuAction(action){
   const click=id=>document.getElementById(id)?.click();
   switch(action){
     case "workspace-modules": document.dispatchEvent(new CustomEvent("avic:open-modules")); break;
+    case "open-fbd": case "open-graphics": case "open-history": case "open-schedules": case "open-alarms": {
+      const catalog={
+        "open-fbd":["module-fbd","FBD / Wire Sheet","FBD / Wire Sheet","Редактор ожидает подключения графического canvas и Rust page/command API.","Editor awaits the graphical canvas and Rust page/command API.","FBD / Scheduler"],
+        "open-graphics":["module-graphics","Graphics / Mnemoschemes","Graphics / Mnemoschemes","Редактор мнемосхем ожидает SVG canvas, binding inspector и Graphics API.","Graphics editor awaits the SVG canvas, binding inspector and Graphics API.","Graphics / PX"],
+        "open-history":["module-history","Trends / Histories","Trends / Histories","Просмотр истории и графиков ожидает History API и поток временных рядов.","History and trend views await the History API and time-series stream.","History / Trends"],
+        "open-schedules":["module-schedules","Schedules","Schedules","Редактор календарей и расписаний ожидает Schedule API и модель календаря.","Calendar and schedule editor awaits the Schedule API and calendar model.","Schedules"],
+        "open-alarms":["module-alarms","Alarms / Events","Alarms / Events","Консоль аварий ожидает Alarm API, подтверждения и журнал событий.","Alarm console awaits the Alarm API, acknowledgement and event journal.","Alarms / Events"]
+      };
+      const v=catalog[action];const en=document.documentElement.lang==="en";
+      document.dispatchEvent(new CustomEvent("avic:open-view",{detail:{id:v[0],label:en?v[2]:v[1],title:en?v[2]:v[1],subtitle:en?"Integration status":"Состояние интеграции",category:v[5],status:en?"Editor integration pending":"Редактор ожидает интеграции",description:en?v[4]:v[3],kind:"module-status"}}));
+      break;
+    }
+    case "next-view": document.dispatchEvent(new CustomEvent("avic:next-view")); break;
+    case "previous-view": document.dispatchEvent(new CustomEvent("avic:previous-view")); break;
+
     case "project-open": document.getElementById("project-id")?.focus(); menuStatus(menuLanguage()==="ru"?"Введите Project ID и нажмите «Открыть».":"Enter a Project ID and select Open."); break;
     case "project-refresh": click("reload-tree"); break;
     case "search-focus": document.getElementById("quick-search")?.focus(); menuStatus(menuLanguage()==="ru"?"Введите запрос и нажмите Enter.":"Enter a query and press Enter."); break;
