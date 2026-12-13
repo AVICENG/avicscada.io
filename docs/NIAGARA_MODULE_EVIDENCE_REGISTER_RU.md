@@ -37,6 +37,7 @@
 | `gx-rt` | Разобран | Graphics primitives, geometry, color, font, image, transform |
 | `gx-ux` | Разобран | Graphics UX/JS build integration |
 | `gx-wb` | Разобран | ImageDecoder |
+| `svgBatik-wb` | Разобран | SVG decoder `SvgDecoder` для `file:SvgFile`; зависит от `gx-rt`, `baja`, `file-rt`, `gx-wb`. Подтверждает Workbench SVG file decoding, но не задаёт полный SVG editor, sanitizer или browser renderer. |
 | `pxEditor-wb` | Разобран | Px editor, drawing tools, layers, bindings, widget creation, property sheets |
 | `template-rt` | Разобран | Template runtime model, values, bindings, file/service types |
 | `template-wb` | Разобран | Template manager, config/relation/IO editors, PX templates, deployment jobs |
