@@ -43,22 +43,22 @@ const englishDescriptions = {
   "ai": "AI entry points are designed through the Rust AI Gateway; an engineer must approve configuration changes."
 };
 const $=id=>document.getElementById(id);
-const ru=(document.documentElement.lang||"ru")!=="en";
+const isRu=()=>document.documentElement.lang!=="en";
 function statusClass(status){return status==="Подключено"||status==="Чтение подключено"?"ready":status==="Частично подключено"?"partial":"pending";}
 function openModules(){
  const host=$("detail-content");if(!host)return;
- $("detail-title").textContent=ru?"Модули AVIC SCADA":"AVIC SCADA Modules";
- $("detail-subtitle").textContent=ru?"Единая рабочая среда · состояние интеграции":"Unified Workbench · integration status";
+ $("detail-title").textContent=isRu()?"Модули AVIC SCADA":"AVIC SCADA Modules";
+ $("detail-subtitle").textContent=isRu()?"Единая рабочая среда · состояние интеграции":"Unified Workbench · integration status";
  const refresh=$("refresh-runtime");if(refresh)refresh.disabled=true;
  host.replaceChildren();
  const intro=document.createElement("section");intro.className="module-overview";
  const lead=document.createElement("div");lead.className="module-overview-lead";
- const h=document.createElement("h2");h.textContent=ru?"Инженерная среда AVIC":"AVIC Engineering Environment";
- const p=document.createElement("p");p.textContent=ru?"Модули собираются в одном Workbench. Статус означает фактическую связь с текущей оболочкой, а не обещание готовности всей подсистемы.":"Modules share one Workbench. Status describes actual wiring to this shell, not a claim that the entire subsystem is complete.";
+ const h=document.createElement("h2");h.textContent=isRu()?"Инженерная среда AVIC":"AVIC Engineering Environment";
+ const p=document.createElement("p");p.textContent=isRu()?"Модули собираются в одном Workbench. Статус означает фактическую связь с текущей оболочкой, а не обещание готовности всей подсистемы.":"Modules share one Workbench. Status describes actual wiring to this shell, not a claim that the entire subsystem is complete.";
  lead.append(h,p);intro.append(lead);
  const counts=modules.flatMap(g=>g.items).reduce((a,m)=>{const c=statusClass(m[2]);a[c]++;return a;},{ready:0,partial:0,pending:0});
  const summary=document.createElement("div");summary.className="module-summary";
- for(const [key,label] of [["ready",ru?"Подключено":"Connected"],["partial",ru?"Частично":"Partial"],["pending",ru?"В работе":"Pending"]]){
+ for(const [key,label] of [["ready",isRu()?"Подключено":"Connected"],["partial",isRu()?"Частично":"Partial"],["pending",isRu()?"В работе":"Pending"]]){
   const item=document.createElement("div");item.className="module-summary-item";
   const value=document.createElement("strong");value.textContent=String(counts[key]);
   const caption=document.createElement("span");caption.textContent=label;item.append(value,caption);summary.append(item);
@@ -66,7 +66,7 @@ function openModules(){
  intro.append(summary);host.append(intro);
  for(const group of modules){
   const section=document.createElement("section");section.className="module-section";
-  const title=document.createElement("h3");title.textContent=ru?group.group:({
+  const title=document.createElement("h3");title.textContent=isRu()?group.group:({
    "Инженерная основа":"Engineering Foundation",
    "Станция и инженерные редакторы":"Station & Engineering Editors",
    "Эксплуатация и администрирование":"Operations & Administration"
@@ -76,7 +76,7 @@ function openModules(){
    const card=document.createElement("article");card.className="module-card";
    const top=document.createElement("div");top.className="module-card-top";
    const heading=document.createElement("h4");heading.textContent=name;
-   const badge=document.createElement("span");badge.className="module-status "+statusClass(status);badge.textContent=ru?status:({
+   const badge=document.createElement("span");badge.className="module-status "+statusClass(status);badge.textContent=isRu()?status:({
     "Подключено":"Connected","Чтение подключено":"Read connected","Частично подключено":"Partially connected",
     "Каталог ожидает интеграции":"Registry integration pending","Редактор ожидает интеграции":"Editor integration pending",
     "Ожидает History UI/API":"History UI/API pending","Ожидает Schedule UI/API":"Schedule UI/API pending",
@@ -84,11 +84,11 @@ function openModules(){
     "Ожидает Licensing UI/API":"Licensing UI/API pending","Ожидает Deployment UI/API":"Deployment UI/API pending",
     "Архитектурная точка интеграции":"Integration entry point"
    }[status]||status);top.append(heading,badge);
-   const body=document.createElement("p");body.textContent=ru?description:(englishDescriptions[id]||description);
+   const body=document.createElement("p");body.textContent=isRu()?description:(englishDescriptions[id]||description);
    const footer=document.createElement("div");footer.className="module-card-footer";
    const code=document.createElement("code");code.textContent=id.toUpperCase();
    const button=document.createElement("button");button.type="button";button.className="module-open";
-   button.textContent=ru?action:({
+   button.textContent=isRu()?action:({
     "Открыть Nav":"Open Nav","Выбрать объект":"Select object","Панель справа":"Right dock","Открыть Palette":"Open Palette",
     "Открыть Station":"Open Station","Контракт Rust → UI":"Rust → UI contract","History module":"History module",
     "Schedule module":"Schedule module","Alarm module":"Alarm module","Security module":"Security module",
@@ -101,10 +101,10 @@ function openModules(){
     else {
      document.dispatchEvent(new CustomEvent("avic:open-view",{detail:{
       id:"module-"+id,label:name,title:name,
-      subtitle:ru?"Состояние интеграции модуля":"Module integration status",
-      category:ru?group.group:({ "Инженерная основа":"Engineering Foundation","Станция и инженерные редакторы":"Station & Engineering Editors","Эксплуатация и администрирование":"Operations & Administration"}[group.group]||group.group),
-      status:ru?status:badge.textContent,
-      description:ru?description:(englishDescriptions[id]||description),
+      subtitle:isRu()?"Состояние интеграции модуля":"Module integration status",
+      category:isRu()?group.group:({ "Инженерная основа":"Engineering Foundation","Станция и инженерные редакторы":"Station & Engineering Editors","Эксплуатация и администрирование":"Operations & Administration"}[group.group]||group.group),
+      status:isRu()?status:badge.textContent,
+      description:isRu()?description:(englishDescriptions[id]||description),
       kind:"module-status"
      }}));
     }
@@ -113,11 +113,11 @@ function openModules(){
   }
   section.append(grid);host.append(section);
  }
- $("current-path").textContent=ru?"Модули":"Modules";
+ $("current-path").textContent=isRu()?"Модули":"Modules";
  document.dispatchEvent(new CustomEvent("avic:register-current-view",{detail:{
-  id:"workspace-modules",label:ru?"Модули SCADA":"SCADA Modules",
-  title:ru?"Модули AVIC SCADA":"AVIC SCADA Modules",
-  subtitle:ru?"Единая рабочая среда · состояние интеграции":"Unified Workbench · integration status",
+  id:"workspace-modules",label:isRu()?"Модули SCADA":"SCADA Modules",
+  title:isRu()?"Модули AVIC SCADA":"AVIC SCADA Modules",
+  subtitle:isRu()?"Единая рабочая среда · состояние интеграции":"Unified Workbench · integration status",
   kind:"module-catalog"
  }}));
 }
