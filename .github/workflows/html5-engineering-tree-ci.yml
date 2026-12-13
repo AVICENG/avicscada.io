@@ -34,6 +34,7 @@ jobs:
         run: |
           node --check web/engineering-tree/fbd-editor.js
           node --check web/engineering-tree/view-manager.js
+          node --check web/engineering-tree/presentation.js
           node --check web/engineering-tree/workspace.js
           node --check web/engineering-tree/menus.js
           node --check web/engineering-tree/tree.js
@@ -70,10 +71,12 @@ jobs:
           grep -q 'avic:open-modules' web/engineering-tree/shell.js
           grep -q 'menus:\["Файл","Правка","Вид"' web/engineering-tree/shell.js
           grep -q 'avic:mount-fbd' web/engineering-tree/view-manager.js
+          grep -q 'avic:mount-presentation' web/engineering-tree/presentation.js
           grep -q 'avic:view-activated' web/engineering-tree/fbd-editor.js
           grep -q 'avic:node-selected' web/engineering-tree/fbd-editor.js
           grep -q 'route("/view-manager.js"' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-host/src/lib.rs
           grep -q 'route("/fbd-editor.js"' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-host/src/lib.rs
+          grep -q 'route("/presentation.js"' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-host/src/lib.rs
           grep -q 'fbd-editor.js' web/engineering-tree/index.html
           grep -q 'fbd-editor.js' web/engineering-tree/tests/workbench-race.test.mjs
           grep -q 'workspace.js' web/engineering-tree/tests/workbench-race.test.mjs
@@ -100,6 +103,7 @@ jobs:
           test -s web/engineering-tree/workspace.js
           test -s web/engineering-tree/view-manager.js
           test -s web/engineering-tree/fbd-editor.js
+          test -s web/engineering-tree/presentation.js
           test -s web/engineering-tree/tree.js
           test -s web/engineering-tree/shell.js
           test -s web/engineering-tree/tree-model.js
