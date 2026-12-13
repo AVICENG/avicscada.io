@@ -22,6 +22,43 @@ Workbench включает единый обзор модулей AVIC SCADA (`w
 - Nav dock сворачивается в узкую полосу. Нижние Console / Validation / Events / Jobs переключаются; для неподключённых сервисов интерфейс прямо показывает отсутствие API.
 - Запросы same-origin используют текущую пользовательскую сессию (`credentials: same-origin`). Секреты, токены и пароли в HTML/JS не хранятся.
 
+## Niagara `basicDriver-rt` → AVIC Legacy Driver Framework Assessment
+
+Source: supplied Niagara 4.7.110.32 descriptor, runtime profile `rt`, release date 2018-10-09. Its description explicitly says **“Basic Niagara Driver framework (deprecated)”**. Treat this as historical architecture evidence, not as a recommended framework to reproduce.
+
+### Declared types
+
+| Niagara type | What the name establishes | AVIC treatment |
+|---|---|---|
+| `BasicNetwork` | Generic driver network component | Use canonical Station → Network → Driver hierarchy; no legacy base class |
+| `BasicDevice` | Generic device component | Use canonical device model and typed capabilities |
+| `CommPlugIn` | Communication plugin abstraction | Protocol-specific C worker configuration through Rust-owned API |
+| `BasicProxyExt` | Proxy-point extension | Rust Point/Signal Runtime with typed source, quality and writable capability |
+| `BasicPollScheduler`, `IBasicPollable` | Poll scheduler and pollable contract | Rust-owned scheduler and per-protocol polling policies |
+| `BasicWorker`, `BasicCoalescingWorker` | Worker abstractions | C worker performs isolated I/O; Rust Supervisor owns process lifecycle |
+| `BasicUnsolicitedReceive` | Unsolicited receive abstraction | Protocol-specific inbound event path with bounded queues and validation |
+| `BasicPollGroup` | Poll grouping abstraction | Rust scheduling groups with explicit priority, bounds and fairness |
+| `SerialNetwork`, `SerialComm` | Serial network/communication components | Shared Rust Serial Service; Supervisor exclusively leases physical ports |
+
+### Dependencies and permission declarations
+
+The module depends on Niagara driver, history, schedule, web, network, control, BQL, chart, alarm, entity I/O, serial, file, query, FOX, platform and baja runtime modules. This indicates integration with those Niagara subsystems; it does not prove that every type uses every dependency.
+
+The descriptor grants broad Niagara Java permissions, including logging file read/write, wide socket accept/connect/listen/resolve, `RuntimePermission setIO`, thread/thread-group modification, shutdown hooks, environment access and Workbench clipboard/window permissions. These belong to Niagara's Java runtime sandbox and must **not** be copied into AVIC.
+
+### AVIC architectural decision
+
+- Do not create an AVIC “Basic Driver” protocol or port the deprecated framework as a common runtime superclass.
+- Keep the common driver contract in Rust: canonical network/device/point model, typed capabilities, scheduling, lifecycle, validation and diagnostics.
+- Keep protocol I/O in isolated C workers supervised by Rust. A worker must not own canonical model state or persistent history.
+- Route serial access through the shared Rust Serial Service and Supervisor-owned exclusive lease; BACnet MS/TP and Modbus RTU must not bypass it.
+- Treat unsolicited receive, poll grouping and coalescing as design concepts only. Their actual algorithms, ordering, backpressure, retry and timeout semantics are not specified by this descriptor.
+- Do not infer wire formats, protocol support, device discovery behavior or performance guarantees from these type names.
+
+### Evidence boundary
+
+The XML confirms the module is deprecated, its declared type names, dependencies and Niagara permission declarations. It does not reveal method contracts, scheduling algorithms, worker internals, transport framing or UI managers. It does not prove any AVIC implementation. This is a legacy-framework assessment, not an implementation/readiness claim.
+
 ## Niagara baja → AVIC Platform Foundation Contract
 
 Source: supplied module descriptor, Niagara Framework 4.7.110.32, runtime profile rt, release date 2018-10-09. It depends on nre-core-* and is a foundational runtime module, not a protocol driver or a dedicated Workbench module.
