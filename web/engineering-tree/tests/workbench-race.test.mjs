@@ -237,6 +237,18 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /PasswordBinding/);
     await expectText(page.locator("#detail-content"), /InstallApplicationTemplateJob/);
     await expectText(page.locator("#detail-content"), /SecretStore/);
+    await expectText(page.locator("#detail-content"), /template-wb/);
+    await expectText(page.locator("#detail-content"), /TemplateSideBarNavTree/);
+    await expectText(page.locator("#detail-content"), /TemplateBogEditor/);
+    await expectText(page.locator("#detail-content"), /TemplateConfigEditor/);
+    await expectText(page.locator("#detail-content"), /TemplateRelationEditor/);
+    await expectText(page.locator("#detail-content"), /TemplateIOEditor/);
+    await expectText(page.locator("#detail-content"), /TemplatePxEditor/);
+    await expectText(page.locator("#detail-content"), /TemplateDeployProgressDialog/);
+    await expectText(page.locator("#detail-content"), /WbDeployableNtplFile/);
+    await expectText(page.locator("#detail-content"), /\.ntpl/);
+    await expectText(page.locator("#detail-content"), /\.napl/);
+    await expectText(page.locator("#detail-content"), /TemplateManager.*requiredPermissions/);
     await expectText(page.locator("#detail-content"), /Частично подключено/);
     await expectText(page.locator("#detail-content"), /Graphics \/ Mnemoschemes/);
     await expectText(page.locator("#detail-content"), /Trends \/ History/);
@@ -264,6 +276,9 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /template-rt/);
     await expectText(page.locator("#detail-content"), /PasswordBinding/);
     await expectText(page.locator("#detail-content"), /SecretStore/);
+    await expectText(page.locator("#detail-content"), /TemplateSideBar/);
+    await expectText(page.locator("#detail-content"), /TemplateHistoryDialog/);
+    await expectText(page.locator("#detail-content"), /TagTable/);
     await page.locator('[data-menu="tools"]').click();
     toolsMenu = page.locator('.menu-popup:not([hidden])');
     await toolsMenu.locator(".menu-command").filter({hasText:"Словарь тегов"}).click();
