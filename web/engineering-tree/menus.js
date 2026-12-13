@@ -129,9 +129,9 @@ const menuDefinitions = {
         ["Найти по Node ID",null,"disabled","Поиск по ID будет добавлен в расширенный поиск."]
       ]},
       {title:"Навигация по результатам",items:[
-        ["Следующий результат",null,"disabled","Переход по результатам будет добавлен вместе с панелью поиска."],
-        ["Предыдущий результат",null,"disabled","Переход по результатам будет добавлен вместе с панелью поиска."],
-        ["Очистить поиск",null,"disabled","Очистка поиска будет доступна в панели результатов."]
+        ["Следующий результат","next-search-result","enabled"],
+        ["Предыдущий результат","previous-search-result","enabled"],
+        ["Очистить поиск","clear-search","enabled"]
       ]}
     ]},
     en:{label:"Search",groups:[
@@ -143,9 +143,9 @@ const menuDefinitions = {
         ["Find by Node ID",null,"disabled","ID search belongs to the advanced search workflow."]
       ]},
       {title:"Search Results",items:[
-        ["Next Result",null,"disabled","Result navigation is not connected."],
-        ["Previous Result",null,"disabled","Result navigation is not connected."],
-        ["Clear Search",null,"disabled","Clear action will be available in the results panel."]
+        ["Next Result","next-search-result","enabled"],
+        ["Previous Result","previous-search-result","enabled"],
+        ["Clear Search","clear-search","enabled"]
       ]}
     ]}
   },
@@ -376,6 +376,9 @@ function runMenuAction(action){
     case "project-open": document.getElementById("project-id")?.focus(); menuStatus(menuLanguage()==="ru"?"Введите Project ID и нажмите «Открыть».":"Enter a Project ID and select Open."); break;
     case "project-refresh": click("reload-tree"); break;
     case "search-focus": document.getElementById("quick-search")?.focus(); menuStatus(menuLanguage()==="ru"?"Введите запрос и нажмите Enter.":"Enter a query and press Enter."); break;
+    case "next-search-result": document.dispatchEvent(new CustomEvent("avic:search-result-step",{detail:{step:1}})); break;
+    case "previous-search-result": document.dispatchEvent(new CustomEvent("avic:search-result-step",{detail:{step:-1}})); break;
+    case "clear-search": click("clear-quick-search"); break;
     case "view-nav": document.querySelector('.dock-tab[data-dock="nav"]')?.click(); break;
     case "view-palette": document.querySelector('.dock-tab[data-dock="palette"]')?.click(); break;
     case "view-inspector": document.querySelector(".inspector-dock")?.scrollIntoView({block:"nearest"}); menuStatus(menuLanguage()==="ru"?"Панель Inspector расположена справа.":"Inspector is docked on the right."); break;
