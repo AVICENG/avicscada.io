@@ -2,90 +2,277 @@ const menuDefinitions = {
   file: {
     ru: { label:"Файл", groups:[
       {title:"Проект",items:[
-        ["Новый проект…",null,"disabled","Создание Project подключается после готовности Project Store workflow."],
+        ["Новый проект…",null,"disabled","Создание проекта требует Project Store command API."],
         ["Открыть проект…","project-open","enabled"],
-        ["Закрыть проект",null,"disabled","Закрытие Project будет подключено вместе с транзакцией закрытия сессии."]
+        ["Закрыть проект",null,"disabled","Закрытие проекта требует безопасного завершения Project session."],
+        ["Свойства проекта",null,"disabled","Откроется после подключения Project Property Sheet."]
       ]},
-      {title:"Данные",items:[
-        ["Сохранить",null,"disabled","Сохранение конфигурации требует подключённой команды Rust Engineering API."],
-        ["Сохранить как…",null,"disabled"],
-        ["Импортировать…",null,"disabled"],
-        ["Экспортировать…",null,"disabled"]
+      {title:"Station",items:[
+        ["Создать Station",null,"disabled","Создание Station выполняется через Rust Project Store."],
+        ["Открыть Station",null,"disabled","Открытие Station view будет подключено к Station workspace."],
+        ["Закрыть Station",null,"disabled","Команда требует Station session lifecycle."]
       ]},
-      {title:"Приложение",items:[["Выход",null,"disabled"]]}
+      {title:"Импорт и экспорт",items:[
+        ["Импортировать конфигурацию…",null,"disabled","Импорт требует проверяемого Rust import pipeline."],
+        ["Экспортировать конфигурацию…",null,"disabled","Экспорт требует Rust artifact/export command."],
+        ["Создать резервную копию…",null,"disabled","Backup workflow ещё не подключён к Workbench."]
+      ]},
+      {title:"Сеанс",items:[["Выход из сеанса",null,"disabled","Завершение сеанса выполняется через Security Core."]]}
     ]},
     en: { label:"File", groups:[
-      {title:"Project",items:[["New Project…",null,"disabled"],["Open Project…","project-open","enabled"],["Close Project",null,"disabled"]]},
-      {title:"Data",items:[["Save",null,"disabled"],["Save As…",null,"disabled"],["Import…",null,"disabled"],["Export…",null,"disabled"]]},
-      {title:"Application",items:[["Exit",null,"disabled"]]}
+      {title:"Project",items:[
+        ["New Project…",null,"disabled","Requires the Project Store command API."],
+        ["Open Project…","project-open","enabled"],
+        ["Close Project",null,"disabled","Requires safe Project session shutdown."],
+        ["Project Properties",null,"disabled","Project Property Sheet is not connected."]
+      ]},
+      {title:"Station",items:[
+        ["Create Station",null,"disabled","Station creation is owned by the Rust Project Store."],
+        ["Open Station",null,"disabled","Station workspace is not connected."],
+        ["Close Station",null,"disabled","Requires Station session lifecycle."]
+      ]},
+      {title:"Import and Export",items:[
+        ["Import Configuration…",null,"disabled","Requires a validated Rust import pipeline."],
+        ["Export Configuration…",null,"disabled","Requires a Rust artifact/export command."],
+        ["Create Backup…",null,"disabled","Backup workflow is not connected."]
+      ]},
+      {title:"Session",items:[["Sign Out",null,"disabled","Session termination is owned by Security Core."]]}
     ]}
   },
   edit: {
     ru:{label:"Правка",groups:[
-      {title:"Изменение",items:[["Отменить",null,"disabled"],["Повторить",null,"disabled"],["Вырезать",null,"disabled"],["Копировать",null,"disabled"],["Вставить",null,"disabled"],["Удалить",null,"disabled"]]},
-      {title:"Выбор",items:[["Выделить всё",null,"disabled"],["Найти объект…","search-focus","enabled"],["Настройки…",null,"disabled"]]}
+      {title:"История изменений",items:[
+        ["Отменить",null,"disabled","Undo появится вместе с транзакционной моделью команд."],
+        ["Повторить",null,"disabled","Redo появится вместе с транзакционной моделью команд."]
+      ]},
+      {title:"Буфер обмена",items:[
+        ["Вырезать",null,"disabled","Редактирование объектов пока не подключено."],
+        ["Копировать",null,"disabled","Копирование конфигурационных узлов пока не подключено."],
+        ["Вставить",null,"disabled","Вставка требует Rust command API и проверки прав."],
+        ["Удалить",null,"disabled","Удаление требует подтверждения, revision/CAS и permission checks."]
+      ]},
+      {title:"Выбор и свойства",items:[
+        ["Выделить всё",null,"disabled","Команда зависит от активного редактора."],
+        ["Найти объект…","search-focus","enabled"],
+        ["Свойства выбранного объекта","view-property","enabled"],
+        ["Настройки Workbench",null,"disabled","Диалог настроек будет добавлен вместе с persistent preferences."]
+      ]}
     ]},
     en:{label:"Edit",groups:[
-      {title:"Change",items:[["Undo",null,"disabled"],["Redo",null,"disabled"],["Cut",null,"disabled"],["Copy",null,"disabled"],["Paste",null,"disabled"],["Delete",null,"disabled"]]},
-      {title:"Selection",items:[["Select All",null,"disabled"],["Find Object…","search-focus","enabled"],["Preferences…",null,"disabled"]]}
+      {title:"Change History",items:[
+        ["Undo",null,"disabled","Undo requires transactional command history."],
+        ["Redo",null,"disabled","Redo requires transactional command history."]
+      ]},
+      {title:"Clipboard",items:[
+        ["Cut",null,"disabled","Object editing is not connected."],
+        ["Copy",null,"disabled","Configuration-node copy is not connected."],
+        ["Paste",null,"disabled","Paste requires Rust commands and permission checks."],
+        ["Delete",null,"disabled","Delete requires confirmation, revision/CAS and permission checks."]
+      ]},
+      {title:"Selection and Properties",items:[
+        ["Select All",null,"disabled","Depends on the active editor."],
+        ["Find Object…","search-focus","enabled"],
+        ["Selected Object Properties","view-property","enabled"],
+        ["Workbench Preferences",null,"disabled","Persistent preferences dialog is not connected."]
+      ]}
     ]}
   },
   view: {
     ru:{label:"Вид",groups:[
-      {title:"Панели",items:[["Навигация","view-nav","enabled"],["Палитра","view-palette","enabled"],["Инспектор","view-inspector","disabled"],["Консоль","view-console","enabled"],["Проверка","view-validation","enabled"],["События","view-events","enabled"],["Задачи","view-jobs","enabled"]]},
-      {title:"Представление",items:[["Панель свойств","view-property","enabled"],["Закрыть представление","close-view","enabled"],["Обновить дерево","project-refresh","enabled"],["Обновить Runtime","runtime-refresh","dynamic"]]}
+      {title:"Навигация и каталоги",items:[
+        ["Nav — дерево проекта","view-nav","enabled"],
+        ["Palette — библиотека компонентов","view-palette","enabled"],
+        ["Inspector — свойства объекта","view-inspector","enabled"]
+      ]},
+      {title:"Рабочие панели",items:[
+        ["Property Sheet","view-property","enabled"],
+        ["Console","view-console","enabled"],
+        ["Validation","view-validation","enabled"],
+        ["Events","view-events","enabled"],
+        ["Jobs","view-jobs","enabled"]
+      ]},
+      {title:"Обновление",items:[
+        ["Обновить дерево","project-refresh","enabled"],
+        ["Обновить Runtime","runtime-refresh","dynamic"],
+        ["Закрыть текущее представление","close-view","enabled"]
+      ]}
     ]},
     en:{label:"View",groups:[
-      {title:"Docks",items:[["Nav","view-nav","enabled"],["Palette","view-palette","enabled"],["Inspector","view-inspector","disabled"],["Console","view-console","enabled"],["Validation","view-validation","enabled"],["Events","view-events","enabled"],["Jobs","view-jobs","enabled"]]},
-      {title:"Views",items:[["Property Sheet","view-property","enabled"],["Close View","close-view","enabled"],["Refresh Tree","project-refresh","enabled"],["Refresh Runtime","runtime-refresh","dynamic"]]}
+      {title:"Navigation and Catalogs",items:[
+        ["Nav — Project Tree","view-nav","enabled"],
+        ["Palette — Component Library","view-palette","enabled"],
+        ["Inspector — Object Properties","view-inspector","enabled"]
+      ]},
+      {title:"Workbenches",items:[
+        ["Property Sheet","view-property","enabled"],
+        ["Console","view-console","enabled"],
+        ["Validation","view-validation","enabled"],
+        ["Events","view-events","enabled"],
+        ["Jobs","view-jobs","enabled"]
+      ]},
+      {title:"Refresh",items:[
+        ["Refresh Tree","project-refresh","enabled"],
+        ["Refresh Runtime","runtime-refresh","dynamic"],
+        ["Close Current View","close-view","enabled"]
+      ]}
     ]}
   },
   search: {
     ru:{label:"Поиск",groups:[
-      {title:"Объекты",items:[["Найти в дереве…","search-focus","enabled"],["Следующий результат",null,"disabled"],["Предыдущий результат",null,"disabled"]]},
-      {title:"Переход",items:[["Перейти к объекту…",null,"disabled"],["История поиска",null,"disabled"]]}
+      {title:"Поиск объектов",items:[
+        ["Найти в дереве…","search-focus","enabled"],
+        ["Найти по имени или части имени",null,"disabled","Расширенный поиск появится после подключения фильтров Rust Tree Search."],
+        ["Найти по типу объекта",null,"disabled","Фильтр типов ещё не опубликован в Tree Search API."],
+        ["Найти по Node ID",null,"disabled","Поиск по ID будет добавлен в расширенный поиск."]
+      ]},
+      {title:"Навигация по результатам",items:[
+        ["Следующий результат",null,"disabled","Переход по результатам будет добавлен вместе с панелью поиска."],
+        ["Предыдущий результат",null,"disabled","Переход по результатам будет добавлен вместе с панелью поиска."],
+        ["Очистить поиск",null,"disabled","Очистка поиска будет доступна в панели результатов."]
+      ]}
     ]},
     en:{label:"Search",groups:[
-      {title:"Objects",items:[["Find in Tree…","search-focus","enabled"],["Next Result",null,"disabled"],["Previous Result",null,"disabled"]]},
-      {title:"Navigate",items:[["Go to Object…",null,"disabled"],["Search History",null,"disabled"]]}
+      {title:"Find Objects",items:[
+        ["Find in Tree…","search-focus","enabled"],
+        ["Find by Name",null,"disabled","Advanced filters are not exposed by the Rust Tree Search API yet."],
+        ["Find by Object Type",null,"disabled","Object-type filtering is not exposed yet."],
+        ["Find by Node ID",null,"disabled","ID search belongs to the advanced search workflow."]
+      ]},
+      {title:"Search Results",items:[
+        ["Next Result",null,"disabled","Result navigation is not connected."],
+        ["Previous Result",null,"disabled","Result navigation is not connected."],
+        ["Clear Search",null,"disabled","Clear action will be available in the results panel."]
+      ]}
     ]}
   },
   bookmarks: {
     ru:{label:"Закладки",groups:[
-      {title:"Закладки",items:[["Добавить выбранный объект",null,"disabled"],["Открыть закладки",null,"disabled"],["Управление закладками…",null,"disabled"]]}
+      {title:"Объекты",items:[
+        ["Добавить выбранный объект",null,"disabled","Закладки требуют persistent user preferences."],
+        ["Добавить текущий путь",null,"disabled","Закладки путей ещё не реализованы."]
+      ]},
+      {title:"Управление",items:[
+        ["Открыть закладки",null,"disabled","Панель закладок ещё не реализована."],
+        ["Управление закладками…",null,"disabled","Управление закладками требует пользовательского хранилища."]
+      ]}
     ]},
     en:{label:"Bookmarks",groups:[
-      {title:"Bookmarks",items:[["Bookmark Selected Object",null,"disabled"],["Open Bookmarks",null,"disabled"],["Manage Bookmarks…",null,"disabled"]]}
+      {title:"Objects",items:[
+        ["Bookmark Selected Object",null,"disabled","Bookmarks require persistent user preferences."],
+        ["Bookmark Current Path",null,"disabled","Path bookmarks are not implemented."]
+      ]},
+      {title:"Manage",items:[
+        ["Open Bookmarks",null,"disabled","Bookmarks panel is not implemented."],
+        ["Manage Bookmarks…",null,"disabled","Requires user-scoped bookmark storage."]
+      ]}
     ]}
   },
   tools: {
     ru:{label:"Инструменты",groups:[
-      {title:"Сеть и устройства",items:[["Обнаружить устройства","discover","dynamic"],["Менеджер драйверов",null,"disabled"],["Диагностика сети",null,"disabled"]]},
-      {title:"Инженерия",items:[["Проверить конфигурацию",null,"disabled"],["Сборка Station Artifact",null,"disabled"],["Развёртывание Station",null,"disabled"],["Менеджер лицензий",null,"disabled"]]}
+      {title:"Сеть и драйверы",items:[
+        ["Обнаружить устройства…","discover","dynamic"],
+        ["Менеджер драйверов",null,"disabled","Общий Driver Manager появится после подключения driver command API."],
+        ["BACnet/IP",null,"disabled","Откройте BACnet/IP Driver в дереве для доступных действий."],
+        ["BACnet MS/TP",null,"disabled","MS/TP требует отдельного serial-port lease workflow."],
+        ["Modbus TCP",null,"disabled","Откройте Modbus TCP Driver в дереве для доступных действий."],
+        ["Modbus RTU",null,"disabled","RTU требует подтверждённого serial-port lease workflow."]
+      ]},
+      {title:"Инженерные редакторы",items:[
+        ["FBD / Wire Sheet",null,"disabled","FBD editor подключается после готовности Rust page/command API."],
+        ["Graphics / Mnemoschemes",null,"disabled","PX/graphics editor ещё не подключён."],
+        ["Trends / Histories",null,"disabled","Trend и History views ожидают History API."],
+        ["Schedules",null,"disabled","Schedule editor ожидает Schedule API."],
+        ["Alarms / Events",null,"disabled","Alarm console ожидает Alarm API."]
+      ]},
+      {title:"Контроль и эксплуатация",items:[
+        ["Проверить конфигурацию",null,"disabled","Validation command ещё не подключена."],
+        ["Собрать Station Artifact",null,"disabled","Artifact build command ещё не подключена."],
+        ["Развернуть Station",null,"disabled","Deployment command ещё не подключена."],
+        ["Пользователи и роли",null,"disabled","Откроется после подключения Security Core UI API."],
+        ["Менеджер лицензий",null,"disabled","Откроется после подключения Licensing API."]
+      ]}
     ]},
     en:{label:"Tools",groups:[
-      {title:"Network & Devices",items:[["Discover Devices","discover","dynamic"],["Driver Manager",null,"disabled"],["Network Diagnostics",null,"disabled"]]},
-      {title:"Engineering",items:[["Validate Configuration",null,"disabled"],["Build Station Artifact",null,"disabled"],["Deploy Station",null,"disabled"],["License Manager",null,"disabled"]]}
+      {title:"Network and Drivers",items:[
+        ["Discover Devices…","discover","dynamic"],
+        ["Driver Manager",null,"disabled","Driver Manager awaits the driver command API."],
+        ["BACnet/IP",null,"disabled","Select a BACnet/IP Driver in Nav for available actions."],
+        ["BACnet MS/TP",null,"disabled","MS/TP requires a dedicated serial-port lease workflow."],
+        ["Modbus TCP",null,"disabled","Select a Modbus TCP Driver in Nav for available actions."],
+        ["Modbus RTU",null,"disabled","RTU requires a verified serial-port lease workflow."]
+      ]},
+      {title:"Engineering Editors",items:[
+        ["FBD / Wire Sheet",null,"disabled","FBD editor awaits Rust page and command APIs."],
+        ["Graphics / Mnemoschemes",null,"disabled","Graphics editor is not connected."],
+        ["Trends / Histories",null,"disabled","Trend and History views await the History API."],
+        ["Schedules",null,"disabled","Schedule editor awaits the Schedule API."],
+        ["Alarms / Events",null,"disabled","Alarm console awaits the Alarm API."]
+      ]},
+      {title:"Commissioning and Operations",items:[
+        ["Validate Configuration",null,"disabled","Validation command is not connected."],
+        ["Build Station Artifact",null,"disabled","Artifact build command is not connected."],
+        ["Deploy Station",null,"disabled","Deployment command is not connected."],
+        ["Users and Roles",null,"disabled","Requires the Security Core UI API."],
+        ["License Manager",null,"disabled","Requires the Licensing API."]
+      ]}
     ]}
   },
   window: {
     ru:{label:"Окно",groups:[
-      {title:"Рабочая область",items:[["Навигация","view-nav","enabled"],["Палитра","view-palette","enabled"],["Консоль","view-console","enabled"],["Проверка","view-validation","enabled"],["События","view-events","enabled"],["Задачи","view-jobs","enabled"]]},
-      {title:"Управление",items:[["Следующее представление",null,"disabled"],["Предыдущее представление",null,"disabled"],["Сбросить расположение панелей",null,"disabled"]]}
+      {title:"Панели",items:[
+        ["Nav","view-nav","enabled"],["Palette","view-palette","enabled"],["Inspector","view-inspector","enabled"],
+        ["Console","view-console","enabled"],["Validation","view-validation","enabled"],["Events","view-events","enabled"],["Jobs","view-jobs","enabled"]
+      ]},
+      {title:"Представления",items:[
+        ["Следующее представление",null,"disabled","Переключение вкладок появится после реализации многовкладочного workspace."],
+        ["Предыдущее представление",null,"disabled","Переключение вкладок появится после реализации многовкладочного workspace."],
+        ["Закрыть текущее представление","close-view","enabled"]
+      ]},
+      {title:"Расположение",items:[
+        ["Сбросить расположение панелей",null,"disabled","Reset layout появится после сохранения пользовательской компоновки."],
+        ["Свернуть Nav",null,"disabled","Используйте кнопку сворачивания в заголовке Nav."]
+      ]}
     ]},
     en:{label:"Window",groups:[
-      {title:"Workspace",items:[["Nav","view-nav","enabled"],["Palette","view-palette","enabled"],["Console","view-console","enabled"],["Validation","view-validation","enabled"],["Events","view-events","enabled"],["Jobs","view-jobs","enabled"]]},
-      {title:"Arrange",items:[["Next View",null,"disabled"],["Previous View",null,"disabled"],["Reset Dock Layout",null,"disabled"]]}
+      {title:"Docks",items:[
+        ["Nav","view-nav","enabled"],["Palette","view-palette","enabled"],["Inspector","view-inspector","enabled"],
+        ["Console","view-console","enabled"],["Validation","view-validation","enabled"],["Events","view-events","enabled"],["Jobs","view-jobs","enabled"]
+      ]},
+      {title:"Views",items:[
+        ["Next View",null,"disabled","Tab navigation awaits the multi-view workspace."],
+        ["Previous View",null,"disabled","Tab navigation awaits the multi-view workspace."],
+        ["Close Current View","close-view","enabled"]
+      ]},
+      {title:"Layout",items:[
+        ["Reset Dock Layout",null,"disabled","Reset layout awaits persistent workspace preferences."],
+        ["Collapse Nav",null,"disabled","Use the collapse control in the Nav heading."]
+      ]}
     ]}
   },
   help: {
     ru:{label:"Справка",groups:[
-      {title:"Документация",items:[["Справка Workbench",null,"disabled"],["Справочник компонентов",null,"disabled"],["Сочетания клавиш",null,"disabled"]]},
-      {title:"О программе",items:[["О AVIC Engineering Workbench",null,"disabled"]]}
+      {title:"Документация",items:[
+        ["Справка Workbench",null,"disabled","Справочная система будет подключена после подготовки документации."],
+        ["Справочник типов объектов",null,"disabled","Object Type Reference ещё не опубликован."],
+        ["Справочник компонентов",null,"disabled","Component Registry ещё не подключён."],
+        ["Сочетания клавиш",null,"disabled","Полная таблица shortcuts появится после фиксации keyboard map."]
+      ]},
+      {title:"Диагностика",items:[
+        ["Состояние подключения","connection-info","enabled"],
+        ["Версия Workbench","about-workbench","enabled"]
+      ]}
     ]},
     en:{label:"Help",groups:[
-      {title:"Documentation",items:[["Workbench Help",null,"disabled"],["Component Reference",null,"disabled"],["Keyboard Shortcuts",null,"disabled"]]},
-      {title:"About",items:[["About AVIC Engineering Workbench",null,"disabled"]]}
+      {title:"Documentation",items:[
+        ["Workbench Help",null,"disabled","Help system awaits published documentation."],
+        ["Object Type Reference",null,"disabled","Object Type Reference is not published."],
+        ["Component Reference",null,"disabled","Component Registry is not connected."],
+        ["Keyboard Shortcuts",null,"disabled","Full shortcut map is not finalized."]
+      ]},
+      {title:"Diagnostics",items:[
+        ["Connection Status","connection-info","enabled"],
+        ["Workbench Version","about-workbench","enabled"]
+      ]}
     ]}
   }
 };
@@ -111,6 +298,7 @@ function runMenuAction(action){
     case "search-focus": document.getElementById("quick-search")?.focus(); menuStatus(menuLanguage==="ru"?"Введите запрос и нажмите Enter.":"Enter a query and press Enter."); break;
     case "view-nav": document.querySelector('.dock-tab[data-dock="nav"]')?.click(); break;
     case "view-palette": document.querySelector('.dock-tab[data-dock="palette"]')?.click(); break;
+    case "view-inspector": document.querySelector(".inspector-dock")?.scrollIntoView({block:"nearest"}); menuStatus(menuLanguage==="ru"?"Панель Inspector расположена справа.":"Inspector is docked on the right."); break;
     case "view-console": case "view-validation": case "view-events": case "view-jobs":
       document.querySelector('.bottom-tab[data-bottom="'+action.slice(5)+'"]')?.click(); break;
     case "view-property": document.querySelector("#tree-root .tree-row.selected")?.click(); break;
@@ -125,6 +313,14 @@ function runMenuAction(action){
       else menuStatus(menuLanguage==="ru"?"Выберите BACnet или Modbus Driver в дереве.":"Select a BACnet or Modbus Driver in Nav.");
       break;
     }
+    case "connection-info": {
+      const value=document.getElementById("connection-state")?.textContent||"—";
+      menuStatus((menuLanguage==="ru"?"Состояние подключения: ":"Connection status: ")+value);
+      break;
+    }
+    case "about-workbench":
+      menuStatus(menuLanguage==="ru"?"AVIC Engineering Workbench · HTML5/JavaScript UI · Rust-owned model и runtime.":"AVIC Engineering Workbench · HTML5/JavaScript UI · Rust-owned model and runtime.");
+      break;
   }
 }
 function renderMenu(button){
