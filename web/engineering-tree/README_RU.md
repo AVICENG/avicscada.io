@@ -294,7 +294,7 @@ The job names indicate operations to retrieve an Enrollment Summary and Event In
 
 Dependencies include `bacnet-rt`, `platBacnet-rt`, `platMstp-rt`, `platSerial-rt`, `serial-rt`, `driver-rt`, `history-rt`, `schedule-rt`, `alarm-rt`, `backup-rt`, `query-rt`, `bql-rt`, `chart-rt`, `entityIo-rt`, `file-rt` and `fox-rt`. These indicate declared integration surfaces with the shared BACnet/serial driver stack and station services; they do not prove that every OWS job uses each service.
 
-The descriptor declares `bacnetOws-wb` and `bacnetOws-ux` as module parts. Their descriptors are needed to identify exact Workbench managers, UX agents, editors and interaction surfaces.
+The descriptor declares `bacnetOws-wb` and `bacnetOws-ux` as module parts. The UX descriptor now confirms `BacnetOwsDeviceUxManager` on `BacnetOwsNetwork` and `BacnetOwsDeviceFolder`, plus `BacnetOwsJsBuild`; the Workbench manager/view inventory remains pending the `bacnetOws-wb` descriptor.
 
 ### AVIC mapping
 
@@ -305,6 +305,28 @@ The descriptor declares `bacnetOws-wb` and `bacnetOws-ux` as module parts. Their
 - Reuse shared Alarm/Event, History, Schedule, Backup, Query and Chart services through their actual APIs; do not create parallel OWS-only subsystems.
 
 **Evidence boundary:** this runtime descriptor confirms the named types and dependencies only. It does not prove a complete driver implementation in AVIC, detailed job semantics, or any specific Workbench screen. The `bacnetOws-wb` and `bacnetOws-ux` module-part descriptors remain necessary for the UI inventory.
+
+## Niagara `bacnetOws-ux` → AVIC BACnet OWS UX Contract
+
+The UX descriptor (`bacnetOws-ux`, Niagara 4.7.110.32) declares two types:
+
+- `BacnetOwsJsBuild` (`com.tridium.bacnetOws.BBacnetOwsJsBuild`): Niagara JavaScript build integration type. The descriptor does not expose build inputs, output artifacts or bundling behavior.
+- `BacnetOwsDeviceUxManager` (`com.tridium.bacnetOws.ui.device.BBacnetOwsDeviceUxManager`): Bajaux UX manager attached to both `bacnetOws:BacnetOwsNetwork` and `bacnetOws:BacnetOwsDeviceFolder`.
+
+This confirms that Niagara supplies a context-sensitive UX manager at the OWS network and device-folder levels. It pairs with the Runtime model (`BacnetOwsNetwork`, `BacnetOwsDeviceFolder`) and indicates that the network/folder selection has a dedicated UX integration. It does **not** reveal the manager's actual views, buttons, forms, discovery workflow, device operations or point editors.
+
+### UX dependency signals
+
+The descriptor depends on `driver-ux`, `bacnet-ux`, `webEditors-ux`, `bajaux-ux` and `js-ux`, alongside the OWS Runtime and shared BACnet/serial services. These dependencies establish framework integration, not the exact controls rendered by the OWS manager.
+
+### AVIC mapping
+
+- Attach an OWS-specific context panel/action provider to the existing Navigator selection for `BacnetOwsNetwork` and `BacnetOwsDeviceFolder`. Do not create a second tree or a separate OWS application shell.
+- Keep the OWS network/folder context distinct from AWS context, while reusing the shared BACnet Navigator, Inspector, Property Sheet, job views and Security Core.
+- Expose Enrollment Summary and Event Information only through typed Rust jobs once their request/response semantics are verified. Do not infer UX actions solely from Runtime job names.
+- Implement the browser UI in HTML5/JavaScript over Rust-owned APIs. `BacnetOwsJsBuild` is a Niagara build type, not a reason to introduce a JavaScript build runtime into AVIC's Rust core.
+
+**Evidence boundary:** Runtime plus UX descriptors confirm the OWS object model, two job types, a worker type, `BacnetOwsDeviceUxManager` and `BacnetOwsJsBuild`. They do not establish detailed UI behavior or screen layouts. The `bacnetOws-wb` descriptor is still required to identify Workbench agents and views.
 
 ## Niagara `bacnetAws-rt` → AVIC BACnet AWS Driver Contract
 
