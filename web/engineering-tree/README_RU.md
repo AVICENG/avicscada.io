@@ -300,6 +300,27 @@ AVIC integration:
 - Communication Control and Reinitialize affect device availability/state; require elevated capability, explicit target scope, confirmation, bounded execution and audit. Create/Delete Object are configuration mutations, not ordinary point writes; require preview, object-type validation, compatibility checks and separate authorization.
 - Keep Access Door, Accumulator, Load Control, Pulse Converter, Command, Event Log and Structured View semantics typed. Do not flatten them into generic writable points or infer writable capabilities from the type name.
 
+### BACnet AWS Web Servlet / Backup Transfer
+
+A companion `web-app` descriptor names the servlet **BacnetAws Backup Download**:
+
+- Servlet class: `com.tridium.bacnetAws.servlets.BacnetAwsServlet`.
+- Mapping: `/bacnetAws/*`.
+- Multipart threshold: `10,485,760` bytes (10 MiB).
+- Maximum individual file: `104,857,600` bytes (100 MiB).
+- Maximum request: `209,715,200` bytes (200 MiB).
+- A `CsrfProtectedFilter` is mapped to the same URL pattern and explicitly lists GET and POST.
+- The multipart temporary `location` is commented out; the descriptor therefore does not establish a custom upload directory.
+
+This confirms a web transfer surface associated with BACnet AWS backup download, but **does not reveal the servlet's route actions, request parameters, response format, authentication implementation, backup file format, or whether POST performs upload/import**. Do not invent API endpoints from the wildcard mapping.
+
+AVIC requirements for the corresponding Rust Host transfer API:
+- Keep transfer same-origin behind authenticated Station sessions and Security Core authorization; validate CSRF for state-changing requests and never treat CSRF as a substitute for authentication/authorization.
+- Enforce both per-file and whole-request limits server-side (the Niagara values above are reference limits, not automatic AVIC defaults); stream large files with bounded memory and explicit timeouts.
+- Use a controlled, non-public temporary directory, restrictive permissions, random server-side names, cleanup on success/failure/restart, and no client-controlled filesystem paths.
+- Validate artifact identity, size, integrity and compatibility before restore; never execute or trust uploaded content. Audit actor, target device, operation, result and artifact digest without logging secrets.
+- Downloads must be authorized against the selected station/device and must not expose another tenant's or station's backup.
+
 **Evidence boundary:** this XML is the `bacnetAws-rt` descriptor and declares companion module parts `bacnetAws-wb` and `bacnetAws-ux`, but their descriptors were not supplied. Therefore it does not confirm the actual Workbench/UX view inventory, property editors, menu actions or detailed interaction flows. The broad dependencies are integration surfaces, not proof that every dependency is used by each AWS view.
 
 **AVIC status:** the AWS runtime contract is now mapped in the shared driver catalog. No dedicated AVIC AWS screens, Rust adapter, BACnet AWS command jobs, backup/restore pipeline or AWS-specific C worker behavior is claimed as implemented.
