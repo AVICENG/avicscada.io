@@ -315,6 +315,16 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     const bottomAfter = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bottom-height").trim());
     assert.notEqual(bottomAfter, bottomBefore, "bottom splitter must resize the lower dock");
 
+    await page.setViewportSize({ width: 800, height: 900 });
+    assert.equal(await page.locator(".inspector-dock").isVisible(), false, "Inspector must collapse cleanly at tablet width");
+    const tabletCenter = await page.locator(".center-dock").boundingBox();
+    assert.ok(tabletCenter.width >= 260, "central Workbench must retain its minimum width at tablet size");
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await page.locator("#nav-resize-handle").isVisible(), false, "mobile layout must not leave an empty splitter column");
+    const mobileNav = await page.locator(".nav-dock").boundingBox();
+    const mobileCenter = await page.locator(".center-dock").boundingBox();
+    assert.ok(mobileCenter.y > mobileNav.y + mobileNav.height - 2, "mobile Navigator must stack above the central workspace");
+
     assert.deepEqual(pageErrors, []);
   } finally {
     await browser.close();
