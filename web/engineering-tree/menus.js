@@ -184,6 +184,7 @@ const menuDefinitions = {
         ["Program Editor","open-program","enabled"],
         ["Graphics / Mnemoschemes","open-graphics","enabled"],
         ["Query / Data Explorer","open-query","enabled"],
+        ["Query Table","open-query-table","enabled"],
         ["Trends / Histories","open-history","enabled"],
         ["Schedules","open-schedules","enabled"],
         ["Alarms / Events","open-alarms","enabled"]
@@ -307,9 +308,10 @@ function runMenuAction(action){
         category:"FBD / Scheduler",kind:"fbd-editor"
       }}));
       break;
-    case "open-query": case "open-program": case "open-graphics": case "open-history": case "open-schedules": case "open-alarms": case "open-network": case "open-security": case "open-licensing": case "open-deployment": {
+    case "open-query": case "open-query-table": case "open-program": case "open-graphics": case "open-history": case "open-schedules": case "open-alarms": case "open-network": case "open-security": case "open-licensing": case "open-deployment": {
       const catalog={
         "open-query":["module-query","Query / Data Explorer","Query / Data Explorer","Query / Data Explorer использует типизированный контракт Niagara query-rt. В AVIC требуется Rust Query Engine над канонической моделью; экран, сохранённые запросы и API ещё не подключены.","Query / Data Explorer follows the typed Niagara query-rt contract. AVIC requires a Rust Query Engine over the canonical model; the screen, saved queries and API are not connected yet.","Query / Data Explorer"],
+        "open-query-table":["module-query-table","Query Table","Query Table","Query Table использует контракт Niagara queryTable-wb: источник, свойства, колонки, конфигурация и просмотр результата, добавление таблицы на страницу и пакетное редактирование. В AVIC рабочая таблица будет читать типизированные запросы через Rust Query Engine; UI и API ещё не подключены.","Query Table follows Niagara queryTable-wb: source, properties, columns, configuration and result viewing, page insertion and batch editing. AVIC will read typed queries through the Rust Query Engine; UI and API are not connected yet.","Query Table / queryTable-wb"],
         "open-program":["module-program","Program Editor","Program Editor","Program Editor ожидает HTML5 source editor, Field Sheet, ProgramService API, безопасную компиляцию и подпись артефактов Rust. Выполнение не будет запускаться из браузера.","Program Editor awaits the HTML5 source editor, Field Sheet, ProgramService API, safe compilation and Rust artifact signing. Execution will not be launched by the browser.","Program / ProgramService"],
         "open-fbd":["module-fbd","FBD / Wire Sheet","FBD / Wire Sheet","Редактор ожидает подключения графического canvas и Rust page/command API.","Editor awaits the graphical canvas and Rust page/command API.","FBD / Scheduler"],
         "open-graphics":["module-graphics","Graphics / Mnemoschemes","Graphics / Mnemoschemes","Редактор мнемосхем ожидает SVG canvas, binding inspector и Graphics API.","Graphics editor awaits the SVG canvas, binding inspector and Graphics API.","Graphics / PX"],
