@@ -84,3 +84,40 @@ Binding не хранит отдельную копию значения и не
 5. Общие таблицы и field editors.
 6. Security acceptance: permissions, audit, CSRF/origin, sandbox, no direct worker path.
 7. Сквозные тесты Project → Point → Inspector → Page Binding → Runtime readback.
+
+
+## Дополнение: Niagara `html-wb` 4.7.110.32 — HTML runtime и границы доверия
+
+Предоставленный второй манифест `html-wb` описывает HTML support module, а не только отдельный Workbench view. Его зависимости показывают, какие подсистемы Niagara связывает с HTML-представлениями:
+
+| Группа зависимостей Niagara | Что это означает для функциональной модели | Эквивалент AVIC |
+|---|---|---|
+| `bajaScript-ux`, `bajaux-ux`, `bajaux-rt`, `js-ux`, `bajaui-wb` | Клиентская UX/JavaScript-среда и UI-компоненты | Собственный HTML5/JS UI runtime и компонентная библиотека; без Baja/Bajaux |
+| `web-rt`, `jetty-rt`, `net-rt`, `fox-rt` | Web/network transport и серверная связь | Rust HTTPS/API gateway, сессии, WebSocket/SSE при необходимости; не переносить Jetty/FOX |
+| `control-rt`, `box-rt`, `entityIo-rt` | Управляющая модель и I/O сущности | Rust Station Runtime, typed Point/Signal model; C workers остаются изолированными исполнителями протоколов |
+| `gx-rt`, `gx-wb`, `chart-rt` | Графика, views и графики трендов | SVG/Mnemoscheme renderer, reusable graphics, trend charts |
+| `alarm-rt`, `history-rt`, `bql-rt`, `query-rt` | Тревоги, история и запросы | Rust Alarm/Event + History services, типизированный query API |
+| `workbench-wb`, `nsh-wb`, `pdf-wb` | Инженерная оболочка, shell tools и документы | AVIC Workbench, диагностическая консоль с RBAC, artifact/PDF viewer |
+| `file-rt`, `platform-rt` | Файлы и platform services | Ограниченный Artifact Store и Rust platform/deployment services |
+
+### Что нельзя переносить из манифеста буквально
+
+- `vendor="Tridium"`, Niagara module names и их package boundaries — это идентификаторы чужой платформы, не архитектурные требования AVIC.
+- `java-permissions` не являются готовой моделью безопасности. Их нельзя конвертировать в широкие AVIC capabilities.
+- Разрешения Niagara на filesystem, сокеты, getenv, clipboard, AWT, setIO, shutdown hooks и изменение потоков не дают оснований выдавать такие полномочия AVIC UI или плагинам.
+- `*:1-100000` — широкая сетевая маска Niagara, не образец для AVIC firewall policy.
+- `runtimeProfile="wb"` и `autoload/installable` описывают жизненный цикл модуля Niagara; в AVIC это разделяется на Engineering UI deployment и отдельный Station Runtime deployment.
+
+### Обязательная модель безопасности AVIC
+
+1. Browser UI не получает произвольный filesystem, process, environment или raw socket доступ.
+2. Все API endpoints проверяют session, CSRF/origin policy, RBAC и scope объекта на сервере.
+3. WebSocket/SSE соединения аутентифицируются и повторно проверяют разрешения на подписки и команды.
+4. HTML widgets и сторонние представления запускаются с минимальными capabilities; внешние origins — только через allowlist и sandbox.
+5. C workers не получают сетевые/файловые полномочия от браузера. Их lifecycle и leases принадлежат Rust Supervisor.
+6. Диагностика, экспорт, PDF и artifact access выполняются через отдельные Rust API с аудитом.
+7. Никаких Niagara Java/Jetty/Baja dependencies и никакого Python в AVIC product/runtime/build.
+
+### Архитектурный вывод
+
+`hx-wb` описывает **Workbench component model**, а `html-wb` — **HTML integration/runtime dependency envelope**. Вместе они дают более полную карту Niagara: оболочка и редакторы должны быть связаны с графикой, трендами, тревогами, историей, запросами, сетевым API и управляемым доступом к ресурсам. В AVIC эти связи реализуются нативными Rust services и HTML5/JS клиентом, а не копированием Niagara module graph.
