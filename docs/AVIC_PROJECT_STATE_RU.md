@@ -113,3 +113,7 @@ SHA получены из GitHub после документальных ком�
 - Dependencies, owner branch, exact files/commits, CI evidence, readiness.
 
 Процент готовности допускается только при наличии проверенного кода и выполненных тестов на заявленном HEAD. План, XML, архитектурная схема, меню и demo screen не дают readiness credit.
+
+## Обновление 2026-12-13 — Niagara descriptor catalog
+
+Для пяти сохранённых исходных XML теперь создан структурированный каталог `docs/niagara-workbench/niagara-module-descriptor-catalog.json`: 867 типов, 131 agent mapping, 15 permission profiles, 147 Java permission entries; `bacnet-rt` объявляет `bacnet-wb` и `bacnet-ux` как moduleParts, а `baja` — NRE installation requirement `nre-core-*`. `baja` содержит неэкранированный `<<ALL FILES>>` в атрибуте FilePermission; исходник не исправлялся, исключение явно описано и проверяется CI. Validator теперь сверяет SHA-1 Git blob, полный список type names/classes/agent mappings, permission profile counts, moduleParts и NRE requirements с raw XML. CI Architecture Gate run `49147515657` на commit `0e6902fff27fa9237f7139403459d82cf9191555` — PASS. Это reference inventory; показатели готовности AVIC не повышались.
