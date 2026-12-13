@@ -80,6 +80,11 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
       response.end(await readFile(path.join(webRoot, "property-sheet.js")));
       return;
     }
+    if (url.pathname === "/engineering-tree/view-manager.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "view-manager.js")));
+      return;
+    }
     if (url.pathname === "/engineering-tree/workspace.js") {
       response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
       response.end(await readFile(path.join(webRoot, "workspace.js")));
@@ -184,6 +189,14 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({ hasText: "All AVIC SCADA Modules" }).click();
     await expectText(page.locator("#detail-content"), /AVIC Engineering Environment/);
     await expectText(page.locator("#detail-content"), /Reads canonical Project/);
+    await page.locator('[data-menu="tools"]').click();
+    await page.locator(".menu-popup:not([hidden]) .menu-command").filter({ hasText: "FBD / Wire Sheet" }).click();
+    await expectText(page.locator("#detail-content"), /Editor awaits the graphical canvas/);
+    await expectText(page.locator("#view-tab-list"), /FBD \/ Wire Sheet/);
+    await page.locator("#view-tab-list .view-tab-select").filter({ hasText: "AVIC SCADA Modules" }).click();
+    await expectText(page.locator("#detail-content"), /AVIC Engineering Environment/);
+    await page.locator("#view-tab-list .view-tab-select").filter({ hasText: "FBD / Wire Sheet" }).click();
+    await page.locator("#view-tab-list .view-tab-close").filter({ has: page.locator("..") }).first().click();
     await page.locator('[data-menu="tools"]').click();
     toolsMenu = page.locator('.menu-popup:not([hidden])');
     await expectText(toolsMenu, /Discover Devices/);
