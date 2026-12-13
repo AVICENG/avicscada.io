@@ -468,6 +468,17 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /\/webwidget\/\*/);
     await expectText(page.locator("#detail-content"), /same-origin Rust Host/i);
     await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
+    const bajauxUxCard = page.locator(".module-card").filter({hasText:"Bajaux Web UI Architecture UX"});
+    await expectText(bajauxUxCard, /noRunningStation=true/);
+    await expectText(bajauxUxCard, /history-rt/);
+    await expectText(bajauxUxCard, /alarm-rt/);
+    await expectText(bajauxUxCard, /query-rt/);
+    await expectText(bajauxUxCard, /declares no own.*types/i);
+    await bajauxUxCard.locator(".module-open").click();
+    await expectText(page.locator("#detail-content"), /broad integration context/i);
+    await expectText(page.locator("#detail-content"), /does not prove that every capability appears/i);
+    await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
+    await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
     const bajaUiCard = page.locator(".module-card").filter({hasText:"Niagara UI Framework"});
     await expectText(bajaUiCard, /MenuBar/);
     await expectText(bajaUiCard, /ResponsivePane/);
