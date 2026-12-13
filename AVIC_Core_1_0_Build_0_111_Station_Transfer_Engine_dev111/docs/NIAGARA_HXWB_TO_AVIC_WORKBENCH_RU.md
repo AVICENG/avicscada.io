@@ -194,3 +194,32 @@ Binding не хранит отдельную копию значения и не
 ### Безопасность
 
 Разрешения Niagara на clipboard, getenv, exitVM, потоки, произвольные сокеты и filesystem/logging не переносятся в AVIC. Импорт/экспорт реализуется через Rust API; browser sandbox и asset decoder получают минимальные полномочия.
+
+
+## Дополнение: Niagara `gx-ux` 4.7.110.32 — JavaScript graphics utilities
+
+Манифест `gx-ux` описывает UX-профиль графической подсистемы. Он зависит от `js-ux`, `web-rt`, `net-rt`, `baja` и `file-rt`, а также объявляет тип `GxJsBuild` (`com.tridium.gx.ux.BGxJsBuild`).
+
+| Элемент | Что подтверждает манифест | Решение AVIC |
+|---|---|---|
+| `runtimeProfile="ux"` | Отдельный UX-профиль graphics module | Графические JS-инструменты и клиентские компоненты отделены от Rust Station Runtime |
+| `js-ux` | Зависимость от JavaScript UX-среды Niagara | Собственная модульная JS/TypeScript UI-библиотека с явными контрактами |
+| `web-rt`, `net-rt` | Связь UX-модуля с web/network runtime Niagara | Клиент общается только с Rust API и разрешёнными realtime-каналами |
+| `file-rt` | Зависимость от файловых ресурсов | Assets загружаются/сохраняются через Rust Artifact API |
+| `GxJsBuild` | Зарегистрированный тип сборки JavaScript graphics resources | AVIC Graphics Build Pipeline: проверка, сборка и версионирование графических JS-ресурсов |
+
+### Архитектурное решение AVIC
+
+1. Graphics UI package, Graphics Editor и Station renderer используют общие versioned contracts, но имеют разные entry points и полномочия.
+2. Graphics Build Pipeline принадлежит Rust: он проверяет ссылки на assets, версии символов, binding contracts, допустимые SVG-элементы и зависимости перед публикацией.
+3. JavaScript отвечает за интерактивное редактирование и отображение; он не является владельцем canonical engineering model и не выполняет полевые команды.
+4. Собранные графические артефакты должны быть воспроизводимыми и привязанными к revision; Station Runtime загружает только проверенную опубликованную версию.
+5. Никакие Niagara Baja/Java modules, сетевые разрешения или файловые полномочия не переносятся в AVIC. Python не добавляется ни в UI, ни в graphics build pipeline.
+
+### Что манифест не доказывает
+
+`GxJsBuild` подтверждает наличие зарегистрированного JavaScript build type, но сам по себе не раскрывает формат входных файлов, команды сборки, editor UI, binding semantics или runtime renderer. Эти детали нельзя считать реализованными или готовыми без дополнительных исходных материалов и тестов.
+
+### Критерий приёмки
+
+Изменение графического JS-компонента проходит детерминированную Rust-owned проверку/сборку, формирует versioned artifact, проходит тесты совместимости с Graphics contracts и может быть опубликовано без изменения активной Station версии до успешного deployment. Проверяются некорректные зависимости, отсутствующие assets, несовместимые binding contracts и откат на предыдущую опубликованную версию.
