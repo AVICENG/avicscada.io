@@ -143,6 +143,15 @@ if(host&&tabStrip&&content&&title&&subtitle){
   const selectedId=event.detail?.node?.node_id||"";
   searchList?.querySelectorAll(".search-result-item").forEach(button=>button.setAttribute("aria-current",String(button.dataset.nodeId===selectedId)));
  });
+ document.addEventListener("avic:node-breadcrumbs",event=>{
+  const detail=event.detail||{};
+  const button=Array.from(searchList?.querySelectorAll(".search-result-item")||[]).find(item=>item.dataset.nodeId===detail.nodeId);
+  const meta=button?.querySelector(".search-result-meta");
+  if(meta&&Array.isArray(detail.path)&&detail.path.length){
+   const kind=meta.textContent.split(" · ")[0]||"Object";
+   meta.textContent=kind+" · "+detail.path.map(item=>item.display_name).join(" / ");
+  }
+ });
  function openView(spec){
   if(!spec||!spec.id||!spec.label)return;
   let view=views.find(v=>v.id===spec.id);
