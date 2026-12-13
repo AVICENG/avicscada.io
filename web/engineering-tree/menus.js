@@ -173,7 +173,7 @@ const menuDefinitions = {
     ru:{label:"Инструменты",groups:[
       {title:"Сеть и драйверы",items:[
         ["Обнаружить устройства…","discover","dynamic"],
-        ["Менеджер драйверов",null,"disabled","Общий Driver Manager появится после подключения driver command API."],
+        ["Менеджер драйверов","open-network","enabled"],
         ["BACnet/IP",null,"disabled","Откройте BACnet/IP Driver в дереве для доступных действий."],
         ["BACnet MS/TP",null,"disabled","MS/TP требует отдельного serial-port lease workflow."],
         ["Modbus TCP",null,"disabled","Откройте Modbus TCP Driver в дереве для доступных действий."],
