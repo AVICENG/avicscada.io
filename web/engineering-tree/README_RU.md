@@ -129,6 +129,12 @@ Rust Engineering Host включает их в бинарную сборку ч�
 - На узких экранах разделители скрываются, а компоновка переключается в компактный режим.
 - Это оболочечные функции. Они не означают, что ещё не подключённые редакторы, Runtime API или сервисы уже реализованы.
 
+## Niagara `systemIndex-rt` → AVIC System Index Service
+
+The runtime descriptor defines `SystemIndexService`, `SystemIndexer`, `LocalSystemIndexer`, `SystemIndexJob`, `SystemIndexSource`, `SystemIndexDescriptor` and `IIndexQueryProvider`. Its declared dependencies span drivers, history, schedules, alarms, control, system database, typed query, BQL/NEQL and platform/runtime services. This indicates a station-wide index/query infrastructure, not merely a Navigator tree search.
+
+AVIC maps this to a Rust-owned System Index Service over the canonical engineering model. Indexable domains include projects/stations, networks/drivers/devices/points, object properties and relations, FBD components/connections, graphics/mnemoscheme assets and bindings, schedules, alarms/events, history metadata and engineering resource metadata. The index is derived, rebuildable and versioned against canonical-model revisions; it must never become a second source of truth. Search Service and Query Engine consume typed index-query providers with Security Core enforcing scope and read permissions. Index jobs need bounded work, cancellation, progress, incremental updates and full rebuild/recovery behavior. Niagara's protected station filesystem and System DB permissions are not browser permissions and are not copied into the HTML UI. The current AVIC catalog/menu entry documents the integration contract only; the Rust indexer, durable index storage and cross-domain query provider are not yet implemented.
+
 ## Niagara `smartTableHx-wb` → AVIC Smart Table Framework
 
 The module descriptor defines reusable Smart/Collection Table views, `HxFieldSheet`, typed filter editors (string, Boolean, integer, absolute time and enum), tabbed views, and CSV/PDF export types (`SmartTableToCsv`, `SmartTableToPdf`). It also supplies reusable field editors for facets, component names, assignments, days-of-week bits, trigger modes, schedule status, fonts, colors and images. These are Workbench capability declarations; the XML does not establish a live data provider or a complete export implementation.
