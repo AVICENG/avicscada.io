@@ -44,7 +44,7 @@
 - rollback создаёт новую publication revision и сохраняет старую историю;
 - тесты на create/load/save, stale editor conflict, invalid Point reference, publication, rollback.
 
-Граница: store — persistence layer, не HTTP API. В нём нет методов API tree mutation (create Site/Folder/Page, rename/move/delete) и нет unpublish pointer operation. Unpublish нельзя имитировать удалением исторических snapshot: нужен безопасный publication state/tombstone с CAS и audit.
+Граница: store — persistence layer, не HTTP API. Unpublish tombstone реализован, но HTTP route и audit integration ещё отсутствуют. Также нет полного API tree mutation (create Site/Folder/Page, rename/move/delete).
 
 ### 1.3 Graphics
 Файл: `avic_core/ui/static/graphics.html`; документы ветки `work/niagara-graphics-mnemoschemes`.
@@ -183,3 +183,15 @@ Published Operator Runtime
 ## 6. Readiness
 
 No percentage assigned here. File presence and unit tests in core do not prove API/Host/Operator end-to-end behavior. Current evidence supports a typed core and durable store foundation; the full Niagara-equivalent Web Application workflow remains NOT VERIFIED until all gates and acceptance tests pass.
+
+
+## 7. Progress update — commit e12083e
+
+В `web_application_store.rs` добавлено:
+- `PublicationTombstone` с идентификаторами Station/Page, отключаемой publication revision и actor;
+- `unpublish(station_id, page_id, expected_publication_revision, actor)` с CAS под общей project lock;
+- `resolve_published` теперь fail-closed для публикации, отключённой tombstone;
+- публикация более новой revision снова становится доступной, не удаляя старые snapshot;
+- два теста: unpublish + republish и stale unpublish rejection.
+
+**Evidence:** commit `e12083ebf17041564edb0a9f0bf5d5961465c48a`. GitHub Actions push-run для этого commit не вернул workflow runs; cargo test здесь не запускался. Поэтому это code change + test cases added, но не verified PASS.
