@@ -39,6 +39,7 @@ jobs:
           node --check web/engineering-tree/inspector.js
           node --check web/engineering-tree/tree-renderer.js
           node --check web/engineering-tree/property-sheet.js
+          node --check web/engineering-tree/tree-interactions.js
           grep -q 'new AbortController()' web/engineering-tree/tree.js
           grep -q 'signal: getSignal()' web/engineering-tree/tree-api.js
           grep -q 'viewEpoch' web/engineering-tree/tree.js
@@ -55,6 +56,9 @@ jobs:
           grep -q 'tree-renderer.js' web/engineering-tree/tree.js
           grep -q 'createPropertySheetRenderer' web/engineering-tree/property-sheet.js
           grep -q 'property-sheet.js' web/engineering-tree/tree.js
+          grep -q 'createTreeContextMenu' web/engineering-tree/tree-interactions.js
+          grep -q 'tree-interactions.js' web/engineering-tree/tree.js
+          grep -q 'route("/tree-interactions.js"' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-host/src/lib.rs
           grep -q 'route("/property-sheet.js"' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-host/src/lib.rs
           grep -q 'menus.js' web/engineering-tree/index.html
           grep -q 'route("/menus.js"' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-host/src/lib.rs
@@ -88,6 +92,7 @@ jobs:
           test -s web/engineering-tree/inspector.js
           test -s web/engineering-tree/tree-renderer.js
           test -s web/engineering-tree/property-sheet.js
+          test -s web/engineering-tree/tree-interactions.js
           test -s web/engineering-tree/README_RU.md
           test -s web/engineering-tree/tests/workbench-race.test.mjs
       - name: Enforce Rust API-only frontend boundary
