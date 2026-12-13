@@ -1146,3 +1146,12 @@ Together `batchJob-rt` + `batchJob-wb` give us both the runtime contract and the
 The shared right dock now has Inspector and Search tabs. A Rust Tree Search response populates the SearchSideBar with the result name, object type, parent and stable `node_id`; the result count and empty/loading/error states are shown explicitly. Selecting a result activates the same Navigator row, so the existing selection pipeline opens its Property Sheet and updates Inspector. The Navigator remains the source of selection and object details; the sidebar does not fabricate objects or bypass Rust permissions.
 
 This implementation uses the existing Project tree search endpoint and its current response shape only. It does not claim cross-domain SearchService providers, pagination, or a full station-wide search service. The browser only renders Rust-authorized result records. The Search menu now exposes working Next Result, Previous Result and Clear Search actions; navigation selects the same Navigator row, while clearing restores the Project tree and resets the docked result list.
+
+
+## Дополнение: документационный профиль bacnetAlarmRouter-doc
+
+Получен отдельный Niagara descriptor `bacnetAlarmRouter-doc` (Tridium Europe 4.7.1, runtimeProfile=`doc`): ноль собственных типов, единственная зависимость `baja`, без собственных директорий. Это документационный профиль того же модуля `bacnetAlarmRouter`, а не новый Runtime-компонент, отдельный Workbench или новая функция. Он присоединяется к уже описанному `bacnetAlarmRouter-rt`; отдельную карточку и реализацию не создавать. Существующая карточка `BACnet Alarm Router` и раздел Runtime остаются единственным местом описания этого модуля.
+
+## Прямой доступ к каталогу модулей Workbench
+
+Каталог всех зарегистрированных инженерных модулей теперь открывается не только через **Вид → Все модули AVIC SCADA** и сочетание `Ctrl+Shift+M`, но и отдельной кнопкой **Модули** на верхней панели. Кнопка использует то же событие открытия и ту же общую рабочую область; второй каталог или отдельная оболочка не создаются. Браузерная регрессия проверяет наличие всех 50 зарегистрированных карточек, включая Graphics / Mnemoschemes, Users / Roles и Licensing. Карточки отражают заявленный уровень интеграции и не превращают отсутствующие backend/UI операции в фиктивно готовые функции.
