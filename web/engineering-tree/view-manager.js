@@ -70,10 +70,79 @@ if(host&&tabStrip&&content&&title&&subtitle){
   form.addEventListener("submit",event=>{
    event.preventDefault();
    const value=query.value.trim();if(!value)return;
+   const quickSearch=document.getElementById("quick-search");if(quickSearch)quickSearch.value=value;
    document.dispatchEvent(new CustomEvent("avic:run-tree-search",{detail:{query:value}}));
   });
   panel.append(heading,intro,form,note);view.content.replaceChildren(panel);view.mounted=true;
  }
+ const inspectorTabButtons=Array.from(document.querySelectorAll("[data-inspector-tab]"));
+ const inspectorPanel=document.getElementById("inspector-panel");
+ const searchPanel=document.getElementById("search-sidebar-content");
+ const searchList=document.getElementById("search-results-list");
+ const searchCount=document.getElementById("search-results-count");
+ const searchSummary=document.getElementById("search-sidebar-summary");
+ function activateInspectorDockTab(name){
+  const search=name==="search";
+  if(inspectorPanel)inspectorPanel.hidden=search;
+  if(searchPanel)searchPanel.hidden=!search;
+  for(const button of inspectorTabButtons){
+   const active=button.dataset.inspectorTab===name;
+   button.classList.toggle("active",active);button.setAttribute("aria-selected",String(active));
+  }
+ }
+ inspectorTabButtons.forEach(button=>button.addEventListener("click",()=>activateInspectorDockTab(button.dataset.inspectorTab)));
+ function emptySearchResults(message){
+  if(!searchList)return;
+  const empty=document.createElement("div");empty.className="search-results-empty";empty.textContent=message;
+  searchList.replaceChildren(empty);
+ }
+ document.addEventListener("avic:search-started",()=>{
+  activateInspectorDockTab("search");
+  emptySearchResults(document.documentElement.lang==="en"?"Searching the current Project…":"Поиск по текущему Project…");
+  if(searchSummary)searchSummary.textContent=document.documentElement.lang==="en"?"Searching…":"Поиск…";
+ });
+ document.addEventListener("avic:search-results",event=>{
+  const detail=event.detail||{},results=Array.isArray(detail.results)?detail.results:[];
+  activateInspectorDockTab("search");
+  if(searchCount)searchCount.textContent=String(results.length);
+  if(searchSummary)searchSummary.textContent=document.documentElement.lang==="en"?String(results.length)+" found":String(results.length)+" найдено";
+  if(!searchList)return;
+  searchList.replaceChildren();
+  if(!results.length){emptySearchResults(document.documentElement.lang==="en"?"No matching objects in this Project.":"В этом Project совпадений не найдено.");return;}
+  for(const node of results){
+   const button=document.createElement("button");button.type="button";button.className="search-result-item";button.setAttribute("role","listitem");
+   button.dataset.nodeId=node.node_id;
+   const name=document.createElement("span");name.className="search-result-name";name.textContent=node.display_name||node.node_id;
+   const meta=document.createElement("span");meta.className="search-result-meta";meta.textContent=(node.kind||"Object")+" · "+(node.parent_id||"");
+   const id=document.createElement("span");id.className="search-result-id";id.textContent=node.node_id;
+   button.append(name,meta,id);
+   button.addEventListener("click",()=>{
+    const row=Array.from(document.querySelectorAll("#tree-root .tree-row")).find(item=>item.dataset.nodeId===node.node_id);
+    if(row){row.click();return;}
+    const status=document.getElementById("status-message");
+    if(status)status.textContent=document.documentElement.lang==="en"?"This result is no longer present in Navigator. Run the search again.":"Результат отсутствует в Navigator. Выполните поиск повторно.";
+   });
+   searchList.append(button);
+  }
+  const note=document.createElement("div");note.className="search-results-empty";
+  note.textContent=document.documentElement.lang==="en"?"Select a result to select the same object in Navigator and open its Property Sheet.":"Выберите результат: тот же объект выделится в Navigator и откроется его Property Sheet.";
+  searchList.append(note);
+ });
+ document.addEventListener("avic:search-error",event=>{
+  activateInspectorDockTab("search");
+  emptySearchResults((document.documentElement.lang==="en"?"Search failed: ":"Ошибка поиска: ")+(event.detail?.message||""));
+  if(searchSummary)searchSummary.textContent=document.documentElement.lang==="en"?"Error":"Ошибка";
+ });
+ document.addEventListener("avic:search-cleared",()=>{
+  if(searchCount)searchCount.textContent="0";
+  if(searchSummary)searchSummary.textContent="0";
+  emptySearchResults(document.documentElement.lang==="en"?"No results. Search the current Project.":"Нет результатов. Выполните поиск по текущему Project.");
+  activateInspectorDockTab("inspector");
+ });
+ document.addEventListener("avic:node-selected",event=>{
+  const selectedId=event.detail?.node?.node_id||"";
+  searchList?.querySelectorAll(".search-result-item").forEach(button=>button.setAttribute("aria-current",String(button.dataset.nodeId===selectedId)));
+ });
  function openView(spec){
   if(!spec||!spec.id||!spec.label)return;
   let view=views.find(v=>v.id===spec.id);
