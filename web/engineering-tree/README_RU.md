@@ -973,6 +973,14 @@ Do not merge this family into `modbusCore-rt`'s `ModbusServerNetwork` / `ModbusS
 
 **AVIC mapping:** retain a distinct Modbus Slave adapter/profile and Navigator node family over the shared Rust Modbus Core. Reuse the same HTML5 Workbench shell, Inspector, Property Sheet, table infrastructure and Security Core; do not fork another application. Keep role-specific configuration and permissions isolated. C workers perform protocol I/O only under Rust Supervisor lifecycle/fencing; serial access, if the selected transport requires it, must use the Supervisor-owned exclusive lease. Do not port Niagara's deprecated `basicDriver-rt` as an AVIC runtime foundation. The Slave runtime adapter and functional Workbench editor are not yet confirmed as implemented; this section records the declared Niagara object family and dependency boundary.
 
+## Niagara `modbusSlave-wb` → AVIC Modbus Slave Workbench
+
+The descriptor declares exactly one Workbench manager: `ModbusSlaveDeviceManager`. Its agent is bound to both `modbusSlave:ModbusSlaveNetwork` and `modbusSlave:ModbusSlaveDeviceFolder`, with `requiredPermissions="r"`. This confirms a shared manager entry point for the Slave network and device-folder objects, with the stated Niagara read-permission requirement. It does not disclose the manager's commands, table columns, create/delete/learn operations, dialogs, context menus or write authorization.
+
+The module explicitly depends on `modbusCore-wb` as well as `modbusCore-rt`. This is strong evidence that the Slave Workbench reuses the shared Modbus Core Workbench layer rather than defining a fully separate set of point managers and editors. It does not prove which Core manager is invoked for a particular Slave object; that requires additional type bindings or behavior documentation. The dependency list also includes shared driver, wiresheet, PX, schedule, backup, Smart Table, query, tag and search modules, but those dependencies alone do not prove that their editors are embedded in the Slave manager.
+
+**AVIC mapping:** add a Slave-specific manager route for selected `ModbusSlaveNetwork` and `ModbusSlaveDeviceFolder` nodes inside the existing HTML5 Workbench. Reuse shared navigation, tables, Inspector, Property Sheet, point editors and Rust Security Core. Keep the Slave object family distinct from Modbus Core Server and Modbus Async until protocol behavior is established. Rust owns the model and command authorization; C workers perform I/O under Rust Supervisor lifecycle/fencing, and serial access uses the Supervisor-owned lease when required by the eventual transport. The functional AVIC Slave manager/backend is not yet verified as implemented.
+
 ## Niagara `modbusCore-wb` → AVIC Modbus Core Workbench
 
 The Workbench descriptor declares five UI types:
