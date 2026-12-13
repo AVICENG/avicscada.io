@@ -7,7 +7,9 @@
 - [AVIC_PROJECT_STATE_RU.md](../AVIC_PROJECT_STATE_RU.md) — обязательный паспорт: архитектура, текущее состояние, приоритеты и стартовая/завершающая процедура каждого сеанса.
 - [AVIC_DECISIONS_RU.md](../AVIC_DECISIONS_RU.md) — журнал решений и архитектурных запретов.
 - [AVIC_WORK_LOG_RU.md](../AVIC_WORK_LOG_RU.md) — хронология изменений, commit SHA, тесты и следующие действия.
-- [NIAGARA_MODULE_DEPENDENCY_REGISTRY_RU.md](./NIAGARA_MODULE_DEPENDENCY_REGISTRY_RU.md) — реестр модулей и доказательных зависимостей; текущая версия явно помечена как initial inventory.
+- [NIAGARA_MODULE_DEPENDENCY_REGISTRY_RU.md](./NIAGARA_MODULE_DEPENDENCY_REGISTRY_RU.md) — реестр модулей, provenance и правила полноты зависимостей.
+- [niagara-module-dependencies.json](./niagara-module-dependencies.json) — машиночитаемый граф Niagara: descriptor records, directed dependency edges и nodes.
+- [source-descriptors](./source-descriptors/README_RU.md) — сохранённые raw XML descriptors и их происхождение.
 
 ## Канонический источник
 
