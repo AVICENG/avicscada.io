@@ -97,6 +97,15 @@ function openModules(){
    }[action]||action);
    button.addEventListener("click",()=>{
     if(id==="nav"||id==="network"||id==="points")document.querySelector('.dock-tab[data-dock="nav"]')?.click();
+    else if(id==="properties"){
+     const selected=document.querySelector("#tree-root .tree-row.selected");
+     if(selected)selected.click();
+     else{
+      document.querySelector('.dock-tab[data-dock="nav"]')?.click();
+      const status=document.getElementById("status-message");
+      if(status)status.textContent=isRu()?"Выберите объект в Nav для открытия Property Sheet.":"Select an object in Nav to open its Property Sheet.";
+     }
+    }
     else if(id==="palette")document.querySelector('.dock-tab[data-dock="palette"]')?.click();
     else if(id==="inspector")document.querySelector(".inspector-dock")?.scrollIntoView({block:"nearest"});
     else {
