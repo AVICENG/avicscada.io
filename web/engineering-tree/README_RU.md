@@ -279,6 +279,66 @@ The `search-wb` descriptor adds the Workbench integration layer above `search-ux
 AVIC maps `FxQuickSearch` to the always-available HTML5 Quick Search in the Workbench shell, and `SearchSideBar` to a dockable results panel shared by Navigator and engineering editors. The current implementation has Quick Search, a Search Workspace and a docked Search Results sidebar backed by the Rust Tree Search API. Cross-domain providers remain unimplemented. Niagara's broad Workbench Java permissions (filesystem, sockets, process/runtime and clipboard) are not browser permissions to reproduce: Rust Host owns filesystem/network access and Security Core enforces scoped search/read grants. The browser receives only authorized result data.
 
 
+## Niagara `bacnet-rt` → AVIC BACnet Core Runtime Contract
+
+The supplied descriptor is Niagara `bacnet-rt` (Niagara 4.7.110.26, runtime profile `rt`), described as **Niagara BACnet Driver**. This is the shared BACnet foundation, not the OWS or AWS profile itself.
+
+### 1. BACnet stack and network topology
+
+The descriptor declares the following stack and link-layer types:
+
+- Stack layers: `BacnetStack`, `BacnetClientLayer`, `BacnetServerLayer`, `BacnetTransportLayer`, `BacnetNetworkLayer`.
+- Link layers: `BacnetLinkLayer`, `BacnetLinkLayerChoice`, `BacnetIpLinkLayer`, `BacnetEthernetLinkLayer`, `BacnetMstpLinkLayer`.
+- IP distribution/registration: `BroadcastDistributionTable`, `BdtEntry`, `ForeignDeviceTable`, `FdtEntry`, `ForeignDeviceRegistration`.
+- Network routing: `BacnetRouterEntry`, `BacnetRouterTable`, `NetworkPort`, `NetworkPriority`, `RouterStatus`.
+- Station tree: `BacnetNetwork`, `BacnetDevice`, `BacnetDeviceFolder`, `BacnetObject`.
+
+This confirms declared support surfaces for BACnet/IP, Ethernet and MS/TP link layers and the BACnet network/client/server stack. It does not establish supported BACnet revisions, exact conformance, wire implementation details or performance limits.
+
+### 2. Discovery, jobs and operations
+
+Declared job/configuration types include:
+
+- Discovery: `BacnetDiscoverJob`, `BacnetDiscoverConfigJob`, `BacnetDiscoverDevicesJob`, `BacnetDiscoverPointsJob`, `BacnetDiscoverSchedulesJob`, `BacnetDiscoverTrendLogsJob`, with `DeviceDiscoveryConfig`, `DiscoveryNetworks`, `DiscoveryConfig`, `DiscoveryDevice`, `DiscoveryPoint`, `DiscoverySchedule`, `DiscoveryLog` and `DiscoveryPointTable`.
+- Device/network actions: `ChangeDeviceIdJob` / `ChangeDeviceIdConfig`, `DeviceManagerJob`, `TimeSynchJob` / `TimeSynchConfig`, `WhoHasJob` / `WhoHasConfig`, `RequestConfig`.
+- Schedule: `BacnetScheduleTypeChangeJob`, `BacnetScheduleImportExt`, `BacnetScheduleExport`, `BacnetScheduleDeviceExt`.
+- File transfer: `ReadFileConfig`, `WriteFileConfig`.
+- Other typed action/config objects: add/remove array/list element actions, priority filters, event filters, recipient lists and subordinate SVO data.
+
+Names establish declared job/configuration types, not their exact forms, sequencing, retry/timeout behavior, cancellation guarantees or persistence semantics.
+
+### 3. BACnet data and object model
+
+The descriptor contains a broad typed model:
+
+- BACnet primitive/compound data: object identifiers, addresses/bindings, arrays, bit strings, dates/times/date-times, time stamps, octet strings, unsigned values, property references/values, priority values, recipient/process/destination, event/fault parameters, read-property/read-access results and specifications, schedules and log records.
+- Standard object families: analog, binary, multistate, calendar, event enrollment, file, group, loop, notification class, program, schedule, Trend Log and Trend Log Multiple.
+- Enumerations: object type, property identifier, engineering units, event state/type, reliability, device status, segmentation, error class/code, abort/reject reasons, write status, backup state, communication control, reinitialized-device state, lighting and life-safety enumerations.
+- Point integration: `BacnetProxyExt`, Boolean/Numeric/Enum/String proxy extensions, `BacnetPointDeviceExt`, `BacnetPointFolder`, `BacnetTuningPolicy` and `BacnetTuningPolicyMap`.
+- Polling/concurrency declarations: `BacnetPoll`, `BacnetMultiPoll`, `BacnetWorker`, `BacnetWorkerPool`, `BacnetCovWorker`, `BacnetPollOrder`, balanced/random poll-order implementations and `PriorityArrayDetector`.
+
+### 4. History, alarms, schedules and export
+
+History types include device/history extensions, history import, numeric/boolean/enum/string/bit-string Trend Log extensions and records, COV/interval variants, remote Trend Log extensions, multiple Trend Log import, active periods and Trend Log alarm source extension. Alarm/event types include BACnet alarm device extension, event processor, event saver, event handler, hashed event buffer and event-related types.
+
+The descriptor also declares BACnet export descriptors for analog/binary/multistate points and writable points, integer/positive-integer values, strings, loops, notification classes, files, calendars, schedules, Niagara histories and Trend Logs. These agents bind to Niagara point, schedule, alarm, file, history and BACnet Trend Log types. BACnet server-side object creator/deletor types cover objects such as calendars, schedules, notification classes, Trend Logs and event enrollments.
+
+### 5. Dependencies and module boundaries
+
+Dependencies include `driver-rt`, `history-rt`, `schedule-rt`, `alarm-rt`, `control-rt`, `entityIo-rt`, `query-rt`, `bql-rt`, `chart-rt`, `serial-rt`, `platSerial-rt`, `platMstp-rt`, `platBacnet-rt`, `platform-rt`, `backup-rt`, `file-rt` and `fox-rt`. It declares `bacnet-wb` and `bacnet-ux` as module parts. Dependencies show package integration, not that every BACnet object invokes every listed service.
+
+### 6. AVIC architecture mapping
+
+- Treat `bacnet-rt` as the common BACnet protocol/runtime foundation. Keep OWS and AWS as distinct profiles/adapters layered over it; do not merge their object models or manager contexts.
+- Preserve the canonical tree: `Station → Network → Driver → Device → Points`. BACnet link-layer/network configuration belongs to the driver/network configuration; device objects, point proxies, tuning policies and discovery results remain typed.
+- Build Rust-owned BACnet configuration, typed object model, discovery/job lifecycle, COV/poll scheduling, history/alarm/schedule adapters, export model and validation. C workers perform isolated protocol I/O under Rust Supervisor lifecycle/port ownership.
+- BACnet MS/TP must use the shared Serial Service and exclusive Supervisor lease. BACnet/IP and Ethernet require their own validated transport bindings. No browser-side sockets or direct serial access.
+- Device-ID change, time synchronization, file writes, object create/delete, schedule writes, priority writes and other device mutations require explicit Security Core capabilities, target scoping, confirmation where appropriate and audit. BACnet clock synchronization must remain disabled unless the engineer explicitly authorizes it.
+- Discovery output must be staged and validated before promotion into the canonical engineering model. Do not silently overwrite configured devices or points.
+- Use bounded queues, per-device isolation, cancellation, timeouts, retry policy and explicit quality/communication state. The descriptor names worker/poll types but does not disclose their actual scheduling algorithms or safe operating limits.
+
+**Evidence boundary:** this XML confirms a substantial Niagara BACnet Runtime type inventory and its declared dependencies/module parts. It does not prove that AVIC has implemented the corresponding Rust services, C workers, protocol conformance, real device discovery, point writes, COV, trend/alarm integration or Workbench screens. The `bacnet-wb` and `bacnet-ux` descriptors are still needed to inventory the core BACnet UI managers and editors.
+
 ## Niagara `bacnetOws-rt` → AVIC BACnet OWS Driver Contract
 
 The descriptor identifies **Niagara BACnet OWS Driver** (`bacnetOws-rt`, Niagara 4.7.110.26). It declares these runtime types:
