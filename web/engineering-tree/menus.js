@@ -80,6 +80,7 @@ const menuDefinitions = {
   view: {
     ru:{label:"Вид",groups:[
       {title:"Обзор системы",items:[[ "Все модули AVIC SCADA","workspace-modules","enabled" ]]},
+      {title:"Страницы для пользователей",items:[[ "Редактор и публикация страниц","open-presentation","enabled" ]]},
       {title:"Навигация и каталоги",items:[
         ["Nav — дерево проекта","view-nav","enabled"],
         ["Palette — библиотека компонентов","view-palette","enabled"],
@@ -100,6 +101,7 @@ const menuDefinitions = {
     ]},
     en:{label:"View",groups:[
       {title:"System Overview",items:[[ "All AVIC SCADA Modules","workspace-modules","enabled" ]]},
+      {title:"End-user Pages",items:[[ "Page Editor & Presentation Runtime","open-presentation","enabled" ]]},
       {title:"Navigation and Catalogs",items:[
         ["Nav — Project Tree","view-nav","enabled"],
         ["Palette — Component Library","view-palette","enabled"],
@@ -931,6 +933,14 @@ function runMenuAction(action){
   const click=id=>document.getElementById(id)?.click();
   switch(action){
     case "workspace-modules": document.dispatchEvent(new CustomEvent("avic:open-modules")); break;
+    case "open-presentation":
+      document.dispatchEvent(new CustomEvent("avic:open-view",{detail:{
+        id:"presentation-workspace",label:menuLanguage()==="en"?"Pages":"Страницы",
+        title:menuLanguage()==="en"?"Page Editor & End-user Presentation":"Редактор страниц и отображение пользователям",
+        subtitle:menuLanguage()==="en"?"Engineering authoring → publish → browser presentation":"Создание инженером → публикация → браузер конечного пользователя",
+        category:"AVIC Web Presentation Runtime",kind:"presentation-workspace"
+      }}));
+      break;
     case "open-fbd":
       document.dispatchEvent(new CustomEvent("avic:open-view",{detail:{
         id:"module-fbd",label:menuLanguage()==="en"?"FBD / Wire Sheet":"FBD / Wire Sheet",
