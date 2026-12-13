@@ -279,6 +279,72 @@ The `search-wb` descriptor adds the Workbench integration layer above `search-ux
 AVIC maps `FxQuickSearch` to the always-available HTML5 Quick Search in the Workbench shell, and `SearchSideBar` to a dockable results panel shared by Navigator and engineering editors. The current implementation has Quick Search, a Search Workspace and a docked Search Results sidebar backed by the Rust Tree Search API. Cross-domain providers remain unimplemented. Niagara's broad Workbench Java permissions (filesystem, sockets, process/runtime and clipboard) are not browser permissions to reproduce: Rust Host owns filesystem/network access and Security Core enforces scoped search/read grants. The browser receives only authorized result data.
 
 
+## Niagara `bacnet-ux` + `bacnet-wb` → AVIC BACnet Workbench Contract
+
+The supplied descriptors are Niagara `bacnet-ux` (4.7.110.32) and `bacnet-wb` (4.7.110.26). Together with the previously reviewed `bacnet-rt`, they reveal the BACnet object-specific Workbench entry points and field editors. The UX descriptor is the Bajaux integration layer; the WB descriptor declares Workbench agents and editors. Their dependencies include the shared driver, Workbench, wiresheet, PX editor, history, schedules, backup, chart, alarm, query/search, BQL/NEQL, Smart Table and query-table modules. Dependencies show framework integration, not proof that every feature appears in every BACnet view.
+
+### 1. UX context managers
+
+`bacnet-ux` declares three managers:
+
+| UX manager | Attached object types |
+|---|---|
+| `BacnetConfigUxManager` | `BacnetConfigDeviceExt`, `BacnetConfigFolder` |
+| `BacnetDeviceUxManager` | `BacnetNetwork`, `BacnetDeviceFolder` |
+| `BacnetPointUxManager` | `BacnetPointDeviceExt`, `BacnetPointFolder` |
+
+This confirms three levels of contextual UX: BACnet configuration, network/device management and point management. `BacnetJsBuild` is also declared, but the descriptor does not explain its build process.
+
+### 2. Workbench managers and permissions
+
+The `bacnet-wb` descriptor declares the following agents with `requiredPermissions="W"`:
+
+| Workbench manager/view | Attached object |
+|---|---|
+| `BacnetConfigManager` | `BacnetConfigDeviceExt`, `BacnetConfigFolder` |
+| `BacnetDeviceManager` | `BacnetNetwork`, `BacnetDeviceFolder` |
+| `BacnetPointManager` | `BacnetPointDeviceExt`, `BacnetPointFolder` |
+| `BacnetNiagaraLogExportManager` | `BacnetExportTable`, `BacnetExportFolder` |
+| `BacnetFileExportManager` | `BacnetExportTable`, `BacnetExportFolder` |
+| `BacnetExportManager` | `BacnetExportTable`, `BacnetExportFolder` |
+| `SvoSubordinateManager` | `BacnetExportFolder` |
+| `BacnetHistoryImportManager` | `BacnetHistoryDeviceExt` |
+| `BacnetTrendMultipleView` | `BacnetTrendLogMultipleImport` |
+| `BdtManager` | `BroadcastDistributionTable` |
+| `FdtManager` | `ForeignDeviceTable` |
+| `BacnetScheduleExportManager` | `BacnetScheduleDeviceExt` |
+| `BacnetScheduleImportManager` | `BacnetScheduleDeviceExt` |
+
+The `W` requirement is a Niagara Workbench permission declaration. AVIC must map each action to its own Security Core capability rather than granting blanket write access to the selected object. The descriptors do not reveal the exact controls, fields, dialogs or operation order inside these managers.
+
+### 3. BACnet field editors and specialized views
+
+The descriptor declares typed field editors, including:
+
+- BACnet values: `BacnetAnyFE`, `BacnetAddressFE`, `BacnetBinaryPvFE`, `BacnetBitStringFE`, `BacnetDateFE`, `BacnetNullFE`, `BacnetObjectIdentifierFE`, `BacnetPriorityValueFE`, `BacnetRecipientFE`, `BacnetScaleFE`, `BacnetTimeFE`, `BacnetTimeStampFE`, `BacnetTimeValueFE`, `BacnetUnsignedFE), `BacnetWeekNDayFE`, `BacnetNotifyTypeFE`, `BacnetEventTypeFE`.
+- Discovery/configuration: `DiscoveryNetworksFE`, `MultiWildcardableFieldFE`, `VirtualTuningPolicyNameFE), `WritableSlotsEditor`.
+- File and history views: `BacnetHexFileEditor` on `BacnetFile`; `MultiRecordTable`/`MultiRecord`; `BacnetTrendMultipleView`.
+- Other contextual views: `BacnetLearnTable), `BacnetVirtualPropertyView` on `BacnetVirtualProperty`; `ChangeTypeDialog`.
+
+The paired `bacnet-ux` descriptor also declares runtime type extensions for BACnet objects, analog/binary/multistate/schedule types, BACnet address/bit string/date/object identifier/octet string/recipient/scale/time/unsigned/Any values, discovery networks and discovery points. This indicates a typed editing surface; it does not specify exact validation rules or editor rendering.
+
+### 4. AVIC Workbench composition
+
+These managers should not become separate BACnet applications or duplicate Navigator trees. Integrate them as contextual actions and workspace views over the existing shared tree:
+
+- **Network / Device** selection → device manager, discovery/learn workspace and configuration context.
+- **Configuration folder / extension** → configuration manager and typed property editors.
+- **Point folder / point extension** → point manager, typed point editors and tuning properties.
+- **BDT / FDT** → dedicated table views under BACnet network diagnostics.
+- **History / Trend Log Multiple** → import and multi-record views using common History/Chart services.
+- **Schedule** → import/export actions using common Schedule services.
+- **Export folder / table** → export manager family, with explicit destination and format validation.
+- **BACnet File** → constrained hex/file inspection, never unrestricted filesystem access.
+
+Any network/device configuration mutation, point write, history import, schedule import/export, file operation or export must have explicit target scope, capability-based authorization, validation, confirmation where consequential, and audit. BACnet protocol I/O remains in C workers under Rust Supervisor; canonical model, validation, job lifecycle and UI APIs remain Rust-owned.
+
+**Evidence boundary:** these descriptors confirm manager names, object attachments, field-editor types and Niagara permission declarations. They do not disclose the exact UI layouts or workflows. They also do not prove that the corresponding AVIC HTML5 views, Rust services, APIs or C workers are implemented.
+
 ## Niagara `bacnetUtil-rt` → AVIC BACnet Utilities Contract
 
 The supplied descriptor is Niagara `bacnetUtil-rt` (Niagara 4.7.110.26, runtime profile `rt`), described as **Niagara BACnet Utilities**. It depends on `bacnet-rt` and the shared driver, history, schedule, alarm, query, chart, serial, platform, MS/TP and BACnet platform modules. It is a supporting utility module, not an independent BACnet driver or network profile.
