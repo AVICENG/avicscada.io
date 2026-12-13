@@ -45,9 +45,21 @@
       <div id="detail-content" class="detail-content"><div class="empty-state"><span class="empty-icon">⌖</span><strong>Рабочая область пуста</strong><p>Выберите объект в навигационном дереве, чтобы открыть его Property Sheet.</p></div></div>
     </section>
     <div id="inspector-resize-handle" class="resize-handle vertical" role="separator" aria-orientation="vertical" aria-label="Изменить ширину инспектора" tabindex="0"></div>
-    <aside class="inspector-dock" aria-label="Inspector">
-      <div class="dock-heading"><strong>Inspector</strong><span>Properties</span></div>
-      <div id="inspector-content" class="inspector-content"><div class="empty-state compact"><strong>Нет выбранного объекта</strong><p>Сведения об объекте и его конфигурации.</p></div></div>
+    <aside class="inspector-dock" aria-label="Inspector and Search">
+      <div class="dock-tabs inspector-dock-tabs" role="tablist" aria-label="Inspector panels">
+        <button class="dock-tab active" type="button" data-inspector-tab="inspector" role="tab" aria-selected="true">Inspector</button>
+        <button class="dock-tab" type="button" data-inspector-tab="search" role="tab" aria-selected="false">Search <span id="search-results-count">0</span></button>
+      </div>
+      <section id="inspector-panel" class="dock-content">
+        <div class="dock-heading"><strong>Inspector</strong><span>Properties</span></div>
+        <div id="inspector-content" class="inspector-content"><div class="empty-state compact"><strong>Нет выбранного объекта</strong><p>Сведения об объекте и его конфигурации.</p></div></div>
+      </section>
+      <section id="search-sidebar-content" class="dock-content search-sidebar-content" aria-label="Search Results" hidden>
+        <div class="dock-heading"><strong id="search-sidebar-title">Search Results</strong><span id="search-sidebar-summary">0</span></div>
+        <div id="search-results-list" class="search-results-list" role="list">
+          <div class="empty-state compact"><strong>Нет результатов</strong><p>Запустите поиск по текущему Project.</p></div>
+        </div>
+      </section>
     </aside>
   </main>
   <div id="bottom-resize-handle" class="resize-handle horizontal" role="separator" aria-orientation="horizontal" aria-label="Изменить высоту нижней панели" tabindex="0"></div>
