@@ -129,6 +129,12 @@ Rust Engineering Host включает их в бинарную сборку ч�
 - На узких экранах разделители скрываются, а компоновка переключается в компактный режим.
 - Это оболочечные функции. Они не означают, что ещё не подключённые редакторы, Runtime API или сервисы уже реализованы.
 
+## Niagara `systemMonitor-wb` → AVIC System Monitor Workbench Integration
+
+The Workbench-profile descriptor contains no declared types and no `modulePart`. Therefore it does not, by itself, prove a dedicated Niagara monitor editor or a named view. Its dependency set is the evidence for integration scope: `systemMonitor-rt` supplies the monitor service; `chart-rt` and `history-rt` support metric visualization and history; `alarm-rt` supports alarm workflows; `platform-wb` and `workbench-wb` connect platform/Workbench surfaces; `query-rt`, `search-rt`, `bql-rt` and `neql-rt` provide data selection and discovery; `pdf-wb` indicates a report/export integration dependency.
+
+AVIC treats `systemMonitor-rt` + `systemMonitor-wb` as one product capability: a System Monitor workspace embedded in the shared HTML5 Workbench, not a separate application. Its intended sections are station/platform health overview, live CPU/memory/storage/runtime/worker/network metrics, metric charts, history, alarm thresholds/events, monitor configuration and controlled report export. Data is obtained through Rust Station Health, History, Alarm and Query APIs with Security Core permissions. The descriptor has no own editor types, so the exact Niagara view implementation must not be inferred from dependency names alone. AVIC's page and service are not yet implemented; catalog/menu entries describe the target integration only.
+
 ## Niagara `systemMonitor-rt` → AVIC System Monitor Service
 
 The runtime descriptor defines `SystemMonitorService`, `SysMonWorker`, abstract monitor/alarm bases, CPU monitors (`IdleCPUMonitor`, `UsedCPUMonitor`), memory monitors (heap, system, metaspace, code cache and loaded classes), RAM-disk, platform and socket-state monitors, plus `SystemRebootTimeTrigger`. Its dependencies on history, alarm, chart, query, platform and control services indicate an operational monitoring subsystem whose metrics can feed trends and alarm workflows.
