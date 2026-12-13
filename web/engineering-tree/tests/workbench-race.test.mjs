@@ -204,6 +204,12 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator('.menu-popup:not([hidden])'), /Состояние подключения/);
     await page.locator("#language-toggle").click();
     await page.waitForFunction(() => document.documentElement.lang === "en");
+    const menuLabels = page.locator(".menubar .menu-label");
+    assert.deepEqual(await menuLabels.allTextContents(), ["File","Edit","View","Search","Bookmarks","Tools","Window","Help"]);
+    await page.keyboard.press("Control+k");
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "quick-search", "Ctrl+K must focus global search");
+    await page.keyboard.press("Control+Shift+m");
+    await expectText(page.locator("#detail-content"), /AVIC Engineering Environment/);
     await page.locator('[data-menu="view"]').click();
     await expectText(page.locator(".menu-popup:not([hidden])"), /All AVIC SCADA Modules/);
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({ hasText: "All AVIC SCADA Modules" }).click();
