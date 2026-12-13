@@ -1,0 +1,43 @@
+# Рабочее направление: HTML5 Workbench
+
+## Цель
+Построить новый HTML5/JavaScript Workbench AVIC с Niagara-подобной инженерной компоновкой, используя Rust-owned canonical model и API. Старый Python UI/tree не переносить.
+
+## Область работ
+- Светлый Workbench shell: верхние меню/toolbar, левое дерево, центральное рабочее место, нижний Inspector/property sheet.
+- RU/EN localization.
+- Resizable navigation tree и панели; сохранение layout/preferences.
+- Project → Station → Network → Driver → Controller/Device → Points.
+- Контекстные меню и действия для каждого поддерживаемого типа узла; 3-dot menus без мёртвых пунктов.
+- Tabs/workspace для FBD, graphics/mnemoschemes, trends, schedules, alarms/events/history, dashboards.
+- Login/operator pages и licensing surfaces через web-security API.
+- HTML5/JS UI; C protocol workers и Rust runtime не исполняются в UI.
+
+## Не входит
+- Инженерная бизнес-логика, compiler, Scheduler, protocol I/O, storage и authorization policy в JavaScript.
+- Перенос или обёртывание старого Python tree/Workbench.
+- Не создавать UI для функций, у которых ещё нет реального API/контракта.
+
+## Архитектурные владельцы
+Rust владеет canonical tree model, commands, validation, page/binding contracts, access decisions и artifact state. HTML/JS отвечает за представление, взаимодействие и локальное состояние UI.
+
+## Последовательность
+1. Инвентаризировать текущие HTML/JS и удалить ошибочные legacy UI paths по правилам репозитория.
+2. Зафиксировать shell layout и component contracts.
+3. Реализовать tree/navigation, resizable panes и inspector.
+4. Подключить реальные Rust APIs для project/station/device/points.
+5. Добавлять workspace views по мере готовности соответствующих подсистем.
+6. Проверить keyboard/mouse/context menu, localization, permissions и end-to-end flows.
+
+## Критерии готовности
+- Нет Python runtime/UI artifacts в целевой цепочке.
+- Нет фиктивных пунктов меню и dead-end действий.
+- Все отображаемые данные поступают из canonical Rust model/API.
+- Tree/Inspector/context actions работают с permission checks.
+- Проверены desktop viewport, resize, RU/EN, keyboard/mouse и Linux/Windows CI.
+
+## Источники
+- docs/NIAGARA5_DERIVED_AVIC_ARCHITECTURE_RU.md
+- docs/NIAGARA_MODULE_EVIDENCE_REGISTER_RU.md
+- Niagara evidence: html-wb, bajaui-wb, bajaux-rt/ux, js-ux, bajaScript-ux, web-rt, webEditors-ux, hx-wb.
+- Не копировать Niagara proprietary implementation; использовать функциональные наблюдения и AVIC-native код.
