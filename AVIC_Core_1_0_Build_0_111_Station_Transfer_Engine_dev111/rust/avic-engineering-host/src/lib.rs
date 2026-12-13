@@ -301,8 +301,7 @@ impl EngineeringHost {
             .route("/tree-interactions.js", get(workbench_tree_interactions_script))
             .route("/workspace.js", get(workbench_workspace_script))
             .route("/view-manager.js", get(workbench_view_manager_script))
-            .route("/workspace.js", get(workbench_workspace_script))
-            .route("/view-manager.js", get(workbench_view_manager_script))
+            .route("/fbd-editor.js", get(workbench_fbd_editor_script))
         .layer(middleware::from_fn_with_state(
             HostMiddlewareState {
                 authenticator: self.authenticator.clone(),
@@ -338,6 +337,7 @@ const WORKBENCH_PROPERTY_SHEET_JS: &str = include_str!("../../../../web/engineer
 const WORKBENCH_TREE_INTERACTIONS_JS: &str = include_str!("../../../../web/engineering-tree/tree-interactions.js");
 const WORKBENCH_WORKSPACE_JS: &str = include_str!("../../../../web/engineering-tree/workspace.js");
 const WORKBENCH_VIEW_MANAGER_JS: &str = include_str!("../../../../web/engineering-tree/view-manager.js");
+const WORKBENCH_FBD_EDITOR_JS: &str = include_str!("../../../../web/engineering-tree/fbd-editor.js");
 
 async fn workbench_index() -> Response {
     workbench_asset(WORKBENCH_HTML, "text/html; charset=utf-8")
@@ -389,6 +389,10 @@ async fn workbench_workspace_script() -> Response {
 
 async fn workbench_view_manager_script() -> Response {
     workbench_asset(WORKBENCH_VIEW_MANAGER_JS, "text/javascript; charset=utf-8")
+}
+
+async fn workbench_fbd_editor_script() -> Response {
+    workbench_asset(WORKBENCH_FBD_EDITOR_JS, "text/javascript; charset=utf-8")
 }
 
 fn workbench_asset(content: &'static str, content_type: &'static str) -> Response {
@@ -790,6 +794,7 @@ mod tests {
             "/tree-interactions.js",
             "/workspace.js",
             "/view-manager.js",
+            "/fbd-editor.js",
         ] {
             let response = app
                 .clone()
