@@ -220,6 +220,11 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /SelectFromListDialog/);
     await expectText(page.locator("#detail-content"), /SelectTagGroupDialog/);
     await expectText(page.locator("#detail-content"), /requiredPermissions=W/);
+    await expectText(page.locator("#detail-content"), /Templates \/ Application Templates/);
+    await expectText(page.locator("#detail-content"), /template-rt/);
+    await expectText(page.locator("#detail-content"), /PasswordBinding/);
+    await expectText(page.locator("#detail-content"), /InstallApplicationTemplateJob/);
+    await expectText(page.locator("#detail-content"), /SecretStore/);
     await expectText(page.locator("#detail-content"), /Частично подключено/);
     await expectText(page.locator("#detail-content"), /Graphics \/ Mnemoschemes/);
     await expectText(page.locator("#detail-content"), /Trends \/ History/);
@@ -242,6 +247,13 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(toolsMenu, /System Index Service/);
     await expectText(toolsMenu, /Монитор системы/);
     await expectText(toolsMenu, /Словарь тегов/);
+    await expectText(toolsMenu, /Шаблоны \/ Установка приложения/);
+    await toolsMenu.locator(".menu-command").filter({hasText:"Шаблоны \/ Установка приложения"}).click();
+    await expectText(page.locator("#detail-content"), /template-rt/);
+    await expectText(page.locator("#detail-content"), /PasswordBinding/);
+    await expectText(page.locator("#detail-content"), /SecretStore/);
+    await page.locator('[data-menu="tools"]').click();
+    toolsMenu = page.locator('.menu-popup:not([hidden])');
     await toolsMenu.locator(".menu-command").filter({hasText:"Словарь тегов"}).click();
     await expectText(page.locator("#detail-content"), /tagdictionary-wb/);
     await expectText(page.locator("#detail-content"), /TagDictionaryManager/);
