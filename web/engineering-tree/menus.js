@@ -206,6 +206,7 @@ const menuDefinitions = {
       ]},
       {title:"Engineering Editors",items:[
         ["FBD / Wire Sheet","open-fbd","enabled"],
+        ["Program Editor","open-program","enabled"],
         ["Graphics / Mnemoschemes","open-graphics","enabled"],
         ["Trends / Histories","open-history","enabled"],
         ["Schedules","open-schedules","enabled"],
