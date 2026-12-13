@@ -32,6 +32,7 @@ jobs:
           node-version: 22
       - name: Check JavaScript syntax
         run: |
+          node --check web/engineering-tree/fbd-editor.js
           node --check web/engineering-tree/view-manager.js
           node --check web/engineering-tree/workspace.js
           node --check web/engineering-tree/menus.js
@@ -67,6 +68,9 @@ jobs:
           grep -q 'avic:activate-property-sheet' web/engineering-tree/tree.js
           grep -q 'avic:activate-property-sheet' web/engineering-tree/view-manager.js
           grep -q 'route("/view-manager.js"' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-host/src/lib.rs
+          grep -q 'route("/fbd-editor.js"' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-host/src/lib.rs
+          grep -q 'fbd-editor.js' web/engineering-tree/index.html
+          grep -q 'fbd-editor.js' web/engineering-tree/tests/workbench-race.test.mjs
           grep -q 'workspace.js' web/engineering-tree/tests/workbench-race.test.mjs
           grep -q 'Все модули AVIC SCADA' web/engineering-tree/menus.js
           grep -q 'route("/tree-interactions.js"' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-host/src/lib.rs
@@ -90,6 +94,7 @@ jobs:
           test -s web/engineering-tree/tree.css
           test -s web/engineering-tree/workspace.js
           test -s web/engineering-tree/view-manager.js
+          test -s web/engineering-tree/fbd-editor.js
           test -s web/engineering-tree/tree.js
           test -s web/engineering-tree/shell.js
           test -s web/engineering-tree/tree-model.js
