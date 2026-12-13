@@ -398,7 +398,7 @@ async function runTreeSearch(query) {
   const value=query.trim(); if(!value) { if(state.searchActive) openProject(state.projectId); return; }
   if(!state.projectId) return;
   const epoch = beginViewTransition();
-  state.selected=null; state.runtimeByStation.clear(); state.nodes.clear(); state.expanded.clear();
+  state.selected=null; document.dispatchEvent(new CustomEvent("avic:node-selected",{detail:{node:null}})); state.runtimeByStation.clear(); state.nodes.clear(); state.expanded.clear();
   $("tree-root").replaceChildren(); $("detail-title").textContent="Property Sheet"; $("detail-subtitle").textContent="Результаты поиска"; $("detail-content").replaceChildren(); $("inspector-content").replaceChildren();
   setStatus("Поиск объектов в Rust Engineering Tree…");
   try {
