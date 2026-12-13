@@ -70,8 +70,13 @@ if(host&&tabStrip&&content&&title&&subtitle){
  }
  document.addEventListener("avic:open-view",event=>openView(event.detail));
  document.addEventListener("avic:close-view",()=>closeView());
- const closeButton=document.getElementById("close-view");
- closeButton?.addEventListener("click",()=>closeView());
+ function stepView(step){
+  persistActive();const index=views.findIndex(v=>v.id===activeId);
+  activate(views[(index+step+views.length)%views.length].id);
+ }
+ document.addEventListener("avic:next-view",()=>stepView(1));
+ document.addEventListener("avic:previous-view",()=>stepView(-1));
+
  document.addEventListener("keydown",event=>{
   if(!(event.ctrlKey||event.metaKey))return;
   if(event.key==="Tab"){
