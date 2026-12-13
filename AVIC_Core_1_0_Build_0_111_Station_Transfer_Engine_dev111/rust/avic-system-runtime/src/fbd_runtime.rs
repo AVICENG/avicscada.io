@@ -617,13 +617,8 @@ impl FbdExecutionEngine {
                 [FbdValue::Bool(value)] => Some(FbdValue::Bool(!*value)),
                 _ => None,
             },
-            "avic.math.add"
-            | "avic.math.subtract"
-            | "avic.math.multiply"
-            | "avic.math.divide"
-            | "avic.math.minimum"
-            | "avic.math.maximum"
-            | "avic.math.average" => {
+            "avic.math.add" | "avic.math.subtract" | "avic.math.multiply" | "avic.math.divide"
+            | "avic.math.minimum" | "avic.math.maximum" | "avic.math.average" => {
                 let (FbdValue::F64(a), FbdValue::F64(b)) = (values[0], values[1]) else {
                     return unavailable(FbdQuality::Bad);
                 };
@@ -1259,5 +1254,4 @@ mod tests {
         assert_eq!(value("avg"), Some(FbdValue::F64(3.0)));
         assert_eq!(value("abs"), Some(FbdValue::F64(4.0)));
     }
-
 }
