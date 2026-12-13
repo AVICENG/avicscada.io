@@ -175,6 +175,12 @@ if(host&&tabStrip&&content&&title&&subtitle){
   view.kind=spec.kind||"module";view.refreshDisabled=true;
   if(view.kind==="search-workspace"){
    mountSearchWorkspace(view);
+  }else if(view.kind==="presentation-workspace"){
+   if(!view.mounted){
+    view.content.replaceChildren();
+    document.dispatchEvent(new CustomEvent("avic:mount-presentation",{detail:{host:view.content}}));
+    view.mounted=true;
+   }
   }else if(view.kind==="fbd-editor"){
    if(!view.mounted){
     view.content.replaceChildren();
