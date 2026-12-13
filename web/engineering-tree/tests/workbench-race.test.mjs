@@ -95,6 +95,11 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
       response.end(await readFile(path.join(webRoot, "fbd-editor.js")));
       return;
     }
+    if (url.pathname === "/engineering-tree/presentation.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "presentation.js")));
+      return;
+    }
     if (url.pathname === "/engineering-tree/workspace.js") {
       response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
       response.end(await readFile(path.join(webRoot, "workspace.js")));
@@ -197,7 +202,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     // The module catalog is directly reachable from the Workbench toolbar and remains available in View.
     await page.locator("#open-module-catalog").click();
     await expectText(page.locator("#detail-content"), /FBD \/ Wire Sheet/);
-    assert.equal(await page.locator("#detail-content .module-card").count(), 50, "all 50 registered Workbench modules must be visible in the shared catalog");
+    assert.equal(await page.locator("#detail-content .module-card").count(), 51, "all 51 registered Workbench modules must be visible in the shared catalog");
     await expectText(page.locator("#detail-content"), /Graphics \/ Mnemoschemes/);
     await expectText(page.locator("#detail-content"), /Users \/ Roles/);
     await expectText(page.locator("#detail-content"), /Licensing/);
@@ -996,6 +1001,11 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     if (url.pathname === "/engineering-tree/fbd-editor.js") {
       response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
       response.end(await readFile(path.join(webRoot, "fbd-editor.js")));
+      return;
+    }
+    if (url.pathname === "/engineering-tree/presentation.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "presentation.js")));
       return;
     }
     if (url.pathname.endsWith("/tree/children")) {
