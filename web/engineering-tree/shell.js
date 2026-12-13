@@ -6,6 +6,8 @@ const $ = (id) => document.getElementById(id);
 export const workbenchI18n = {
   ru: {
     menus:["Файл","Правка","Вид","Поиск","Закладки","Инструменты","Окно","Справка"],
+    network:"Моя сеть", project:"Проект", currentProject:"Проект", viewMode:"AVIC · Инженерная среда", paletteComponents:"Компоненты", paletteNote:"Палитра подключается к Rust Component Registry. Пока каталог блоков не подключён, фиктивные элементы не отображаются.",
+    consoleText:"AVIC Engineering Workbench · Rust Engineering API · ожидание подключения", footer:"Rust управляет моделью и Runtime · HTML5-клиент · режим чтения", searchShortcut:"Ctrl K",
     nav:"Навигация", palette:"Палитра", myNetwork:"Моя сеть", projectId:"ID проекта", open:"Открыть",
     inspector:"Инспектор", properties:"Свойства", propertySheet:"Панель свойств", chooseObject:"Выберите объект в навигации",
     refreshRuntime:"Обновить Runtime", bottom:["Консоль","Проверка","События","Задачи"],
@@ -23,6 +25,8 @@ export const workbenchI18n = {
   },
   en: {
     menus:["File","Edit","View","Search","Bookmarks","Tools","Window","Help"],
+    network:"My Network", project:"Project", currentProject:"Project", viewMode:"AVIC · Engineering", paletteComponents:"Components", paletteNote:"Palette is supplied by the Rust Component Registry. No placeholder components are shown before the registry is connected.",
+    consoleText:"AVIC Engineering Workbench · Rust Engineering API · waiting for connection", footer:"Rust owns model & runtime · HTML5 client · read-only", searchShortcut:"Ctrl K",
     nav:"Nav", palette:"Palette", myNetwork:"My Network", projectId:"Project ID", open:"Open",
     inspector:"Inspector", properties:"Properties", propertySheet:"Property Sheet", chooseObject:"Select an object in Nav",
     refreshRuntime:"Refresh Runtime", bottom:["Console","Validation","Events","Jobs"],
@@ -49,6 +53,14 @@ function applyWorkbenchLanguage(language) {
   document.querySelectorAll(".menubar .menu-label").forEach((node,index)=>{ if(t.menus[index]) node.textContent=t.menus[index]; });
   const setText=(id,value)=>{const node=$(id);if(node)node.textContent=value;};
   setText("language-toggle",t.language);
+  setText("toolbar-network",t.network);
+  setText("current-path",t.currentProject);
+  setText("view-mode-label",t.viewMode);
+  setText("palette-components-label",t.paletteComponents);
+  setText("palette-note",t.paletteNote);
+  setText("console-content",t.consoleText);
+  setText("footer-contract",t.footer);
+  const searchShortcut=document.querySelector(".quick-search kbd");if(searchShortcut)searchShortcut.textContent=t.searchShortcut;
   setText("detail-title",t.propertySheet);
   setText("detail-subtitle",t.chooseObject);
   setText("refresh-runtime",t.refreshRuntime);
