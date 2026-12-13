@@ -37,7 +37,7 @@ body.is-resizing-y{cursor:row-resize!important;user-select:none!important}
 .menubar .menu-label{border:1px solid transparent;background:transparent;font:inherit;cursor:pointer;white-space:nowrap}
 .menubar .menu-label:hover,.menubar .menu-label[aria-expanded="true"]{background:#e9ecef;border-color:#d5d9de;color:#20252b}
 .menubar .menu-label:focus-visible,.menu-command:focus-visible{outline:1px solid #65717d;outline-offset:-1px}
-.menu-popup{position:absolute;z-index:1200;top:calc(100% - 1px);left:0;min-width:236px;max-width:min(320px,calc(100vw - 16px));padding:3px 0;background:#fdfdfd;border:1px solid #aeb5bd;box-shadow:0 3px 8px #20242a20}
+.menu-popup{position:absolute;z-index:1200;top:calc(100% - 1px);left:0;min-width:248px;max-width:min(360px,calc(100vw - 16px));max-height:calc(100vh - 54px);overflow-y:auto;overscroll-behavior:contain;padding:3px 0;background:#fdfdfd;border:1px solid #aeb5bd;box-shadow:none}
 .menu-popup[hidden]{display:none}
 .menu-group-title{padding:5px 22px 3px;color:#7a828b;font-size:9px;font-weight:650;letter-spacing:.02em;text-transform:uppercase}
 .menu-command{display:block;width:100%;min-height:24px;padding:4px 22px;text-align:left;border:0;background:transparent;color:#303740;font:inherit;font-size:10px;white-space:nowrap;cursor:pointer}
