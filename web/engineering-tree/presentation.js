@@ -27,7 +27,7 @@ function mount(host){
   ));
   function addElement(kind){
     const definition=elementKinds.find(x=>x.kind===kind);if(!definition)return;
-    const item={id:makeId(),kind,text:kind==="Heading"?tr("Новый заголовок","New heading"):kind==="PointValue"?tr("Выберите точку в Navigator","Select a point in Navigator"):definition.en,label:definition.en,point_ref:null,graphic_ref:null,asset_ref:null};
+    const item={id:makeId(),kind,x:24,y:24+draft.elements.length*64,width:kind==="Heading"?480:kind==="PointValue"?220:320,height:kind==="Heading"?48:kind==="PointValue"?48:64,text:kind==="Heading"?tr("Новый заголовок","New heading"):kind==="PointValue"?tr("Выберите точку в Navigator","Select a point in Navigator"):definition.en,label:definition.en,point_id:null,point_ref:null,graphic_document_id:null,asset_id:null,href:null};
     draft.elements.push(item);selectedId=item.id;render();
   }
   function selected(){return draft.elements.find(x=>x.id===selectedId)||null;}
@@ -114,7 +114,13 @@ function mount(host){
     if(!node||!item||item.kind!=="PointValue")return;
     if(node.kind!=="point"&&node.kind!=="virtual-point"&&node.kind!=="derived-point")return;
     event.preventDefault();
-    item.point_ref=node.node_id;item.text=node.display_name||node.node_id;
+    const canonicalParts=String(node.node_id).split("/");
+    const stationId=canonicalParts.length>=4?canonicalParts[2]:null;
+    const pointId=canonicalParts.length>=4?canonicalParts.slice(3).join("/"):null;
+    if(!stationId||!pointId)return;
+    item.point_id=pointId;
+    item.point_ref=node.node_id;
+    item.text=node.display_name||node.node_id;
     if(mode==="editor"&&host.isConnected)render();
   });
   render();
