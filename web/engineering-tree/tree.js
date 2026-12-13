@@ -9,6 +9,15 @@ const api = createEngineeringTreeApi({
   getProjectId: () => state.projectId
 });
 const { getJson, postJson, makeTreeUrl } = api;
+function beginViewTransition() {
+  state.activeController?.abort();
+  state.activeController = new AbortController();
+  state.viewEpoch += 1;
+  state.selectionEpoch += 1;
+  return state.viewEpoch;
+}
+function isCurrentView(epoch) { return epoch === state.viewEpoch; }
+function isAbortError(error) { return error?.name === "AbortError"; }
 function setStatus(message, connected = null) {
   $("status-message").textContent = message;
   if (connected !== null) {
