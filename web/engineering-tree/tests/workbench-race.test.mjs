@@ -190,6 +190,9 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /QueryEngine/);
     await expectText(page.locator("#detail-content"), /Query Table/);
     await expectText(page.locator("#detail-content"), /Raster Images/);
+    await expectText(page.locator("#detail-content"), /Search \/ Поиск/);
+    await expectText(page.locator("#detail-content"), /SearchService/);
+    await expectText(page.locator("#detail-content"), /Частично подключено/);
     await expectText(page.locator("#detail-content"), /Graphics \/ Mnemoschemes/);
     await expectText(page.locator("#detail-content"), /Trends \/ History/);
     await expectText(page.locator("#detail-content"), /Alarms \/ Events/);
@@ -207,6 +210,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(toolsMenu, /Query \/ Data Explorer/);
     await expectText(toolsMenu, /Query Table/);
     await expectText(toolsMenu, /Raster Images/);
+    await expectText(toolsMenu, /Search/);
     await toolsMenu.locator(".menu-command").filter({hasText:"Query / Data Explorer"}).click();
     await expectText(page.locator("#detail-content"), /типизированный контракт Niagara query-rt/);
     await expectText(page.locator("#detail-content"), /Rust Query Engine/);
@@ -220,6 +224,11 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /raster-wb/);
     await expectText(page.locator("#detail-content"), /PNG, GIF, JPEG и SVG/);
     await expectText(page.locator("#detail-content"), /Rust Host/);
+    await page.locator('[data-menu="tools"]').click();
+    await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"Search"}).click();
+    await expectText(page.locator("#detail-content"), /search-rt/);
+    await expectText(page.locator("#detail-content"), /поиск по дереву через Rust Engineering API/);
+    await expectText(page.locator("#detail-content"), /истории, тревогам, файлам и графике/);
     await page.locator('[data-menu="tools"]').click();
     await page.locator('[data-menu="help"]').click();
     await expectText(page.locator('.menu-popup:not([hidden])'), /Состояние подключения/);
