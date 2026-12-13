@@ -128,6 +128,32 @@ This module supplies concepts used throughout the interface, not a separate Baja
 
 The XML confirms type declarations, agent attachments where present, module dependencies and Java permission declarations. It does not provide complete API semantics, field definitions, UI layouts, algorithms or operational guarantees. It does not prove that corresponding AVIC Rust services or HTML5 screens are implemented. This mapping is the target architecture, not a readiness claim.
 
+## Niagara `bajaux-rt` → AVIC Object Reference / View Target Resolution
+
+Source: supplied Niagara 4.7.110.32 descriptor, module `bajaux-rt`, runtime profile `rt`, description “Open Web User Interface Architecture”.
+
+### What this exact RT descriptor confirms
+
+- Exactly one declared type: `WbOrdTargetResolver` (`com.tridium.ux.BWbOrdTargetResolver`).
+- Runtime dependencies: `web-rt`, `net-rt`, `baja`, `file-rt`.
+- A module part named `bajaux-ux` with runtime profile `ux`.
+- No widget, view, editor, menu, tree, table or browser component types are declared in this RT descriptor.
+
+The type name supports the conclusion that Niagara has a Workbench ORD target resolution component. The XML does not reveal its method signatures, supported ORD schemes, resolution algorithm, permission checks, URL/route behavior or error semantics. The modulePart indicates a companion UX module, but does not disclose that module's type inventory.
+
+### AVIC mapping
+
+- Implement a Rust-owned typed Object Reference Resolver over canonical engineering object IDs and registered view/resource schemes.
+- Resolve only constrained, registered references; reject arbitrary paths, unknown schemes, traversal and unscoped targets.
+- Enforce object visibility and action/view authorization through Security Core before returning a target descriptor.
+- Return opaque object identity plus an allowed view/route descriptor; HTML5 Workbench performs navigation within the same-origin application.
+- Keep browser access away from station filesystems, raw sockets, process controls and internal host paths.
+- Connect this resolver to Navigator selection, context menus, bookmarks, search results and workspace tab opening so every module uses one navigation contract.
+
+### Evidence boundary
+
+This descriptor confirms one type and one UX module-part link. It does not specify ORD grammar, supported schemes, resolver behavior, endpoint contracts or the UI manager implementation. The companion `bajaux-ux` descriptor must be examined separately for its own declared types. This is an architecture mapping, not evidence that the AVIC resolver is already implemented.
+
 ## Niagara `bajaui-wb` → AVIC HTML5 Workbench UI Framework
 
 Source: supplied Niagara 4.7.110.32 descriptor, module `bajaui-wb`, description “Niagara User Interface Framework”, runtime profile `wb`, release date 2018-10-09.
