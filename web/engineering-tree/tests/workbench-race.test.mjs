@@ -442,6 +442,12 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({ hasText: "All AVIC SCADA Modules" }).click();
     await expectText(page.locator("#detail-content"), /AVIC Engineering Environment/);
     await expectText(page.locator("#detail-content"), /Reads canonical Project/);
+    const ccnCard = page.locator(".module-card").filter({hasText:"CCN Driver"});
+    await expectText(ccnCard, /CcnLearnDevicesJob/);
+    await ccnCard.locator(".module-open").click();
+    await expectText(page.locator("#detail-content"), /ccn-rt/);
+    await expectText(page.locator("#detail-content"), /CcnLearnPICPointsJob/);
+    await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
     await page.locator('[data-menu="help"]').click();
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"BOX Analyzer / Sessions"}).click();
     await expectText(page.locator("#detail-content"), /BoxAnalyzerViewExporter/);
