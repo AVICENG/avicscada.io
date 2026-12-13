@@ -1,0 +1,98 @@
+/* AVIC Workbench module launcher.
+ * This is a real navigation surface, not a mock editor. Each module advertises
+ * only the capability currently wired into this Workbench branch.
+ */
+const modules = [
+  {group:"Инженерная основа",items:[
+    ["Навигационное дерево","nav","Подключено","Чтение канонической Project / Station / Network / Driver / Device / Point topology через Rust Engineering API.","Открыть Nav"],
+    ["Property Sheet","properties","Подключено","Просмотр выбранного объекта и его конфигурации; доступность зависит от типа объекта и прав.","Выбрать объект"],
+    ["Inspector","inspector","Подключено","Контекстные сведения о выбранном объекте.","Панель справа"],
+    ["Palette","palette","Каталог ожидает интеграции","Панель предусмотрена в оболочке. Компоненты появятся из Rust Component Registry; фиктивные блоки не отображаются.","Открыть Palette"]
+  ]},
+  {group:"Станция и инженерные редакторы",items:[
+    ["Networks & Drivers","network","Частично подключено","Driver Interface показывает реальные manifest, protocol, transport, devices и physical points. Discovery доступен для поддерживаемых конфигураций. Полный Driver Manager и редактирование конфигурации ещё не подключены.","Открыть Nav"],
+    ["Points / Runtime","points","Чтение подключено","Physical Points отображаются в Driver Property Sheet; Station Runtime snapshot доступен отдельным read-only запросом.","Открыть Station"],
+    ["FBD / Wire Sheet","fbd","Редактор ожидает интеграции","Модуль должен использовать Rust FBD type system, compiler и scheduler. Графический редактор и сохранение схемы в этой оболочке ещё не подключены.","Контракт Rust → UI"],
+    ["Graphics / Mnemoschemes","graphics","Редактор ожидает интеграции","Редактор мнемосхем, SVG-библиотека HVAC и point bindings должны работать поверх канонической модели и Rust API.","Контракт Rust → UI"],
+    ["Trends / History","history","Ожидает History UI/API","Вкладка и графики должны подключаться к History API; готового экрана здесь пока нет.","History module"],
+    ["Schedules","schedules","Ожидает Schedule UI/API","Редактор календарей и расписаний ещё не подключён.","Schedule module"],
+    ["Alarms / Events","alarms","Ожидает Alarm UI/API","Нужны список активных аварий, подтверждение, фильтры и история событий.","Alarm module"]
+  ]},
+  {group:"Эксплуатация и администрирование",items:[
+    ["Users / Roles","security","Ожидает интеграции","В AVIC есть Rust Security / Identity / Role Management контракты. Полный login/session host и интерактивный User Manager должны быть связаны с этой оболочкой.","Security module"],
+    ["Licensing","licensing","Ожидает Licensing UI/API","Host-ID, подписанная offline-лицензия, лимиты точек и экран управления лицензией ещё не подключены к Workbench.","Licensing module"],
+    ["Deployment","deployment","Ожидает Deployment UI/API","Сборка Station Artifact, проверка Generation, доставка и активация на PC / controller должны управляться Rust.","Deployment module"],
+    ["AI Assistant","ai","Архитектурная точка интеграции","AI entry points проектируются через Rust AI Gateway; любые изменения конфигурации требуют подтверждения инженера.","AI Gateway"]
+  ]}
+];
+const $=id=>document.getElementById(id);
+const ru=(document.documentElement.lang||"ru")!=="en";
+function statusClass(status){return status==="Подключено"||status==="Чтение подключено"?"ready":status==="Частично подключено"?"partial":"pending";}
+function openModules(){
+ const host=$("detail-content");if(!host)return;
+ $("detail-title").textContent=ru?"Модули AVIC SCADA":"AVIC SCADA Modules";
+ $("detail-subtitle").textContent=ru?"Единая рабочая среда · состояние интеграции":"Unified Workbench · integration status";
+ const refresh=$("refresh-runtime");if(refresh)refresh.disabled=true;
+ host.replaceChildren();
+ const intro=document.createElement("section");intro.className="module-overview";
+ const lead=document.createElement("div");lead.className="module-overview-lead";
+ const h=document.createElement("h2");h.textContent=ru?"Инженерная среда AVIC":"AVIC Engineering Environment";
+ const p=document.createElement("p");p.textContent=ru?"Модули собираются в одном Workbench. Статус означает фактическую связь с текущей оболочкой, а не обещание готовности всей подсистемы.":"Modules share one Workbench. Status describes actual wiring to this shell, not a claim that the entire subsystem is complete.";
+ lead.append(h,p);intro.append(lead);
+ const counts=modules.flatMap(g=>g.items).reduce((a,m)=>{const c=statusClass(m[2]);a[c]++;return a;},{ready:0,partial:0,pending:0});
+ const summary=document.createElement("div");summary.className="module-summary";
+ for(const [key,label] of [["ready",ru?"Подключено":"Connected"],["partial",ru?"Частично":"Partial"],["pending",ru?"В работе":"Pending"]]){
+  const item=document.createElement("div");item.className="module-summary-item";
+  const value=document.createElement("strong");value.textContent=String(counts[key]);
+  const caption=document.createElement("span");caption.textContent=label;item.append(value,caption);summary.append(item);
+ }
+ intro.append(summary);host.append(intro);
+ for(const group of modules){
+  const section=document.createElement("section");section.className="module-section";
+  const title=document.createElement("h3");title.textContent=ru?group.group:({
+   "Инженерная основа":"Engineering Foundation",
+   "Станция и инженерные редакторы":"Station & Engineering Editors",
+   "Эксплуатация и администрирование":"Operations & Administration"
+  }[group.group]||group.group);section.append(title);
+  const grid=document.createElement("div");grid.className="module-grid";
+  for(const [name,id,status,description,action] of group.items){
+   const card=document.createElement("article");card.className="module-card";
+   const top=document.createElement("div");top.className="module-card-top";
+   const heading=document.createElement("h4");heading.textContent=name;
+   const badge=document.createElement("span");badge.className="module-status "+statusClass(status);badge.textContent=ru?status:({
+    "Подключено":"Connected","Чтение подключено":"Read connected","Частично подключено":"Partially connected",
+    "Каталог ожидает интеграции":"Registry integration pending","Редактор ожидает интеграции":"Editor integration pending",
+    "Ожидает History UI/API":"History UI/API pending","Ожидает Schedule UI/API":"Schedule UI/API pending",
+    "Ожидает Alarm UI/API":"Alarm UI/API pending","Ожидает интеграции":"Integration pending",
+    "Ожидает Licensing UI/API":"Licensing UI/API pending","Ожидает Deployment UI/API":"Deployment UI/API pending",
+    "Архитектурная точка интеграции":"Integration entry point"
+   }[status]||status);top.append(heading,badge);
+   const body=document.createElement("p");body.textContent=ru?description:description;
+   const footer=document.createElement("div");footer.className="module-card-footer";
+   const code=document.createElement("code");code.textContent=id.toUpperCase();
+   const button=document.createElement("button");button.type="button";button.className="module-open";
+   button.textContent=ru?action:({
+    "Открыть Nav":"Open Nav","Выбрать объект":"Select object","Панель справа":"Right dock","Открыть Palette":"Open Palette",
+    "Открыть Station":"Open Station","Контракт Rust → UI":"Rust → UI contract","History module":"History module",
+    "Schedule module":"Schedule module","Alarm module":"Alarm module","Security module":"Security module",
+    "Licensing module":"Licensing module","Deployment module":"Deployment module","AI Gateway":"AI Gateway"
+   }[action]||action);
+   button.addEventListener("click",()=>{
+    if(id==="nav"||id==="network"||id==="points")document.querySelector('.dock-tab[data-dock="nav"]')?.click();
+    else if(id==="palette")document.querySelector('.dock-tab[data-dock="palette"]')?.click();
+    else if(id==="inspector")document.querySelector(".inspector-dock")?.scrollIntoView({block:"nearest"});
+    else {
+     const message=ru?description:"This module is not yet connected as an interactive editor in this Workbench build.";
+     const note=document.createElement("div");note.className="module-detail-note";
+     const strong=document.createElement("strong");strong.textContent=name;
+     const text=document.createElement("p");text.textContent=message;
+     note.append(strong,text);host.querySelector(".module-detail-note")?.remove();host.prepend(note);
+    }
+   });
+   footer.append(code,button);card.append(top,body,footer);grid.append(card);
+  }
+  section.append(grid);host.append(section);
+ }
+ $("current-path").textContent=ru?"Модули":"Modules";
+}
+document.addEventListener("avic:open-modules",openModules);
