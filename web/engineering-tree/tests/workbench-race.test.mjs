@@ -631,6 +631,13 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /BacnetLinkLayerConverter/);
     await expectText(page.locator("#detail-content"), /BacnetTrendLogAlarmSourceExtConverter/);
     await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
+    const modbusTcpSlaveCard = page.locator(".module-card").filter({hasText:"Modbus TCP Slave Driver"});
+    await expectText(modbusTcpSlaveCard, /ModbusTcpSlaveNetwork/);
+    await modbusTcpSlaveCard.locator(".module-open").click();
+    await expectText(page.locator("#detail-content"), /modbusTcpSlave-rt/);
+    await expectText(page.locator("#detail-content"), /ModbusTcpSlaveDeviceFolder/);
+    await expectText(page.locator("#detail-content"), /basicDriver-rt/);
+    await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
     const modbusMigrationCard = page.locator(".module-card").filter({hasText:"Modbus TCP Slave Migration"});
     await expectText(modbusMigrationCard, /ModbusTcpSlaveConverter/);
     await modbusMigrationCard.locator(".module-open").click();
