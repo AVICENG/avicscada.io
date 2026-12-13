@@ -965,6 +965,14 @@ The descriptor declares a shared Modbus model: `ModbusNetwork`, `ModbusDevice`, 
 
 **Transport boundary:** this descriptor does not prove TCP, RTU or any particular link layer. It also does not establish function codes, exact address offsets, byte/word order algorithms, poll grouping/coalescing, retry/timeout policy, discovery, concurrency limits or conformance. Those must be obtained from the concrete transport/profile descriptors and verified implementation/tests. The AVIC Modbus Core, Client/Server adapters and functional editors are not yet confirmed as implemented; this catalog entry records the Niagara contract only.
 
+## Niagara `modbusTcpSlave-rt` → AVIC Modbus TCP Slave Runtime Profile
+
+The runtime descriptor declares three types: `ModbusTcpSlaveNetwork`, `ModbusTcpSlaveDevice` and `ModbusTcpSlaveDeviceFolder`. It includes `modbusTcpSlave-wb` as its Workbench module part and depends on `modbusCore-rt`, `serial-rt` and legacy `basicDriver-rt`.
+
+Keep this object family distinct from `modbusSlave-rt` (`ModbusSlaveNetwork/Device/DeviceFolder`) and from `modbusTcp-rt` (`ModbusTcpNetwork/Device` plus TCP Gateway types). The separate Niagara module/type namespace confirms distinct runtime profiles; it does not prove the wire-level difference from Modbus Core Server. The descriptor does not disclose bind/listen endpoint properties, unit-id handling, register mapping, supported function codes, read/write semantics, connection limits, socket lifecycle, concurrency or security behavior. Dependency on `serial-rt` does not prove that the TCP Slave profile uses serial transport.
+
+**AVIC mapping:** model a separate Modbus TCP Slave transport adapter and Navigator branch over the shared Rust Modbus Core and common HTML5 Workbench. Keep the Slave role's exposed-register configuration and write authorization separate from client-side polling. C worker owns socket I/O only; Rust Supervisor owns worker lifecycle, fencing, restart and resource limits. Enforce endpoint binding policy, network ACLs, bounded client connections, timeouts, per-register write permissions and audit. Do not port Niagara `basicDriver-rt` as an AVIC runtime base. This XML confirms the Niagara runtime object family, not a functioning AVIC adapter.
+
 ## Niagara `modbusTcpSlaveMigrator-wb` → AVIC Modbus TCP Slave Migration
 
 The Workbench descriptor declares exactly one type: `ModbusTcpSlaveConverter`. Its dependencies include `modbusTcpSlave-rt` and `modbusTcpSlave-wb` (the legacy source family), `modbusCore-rt/wb`, `migration-rt` and `converters-rt`. This establishes a migration/conversion component associated with the legacy Modbus TCP Slave model, not a new driver, network, TCP Gateway or live protocol endpoint.
