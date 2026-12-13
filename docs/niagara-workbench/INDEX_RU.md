@@ -2,6 +2,13 @@
 
 **Назначение:** единый указатель на все Niagara XML-дескрипторы, присланные в ходе проектирования AVIC Workbench, и на их проверенную интерпретацию.
 
+## Главная точка входа проекта
+
+- [AVIC_PROJECT_STATE_RU.md](../AVIC_PROJECT_STATE_RU.md) — обязательный паспорт: архитектура, текущее состояние, приоритеты и стартовая/завершающая процедура каждого сеанса.
+- [AVIC_DECISIONS_RU.md](../AVIC_DECISIONS_RU.md) — журнал решений и архитектурных запретов.
+- [AVIC_WORK_LOG_RU.md](../AVIC_WORK_LOG_RU.md) — хронология изменений, commit SHA, тесты и следующие действия.
+- [NIAGARA_MODULE_DEPENDENCY_REGISTRY_RU.md](./NIAGARA_MODULE_DEPENDENCY_REGISTRY_RU.md) — реестр модулей и доказательных зависимостей; текущая версия явно помечена как initial inventory.
+
 ## Канонический источник
 
 - Архитектурная схема всех модулей Niagara → AVIC: [AVIC_ARCHITECTURE_MODULE_MAP_RU.md](./AVIC_ARCHITECTURE_MODULE_MAP_RU.md).
