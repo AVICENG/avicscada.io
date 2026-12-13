@@ -114,5 +114,11 @@ function openModules(){
   section.append(grid);host.append(section);
  }
  $("current-path").textContent=ru?"Модули":"Modules";
+ document.dispatchEvent(new CustomEvent("avic:register-current-view",{detail:{
+  id:"workspace-modules",label:ru?"Модули SCADA":"SCADA Modules",
+  title:ru?"Модули AVIC SCADA":"AVIC SCADA Modules",
+  subtitle:ru?"Единая рабочая среда · состояние интеграции":"Unified Workbench · integration status",
+  kind:"module-catalog"
+ }}));
 }
 document.addEventListener("avic:open-modules",openModules);
