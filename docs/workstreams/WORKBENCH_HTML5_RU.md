@@ -10,6 +10,7 @@
 - Project → Station → Network → Driver → Controller/Device → Points.
 - Контекстные меню и действия для каждого поддерживаемого типа узла; 3-dot menus без мёртвых пунктов.
 - Tabs/workspace для FBD, graphics/mnemoschemes, trends, schedules, alarms/events/history, dashboards.
+- SVG resource workflow: SVG как отдельный графический файл/ресурс; открытие и preview; импорт в graphics library; использование как элемент мнемосхемы; проверка размера/viewBox, ссылок и внешних ресурсов; безопасный отказ при неподдерживаемом/опасном содержимом.
 - Login/operator pages и licensing surfaces через web-security API.
 - HTML5/JS UI; C protocol workers и Rust runtime не исполняются в UI.
 
@@ -17,6 +18,7 @@
 - Инженерная бизнес-логика, compiler, Scheduler, protocol I/O, storage и authorization policy в JavaScript.
 - Перенос или обёртывание старого Python tree/Workbench.
 - Не создавать UI для функций, у которых ещё нет реального API/контракта.
+- Не переносить Batik/Java permission model в AVIC. SVG parsing/validation выполняются безопасным AVIC-native компонентом; браузерный renderer не получает произвольный доступ к файлам, сети, окружению или процессу.
 
 ## Архитектурные владельцы
 Rust владеет canonical tree model, commands, validation, page/binding contracts, access decisions и artifact state. HTML/JS отвечает за представление, взаимодействие и локальное состояние UI.
@@ -27,7 +29,9 @@ Rust владеет canonical tree model, commands, validation, page/binding con
 3. Реализовать tree/navigation, resizable panes и inspector.
 4. Подключить реальные Rust APIs для project/station/device/points.
 5. Добавлять workspace views по мере готовности соответствующих подсистем.
-6. Проверить keyboard/mouse/context menu, localization, permissions и end-to-end flows.
+6. Реализовать SVG resource lifecycle: inspect → validate → preview → library/import → bind/place on graphics page.
+7. Проверить SVG fixtures: valid/basic shapes, text/fonts, gradients, transforms, embedded raster, malformed XML, external href/script/event handlers, oversized dimensions.
+8. Проверить keyboard/mouse/context menu, localization, permissions и end-to-end flows.
 
 ## Критерии готовности
 - Нет Python runtime/UI artifacts в целевой цепочке.
@@ -39,5 +43,5 @@ Rust владеет canonical tree model, commands, validation, page/binding con
 ## Источники
 - docs/NIAGARA5_DERIVED_AVIC_ARCHITECTURE_RU.md
 - docs/NIAGARA_MODULE_EVIDENCE_REGISTER_RU.md
-- Niagara evidence: html-wb, bajaui-wb, bajaux-rt/ux, js-ux, bajaScript-ux, web-rt, webEditors-ux, hx-wb.
+- Niagara evidence: html-wb, bajaui-wb, bajaux-rt/ux, js-ux, bajaScript-ux, web-rt, webEditors-ux, hx-wb, gx-rt/gx-wb, pxEditor-wb, svgBatik-wb.
 - Не копировать Niagara proprietary implementation; использовать функциональные наблюдения и AVIC-native код.
