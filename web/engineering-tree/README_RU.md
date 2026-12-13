@@ -128,3 +128,11 @@ Rust Engineering Host включает их в бинарную сборку ч�
 - Размеры ограничены минимальными и максимальными значениями, чтобы рабочая область не исчезала.
 - На узких экранах разделители скрываются, а компоновка переключается в компактный режим.
 - Это оболочечные функции. Они не означают, что ещё не подключённые редакторы, Runtime API или сервисы уже реализованы.
+
+## Niagara `queryTable-wb` → AVIC Query Table
+
+`queryTable-wb` is the Workbench presentation layer paired with the typed query contract from `query-rt`. Its module descriptor identifies `QueryTable`, `ColumnsProvider`, `EmptyExtent`, query source/property/linked-property editors, column-table configuration, table options, Workbench query configuration and table-view agents, plus batch field editing. The declared `HxAddQueryTableView` agent shows that a Query Table can be inserted into a page/view; separate configuration and viewing agents are permission-gated for read access.
+
+AVIC maps this to a Query Table workspace with source/extent selection, typed property selection, configurable columns, saved table configuration, result viewing, page insertion and permission-checked batch editing. It consumes the Rust Query Engine over the canonical engineering model and must reuse the same point, history and alarm data contracts as other Workbench modules. It must not execute arbitrary SQL or let the browser access station files, sockets or runtime internals. The current Workbench exposes the Query Table catalog entry and Tools command as an integration contract only; a live table, query persistence and batch-edit commands are not implemented yet.
+
+The Niagara descriptor lists dependencies including `query-rt`, `history-rt`, `alarm-rt`, `chart-rt`, `smartTableHx-wb`, `gx-wb`, `bajaux-rt` and `bajaux-ux`. Treat these as capability/dependency evidence, not a requirement to reproduce Niagara's Java/JavaScript implementation or copy its permission model verbatim.
