@@ -965,6 +965,19 @@ The descriptor declares a shared Modbus model: `ModbusNetwork`, `ModbusDevice`, 
 
 **Transport boundary:** this descriptor does not prove TCP, RTU or any particular link layer. It also does not establish function codes, exact address offsets, byte/word order algorithms, poll grouping/coalescing, retry/timeout policy, discovery, concurrency limits or conformance. Those must be obtained from the concrete transport/profile descriptors and verified implementation/tests. The AVIC Modbus Core, Client/Server adapters and functional editors are not yet confirmed as implemented; this catalog entry records the Niagara contract only.
 
+## Niagara `modbusTcp-wb` → AVIC Modbus TCP and Gateway Managers
+
+The Workbench descriptor declares exactly two managers:
+
+- `ModbusTcpDeviceManager`, attached to `modbusTcp:ModbusTcpNetwork` and `modbusTcp:ModbusTcpDeviceFolder`.
+- `ModbusTcpGatewayDeviceManager`, attached to `modbusTcp:ModbusTcpGateway` and `modbusTcp:ModbusTcpGatewayDeviceFolder`.
+
+Both agents declare `requiredPermissions="r"`. This confirms two contextual Workbench entry points: the standard TCP network/device-folder manager and a distinct Gateway/device-folder manager. It does not disclose their exact layouts, columns, commands, endpoint fields, gateway routing, device creation/removal, bulk editing, register mapping, backup/restore sequence or write workflow.
+
+The dependency list identifies shared integration surfaces: `modbusCore-wb`, `smartTableHx-wb`, `wiresheet-wb`, `pxEditor-wb`, `backup-wb`, `schedule-wb`, `template-wb`, `tagdictionary-rt`, `search-rt`, `queryTable-wb`, `chart-wb`, `pdf-wb` and common Workbench/Bajaux infrastructure. These are dependency/integration clues, not proof that every feature is embedded in either manager. AVIC should reuse shared editors and services when supported by the selected object's Rust API.
+
+**AVIC mapping:** expose two contextual HTML5 views under the same Navigator/Workspace: standard Modbus TCP Network Manager and Modbus TCP Gateway Manager. Both reuse shared Inspector, Property Sheet, point tables and the common Rust Modbus Core; do not merge their distinct object models. C worker performs socket I/O, Rust Supervisor owns process lifecycle/fencing and bounded resources. Agent `requiredPermissions="r"` is Niagara metadata, not an AVIC write grant: Rust Security Core must authorize each mutation independently, with explicit scope, confirmation and audit for register writes and device configuration. Enforce endpoint validation, network ACLs, connection limits and timeouts. No AVIC TCP/Gateway manager implementation is verified by this descriptor.
+
 ## Niagara `modbusTcpSlave-wb` → AVIC Modbus TCP Slave Manager
 
 The Workbench descriptor declares exactly one manager type: `ModbusTcpSlaveDeviceManager`. Its agent is bound to `modbusTcpSlave:ModbusTcpSlaveNetwork` and `modbusTcpSlave:ModbusTcpSlaveDeviceFolder`, with `requiredPermissions="r"`. This confirms a contextual manager entry point for the TCP Slave network and device folder. It does not establish the exact screen layout, table columns, commands, create/delete flow, register mapping editor, bulk operations or backup/restore sequence.
