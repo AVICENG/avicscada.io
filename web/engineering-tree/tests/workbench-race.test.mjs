@@ -206,6 +206,12 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await page.waitForFunction(() => document.documentElement.lang === "en");
     const menuLabels = page.locator(".menubar .menu-label");
     assert.deepEqual(await menuLabels.allTextContents(), ["File","Edit","View","Search","Bookmarks","Tools","Window","Help"]);
+    assert.equal(await page.locator("#toolbar-network").innerText(), "My Network");
+    assert.equal(await page.locator("#current-path").innerText(), "Project");
+    assert.equal(await page.locator("#view-mode-label").innerText(), "AVIC · Engineering");
+    assert.equal(await page.locator("#palette-components-label").innerText(), "Components");
+    assert.equal(await page.locator("#footer-contract").innerText(), "Rust owns model & runtime · HTML5 client · read-only");
+    assert.equal(await page.locator("#palette-note").count(), 1, "Palette must have one clear integration note");
     await page.keyboard.press("Control+k");
     assert.equal(await page.evaluate(() => document.activeElement?.id), "quick-search", "Ctrl+K must focus global search");
     await page.keyboard.press("Control+Shift+m");
@@ -235,6 +241,10 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(toolsMenu, /Graphics \/ Mnemoschemes/);
     await page.locator("#language-toggle").click();
     await page.waitForFunction(() => document.documentElement.lang === "ru");
+    assert.equal(await page.locator("#toolbar-network").innerText(), "Моя сеть");
+    assert.equal(await page.locator("#current-path").innerText(), "Проект");
+    assert.equal(await page.locator("#view-mode-label").innerText(), "AVIC · Инженерная среда");
+    assert.equal(await page.locator("#palette-components-label").innerText(), "Компоненты");
 
     // Navigator context actions must follow the active RU/EN Workbench language.
     const alphaRow = page.locator(".tree-row").filter({ hasText: "Alpha Application" });
