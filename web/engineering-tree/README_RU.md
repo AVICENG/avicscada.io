@@ -328,6 +328,36 @@ The descriptor depends on `driver-ux`, `bacnet-ux`, `webEditors-ux`, `bajaux-ux`
 
 **Evidence boundary:** Runtime plus UX descriptors confirm the OWS object model, two job types, a worker type, `BacnetOwsDeviceUxManager` and `BacnetOwsJsBuild`. They do not establish detailed UI behavior or screen layouts. The `bacnetOws-wb` descriptor is still required to identify Workbench agents and views.
 
+## Niagara `bacnetOws-wb` → AVIC BACnet OWS Workbench Contract
+
+The Workbench descriptor (`bacnetOws-wb`, Niagara 4.7.110.26) declares one agent:
+
+- `BacnetOwsDeviceManager` (`com.tridium.bacnetOws.ui.device.BBacnetOwsDeviceManager`).
+- Attached to `bacnetOws:BacnetOwsNetwork` and `bacnetOws:BacnetOwsDeviceFolder`.
+- Declared `requiredPermissions="W"`.
+
+This is the Workbench-side manager for the same network/folder object types that the `bacnetOws-ux` descriptor attaches `BacnetOwsDeviceUxManager` to. The paired WB and UX descriptors therefore confirm context-manager integration at both levels of the OWS tree. They do not disclose the manager's screen layout, individual commands, forms, discovery sequence, device-add behavior or point-list columns.
+
+### Workbench dependency signals
+
+The declared dependencies include `driver-wb`, `bacnet-wb`, `wiresheet-wb`, `pxEditor-wb`, `backup-wb`, `history-wb`, `schedule-wb`, `chart-wb`, `alarm-rt`, `smartTableHx-wb`, `queryTable-wb`, `bql-rt`, `neql-rt`, `query-rt`, `search-rt`, `template-wb`, `tagdictionary-rt`, `platform-wb`, `nsh-wb` and the shared BACnet/serial runtime. This indicates the module is packaged against a broad set of Workbench and station capabilities; it does not prove that the OWS manager exposes every dependent feature.
+
+### Permission and security interpretation
+
+`requiredPermissions="W"` is Niagara's declared permission requirement for this Workbench agent. It is evidence that the agent requests write-level permission; it is not a complete list of its mutations and must not be copied as a blanket AVIC write grant. AVIC must authorize each operation separately through Security Core using actor, target object, action capability, confirmation policy and audit record. Read-only inspection must remain available without granting device-control privileges.
+
+The descriptor also declares station Java permissions for logging file access, broad Niagara socket permissions and runtime/thread capabilities, plus Workbench permissions such as environment access, socket connect/resolve and clipboard access. These are Niagara module sandbox declarations, not instructions to grant equivalent broad privileges to AVIC. AVIC should use narrow, explicit process and network capabilities.
+
+### AVIC Workbench mapping
+
+- Bind an OWS-specific Device Manager view/action provider to the existing Navigator selection for `BacnetOwsNetwork` and `BacnetOwsDeviceFolder`.
+- Reuse the shared Navigator tree, Inspector, Property Sheet, device lists, job queue, logs and permission dialogs. Do not create an OWS-specific shell or duplicate BACnet tree.
+- Connect confirmed Runtime jobs (`GetEnrollmentSummaryJob`, `GetEventInformationJob`) to shared typed job presentation only after their input/output contracts are known. The WB descriptor does not prove these jobs are launched by this manager.
+- Preserve OWS as a distinct BACnet driver family/profile; do not merge it with BACnet AWS.
+- Implement all AVIC UI in HTML5/JavaScript and keep canonical state, validation, job lifecycle and authorization in Rust.
+
+**Evidence boundary:** RT + UX + WB descriptors confirm the OWS network/device-folder types, two retrieval job types, a worker type, UX manager, Workbench Device Manager and their object attachments. The WB agent declares write permission. Exact screens, action semantics, data columns, discovery behavior and actual AVIC runtime/editor implementation remain unverified.
+
 ## Niagara `bacnetAws-rt` → AVIC BACnet AWS Driver Contract
 
 The descriptor identifies **Niagara BACnet AWS Driver** (`bacnetAws-rt`, Niagara 4.7.110.26). Its dependency on `bacnet-rt`, plus `platBacnet-rt`, `platMstp-rt`, `platSerial-rt` and `bacnetOws-rt`, places it in the BACnet driver family. Treat it as a specialized BACnet extension/profile, not as a new unrelated protocol. Do not expand the acronym AWS without authoritative documentation.
