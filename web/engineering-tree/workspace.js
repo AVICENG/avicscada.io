@@ -4,6 +4,7 @@
  */
 const modules = [
   {group:"Инженерная основа",items:[
+    ["Niagara Platform Foundation","baja-core","Контракт RT изучен","Niagara baja 4.7.110.32 — базовый Framework contract, не отдельный драйвер. Объявляет Component/Station/Folder/ServiceContainer/Action/Topic/Link; Navigator contracts NavRoot/NavContainer/NavNode/NavFileNode; PX view contracts; JobService/Job/JobState/JobLogSequence; FileSystem/FileSpace/Directory/DataFile/Exporter/ZIP and scoped file spaces; ORD naming schemes; AuthenticationService and authentication schemes; Credentials, Permissions, SecurityService, UserService, RoleService, User/Role/AdminRole, password strength/history and auto-logoff; Status/Value/Facets/Unit/Dimension/TimeZone; DataRecovery interfaces and platform/module navigation types. AVIC mapping: Rust canonical engineering model and Station Runtime own component identity/lifecycle, typed values/status/units, jobs, scoped artifact services, naming/reference resolution, authentication/session/security, users and roles; HTML5 Navigator/Workspace/Inspector consume explicit Rust APIs. Niagara Java classes, JVM services and broad Java permission grants are not copied. XML lists declarations, not exact runtime semantics or screen layouts; AVIC implementations must be verified independently.","Открыть Platform Foundation"],
     ["Навигационное дерево","nav","Подключено","Чтение канонической Project / Station / Network / Driver / Device / Point topology через Rust Engineering API.","Открыть Nav"],
     ["Property Sheet","properties","Подключено","Просмотр выбранного объекта и его конфигурации; доступность зависит от типа объекта и прав.","Выбрать объект"],
     ["Inspector","inspector","Подключено","Контекстные сведения о выбранном объекте.","Панель справа"],
@@ -47,6 +48,7 @@ const modules = [
   ]}
 ];
 const englishDescriptions = {
+ "baja-core":"Niagara baja 4.7.110.32 is the base Framework contract, not a driver. It declares Station/Component/Folder/ServiceContainer, Navigator nodes, PX view contracts, Job Service and job states/logs, scoped file spaces and exporters, ORD naming schemes, authentication, credentials, permissions, Security Service, users and roles, password strength/history and auto-logoff, typed status/values/units, data recovery and platform/module navigation types. AVIC maps these responsibilities to Rust-owned engineering/runtime/security services and HTML5 Workbench consumers. Niagara Java classes, JVM services and broad Java permission grants are not copied. The descriptor lists declarations, not exact behavior or AVIC implementation.",
   "nav": "Reads canonical Project / Station / Network / Driver / Device / Point topology through the Rust Engineering API.",
   "properties": "Displays the selected object's properties and configuration, subject to object type and permissions.",
   "inspector": "Contextual information about the selected object.",
