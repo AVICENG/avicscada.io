@@ -211,6 +211,7 @@ const menuDefinitions = {
         ["Program Editor","open-program","enabled"],
         ["Graphics / Mnemoschemes","open-graphics","enabled"],
         ["Query / Data Explorer","open-query","enabled"],
+        ["Query Table","open-query-table","enabled"],
         ["Trends / Histories","open-history","enabled"],
         ["Schedules","open-schedules","enabled"],
         ["Alarms / Events","open-alarms","enabled"]
