@@ -558,6 +558,30 @@ mod tests {
     }
 
     #[test]
+    fn publication_rejects_missing_frozen_graphics_snapshot() {
+        let page = PageDocument {
+            title: "AHU".to_owned(),
+            width: 1280,
+            height: 720,
+            elements: vec![],
+            graphic_document_ids: vec!["graphic-1".to_owned()],
+        };
+        assert_eq!(
+            PublishedPageSnapshot::build(
+                "station-1",
+                "page-1",
+                2,
+                1,
+                page,
+                vec![],
+            ),
+            Err(WebApplicationError::InvalidSnapshot(
+                "frozen Graphics snapshots do not exactly match page references".to_owned()
+            ))
+        );
+    }
+
+    #[test]
     fn published_snapshot_is_content_addressed_and_detects_tampering() {
         let graphic = FrozenGraphicSnapshot::new(
             "graphic-1",
