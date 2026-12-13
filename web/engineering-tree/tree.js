@@ -129,7 +129,12 @@ function selectNode(node,row) {
   propertySheet.renderNodeDetails(node);
   renderInspector($("inspector-content"),node);
   if (node.kind === "station") void refreshRuntime();
-  getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/tree/breadcrumbs?node_id=${encodeURIComponent(node.node_id)}`).then(path=>{ if(state.projectId===projectId && state.selectionEpoch===selectionEpoch && state.selected?.node_id===node.node_id) $("current-path").textContent=path.map(item=>item.display_name).join(" / "); }).catch(()=>{});
+  getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/tree/breadcrumbs?node_id=${encodeURIComponent(node.node_id)}`).then(path=>{
+    if(state.projectId===projectId && state.selectionEpoch===selectionEpoch && state.selected?.node_id===node.node_id){
+      $("current-path").textContent=path.map(item=>item.display_name).join(" / ");
+      document.dispatchEvent(new CustomEvent("avic:node-breadcrumbs",{detail:{nodeId:node.node_id,path}}));
+    }
+  }).catch(()=>{});
 }
 function renderDiscoveryObservation(node,host) {
   const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)\/discovery-inbox\/observation\/([^/]+)$/);
