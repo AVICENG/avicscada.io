@@ -225,6 +225,13 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /raster-wb/);
     await expectText(page.locator("#detail-content"), /PNG, GIF, JPEG и SVG/);
     await expectText(page.locator("#detail-content"), /Rust Host/);
+    await page.locator('[data-menu="search"]').click();
+    await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"Открыть рабочую область поиска"}).click();
+    await expectText(page.locator("#detail-content"), /Поисковый запрос/);
+    await expectText(page.locator("#detail-content"), /SearchService/);
+    await page.locator(".search-workspace input[name='query']").fill("Quick UI Search");
+    await page.locator(".search-workspace button[type='submit']").click();
+    await expectText(page.locator("#tree-root"), /Fast Search Result/);
     await page.locator('[data-menu="tools"]').click();
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"Поиск"}).click();
     assert.equal(await page.evaluate(() => document.activeElement?.id), "quick-search", "Tools > Search must focus the existing Quick Search input");
