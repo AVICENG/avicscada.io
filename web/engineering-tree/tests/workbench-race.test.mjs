@@ -212,6 +212,15 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /SearchService/);
     await expectText(page.locator("#detail-content"), /FxQuickSearch/);
     await expectText(page.locator("#detail-content"), /SearchSideBar/);
+    await expectText(page.locator("#detail-content"), /System Database/);
+    await expectText(page.locator("#detail-content"), /systemDb-rt/);
+    await expectText(page.locator("#detail-content"), /SystemDbService/);
+    await expectText(page.locator("#detail-content"), /InactiveSystemDb/);
+    await expectText(page.locator("#detail-content"), /SystemDbPingMonitor/);
+    await expectText(page.locator("#detail-content"), /SystemDbDeleteJob/);
+    await expectText(page.locator("#detail-content"), /SystemDbUnresolvedVirtualHandler/);
+    await expectText(page.locator("#detail-content"), /NIAGARA_SYSTEM_INDEX/);
+    await expectText(page.locator("#detail-content"), /SYSTEM_DB_MODIFY/);
     await expectText(page.locator("#detail-content"), /System Index Service/);
     await expectText(page.locator("#detail-content"), /systemIndex-rt/);
     await expectText(page.locator("#detail-content"), /IIndexQueryProvider/);
@@ -268,6 +277,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(toolsMenu, /Query \/ Data Explorer/);
     await expectText(toolsMenu, /Query Table/);
     await expectText(toolsMenu, /Smart Table \/ CSV \/ PDF/);
+    await expectText(toolsMenu, /System Database/);
     await expectText(toolsMenu, /System Index Service/);
     await expectText(toolsMenu, /Монитор системы/);
     await expectText(toolsMenu, /Словарь тегов/);
