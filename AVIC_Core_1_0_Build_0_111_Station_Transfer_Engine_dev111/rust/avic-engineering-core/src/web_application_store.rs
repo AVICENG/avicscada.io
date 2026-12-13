@@ -299,8 +299,8 @@ fn atomic_replace(target: &Path, bytes: &[u8]) -> Result<(), WebApplicationStore
         file.write_all(bytes).map_err(io_error)?;
         file.sync_all().map_err(io_error)?;
         drop(file);
-        fs::rename(&temp, target).map_err(io_error)?;
-        File::open(parent).and_then(|directory| directory.sync_all()).map_err(io_error)?;
+        replace_file(&temp, target)?;
+        sync_directory(parent)?;
         Ok(())
     })();
     if result.is_err() {
@@ -308,6 +308,43 @@ fn atomic_replace(target: &Path, bytes: &[u8]) -> Result<(), WebApplicationStore
     }
     result
 }
+
+#[cfg(unix)]
+fn replace_file(source: &Path, target: &Path) -> Result<(), WebApplicationStoreError> {
+    fs::rename(source, target).map_err(io_error)
+}
+#[cfg(windows)]
+fn replace_file(source: &Path, target: &Path) -> Result<(), WebApplicationStoreError> {
+    use std::os::windows::ffi::OsStrExt;
+    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+    }
+    let from: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
+    let to: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
+    let ok = unsafe {
+        MoveFileExW(
+            from.as_ptr(),
+            to.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if ok == 0 { Err(io_error(std::io::Error::last_os_error())) } else { Ok(()) }
+}
+#[cfg(not(any(unix, windows)))]
+fn replace_file(_source: &Path, _target: &Path) -> Result<(), WebApplicationStoreError> {
+    Err(WebApplicationStoreError::Io("atomic replace unsupported".into()))
+}
+#[cfg(unix)]
+fn sync_directory(path: &Path) -> Result<(), WebApplicationStoreError> {
+    File::open(path).and_then(|directory| directory.sync_all()).map_err(io_error)
+}
+#[cfg(windows)]
+fn sync_directory(_path: &Path) -> Result<(), WebApplicationStoreError> { Ok(()) }
+#[cfg(not(any(unix, windows)))]
+fn sync_directory(_path: &Path) -> Result<(), WebApplicationStoreError> { Ok(()) }
 
 #[cfg(test)]
 mod tests {
