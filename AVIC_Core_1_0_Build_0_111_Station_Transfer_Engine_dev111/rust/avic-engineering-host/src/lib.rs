@@ -658,6 +658,7 @@ mod tests {
             .route("/", get(workbench_index))
             .route("/tree.css", get(workbench_stylesheet))
             .route("/tree.js", get(workbench_script))
+            .route("/shell.js", get(workbench_shell_script))
             .layer(middleware::from_fn_with_state(
                 HostMiddlewareState {
                     authenticator: Arc::new(AllowTreeRead),
