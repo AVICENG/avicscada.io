@@ -33,7 +33,7 @@ const modules = [
     ["Alarms / Events","alarms","Ожидает Alarm UI/API","Нужны список активных аварий, подтверждение, фильтры и история событий.","Alarm module"]
   ]},
   {group:"Эксплуатация и администрирование",items:[
-    ["Users / Roles","security","Ожидает интеграции","В AVIC есть Rust Security / Identity / Role Management контракты. Полный login/session host и интерактивный User Manager должны быть связаны с этой оболочкой.","Security module"],
+    ["Users / Roles","security","Ожидает интеграции","Нужны Security Core, login/session lifecycle и RBAC. Niagara box-rt служит референсом серверного session/channel gateway (FOX/WebSocket, History/Alarm/Transfer/Query), но не даёт браузеру прямые сокеты или доступ к файловой системе. Полный session manager и интерактивный User Manager ещё не подключены.","Security module"],
     ["Licensing","licensing","Ожидает Licensing UI/API","Host-ID, подписанная offline-лицензия, лимиты точек и экран управления лицензией ещё не подключены к Workbench.","Licensing module"],
     ["Deployment","deployment","Ожидает Deployment UI/API","Сборка Station Artifact, проверка Generation, доставка и активация на PC / controller должны управляться Rust.","Deployment module"],
     ["AI Assistant","ai","Архитектурная точка интеграции","AI entry points проектируются через Rust AI Gateway; любые изменения конфигурации требуют подтверждения инженера.","AI Gateway"]
@@ -61,7 +61,7 @@ const englishDescriptions = {
   "history": "Trend charts and History views must connect to the History API; the finished screen is not available yet.",
   "schedules": "Calendar and schedule editing is not connected yet.",
   "alarms": "The alarm console needs active alarms, acknowledgement, filtering and event history.",
-  "security": "AVIC has Rust Security / Identity / Role Management contracts. The complete login/session host and interactive User Manager still need integration with this shell.",
+  "security": "AVIC needs Security Core, login/session lifecycle and RBAC. Niagara box-rt is a reference for a server-owned session/channel gateway (FOX/WebSocket, History/Alarm/Transfer/Query), not direct browser sockets or filesystem access. The complete session manager and interactive User Manager are not connected yet.",
   "licensing": "Host-ID, signed offline licensing, point limits and the License Manager screen are not connected to Workbench yet.",
   "deployment": "Station Artifact build, Generation verification, delivery and activation on PC / controller must be coordinated by Rust.",
   "ai": "AI entry points are designed through the Rust AI Gateway; an engineer must approve configuration changes."
