@@ -130,6 +130,7 @@ function mount(host){
  function applyZoom(){canvas.style.transform="scale("+state.zoom+")";canvas.style.transformOrigin="top left";updateToolbar();}
 }
 document.addEventListener("avic:mount-fbd",event=>{if(event.detail?.host)mount(event.detail.host);});
+document.addEventListener("avic:view-activated",event=>{if(event.detail?.kind==="fbd-editor")updateToolbar();});
 document.addEventListener("avic:node-selected",event=>{
  state.selectedNode=event.detail?.node||null;
  if($("fbd-add-point"))updateToolbar();
