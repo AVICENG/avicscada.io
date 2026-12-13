@@ -8,6 +8,7 @@
 - RU/EN localization.
 - Resizable navigation tree и панели; сохранение layout/preferences.
 - Project → Station → Network → Driver → Controller/Device → Points.
+- Canonical hierarchy model is distinct from its visual tree: typed hierarchy spaces/level elements, parent-child navigation, node-specific JavaScript command menus, chart/view factories and role-scoped hierarchy visibility. These are AVIC requirements inferred from the `hierarchy-ux` manifest; exact Niagara runtime semantics still require the `hierarchy-rt` manifest and UI evidence.
 - Контекстные меню и действия для каждого поддерживаемого типа узла; 3-dot menus без мёртвых пунктов.
 - Tabs/workspace для FBD, graphics/mnemoschemes, trends, schedules, alarms/events/history, dashboards.
 - SVG resource workflow: SVG как отдельный графический файл/ресурс; открытие и preview; импорт в graphics library; использование как элемент мнемосхемы; проверка размера/viewBox, ссылок и внешних ресурсов; безопасный отказ при неподдерживаемом/опасном содержимом.
@@ -37,11 +38,11 @@ Rust владеет canonical tree model, commands, validation, page/binding con
 - Нет Python runtime/UI artifacts в целевой цепочке.
 - Нет фиктивных пунктов меню и dead-end действий.
 - Все отображаемые данные поступают из canonical Rust model/API.
-- Tree/Inspector/context actions работают с permission checks.
+- Tree/Inspector/context actions работают с permission checks; доступ к иерархическим разделам учитывает назначенные пользователю/роли иерархии.
 - Проверены desktop viewport, resize, RU/EN, keyboard/mouse и Linux/Windows CI.
 
 ## Источники
 - docs/NIAGARA5_DERIVED_AVIC_ARCHITECTURE_RU.md
 - docs/NIAGARA_MODULE_EVIDENCE_REGISTER_RU.md
-- Niagara evidence: html-wb, bajaui-wb, bajaux-rt/ux, js-ux, bajaScript-ux, web-rt, webEditors-ux, hx-wb, gx-rt/gx-wb, pxEditor-wb, svgBatik-wb.
+- Niagara evidence: html-wb, bajaui-wb, bajaux-rt/ux, js-ux, bajaScript-ux, web-rt, webEditors-ux, hx-wb, gx-rt/gx-wb, pxEditor-wb, svgBatik-wb, hierarchy-ux.
 - Не копировать Niagara proprietary implementation; использовать функциональные наблюдения и AVIC-native код.
