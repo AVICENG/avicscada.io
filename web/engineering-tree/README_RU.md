@@ -129,6 +129,12 @@ Rust Engineering Host включает их в бинарную сборку ч�
 - На узких экранах разделители скрываются, а компоновка переключается в компактный режим.
 - Это оболочечные функции. Они не означают, что ещё не подключённые редакторы, Runtime API или сервисы уже реализованы.
 
+## Niagara `smartTableHx-wb` → AVIC Smart Table Framework
+
+The module descriptor defines reusable Smart/Collection Table views, `HxFieldSheet`, typed filter editors (string, Boolean, integer, absolute time and enum), tabbed views, and CSV/PDF export types (`SmartTableToCsv`, `SmartTableToPdf`). It also supplies reusable field editors for facets, component names, assignments, days-of-week bits, trigger modes, schedule status, fonts, colors and images. These are Workbench capability declarations; the XML does not establish a live data provider or a complete export implementation.
+
+AVIC maps this to a shared HTML5 Table Framework rather than separate bespoke tables in each module. Query Table, Points, Alarms/Events, History/Trends and Navigator should reuse common column definitions, sorting, filtering, selection, paging, field-sheet editing and export services. Data access and writes must go through typed Rust APIs and Security Core; batch edits require explicit authorization and validation. CSV/PDF generation belongs to a controlled Rust export service, not arbitrary browser filesystem access. The current AVIC entry is an integration contract only: live table providers, persistent table layouts, field editing and CSV/PDF export are not yet connected.
+
 ## Niagara `queryTable-wb` → AVIC Query Table
 
 `queryTable-wb` is the Workbench presentation layer paired with the typed query contract from `query-rt`. Its module descriptor identifies `QueryTable`, `ColumnsProvider`, `EmptyExtent`, query source/property/linked-property editors, column-table configuration, table options, Workbench query configuration and table-view agents, plus batch field editing. The declared `HxAddQueryTableView` agent shows that a Query Table can be inserted into a page/view; separate configuration and viewing agents are permission-gated for read access.
