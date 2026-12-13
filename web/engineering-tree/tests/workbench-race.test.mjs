@@ -436,6 +436,16 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
       response.end(await readFile(path.join(webRoot, "tree-interactions.js")));
       return;
     }
+    if (url.pathname === "/engineering-tree/workspace.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "workspace.js")));
+      return;
+    }
+    if (url.pathname === "/engineering-tree/view-manager.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "view-manager.js")));
+      return;
+    }
     if (url.pathname.endsWith("/tree/children")) {
       const parent = url.searchParams.get("parent_id");
       let nodes = children.get(parent) || [];
