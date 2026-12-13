@@ -223,3 +223,42 @@ Binding не хранит отдельную копию значения и не
 ### Критерий приёмки
 
 Изменение графического JS-компонента проходит детерминированную Rust-owned проверку/сборку, формирует versioned artifact, проходит тесты совместимости с Graphics contracts и может быть опубликовано без изменения активной Station версии до успешного deployment. Проверяются некорректные зависимости, отсутствующие assets, несовместимые binding contracts и откат на предыдущую опубликованную версию.
+
+
+## Дополнение: Niagara `bajaScript-ux` 4.7.110.32 — JavaScript API и расширяемость BajaScript
+
+Манифест `bajaScript-ux` описывает UX-модуль Building Automation JavaScript Library. Он связывает JavaScript-слой с history, web/network, platform, control, query, graphics, alarm, entity I/O и file подсистемами Niagara. Объявлены два типа расширения: `IBajaScriptTypeExt` и `BajaScriptTypeExt`.
+
+| Элемент манифеста | Подтверждённое значение | Архитектурный вывод для AVIC |
+|---|---|---|
+| `runtimeProfile="ux"` | Модуль относится к UX-профилю | Клиентская JS-библиотека отделена от Station Runtime |
+| `IBajaScriptTypeExt` | Интерфейс расширения типов BajaScript | AVIC нужен явный контракт расширения типов/представлений, зарегистрированный и проверяемый Rust |
+| `BajaScriptTypeExt` | Базовый тип расширения BajaScript | AVIC extensions получают versioned manifest, declared capabilities и совместимость API |
+| `history-rt`, `alarm-rt`, `chart-rt` | JS-модуль интегрирован с историей, тревогами и графиками | JS-компоненты используют унифицированные Rust read/query APIs для history, alarms и trends |
+| `control-rt`, `entityIo-rt`, `box-rt` | Связь с control и I/O моделью | UI видит типизированные engineering objects; управление выполняется только через Rust Command Manager |
+| `bql-rt`, `query-rt` | Запросы к данным/объектам | AVIC предоставляет ограниченный typed query API с пагинацией, фильтрацией и лимитами |
+| `web-rt`, `net-rt`, `jetty-rt`, `fox-rt` | Web/network transport Niagara | AVIC использует Rust API gateway и разрешённые realtime-каналы; Niagara transport не переносится |
+| `gx-rt`, `file-rt`, `platform-rt` | Графика, ресурсы и platform services доступны JS-модулю | Assets и platform actions доступны через узкие Rust API, а не прямые системные полномочия |
+| `installation noRunningStation="true"` | Установка модуля требует состояния без работающей Station | Это lifecycle-ограничение Niagara installer, не требование к AVIC UI; deployment AVIC должен иметь собственную безопасную процедуру обновления |
+
+### Что следует реализовать в AVIC
+
+1. **Extension Registry под управлением Rust.** Каждое расширение объявляет уникальный ID, версию, совместимость с AVIC API, типы/представления, зависимости и capabilities. Rust проверяет manifest до загрузки.
+2. **Типовые расширения без подмены модели.** JS может добавлять renderer, inspector editor, table column, command presentation или графический widget для известного Rust-owned type. Он не может самовольно создавать вторую canonical model или менять типовую семантику.
+3. **Стабильный JS API.** Версионированные интерфейсы для чтения объектов, подписок, запросов, локализации и UI-регистрации. Любая запись идёт через авторизованную Rust command API.
+4. **Разделение capabilities.** Read, subscribe, write, acknowledge, configure, import/export и deploy — отдельные разрешения. Расширение получает только явно объявленные и выданные права.
+5. **Контроль ресурсов.** Ограничения CPU/памяти, размера payload, числа подписок и частоты обновления; корректная отмена подписок при закрытии вкладки/сессии.
+6. **Совместимость и откат.** Неподдерживаемая версия API или отсутствующая зависимость блокирует активацию расширения; обновление сначала проверяется, а предыдущая версия остаётся доступной для rollback.
+7. **Безопасный query слой.** JS не получает прямой доступ к внутренним таблицам, файлам, сокетам или произвольным объектам runtime; запросы проходят typed API, RBAC, ограничения стоимости и audit при необходимости.
+
+### Границы доказательств
+
+Манифест подтверждает зависимости, UX-профиль, installer flag и два типа расширения. Он **не раскрывает** JavaScript API, формат расширений, модель sandbox, lifecycle hooks, конкретные методы запросов или поведение редакторов. Нельзя объявлять эти функции AVIC реализованными на основании одного XML.
+
+### Критерий приёмки AVIC
+
+Установить тестовое JS-расширение с manifest, которое регистрирует собственный Inspector editor и read-only view для существующего Rust-owned типа. Проверить успешную загрузку при совместимой версии API; отказ при несовместимой версии/необъявленной зависимости; запрет невыданной capability; отмену realtime-подписки при закрытии view; отсутствие прямого доступа к filesystem/network/worker; корректный rollback расширения. Отдельно проверить, что запись значения доступна только через Rust authorization, validation и Command Manager.
+
+### Безопасность и границы платформы
+
+Широкие Niagara Java permissions на файлы, сокеты, environment, process exit, clipboard, потоки и shutdown hooks не являются моделью AVIC. JS extensions не получают системные полномочия. В продукт не добавляются BajaScript/Java runtime или Python; AVIC реализует собственную HTML5/JavaScript extension API поверх Rust-owned contracts.
