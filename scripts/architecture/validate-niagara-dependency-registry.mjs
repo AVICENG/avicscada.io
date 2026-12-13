@@ -84,21 +84,21 @@ for (const module of registry.modules ?? []) {
       errors.push(id + ": raw XML descriptor missing from structured descriptor catalog.");
     } else {
       const rawBuffer = fs.readFileSync(sourcePath);
-      const gitBlobSha = crypto.createHash("sha1").update(Buffer.concat([Buffer.from("blob " + rawBuffer.length + "\\0"), rawBuffer])).digest("hex");
+      const gitBlobSha = crypto.createHash("sha1").update(Buffer.concat([Buffer.from("blob " + rawBuffer.length + "\0"), rawBuffer])).digest("hex");
       if (gitBlobSha !== descriptor.source?.gitBlobSha) errors.push(id + ": raw XML Git blob SHA differs from descriptor catalog.");
       if (descriptor.source?.path !== sourcePath) errors.push(id + ": catalog source path mismatch.");
-      const xmlTypes = [...xml.matchAll(/<type\\b([^>]*?)(?:\\/>|>([\\s\\S]*?)<\\/type>)/g)].map((m) => ({
+      const xmlTypes = [...xml.matchAll(/<type\b([^>]*?)(?:\/>|>([\s\S]*?)<\/type>)/g)].map((m) => ({
         name: attr(m[1], "name"),
         class: attr(m[1], "class"),
-        agentOn: [...(m[2] ?? "").matchAll(/<on\\s+type="([^"]+)"/g)].map((x) => x[1])
+        agentOn: [...(m[2] ?? "").matchAll(/<on\s+type="([^"]+)"/g)].map((x) => x[1])
       }));
       const catalogTypes = (descriptor.types ?? []).map((t) => ({name:t.name,class:t.class,agentOn:t.agentOn ?? []}));
       if (!listEqual(xmlTypes, catalogTypes)) errors.push(id + ": catalog type names/classes/agent mappings differ from raw XML.");
-      const xmlPermissionProfiles = [...xml.matchAll(/<java-permissions\\s+type="([^"]+)"[^>]*>([\\s\\S]*?)<\\/java-permissions>/g)].map((m) => ({
-        type:m[1], permissionCount:[...m[2].matchAll(/<java-permission\\b/g)].length
+      const xmlPermissionProfiles = [...xml.matchAll(/<java-permissions\s+type="([^"]+)"[^>]*>([\s\S]*?)<\/java-permissions>/g)].map((m) => ({
+        type:m[1], permissionCount:[...m[2].matchAll(/<java-permission\b/g)].length
       }));
       if (!listEqual(xmlPermissionProfiles, descriptor.permissionProfiles ?? [])) errors.push(id + ": permission profile inventory differs from raw XML.");
-      const xmlNre = [...xml.matchAll(/<nre\\b([^>]*)\\/>/g)].map((m) => ({
+      const xmlNre = [...xml.matchAll(/<nre\b([^>]*)\/>/g)].map((m) => ({
         name:attr(m[1],"name"),version:attr(m[1],"version"),description:attr(m[1],"desc"),solvers:attr(m[1],"solvers")
       }));
       if (!listEqual(xmlNre, descriptor.installationDependencies ?? [])) errors.push(id + ": installation NRE requirements differ from raw XML.");
