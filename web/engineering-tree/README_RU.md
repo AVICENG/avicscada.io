@@ -20,15 +20,16 @@
 
 ## Запуск / интеграция
 
-Исходники frontend остаются отдельными файлами:
+Frontend разделён на независимые модули:
 - `index.html`
 - `tree.css`
 - `tree-model.js` — чистые функции модели Navigator: иконки/названия типов, пути узлов и ключи станций.
 - `tree-api.js` — same-origin клиент Engineering API; получает project ID и AbortSignal через внедрённые функции.
-- `tree.js` — Navigator state, tree rendering, Rust API requests, selection and node details.
+- `inspector.js` — отдельный Property Inspector renderer; получает DOM host и выбранный объект через параметры.
+- `tree.js` — Navigator state, tree interactions, selection and node details.
 - `shell.js` — Workbench shell language preferences and resizable dock layout.
 
-Rust Engineering Host включает их в бинарную сборку через `include_str!` и монтирует маршруты `/`, `/tree.css`, `/tree.js`, `/shell.js`. Эти маршруты проходят через общий Host authentication middleware и audit chain вместе с Engineering API. Ответы задают MIME-типы, CSP, `no-cache` и `nosniff`. Браузер обращается к API same-origin; CORS не открывается.
+Rust Engineering Host включает их в бинарную сборку через `include_str!` и монтирует маршруты `/`, `/tree.css`, `/tree.js`, `/shell.js`, `/tree-model.js`, `/tree-api.js`, `/inspector.js`. Эти маршруты проходят через общий Host authentication middleware и audit chain вместе с Engineering API. Ответы задают MIME-типы, CSP, `no-cache` и `nosniff`. Браузер обращается к API same-origin; CORS не открывается.
 
 Ограничение: `EngineeringHost::serve()` уже реализован как библиотечный метод, но отдельный production executable/launcher и конкретная реализация `EngineeringAuthenticator`, связанная с Security Core session/token validation, ещё не подтверждены. Поэтому пока нельзя объявлять Workbench доступным как готовую службу.
 
