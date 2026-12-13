@@ -164,3 +164,18 @@ body.is-resizing-y{cursor:row-resize!important;user-select:none!important}
 .search-workspace-form button:hover{background:#e9eef1}
 .search-workspace-note{max-width:680px;padding:12px 14px;border-left:3px solid #aab5be;background:#f5f7f8;color:#68727c;font-size:12px;line-height:1.55}
 @media(max-width:680px){.search-workspace-form{grid-template-columns:1fr}.search-workspace-form button{justify-self:start}}
+
+/* Shared Workbench SearchSideBar, docked alongside Inspector. */
+.inspector-dock-tabs{flex:none}
+.inspector-dock-tabs .dock-tab{flex:1;padding:0 8px}
+.inspector-dock-tabs .dock-tab span{display:inline-grid;place-items:center;min-width:16px;height:16px;margin-left:4px;padding:0 4px;border-radius:8px;background:#e8ebee;color:#59636d;font-size:9px}
+.search-sidebar-content{min-height:0}
+.search-results-list{min-height:0;overflow:auto;flex:1;padding:5px}
+.search-result-item{display:flex;width:100%;flex-direction:column;gap:4px;padding:8px 9px;margin:0 0 4px;border:1px solid transparent;border-radius:3px;background:#fff;color:#303740;text-align:left;cursor:pointer}
+.search-result-item:hover{background:#f2f4f6;border-color:#dfe3e7}
+.search-result-item[aria-current="true"]{background:#e8edf1;border-color:#c8d1d9}
+.search-result-name{font-size:11px;font-weight:600;overflow-wrap:anywhere}
+.search-result-meta{font-size:9px;color:#727c86;overflow-wrap:anywhere}
+.search-result-id{font:9px Consolas,monospace;color:#8a929a;overflow-wrap:anywhere}
+.search-results-empty{padding:14px 9px;color:#747d86;font-size:10px;line-height:1.5}
+@media(max-width:900px){.inspector-dock{display:none}}
