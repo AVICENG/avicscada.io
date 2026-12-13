@@ -459,6 +459,13 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /requiredPermissions=W/);
     await expectText(page.locator("#detail-content"), /BacnetAwsHistoryDeviceExt/);
     await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
+    const migrationCard = page.locator(".module-card").filter({hasText:"BACnet Migration"});
+    await expectText(migrationCard, /BacnetWsToAwsConverter/);
+    await migrationCard.locator(".module-open").click();
+    await expectText(page.locator("#detail-content"), /BacnetLinkLayerConverter/);
+    await expectText(page.locator("#detail-content"), /BacnetTrendLogAlarmSourceExtConverter/);
+    await expectText(page.locator("#detail-content"), /staging|миграц/i);
+    await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
     const ccnCard = page.locator(".module-card").filter({hasText:"CCN Driver"});
     await expectText(ccnCard, /CcnLearnDevicesJob/);
     await ccnCard.locator(".module-open").click();
