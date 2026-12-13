@@ -50,13 +50,38 @@ if(host&&tabStrip&&content&&title&&subtitle){
   if(activeId===id){const next=views[Math.max(0,index-1)]||views[0];activeId="";activate(next.id);}
   else renderTabs();
  }
+ function mountSearchWorkspace(view){
+  if(view.mounted)return;
+  const panel=document.createElement("section");panel.className="search-workspace";
+  const heading=document.createElement("h2");heading.textContent="Search";
+  const intro=document.createElement("p");intro.textContent="Поиск по текущему Project через Rust Engineering API. Результаты открываются в Navigator.";
+  const form=document.createElement("form");form.className="search-workspace-form";
+  const queryLabel=document.createElement("label");queryLabel.textContent="Поисковый запрос";
+  const query=document.createElement("input");query.type="search";query.name="query";query.required=true;query.placeholder="Имя объекта или часть имени";query.autocomplete="off";
+  queryLabel.append(query);
+  const scopeLabel=document.createElement("label");scopeLabel.textContent="Область поиска";
+  const scope=document.createElement("select");scope.name="scope";
+  const projectScope=document.createElement("option");projectScope.value="tree";projectScope.textContent="Текущее дерево Project";scope.append(projectScope);
+  scopeLabel.append(scope);
+  const submit=document.createElement("button");submit.type="submit";submit.textContent="Найти";
+  const note=document.createElement("p");note.className="search-workspace-note";note.textContent="SearchService / SearchScope / SearchParams / SearchTask / SearchResultSet — целевой контракт. Сейчас подключён только провайдер дерева Project; история, тревоги, файлы и графика появятся после реализации соответствующих Rust providers.";
+  form.append(queryLabel,scopeLabel,submit);
+  form.addEventListener("submit",event=>{
+   event.preventDefault();
+   const value=query.value.trim();if(!value)return;
+   document.dispatchEvent(new CustomEvent("avic:run-tree-search",{detail:{query:value}}));
+  });
+  panel.append(heading,intro,form,note);view.content.replaceChildren(panel);view.mounted=true;
+ }
  function openView(spec){
   if(!spec||!spec.id||!spec.label)return;
   let view=views.find(v=>v.id===spec.id);
   if(!view){view={id:spec.id,label:spec.label,title:spec.label,subtitle:spec.subtitle||"",content:document.createElement("div"),refreshDisabled:true,kind:spec.kind||"module"};views.push(view);}
   view.label=spec.label;view.title=spec.title||spec.label;view.subtitle=spec.subtitle||"";
   view.kind=spec.kind||"module";view.refreshDisabled=true;
-  if(view.kind==="fbd-editor"){
+  if(view.kind==="search-workspace"){
+   mountSearchWorkspace(view);
+  }else if(view.kind==="fbd-editor"){
    if(!view.mounted){
     view.content.replaceChildren();
     document.dispatchEvent(new CustomEvent("avic:mount-fbd",{detail:{host:view.content}}));
