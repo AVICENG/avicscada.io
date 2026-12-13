@@ -655,6 +655,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /MibListDialog/);
     await expectText(page.locator("#detail-content"), /SnmpAutoMibOptions/);
     await expectText(page.locator("#detail-content"), /requiredPermissions/);
+    await expectText(page.locator("#detail-content"), /SnmpNetworkConverter|SNMP Network Migration/);
     await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
     const modbusTcpCard = page.locator(".module-card").filter({hasText:"Modbus TCP Driver"});
     await expectText(modbusTcpCard, /ModbusTcpDeviceManager/);
