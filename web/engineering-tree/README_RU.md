@@ -298,9 +298,25 @@ AVIC mapping:
 - Preserve protocol-specific point capabilities: read-only input proxies, writable numeric/boolean/enum/string points, non-forcable points and FID output semantics must not be flattened into generic writable values. Force/write operations require explicit per-point capability and Security Core authorization.
 - Keep CCN-specific table/FID/PIC/POC data structures in a protocol adapter; map only verified fields into shared History, Alarm, Schedule and Point services.
 - The runtime descriptor is not a driver implementation recipe. AVIC requires a lawful protocol specification and supported transport details before implementing an isolated C worker. Do not add a guessed parser or advertise CCN as supported.
-- The supplied descriptor is `ccn-rt` only. The declared companion `ccn-wb` has not yet been inspected, so its Workbench editors, discovery views and property sheets remain unknown.
+The companion `ccn-wb` confirms these object-specific Workbench agents (all declare Niagara `requiredPermissions="r"`):
 
-**AVIC status:** CCN now appears in the unified module catalog as a runtime contract, not as an available driver. No CCN C worker, Rust adapter, discovery implementation, point mapping or CCN Workbench editor is confirmed.
+| Niagara Workbench agent | Attached object | AVIC Workbench responsibility |
+|---|---|---|
+| `CcnNetworkView` | `CcnNetwork` | CCN network overview and network-level actions |
+| `CcnDeviceManager` | `CcnNetwork`, `CcnDeviceFolder` | Device discovery/management and folder navigation |
+| `CcnDataPointsListManager` | `CcnDataTableWithTimeSchedule`, `CcnDataTable` | Data-point list for data tables |
+| `CcnFidPointListManager` | `CcnFidTableWithTimeSchedule`, `CcnFidTable` | FID point list |
+| `CcnPointListManager` | `CcnPicTable` | PIC point list |
+| `CcnTableManager` | `CcnPointDeviceExt`, `CcnPointFolder`, `CcnTableGroup` | Point/table grouping and management |
+| `CcnDataTableManager` | `CcnPocTable` | POC/data-table view |
+| `CcnAlarmHistoryManager` | `CcnAHTable` | Alarm-history view |
+| `CcnTimeScheduleManager` | `CcnFidTableWithTimeSchedule`, `CcnDataTableWithTimeSchedule` | Time-schedule view |
+
+These declarations confirm the object-to-view attachments, not the exact columns, buttons, discovery sequence or editor behavior. The broad dependency list (Wire Sheet, PX Editor, Smart Table, Chart, Query, Search, Template, Backup, Schedule, PDF and shared Workbench modules) indicates integration points; it does not prove that every dependency is used by every CCN view.
+
+AVIC should present these as contextual views within the same Workbench, not as a second CCN-only shell. The generic Navigator and Inspector remain shared; the selected CCN object chooses its specialized manager/view. Read access in Niagara's agent metadata does not grant AVIC write/force permission. Mutations and device commands require separate Security Core authorization and audit.
+
+**AVIC status:** Runtime and Workbench contracts are now both mapped in the unified module catalog. The AVIC CCN screens, Rust adapter, C worker, discovery implementation and point mapping are not yet implemented; catalog metadata is not driver readiness.
 
 ## Niagara serial-rt → AVIC Serial Port Service
 
