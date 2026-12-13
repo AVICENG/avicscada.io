@@ -41,7 +41,7 @@
     </aside>
     <div id="nav-resize-handle" class="resize-handle vertical" role="separator" aria-orientation="vertical" aria-label="Изменить ширину дерева" tabindex="0"></div>
     <section class="center-dock" aria-label="Рабочая область">
-      <div class="view-tabs"><div class="view-tab active"><span class="tab-icon">▤</span><span id="detail-title">Property Sheet</span><button id="close-view" type="button" title="Закрыть представление" aria-label="Закрыть представление">×</button></div><div class="view-spacer"></div><span class="view-mode">AVIC · Engineering</span></div>
+      <div class="view-tabs"><div class="view-tab-list" id="view-tab-list" role="tablist" aria-label="Открытые представления"></div><span id="detail-title" hidden>Property Sheet</span><div class="view-spacer"></div><span class="view-mode">AVIC · Engineering</span></div>
       <div class="view-toolbar"><span id="detail-subtitle">Выберите объект в Nav</span><div class="view-actions"><button id="refresh-runtime" class="secondary-button" type="button" disabled>Refresh Runtime</button></div></div>
       <div id="detail-content" class="detail-content"><div class="empty-state"><span class="empty-icon">⌖</span><strong>Рабочая область пуста</strong><p>Выберите объект в навигационном дереве, чтобы открыть его Property Sheet.</p></div></div>
     </section>
@@ -61,5 +61,6 @@
   <script type="module" src="./tree.js"></script>
   <script type="module" src="./menus.js"></script>
   <script type="module" src="./workspace.js"></script>
+  <script type="module" src="./view-manager.js"></script>
 </body>
 </html>
