@@ -23,7 +23,7 @@ jobs:
 
       - name: Validate Niagara module dependency registry
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: node scripts/architecture/validate-niagara-dependency-registry.mjs
 
       - name: Validate mandatory architecture review in PR body
