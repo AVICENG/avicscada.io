@@ -69,6 +69,12 @@ if(host&&tabStrip&&content&&title&&subtitle){
   activeId=view.id;activate(activeId);
  }
  document.addEventListener("avic:open-view",event=>openView(event.detail));
+ document.addEventListener("avic:register-current-view",event=>{
+  persistActive();const current=views.find(v=>v.id===activeId);if(!current)return;
+  const d=event.detail||{};if(d.id){current.id=d.id;activeId=d.id;}
+  if(d.label)current.label=d.label;if(d.title)current.title=d.title;
+  if(d.subtitle)current.subtitle=d.subtitle;current.kind=d.kind||current.kind;renderTabs();
+ });
  document.addEventListener("avic:close-view",()=>closeView());
  function stepView(step){
   persistActive();const index=views.findIndex(v=>v.id===activeId);
