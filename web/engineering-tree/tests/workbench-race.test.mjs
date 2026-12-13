@@ -442,6 +442,15 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({ hasText: "All AVIC SCADA Modules" }).click();
     await expectText(page.locator("#detail-content"), /AVIC Engineering Environment/);
     await expectText(page.locator("#detail-content"), /Reads canonical Project/);
+    const basicDriverCard = page.locator(".module-card").filter({hasText:"Niagara Basic Driver Framework (Deprecated)"});
+    await expectText(basicDriverCard, /deprecated/);
+    await expectText(basicDriverCard, /BasicCoalescingWorker/);
+    await expectText(basicDriverCard, /BasicPollScheduler/);
+    await expectText(basicDriverCard, /SerialComm/);
+    await basicDriverCard.locator(".module-open").click();
+    await expectText(page.locator("#detail-content"), /BasicUnsolicitedReceive/);
+    await expectText(page.locator("#detail-content"), /must not port this deprecated framework/i);
+    await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
     const bajaCard = page.locator(".module-card").filter({hasText:"Niagara Platform Foundation"});
     await expectText(bajaCard, /NavRoot/);
     await expectText(bajaCard, /JobService/);
