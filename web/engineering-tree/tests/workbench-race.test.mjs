@@ -212,6 +212,13 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /SearchService/);
     await expectText(page.locator("#detail-content"), /FxQuickSearch/);
     await expectText(page.locator("#detail-content"), /SearchSideBar/);
+    await expectText(page.locator("#detail-content"), /Batch Jobs \/ Device Network Jobs/);
+    await expectText(page.locator("#detail-content"), /batchJob-rt/);
+    await expectText(page.locator("#detail-content"), /BatchJobService/);
+    await expectText(page.locator("#detail-content"), /ForEachDeviceStage/);
+    await expectText(page.locator("#detail-content"), /NetworkBatchAgent/);
+    await expectText(page.locator("#detail-content"), /KeepNExecutionsRetentionPolicy/);
+    await expectText(page.locator("#detail-content"), /KeepNPerDeviceRetentionPolicy/);
     await expectText(page.locator("#detail-content"), /System Database/);
     await expectText(page.locator("#detail-content"), /systemDb-rt/);
     await expectText(page.locator("#detail-content"), /SystemDbService/);
@@ -271,6 +278,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(toolsMenu, /BACnet MS\/TP/);
     await expectText(toolsMenu, /Modbus RTU/);
     await expectText(toolsMenu, /Служба последовательных портов/);
+    await expectText(toolsMenu, /Пакетные задания \/ Batch Jobs/);
     await expectText(toolsMenu, /FBD \/ Wire Sheet/);
     await expectText(toolsMenu, /Program Editor/);
     await expectText(toolsMenu, /Graphics \/ Mnemoschemes/);
@@ -289,6 +297,13 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /TemplateSideBar/);
     await expectText(page.locator("#detail-content"), /TemplateHistoryDialog/);
     await expectText(page.locator("#detail-content"), /TagTable/);
+    await page.locator('[data-menu="tools"]').click();
+    toolsMenu = page.locator('.menu-popup:not([hidden])');
+    await toolsMenu.locator(".menu-command").filter({hasText:"Пакетные задания / Batch Jobs"}).click();
+    await expectText(page.locator("#detail-content"), /batchJob-rt/);
+    await expectText(page.locator("#detail-content"), /ThreadPoolJobQueue/);
+    await expectText(page.locator("#detail-content"), /DeviceNetworkJob/);
+    await expectText(page.locator("#detail-content"), /BatchJobHistoryRecord/);
     await page.locator('[data-menu="tools"]').click();
     toolsMenu = page.locator('.menu-popup:not([hidden])');
     await toolsMenu.locator(".menu-command").filter({hasText:"Словарь тегов"}).click();
