@@ -114,3 +114,9 @@ Raw XML, извлечённые из Library, сохранены в [source-desc
 **Initial normalized graph — partial coverage.** В графе есть 383 зарегистрированных направленных ребра от 26 descriptor records и 98 узлов. 5 descriptor records имеют raw XML в репозитории и машинную сверку в CI; 13 полных списков recovered из прежних пользовательских сообщений; 8 списков остаются частичными и явно помечены `dependenciesComplete: false`. Полнота всех 48+ Niagara профилей ещё не достигнута.
 
 Следующий этап — восстановить и сохранить raw XML для оставшихся профилей из ранее предоставленных материалов, в первую очередь Workbench/Graphics, Modbus, SNMP, BACnet OWS/AWS, History/Alarm/Schedule и Niagara core. Частичные списки расширять только по источнику, не превращать summary в complete.
+
+## 8. Структурированный каталог типов и прав
+
+Помимо графа зависимостей создан отдельный [NIAGARA_DESCRIPTOR_CATALOG_RU.md](./NIAGARA_DESCRIPTOR_CATALOG_RU.md) и JSON [niagara-module-descriptor-catalog.json](./niagara-module-descriptor-catalog.json). Для пяти сохранённых raw XML извлечены **867 типов**, **131 agent mapping**, **15 permission profiles** и **147 Java permission entries**; отдельно сохранены два modulePart в `bacnet-rt` и NRE installation requirement `nre-core-*` в `baja`. Каталог хранит имена/классы типов, `agent/on` mappings, требуемые permissions, профили прав, moduleParts, installation requirements и Git blob SHA исходника.
+
+`baja` содержит исходную строку `name="<<ALL FILES>>"` в FilePermission, из-за чего исходный XML не является well-formed. Исходник оставлен неизменным; catalog помечает `recovery-required`, а CI отдельно проверяет его известное исключение и сравнивает все извлечённые типы/agent mappings/permissions/NRE требования. Это описание Niagara reference, не доказательство готовности AVIC.
