@@ -132,3 +132,24 @@ Implement these as explicit HTML5 page/runtime concepts, not as a Swing clone:
 The source archive is used only as a private analysis reference. Raw BOG/PX, network endpoints, credentials, user names, real point identifiers and station operational values are not copied into the AVIC public repository. The counts and generic component names above are sufficient to define the product model without exposing station configuration.
 
 This archive is historical and site-specific. Its component counts, page names and network mix are not a universal Niagara schema and do not grant AVIC implementation readiness. Readiness remains governed by verified AVIC code, integration and acceptance tests.
+## 7. Проверенный разрыв текущей AVIC Station Tree projection
+
+В проверенной рабочей ветке `work/niagara-workbench-html5` (backend source `avic-engineering-core/src/tree_api.rs` + `station_tree_api.rs`) текущий `TreeNodeKind` включает Project/Applications/Application, FBD folders/pages/blocks/connections, Station, Networks/Network/DriverInstance/Device, Points/Virtual/Derived Points и Discovery Inbox/Observation. `station_tree_api.rs` реально строит под Station `Networks` и `Points`, добавляет Discovery Inbox при наличии observations и переносит FBD под единственную Station. **Он пока не строит Niagara-style `Services`, `Graphics`, `Schedule`, `History`, `Alarms`, `Users/Roles` branches.**
+
+UI icon map дополнен распознаванием service/presentation node kinds, но это только отображение и не создаёт такие узлы в API. Не выдавать icons или меню за интеграцию. Следующая backend работа должна добавить типизированные Rust-owned domain models, persisted resources, API projection, permissions and tests для Station Services, Page/Graphics resources, Schedules, History и Alarms; после этого их можно показывать в Navigator. Не создавать пустые фиктивные папки, если соответствующая модель/API ещё отсутствует.
+
+Целевая форма дерева после появления моделей:
+
+```text
+Project
+└── Application
+    └── Station
+        ├── Services
+        ├── Drivers
+        │   └── Network → Driver → Device → Points
+        ├── FBD
+        ├── Graphics → Pages
+        ├── History
+        ├── Alarms / Events
+        └── Schedules
+```
