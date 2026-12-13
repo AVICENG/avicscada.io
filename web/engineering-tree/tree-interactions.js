@@ -1,0 +1,69 @@
+// Navigator context-menu and clipboard behavior. Selection and tree mutations are injected by tree.js.
+export function createTreeContextMenu({
+  getElement,
+  state,
+  nodePath,
+  selectNode,
+  toggleNode,
+  setStatus
+}) {
+  function hideContextMenu() {
+    const menu = getElement("tree-context-menu");
+    menu.hidden = true;
+    menu.replaceChildren();
+  }
+
+  async function copyText(value) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setStatus("Скопировано в буфер обмена");
+    } catch (_) {
+      const field = document.createElement("textarea");
+      field.value = value;
+      field.style.position = "fixed";
+      field.style.opacity = "0";
+      document.body.append(field);
+      field.select();
+      const copied = document.execCommand("copy");
+      field.remove();
+      setStatus(copied ? "Скопировано в буфер обмена" : "Браузер запретил копирование");
+    }
+  }
+
+  function showContextMenu(node, row, x, y) {
+    const menu = getElement("tree-context-menu");
+    menu.replaceChildren();
+    const addAction = (label, run) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.setAttribute("role", "menuitem");
+      button.textContent = label;
+      button.addEventListener("click", async () => {
+        hideContextMenu();
+        await run();
+      });
+      menu.append(button);
+    };
+
+    addAction("Открыть Property Sheet", () => selectNode(node, row));
+    if (node.has_children) {
+      addAction(
+        state.expanded.has(node.node_id) ? "Свернуть" : "Раскрыть",
+        () => toggleNode(node, row.parentElement, row, row.querySelector(".twisty"))
+      );
+    }
+    const separator = document.createElement("div");
+    separator.className = "menu-separator";
+    menu.append(separator);
+    addAction("Копировать Node ID", () => copyText(node.node_id));
+    addAction("Копировать путь объекта", () => copyText(nodePath(node, state.nodes)));
+
+    menu.hidden = false;
+    const bounds = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(6, Math.min(x || 8, window.innerWidth - bounds.width - 6))}px`;
+    menu.style.top = `${Math.max(6, Math.min(y || 8, window.innerHeight - bounds.height - 6))}px`;
+    menu.querySelector("button")?.focus();
+  }
+
+  return { hideContextMenu, showContextMenu };
+}
