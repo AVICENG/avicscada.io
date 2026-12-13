@@ -1155,3 +1155,48 @@ This implementation uses the existing Project tree search endpoint and its curre
 ## Прямой доступ к каталогу модулей Workbench
 
 Каталог всех зарегистрированных инженерных модулей теперь открывается не только через **Вид → Все модули AVIC SCADA** и сочетание `Ctrl+Shift+M`, но и отдельной кнопкой **Модули** на верхней панели. Кнопка использует то же событие открытия и ту же общую рабочую область; второй каталог или отдельная оболочка не создаются. Браузерная регрессия проверяет наличие всех 50 зарегистрированных карточек, включая Graphics / Mnemoschemes, Users / Roles и Licensing. Карточки отражают заявленный уровень интеграции и не превращают отсутствующие backend/UI операции в фиктивно готовые функции.
+
+
+## Страницы конечного пользователя — Page Authoring & Presentation
+
+В Workbench добавлена отдельная рабочая область **Вид → Редактор и публикация страниц**. Она отделяет инженерную среду от интерфейса оператора и показывает два связанных режима:
+
+- **Редактор страниц** — структура Station pages, будущие SVG/HVAC widgets и Point Bindings.
+- **Просмотр пользователя** — отдельная браузерная оболочка опубликованной страницы: обзор объекта, AHU-мнемосхема, аварии/события и тренды.
+
+Текущий экран — UI-прототип с явно помеченными демонстрационными значениями. Он не подключён к реальному оборудованию и не выдаёт sample values за live Runtime. Команда Publish намеренно отключена до реализации и подключения Rust Publish/Deployment API.
+
+### Целевой производственный контракт
+
+1. Rust Station Model хранит версионируемые Page Definitions: идентификатор, маршрут, layout, widgets, SVG asset refs, typed point bindings, navigation, visibility и revision.
+2. Rust Compiler/Validator проверяет ссылки на точки, типы/единицы, read/write capabilities, отсутствующие assets, права и совместимость Station Artifact.
+3. Publish создаёт неизменяемый versioned Page Bundle внутри Station Artifact; Deployment Manager доставляет его на PC или контроллер.
+4. Station Presentation Runtime обслуживает опубликованные страницы через same-origin HTTPS и авторизованные user sessions; Engineering Workbench для этого не требуется.
+5. Browser renderer получает только опубликованный manifest и разрешённые данные через typed Presentation API. Он не подключается напрямую к BACnet/Modbus и не исполняет инженерную логику.
+6. Point bindings читают Point/Signal Runtime; команды проходят отдельный Rust authorization + validation + command path с audit, interlocks и подтверждением опасных действий.
+7. Alarms, Trends/History и Schedules используют общие Station Services и права пользователя; пользовательские страницы не дублируют эти подсистемы.
+8. PC и JACE-class controller используют один Page Bundle и один runtime contract; ограничения ресурсов контроллера влияют на производительность, но не меняют модель страниц.
+
+### Обязательные границы
+
+- HTML5/JavaScript отвечает за рендеринг и пользовательское взаимодействие.
+- Rust владеет Page Model, binding resolution, authorization, publish, artifact и runtime delivery.
+- C workers выполняют только протокольный I/O; конечный браузер никогда не обращается к ним напрямую.
+- Публикация не равна открытию инженерного редактора: пользовательский URL открывает только опубликованный runtime.
+- Demo preview не является доказательством live bindings, авторизации, публикации или JACE parity.
+
+### Текущее состояние
+
+| Часть | Подтверждённое состояние |
+|---|---|
+| Workbench entry point | Добавлен в View menu |
+| Page list / editor-vs-preview navigation | UI реализован как демонстрационный workspace |
+| End-user browser shell | Демонстрационный экран создан |
+| Live Point Bindings | Не подключены |
+| Page Model persistence / versioning | Не подтверждены |
+| Rust validation / compiler integration | Не подключены |
+| Publish / deployment | Не подключены; кнопка отключена |
+| End-user authentication / RBAC | Не подключены в этой рабочей области |
+| PC / JACE runtime delivery | Не подтверждена |
+
+Процент готовности Presentation Runtime не выставляется: production API, публикация, live bindings и пользовательская авторизация ещё не подтверждены.
