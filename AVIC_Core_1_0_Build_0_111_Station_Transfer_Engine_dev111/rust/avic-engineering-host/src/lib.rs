@@ -291,6 +291,7 @@ impl EngineeringHost {
         .route("/", get(workbench_index))
         .route("/tree.css", get(workbench_stylesheet))
         .route("/tree.js", get(workbench_script))
+        .route("/shell.js", get(workbench_shell_script))
         .layer(middleware::from_fn_with_state(
             HostMiddlewareState {
                 authenticator: self.authenticator.clone(),
@@ -316,6 +317,7 @@ impl EngineeringHost {
 const WORKBENCH_HTML: &str = include_str!("../../../../web/engineering-tree/index.html");
 const WORKBENCH_CSS: &str = include_str!("../../../../web/engineering-tree/tree.css");
 const WORKBENCH_JS: &str = include_str!("../../../../web/engineering-tree/tree.js");
+const WORKBENCH_SHELL_JS: &str = include_str!("../../../../web/engineering-tree/shell.js");
 
 async fn workbench_index() -> Response {
     workbench_asset(WORKBENCH_HTML, "text/html; charset=utf-8")
@@ -327,6 +329,10 @@ async fn workbench_stylesheet() -> Response {
 
 async fn workbench_script() -> Response {
     workbench_asset(WORKBENCH_JS, "text/javascript; charset=utf-8")
+}
+
+async fn workbench_shell_script() -> Response {
+    workbench_asset(WORKBENCH_SHELL_JS, "text/javascript; charset=utf-8")
 }
 
 fn workbench_asset(content: &'static str, content_type: &'static str) -> Response {
