@@ -120,6 +120,7 @@ function selectNode(node,row) {
   document.querySelectorAll(".tree-row.selected").forEach(el=>el.classList.remove("selected"));
   row.classList.add("selected");
   state.selected=node;
+  document.dispatchEvent(new CustomEvent("avic:activate-property-sheet"));
   $("detail-title").textContent=node.display_name;
   $("detail-subtitle").textContent=labelFor(node.kind);
   $("current-path").textContent=nodePath(node,state.nodes);
