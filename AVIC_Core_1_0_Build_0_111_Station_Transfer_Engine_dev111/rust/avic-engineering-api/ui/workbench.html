@@ -1244,6 +1244,157 @@ html,body{background:#252624}
 
 </style>
 
+<style id="avic-zebra-workbench-skin">
+/* AVIC Zebra-inspired Workbench skin — independent implementation.
+   Keeps existing Rust API wiring and interaction handlers intact. */
+:root{
+ --bg:#1b1c1a;--panel:#f8f8f6;--line:#d4d2cc;--ink:#333431;--muted:#77766f;
+ --soft:#ecebe7;--select:#e4e1da;--blue:#55564f;--green:#47765a;
+ --surface-raised:#fff;--surface-header:#eeede9;--surface-work:#f8f8f6;
+ --surface-hover:#eeede9;--surface-selected:#e4e1da;--surface-input:#fff;
+ --accent:#55564f;--accent-soft:#e8e6e0;
+}
+html,body{background:#1b1c1a}
+.shell{background:#1b1c1a;grid-template-rows:48px 42px minmax(0,1fr) 25px;gap:0}
+.top{
+ background:linear-gradient(180deg,#292a27 0%,#20211f 100%);
+ color:#f2f0eb;border:0;border-bottom:1px solid #111210;
+ padding:0 18px;gap:20px;box-shadow:0 2px 8px #0005;z-index:5
+}
+.brand{min-width:170px;gap:10px}.brand strong{color:#f5f3ed;letter-spacing:1.2px;font-size:14px}
+.brand small{color:#aaa9a1}.mark{background:#e8e5dc;color:#252622;border-radius:6px;box-shadow:0 1px 3px #0007}
+.menus{gap:3px}.wb-menu>summary{color:#d9d7d0;padding:7px 10px;border-radius:5px;font-size:12px}
+.wb-menu>summary:hover,.wb-menu[open]>summary{background:#3a3b37;color:#fff}
+.wb-menu-popup{background:#30312e!important;border:1px solid #55564f!important;box-shadow:0 12px 30px #0009!important;border-radius:8px!important;padding:6px!important}
+.wb-menu-popup button,.wb-menu-popup .menu-note{color:#efeee9!important}
+.wb-menu-popup button:hover{background:#e8e6df!important;color:#292a27!important}
+.top-actions button{color:#dedcd5;border:1px solid #4b4c46;border-radius:5px}
+.top-actions button:hover{background:#3b3c37}
+.user-dot{background:#454640;color:#f4f2eb}
+.toolbar{
+ min-height:42px;padding:0 18px;gap:7px;
+ background:linear-gradient(180deg,#343531 0%,#252623 100%);
+ color:#e7e5de;border:0;border-bottom:1px solid #111210;
+ box-shadow:0 4px 12px #0005;z-index:4
+}
+.toolbar .tool-button,.toolbar button{color:#dedcd5;border:0;border-radius:5px;background:transparent}
+.toolbar .tool-button:hover,.toolbar button:hover{background:#484943;color:#fff}
+.toolbar .tool-button svg{stroke:currentColor}
+.toolbar .crumb,.toolbar .locator-caption,.toolbar .locator-context{color:#c0beb6}
+.toolbar input,.toolbar .project-field input{background:#20211f;color:#f1efe9;border:1px solid #55564f;border-radius:5px}
+.toolbar .tool-separator{background:#55564f}
+.body{
+ min-height:0;min-width:0;display:grid;
+ grid-template-columns:minmax(230px,var(--left)) 5px minmax(0,1fr);
+ gap:0;padding:17px 19px 15px;
+ background:
+  radial-gradient(ellipse at 50% 0%,#41423d 0%,#292a27 42%,#1b1c1a 100%);
+ border:0;overflow:hidden
+}
+.body>.left-pane{margin-right:12px}
+.left-pane{
+ --nav-height:55%;
+ display:grid;grid-template-rows:29px minmax(110px,1.15fr) 6px 29px minmax(90px,.85fr);
+ gap:0;min-width:0;min-height:0;overflow:hidden;
+ background:#f7f7f4;border:1px solid #55564f;border-radius:12px;
+ box-shadow:0 9px 24px #0007,0 1px 2px #0008
+}
+.classic-side-head{
+ height:29px;background:linear-gradient(180deg,#f6f5f1,#e5e3dc);
+ border-bottom:1px solid #c9c6bd;color:#383934;
+ padding:0 10px;font-size:11px
+}
+.classic-side-head>span:nth-child(2){color:#77766f}
+.classic-side-head .side-control{color:#5d5e57}
+.classic-side-head .side-control:hover{background:#d9d7cf}
+.classic-nav,.classic-palette{background:#fbfbf9}
+.classic-nav .tree-search,.classic-palette .palette-search{background:#f0efeb;border-color:#d6d4cc}
+.classic-nav .tree-search input,.classic-palette .palette-search input{
+ background:#fff;border:1px solid #cbc9c1;border-radius:4px;color:#333431
+}
+.classic-nav .tree-row{color:#42433e}
+.classic-nav .tree-row:hover{background:#eeede8}
+.classic-nav .tree-row.selected{background:#dedcd4;color:#292a26}
+.classic-nav .tree-row .glyph{color:#696a62}
+.classic-nav .tree-row.selected .glyph{color:#3f403a}
+.classic-palette .palette-type{border-color:#d8d6ce;background:#fff}
+.classic-palette .palette-type-name{color:#44453f}
+.classic-palette .palette-type-id{color:#77766f}
+.nav-palette-splitter,.classic-side-splitter{background:#bcbab2;border-color:#aaa89f}
+.body>.splitter{background:#292a27;border:0;margin-right:12px}
+.body>.splitter:after{left:2px;background:#55564f}
+.body>.splitter:hover,.body>.splitter.dragging{background:#77766f}
+.center{
+ min-width:0;min-height:0;overflow:hidden;position:relative;
+ display:grid;grid-template-rows:38px minmax(120px,1fr) 5px minmax(0,var(--dock-height));
+ background:#f8f8f6;border:1px solid #55564f;border-radius:16px;
+ box-shadow:0 12px 30px #0008,0 2px 4px #0006
+}
+.workspace-tabs{height:38px;background:linear-gradient(#f3f2ee,#e7e6e0);border-bottom:1px solid #c9c7bf;padding-left:8px}
+.workspace-tabs .tab{color:#77766f;border-right:1px solid #d5d3cb;padding:0 15px}
+.workspace-tabs .tab.active{background:#fbfbf9;color:#333431;border-bottom:2px solid #686960}
+.canvas{background:#fbfbf9;color:#333431}
+.welcome-mark{background:#f0efeb;border-color:#d8d6ce;color:#55564f}
+.welcome h1{color:#333431}.welcome p{color:#77766f}
+.quick button{background:#fff;border-color:#d4d2ca;color:#454640;border-radius:6px}
+.quick button:hover{background:#eeede8}
+.selection-view{color:#333431}.selection-view .sub{color:#77766f}
+.dock{background:#f5f4f0;border-top:1px solid #d0cec6}
+.dock-head{background:linear-gradient(#f0efeb,#e5e4de);border-bottom:1px solid #ceccc4}
+.dock-tab{color:#77766f}.dock-tab.active{background:#fbfbf9;color:#343530;box-shadow:inset 0 -2px #66675f}
+.dock-splitter{background:#292a27}.dock-splitter:after{background:#55564f}
+.watch-table th{background:#eeede8;color:#66665f}
+.watch-table td,.watch-table th{border-color:#e0ded7}
+.inspector-section{border-color:#dedcd5}.inspector-title{color:#383934}
+.property .key,.hint{color:#77766f}
+.context-menu{background:#333431;border:1px solid #55564f;border-radius:7px;box-shadow:0 8px 22px #0009}
+.context-menu button{background:#333431;color:#f1f0eb}
+.context-menu button:hover{background:#e9e7e0;color:#333431}
+.status{background:#20211f;color:#c1bfb7;border:0;border-top:1px solid #111210}
+.status .dot{background:#85867d}.status .dot.ok{background:#78a184}
+.tree-search input:focus,.project-field input:focus{border-color:#77786e;box-shadow:0 0 0 2px #77786e22}
+.dm-shell{background:#f8f8f6;color:#333431}
+.dm-toolbar,.dm-table-panel,.dm-advanced{background:#fff;border-color:#d6d4cc}
+.dm-actions button{background:#f7f6f2;border-color:#d4d2ca;color:#454640}
+.dm-actions .dm-primary{background:#e8e6df;border-color:#cbc9c0;color:#353630}
+.dm-table th{background:#efeee9;color:#696960}
+.dm-table tbody tr:hover{background:#f0efea}
+.dm-table tr.selected{background:#e5e3dc!important;color:#343530}
+.dm-result{background:#efeee9;border-color:#d9d7cf;color:#55564f}
+.dm-tab.active{background:#e8e6df;border-color:#d0cec5;color:#383934;box-shadow:inset 0 -2px #686960}
+.dm-tab:hover{background:#efeee9;color:#333431}
+.discovery-panel{background:#fff;border-color:#d6d4cc}
+.discovery-actions button{background:#f1f0eb;color:#44453f}
+.WebShell ::-webkit-scrollbar-thumb{background:#aaa99f}
+.WebShell ::-webkit-scrollbar-thumb:hover{background:#85857b}
+@media(max-width:850px){
+ .body{padding:10px 10px 9px;grid-template-columns:minmax(190px,var(--left)) 5px minmax(0,1fr)}
+ .body>.left-pane{margin-right:8px}.body>.splitter{margin-right:8px}
+}
+@media(max-width:650px){
+ .shell{grid-template-rows:48px 62px minmax(0,1fr) 24px}
+ .body{padding:8px 7px 9px;column-gap:5px}
+ .body>.left-pane{margin-right:0;border-radius:9px}
+ .body>.splitter{display:none}
+ .center{padding:0;border-radius:11px}
+}
+body[data-theme="dark"]{
+ --panel:#292a27;--line:#484943;--ink:#eeede7;--muted:#aaa99f;--soft:#3b3c37;--select:#484943;
+}
+body[data-theme="dark"] .left-pane,body[data-theme="dark"] .center{background:#292a27;border-color:#55564f}
+body[data-theme="dark"] .classic-nav,body[data-theme="dark"] .classic-palette,
+body[data-theme="dark"] .canvas,body[data-theme="dark"] .dock{background:#292a27;color:#eeede7}
+body[data-theme="dark"] .classic-side-head,body[data-theme="dark"] .workspace-tabs,
+body[data-theme="dark"] .dock-head{background:#343531;color:#e5e3dc;border-color:#55564f}
+body[data-theme="dark"] .tree-row{color:#e5e3dc}
+body[data-theme="dark"] .tree-row:hover,body[data-theme="dark"] .tree-row.selected{background:#484943;color:#fff}
+body[data-theme="dark"] .welcome h1,body[data-theme="dark"] .selection-view,
+body[data-theme="dark"] .inspector-title{color:#eeede7}
+body[data-theme="dark"] .welcome p,body[data-theme="dark"] .property .key{color:#aaa99f}
+body[data-theme="dark"] .quick button,body[data-theme="dark"] .context-menu,
+body[data-theme="dark"] .context-menu button{background:#343531;color:#e9e7e0;border-color:#55564f}
+body[data-theme="dark"] .context-menu button:hover{background:#e9e7e0;color:#292a27}
+</style>
 </head>
 <body>
 <div class="shell">
