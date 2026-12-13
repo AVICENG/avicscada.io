@@ -7,7 +7,8 @@ const modules = [
     ["Навигационное дерево","nav","Подключено","Чтение канонической Project / Station / Network / Driver / Device / Point topology через Rust Engineering API.","Открыть Nav"],
     ["Property Sheet","properties","Подключено","Просмотр выбранного объекта и его конфигурации; доступность зависит от типа объекта и прав.","Выбрать объект"],
     ["Inspector","inspector","Подключено","Контекстные сведения о выбранном объекте.","Панель справа"],
-    ["Palette","palette","Каталог ожидает интеграции","Панель предусмотрена в оболочке. Компоненты появятся из Rust Component Registry; фиктивные блоки не отображаются.","Открыть Palette"]
+    ["Palette","palette","Каталог ожидает интеграции","Панель предусмотрена в оболочке. Компоненты появятся из Rust Component Registry; фиктивные блоки не отображаются.","Открыть Palette"],
+    ["Query / Data Explorer","query","Контракт определён","Niagara query-rt описывает типизированный Query API: Extent, Projection, Predicate, Expression, Ordering, Grouping, Having, QueryEngine и CompiledQuery. В AVIC это должен быть Rust Query Engine над канонической моделью; реализация и UI ещё не подключены.","Открыть Query"]
   ]},
   {group:"Станция и инженерные редакторы",items:[
     ["Networks & Drivers","network","Частично подключено","Driver Interface показывает реальные manifest, protocol, transport, devices и physical points. Discovery доступен для поддерживаемых конфигураций. Полный Driver Manager и редактирование конфигурации ещё не подключены.","Открыть Nav"],
@@ -31,6 +32,7 @@ const englishDescriptions = {
   "properties": "Displays the selected object's properties and configuration, subject to object type and permissions.",
   "inspector": "Contextual information about the selected object.",
   "palette": "The dock is present. Components will be supplied by the Rust Component Registry; no placeholder blocks are fabricated.",
+  "query": "Niagara query-rt defines a typed query model: extents, projections, predicates, expressions, ordering, grouping, HAVING and compiled queries. AVIC will implement this in the Rust Query Engine over the canonical model; the engine and UI are not connected yet.",
   "network": "Driver Interface displays real manifests, protocol, transport, devices and physical points. Discovery is available for supported configurations. Full Driver Manager and configuration editing are not connected.",
   "points": "Physical Points are shown in Driver Property Sheet; Station Runtime snapshots are available through a separate read-only request.",
   "fbd": "The HTML5 Wire Sheet is connected to Navigator point selection and displays local point references. The component registry, port validation, compilation and persistence still require the Rust FBD API.",
@@ -93,6 +95,7 @@ function openModules(){
    const button=document.createElement("button");button.type="button";button.className="module-open";
    button.textContent=isRu()?action:({
     "Открыть Nav":"Open Nav","Выбрать объект":"Select object","Панель справа":"Right dock","Открыть Palette":"Open Palette",
+    "Открыть Query":"Open Query",
     "Открыть Station":"Open Station","Контракт Rust → UI":"Rust → UI contract","Открыть Wire Sheet":"Open Wire Sheet","History module":"History module",
     "Schedule module":"Schedule module","Alarm module":"Alarm module","Security module":"Security module",
     "Licensing module":"Licensing module","Deployment module":"Deployment module","Program module":"Program module","AI Gateway":"AI Gateway"
