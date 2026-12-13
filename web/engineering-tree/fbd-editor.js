@@ -132,5 +132,11 @@ function mount(host){
 document.addEventListener("avic:mount-fbd",event=>{if(event.detail?.host)mount(event.detail.host);});
 document.addEventListener("avic:node-selected",event=>{
  state.selectedNode=event.detail?.node||null;
- if(state.host?.isConnected)updateToolbar();
+ if($("fbd-add-point"))updateToolbar();
+});
+
+document.addEventListener("avic:project-changed",()=>{
+ state.selectedNode=null;state.items=[];state.activeId=null;
+ if($("fbd-node-layer")){renderItems();renderInspector(null);}
+ updateToolbar();
 });
