@@ -1,0 +1,6310 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-13",
+  "sourceBaseline": {
+    "niagaraVendor": "Tridium",
+    "niagaraVersion": "4.7.110.x",
+    "referenceDoc": "docs/niagara-workbench/NIAGARA_REFERENCE_RU.md",
+    "rawDescriptorsPreserved": [
+      "docs/niagara-workbench/source-descriptors/bacnet-rt.xml",
+      "docs/niagara-workbench/source-descriptors/bacnet-ux.xml",
+      "docs/niagara-workbench/source-descriptors/bacnet-wb.xml",
+      "docs/niagara-workbench/source-descriptors/baja-rt.xml",
+      "docs/niagara-workbench/source-descriptors/bajaui-wb.xml"
+    ]
+  },
+  "policy": {
+    "edgeDirection": "source_module_requires_target_module",
+    "evidenceClasses": [
+      "raw_xml",
+      "conversation_recovered",
+      "reference_summary"
+    ],
+    "unknownEdgesMustRemainAbsent": true,
+    "partialDependencyListsMustNotBeTreatedAsComplete": true
+  },
+  "modules": [
+    {
+      "id": "bacnet-rt",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.26",
+        "description": "Niagara BACnet Driver",
+        "moduleName": "bacnet",
+        "runtimeProfile": "rt",
+        "releaseDate": "2018-10-09",
+        "buildMillis": "1552670095253"
+      },
+      "source": {
+        "kind": "raw_xml",
+        "path": "docs/niagara-workbench/source-descriptors/bacnet-rt.xml",
+        "sha": "ae4123487cbfc10dc99af6fec5dcfde95dd8c8de",
+        "originalLibraryFileId": "file_0000000066bc821291b2a3747fdf7d9c"
+      },
+      "dependencies": [
+        {
+          "name": "driver-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "history-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "schedule-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "web-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "net-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "backup-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "baja",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platSerial-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platform-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platMstp-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platBacnet-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "control-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bql-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "chart-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "gx-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "alarm-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "entityIo-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "serial-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "file-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "query-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "fox-rt",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": true,
+      "moduleParts": [
+        {
+          "name": "bacnet-wb",
+          "runtimeProfile": "wb"
+        },
+        {
+          "name": "bacnet-ux",
+          "runtimeProfile": "ux"
+        }
+      ],
+      "types": [
+        {
+          "name": "AddArrayElementAction",
+          "class": "com.tridium.bacnet.datatypes.BAddArrayElementAction"
+        },
+        {
+          "name": "AddListElementAction",
+          "class": "com.tridium.bacnet.datatypes.BAddListElementAction"
+        },
+        {
+          "name": "RequestConfig",
+          "class": "com.tridium.bacnet.datatypes.BRequestConfig"
+        },
+        {
+          "name": "ChangeDeviceIdConfig",
+          "class": "com.tridium.bacnet.datatypes.BChangeDeviceIdConfig"
+        },
+        {
+          "name": "DeviceDiscoveryConfig",
+          "class": "com.tridium.bacnet.datatypes.BDeviceDiscoveryConfig"
+        },
+        {
+          "name": "DiscoveryNetworks",
+          "class": "com.tridium.bacnet.datatypes.BDiscoveryNetworks"
+        },
+        {
+          "name": "EventSaver",
+          "class": "com.tridium.bacnet.datatypes.BEventSaver"
+        },
+        {
+          "name": "NcRecipientList",
+          "class": "com.tridium.bacnet.datatypes.BNcRecipientList"
+        },
+        {
+          "name": "NextInstArgs",
+          "class": "com.tridium.bacnet.datatypes.BNextInstArgs"
+        },
+        {
+          "name": "PriorityFilter",
+          "class": "com.tridium.bacnet.datatypes.BPriorityFilter"
+        },
+        {
+          "name": "ReadFileConfig",
+          "class": "com.tridium.bacnet.datatypes.BReadFileConfig"
+        },
+        {
+          "name": "RemoveArrayElementAction",
+          "class": "com.tridium.bacnet.datatypes.BRemoveArrayElementAction"
+        },
+        {
+          "name": "RemoveListElementAction",
+          "class": "com.tridium.bacnet.datatypes.BRemoveListElementAction"
+        },
+        {
+          "name": "SvoSubordinate",
+          "class": "com.tridium.bacnet.datatypes.BSvoSubordinate"
+        },
+        {
+          "name": "TrendEvent",
+          "class": "com.tridium.bacnet.datatypes.BTrendEvent"
+        },
+        {
+          "name": "TimeSynchConfig",
+          "class": "com.tridium.bacnet.datatypes.BTimeSynchConfig"
+        },
+        {
+          "name": "WhoHasConfig",
+          "class": "com.tridium.bacnet.datatypes.BWhoHasConfig"
+        },
+        {
+          "name": "WriteFileConfig",
+          "class": "com.tridium.bacnet.datatypes.BWriteFileConfig"
+        },
+        {
+          "name": "AcknowledgmentFilter",
+          "class": "com.tridium.bacnet.enums.BAcknowledgmentFilter"
+        },
+        {
+          "name": "BacnetMstpBaudRate",
+          "class": "com.tridium.bacnet.enums.BBacnetMstpBaudRate"
+        },
+        {
+          "name": "EventStateFilter",
+          "class": "com.tridium.bacnet.enums.BEventStateFilter"
+        },
+        {
+          "name": "IpDeviceType",
+          "class": "com.tridium.bacnet.enums.BIpDeviceType"
+        },
+        {
+          "name": "BacnetMstpUsageTimeout",
+          "class": "com.tridium.bacnet.enums.BBacnetMstpUsageTimeout"
+        },
+        {
+          "name": "IBacnetTrendLogExt",
+          "class": "com.tridium.bacnet.history.BIBacnetTrendLogExt"
+        },
+        {
+          "name": "BacnetHistoryDeviceExt",
+          "class": "com.tridium.bacnet.history.BBacnetHistoryDeviceExt"
+        },
+        {
+          "name": "AbstractBacnetHistory",
+          "class": "com.tridium.bacnet.history.BAbstractBacnetHistory"
+        },
+        {
+          "name": "BacnetHistoryImport",
+          "class": "com.tridium.bacnet.history.BBacnetHistoryImport"
+        },
+        {
+          "name": "BacnetBooleanCovTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetBooleanCovTrendLogExt"
+        },
+        {
+          "name": "BacnetBooleanIntervalTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetBooleanIntervalTrendLogExt"
+        },
+        {
+          "name": "BacnetBooleanTrendRecord",
+          "class": "com.tridium.bacnet.history.BBacnetBooleanTrendRecord"
+        },
+        {
+          "name": "BacnetNumericCovTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetNumericCovTrendLogExt"
+        },
+        {
+          "name": "BacnetNumericIntervalTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetNumericIntervalTrendLogExt"
+        },
+        {
+          "name": "BacnetNumericTrendRecord",
+          "class": "com.tridium.bacnet.history.BBacnetNumericTrendRecord"
+        },
+        {
+          "name": "BacnetEnumCovTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetEnumCovTrendLogExt"
+        },
+        {
+          "name": "BacnetEnumIntervalTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetEnumIntervalTrendLogExt"
+        },
+        {
+          "name": "BacnetEnumTrendRecord",
+          "class": "com.tridium.bacnet.history.BBacnetEnumTrendRecord"
+        },
+        {
+          "name": "BacnetStringCovTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetStringCovTrendLogExt"
+        },
+        {
+          "name": "BacnetStringIntervalTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetStringIntervalTrendLogExt"
+        },
+        {
+          "name": "BacnetStringTrendRecord",
+          "class": "com.tridium.bacnet.history.BBacnetStringTrendRecord"
+        },
+        {
+          "name": "BacnetTrendLogAlarmSourceExt",
+          "class": "com.tridium.bacnet.history.BBacnetTrendLogAlarmSourceExt"
+        },
+        {
+          "name": "BacnetTrendRecord",
+          "class": "com.tridium.bacnet.history.BBacnetTrendRecord"
+        },
+        {
+          "name": "BacnetActivePeriod",
+          "class": "com.tridium.bacnet.history.BBacnetActivePeriod"
+        },
+        {
+          "name": "BacnetTrendLogMultipleImport",
+          "class": "com.tridium.bacnet.history.BBacnetTrendLogMultipleImport"
+        },
+        {
+          "name": "BacnetNumericTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetNumericTrendLogExt"
+        },
+        {
+          "name": "BacnetStringTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetStringTrendLogExt"
+        },
+        {
+          "name": "BacnetBooleanTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetBooleanTrendLogExt"
+        },
+        {
+          "name": "BacnetEnumTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetEnumTrendLogExt"
+        },
+        {
+          "name": "BacnetNumericTrendLogRemoteExt",
+          "class": "com.tridium.bacnet.history.BBacnetNumericTrendLogRemoteExt"
+        },
+        {
+          "name": "BacnetTrendLogRemoteExt",
+          "class": "com.tridium.bacnet.history.BBacnetTrendLogRemoteExt"
+        },
+        {
+          "name": "BacnetStringTrendLogRemoteExt",
+          "class": "com.tridium.bacnet.history.BBacnetStringTrendLogRemoteExt"
+        },
+        {
+          "name": "BacnetBooleanTrendLogRemoteExt",
+          "class": "com.tridium.bacnet.history.BBacnetBooleanTrendLogRemoteExt"
+        },
+        {
+          "name": "BacnetEnumTrendLogRemoteExt",
+          "class": "com.tridium.bacnet.history.BBacnetEnumTrendLogRemoteExt"
+        },
+        {
+          "name": "BacnetBitStringTrendLogExt",
+          "class": "com.tridium.bacnet.history.BBacnetBitStringTrendLogExt"
+        },
+        {
+          "name": "BacnetBitStringTrendRecord",
+          "class": "com.tridium.bacnet.history.BBacnetBitStringTrendRecord"
+        },
+        {
+          "name": "BacnetBitStringTrendLogRemoteExt",
+          "class": "com.tridium.bacnet.history.BBacnetBitStringTrendLogRemoteExt"
+        },
+        {
+          "name": "BacnetDiscoverJob",
+          "class": "com.tridium.bacnet.job.BBacnetDiscoverJob"
+        },
+        {
+          "name": "BacnetDiscoverConfigJob",
+          "class": "com.tridium.bacnet.job.BBacnetDiscoverConfigJob"
+        },
+        {
+          "name": "BacnetDiscoverDevicesJob",
+          "class": "com.tridium.bacnet.job.BBacnetDiscoverDevicesJob"
+        },
+        {
+          "name": "BacnetDiscoverPointsJob",
+          "class": "com.tridium.bacnet.job.BBacnetDiscoverPointsJob"
+        },
+        {
+          "name": "BacnetDiscoverSchedulesJob",
+          "class": "com.tridium.bacnet.job.BBacnetDiscoverSchedulesJob"
+        },
+        {
+          "name": "BacnetDiscoverTrendLogsJob",
+          "class": "com.tridium.bacnet.job.BBacnetDiscoverTrendLogsJob"
+        },
+        {
+          "name": "BacnetScheduleTypeChangeJob",
+          "class": "com.tridium.bacnet.job.BBacnetScheduleTypeChangeJob"
+        },
+        {
+          "name": "ChangeDeviceIdJob",
+          "class": "com.tridium.bacnet.job.BChangeDeviceIdJob"
+        },
+        {
+          "name": "DeviceManagerJob",
+          "class": "com.tridium.bacnet.job.BDeviceManagerJob"
+        },
+        {
+          "name": "DiscoveryConfig",
+          "class": "com.tridium.bacnet.job.BDiscoveryConfig"
+        },
+        {
+          "name": "DiscoveryDevice",
+          "class": "com.tridium.bacnet.job.BDiscoveryDevice"
+        },
+        {
+          "name": "DiscoveryLog",
+          "class": "com.tridium.bacnet.job.BDiscoveryLog"
+        },
+        {
+          "name": "DiscoveryPoint",
+          "class": "com.tridium.bacnet.job.BDiscoveryPoint"
+        },
+        {
+          "name": "DiscoveryPointTable",
+          "class": "com.tridium.bacnet.job.BDiscoveryPointTable"
+        },
+        {
+          "name": "DiscoverySchedule",
+          "class": "com.tridium.bacnet.job.BDiscoverySchedule"
+        },
+        {
+          "name": "TimeSynchJob",
+          "class": "com.tridium.bacnet.job.BTimeSynchJob"
+        },
+        {
+          "name": "WhoHasJob",
+          "class": "com.tridium.bacnet.job.BWhoHasJob"
+        },
+        {
+          "name": "BacnetScheduleDeviceExt",
+          "class": "com.tridium.bacnet.schedule.BBacnetScheduleDeviceExt"
+        },
+        {
+          "name": "BacnetScheduleExport",
+          "class": "com.tridium.bacnet.schedule.BBacnetScheduleExport"
+        },
+        {
+          "name": "BacnetScheduleImportExt",
+          "class": "com.tridium.bacnet.schedule.BBacnetScheduleImportExt"
+        },
+        {
+          "name": "BacnetChangeTypeParm",
+          "class": "com.tridium.bacnet.schedule.BBacnetChangeTypeParm"
+        },
+        {
+          "name": "BacnetClientLayer",
+          "class": "com.tridium.bacnet.stack.client.BBacnetClientLayer"
+        },
+        {
+          "name": "ClientDebugListener",
+          "class": "com.tridium.bacnet.stack.client.BClientDebugListener"
+        },
+        {
+          "name": "BacnetEthernetLinkLayer",
+          "class": "com.tridium.bacnet.stack.link.ethernet.BBacnetEthernetLinkLayer"
+        },
+        {
+          "name": "BacnetIpLinkLayer",
+          "class": "com.tridium.bacnet.stack.link.ip.BBacnetIpLinkLayer"
+        },
+        {
+          "name": "BdtEntry",
+          "class": "com.tridium.bacnet.stack.link.ip.BBdtEntry"
+        },
+        {
+          "name": "BroadcastDistributionTable",
+          "class": "com.tridium.bacnet.stack.link.ip.BBroadcastDistributionTable"
+        },
+        {
+          "name": "FdtEntry",
+          "class": "com.tridium.bacnet.stack.link.ip.BFdtEntry"
+        },
+        {
+          "name": "ForeignDeviceTable",
+          "class": "com.tridium.bacnet.stack.link.ip.BForeignDeviceTable"
+        },
+        {
+          "name": "ForeignDeviceRegistration",
+          "class": "com.tridium.bacnet.stack.link.ip.BForeignDeviceRegistration"
+        },
+        {
+          "name": "BacnetMstpLinkLayer",
+          "class": "com.tridium.bacnet.stack.link.mstp.BBacnetMstpLinkLayer"
+        },
+        {
+          "name": "BacnetLinkLayer",
+          "class": "com.tridium.bacnet.stack.link.BBacnetLinkLayer"
+        },
+        {
+          "name": "LinkLayerChoice",
+          "class": "com.tridium.bacnet.stack.link.BLinkLayerChoice"
+        },
+        {
+          "name": "BacnetNetworkLayer",
+          "class": "com.tridium.bacnet.stack.network.BBacnetNetworkLayer"
+        },
+        {
+          "name": "BacnetRouterEntry",
+          "class": "com.tridium.bacnet.stack.network.BBacnetRouterEntry"
+        },
+        {
+          "name": "BacnetRouterTable",
+          "class": "com.tridium.bacnet.stack.network.BBacnetRouterTable"
+        },
+        {
+          "name": "NetworkPort",
+          "class": "com.tridium.bacnet.stack.network.BNetworkPort"
+        },
+        {
+          "name": "NetworkPriority",
+          "class": "com.tridium.bacnet.stack.network.BNetworkPriority"
+        },
+        {
+          "name": "RouterStatus",
+          "class": "com.tridium.bacnet.stack.network.BRouterStatus"
+        },
+        {
+          "name": "BacnetServerLayer",
+          "class": "com.tridium.bacnet.stack.server.BBacnetServerLayer"
+        },
+        {
+          "name": "EventHandler",
+          "class": "com.tridium.bacnet.stack.server.BEventHandler"
+        },
+        {
+          "name": "BacnetExportFolder",
+          "class": "com.tridium.bacnet.stack.server.BBacnetExportFolder"
+        },
+        {
+          "name": "BacnetExportTable",
+          "class": "com.tridium.bacnet.stack.server.BBacnetExportTable"
+        },
+        {
+          "name": "HashedEventBuffer",
+          "class": "com.tridium.bacnet.stack.server.BHashedEventBuffer"
+        },
+        {
+          "name": "IBacnetExportFolder",
+          "class": "com.tridium.bacnet.stack.server.BIBacnetExportFolder"
+        },
+        {
+          "name": "BacnetTransportLayer",
+          "class": "com.tridium.bacnet.stack.transport.BBacnetTransportLayer"
+        },
+        {
+          "name": "BacnetMultiPoll",
+          "class": "com.tridium.bacnet.stack.BBacnetMultiPoll"
+        },
+        {
+          "name": "BacnetPoll",
+          "class": "com.tridium.bacnet.stack.BBacnetPoll"
+        },
+        {
+          "name": "BacnetStack",
+          "class": "com.tridium.bacnet.stack.BBacnetStack"
+        },
+        {
+          "name": "BacnetPollOrder",
+          "class": "com.tridium.bacnet.stack.BBacnetPollOrder"
+        },
+        {
+          "name": "BacnetOrdScheme",
+          "class": "com.tridium.bacnet.BBacnetOrdScheme"
+        },
+        {
+          "name": "BacnetAlarmDeviceExt",
+          "class": "javax.baja.bacnet.alarm.BBacnetAlarmDeviceExt"
+        },
+        {
+          "name": "BacnetEventProcessor",
+          "class": "javax.baja.bacnet.alarm.BBacnetEventProcessor"
+        },
+        {
+          "name": "IBacnetConfigFolder",
+          "class": "javax.baja.bacnet.config.BIBacnetConfigFolder"
+        },
+        {
+          "name": "BacnetConfigDeviceExt",
+          "class": "javax.baja.bacnet.config.BBacnetConfigDeviceExt"
+        },
+        {
+          "name": "BacnetConfigFolder",
+          "class": "javax.baja.bacnet.config.BBacnetConfigFolder"
+        },
+        {
+          "name": "BacnetDeviceObject",
+          "class": "javax.baja.bacnet.config.BBacnetDeviceObject"
+        },
+        {
+          "name": "BacnetAnalog",
+          "class": "javax.baja.bacnet.config.BBacnetAnalog"
+        },
+        {
+          "name": "BacnetAnalogInput",
+          "class": "javax.baja.bacnet.config.BBacnetAnalogInput"
+        },
+        {
+          "name": "BacnetAnalogOutput",
+          "class": "javax.baja.bacnet.config.BBacnetAnalogOutput"
+        },
+        {
+          "name": "BacnetAnalogValue",
+          "class": "javax.baja.bacnet.config.BBacnetAnalogValue"
+        },
+        {
+          "name": "BacnetAveraging",
+          "class": "javax.baja.bacnet.config.BBacnetAveraging"
+        },
+        {
+          "name": "BacnetBinary",
+          "class": "javax.baja.bacnet.config.BBacnetBinary"
+        },
+        {
+          "name": "BacnetBinaryInput",
+          "class": "javax.baja.bacnet.config.BBacnetBinaryInput"
+        },
+        {
+          "name": "BacnetBinaryOutput",
+          "class": "javax.baja.bacnet.config.BBacnetBinaryOutput"
+        },
+        {
+          "name": "BacnetBinaryValue",
+          "class": "javax.baja.bacnet.config.BBacnetBinaryValue"
+        },
+        {
+          "name": "BacnetCalendar",
+          "class": "javax.baja.bacnet.config.BBacnetCalendar"
+        },
+        {
+          "name": "BacnetEventEnrollment",
+          "class": "javax.baja.bacnet.config.BBacnetEventEnrollment"
+        },
+        {
+          "name": "BacnetFile",
+          "class": "javax.baja.bacnet.config.BBacnetFile"
+        },
+        {
+          "name": "BacnetGroup",
+          "class": "javax.baja.bacnet.config.BBacnetGroup"
+        },
+        {
+          "name": "BacnetLoop",
+          "class": "javax.baja.bacnet.config.BBacnetLoop"
+        },
+        {
+          "name": "BacnetMultistate",
+          "class": "javax.baja.bacnet.config.BBacnetMultistate"
+        },
+        {
+          "name": "BacnetMultistateInput",
+          "class": "javax.baja.bacnet.config.BBacnetMultistateInput"
+        },
+        {
+          "name": "BacnetMultistateOutput",
+          "class": "javax.baja.bacnet.config.BBacnetMultistateOutput"
+        },
+        {
+          "name": "BacnetMultistateValue",
+          "class": "javax.baja.bacnet.config.BBacnetMultistateValue"
+        },
+        {
+          "name": "BacnetNotificationClass",
+          "class": "javax.baja.bacnet.config.BBacnetNotificationClass"
+        },
+        {
+          "name": "BacnetProgram",
+          "class": "javax.baja.bacnet.config.BBacnetProgram"
+        },
+        {
+          "name": "BacnetSchedule",
+          "class": "javax.baja.bacnet.config.BBacnetSchedule"
+        },
+        {
+          "name": "BacnetTrendLog",
+          "class": "javax.baja.bacnet.config.BBacnetTrendLog"
+        },
+        {
+          "name": "BacnetTrendLogMultiple",
+          "class": "javax.baja.bacnet.config.BBacnetTrendLogMultiple"
+        },
+        {
+          "name": "IBacnetDataType",
+          "class": "javax.baja.bacnet.datatypes.BIBacnetDataType"
+        },
+        {
+          "name": "BacnetBitString",
+          "class": "javax.baja.bacnet.datatypes.BBacnetBitString"
+        },
+        {
+          "name": "BacnetDate",
+          "class": "javax.baja.bacnet.datatypes.BBacnetDate"
+        },
+        {
+          "name": "BacnetNull",
+          "class": "javax.baja.bacnet.datatypes.BBacnetNull"
+        },
+        {
+          "name": "BacnetObjectIdentifier",
+          "class": "javax.baja.bacnet.datatypes.BBacnetObjectIdentifier"
+        },
+        {
+          "name": "BacnetOctetString",
+          "class": "javax.baja.bacnet.datatypes.BBacnetOctetString"
+        },
+        {
+          "name": "BacnetTime",
+          "class": "javax.baja.bacnet.datatypes.BBacnetTime"
+        },
+        {
+          "name": "BacnetUnsigned",
+          "class": "javax.baja.bacnet.datatypes.BBacnetUnsigned"
+        },
+        {
+          "name": "BacnetAddress",
+          "class": "javax.baja.bacnet.datatypes.BBacnetAddress"
+        },
+        {
+          "name": "BacnetAddressBinding",
+          "class": "javax.baja.bacnet.datatypes.BBacnetAddressBinding"
+        },
+        {
+          "name": "BacnetArray",
+          "class": "javax.baja.bacnet.datatypes.BBacnetArray"
+        },
+        {
+          "name": "BacnetClientCov",
+          "class": "javax.baja.bacnet.datatypes.BBacnetClientCov"
+        },
+        {
+          "name": "BacnetCovSubscription",
+          "class": "javax.baja.bacnet.datatypes.BBacnetCovSubscription"
+        },
+        {
+          "name": "BacnetDailySchedule",
+          "class": "javax.baja.bacnet.datatypes.BBacnetDailySchedule"
+        },
+        {
+          "name": "BacnetDateRange",
+          "class": "javax.baja.bacnet.datatypes.BBacnetDateRange"
+        },
+        {
+          "name": "BacnetDateTime",
+          "class": "javax.baja.bacnet.datatypes.BBacnetDateTime"
+        },
+        {
+          "name": "BacnetDestination",
+          "class": "javax.baja.bacnet.datatypes.BBacnetDestination"
+        },
+        {
+          "name": "BacnetDeviceObjectPropertyReference",
+          "class": "javax.baja.bacnet.datatypes.BBacnetDeviceObjectPropertyReference"
+        },
+        {
+          "name": "BacnetDeviceObjectReference",
+          "class": "javax.baja.bacnet.datatypes.BBacnetDeviceObjectReference"
+        },
+        {
+          "name": "ErrorType",
+          "class": "javax.baja.bacnet.datatypes.BErrorType"
+        },
+        {
+          "name": "BacnetListOf",
+          "class": "javax.baja.bacnet.datatypes.BBacnetListOf"
+        },
+        {
+          "name": "BacnetLogMultipleRecord",
+          "class": "javax.baja.bacnet.datatypes.BBacnetLogMultipleRecord"
+        },
+        {
+          "name": "BacnetLogRecord",
+          "class": "javax.baja.bacnet.datatypes.BBacnetLogRecord"
+        },
+        {
+          "name": "BacnetObjectPropertyReference",
+          "class": "javax.baja.bacnet.datatypes.BBacnetObjectPropertyReference"
+        },
+        {
+          "name": "BacnetPrescale",
+          "class": "javax.baja.bacnet.datatypes.BBacnetPrescale"
+        },
+        {
+          "name": "BacnetPropertyReference",
+          "class": "javax.baja.bacnet.datatypes.BBacnetPropertyReference"
+        },
+        {
+          "name": "BacnetPropertyValue",
+          "class": "javax.baja.bacnet.datatypes.BBacnetPropertyValue"
+        },
+        {
+          "name": "BacnetRecipientProcess",
+          "class": "javax.baja.bacnet.datatypes.BBacnetRecipientProcess"
+        },
+        {
+          "name": "BacnetSetpointReference",
+          "class": "javax.baja.bacnet.datatypes.BBacnetSetpointReference"
+        },
+        {
+          "name": "BacnetSpecialEvent",
+          "class": "javax.baja.bacnet.datatypes.BBacnetSpecialEvent"
+        },
+        {
+          "name": "BacnetTimeValue",
+          "class": "javax.baja.bacnet.datatypes.BBacnetTimeValue"
+        },
+        {
+          "name": "ReadAccessResult",
+          "class": "javax.baja.bacnet.datatypes.BReadAccessResult"
+        },
+        {
+          "name": "ReadAccessSpecification",
+          "class": "javax.baja.bacnet.datatypes.BReadAccessSpecification"
+        },
+        {
+          "name": "ReadPropertyResult",
+          "class": "javax.baja.bacnet.datatypes.BReadPropertyResult"
+        },
+        {
+          "name": "BacnetGroupChannelValue",
+          "class": "javax.baja.bacnet.datatypes.BBacnetGroupChannelValue"
+        },
+        {
+          "name": "BacnetLightingCommand",
+          "class": "javax.baja.bacnet.datatypes.BBacnetLightingCommand"
+        },
+        {
+          "name": "BacnetAny",
+          "class": "javax.baja.bacnet.datatypes.BBacnetAny"
+        },
+        {
+          "name": "BacnetCalendarEntry",
+          "class": "javax.baja.bacnet.datatypes.BBacnetCalendarEntry"
+        },
+        {
+          "name": "BacnetEventParameter",
+          "class": "javax.baja.bacnet.datatypes.BBacnetEventParameter"
+        },
+        {
+          "name": "BacnetPriorityValue",
+          "class": "javax.baja.bacnet.datatypes.BBacnetPriorityValue"
+        },
+        {
+          "name": "BacnetPropertyStates",
+          "class": "javax.baja.bacnet.datatypes.BBacnetPropertyStates"
+        },
+        {
+          "name": "BacnetRecipient",
+          "class": "javax.baja.bacnet.datatypes.BBacnetRecipient"
+        },
+        {
+          "name": "BacnetScale",
+          "class": "javax.baja.bacnet.datatypes.BBacnetScale"
+        },
+        {
+          "name": "BacnetTimeStamp",
+          "class": "javax.baja.bacnet.datatypes.BBacnetTimeStamp"
+        },
+        {
+          "name": "BacnetOptionalCharacterString",
+          "class": "javax.baja.bacnet.datatypes.BBacnetOptionalCharacterString"
+        },
+        {
+          "name": "BacnetChannelValue",
+          "class": "javax.baja.bacnet.datatypes.BBacnetChannelValue"
+        },
+        {
+          "name": "BacnetFaultParameter",
+          "class": "javax.baja.bacnet.datatypes.BBacnetFaultParameter"
+        },
+        {
+          "name": "ExtensibleEnumList",
+          "class": "javax.baja.bacnet.enums.BExtensibleEnumList"
+        },
+        {
+          "name": "BacnetAction",
+          "class": "javax.baja.bacnet.enums.BBacnetAction"
+        },
+        {
+          "name": "BacnetBackupState",
+          "class": "javax.baja.bacnet.enums.BBacnetBackupState"
+        },
+        {
+          "name": "BacnetBinaryPv",
+          "class": "javax.baja.bacnet.enums.BBacnetBinaryPv"
+        },
+        {
+          "name": "BacnetFileAccessMethod",
+          "class": "javax.baja.bacnet.enums.BBacnetFileAccessMethod"
+        },
+        {
+          "name": "BacnetNodeType",
+          "class": "javax.baja.bacnet.enums.BBacnetNodeType"
+        },
+        {
+          "name": "BacnetNotifyType",
+          "class": "javax.baja.bacnet.enums.BBacnetNotifyType"
+        },
+        {
+          "name": "BacnetPolarity",
+          "class": "javax.baja.bacnet.enums.BBacnetPolarity"
+        },
+        {
+          "name": "BacnetSegmentation",
+          "class": "javax.baja.bacnet.enums.BBacnetSegmentation"
+        },
+        {
+          "name": "BacnetFaultType",
+          "class": "javax.baja.bacnet.enums.BBacnetFaultType"
+        },
+        {
+          "name": "BacnetAbortReason",
+          "class": "javax.baja.bacnet.enums.BBacnetAbortReason"
+        },
+        {
+          "name": "BacnetDeviceStatus",
+          "class": "javax.baja.bacnet.enums.BBacnetDeviceStatus"
+        },
+        {
+          "name": "BacnetEngineeringUnits",
+          "class": "javax.baja.bacnet.enums.BBacnetEngineeringUnits"
+        },
+        {
+          "name": "BacnetErrorClass",
+          "class": "javax.baja.bacnet.enums.BBacnetErrorClass"
+        },
+        {
+          "name": "BacnetErrorCode",
+          "class": "javax.baja.bacnet.enums.BBacnetErrorCode"
+        },
+        {
+          "name": "BacnetEventState",
+          "class": "javax.baja.bacnet.enums.BBacnetEventState"
+        },
+        {
+          "name": "BacnetEventType",
+          "class": "javax.baja.bacnet.enums.BBacnetEventType"
+        },
+        {
+          "name": "BacnetLifeSafetyMode",
+          "class": "javax.baja.bacnet.enums.BBacnetLifeSafetyMode"
+        },
+        {
+          "name": "BacnetLifeSafetyOperation",
+          "class": "javax.baja.bacnet.enums.BBacnetLifeSafetyOperation"
+        },
+        {
+          "name": "BacnetLifeSafetyState",
+          "class": "javax.baja.bacnet.enums.BBacnetLifeSafetyState"
+        },
+        {
+          "name": "BacnetLoggingType",
+          "class": "javax.baja.bacnet.enums.BBacnetLoggingType"
+        },
+        {
+          "name": "BacnetMaintenance",
+          "class": "javax.baja.bacnet.enums.BBacnetMaintenance"
+        },
+        {
+          "name": "BacnetObjectType",
+          "class": "javax.baja.bacnet.enums.BBacnetObjectType"
+        },
+        {
+          "name": "BacnetProgramState",
+          "class": "javax.baja.bacnet.enums.BBacnetProgramState"
+        },
+        {
+          "name": "BacnetProgramError",
+          "class": "javax.baja.bacnet.enums.BBacnetProgramError"
+        },
+        {
+          "name": "BacnetProgramRequest",
+          "class": "javax.baja.bacnet.enums.BBacnetProgramRequest"
+        },
+        {
+          "name": "BacnetPropertyIdentifier",
+          "class": "javax.baja.bacnet.enums.BBacnetPropertyIdentifier"
+        },
+        {
+          "name": "BacnetRejectReason",
+          "class": "javax.baja.bacnet.enums.BBacnetRejectReason"
+        },
+        {
+          "name": "BacnetReliability",
+          "class": "javax.baja.bacnet.enums.BBacnetReliability"
+        },
+        {
+          "name": "BacnetRestartReason",
+          "class": "javax.baja.bacnet.enums.BBacnetRestartReason"
+        },
+        {
+          "name": "BacnetSilencedState",
+          "class": "javax.baja.bacnet.enums.BBacnetSilencedState"
+        },
+        {
+          "name": "BacnetVtClass",
+          "class": "javax.baja.bacnet.enums.BBacnetVtClass"
+        },
+        {
+          "name": "BacnetWriteStatus",
+          "class": "javax.baja.bacnet.enums.BBacnetWriteStatus"
+        },
+        {
+          "name": "BacnetCommControl",
+          "class": "javax.baja.bacnet.enums.BBacnetCommControl"
+        },
+        {
+          "name": "BacnetReinitializedDeviceState",
+          "class": "javax.baja.bacnet.enums.BBacnetReinitializedDeviceState"
+        },
+        {
+          "name": "CharacterSetEncoding",
+          "class": "javax.baja.bacnet.enums.BCharacterSetEncoding"
+        },
+        {
+          "name": "BacnetLightingInProgress",
+          "class": "javax.baja.bacnet.enums.lighting.BBacnetLightingInProgress"
+        },
+        {
+          "name": "BacnetLightingOperation",
+          "class": "javax.baja.bacnet.enums.lighting.BBacnetLightingOperation"
+        },
+        {
+          "name": "BacnetLightingTransition",
+          "class": "javax.baja.bacnet.enums.lighting.BBacnetLightingTransition"
+        },
+        {
+          "name": "LocalBacnetDevice",
+          "class": "javax.baja.bacnet.export.BLocalBacnetDevice"
+        },
+        {
+          "name": "IBacnetExportObject",
+          "class": "javax.baja.bacnet.export.BIBacnetExportObject"
+        },
+        {
+          "name": "IBacnetCovSource",
+          "class": "javax.baja.bacnet.export.BIBacnetCovSource"
+        },
+        {
+          "name": "BacnetEventSource",
+          "class": "javax.baja.bacnet.export.BBacnetEventSource"
+        },
+        {
+          "name": "BacnetPointDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetPointDescriptor"
+        },
+        {
+          "name": "BacnetAnalogPointDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetAnalogPointDescriptor"
+        },
+        {
+          "name": "BacnetAnalogWritableDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetAnalogWritableDescriptor"
+        },
+        {
+          "name": "BacnetBinaryPointDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetBinaryPointDescriptor"
+        },
+        {
+          "name": "BacnetBinaryWritableDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetBinaryWritableDescriptor"
+        },
+        {
+          "name": "BacnetMultiStatePointDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetMultiStatePointDescriptor"
+        },
+        {
+          "name": "BacnetMultiStateWritableDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetMultiStateWritableDescriptor"
+        },
+        {
+          "name": "BacnetScheduleDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetScheduleDescriptor"
+        },
+        {
+          "name": "OutOfServiceExt",
+          "class": "javax.baja.bacnet.export.BOutOfServiceExt"
+        },
+        {
+          "name": "BacnetRemoteUnsignedPropertyExt",
+          "class": "javax.baja.bacnet.export.extensions.BBacnetRemoteUnsignedPropertyExt"
+        },
+        {
+          "name": "BacnetUnsignedPropertyExt",
+          "class": "javax.baja.bacnet.export.extensions.BBacnetUnsignedPropertyExt"
+        },
+        {
+          "name": "BacnetIntegerValueDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetIntegerValueDescriptor"
+        },
+        {
+          "name": "BacnetIntegerValuePrioritizedDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetIntegerValuePrioritizedDescriptor"
+        },
+        {
+          "name": "BacnetPositiveIntegerValueDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetPositiveIntegerValueDescriptor"
+        },
+        {
+          "name": "BacnetPositiveIntegerValuePrioritizedDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetPositiveIntegerValuePrioritizedDescriptor"
+        },
+        {
+          "name": "BacnetCharacterStringDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetCharacterStringDescriptor"
+        },
+        {
+          "name": "BacnetAnalogInputDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetAnalogInputDescriptor"
+        },
+        {
+          "name": "BacnetAnalogOutputDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetAnalogOutputDescriptor"
+        },
+        {
+          "name": "BacnetAnalogValueDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetAnalogValueDescriptor"
+        },
+        {
+          "name": "BacnetAnalogValuePrioritizedDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetAnalogValuePrioritizedDescriptor"
+        },
+        {
+          "name": "BacnetLargeAnalogValueDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetLargeAnalogValueDescriptor"
+        },
+        {
+          "name": "BacnetLargeAnalogValuePrioritizedDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetLargeAnalogValuePrioritizedDescriptor"
+        },
+        {
+          "name": "BacnetBinaryInputDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetBinaryInputDescriptor"
+        },
+        {
+          "name": "BacnetBinaryOutputDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetBinaryOutputDescriptor"
+        },
+        {
+          "name": "BacnetBinaryValueDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetBinaryValueDescriptor"
+        },
+        {
+          "name": "BacnetBinaryValuePrioritizedDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetBinaryValuePrioritizedDescriptor"
+        },
+        {
+          "name": "BacnetLoopDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetLoopDescriptor"
+        },
+        {
+          "name": "BacnetMultiStateInputDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetMultiStateInputDescriptor"
+        },
+        {
+          "name": "BacnetMultiStateOutputDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetMultiStateOutputDescriptor"
+        },
+        {
+          "name": "BacnetMultiStateValueDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetMultiStateValueDescriptor"
+        },
+        {
+          "name": "BacnetMultiStateValuePrioritizedDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetMultiStateValuePrioritizedDescriptor"
+        },
+        {
+          "name": "BacnetNotificationClassDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetNotificationClassDescriptor"
+        },
+        {
+          "name": "BacnetFileDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetFileDescriptor"
+        },
+        {
+          "name": "BacnetCalendarDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetCalendarDescriptor"
+        },
+        {
+          "name": "BacnetBooleanScheduleDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetBooleanScheduleDescriptor"
+        },
+        {
+          "name": "BacnetNumericScheduleDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetNumericScheduleDescriptor"
+        },
+        {
+          "name": "BacnetEnumScheduleDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetEnumScheduleDescriptor"
+        },
+        {
+          "name": "BacnetStringScheduleDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetStringScheduleDescriptor"
+        },
+        {
+          "name": "BacnetNiagaraHistoryDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetNiagaraHistoryDescriptor"
+        },
+        {
+          "name": "BacnetTrendLogDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetTrendLogDescriptor"
+        },
+        {
+          "name": "BacnetEventEnrollmentDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetEventEnrollmentDescriptor"
+        },
+        {
+          "name": "BacnetComm",
+          "class": "javax.baja.bacnet.io.BBacnetComm"
+        },
+        {
+          "name": "BacnetProxyExt",
+          "class": "javax.baja.bacnet.point.BBacnetProxyExt"
+        },
+        {
+          "name": "BacnetPointDeviceExt",
+          "class": "javax.baja.bacnet.point.BBacnetPointDeviceExt"
+        },
+        {
+          "name": "BacnetPointFolder",
+          "class": "javax.baja.bacnet.point.BBacnetPointFolder"
+        },
+        {
+          "name": "BacnetBooleanProxyExt",
+          "class": "javax.baja.bacnet.point.BBacnetBooleanProxyExt"
+        },
+        {
+          "name": "BacnetNumericProxyExt",
+          "class": "javax.baja.bacnet.point.BBacnetNumericProxyExt"
+        },
+        {
+          "name": "BacnetEnumProxyExt",
+          "class": "javax.baja.bacnet.point.BBacnetEnumProxyExt"
+        },
+        {
+          "name": "BacnetStringProxyExt",
+          "class": "javax.baja.bacnet.point.BBacnetStringProxyExt"
+        },
+        {
+          "name": "BacnetTuningPolicy",
+          "class": "javax.baja.bacnet.point.BBacnetTuningPolicy"
+        },
+        {
+          "name": "BacnetTuningPolicyMap",
+          "class": "javax.baja.bacnet.point.BBacnetTuningPolicyMap"
+        },
+        {
+          "name": "IBacnetPollable",
+          "class": "javax.baja.bacnet.util.BIBacnetPollable"
+        },
+        {
+          "name": "BacnetWorker",
+          "class": "javax.baja.bacnet.util.BBacnetWorker"
+        },
+        {
+          "name": "BacnetWorkerPool",
+          "class": "javax.baja.bacnet.util.worker.BBacnetWorkerPool"
+        },
+        {
+          "name": "BacnetCovWorker",
+          "class": "com.tridium.bacnet.stack.server.cov.BBacnetCovWorker"
+        },
+        {
+          "name": "PriorityArrayDetector",
+          "class": "javax.baja.bacnet.util.BPriorityArrayDetector"
+        },
+        {
+          "name": "BacnetVirtualArray",
+          "class": "javax.baja.bacnet.virtual.BBacnetVirtualArray"
+        },
+        {
+          "name": "BacnetVirtualComponent",
+          "class": "javax.baja.bacnet.virtual.BBacnetVirtualComponent"
+        },
+        {
+          "name": "BacnetVirtualGateway",
+          "class": "javax.baja.bacnet.virtual.BBacnetVirtualGateway"
+        },
+        {
+          "name": "BacnetVirtualObject",
+          "class": "javax.baja.bacnet.virtual.BBacnetVirtualObject"
+        },
+        {
+          "name": "BacnetVirtualProperty",
+          "class": "javax.baja.bacnet.virtual.BBacnetVirtualProperty"
+        },
+        {
+          "name": "LocalBacnetVirtualGateway",
+          "class": "javax.baja.bacnet.virtual.BLocalBacnetVirtualGateway"
+        },
+        {
+          "name": "LocalBacnetVirtualObject",
+          "class": "javax.baja.bacnet.virtual.BLocalBacnetVirtualObject"
+        },
+        {
+          "name": "LocalBacnetVirtualProperty",
+          "class": "javax.baja.bacnet.virtual.BLocalBacnetVirtualProperty"
+        },
+        {
+          "name": "VirtualPropertyWrite",
+          "class": "javax.baja.bacnet.virtual.BVirtualPropertyWrite"
+        },
+        {
+          "name": "BacnetObject",
+          "class": "javax.baja.bacnet.BBacnetObject"
+        },
+        {
+          "name": "BacnetDevice",
+          "class": "javax.baja.bacnet.BBacnetDevice"
+        },
+        {
+          "name": "BacnetDeviceFolder",
+          "class": "javax.baja.bacnet.BBacnetDeviceFolder"
+        },
+        {
+          "name": "BacnetNetwork",
+          "class": "javax.baja.bacnet.BBacnetNetwork"
+        },
+        {
+          "name": "IBacnetObjectContainer",
+          "class": "javax.baja.bacnet.BIBacnetObjectContainer"
+        },
+        {
+          "name": "BacnetBalancedPollOrder",
+          "class": "com.tridium.bacnet.stack.poll.BBacnetBalancedPollOrder"
+        },
+        {
+          "name": "BacnetRandomPollOrder",
+          "class": "com.tridium.bacnet.stack.poll.BBacnetRandomPollOrder"
+        },
+        {
+          "name": "BacnetObjectCreator",
+          "class": "com.tridium.bacnet.stack.server.object.BBacnetObjectCreator"
+        },
+        {
+          "name": "BacnetObjectDeletor",
+          "class": "com.tridium.bacnet.stack.server.object.BBacnetObjectDeletor"
+        },
+        {
+          "name": "CalendarCreator",
+          "class": "com.tridium.bacnet.stack.server.object.BCalendarCreator"
+        },
+        {
+          "name": "CalendarDeletor",
+          "class": "com.tridium.bacnet.stack.server.object.BCalendarDeletor"
+        },
+        {
+          "name": "ObjectHandler",
+          "class": "com.tridium.bacnet.stack.server.object.BObjectHandler"
+        },
+        {
+          "name": "EventEnrollmentCreator",
+          "class": "com.tridium.bacnet.stack.server.object.BEventEnrollmentCreator"
+        },
+        {
+          "name": "ScheduleCreator",
+          "class": "com.tridium.bacnet.stack.server.object.BScheduleCreator"
+        },
+        {
+          "name": "ScheduleDeletor",
+          "class": "com.tridium.bacnet.stack.server.object.BScheduleDeletor"
+        },
+        {
+          "name": "BacnetDynamicScheduleDescriptor",
+          "class": "javax.baja.bacnet.export.BBacnetDynamicScheduleDescriptor"
+        },
+        {
+          "name": "BacnetStatusAlgorithm",
+          "class": "javax.baja.bacnet.alarm.BBacnetStatusAlgorithm"
+        },
+        {
+          "name": "NotificationClassCreator",
+          "class": "com.tridium.bacnet.stack.server.object.BNotificationClassCreator"
+        },
+        {
+          "name": "NotificationClassDeletor",
+          "class": "com.tridium.bacnet.stack.server.object.BNotificationClassDeletor"
+        },
+        {
+          "name": "TrendLogCreator",
+          "class": "com.tridium.bacnet.stack.server.object.BTrendLogCreator"
+        },
+        {
+          "name": "EventEnrollmentDeletor",
+          "class": "com.tridium.bacnet.stack.server.object.BEventEnrollmentDeletor"
+        },
+        {
+          "name": "TrendLogDeletor",
+          "class": "com.tridium.bacnet.stack.server.object.BTrendLogDeletor"
+        }
+      ],
+      "agentOn": [
+        "control:NumericPoint",
+        "control:NumericWritable",
+        "control:NumericPoint",
+        "control:NumericWritable",
+        "control:StringWritable",
+        "control:NumericPoint",
+        "control:NumericWritable",
+        "control:NumericPoint",
+        "control:NumericWritable",
+        "control:NumericPoint",
+        "control:NumericWritable",
+        "control:BooleanPoint",
+        "control:BooleanWritable",
+        "control:BooleanPoint",
+        "control:BooleanWritable",
+        "kitControl:LoopPoint",
+        "control:EnumPoint",
+        "control:EnumWritable",
+        "control:EnumPoint",
+        "control:EnumWritable",
+        "alarm:AlarmClass",
+        "baja:AbstractFile",
+        "schedule:CalendarSchedule",
+        "schedule:BooleanSchedule",
+        "schedule:NumericSchedule",
+        "schedule:EnumSchedule",
+        "schedule:StringSchedule",
+        "history:IHistory",
+        "bacnet:IBacnetTrendLogExt"
+      ],
+      "permissionProfiles": [
+        "station",
+        "all",
+        "workbench"
+      ]
+    },
+    {
+      "id": "bacnet-ux",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "description": "Bajaux for the bacnet module",
+        "moduleName": "bacnet",
+        "runtimeProfile": "ux",
+        "releaseDate": "2018-10-09",
+        "buildMillis": "1554410860631"
+      },
+      "source": {
+        "kind": "raw_xml",
+        "path": "docs/niagara-workbench/source-descriptors/bacnet-ux.xml",
+        "sha": "d46bf16a99c3aa0450ca98e647cb731d55e1ff68",
+        "originalLibraryFileId": "file_00000000adf08212b972f9178efd2752"
+      },
+      "dependencies": [
+        {
+          "name": "driver-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaScript-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "schedule-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "web-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "net-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "backup-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "baja",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platSerial-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "control-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "chart-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "jetty-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bacnet-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "webEditors-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "gx-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "alarm-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "serial-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "file-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "box-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "fox-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "driver-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "history-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platform-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platMstp-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platBacnet-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaux-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "js-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bql-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaux-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "entityIo-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "query-rt",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": true,
+      "moduleParts": [],
+      "types": [
+        {
+          "name": "BacnetObjectTypeExt",
+          "class": "com.tridium.bacnet.baja.BBacnetObjectTypeExt"
+        },
+        {
+          "name": "BacnetAnalogOutputTypeExt",
+          "class": "com.tridium.bacnet.baja.config.BBacnetAnalogOutputTypeExt"
+        },
+        {
+          "name": "BacnetAnalogTypeExt",
+          "class": "com.tridium.bacnet.baja.config.BBacnetAnalogTypeExt"
+        },
+        {
+          "name": "BacnetAveragingTypeExt",
+          "class": "com.tridium.bacnet.baja.config.BBacnetAveragingTypeExt"
+        },
+        {
+          "name": "BacnetBinaryTypeExt",
+          "class": "com.tridium.bacnet.baja.config.BBacnetBinaryTypeExt"
+        },
+        {
+          "name": "BacnetBinaryOutputTypeExt",
+          "class": "com.tridium.bacnet.baja.config.BBacnetBinaryOutputTypeExt"
+        },
+        {
+          "name": "BacnetMultistateTypeExt",
+          "class": "com.tridium.bacnet.baja.config.BBacnetMultistateTypeExt"
+        },
+        {
+          "name": "BacnetScheduleTypeExt",
+          "class": "com.tridium.bacnet.baja.config.BBacnetScheduleTypeExt"
+        },
+        {
+          "name": "BacnetAddressTypeExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BBacnetAddressTypeExt"
+        },
+        {
+          "name": "BacnetBitStringTypeExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BBacnetBitStringTypeExt"
+        },
+        {
+          "name": "BacnetDateTypeExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BBacnetDateTypeExt"
+        },
+        {
+          "name": "BacnetObjectIdentifierExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BBacnetObjectIdentifierExt"
+        },
+        {
+          "name": "BacnetOctetStringTypeExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BBacnetOctetStringTypeExt"
+        },
+        {
+          "name": "BacnetRecipientTypeExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BBacnetRecipientTypeExt"
+        },
+        {
+          "name": "BacnetScaleTypeExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BBacnetScaleTypeExt"
+        },
+        {
+          "name": "BacnetTimeTypeExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BBacnetTimeTypeExt"
+        },
+        {
+          "name": "BacnetUnsignedTypeExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BBacnetUnsignedTypeExt"
+        },
+        {
+          "name": "BacnetAnyTypeExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BBacnetAnyTypeExt"
+        },
+        {
+          "name": "DiscoveryNetworksTypeExt",
+          "class": "com.tridium.bacnet.baja.datatypes.BDiscoveryNetworksTypeExt"
+        },
+        {
+          "name": "BacnetObjectTypeTypeExt",
+          "class": "com.tridium.bacnet.baja.enums.BBacnetObjectTypeTypeExt"
+        },
+        {
+          "name": "BacnetPropertyIdentifierTypeExt",
+          "class": "com.tridium.bacnet.baja.enums.BBacnetPropertyIdentifierTypeExt"
+        },
+        {
+          "name": "ExtensibleEnumListTypeExt",
+          "class": "com.tridium.bacnet.baja.enums.BExtensibleEnumListTypeExt"
+        },
+        {
+          "name": "BacnetAddressEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetAddressEditor"
+        },
+        {
+          "name": "BacnetAnyEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetAnyEditor"
+        },
+        {
+          "name": "BacnetBitStringEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetBitStringEditor"
+        },
+        {
+          "name": "BacnetCalendarEntryEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetCalendarEntryEditor"
+        },
+        {
+          "name": "BacnetDateEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetDateEditor"
+        },
+        {
+          "name": "BacnetJsBuild",
+          "class": "com.tridium.bacnet.fe.BBacnetJsBuild"
+        },
+        {
+          "name": "BacnetNullEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetNullEditor"
+        },
+        {
+          "name": "BacnetObjectIdEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetObjectIdEditor"
+        },
+        {
+          "name": "BacnetPriorityValueEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetPriorityValueEditor"
+        },
+        {
+          "name": "BacnetRecipientEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetRecipientEditor"
+        },
+        {
+          "name": "BacnetScaleEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetScaleEditor"
+        },
+        {
+          "name": "BacnetTimeEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetTimeEditor"
+        },
+        {
+          "name": "BacnetTimeStampEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetTimeStampEditor"
+        },
+        {
+          "name": "BacnetTimeValueEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetTimeValueEditor"
+        },
+        {
+          "name": "BacnetUnsignedEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetUnsignedEditor"
+        },
+        {
+          "name": "BacnetWeekNDayEditor",
+          "class": "com.tridium.bacnet.fe.BBacnetWeekNDayEditor"
+        },
+        {
+          "name": "DiscoveryNetworksEditor",
+          "class": "com.tridium.bacnet.fe.BDiscoveryNetworksEditor"
+        },
+        {
+          "name": "BacnetProxyExtTypeExt",
+          "class": "com.tridium.bacnet.baja.point.BBacnetProxyExtTypeExt"
+        },
+        {
+          "name": "DiscoveryPointTypeExt",
+          "class": "com.tridium.bacnet.job.BDiscoveryPointTypeExt"
+        },
+        {
+          "name": "BacnetConfigUxManager",
+          "class": "com.tridium.bacnet.wb.BBacnetConfigUxManager"
+        },
+        {
+          "name": "BacnetDeviceUxManager",
+          "class": "com.tridium.bacnet.wb.BBacnetDeviceUxManager"
+        },
+        {
+          "name": "BacnetPointUxManager",
+          "class": "com.tridium.bacnet.wb.BBacnetPointUxManager"
+        }
+      ],
+      "agentOn": [
+        "bacnet:BacnetObject",
+        "bacnet:BacnetAnalogOutput",
+        "bacnet:BacnetAnalog",
+        "bacnet:BacnetAveraging",
+        "bacnet:BacnetBinary",
+        "bacnet:BacnetBinaryOutput",
+        "bacnet:BacnetMultistate",
+        "bacnet:BacnetSchedule",
+        "bacnet:BacnetAddress",
+        "bacnet:BacnetBitString",
+        "bacnet:BacnetDate",
+        "bacnet:BacnetObjectIdentifier",
+        "bacnet:BacnetOctetString",
+        "bacnet:BacnetRecipient",
+        "bacnet:BacnetScale",
+        "bacnet:BacnetTime",
+        "bacnet:BacnetUnsigned",
+        "bacnet:BacnetAny",
+        "bacnet:DiscoveryNetworks",
+        "bacnet:BacnetObjectType",
+        "bacnet:BacnetPropertyIdentifier",
+        "bacnet:ExtensibleEnumList",
+        "bacnet:BacnetAddress",
+        "bacnet:BacnetAny",
+        "bacnet:BacnetBitString",
+        "bacnet:BacnetCalendarEntry",
+        "bacnet:BacnetDate",
+        "bacnet:BacnetNull",
+        "bacnet:BacnetObjectIdentifier",
+        "bacnet:BacnetPriorityValue",
+        "bacnet:BacnetRecipient",
+        "bacnet:BacnetScale",
+        "bacnet:BacnetTime",
+        "bacnet:BacnetTimeStamp",
+        "bacnet:BacnetTimeValue",
+        "bacnet:BacnetUnsigned",
+        "bacnet:DiscoveryNetworks",
+        "bacnet:BacnetProxyExt",
+        "bacnet:DiscoveryPoint",
+        "bacnet:BacnetConfigDeviceExt",
+        "bacnet:BacnetConfigFolder",
+        "bacnet:BacnetNetwork",
+        "bacnet:BacnetDeviceFolder",
+        "bacnet:BacnetPointDeviceExt",
+        "bacnet:BacnetPointFolder"
+      ],
+      "permissionProfiles": [
+        "station",
+        "all",
+        "workbench"
+      ]
+    },
+    {
+      "id": "bacnet-wb",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.26",
+        "description": "Niagara BACnet Driver",
+        "moduleName": "bacnet",
+        "runtimeProfile": "wb",
+        "releaseDate": "2018-10-09",
+        "buildMillis": "1552670111792"
+      },
+      "source": {
+        "kind": "raw_xml",
+        "path": "docs/niagara-workbench/source-descriptors/bacnet-wb.xml",
+        "sha": "4531d2b8b3c8bfdf37310ec162b7731cfdea2df3",
+        "originalLibraryFileId": "file_00000000b99082128dcbc64948014752"
+      },
+      "dependencies": [
+        {
+          "name": "wiresheet-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaScript-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "pxEditor-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "web-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "net-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "template-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "tagdictionary-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "backup-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "control-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "smartTableHx-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "chart-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "neql-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "driver-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "workbench-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "serial-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "file-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "schedule-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "gx-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platform-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "converters-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platBacnet-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaui-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "history-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bql-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaux-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "query-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "search-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "schedule-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "backup-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "baja",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platSerial-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "nsh-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "wbutil-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "jetty-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bacnet-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "webEditors-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "gx-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "chart-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "alarm-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "template-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "box-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "fox-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "driver-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "history-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "pdf-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platform-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platMstp-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "queryTable-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaux-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "js-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "hx-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "entityIo-rt",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": true,
+      "moduleParts": [],
+      "types": [
+        {
+          "name": "BacnetConfigManager",
+          "class": "com.tridium.bacnet.ui.config.BBacnetConfigManager"
+        },
+        {
+          "name": "BacnetDeviceManager",
+          "class": "com.tridium.bacnet.ui.device.BBacnetDeviceManager"
+        },
+        {
+          "name": "BacnetLearnTable",
+          "class": "com.tridium.bacnet.ui.device.BBacnetLearnTable"
+        },
+        {
+          "name": "BacnetNiagaraLogExportManager",
+          "class": "com.tridium.bacnet.ui.export.BBacnetNiagaraLogExportManager"
+        },
+        {
+          "name": "BacnetFileExportManager",
+          "class": "com.tridium.bacnet.ui.export.BBacnetFileExportManager"
+        },
+        {
+          "name": "BacnetExportManager",
+          "class": "com.tridium.bacnet.ui.export.BBacnetExportManager"
+        },
+        {
+          "name": "SvoSubordinateManager",
+          "class": "com.tridium.bacnet.ui.export.BSvoSubordinateManager"
+        },
+        {
+          "name": "WritableSlotsEditor",
+          "class": "com.tridium.bacnet.ui.export.BWritableSlotsEditor"
+        },
+        {
+          "name": "MultiWildcardableFieldFE",
+          "class": "com.tridium.bacnet.ui.fe.BMultiWildcardableFieldFE"
+        },
+        {
+          "name": "BacnetAnyFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetAnyFE"
+        },
+        {
+          "name": "BacnetAddressFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetAddressFE"
+        },
+        {
+          "name": "BacnetBinaryPvFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetBinaryPvFE"
+        },
+        {
+          "name": "BacnetBitStringFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetBitStringFE"
+        },
+        {
+          "name": "BacnetCalendarEntryFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetCalendarEntryFE"
+        },
+        {
+          "name": "BacnetDateFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetDateFE"
+        },
+        {
+          "name": "BacnetNotifyTypeFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetNotifyTypeFE"
+        },
+        {
+          "name": "BacnetNullFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetNullFE"
+        },
+        {
+          "name": "BacnetObjectIdentifierFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetObjectIdentifierFE"
+        },
+        {
+          "name": "BacnetPriorityValueFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetPriorityValueFE"
+        },
+        {
+          "name": "BacnetRecipientFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetRecipientFE"
+        },
+        {
+          "name": "BacnetScaleFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetScaleFE"
+        },
+        {
+          "name": "BacnetTimeFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetTimeFE"
+        },
+        {
+          "name": "BacnetTimeStampFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetTimeStampFE"
+        },
+        {
+          "name": "BacnetTimeValueFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetTimeValueFE"
+        },
+        {
+          "name": "BacnetUnsignedFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetUnsignedFE"
+        },
+        {
+          "name": "BacnetWeekNDayFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetWeekNDayFE"
+        },
+        {
+          "name": "DiscoveryNetworksFE",
+          "class": "com.tridium.bacnet.ui.fe.BDiscoveryNetworksFE"
+        },
+        {
+          "name": "VirtualTuningPolicyNameFE",
+          "class": "com.tridium.bacnet.ui.fe.BVirtualTuningPolicyNameFE"
+        },
+        {
+          "name": "BacnetEventTypeFE",
+          "class": "com.tridium.bacnet.ui.fe.BBacnetEventTypeFE"
+        },
+        {
+          "name": "BacnetHexFileEditor",
+          "class": "com.tridium.bacnet.ui.file.BBacnetHexFileEditor"
+        },
+        {
+          "name": "BacnetHistoryImportManager",
+          "class": "com.tridium.bacnet.ui.history.BBacnetHistoryImportManager"
+        },
+        {
+          "name": "BacnetTrendMultipleView",
+          "class": "com.tridium.bacnet.ui.history.BBacnetTrendMultipleView"
+        },
+        {
+          "name": "MultiRecordTable",
+          "class": "com.tridium.bacnet.ui.history.BMultiRecordTable"
+        },
+        {
+          "name": "MultiRecord",
+          "class": "com.tridium.bacnet.ui.history.BMultiRecord"
+        },
+        {
+          "name": "BdtManager",
+          "class": "com.tridium.bacnet.ui.ip.BBdtManager"
+        },
+        {
+          "name": "FdtManager",
+          "class": "com.tridium.bacnet.ui.ip.BFdtManager"
+        },
+        {
+          "name": "BacnetPointManager",
+          "class": "com.tridium.bacnet.ui.point.BBacnetPointManager"
+        },
+        {
+          "name": "BacnetScheduleExportManager",
+          "class": "com.tridium.bacnet.ui.schedule.BBacnetScheduleExportManager"
+        },
+        {
+          "name": "BacnetScheduleImportManager",
+          "class": "com.tridium.bacnet.ui.schedule.BBacnetScheduleImportManager"
+        },
+        {
+          "name": "ChangeTypeDialog",
+          "class": "com.tridium.bacnet.ui.schedule.BChangeTypeDialog"
+        },
+        {
+          "name": "BacnetVirtualPropertyView",
+          "class": "com.tridium.bacnet.ui.virtual.BBacnetVirtualPropertyView"
+        }
+      ],
+      "agentOn": [
+        "bacnet:BacnetConfigDeviceExt",
+        "bacnet:BacnetConfigFolder",
+        "bacnet:BacnetNetwork",
+        "bacnet:BacnetDeviceFolder",
+        "bacnet:BacnetExportTable",
+        "bacnet:BacnetExportFolder",
+        "bacnet:BacnetExportTable",
+        "bacnet:BacnetExportFolder",
+        "bacnet:BacnetExportTable",
+        "bacnet:BacnetExportFolder",
+        "bacnet:BacnetExportFolder",
+        "bacnet:BacnetAny",
+        "bacnet:BacnetAddress",
+        "bacnet:BacnetBinaryPv",
+        "bacnet:BacnetBitString",
+        "bacnet:BacnetCalendarEntry",
+        "bacnet:BacnetDate",
+        "bacnet:BacnetNull",
+        "bacnet:BacnetObjectIdentifier",
+        "bacnet:BacnetPriorityValue",
+        "bacnet:BacnetRecipient",
+        "bacnet:BacnetScale",
+        "bacnet:BacnetTime",
+        "bacnet:BacnetTimeStamp",
+        "bacnet:BacnetTimeValue",
+        "bacnet:BacnetUnsigned",
+        "bacnet:DiscoveryNetworks",
+        "bacnet:BacnetFile",
+        "bacnet:BacnetHistoryDeviceExt",
+        "bacnet:BacnetTrendLogMultipleImport",
+        "bacnet:BroadcastDistributionTable",
+        "bacnet:ForeignDeviceTable",
+        "bacnet:BacnetPointDeviceExt",
+        "bacnet:BacnetPointFolder",
+        "bacnet:BacnetScheduleDeviceExt",
+        "bacnet:BacnetScheduleDeviceExt",
+        "bacnet:BacnetVirtualProperty"
+      ],
+      "permissionProfiles": [
+        "station",
+        "all",
+        "workbench"
+      ]
+    },
+    {
+      "id": "baja",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "description": "Niagara Framework",
+        "moduleName": "baja",
+        "runtimeProfile": "rt",
+        "releaseDate": "2018-10-09",
+        "buildMillis": "1554410694657"
+      },
+      "source": {
+        "kind": "raw_xml",
+        "path": "docs/niagara-workbench/source-descriptors/baja-rt.xml",
+        "sha": "1bf17dc55b8dede8fb027d949d011f696701d7f2",
+        "originalLibraryFileId": "file_00000000ec908212b2127847d1df3214"
+      },
+      "dependencies": [],
+      "dependenciesComplete": true,
+      "moduleParts": [],
+      "types": [
+        {
+          "name": "AbstractPxView",
+          "class": "javax.baja.agent.BAbstractPxView"
+        },
+        {
+          "name": "DynamicPxView",
+          "class": "javax.baja.agent.BDynamicPxView"
+        },
+        {
+          "name": "IAgent",
+          "class": "javax.baja.agent.BIAgent"
+        },
+        {
+          "name": "PxView",
+          "class": "javax.baja.agent.BPxView"
+        },
+        {
+          "name": "AuthenticationScheme",
+          "class": "javax.baja.authn.BAuthenticationScheme"
+        },
+        {
+          "name": "PasswordAuthenticationScheme",
+          "class": "javax.baja.authn.BPasswordAuthenticationScheme"
+        },
+        {
+          "name": "SSOAuthenticationScheme",
+          "class": "javax.baja.authn.BSSOAuthenticationScheme"
+        },
+        {
+          "name": "AbstractCategory",
+          "class": "javax.baja.category.BAbstractCategory"
+        },
+        {
+          "name": "Category",
+          "class": "javax.baja.category.BCategory"
+        },
+        {
+          "name": "CategoryMask",
+          "class": "javax.baja.category.BCategoryMask"
+        },
+        {
+          "name": "CategoryMode",
+          "class": "javax.baja.category.BCategoryMode"
+        },
+        {
+          "name": "CategoryService",
+          "class": "javax.baja.category.BCategoryService"
+        },
+        {
+          "name": "ICategorizable",
+          "class": "javax.baja.category.BICategorizable"
+        },
+        {
+          "name": "OrdToCategoryMap",
+          "class": "javax.baja.category.BOrdToCategoryMap"
+        },
+        {
+          "name": "IRandomAccessTable",
+          "class": "javax.baja.collection.BIRandomAccessTable"
+        },
+        {
+          "name": "ITable",
+          "class": "javax.baja.collection.BITable"
+        },
+        {
+          "name": "InMemoryTable",
+          "class": "javax.baja.collection.BInMemoryTable"
+        },
+        {
+          "name": "IDataTable",
+          "class": "javax.baja.data.BIDataTable"
+        },
+        {
+          "name": "IDataValue",
+          "class": "javax.baja.data.BIDataValue"
+        },
+        {
+          "name": "IDataRecoveryService",
+          "class": "javax.baja.dataRecovery.BIDataRecoveryService"
+        },
+        {
+          "name": "IDataRecoverySource",
+          "class": "javax.baja.dataRecovery.BIDataRecoverySource"
+        },
+        {
+          "name": "IDataRecoverySourceService",
+          "class": "javax.baja.dataRecovery.BIDataRecoverySourceService"
+        },
+        {
+          "name": "AbstractFile",
+          "class": "javax.baja.file.BAbstractFile"
+        },
+        {
+          "name": "AbstractFileStore",
+          "class": "javax.baja.file.BAbstractFileStore"
+        },
+        {
+          "name": "DataFile",
+          "class": "javax.baja.file.BDataFile"
+        },
+        {
+          "name": "Directory",
+          "class": "javax.baja.file.BDirectory"
+        },
+        {
+          "name": "Exporter",
+          "class": "javax.baja.file.BExporter"
+        },
+        {
+          "name": "FileScheme",
+          "class": "javax.baja.file.BFileScheme"
+        },
+        {
+          "name": "FileSpace",
+          "class": "javax.baja.file.BFileSpace"
+        },
+        {
+          "name": "FileSystem",
+          "class": "javax.baja.file.BFileSystem"
+        },
+        {
+          "name": "IDeployable",
+          "class": "javax.baja.file.BIDeployable"
+        },
+        {
+          "name": "IComponentFile",
+          "class": "javax.baja.file.BIComponentFile"
+        },
+        {
+          "name": "IDataFile",
+          "class": "javax.baja.file.BIDataFile"
+        },
+        {
+          "name": "IDirectory",
+          "class": "javax.baja.file.BIDirectory"
+        },
+        {
+          "name": "IFile",
+          "class": "javax.baja.file.BIFile"
+        },
+        {
+          "name": "IFileSpace",
+          "class": "javax.baja.file.BIFileSpace"
+        },
+        {
+          "name": "IFileStore",
+          "class": "javax.baja.file.BIFileStore"
+        },
+        {
+          "name": "IScopedFileSpace",
+          "class": "javax.baja.file.BIScopedFileSpace"
+        },
+        {
+          "name": "LocalFileStore",
+          "class": "javax.baja.file.BLocalFileStore"
+        },
+        {
+          "name": "MemoryFileStore",
+          "class": "javax.baja.file.BMemoryFileStore"
+        },
+        {
+          "name": "ScopedFileSpace",
+          "class": "javax.baja.file.BScopedFileSpace"
+        },
+        {
+          "name": "SubSpaceFile",
+          "class": "javax.baja.file.BSubSpaceFile"
+        },
+        {
+          "name": "ITemplate",
+          "class": "javax.baja.file.BITemplate"
+        },
+        {
+          "name": "ZipFile",
+          "class": "javax.baja.file.zip.BZipFile"
+        },
+        {
+          "name": "ZipFileDirectory",
+          "class": "javax.baja.file.zip.BZipFileDirectory"
+        },
+        {
+          "name": "ZipFileEntry",
+          "class": "javax.baja.file.zip.BZipFileEntry"
+        },
+        {
+          "name": "ZipScheme",
+          "class": "javax.baja.file.zip.BZipScheme"
+        },
+        {
+          "name": "ZipSpace",
+          "class": "javax.baja.file.zip.BZipSpace"
+        },
+        {
+          "name": "ZipZipSpace",
+          "class": "javax.baja.file.zip.BZipZipSpace"
+        },
+        {
+          "name": "IContextEncodable",
+          "class": "javax.baja.io.BIContextEncodable"
+        },
+        {
+          "name": "IEncodable",
+          "class": "javax.baja.io.BIEncodable"
+        },
+        {
+          "name": "IJobService",
+          "class": "javax.baja.job.BIJobService"
+        },
+        {
+          "name": "Job",
+          "class": "javax.baja.job.BJob"
+        },
+        {
+          "name": "JobService",
+          "class": "javax.baja.job.BJobService"
+        },
+        {
+          "name": "JobState",
+          "class": "javax.baja.job.BJobState"
+        },
+        {
+          "name": "RunnableJob",
+          "class": "javax.baja.job.BRunnableJob"
+        },
+        {
+          "name": "SimpleJob",
+          "class": "javax.baja.job.BSimpleJob"
+        },
+        {
+          "name": "JobLogSequence",
+          "class": "javax.baja.job.BJobLogSequence"
+        },
+        {
+          "name": "ILicensed",
+          "class": "javax.baja.license.BILicensed"
+        },
+        {
+          "name": "Host",
+          "class": "javax.baja.naming.BHost"
+        },
+        {
+          "name": "IAlias",
+          "class": "javax.baja.naming.BIAlias"
+        },
+        {
+          "name": "ISession",
+          "class": "javax.baja.naming.BISession"
+        },
+        {
+          "name": "IpHost",
+          "class": "javax.baja.naming.BIpHost"
+        },
+        {
+          "name": "IpScheme",
+          "class": "javax.baja.naming.BIpScheme"
+        },
+        {
+          "name": "LocalHost",
+          "class": "javax.baja.naming.BLocalHost"
+        },
+        {
+          "name": "LocalScheme",
+          "class": "javax.baja.naming.BLocalScheme"
+        },
+        {
+          "name": "ModuleScheme",
+          "class": "javax.baja.naming.BModuleScheme"
+        },
+        {
+          "name": "Ord",
+          "class": "javax.baja.naming.BOrd"
+        },
+        {
+          "name": "OrdList",
+          "class": "javax.baja.naming.BOrdList"
+        },
+        {
+          "name": "OrdScheme",
+          "class": "javax.baja.naming.BOrdScheme"
+        },
+        {
+          "name": "ResolveScheme",
+          "class": "javax.baja.naming.BResolveScheme"
+        },
+        {
+          "name": "ServiceScheme",
+          "class": "javax.baja.naming.BServiceScheme"
+        },
+        {
+          "name": "Session",
+          "class": "javax.baja.naming.BSession"
+        },
+        {
+          "name": "SlotScheme",
+          "class": "javax.baja.naming.BSlotScheme"
+        },
+        {
+          "name": "StationSessionScheme",
+          "class": "javax.baja.naming.BStationSessionScheme"
+        },
+        {
+          "name": "ViewScheme",
+          "class": "javax.baja.naming.BViewScheme"
+        },
+        {
+          "name": "TypeScheme",
+          "class": "javax.baja.naming.BTypeScheme"
+        },
+        {
+          "name": "IIndirectNavNode",
+          "class": "javax.baja.nav.BIIndirectNavNode"
+        },
+        {
+          "name": "INavContainer",
+          "class": "javax.baja.nav.BINavContainer"
+        },
+        {
+          "name": "INavNode",
+          "class": "javax.baja.nav.BINavNode"
+        },
+        {
+          "name": "NavContainer",
+          "class": "javax.baja.nav.BNavContainer"
+        },
+        {
+          "name": "NavFileNode",
+          "class": "javax.baja.nav.BNavFileNode"
+        },
+        {
+          "name": "NavFileSpace",
+          "class": "javax.baja.nav.BNavFileSpace"
+        },
+        {
+          "name": "NavRoot",
+          "class": "javax.baja.nav.BNavRoot"
+        },
+        {
+          "name": "RootScheme",
+          "class": "javax.baja.nav.BRootScheme"
+        },
+        {
+          "name": "IQueryHandler",
+          "class": "javax.baja.query.BIQueryHandler"
+        },
+        {
+          "name": "QueryResult",
+          "class": "javax.baja.query.BQueryResult"
+        },
+        {
+          "name": "QueryScheme",
+          "class": "javax.baja.query.BQueryScheme"
+        },
+        {
+          "name": "AbstractPasswordEncoder",
+          "class": "javax.baja.security.BAbstractPasswordEncoder"
+        },
+        {
+          "name": "Aes256PasswordEncoder",
+          "class": "javax.baja.security.BAes256PasswordEncoder"
+        },
+        {
+          "name": "HttpFoxCredentials",
+          "class": "javax.baja.security.BHttpFoxCredentials"
+        },
+        {
+          "name": "ICredentials",
+          "class": "javax.baja.security.BICredentials"
+        },
+        {
+          "name": "IProtected",
+          "class": "javax.baja.security.BIProtected"
+        },
+        {
+          "name": "IUserCredentials",
+          "class": "javax.baja.security.BIUserCredentials"
+        },
+        {
+          "name": "NullPasswordEncoder",
+          "class": "javax.baja.security.BNullPasswordEncoder"
+        },
+        {
+          "name": "Password",
+          "class": "javax.baja.security.BPassword"
+        },
+        {
+          "name": "PasswordHistory",
+          "class": "javax.baja.security.BPasswordHistory"
+        },
+        {
+          "name": "Pbkdf2HmacSha256PasswordEncoder",
+          "class": "javax.baja.security.BPbkdf2HmacSha256PasswordEncoder"
+        },
+        {
+          "name": "Permissions",
+          "class": "javax.baja.security.BPermissions"
+        },
+        {
+          "name": "PermissionsMap",
+          "class": "javax.baja.security.BPermissionsMap"
+        },
+        {
+          "name": "PlainPasswordEncoder",
+          "class": "javax.baja.security.BPlainPasswordEncoder"
+        },
+        {
+          "name": "UsernameAndPassword",
+          "class": "javax.baja.security.BUsernameAndPassword"
+        },
+        {
+          "name": "X509Certificate",
+          "class": "javax.baja.security.BX509Certificate"
+        },
+        {
+          "name": "X509CertificateCredential",
+          "class": "javax.baja.security.BX509CertificateCredential"
+        },
+        {
+          "name": "UsernameCredential",
+          "class": "javax.baja.security.BUsernameCredential"
+        },
+        {
+          "name": "AbstractAuthenticator",
+          "class": "javax.baja.security.BAbstractAuthenticator"
+        },
+        {
+          "name": "BlankAuthenticator",
+          "class": "javax.baja.security.BBlankAuthenticator"
+        },
+        {
+          "name": "PasswordAuthenticator",
+          "class": "javax.baja.security.BPasswordAuthenticator"
+        },
+        {
+          "name": "PasswordCache",
+          "class": "javax.baja.security.BPasswordCache"
+        },
+        {
+          "name": "ClientCredentials",
+          "class": "javax.baja.security.BClientCredentials"
+        },
+        {
+          "name": "IPasswordValidator",
+          "class": "javax.baja.security.BIPasswordValidator"
+        },
+        {
+          "name": "ReversiblePasswordEncoder",
+          "class": "javax.baja.security.BReversiblePasswordEncoder"
+        },
+        {
+          "name": "IDeferOwnership",
+          "class": "javax.baja.security.BIDeferOwnership"
+        },
+        {
+          "name": "SslTlsEnum",
+          "class": "javax.baja.security.crypto.BSslTlsEnum"
+        },
+        {
+          "name": "TlsCipherSuiteGroup",
+          "class": "javax.baja.security.crypto.BTlsCipherSuiteGroup"
+        },
+        {
+          "name": "KerberosCredentials",
+          "class": "javax.baja.security.kerberos.BKerberosCredentials"
+        },
+        {
+          "name": "ComponentSpace",
+          "class": "javax.baja.space.BComponentSpace"
+        },
+        {
+          "name": "HandleScheme",
+          "class": "javax.baja.space.BHandleScheme"
+        },
+        {
+          "name": "ISpace",
+          "class": "javax.baja.space.BISpace"
+        },
+        {
+          "name": "ISpaceContainer",
+          "class": "javax.baja.space.BISpaceContainer"
+        },
+        {
+          "name": "ISpaceNode",
+          "class": "javax.baja.space.BISpaceNode"
+        },
+        {
+          "name": "Space",
+          "class": "javax.baja.space.BSpace"
+        },
+        {
+          "name": "SpaceScheme",
+          "class": "javax.baja.space.BSpaceScheme"
+        },
+        {
+          "name": "Spy",
+          "class": "javax.baja.spy.BSpy"
+        },
+        {
+          "name": "SpyScheme",
+          "class": "javax.baja.spy.BSpyScheme"
+        },
+        {
+          "name": "SpySpace",
+          "class": "javax.baja.spy.BSpySpace"
+        },
+        {
+          "name": "IStatus",
+          "class": "javax.baja.status.BIStatus"
+        },
+        {
+          "name": "IStatusValue",
+          "class": "javax.baja.status.BIStatusValue"
+        },
+        {
+          "name": "Status",
+          "class": "javax.baja.status.BStatus"
+        },
+        {
+          "name": "StatusBoolean",
+          "class": "javax.baja.status.BStatusBoolean"
+        },
+        {
+          "name": "StatusEnum",
+          "class": "javax.baja.status.BStatusEnum"
+        },
+        {
+          "name": "StatusNumeric",
+          "class": "javax.baja.status.BStatusNumeric"
+        },
+        {
+          "name": "StatusString",
+          "class": "javax.baja.status.BStatusString"
+        },
+        {
+          "name": "StatusValue",
+          "class": "javax.baja.status.BStatusValue"
+        },
+        {
+          "name": "ProxyComponentSpace",
+          "class": "javax.baja.sync.BProxyComponentSpace"
+        },
+        {
+          "name": "AbsTime",
+          "class": "javax.baja.sys.BAbsTime"
+        },
+        {
+          "name": "AbstractService",
+          "class": "javax.baja.sys.BAbstractService"
+        },
+        {
+          "name": "Action",
+          "class": "javax.baja.sys.BAction"
+        },
+        {
+          "name": "BitString",
+          "class": "javax.baja.sys.BBitString"
+        },
+        {
+          "name": "Blob",
+          "class": "javax.baja.sys.BBlob"
+        },
+        {
+          "name": "Boolean",
+          "class": "javax.baja.sys.BBoolean"
+        },
+        {
+          "name": "Complex",
+          "class": "javax.baja.sys.BComplex"
+        },
+        {
+          "name": "Component",
+          "class": "javax.baja.sys.BComponent"
+        },
+        {
+          "name": "ComponentEvent",
+          "class": "javax.baja.sys.BComponentEvent"
+        },
+        {
+          "name": "ComponentEventMask",
+          "class": "javax.baja.sys.BComponentEventMask"
+        },
+        {
+          "name": "ConversionLink",
+          "class": "javax.baja.sys.BConversionLink"
+        },
+        {
+          "name": "Date",
+          "class": "javax.baja.sys.BDate"
+        },
+        {
+          "name": "Double",
+          "class": "javax.baja.sys.BDouble"
+        },
+        {
+          "name": "DynamicEnum",
+          "class": "javax.baja.sys.BDynamicEnum"
+        },
+        {
+          "name": "Enum",
+          "class": "javax.baja.sys.BEnum"
+        },
+        {
+          "name": "EnumRange",
+          "class": "javax.baja.sys.BEnumRange"
+        },
+        {
+          "name": "Facets",
+          "class": "javax.baja.sys.BFacets"
+        },
+        {
+          "name": "Float",
+          "class": "javax.baja.sys.BFloat"
+        },
+        {
+          "name": "FrozenEnum",
+          "class": "javax.baja.sys.BFrozenEnum"
+        },
+        {
+          "name": "IBoolean",
+          "class": "javax.baja.sys.BIBoolean"
+        },
+        {
+          "name": "IComparable",
+          "class": "javax.baja.sys.BIComparable"
+        },
+        {
+          "name": "IDate",
+          "class": "javax.baja.sys.BIDate"
+        },
+        {
+          "name": "IEnum",
+          "class": "javax.baja.sys.BIEnum"
+        },
+        {
+          "name": "IMixIn",
+          "class": "javax.baja.sys.BIMixIn"
+        },
+        {
+          "name": "INumeric",
+          "class": "javax.baja.sys.BINumeric"
+        },
+        {
+          "name": "IObject",
+          "class": "javax.baja.sys.BIObject"
+        },
+        {
+          "name": "IPropertyContainer",
+          "class": "javax.baja.sys.BIPropertyContainer"
+        },
+        {
+          "name": "IPropertySpace",
+          "class": "javax.baja.sys.BIPropertySpace"
+        },
+        {
+          "name": "IService",
+          "class": "javax.baja.sys.BIService"
+        },
+        {
+          "name": "ITime",
+          "class": "javax.baja.sys.BITime"
+        },
+        {
+          "name": "IUnlinkable",
+          "class": "javax.baja.sys.BIUnlinkable"
+        },
+        {
+          "name": "IUnlinkableSource",
+          "class": "javax.baja.sys.BIUnlinkableSource"
+        },
+        {
+          "name": "IUnlinkableTarget",
+          "class": "javax.baja.sys.BIUnlinkableTarget"
+        },
+        {
+          "name": "Icon",
+          "class": "javax.baja.sys.BIcon"
+        },
+        {
+          "name": "Integer",
+          "class": "javax.baja.sys.BInteger"
+        },
+        {
+          "name": "Interface",
+          "class": "javax.baja.sys.BInterface"
+        },
+        {
+          "name": "Link",
+          "class": "javax.baja.sys.BLink"
+        },
+        {
+          "name": "Long",
+          "class": "javax.baja.sys.BLong"
+        },
+        {
+          "name": "Marker",
+          "class": "javax.baja.sys.BMarker"
+        },
+        {
+          "name": "Module",
+          "class": "javax.baja.sys.BModule"
+        },
+        {
+          "name": "ModuleDirectory",
+          "class": "javax.baja.sys.BModuleDirectory"
+        },
+        {
+          "name": "ModuleSpace",
+          "class": "javax.baja.sys.BModuleSpace"
+        },
+        {
+          "name": "Month",
+          "class": "javax.baja.sys.BMonth"
+        },
+        {
+          "name": "Namespace",
+          "class": "javax.baja.sys.BNamespace"
+        },
+        {
+          "name": "Number",
+          "class": "javax.baja.sys.BNumber"
+        },
+        {
+          "name": "Object",
+          "class": "javax.baja.sys.BObject"
+        },
+        {
+          "name": "RelTime",
+          "class": "javax.baja.sys.BRelTime"
+        },
+        {
+          "name": "Simple",
+          "class": "javax.baja.sys.BSimple"
+        },
+        {
+          "name": "Singleton",
+          "class": "javax.baja.sys.BSingleton"
+        },
+        {
+          "name": "Station",
+          "class": "javax.baja.sys.BStation"
+        },
+        {
+          "name": "String",
+          "class": "javax.baja.sys.BString"
+        },
+        {
+          "name": "Struct",
+          "class": "javax.baja.sys.BStruct"
+        },
+        {
+          "name": "Time",
+          "class": "javax.baja.sys.BTime"
+        },
+        {
+          "name": "Topic",
+          "class": "javax.baja.sys.BTopic"
+        },
+        {
+          "name": "Value",
+          "class": "javax.baja.sys.BValue"
+        },
+        {
+          "name": "Vector",
+          "class": "javax.baja.sys.BVector"
+        },
+        {
+          "name": "Weekday",
+          "class": "javax.baja.sys.BWeekday"
+        },
+        {
+          "name": "IEntity",
+          "class": "javax.baja.tag.BIEntity"
+        },
+        {
+          "name": "IEntitySpace",
+          "class": "javax.baja.tag.BIEntitySpace"
+        },
+        {
+          "name": "IDataPolicy",
+          "class": "javax.baja.tag.BIDataPolicy"
+        },
+        {
+          "name": "Relation",
+          "class": "javax.baja.sys.BRelation"
+        },
+        {
+          "name": "TimeZone",
+          "class": "javax.baja.timezone.BTimeZone"
+        },
+        {
+          "name": "Dimension",
+          "class": "javax.baja.units.BDimension"
+        },
+        {
+          "name": "Unit",
+          "class": "javax.baja.units.BUnit"
+        },
+        {
+          "name": "UnitConversion",
+          "class": "javax.baja.units.BUnitConversion"
+        },
+        {
+          "name": "AbstractRole",
+          "class": "javax.baja.role.BAbstractRole"
+        },
+        {
+          "name": "Role",
+          "class": "javax.baja.role.BRole"
+        },
+        {
+          "name": "AdminRole",
+          "class": "javax.baja.role.BAdminRole"
+        },
+        {
+          "name": "IRole",
+          "class": "javax.baja.role.BIRole"
+        },
+        {
+          "name": "RoleService",
+          "class": "javax.baja.role.BRoleService"
+        },
+        {
+          "name": "IRoleService",
+          "class": "javax.baja.role.BIRoleService"
+        },
+        {
+          "name": "IRoleListener",
+          "class": "javax.baja.role.BIRoleListener"
+        },
+        {
+          "name": "PasswordStrength",
+          "class": "javax.baja.user.BPasswordStrength"
+        },
+        {
+          "name": "User",
+          "class": "javax.baja.user.BUser"
+        },
+        {
+          "name": "UserEvent",
+          "class": "javax.baja.user.BUserEvent"
+        },
+        {
+          "name": "UserPrototypes",
+          "class": "javax.baja.user.BUserPrototypes"
+        },
+        {
+          "name": "UserService",
+          "class": "javax.baja.user.BUserService"
+        },
+        {
+          "name": "AutoLogoffSettings",
+          "class": "javax.baja.user.BAutoLogoffSettings"
+        },
+        {
+          "name": "UserPrototype",
+          "class": "javax.baja.user.BUserPrototype"
+        },
+        {
+          "name": "UserPrototypeProperty",
+          "class": "javax.baja.user.BUserPrototypeProperty"
+        },
+        {
+          "name": "AbsTimeRange",
+          "class": "javax.baja.util.BAbsTimeRange"
+        },
+        {
+          "name": "BitSet",
+          "class": "javax.baja.util.BBitSet"
+        },
+        {
+          "name": "ClassSpec",
+          "class": "javax.baja.util.BClassSpec"
+        },
+        {
+          "name": "CompositeAction",
+          "class": "javax.baja.util.BCompositeAction"
+        },
+        {
+          "name": "CompositeTopic",
+          "class": "javax.baja.util.BCompositeTopic"
+        },
+        {
+          "name": "Converter",
+          "class": "javax.baja.util.BConverter"
+        },
+        {
+          "name": "DataSet",
+          "class": "javax.baja.util.BDataSet"
+        },
+        {
+          "name": "DaysOfWeekBits",
+          "class": "javax.baja.util.BDaysOfWeekBits"
+        },
+        {
+          "name": "EnumSet",
+          "class": "javax.baja.util.BEnumSet"
+        },
+        {
+          "name": "FacetsMap",
+          "class": "javax.baja.util.BFacetsMap"
+        },
+        {
+          "name": "Folder",
+          "class": "javax.baja.util.BFolder"
+        },
+        {
+          "name": "Format",
+          "class": "javax.baja.util.BFormat"
+        },
+        {
+          "name": "IFormatPropertyHandler",
+          "class": "javax.baja.util.BIFormatPropertyHandler"
+        },
+        {
+          "name": "IRestrictedComponent",
+          "class": "javax.baja.util.BIRestrictedComponent"
+        },
+        {
+          "name": "IValidator",
+          "class": "javax.baja.util.BIValidator"
+        },
+        {
+          "name": "NameList",
+          "class": "javax.baja.util.BNameList"
+        },
+        {
+          "name": "NameMap",
+          "class": "javax.baja.util.BNameMap"
+        },
+        {
+          "name": "Notification",
+          "class": "javax.baja.util.BNotification"
+        },
+        {
+          "name": "NullConverter",
+          "class": "javax.baja.util.BNullConverter"
+        },
+        {
+          "name": "ServiceContainer",
+          "class": "javax.baja.util.BServiceContainer"
+        },
+        {
+          "name": "StationNameValidator",
+          "class": "javax.baja.util.BStationNameValidator"
+        },
+        {
+          "name": "StreetAddress",
+          "class": "javax.baja.util.BStreetAddress"
+        },
+        {
+          "name": "ThreadPoolWorker",
+          "class": "javax.baja.util.BThreadPoolWorker"
+        },
+        {
+          "name": "TimeRange",
+          "class": "javax.baja.util.BTimeRange"
+        },
+        {
+          "name": "TypeConfig",
+          "class": "javax.baja.util.BTypeConfig"
+        },
+        {
+          "name": "TypeSpec",
+          "class": "javax.baja.util.BTypeSpec"
+        },
+        {
+          "name": "UnrestrictedFolder",
+          "class": "javax.baja.util.BUnrestrictedFolder"
+        },
+        {
+          "name": "Uuid",
+          "class": "javax.baja.util.BUuid"
+        },
+        {
+          "name": "VersionValidator",
+          "class": "javax.baja.util.BVersionValidator"
+        },
+        {
+          "name": "Worker",
+          "class": "javax.baja.util.BWorker"
+        },
+        {
+          "name": "WsAnnotation",
+          "class": "javax.baja.util.BWsAnnotation"
+        },
+        {
+          "name": "WsTextBlock",
+          "class": "javax.baja.util.BWsTextBlock"
+        },
+        {
+          "name": "VirtualComponent",
+          "class": "javax.baja.virtual.BVirtualComponent"
+        },
+        {
+          "name": "VirtualComponentSpace",
+          "class": "javax.baja.virtual.BVirtualComponentSpace"
+        },
+        {
+          "name": "VirtualGateway",
+          "class": "javax.baja.virtual.BVirtualGateway"
+        },
+        {
+          "name": "VirtualScheme",
+          "class": "javax.baja.virtual.BVirtualScheme"
+        },
+        {
+          "name": "IpProtocolEnum",
+          "class": "javax.baja.firewall.BIpProtocolEnum"
+        },
+        {
+          "name": "ServerPort",
+          "class": "javax.baja.firewall.BServerPort"
+        },
+        {
+          "name": "ILoadablePxView",
+          "class": "com.tridium.agent.BILoadablePxView"
+        },
+        {
+          "name": "AuthenticationService",
+          "class": "com.tridium.authn.BAuthenticationService"
+        },
+        {
+          "name": "AuthenticationSchemeFolder",
+          "class": "com.tridium.authn.BAuthenticationSchemeFolder"
+        },
+        {
+          "name": "DigestAuthenticationScheme",
+          "class": "com.tridium.authn.BDigestAuthenticationScheme"
+        },
+        {
+          "name": "LegacyDigestAuthenticationScheme",
+          "class": "com.tridium.authn.BLegacyDigestAuthenticationScheme"
+        },
+        {
+          "name": "LegacyBasicAuthenticationScheme",
+          "class": "com.tridium.authn.BLegacyBasicAuthenticationScheme"
+        },
+        {
+          "name": "SessionIdAuthenticationScheme",
+          "class": "com.tridium.authn.BSessionIdAuthenticationScheme"
+        },
+        {
+          "name": "HTTPBasicAuthenticationScheme",
+          "class": "com.tridium.authn.BHTTPBasicAuthenticationScheme"
+        },
+        {
+          "name": "CallbackHandler",
+          "class": "com.tridium.authn.BCallbackHandler"
+        },
+        {
+          "name": "SSOConfiguration",
+          "class": "com.tridium.authn.BSSOConfiguration"
+        },
+        {
+          "name": "CellScheme",
+          "class": "com.tridium.collection.BCellScheme"
+        },
+        {
+          "name": "EmptyTable",
+          "class": "com.tridium.collection.BEmptyTable"
+        },
+        {
+          "name": "FilteredTable",
+          "class": "com.tridium.collection.BFilteredTable"
+        },
+        {
+          "name": "GenericTable",
+          "class": "com.tridium.collection.BGenericTable"
+        },
+        {
+          "name": "ListTable",
+          "class": "com.tridium.collection.BListTable"
+        },
+        {
+          "name": "DataRow",
+          "class": "com.tridium.data.BDataRow"
+        },
+        {
+          "name": "DataTable",
+          "class": "com.tridium.data.BDataTable"
+        },
+        {
+          "name": "ToDataTable",
+          "class": "com.tridium.data.BToDataTable"
+        },
+        {
+          "name": "DataRecoveryComponentEvent",
+          "class": "com.tridium.dataRecovery.BDataRecoveryComponentEvent"
+        },
+        {
+          "name": "DataRecoveryComponentRecorder",
+          "class": "com.tridium.dataRecovery.BDataRecoveryComponentRecorder"
+        },
+        {
+          "name": "IExprFactory",
+          "class": "com.tridium.expressions.BIExprFactory"
+        },
+        {
+          "name": "ILoggingService",
+          "class": "com.tridium.logging.BILoggingService"
+        },
+        {
+          "name": "LoggingService",
+          "class": "com.tridium.logging.BLoggingService"
+        },
+        {
+          "name": "IAliasNavNode",
+          "class": "com.tridium.nav.BIAliasNavNode"
+        },
+        {
+          "name": "NavMonitorRpc",
+          "class": "com.tridium.rpc.BNavMonitorRpc"
+        },
+        {
+          "name": "FormatRpc",
+          "class": "com.tridium.rpc.BFormatRpc"
+        },
+        {
+          "name": "Gateway",
+          "class": "com.tridium.space.BGateway"
+        },
+        {
+          "name": "IGatewaySpace",
+          "class": "com.tridium.space.BIGatewaySpace"
+        },
+        {
+          "name": "IPlatform",
+          "class": "com.tridium.sys.BIPlatform"
+        },
+        {
+          "name": "NullPlatform",
+          "class": "com.tridium.sys.BNullPlatform"
+        },
+        {
+          "name": "ISubLicenseable",
+          "class": "com.tridium.sys.metrics.BISubLicenseable"
+        },
+        {
+          "name": "ModuleFile",
+          "class": "com.tridium.sys.module.BModuleFile"
+        },
+        {
+          "name": "ModuleNavNode",
+          "class": "com.tridium.sys.module.BModuleNavNode"
+        },
+        {
+          "name": "ModuleTypesContainer",
+          "class": "com.tridium.sys.module.BModuleTypesContainer"
+        },
+        {
+          "name": "SyntheticModuleFile",
+          "class": "com.tridium.sys.module.BSyntheticModuleFile"
+        },
+        {
+          "name": "TypeNavNode",
+          "class": "com.tridium.sys.module.BTypeNavNode"
+        },
+        {
+          "name": "ModulePaletteNode",
+          "class": "com.tridium.sys.module.BModulePaletteNode"
+        },
+        {
+          "name": "ServiceEvent",
+          "class": "com.tridium.sys.service.BServiceEvent"
+        },
+        {
+          "name": "StationSaveJob",
+          "class": "com.tridium.sys.station.BStationSaveJob"
+        },
+        {
+          "name": "StationScheme",
+          "class": "com.tridium.sys.station.BStationScheme"
+        },
+        {
+          "name": "EntityObjectWrapper",
+          "class": "com.tridium.sys.tag.BEntityObjectWrapper"
+        },
+        {
+          "name": "RetrievePasswordCredential",
+          "class": "com.tridium.user.BRetrievePasswordCredential"
+        },
+        {
+          "name": "UserPasswordConfiguration",
+          "class": "com.tridium.user.BUserPasswordConfiguration"
+        },
+        {
+          "name": "GlobalPasswordConfiguration",
+          "class": "com.tridium.user.BGlobalPasswordConfiguration"
+        },
+        {
+          "name": "RetryableAction",
+          "class": "com.tridium.util.BRetryableAction"
+        },
+        {
+          "name": "SessionInfo",
+          "class": "com.tridium.util.BSessionInfo"
+        },
+        {
+          "name": "TempUnrestrictedFolder",
+          "class": "com.tridium.util.BTempUnrestrictedFolder"
+        },
+        {
+          "name": "IStationTheme",
+          "class": "com.tridium.util.BIStationTheme"
+        },
+        {
+          "name": "PermissionGroupInfo",
+          "class": "com.tridium.security.BPermissionGroupInfo"
+        },
+        {
+          "name": "ISecurityService",
+          "class": "com.tridium.security.BISecurityService"
+        },
+        {
+          "name": "ISecurityInfoSource",
+          "class": "com.tridium.security.BISecurityInfoSource"
+        },
+        {
+          "name": "SecurityInfo",
+          "class": "com.tridium.security.BSecurityInfo"
+        },
+        {
+          "name": "AliasedAes256PasswordEncoder",
+          "class": "javax.baja.security.BAliasedAes256PasswordEncoder"
+        },
+        {
+          "name": "AbstractAes256PasswordEncoder",
+          "class": "javax.baja.security.BAbstractAes256PasswordEncoder"
+        },
+        {
+          "name": "SMANotificationSettings",
+          "class": "com.tridium.sys.license.BSMANotificationSettings"
+        },
+        {
+          "name": "UnresolvedVirtualHandler",
+          "class": "com.tridium.virtual.BUnresolvedVirtualHandler"
+        }
+      ],
+      "agentOn": [
+        "baja:AuthenticationScheme",
+        "baja:LocalHost",
+        "baja:Password",
+        "baja:ClientCredentials",
+        "baja:Password",
+        "baja:Password",
+        "baja:Password",
+        "baja:ClientCredentials",
+        "baja:ClientCredentials",
+        "baja:AuthenticationScheme",
+        "baja:AuthenticationScheme",
+        "baja:AuthenticationScheme",
+        "baja:AuthenticationScheme",
+        "baja:AuthenticationScheme",
+        "baja:IDataRecoveryService",
+        "baja:Password"
+      ],
+      "permissionProfiles": [
+        "all",
+        "workbench",
+        "station"
+      ]
+    },
+    {
+      "id": "bajaui-wb",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "description": "Niagara User Interface Framework",
+        "moduleName": "bajaui",
+        "runtimeProfile": "wb",
+        "releaseDate": "2018-10-09",
+        "buildMillis": "1554410775240"
+      },
+      "source": {
+        "kind": "raw_xml",
+        "path": "docs/niagara-workbench/source-descriptors/bajaui-wb.xml",
+        "sha": "09850efd47011079bef01e35006cbcd4df39fe90",
+        "originalLibraryFileId": "file_0000000096ec8212aa1c57126df6bef9"
+      },
+      "dependencies": [
+        {
+          "name": "gx-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "net-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "baja",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "entityIo-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "file-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "gx-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "fox-rt",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": true,
+      "moduleParts": [],
+      "types": [
+        {
+          "name": "IHyperlinkShell",
+          "class": "javax.baja.ui.BIHyperlinkShell"
+        },
+        {
+          "name": "IActiveOrdShell",
+          "class": "javax.baja.ui.BIActiveOrdShell"
+        },
+        {
+          "name": "AbstractBar",
+          "class": "javax.baja.ui.BAbstractBar"
+        },
+        {
+          "name": "AbstractButton",
+          "class": "javax.baja.ui.BAbstractButton"
+        },
+        {
+          "name": "Accelerator",
+          "class": "javax.baja.ui.BAccelerator"
+        },
+        {
+          "name": "ActionMenuItem",
+          "class": "javax.baja.ui.BActionMenuItem"
+        },
+        {
+          "name": "Binding",
+          "class": "javax.baja.ui.BBinding"
+        },
+        {
+          "name": "Border",
+          "class": "javax.baja.ui.BBorder"
+        },
+        {
+          "name": "Button",
+          "class": "javax.baja.ui.BButton"
+        },
+        {
+          "name": "CheckBox",
+          "class": "javax.baja.ui.BCheckBox"
+        },
+        {
+          "name": "CheckBoxMenuItem",
+          "class": "javax.baja.ui.BCheckBoxMenuItem"
+        },
+        {
+          "name": "Dialog",
+          "class": "javax.baja.ui.BDialog"
+        },
+        {
+          "name": "DropDown",
+          "class": "javax.baja.ui.BDropDown"
+        },
+        {
+          "name": "Frame",
+          "class": "javax.baja.ui.BFrame"
+        },
+        {
+          "name": "HyperlinkLabel",
+          "class": "javax.baja.ui.BHyperlinkLabel"
+        },
+        {
+          "name": "HyperlinkMode",
+          "class": "javax.baja.ui.BHyperlinkMode"
+        },
+        {
+          "name": "Label",
+          "class": "javax.baja.ui.BLabel"
+        },
+        {
+          "name": "Layout",
+          "class": "javax.baja.ui.BLayout"
+        },
+        {
+          "name": "LayoutDimension",
+          "class": "javax.baja.ui.BLayoutDimension"
+        },
+        {
+          "name": "ListDropDown",
+          "class": "javax.baja.ui.BListDropDown"
+        },
+        {
+          "name": "NullWidget",
+          "class": "javax.baja.ui.BNullWidget"
+        },
+        {
+          "name": "Menu",
+          "class": "javax.baja.ui.BMenu"
+        },
+        {
+          "name": "MenuBar",
+          "class": "javax.baja.ui.BMenuBar"
+        },
+        {
+          "name": "MenuItem",
+          "class": "javax.baja.ui.BMenuItem"
+        },
+        {
+          "name": "Picture",
+          "class": "javax.baja.ui.BPicture"
+        },
+        {
+          "name": "ProgressBar",
+          "class": "javax.baja.ui.BProgressBar"
+        },
+        {
+          "name": "ProgressDialog",
+          "class": "javax.baja.ui.BProgressDialog"
+        },
+        {
+          "name": "RadioButton",
+          "class": "javax.baja.ui.BRadioButton"
+        },
+        {
+          "name": "RadioButtonMenuItem",
+          "class": "javax.baja.ui.BRadioButtonMenuItem"
+        },
+        {
+          "name": "ScrollBar",
+          "class": "javax.baja.ui.BScrollBar"
+        },
+        {
+          "name": "Separator",
+          "class": "javax.baja.ui.BSeparator"
+        },
+        {
+          "name": "Slider",
+          "class": "javax.baja.ui.BSlider"
+        },
+        {
+          "name": "SpinnerButton",
+          "class": "javax.baja.ui.BSpinnerButton"
+        },
+        {
+          "name": "SubMenuItem",
+          "class": "javax.baja.ui.BSubMenuItem"
+        },
+        {
+          "name": "TextDropDown",
+          "class": "javax.baja.ui.BTextDropDown"
+        },
+        {
+          "name": "TextField",
+          "class": "javax.baja.ui.BTextField"
+        },
+        {
+          "name": "ToggleButton",
+          "class": "javax.baja.ui.BToggleButton"
+        },
+        {
+          "name": "ToggleMenuItem",
+          "class": "javax.baja.ui.BToggleMenuItem"
+        },
+        {
+          "name": "ToolBar",
+          "class": "javax.baja.ui.BToolBar"
+        },
+        {
+          "name": "ValueBinding",
+          "class": "javax.baja.ui.BValueBinding"
+        },
+        {
+          "name": "Widget",
+          "class": "javax.baja.ui.BWidget"
+        },
+        {
+          "name": "WidgetApplication",
+          "class": "javax.baja.ui.BWidgetApplication"
+        },
+        {
+          "name": "WidgetShell",
+          "class": "javax.baja.ui.BWidgetShell"
+        },
+        {
+          "name": "Window",
+          "class": "javax.baja.ui.BWindow"
+        },
+        {
+          "name": "Align",
+          "class": "javax.baja.ui.enums.BAlign"
+        },
+        {
+          "name": "ButtonStyle",
+          "class": "javax.baja.ui.enums.BButtonStyle"
+        },
+        {
+          "name": "DegradeBehavior",
+          "class": "javax.baja.ui.enums.BDegradeBehavior"
+        },
+        {
+          "name": "Halign",
+          "class": "javax.baja.ui.enums.BHalign"
+        },
+        {
+          "name": "Orientation",
+          "class": "javax.baja.ui.enums.BOrientation"
+        },
+        {
+          "name": "ScaleMode",
+          "class": "javax.baja.ui.enums.BScaleMode"
+        },
+        {
+          "name": "ScrollBarPolicy",
+          "class": "javax.baja.ui.enums.BScrollBarPolicy"
+        },
+        {
+          "name": "Valign",
+          "class": "javax.baja.ui.enums.BValign"
+        },
+        {
+          "name": "FocusEvent",
+          "class": "javax.baja.ui.event.BFocusEvent"
+        },
+        {
+          "name": "InputEvent",
+          "class": "javax.baja.ui.event.BInputEvent"
+        },
+        {
+          "name": "KeyEvent",
+          "class": "javax.baja.ui.event.BKeyEvent"
+        },
+        {
+          "name": "MouseEvent",
+          "class": "javax.baja.ui.event.BMouseEvent"
+        },
+        {
+          "name": "MouseWheelEvent",
+          "class": "javax.baja.ui.event.BMouseWheelEvent"
+        },
+        {
+          "name": "ScrollEvent",
+          "class": "javax.baja.ui.event.BScrollEvent"
+        },
+        {
+          "name": "SliderEvent",
+          "class": "javax.baja.ui.event.BSliderEvent"
+        },
+        {
+          "name": "WidgetEvent",
+          "class": "javax.baja.ui.event.BWidgetEvent"
+        },
+        {
+          "name": "WindowEvent",
+          "class": "javax.baja.ui.event.BWindowEvent"
+        },
+        {
+          "name": "InputMethodEvent",
+          "class": "javax.baja.ui.event.BInputMethodEvent"
+        },
+        {
+          "name": "PxMedia",
+          "class": "javax.baja.ui.px.BPxMedia"
+        },
+        {
+          "name": "PxInclude",
+          "class": "javax.baja.ui.px.BPxInclude"
+        },
+        {
+          "name": "LayerTag",
+          "class": "javax.baja.ui.px.BLayerTag"
+        },
+        {
+          "name": "LayerStatus",
+          "class": "javax.baja.ui.px.BLayerStatus"
+        },
+        {
+          "name": "PxTemplateInfo",
+          "class": "javax.baja.ui.px.BPxTemplateInfo"
+        },
+        {
+          "name": "RootContainer",
+          "class": "javax.baja.ui.naming.BRootContainer"
+        },
+        {
+          "name": "WidgetScheme",
+          "class": "javax.baja.ui.naming.BWidgetScheme"
+        },
+        {
+          "name": "Shape",
+          "class": "javax.baja.ui.shape.BShape"
+        },
+        {
+          "name": "Ellipse",
+          "class": "javax.baja.ui.shape.BEllipse"
+        },
+        {
+          "name": "Line",
+          "class": "javax.baja.ui.shape.BLine"
+        },
+        {
+          "name": "Path",
+          "class": "javax.baja.ui.shape.BPath"
+        },
+        {
+          "name": "Polygon",
+          "class": "javax.baja.ui.shape.BPolygon"
+        },
+        {
+          "name": "Rect",
+          "class": "javax.baja.ui.shape.BRect"
+        },
+        {
+          "name": "SpellChecker",
+          "class": "javax.baja.ui.spell.BSpellChecker"
+        },
+        {
+          "name": "CheckList",
+          "class": "javax.baja.ui.list.BCheckList"
+        },
+        {
+          "name": "List",
+          "class": "javax.baja.ui.list.BList"
+        },
+        {
+          "name": "IMruWidget",
+          "class": "javax.baja.ui.options.BIMruWidget"
+        },
+        {
+          "name": "Options",
+          "class": "javax.baja.ui.options.BOptions"
+        },
+        {
+          "name": "UserOptions",
+          "class": "javax.baja.ui.options.BUserOptions"
+        },
+        {
+          "name": "MruOptions",
+          "class": "javax.baja.ui.options.BMruOptions"
+        },
+        {
+          "name": "MruButton",
+          "class": "javax.baja.ui.options.BMruButton"
+        },
+        {
+          "name": "MruTextDropDown",
+          "class": "javax.baja.ui.options.BMruTextDropDown"
+        },
+        {
+          "name": "FipsOptions",
+          "class": "javax.baja.ui.options.BFipsOptions"
+        },
+        {
+          "name": "TextEditor",
+          "class": "javax.baja.ui.text.BTextEditor"
+        },
+        {
+          "name": "TextEditorOptions",
+          "class": "javax.baja.ui.text.BTextEditorOptions"
+        },
+        {
+          "name": "ColorCoding",
+          "class": "javax.baja.ui.text.BColorCoding"
+        },
+        {
+          "name": "KeyBindings",
+          "class": "javax.baja.ui.text.BKeyBindings"
+        },
+        {
+          "name": "TransferWidget",
+          "class": "javax.baja.ui.transfer.BTransferWidget"
+        },
+        {
+          "name": "BorderPane",
+          "class": "javax.baja.ui.pane.BBorderPane"
+        },
+        {
+          "name": "CanvasPane",
+          "class": "javax.baja.ui.pane.BCanvasPane"
+        },
+        {
+          "name": "ConstrainedPane",
+          "class": "javax.baja.ui.pane.BConstrainedPane"
+        },
+        {
+          "name": "EdgePane",
+          "class": "javax.baja.ui.pane.BEdgePane"
+        },
+        {
+          "name": "ExpandablePane",
+          "class": "javax.baja.ui.pane.BExpandablePane"
+        },
+        {
+          "name": "FlowPane",
+          "class": "javax.baja.ui.pane.BFlowPane"
+        },
+        {
+          "name": "GridPane",
+          "class": "javax.baja.ui.pane.BGridPane"
+        },
+        {
+          "name": "LabelPane",
+          "class": "javax.baja.ui.pane.BLabelPane"
+        },
+        {
+          "name": "LabelPaneContainer",
+          "class": "javax.baja.ui.pane.BLabelPaneContainer"
+        },
+        {
+          "name": "Pane",
+          "class": "javax.baja.ui.pane.BPane"
+        },
+        {
+          "name": "ScrollPane",
+          "class": "javax.baja.ui.pane.BScrollPane"
+        },
+        {
+          "name": "SplitPane",
+          "class": "javax.baja.ui.pane.BSplitPane"
+        },
+        {
+          "name": "TabbedPane",
+          "class": "javax.baja.ui.pane.BTabbedPane"
+        },
+        {
+          "name": "TextEditorPane",
+          "class": "javax.baja.ui.pane.BTextEditorPane"
+        },
+        {
+          "name": "ToolPane",
+          "class": "javax.baja.ui.pane.BToolPane"
+        },
+        {
+          "name": "TreePane",
+          "class": "javax.baja.ui.pane.BTreePane"
+        },
+        {
+          "name": "ResponsivePane",
+          "class": "javax.baja.ui.pane.BResponsivePane"
+        },
+        {
+          "name": "Table",
+          "class": "javax.baja.ui.table.BTable"
+        },
+        {
+          "name": "BoundTable",
+          "class": "javax.baja.ui.table.binding.BBoundTable"
+        },
+        {
+          "name": "TableBinding",
+          "class": "javax.baja.ui.table.binding.BTableBinding"
+        },
+        {
+          "name": "TreeTable",
+          "class": "javax.baja.ui.treetable.BTreeTable"
+        },
+        {
+          "name": "Wizard",
+          "class": "javax.baja.ui.wizard.BWizard"
+        },
+        {
+          "name": "WizardHeader",
+          "class": "javax.baja.ui.wizard.BWizardHeader"
+        },
+        {
+          "name": "Tree",
+          "class": "javax.baja.ui.tree.BTree"
+        },
+        {
+          "name": "AuxWidget",
+          "class": "javax.baja.ui.util.BAuxWidget"
+        },
+        {
+          "name": "TitlePane",
+          "class": "javax.baja.ui.util.BTitlePane"
+        },
+        {
+          "name": "BookmarkOptions",
+          "class": "javax.baja.ui.bookmark.BBookmarkOptions"
+        },
+        {
+          "name": "BookmarkItem",
+          "class": "javax.baja.ui.bookmark.BBookmarkItem"
+        },
+        {
+          "name": "BookmarkFolder",
+          "class": "javax.baja.ui.bookmark.BBookmarkFolder"
+        },
+        {
+          "name": "Bookmark",
+          "class": "javax.baja.ui.bookmark.BBookmark"
+        },
+        {
+          "name": "DirectoryChooser",
+          "class": "javax.baja.ui.file.BDirectoryChooser"
+        },
+        {
+          "name": "FileChooser",
+          "class": "javax.baja.ui.file.BFileChooser"
+        },
+        {
+          "name": "SwingWidget",
+          "class": "com.tridium.ui.swing.BSwingWidget"
+        },
+        {
+          "name": "FxWidget",
+          "class": "com.tridium.ui.fx.BFxWidget"
+        },
+        {
+          "name": "FxContentPane",
+          "class": "com.tridium.ui.fx.BFxContentPane"
+        },
+        {
+          "name": "FxMenuBar",
+          "class": "com.tridium.ui.fx.menu.BFxMenuBar"
+        },
+        {
+          "name": "FxToolBar",
+          "class": "com.tridium.ui.fx.toolbar.BFxToolBar"
+        },
+        {
+          "name": "PagedTable",
+          "class": "com.tridium.ui.table.BPagedTable"
+        },
+        {
+          "name": "PageNavigator",
+          "class": "com.tridium.ui.table.BPageNavigator"
+        },
+        {
+          "name": "NDirectoryChooser",
+          "class": "com.tridium.ui.file.BNDirectoryChooser"
+        },
+        {
+          "name": "NFileChooser",
+          "class": "com.tridium.ui.file.BNFileChooser"
+        },
+        {
+          "name": "FilePathBar",
+          "class": "com.tridium.ui.file.BFilePathBar"
+        },
+        {
+          "name": "FilePreview",
+          "class": "com.tridium.ui.file.BFilePreview"
+        },
+        {
+          "name": "ListView",
+          "class": "com.tridium.ui.file.BListView"
+        },
+        {
+          "name": "TreeView",
+          "class": "com.tridium.ui.file.BTreeView"
+        },
+        {
+          "name": "FileSpaceList",
+          "class": "com.tridium.ui.file.BFileSpaceList"
+        },
+        {
+          "name": "ClipWidget",
+          "class": "com.tridium.ui.BClipWidget"
+        },
+        {
+          "name": "FindPane",
+          "class": "com.tridium.ui.BFindPane"
+        },
+        {
+          "name": "Keyboard",
+          "class": "com.tridium.ui.BKeyboard"
+        },
+        {
+          "name": "ListDropDownDisplay",
+          "class": "com.tridium.ui.BListDropDownDisplay"
+        },
+        {
+          "name": "NiagaraWidgetApplication",
+          "class": "com.tridium.ui.BNiagaraWidgetApplication"
+        },
+        {
+          "name": "NPxInclude",
+          "class": "com.tridium.ui.BNPxInclude"
+        },
+        {
+          "name": "PxIncludeFolder",
+          "class": "com.tridium.ui.BPxIncludeFolder"
+        },
+        {
+          "name": "OptionDialog",
+          "class": "com.tridium.ui.BOptionDialog"
+        },
+        {
+          "name": "ReplaceDialog",
+          "class": "com.tridium.ui.BReplaceDialog"
+        },
+        {
+          "name": "RoundedPopup",
+          "class": "com.tridium.ui.BRoundedPopup"
+        },
+        {
+          "name": "ZoomPane",
+          "class": "com.tridium.ui.BZoomPane"
+        },
+        {
+          "name": "PxCacheShell",
+          "class": "com.tridium.ui.BPxCacheShell"
+        },
+        {
+          "name": "StationTheme",
+          "class": "com.tridium.ui.theme.BStationTheme"
+        },
+        {
+          "name": "ProgressTextPane",
+          "class": "com.tridium.ui.util.BProgressTextPane"
+        },
+        {
+          "name": "WizardButtonMode",
+          "class": "com.tridium.ui.wizard.step.BWizardButtonMode"
+        },
+        {
+          "name": "RoundedDialog",
+          "class": "javax.baja.ui.BRoundedDialog"
+        },
+        {
+          "name": "RoundedFrame",
+          "class": "javax.baja.ui.BRoundedFrame"
+        },
+        {
+          "name": "RoundedWindow",
+          "class": "javax.baja.ui.BRoundedWindow"
+        },
+        {
+          "name": "IQuickSearch",
+          "class": "javax.baja.ui.menu.BIQuickSearch"
+        },
+        {
+          "name": "IMenu",
+          "class": "javax.baja.ui.menu.BIMenu"
+        },
+        {
+          "name": "IMenuBar",
+          "class": "javax.baja.ui.menu.BIMenuBar"
+        },
+        {
+          "name": "IMenuItem",
+          "class": "javax.baja.ui.menu.BIMenuItem"
+        },
+        {
+          "name": "ISubMenuItem",
+          "class": "javax.baja.ui.menu.BISubMenuItem"
+        },
+        {
+          "name": "IToggleMenuItem",
+          "class": "javax.baja.ui.menu.BIToggleMenuItem"
+        },
+        {
+          "name": "IToolBar",
+          "class": "javax.baja.ui.toolbar.BIToolBar"
+        }
+      ],
+      "agentOn": [
+        "bajaui:Widget",
+        "baja:Value",
+        "bajaui:BoundTable",
+        "baja:ITable"
+      ],
+      "permissionProfiles": [
+        "workbench",
+        "station",
+        "all"
+      ]
+    },
+    {
+      "id": "bajaScript-ux",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "moduleName": "bajaScript",
+        "runtimeProfile": "ux",
+        "releaseDate": "2018-10-09",
+        "description": "Building Automation JavaScript Library"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T17:10:57Z",
+        "note": "Пользовательский XML descriptor, dependency list recovered from prior conversation."
+      },
+      "dependencies": [
+        {
+          "name": "history-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "web-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "net-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "baja",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platform-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "control-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "js-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bql-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "jetty-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "chart-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "gx-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "alarm-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "entityIo-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "file-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "box-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "query-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "fox-rt",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": true,
+      "moduleParts": [],
+      "types": [],
+      "agentOn": [],
+      "permissionProfiles": []
+    },
+    {
+      "id": "bajaux-rt",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "moduleName": "bajaux",
+        "runtimeProfile": "rt",
+        "releaseDate": "2018-10-09",
+        "description": "Open Web User Interface Architecture"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T17:13:29Z",
+        "note": "Пользовательский XML descriptor, dependency list and modulePart recovered from prior conversation."
+      },
+      "dependencies": [
+        {
+          "name": "web-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "net-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "baja",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "file-rt",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": true,
+      "moduleParts": [
+        {
+          "name": "bajaux-ux",
+          "runtimeProfile": "ux"
+        }
+      ],
+      "types": [
+        {
+          "name": "WbOrdTargetResolver",
+          "class": "com.tridium.ux.BWbOrdTargetResolver"
+        }
+      ],
+      "agentOn": [],
+      "permissionProfiles": []
+    },
+    {
+      "id": "bajaux-ux",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "moduleName": "bajaux",
+        "runtimeProfile": "ux",
+        "releaseDate": "2018-10-09",
+        "description": "Bajaux UX integration"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T13:49:34Z",
+        "note": "Dependency names recovered from the user's supplied XML analysis; 19 visible dependencies, completeness not reasserted."
+      },
+      "dependencies": [
+        {
+          "name": "bajaScript-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "history-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "web-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "net-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "baja",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platform-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "control-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "js-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bql-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "jetty-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "chart-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "gx-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaux-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "alarm-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "entityIo-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "file-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "box-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "query-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "fox-rt",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": false,
+      "moduleParts": [],
+      "types": [],
+      "agentOn": [],
+      "permissionProfiles": []
+    },
+    {
+      "id": "chart-wb",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "moduleName": "chart",
+        "runtimeProfile": "wb",
+        "releaseDate": "2018-10-09",
+        "description": "Chart API"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T12:15:35Z",
+        "note": "Exact ordered dependency array recovered from user-pasted chart-wb descriptor."
+      },
+      "dependencies": [
+        {
+          "name": "bajaScript-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "web-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "net-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "baja",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "nsh-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "control-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "chart-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "jetty-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "webEditors-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "gx-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "alarm-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "workbench-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "file-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "box-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "gx-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "fox-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "history-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "pdf-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platform-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaui-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaux-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "js-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bql-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaux-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "hx-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "entityIo-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "query-rt",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": true,
+      "moduleParts": [],
+      "types": [],
+      "agentOn": [],
+      "permissionProfiles": []
+    },
+    {
+      "id": "dashboard-rt",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "moduleName": "dashboard",
+        "runtimeProfile": "rt",
+        "releaseDate": "2018-10-09",
+        "description": "Dashboards for Niagara"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T12:17:15Z",
+        "note": "Exact dependency array recovered from user-pasted dashboard-rt descriptor."
+      },
+      "dependencies": [
+        {
+          "name": "baja",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": true,
+      "moduleParts": [
+        {
+          "name": "dashboard-ux",
+          "runtimeProfile": "ux"
+        },
+        {
+          "name": "dashboard-wb",
+          "runtimeProfile": "wb"
+        }
+      ],
+      "types": [
+        {
+          "name": "DashboardService",
+          "class": "com.tridium.dashboard.BDashboardService"
+        }
+      ],
+      "agentOn": [],
+      "permissionProfiles": [
+        "station",
+        "all",
+        "workbench"
+      ]
+    },
+    {
+      "id": "dashboard-ux",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "moduleName": "dashboard",
+        "runtimeProfile": "ux",
+        "releaseDate": "2018-10-09",
+        "description": "Dashboards for Niagara"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T12:20:05Z",
+        "note": "Exact ordered dependency array recovered from user-pasted dashboard-ux descriptor."
+      },
+      "dependencies": [
+        {
+          "name": "bajaScript-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "history-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "web-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "net-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "baja",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platform-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "control-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "dashboard-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaux-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "js-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bql-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "jetty-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "chart-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "gx-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaux-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "alarm-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "entityIo-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "file-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "box-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "query-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "fox-rt",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": true,
+      "moduleParts": [],
+      "types": [],
+      "agentOn": [],
+      "permissionProfiles": [
+        "station",
+        "all",
+        "workbench"
+      ]
+    },
+    {
+      "id": "dashboard-wb",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "moduleName": "dashboard",
+        "runtimeProfile": "wb",
+        "releaseDate": "2018-10-09",
+        "description": "Dashboards for Niagara"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T12:21:19Z",
+        "note": "Exact ordered dependency array recovered from user-pasted dashboard-wb descriptor."
+      },
+      "dependencies": [
+        {
+          "name": "bajaScript-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "web-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "net-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "baja",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "nsh-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "control-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "dashboard-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "jetty-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "chart-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "webEditors-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "gx-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "alarm-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "workbench-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "file-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "box-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "gx-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "fox-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "history-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "pdf-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platform-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaui-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaux-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bql-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "js-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaux-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "hx-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "entityIo-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "query-rt",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": true,
+      "moduleParts": [],
+      "types": [
+        {
+          "name": "DashboardPane",
+          "class": "com.tridium.dashboard.ui.BDashboardPane"
+        },
+        {
+          "name": "PdfDashboardPane",
+          "class": "com.tridium.dashboard.ui.BPdfDashboardPane"
+        },
+        {
+          "name": "HxPxDashboardPane",
+          "class": "com.tridium.dashboard.hx.BHxPxDashboardPane"
+        }
+      ],
+      "agentOn": [
+        "dashboard:DashboardPane"
+      ],
+      "permissionProfiles": [
+        "station",
+        "all",
+        "workbench"
+      ]
+    },
+    {
+      "id": "gx-rt",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "moduleName": "gx",
+        "runtimeProfile": "rt",
+        "releaseDate": "2018-10-09",
+        "description": "Niagara Graphics Toolkit"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T12:45:40Z",
+        "note": "Exact dependency array recovered from user-pasted gx-rt descriptor."
+      },
+      "dependencies": [
+        {
+          "name": "baja",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": true,
+      "moduleParts": [
+        {
+          "name": "gx-wb",
+          "runtimeProfile": "wb"
+        },
+        {
+          "name": "gx-ux",
+          "runtimeProfile": "ux"
+        }
+      ],
+      "types": [
+        {
+          "name": "Brush"
+        },
+        {
+          "name": "Color"
+        },
+        {
+          "name": "EllipseGeom"
+        },
+        {
+          "name": "Font"
+        },
+        {
+          "name": "Geom"
+        },
+        {
+          "name": "Image"
+        },
+        {
+          "name": "Insets"
+        },
+        {
+          "name": "LineGeom"
+        },
+        {
+          "name": "PathGeom"
+        },
+        {
+          "name": "Pen"
+        },
+        {
+          "name": "Point"
+        },
+        {
+          "name": "PolygonGeom"
+        },
+        {
+          "name": "RectGeom"
+        },
+        {
+          "name": "Size"
+        },
+        {
+          "name": "Transform"
+        }
+      ],
+      "agentOn": [],
+      "permissionProfiles": [
+        "station",
+        "workbench",
+        "all"
+      ]
+    },
+    {
+      "id": "gx-ux",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "moduleName": "gx",
+        "runtimeProfile": "ux",
+        "releaseDate": "2018-10-09",
+        "description": "Bajaux graphics utilities"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T12:46:05Z",
+        "note": "Exact dependency array recovered from user-pasted gx-ux descriptor."
+      },
+      "dependencies": [
+        {
+          "name": "js-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "web-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "net-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "baja",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "file-rt",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": true,
+      "moduleParts": [],
+      "types": [
+        {
+          "name": "GxJsBuild",
+          "class": "com.tridium.gx.ux.BGxJsBuild"
+        }
+      ],
+      "agentOn": [],
+      "permissionProfiles": []
+    },
+    {
+      "id": "niagaraVirtual-wb",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "moduleName": "niagaraVirtual",
+        "runtimeProfile": "wb",
+        "releaseDate": "2018-10-09",
+        "description": "The Niagara Virtuals framework"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T11:47:49Z",
+        "note": "Exact ordered dependency array recovered from user-pasted niagaraVirtual-wb descriptor."
+      },
+      "dependencies": [
+        {
+          "name": "bajaScript-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "schedule-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "web-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "net-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "baja",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "niagaraVirtual-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "nsh-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "control-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "jetty-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "chart-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "gx-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "alarm-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "workbench-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "file-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "box-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "gx-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "fox-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "driver-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "history-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "pdf-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platform-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaui-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaux-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bql-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "js-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaux-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "entityIo-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "query-rt",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": true,
+      "moduleParts": [],
+      "types": [
+        {
+          "name": "NiagaraVirtualCacheView"
+        },
+        {
+          "name": "NvaFileView"
+        }
+      ],
+      "agentOn": [
+        "niagaraVirtual:NiagaraVirtualCache",
+        "niagaraVirtual:NvaFile"
+      ],
+      "permissionProfiles": [
+        "station",
+        "all",
+        "workbench"
+      ]
+    },
+    {
+      "id": "modbusSlave-wb",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "moduleName": "modbusSlave",
+        "runtimeProfile": "wb",
+        "releaseDate": "2018-10-09",
+        "description": "Modbus Slave Workbench"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T17:26:57Z",
+        "note": "Exact ordered dependency array recovered from user-pasted modbusSlave-wb descriptor."
+      },
+      "dependencies": [
+        {
+          "name": "modbusSlave-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "wiresheet-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaScript-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "pxEditor-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "web-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "net-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "template-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "modbusCore-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "backup-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "tagdictionary-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "control-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "smartTableHx-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "chart-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "neql-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "driver-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "workbench-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "serial-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "file-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "schedule-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "gx-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "converters-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaui-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bql-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaux-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "query-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "search-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "modbusCore-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "schedule-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "backup-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "baja",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "nsh-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "wbutil-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "jetty-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "webEditors-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "gx-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "chart-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "alarm-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "template-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "box-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "fox-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "driver-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "history-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "pdf-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platform-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "queryTable-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaux-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "js-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "hx-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "entityIo-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "basicDriver-rt",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": true,
+      "moduleParts": [],
+      "types": [],
+      "agentOn": [],
+      "permissionProfiles": []
+    },
+    {
+      "id": "bacnetAlarmRouter-rt",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.1",
+        "moduleName": "bacnetAlarmRouter",
+        "runtimeProfile": "rt",
+        "releaseDate": "2018-10-09",
+        "description": "BACnet Alarm Router"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T17:40:32Z",
+        "note": "Exact dependency array recovered from user-pasted bacnetAlarmRouter-rt descriptor."
+      },
+      "dependencies": [
+        {
+          "name": "baja",
+          "vendorVersion": "4.0"
+        },
+        {
+          "name": "alarm-rt",
+          "vendorVersion": "4.0"
+        },
+        {
+          "name": "bacnet-rt",
+          "vendorVersion": "4.0"
+        },
+        {
+          "name": "driver-rt",
+          "vendorVersion": "4.0"
+        },
+        {
+          "name": "control-rt",
+          "vendorVersion": "4.0"
+        },
+        {
+          "name": "history-rt",
+          "vendorVersion": "4.0"
+        }
+      ],
+      "dependenciesComplete": true,
+      "moduleParts": [],
+      "types": [],
+      "agentOn": [],
+      "permissionProfiles": []
+    },
+    {
+      "id": "bacnetAlarmRouter-doc",
+      "metadata": {
+        "vendor": "Tridium Europe",
+        "vendorVersion": "4.7.1",
+        "moduleName": "bacnetAlarmRouter",
+        "runtimeProfile": "doc",
+        "releaseDate": "2018-10-09",
+        "description": "BACnet Alarm Router documentation"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T17:40:32Z",
+        "note": "Exact dependency array recovered from user-pasted bacnetAlarmRouter-doc descriptor."
+      },
+      "dependencies": [
+        {
+          "name": "baja",
+          "vendorVersion": "4.0"
+        }
+      ],
+      "dependenciesComplete": true,
+      "moduleParts": [],
+      "types": [],
+      "agentOn": [],
+      "permissionProfiles": []
+    },
+    {
+      "id": "snmpMigrator-wb",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "moduleName": "snmpMigrator",
+        "runtimeProfile": "wb",
+        "releaseDate": "2018-10-09",
+        "description": "SNMP migration utility"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T17:37:38Z",
+        "note": "Exact four dependency names recovered from user-pasted snmpMigrator-wb descriptor."
+      },
+      "dependencies": [
+        {
+          "name": "migration-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "converters-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "snmp-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "snmp-wb",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": true,
+      "moduleParts": [],
+      "types": [],
+      "agentOn": [],
+      "permissionProfiles": []
+    },
+    {
+      "id": "modbusTcp-rt",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "moduleName": "modbusTcp",
+        "runtimeProfile": "rt",
+        "releaseDate": "2018-10-09",
+        "description": "Modbus TCP runtime"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T17:38:00Z",
+        "note": "Partial dependency list from NIAGARA_REFERENCE_RU.md; full descriptor list not retained in retrieved context."
+      },
+      "dependencies": [
+        {
+          "name": "modbusCore-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "serial-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "basicDriver-rt",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": false,
+      "moduleParts": [],
+      "types": [],
+      "agentOn": [],
+      "permissionProfiles": []
+    },
+    {
+      "id": "modbusSlave-rt",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "moduleName": "modbusSlave",
+        "runtimeProfile": "rt",
+        "releaseDate": "2018-10-09",
+        "description": "Modbus Slave runtime"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T17:38:00Z",
+        "note": "Partial dependency list from NIAGARA_REFERENCE_RU.md; full descriptor list not retained in retrieved context."
+      },
+      "dependencies": [
+        {
+          "name": "modbusCore-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "serial-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "basicDriver-rt",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": false,
+      "moduleParts": [],
+      "types": [],
+      "agentOn": [],
+      "permissionProfiles": []
+    },
+    {
+      "id": "modbusAsync-rt",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "moduleName": "modbusAsync",
+        "runtimeProfile": "rt",
+        "releaseDate": "2018-10-09",
+        "description": "Modbus Async runtime"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T17:38:00Z",
+        "note": "Partial dependency list from NIAGARA_REFERENCE_RU.md; full descriptor list not retained in retrieved context."
+      },
+      "dependencies": [
+        {
+          "name": "modbusCore-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "serial-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "basicDriver-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "driver-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "history-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "schedule-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "control-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "query-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platform-rt",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": false,
+      "moduleParts": [],
+      "types": [],
+      "agentOn": [],
+      "permissionProfiles": []
+    },
+    {
+      "id": "snmp-wb",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "moduleName": "snmp",
+        "runtimeProfile": "wb",
+        "releaseDate": "2018-10-09",
+        "description": "SNMP Workbench"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T17:37:38Z",
+        "note": "Partial dependency names recovered from NIAGARA_REFERENCE_RU.md; full descriptor array not retained."
+      },
+      "dependencies": [
+        {
+          "name": "snmp-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "chart-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "chart-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaux-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaux-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "workbench-wb",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": false,
+      "moduleParts": [],
+      "types": [],
+      "agentOn": [],
+      "permissionProfiles": []
+    },
+    {
+      "id": "bacnetOws-rt",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "moduleName": "bacnetOws",
+        "runtimeProfile": "rt",
+        "releaseDate": "2018-10-09",
+        "description": "BACnet OWS runtime"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T17:38:00Z",
+        "note": "Dependency list summarized in NIAGARA_REFERENCE_RU.md; full XML descriptor not retained here."
+      },
+      "dependencies": [
+        {
+          "name": "bacnet-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platBacnet-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platMstp-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platSerial-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "serial-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "driver-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "history-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "schedule-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "alarm-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "backup-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "query-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bql-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "chart-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "entityIo-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "file-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "fox-rt",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": false,
+      "moduleParts": [],
+      "types": [],
+      "agentOn": [],
+      "permissionProfiles": []
+    },
+    {
+      "id": "bacnetOws-ux",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "moduleName": "bacnetOws",
+        "runtimeProfile": "ux",
+        "releaseDate": "2018-10-09",
+        "description": "BACnet OWS UX"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T17:38:00Z",
+        "note": "Dependency list summarized in NIAGARA_REFERENCE_RU.md; full XML descriptor not retained here."
+      },
+      "dependencies": [
+        {
+          "name": "driver-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bacnet-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "webEditors-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bajaux-ux",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "js-ux",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": false,
+      "moduleParts": [],
+      "types": [],
+      "agentOn": [],
+      "permissionProfiles": []
+    },
+    {
+      "id": "bacnetOws-wb",
+      "metadata": {
+        "vendor": "Tridium",
+        "vendorVersion": "4.7.110.32",
+        "moduleName": "bacnetOws",
+        "runtimeProfile": "wb",
+        "releaseDate": "2018-10-09",
+        "description": "BACnet OWS Workbench"
+      },
+      "source": {
+        "kind": "conversation_recovered",
+        "timestamp": "2026-12-13T17:38:00Z",
+        "note": "Dependency list summarized in NIAGARA_REFERENCE_RU.md; full XML descriptor not retained here."
+      },
+      "dependencies": [
+        {
+          "name": "driver-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bacnet-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "wiresheet-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "pxEditor-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "backup-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "history-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "schedule-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "chart-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "alarm-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "smartTableHx-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "queryTable-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "bql-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "neql-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "query-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "search-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "template-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "tagdictionary-rt",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "platform-wb",
+          "vendorVersion": "4.7"
+        },
+        {
+          "name": "nsh-wb",
+          "vendorVersion": "4.7"
+        }
+      ],
+      "dependenciesComplete": false,
+      "moduleParts": [],
+      "types": [],
+      "agentOn": [],
+      "permissionProfiles": []
+    }
+  ],
+  "nodes": [
+    {
+      "id": "alarm-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "backup-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "backup-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "bacnet-rt",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "bacnet-ux",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "bacnet-wb",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "bacnetAlarmRouter-rt",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "bacnetAws-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "bacnetMigrator-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "bacnetOws-rt",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "bacnetOws-ux",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "bacnetOws-wb",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "bacnetUtil-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "baja",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "bajaScript-ux",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "bajaui-wb",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "bajaux-rt",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "bajaux-ux",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "baseRtsp-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "basicDriver-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "batchJob-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "batchJob-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "box-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "boxAnalyzer-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "boxAnalyzer-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "bql-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "ccn-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "chart-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "chart-wb",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "control-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "converters-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "dashboard-rt",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "driver-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "driver-ux",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "driver-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "entityIo-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "file-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "fox-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "gx-rt",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "gx-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "history-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "history-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "hx-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "jetty-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "js-ux",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "migration-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "modbusAsync-rt",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "modbusCore-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "modbusCore-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "modbusSlave-rt",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "modbusSlave-wb",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "modbusTcp-rt",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "modbusTcp-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "modbusTcpSlave-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "modbusTcpSlave-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "modbusTcpSlaveMigrator-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "neql-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "net-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "niagaraVirtual-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "nsh-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "pdf-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "platBacnet-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "platMstp-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "platSerial-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "platform-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "platform-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "pxEditor-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "query-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "queryTable-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "raster-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "schedule-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "schedule-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "search-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "search-ux",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "search-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "serial-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "smartTableHx-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "snmp-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "snmp-wb",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "snmpMigrator-wb",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "systemDb-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "systemIndex-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "systemMonitor-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "systemMonitor-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "tagdictionary-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "tagdictionary-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "template-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "template-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "wbutil-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "web-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "webEditors-ux",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "wiresheet-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "workbench-wb",
+      "descriptorStatus": "referenced_only"
+    }
+  ],
+  "approvedEdgeRemovals": [],
+  "approvedModuleRemovals": []
+}
