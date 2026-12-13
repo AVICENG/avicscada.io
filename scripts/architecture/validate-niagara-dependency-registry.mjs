@@ -2,9 +2,13 @@
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import crypto from "node:crypto";
 
 const registryPath = "docs/niagara-workbench/niagara-module-dependencies.json";
 const registry = JSON.parse(fs.readFileSync(registryPath, "utf8"));
+const catalogPath = "docs/niagara-workbench/niagara-module-descriptor-catalog.json";
+const catalog = JSON.parse(fs.readFileSync(catalogPath, "utf8"));
+const catalogModules = new Map((catalog.modules ?? []).map((m) => [m.id, m]));
 const errors = [];
 const warnings = [];
 const ids = new Set();
@@ -74,6 +78,45 @@ for (const module of registry.modules ?? []) {
     const xmlParts = [...xml.matchAll(/<modulePart\b([^>]*)\/?>/g)].map((m) => ({name:attr(m[1],"name"),runtimeProfile:attr(m[1],"runtimeProfile")}));
     if (!listEqual(xmlParts, module.moduleParts ?? [])) errors.push(id + ": moduleParts differ from raw XML.");
     if (module.dependenciesComplete !== true) errors.push(id + ": raw XML dependencies must be marked complete.");
+
+    const descriptor = catalogModules.get(id);
+    if (!descriptor) {
+      errors.push(id + ": raw XML descriptor missing from structured descriptor catalog.");
+    } else {
+      const rawBuffer = fs.readFileSync(sourcePath);
+      const gitBlobSha = crypto.createHash("sha1").update(Buffer.concat([Buffer.from("blob " + rawBuffer.length + "\\0"), rawBuffer])).digest("hex");
+      if (gitBlobSha !== descriptor.source?.gitBlobSha) errors.push(id + ": raw XML Git blob SHA differs from descriptor catalog.");
+      if (descriptor.source?.path !== sourcePath) errors.push(id + ": catalog source path mismatch.");
+      const xmlTypes = [...xml.matchAll(/<type\\b([^>]*?)(?:\\/>|>([\\s\\S]*?)<\\/type>)/g)].map((m) => ({
+        name: attr(m[1], "name"),
+        class: attr(m[1], "class"),
+        agentOn: [...(m[2] ?? "").matchAll(/<on\\s+type="([^"]+)"/g)].map((x) => x[1])
+      }));
+      const catalogTypes = (descriptor.types ?? []).map((t) => ({name:t.name,class:t.class,agentOn:t.agentOn ?? []}));
+      if (!listEqual(xmlTypes, catalogTypes)) errors.push(id + ": catalog type names/classes/agent mappings differ from raw XML.");
+      const xmlPermissionProfiles = [...xml.matchAll(/<java-permissions\\s+type="([^"]+)"[^>]*>([\\s\\S]*?)<\\/java-permissions>/g)].map((m) => ({
+        type:m[1], permissionCount:[...m[2].matchAll(/<java-permission\\b/g)].length
+      }));
+      if (!listEqual(xmlPermissionProfiles, descriptor.permissionProfiles ?? [])) errors.push(id + ": permission profile inventory differs from raw XML.");
+      const xmlNre = [...xml.matchAll(/<nre\\b([^>]*)\\/>/g)].map((m) => ({
+        name:attr(m[1],"name"),version:attr(m[1],"version"),description:attr(m[1],"desc"),solvers:attr(m[1],"solvers")
+      }));
+      if (!listEqual(xmlNre, descriptor.installationDependencies ?? [])) errors.push(id + ": installation NRE requirements differ from raw XML.");
+      const expectedCounts = {
+        dependencies:xmlDeps.length,
+        moduleParts:xmlParts.length,
+        types:xmlTypes.length,
+        agentMappings:xmlTypes.reduce((n,t) => n + t.agentOn.length, 0),
+        permissionProfiles:xmlPermissionProfiles.length,
+        javaPermissions:xmlPermissionProfiles.reduce((n,p) => n + p.permissionCount, 0),
+        installationDependencies:xmlNre.length
+      };
+      if (!listEqual(expectedCounts, descriptor.counts)) errors.push(id + ": descriptor catalog counts do not match raw XML.");
+      if (descriptor.source?.wellFormedXml === false) {
+        if (id !== "baja") errors.push(id + ": unexpected malformed XML exception.");
+        warnings.push(id + ": source XML is preserved unchanged but contains an unescaped <<ALL FILES>> attribute value; catalog extraction uses recovery mode.");
+      }
+    }
   } else if (module.source?.kind === "conversation_recovered") {
     requireText(module.source.timestamp, "source.timestamp", id);
     if (module.dependenciesComplete === true) warnings.push(id + ": complete edge list recovered from prior user-provided XML conversation; raw descriptor is not archived.");
