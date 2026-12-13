@@ -79,6 +79,7 @@ const menuDefinitions = {
   },
   view: {
     ru:{label:"Вид",groups:[
+      {title:"Обзор системы",items:[[ "Все модули AVIC SCADA","workspace-modules","enabled" ]]},
       {title:"Навигация и каталоги",items:[
         ["Nav — дерево проекта","view-nav","enabled"],
         ["Palette — библиотека компонентов","view-palette","enabled"],
@@ -98,6 +99,7 @@ const menuDefinitions = {
       ]}
     ]},
     en:{label:"View",groups:[
+      {title:"System Overview",items:[[ "All AVIC SCADA Modules","workspace-modules","enabled" ]]},
       {title:"Navigation and Catalogs",items:[
         ["Nav — Project Tree","view-nav","enabled"],
         ["Palette — Component Library","view-palette","enabled"],
@@ -293,6 +295,7 @@ function closeMenus(returnFocus=false){
 function runMenuAction(action){
   const click=id=>document.getElementById(id)?.click();
   switch(action){
+    case "workspace-modules": document.dispatchEvent(new CustomEvent("avic:open-modules")); break;
     case "project-open": document.getElementById("project-id")?.focus(); menuStatus(menuLanguage()==="ru"?"Введите Project ID и нажмите «Открыть».":"Enter a Project ID and select Open."); break;
     case "project-refresh": click("reload-tree"); break;
     case "search-focus": document.getElementById("quick-search")?.focus(); menuStatus(menuLanguage()==="ru"?"Введите запрос и нажмите Enter.":"Enter a query and press Enter."); break;
