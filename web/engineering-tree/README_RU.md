@@ -965,6 +965,14 @@ The descriptor declares a shared Modbus model: `ModbusNetwork`, `ModbusDevice`, 
 
 **Transport boundary:** this descriptor does not prove TCP, RTU or any particular link layer. It also does not establish function codes, exact address offsets, byte/word order algorithms, poll grouping/coalescing, retry/timeout policy, discovery, concurrency limits or conformance. Those must be obtained from the concrete transport/profile descriptors and verified implementation/tests. The AVIC Modbus Core, Client/Server adapters and functional editors are not yet confirmed as implemented; this catalog entry records the Niagara contract only.
 
+## Niagara `modbusSlave-rt` → AVIC Modbus Slave Profile
+
+The descriptor declares three runtime types: `ModbusSlaveNetwork`, `ModbusSlaveDevice` and `ModbusSlaveDeviceFolder`. It also declares a module part `modbusSlave-wb`, so a dedicated Workbench descriptor exists and should be inspected separately. Dependencies include `modbusCore-rt` and `serial-rt`, plus Niagara's legacy `basicDriver-rt` framework.
+
+Do not merge this family into `modbusCore-rt`'s `ModbusServerNetwork` / `ModbusServerDevice` solely because both names imply a server/slave role. The descriptor proves distinct Niagara object types and a separate Workbench module, but it does not explain their protocol equivalence, register mapping, function codes, addressing, transport, listener lifecycle, concurrency, or differences from the Core Server family. It is also distinct from `modbusAsync-rt`'s `ModbusAsyncNetwork` / `ModbusAsyncDevice` family.
+
+**AVIC mapping:** retain a distinct Modbus Slave adapter/profile and Navigator node family over the shared Rust Modbus Core. Reuse the same HTML5 Workbench shell, Inspector, Property Sheet, table infrastructure and Security Core; do not fork another application. Keep role-specific configuration and permissions isolated. C workers perform protocol I/O only under Rust Supervisor lifecycle/fencing; serial access, if the selected transport requires it, must use the Supervisor-owned exclusive lease. Do not port Niagara's deprecated `basicDriver-rt` as an AVIC runtime foundation. The Slave runtime adapter and functional Workbench editor are not yet confirmed as implemented; this section records the declared Niagara object family and dependency boundary.
+
 ## Niagara `modbusCore-wb` → AVIC Modbus Core Workbench
 
 The Workbench descriptor declares five UI types:
