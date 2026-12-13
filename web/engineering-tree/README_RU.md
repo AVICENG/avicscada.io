@@ -37,6 +37,7 @@ Frontend разделён на независимые модули:
 - `workspace.js` — единый каталог модулей SCADA с группировкой и фактическими статусами подключения; не содержит фиктивных редакторов.
 - `view-manager.js` — многовкладочная центральная рабочая область, переключение и закрытие представлений, автоматическое открытие Property Sheet при выборе узла Navigator, Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+W. Поддерживает отдельный mount lifecycle для реальных редакторов.
 - `fbd-editor.js` — HTML5 Wire Sheet: canvas с сеткой, локальные point references из Navigator, перемещение карточек и контекстный Inspector. Это несохранённый черновик вкладки; Component Registry, проверка портов, FBD document persistence и команды компиляции ещё не подключены. Блоки не подделываются и не исполняются в браузере.
+- `Program Editor` добавлен в общий каталог и Tools menu по Niagara `program-rt` / `program-wb`: ProgramEditor, FieldSheet, Recompile, RobotEditor, ModuleBuilder, BatchEditor и code signing. Это пока честно обозначенный integration surface; редактор кода, ProgramService, безопасная компиляция и подпись артефактов ещё не подключены.
 - `tree.js` — Navigator state, tree interactions, selection и асинхронные операции; передаёт отображение Property Sheet отдельному модулю.
 - `shell.js` — Workbench shell language preferences and resizable dock layout.
 
