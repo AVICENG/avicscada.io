@@ -185,6 +185,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator(".menu-popup:not([hidden])"), /Все модули AVIC SCADA/);
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({ hasText: "Все модули AVIC SCADA" }).click();
     await expectText(page.locator("#detail-content"), /FBD \/ Wire Sheet/);
+    await expectText(page.locator("#detail-content"), /Program Editor/);
     await expectText(page.locator("#detail-content"), /Graphics \/ Mnemoschemes/);
     await expectText(page.locator("#detail-content"), /Trends \/ History/);
     await expectText(page.locator("#detail-content"), /Alarms \/ Events/);
@@ -197,6 +198,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(toolsMenu, /BACnet MS\/TP/);
     await expectText(toolsMenu, /Modbus RTU/);
     await expectText(toolsMenu, /FBD \/ Wire Sheet/);
+    await expectText(toolsMenu, /Program Editor/);
     await expectText(toolsMenu, /Graphics \/ Mnemoschemes/);
     await page.locator('[data-menu="help"]').click();
     await expectText(page.locator('.menu-popup:not([hidden])'), /Состояние подключения/);
