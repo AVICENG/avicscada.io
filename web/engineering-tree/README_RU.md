@@ -336,6 +336,42 @@ AVIC mapping:
 - Build the UI with the existing HTML5/JavaScript Workbench and Rust-owned APIs; `BacnetAwsJsBuild` is a Niagara build type, not a reason to introduce a JavaScript build runtime into AVIC's Rust core.
 - Do not invent the UX manager's menu items or editor fields until the `bacnetAws-wb` descriptor or further evidence supplies them.
 
+## Niagara `bacnetMigrator-wb` → AVIC BACnet Migration Workbench
+
+The descriptor identifies three converter types:
+
+- `BacnetWsToAwsConverter` — conversion from the BACnet WS model toward BACnet AWS.
+- `BacnetLinkLayerConverter` — BACnet link-layer conversion.
+- `BacnetTrendLogAlarmSourceExtConverter` — conversion of the Trend Log Alarm Source extension.
+
+The module description is **Niagara BACnet Migration**. Its dependencies include `bacnetAws-rt`, `bacnet-wb`, `bacnetOws-rt`, `migrator-wb` / `migration-rt`, `niagaraDriver-rt`, `niagaraVirtual-rt`, `program-wb`, `backup-wb`, `platCrypto-wb/rt`, `ldap-rt`, `alarmOrion-rt`, `history-wb/rt`, `report-rt`, `rdb-rt` and `rdbMySQL-rt`. These are declared integration dependencies; they do not prove that all are used by each converter or that database, LDAP, reporting or alarm migration is performed.
+
+### What this establishes — and what it does not
+
+This is a Workbench conversion/migration module, not a BACnet protocol driver, network manager or proof of a BACnet WS runtime. The three converter class names establish conversion responsibilities at a high level. The descriptor does **not** disclose:
+- the converter algorithms or exact source/target property mappings;
+- supported Niagara/BACnet versions and compatibility rules;
+- whether conversion is lossless or reversible;
+- how unsupported objects, references, schedules, alarms or histories are handled;
+- whether conversion runs as a wizard, batch job or per-object action;
+- transaction, rollback, backup or execution ordering.
+
+### AVIC implementation contract
+
+Add a dedicated **BACnet Migration** workspace command, but keep it inside the shared Workbench and canonical Station model. The safe AVIC workflow should be:
+
+1. Select and inspect the source BACnet WS configuration and target BACnet AWS station/network.
+2. Build a read-only migration inventory and compatibility report.
+3. Show a preview of every proposed object/type/property transformation, including unsupported and lossy items.
+4. Convert into an isolated staging model; do not mutate the live Station tree during conversion.
+5. Run Rust validation, reference-integrity checks and target-driver compatibility checks.
+6. Require an explicitly authorized engineer to approve and apply the staged change.
+7. Record source/target identities, converter version, changes, warnings, rejected items, operator and result in the audit trail; provide a recovery/backup path before applying.
+
+Implement the conversion engine in Rust against explicit, versioned mapping rules. Preserve source data and unknown fields where possible; never silently discard unsupported properties or invent defaults. Do not port Niagara Java converter code or introduce Python. Keep the three converter responsibilities separate so each can have independent fixtures and compatibility tests.
+
+**Evidence boundary:** the WB descriptor confirms only these three converter type declarations and module dependencies. It does not confirm the actual UI layout, wizard steps, conversion behavior, mapping rules or runtime execution. AVIC catalog entry documents the capability contract; no working migration engine or UI is claimed yet.
+
 ### BACnet AWS Workbench descriptor (`bacnetAws-wb`)
 
 The Workbench module confirms three agents and their exact attachment types. Each declares `requiredPermissions="W"`:
