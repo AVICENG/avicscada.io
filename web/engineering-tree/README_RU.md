@@ -194,6 +194,33 @@ Source: supplied Niagara 4.7.110.32 descriptor, module `bajaux-ux`, runtime prof
 
 The descriptor establishes a broad UX dependency graph and install-time property only. It does not establish the exact Niagara widget protocol, servlet payload, session/authentication behavior, route semantics, UX manager lifecycle or screen layouts. Do not copy Jetty/Servlet or Niagara Java permission grants into AVIC. This is a target integration map, not evidence that AVIC's shared UX adapters or module-specific screens are implemented.
 
+## Niagara `baseRtsp-rt` → AVIC RTSP Media Integration Boundary
+
+Source: supplied Niagara 4.7.110.32 descriptor, module `baseRtsp-rt`, description “Basic Rtsp Support Functions”, runtime profile `rt`.
+
+### What this exact descriptor confirms
+
+- Module description: “Basic Rtsp Support Functions”.
+- The only declared dependency is `baja`.
+- No own `<types>` or `<moduleParts>` are declared.
+- The descriptor contains broad Niagara Java permissions for Workbench and Station, including socket access, file logging and runtime/thread permissions. These are Niagara's declared permissions, not an AVIC security design.
+
+This XML does **not** confirm an RTSP client/player, camera object model, streaming server, recording/archive service, authentication flow, codec list, transport modes, UI widget or endpoint contract. “Basic RTSP Support Functions” is a module description, not a complete feature specification.
+
+### AVIC mapping
+
+- Treat RTSP as an optional media-source integration, separate from BACnet/Modbus protocol drivers and from the canonical point/runtime model.
+- Use a dedicated, isolated media adapter/service with explicit RTSP(S) endpoint allowlists, bounded connection/stream counts, timeouts, reconnect policy and resource budgets.
+- Keep credentials in SecretStore; redact them from logs and never return them to browser code.
+- Prevent SSRF: do not accept arbitrary user-controlled URLs, internal metadata endpoints or unrestricted host/port targets. Enforce destination policy at the Rust Host/media-service boundary.
+- Expose only authorized source metadata, health and playback capability through Rust APIs. The HTML5 Workbench may host a video panel and a mnemoscheme camera widget only after a real backend and supported browser playback path exist.
+- Recording, playback/archive, codec/transcoding, RTSP-over-TCP/UDP behavior, TLS, authentication and camera discovery require separate requirements and tests. Do not infer them from this descriptor.
+- Do not port Niagara Java permissions, Jetty/Servlet assumptions or broad socket access into AVIC.
+
+### Evidence boundary
+
+The descriptor is cataloged as a basic RTSP support module only. AVIC has no RTSP worker, media service, video widget, recording pipeline or camera driver proven by this XML. Catalog presence is not runtime readiness.
+
 ## Niagara `bajaui-wb` → AVIC HTML5 Workbench UI Framework
 
 Source: supplied Niagara 4.7.110.32 descriptor, module `bajaui-wb`, description “Niagara User Interface Framework”, runtime profile `wb`, release date 2018-10-09.
