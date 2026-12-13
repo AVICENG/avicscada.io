@@ -169,6 +169,31 @@ The type name supports the conclusion that Niagara has a Workbench ORD target re
 
 This descriptor confirms one type and one UX module-part link. It does not specify ORD grammar, supported schemes, resolver behavior, endpoint contracts or the UI manager implementation. The companion `bajaux-ux` descriptor must be examined separately for its own declared types. This is an architecture mapping, not evidence that the AVIC resolver is already implemented.
 
+## Niagara `bajaux-ux` → AVIC Shared Workbench UX Integration
+
+Source: supplied Niagara 4.7.110.32 descriptor, module `bajaux-ux`, runtime profile `ux`, description “Open Web User Interface Architecture”.
+
+### What this exact UX descriptor confirms
+
+- The descriptor declares no own `<types>` and no `<moduleParts>`.
+- `<installation noRunningStation="true"/>` means installation does not require a running Station; it does not prove that UX execution is independent of Station.
+- Dependencies: `bajaScript-ux`, `history-rt`, `web-rt`, `net-rt`, `baja`, `platform-rt`, `control-rt`, `js-ux`, `bql-rt`, `jetty-rt`, `chart-rt`, `gx-rt`, `bajaux-rt`, `alarm-rt`, `entityIo-rt`, `file-rt`, `box-rt`, `query-rt` and `fox-rt`.
+- The dependency graph demonstrates the integration context of the web UX architecture: history, alarms, control, charts/graphics, typed queries, entities, files, network and web transport.
+- It does **not** declare a concrete UX manager, editor, widget, screen, route or method contract. Dependencies are not proof that every dependency is surfaced in a particular view.
+- The separate companion web-app descriptor declares `WbWebWidgetServlet` at `/webwidget/*`; that mapping is an HTTP entry point, not a documented public REST schema.
+
+### AVIC mapping
+
+- Keep one shared HTML5 Workbench shell: Navigator, central Workspace/tabs, Inspector, Property Sheet, menus, dialogs and common typed controls.
+- Each AVIC module registers its permitted view descriptors, editors and contextual actions against the shared Workbench contracts; avoid separate module-specific application shells.
+- Resolve object identity and view capability through the Rust-owned typed Object Reference Resolver, then authorize the operation/view through Security Core.
+- Serve view resources through constrained same-origin Rust Host routes. Do not create a generic proxy or expose arbitrary filesystem paths, sockets, process controls or internal host paths.
+- Rust owns canonical object data, runtime state, permissions and API contracts. HTML/CSS/JavaScript provides presentation and interaction.
+
+### Evidence boundary
+
+The descriptor establishes a broad UX dependency graph and install-time property only. It does not establish the exact Niagara widget protocol, servlet payload, session/authentication behavior, route semantics, UX manager lifecycle or screen layouts. Do not copy Jetty/Servlet or Niagara Java permission grants into AVIC. This is a target integration map, not evidence that AVIC's shared UX adapters or module-specific screens are implemented.
+
 ## Niagara `bajaui-wb` → AVIC HTML5 Workbench UI Framework
 
 Source: supplied Niagara 4.7.110.32 descriptor, module `bajaui-wb`, description “Niagara User Interface Framework”, runtime profile `wb`, release date 2018-10-09.
