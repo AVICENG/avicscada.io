@@ -1147,4 +1147,117 @@ mod tests {
         assert!(engine.is_faulted());
         assert_eq!(engine.tick(), Err(FbdExecutionError::RuntimeFaulted));
     }
+    #[test]
+    fn xor_block_executes_with_boolean_quality() {
+        let mut engine = engine(
+            FbdGraph {
+                blocks: vec![
+                    block("a", "avic.io.bool_input"),
+                    block("b", "avic.io.bool_input"),
+                    block("xor", "avic.logic.xor"),
+                ],
+                connections: vec![
+                    wire("w1", "a", "OUT", "xor", "A"),
+                    wire("w2", "b", "OUT", "xor", "B"),
+                ],
+            },
+            10,
+        );
+        engine
+            .set_external_input("a", FbdSignal::good(true, None, 1, 7, "artifact-7"))
+            .unwrap();
+        engine
+            .set_external_input("b", FbdSignal::good(false, None, 1, 7, "artifact-7"))
+            .unwrap();
+        let result = engine.tick().unwrap();
+        let output = &result.outputs[&("xor".into(), "OUT".into())];
+        assert_eq!(output.value, Some(FbdValue::Bool(true)));
+        assert_eq!(output.quality, FbdQuality::Good);
+    }
+
+    #[test]
+    fn numeric_comparison_family_handles_equal_boundaries() {
+        let mut engine = engine(
+            FbdGraph {
+                blocks: vec![
+                    block("a", "avic.io.float64_input"),
+                    block("b", "avic.io.float64_input"),
+                    block("eq", "avic.compare.equal"),
+                    block("ne", "avic.compare.not_equal"),
+                    block("gt", "avic.compare.greater_than"),
+                    block("ge", "avic.compare.greater_than_equal"),
+                    block("lt", "avic.compare.less_than"),
+                    block("le", "avic.compare.less_than_equal"),
+                ],
+                connections: vec![
+                    wire("w1", "a", "OUT", "eq", "A"),
+                    wire("w2", "b", "OUT", "eq", "B"),
+                    wire("w3", "a", "OUT", "ne", "A"),
+                    wire("w4", "b", "OUT", "ne", "B"),
+                    wire("w5", "a", "OUT", "gt", "A"),
+                    wire("w6", "b", "OUT", "gt", "B"),
+                    wire("w7", "a", "OUT", "ge", "A"),
+                    wire("w8", "b", "OUT", "ge", "B"),
+                    wire("w9", "a", "OUT", "lt", "A"),
+                    wire("w10", "b", "OUT", "lt", "B"),
+                    wire("w11", "a", "OUT", "le", "A"),
+                    wire("w12", "b", "OUT", "le", "B"),
+                ],
+            },
+            20,
+        );
+        engine
+            .set_external_input("a", FbdSignal::good_f64(4.0, None, 1, 7, "artifact-7"))
+            .unwrap();
+        engine
+            .set_external_input("b", FbdSignal::good_f64(4.0, None, 1, 7, "artifact-7"))
+            .unwrap();
+        let result = engine.tick().unwrap();
+        let value = |id: &str| result.outputs[&(id.into(), "OUT".into())].value;
+        assert_eq!(value("eq"), Some(FbdValue::Bool(true)));
+        assert_eq!(value("ne"), Some(FbdValue::Bool(false)));
+        assert_eq!(value("gt"), Some(FbdValue::Bool(false)));
+        assert_eq!(value("ge"), Some(FbdValue::Bool(true)));
+        assert_eq!(value("lt"), Some(FbdValue::Bool(false)));
+        assert_eq!(value("le"), Some(FbdValue::Bool(true)));
+    }
+
+    #[test]
+    fn numeric_minimum_maximum_average_and_absolute_execute() {
+        let mut engine = engine(
+            FbdGraph {
+                blocks: vec![
+                    block("a", "avic.io.float64_input"),
+                    block("b", "avic.io.float64_input"),
+                    block("min", "avic.math.minimum"),
+                    block("max", "avic.math.maximum"),
+                    block("avg", "avic.math.average"),
+                    block("abs", "avic.math.absolute"),
+                ],
+                connections: vec![
+                    wire("w1", "a", "OUT", "min", "A"),
+                    wire("w2", "b", "OUT", "min", "B"),
+                    wire("w3", "a", "OUT", "max", "A"),
+                    wire("w4", "b", "OUT", "max", "B"),
+                    wire("w5", "a", "OUT", "avg", "A"),
+                    wire("w6", "b", "OUT", "avg", "B"),
+                    wire("w7", "a", "OUT", "abs", "IN"),
+                ],
+            },
+            20,
+        );
+        engine
+            .set_external_input("a", FbdSignal::good_f64(-4.0, None, 1, 7, "artifact-7"))
+            .unwrap();
+        engine
+            .set_external_input("b", FbdSignal::good_f64(10.0, None, 1, 7, "artifact-7"))
+            .unwrap();
+        let result = engine.tick().unwrap();
+        let value = |id: &str| result.outputs[&(id.into(), "OUT".into())].value;
+        assert_eq!(value("min"), Some(FbdValue::F64(-4.0)));
+        assert_eq!(value("max"), Some(FbdValue::F64(10.0)));
+        assert_eq!(value("avg"), Some(FbdValue::F64(3.0)));
+        assert_eq!(value("abs"), Some(FbdValue::F64(4.0)));
+    }
+
 }
