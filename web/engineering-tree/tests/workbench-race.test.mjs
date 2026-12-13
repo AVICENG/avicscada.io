@@ -468,7 +468,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     assert.equal(await page.locator("#search-results-count").innerText(), "2", "SearchSideBar must show the current result count");
     await page.locator("#search-results-list .search-result-item").first().click();
     assert.equal(await page.locator("#tree-root .tree-row.selected").getAttribute("data-node-id"), "search/Quick UI Search", "SearchSideBar selection must select the same Navigator object");
-    await expectText(page.locator("#search-results-list .search-result-meta"), /Alpha Project \/ Fast Search Result/);
+    await expectText(page.locator("#search-results-list .search-result-meta").first(), /Alpha Project \/ Fast Search Result/);
     await page.locator('[data-menu="search"]').click();
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"Следующий результат"}).click();
     assert.equal(await page.locator("#tree-root .tree-row.selected").getAttribute("data-node-id"), "search/Quick UI Search/second", "Next Result must select the next Navigator result");
