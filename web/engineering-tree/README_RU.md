@@ -1154,7 +1154,7 @@ This implementation uses the existing Project tree search endpoint and its curre
 
 ## Прямой доступ к каталогу модулей Workbench
 
-Каталог всех зарегистрированных инженерных модулей теперь открывается не только через **Вид → Все модули AVIC SCADA** и сочетание `Ctrl+Shift+M`, но и отдельной кнопкой **Модули** на верхней панели. Кнопка использует то же событие открытия и ту же общую рабочую область; второй каталог или отдельная оболочка не создаются. Браузерная регрессия проверяет наличие всех 50 зарегистрированных карточек, включая Graphics / Mnemoschemes, Users / Roles и Licensing. Карточки отражают заявленный уровень интеграции и не превращают отсутствующие backend/UI операции в фиктивно готовые функции.
+Каталог всех зарегистрированных инженерных модулей теперь открывается не только через **Вид → Все модули AVIC SCADA** и сочетание `Ctrl+Shift+M`, но и отдельной кнопкой **Модули** на верхней панели. Кнопка использует то же событие открытия и ту же общую рабочую область; второй каталог или отдельная оболочка не создаются. Браузерная регрессия проверяет наличие всех 51 зарегистрированных карточек, включая Graphics / Mnemoschemes, Users / Roles и Licensing. Карточки отражают заявленный уровень интеграции и не превращают отсутствующие backend/UI операции в фиктивно готовые функции.
 
 
 ## Страницы конечного пользователя — Page Authoring & Presentation
@@ -1200,3 +1200,5 @@ This implementation uses the existing Project tree search endpoint and its curre
 | PC / JACE runtime delivery | Не подтверждена |
 
 Процент готовности Presentation Runtime не выставляется: production API, публикация, live bindings и пользовательская авторизация ещё не подтверждены.
+
+Navigator icon mapping now recognizes Niagara Station service, graphics, schedule, history, alarm, user and role node kinds. This is presentation support only: the current Rust `TreeNodeKind`/`station_tree_api.rs` does not yet emit Services, Graphics, History, Alarms, Schedules or Users/Roles branches. Do not treat icon support as backend integration; typed Rust models, persistence, API projection, RBAC and tests must precede those branches.
