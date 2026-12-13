@@ -67,6 +67,9 @@ jobs:
           grep -q 'view-manager.js' web/engineering-tree/index.html
           grep -q 'avic:activate-property-sheet' web/engineering-tree/tree.js
           grep -q 'avic:activate-property-sheet' web/engineering-tree/view-manager.js
+          grep -q 'avic:mount-fbd' web/engineering-tree/view-manager.js
+          grep -q 'avic:view-activated' web/engineering-tree/fbd-editor.js
+          grep -q 'avic:node-selected' web/engineering-tree/fbd-editor.js
           grep -q 'route("/view-manager.js"' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-host/src/lib.rs
           grep -q 'route("/fbd-editor.js"' AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-host/src/lib.rs
           grep -q 'fbd-editor.js' web/engineering-tree/index.html
