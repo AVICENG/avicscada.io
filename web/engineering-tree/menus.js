@@ -181,6 +181,7 @@ const menuDefinitions = {
       ]},
       {title:"Инженерные редакторы",items:[
         ["FBD / Wire Sheet","open-fbd","enabled"],
+        ["Program Editor","open-program","enabled"],
         ["Graphics / Mnemoschemes","open-graphics","enabled"],
         ["Trends / Histories","open-history","enabled"],
         ["Schedules","open-schedules","enabled"],
@@ -303,7 +304,7 @@ function runMenuAction(action){
         category:"FBD / Scheduler",kind:"fbd-editor"
       }}));
       break;
-    case "open-graphics": case "open-history": case "open-schedules": case "open-alarms": case "open-network": case "open-security": case "open-licensing": case "open-deployment": {
+    case "open-program": case "open-graphics": case "open-history": case "open-schedules": case "open-alarms": case "open-network": case "open-security": case "open-licensing": case "open-deployment": {
       const catalog={
         "open-fbd":["module-fbd","FBD / Wire Sheet","FBD / Wire Sheet","Редактор ожидает подключения графического canvas и Rust page/command API.","Editor awaits the graphical canvas and Rust page/command API.","FBD / Scheduler"],
         "open-graphics":["module-graphics","Graphics / Mnemoschemes","Graphics / Mnemoschemes","Редактор мнемосхем ожидает SVG canvas, binding inspector и Graphics API.","Graphics editor awaits the SVG canvas, binding inspector and Graphics API.","Graphics / PX"],
