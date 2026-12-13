@@ -214,7 +214,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(toolsMenu, /Query Table/);
     await expectText(toolsMenu, /Raster Images/);
     await expectText(toolsMenu, /Поиск/);
-    await expectText(toolsMenu, /Search/);
+    await expectText(toolsMenu, /Поиск/);
     await toolsMenu.locator(".menu-command").filter({hasText:"Служба последовательных портов"}).click();
     await expectText(page.locator("#detail-content"), /ISerialService/);
     await expectText(page.locator("#detail-content"), /Rust Supervisor/);
@@ -241,6 +241,10 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await page.locator(".search-workspace input[name='query']").fill("Quick UI Search");
     await page.locator(".search-workspace button[type='submit']").click();
     await expectText(page.locator("#tree-root"), /Fast Search Result/);
+    await expectText(page.locator("#search-results-list"), /Fast Search Result/);
+    assert.equal(await page.locator("#search-results-count").innerText(), "1", "SearchSideBar must show the current result count");
+    await page.locator("#search-results-list .search-result-item").click();
+    assert.equal(await page.locator("#tree-root .tree-row.selected").getAttribute("data-node-id"), "search/Quick UI Search", "SearchSideBar selection must select the same Navigator object");
     await page.locator('[data-menu="tools"]').click();
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"Поиск"}).click();
     assert.equal(await page.evaluate(() => document.activeElement?.id), "quick-search", "Tools > Search must focus the existing Quick Search input");
