@@ -10,6 +10,7 @@
 - [NIAGARA_MODULE_DEPENDENCY_REGISTRY_RU.md](./NIAGARA_MODULE_DEPENDENCY_REGISTRY_RU.md) — реестр модулей, provenance и правила полноты зависимостей.
 - [niagara-module-dependencies.json](./niagara-module-dependencies.json) — машиночитаемый граф Niagara: descriptor records, directed dependency edges и nodes.
 - [NIAGARA_DESCRIPTOR_CATALOG_RU.md](./NIAGARA_DESCRIPTOR_CATALOG_RU.md) — типы, agent mappings, moduleParts, permission profiles и NRE installation requirements из raw XML.
+- [NIAGARA_STATION_AND_PX_REFERENCE_RU.md](./NIAGARA_STATION_AND_PX_REFERENCE_RU.md) — обезличенный разбор реального station BOG, дерева сервисов/драйверов, Workbench profiles и PX страниц из архива tridium.zip.
 - [niagara-module-descriptor-catalog.json](./niagara-module-descriptor-catalog.json) — полный структурированный инвентарь пяти сохранённых XML descriptors.
 - [source-descriptors](./source-descriptors/README_RU.md) — сохранённые raw XML descriptors и их происхождение.
 
