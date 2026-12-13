@@ -192,6 +192,8 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /Raster Images/);
     await expectText(page.locator("#detail-content"), /Search \/ Поиск/);
     await expectText(page.locator("#detail-content"), /SearchService/);
+    await expectText(page.locator("#detail-content"), /FxQuickSearch/);
+    await expectText(page.locator("#detail-content"), /SearchSideBar/);
     await expectText(page.locator("#detail-content"), /Частично подключено/);
     await expectText(page.locator("#detail-content"), /Graphics \/ Mnemoschemes/);
     await expectText(page.locator("#detail-content"), /Trends \/ History/);
