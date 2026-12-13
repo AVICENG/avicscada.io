@@ -69,6 +69,12 @@ if(host&&tabStrip&&content&&title&&subtitle){
   view.content.replaceChildren(panel);view.kind=spec.kind||"module";view.refreshDisabled=true;
   activate(view.id);
  }
+ function activatePropertySheet(){
+  persistActive();let view=views.find(v=>v.id==="property-sheet");
+  if(!view){view={id:"property-sheet",label:"Property Sheet",title:"Property Sheet",subtitle:"Выберите объект в Nav",content:document.createElement("div"),refreshDisabled:true,kind:"native"};views.push(view);}
+  activate("property-sheet");
+ }
+ document.addEventListener("avic:activate-property-sheet",activatePropertySheet);
  document.addEventListener("avic:open-view",event=>openView(event.detail));
  document.addEventListener("avic:register-current-view",event=>{
   persistActive();const current=views.find(v=>v.id===activeId);if(!current)return;
