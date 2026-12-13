@@ -122,6 +122,7 @@ const menuDefinitions = {
   search: {
     ru:{label:"Поиск",groups:[
       {title:"Поиск объектов",items:[
+        ["Открыть рабочую область поиска…","open-search-workspace","enabled"],
         ["Найти в дереве…","search-focus","enabled"],
         ["Найти по имени или части имени",null,"disabled","Расширенный поиск появится после подключения фильтров Rust Tree Search."],
         ["Найти по типу объекта",null,"disabled","Фильтр типов ещё не опубликован в Tree Search API."],
@@ -135,6 +136,7 @@ const menuDefinitions = {
     ]},
     en:{label:"Search",groups:[
       {title:"Find Objects",items:[
+        ["Open Search Workspace…","open-search-workspace","enabled"],
         ["Find in Tree…","search-focus","enabled"],
         ["Find by Name",null,"disabled","Advanced filters are not exposed by the Rust Tree Search API yet."],
         ["Find by Object Type",null,"disabled","Object-type filtering is not exposed yet."],
@@ -311,6 +313,14 @@ function runMenuAction(action){
         id:"module-fbd",label:menuLanguage()==="en"?"FBD / Wire Sheet":"FBD / Wire Sheet",
         title:"FBD / Wire Sheet",subtitle:menuLanguage()==="en"?"Station logic editor":"Редактор логики Station",
         category:"FBD / Scheduler",kind:"fbd-editor"
+      }}));
+      break;
+    case "open-search-workspace":
+      document.dispatchEvent(new CustomEvent("avic:open-view",{detail:{
+        id:"search-workspace",label:menuLanguage()==="en"?"Search":"Поиск",
+        title:menuLanguage()==="en"?"Search":"Поиск",
+        subtitle:menuLanguage()==="en"?"Project search":"Поиск по Project",
+        category:"Search / search-ux",kind:"search-workspace"
       }}));
       break;
     case "open-search": {
