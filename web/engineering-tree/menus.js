@@ -377,6 +377,5 @@ if(menubar){
   });
   document.addEventListener("pointerdown",event=>{if(!event.target.closest("#main-menubar"))closeMenus();});
   document.addEventListener("keydown",event=>{if(event.key==="Escape"&&activeMenu)closeMenus(true);});
-  document.getElementById("language-toggle")?.addEventListener("click",()=>{menuLanguage=menuLanguage()==="ru"?"en":"ru";closeMenus();});
-  new MutationObserver(()=>{menuLanguage=document.documentElement.lang==="en"?"en":"ru";closeMenus();}).observe(document.documentElement,{attributes:true,attributeFilter:["lang"]});
+  new MutationObserver(()=>closeMenus()).observe(document.documentElement,{attributes:true,attributeFilter:["lang"]});
 }
