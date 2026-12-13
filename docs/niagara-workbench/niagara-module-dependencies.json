@@ -5965,6 +5965,10 @@
       "descriptorStatus": "registered"
     },
     {
+      "id": "bacnetAlarmRouter-doc",
+      "descriptorStatus": "registered"
+    },
+    {
       "id": "bacnetAlarmRouter-rt",
       "descriptorStatus": "registered"
     },
@@ -6069,6 +6073,14 @@
       "descriptorStatus": "registered"
     },
     {
+      "id": "dashboard-ux",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "dashboard-wb",
+      "descriptorStatus": "registered"
+    },
+    {
       "id": "driver-rt",
       "descriptorStatus": "referenced_only"
     },
@@ -6094,6 +6106,10 @@
     },
     {
       "id": "gx-rt",
+      "descriptorStatus": "registered"
+    },
+    {
+      "id": "gx-ux",
       "descriptorStatus": "registered"
     },
     {
@@ -6177,6 +6193,10 @@
       "descriptorStatus": "referenced_only"
     },
     {
+      "id": "niagaraVirtual-wb",
+      "descriptorStatus": "registered"
+    },
+    {
       "id": "nsh-wb",
       "descriptorStatus": "referenced_only"
     },
@@ -6189,19 +6209,19 @@
       "descriptorStatus": "referenced_only"
     },
     {
-      "id": "platMstp-rt",
-      "descriptorStatus": "referenced_only"
-    },
-    {
-      "id": "platSerial-rt",
-      "descriptorStatus": "referenced_only"
-    },
-    {
       "id": "platform-rt",
       "descriptorStatus": "referenced_only"
     },
     {
       "id": "platform-wb",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "platMstp-rt",
+      "descriptorStatus": "referenced_only"
+    },
+    {
+      "id": "platSerial-rt",
       "descriptorStatus": "referenced_only"
     },
     {
