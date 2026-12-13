@@ -52,19 +52,20 @@ if(host&&tabStrip&&content&&title&&subtitle){
  }
  function mountSearchWorkspace(view){
   if(view.mounted)return;
+  const en=document.documentElement.lang==="en";
   const panel=document.createElement("section");panel.className="search-workspace";
-  const heading=document.createElement("h2");heading.textContent="Search";
-  const intro=document.createElement("p");intro.textContent="Поиск по текущему Project через Rust Engineering API. Результаты открываются в Navigator.";
+  const heading=document.createElement("h2");heading.textContent=en?"Search":"Поиск";
+  const intro=document.createElement("p");intro.textContent=en?"Search the current Project through the Rust Engineering API. Results open in Navigator.":"Поиск по текущему Project через Rust Engineering API. Результаты открываются в Navigator.";
   const form=document.createElement("form");form.className="search-workspace-form";
   const queryLabel=document.createElement("label");queryLabel.textContent="Поисковый запрос";
-  const query=document.createElement("input");query.type="search";query.name="query";query.required=true;query.placeholder="Имя объекта или часть имени";query.autocomplete="off";
+  const query=document.createElement("input");query.type="search";query.name="query";query.required=true;query.placeholder=en?"Object name or partial name":"Имя объекта или часть имени";query.autocomplete="off";
   queryLabel.append(query);
-  const scopeLabel=document.createElement("label");scopeLabel.textContent="Область поиска";
+  const scopeLabel=document.createElement("label");scopeLabel.textContent=en?"Search scope":"Область поиска";
   const scope=document.createElement("select");scope.name="scope";
-  const projectScope=document.createElement("option");projectScope.value="tree";projectScope.textContent="Текущее дерево Project";scope.append(projectScope);
+  const projectScope=document.createElement("option");projectScope.value="tree";projectScope.textContent=en?"Current Project tree":"Текущее дерево Project";scope.append(projectScope);
   scopeLabel.append(scope);
-  const submit=document.createElement("button");submit.type="submit";submit.textContent="Найти";
-  const note=document.createElement("p");note.className="search-workspace-note";note.textContent="SearchService / SearchScope / SearchParams / SearchTask / SearchResultSet — целевой контракт. Сейчас подключён только провайдер дерева Project; история, тревоги, файлы и графика появятся после реализации соответствующих Rust providers.";
+  const submit=document.createElement("button");submit.type="submit";submit.textContent=en?"Search":"Найти";
+  const note=document.createElement("p");note.className="search-workspace-note";note.textContent=en?"SearchService / SearchScope / SearchParams / SearchTask / SearchResultSet define the target contract. Only the Project tree provider is connected; history, alarms, files and graphics require their Rust providers.":"SearchService / SearchScope / SearchParams / SearchTask / SearchResultSet — целевой контракт. Сейчас подключён только провайдер дерева Project; история, тревоги, файлы и графика появятся после реализации соответствующих Rust providers.";
   form.append(queryLabel,scopeLabel,submit);
   form.addEventListener("submit",event=>{
    event.preventDefault();
