@@ -1,4 +1,5 @@
 // Navigator context-menu and clipboard behavior. Selection and tree mutations are injected by tree.js.
+import { getWorkbenchLanguage } from "./shell.js";
 export function createTreeContextMenu({
   getElement,
   state,
@@ -33,6 +34,7 @@ export function createTreeContextMenu({
   function showContextMenu(node, row, x, y) {
     const menu = getElement("tree-context-menu");
     menu.replaceChildren();
+    const english = getWorkbenchLanguage() === "en";
     const addAction = (label, run) => {
       const button = document.createElement("button");
       button.type = "button";
@@ -45,18 +47,20 @@ export function createTreeContextMenu({
       menu.append(button);
     };
 
-    addAction("Открыть Property Sheet", () => selectNode(node, row));
+    addAction(english ? "Open Property Sheet" : "Открыть Property Sheet", () => selectNode(node, row));
     if (node.has_children) {
       addAction(
-        state.expanded.has(node.node_id) ? "Свернуть" : "Раскрыть",
+        state.expanded.has(node.node_id)
+          ? (english ? "Collapse" : "Свернуть")
+          : (english ? "Expand" : "Раскрыть"),
         () => toggleNode(node, row.parentElement, row, row.querySelector(".twisty"))
       );
     }
     const separator = document.createElement("div");
     separator.className = "menu-separator";
     menu.append(separator);
-    addAction("Копировать Node ID", () => copyText(node.node_id));
-    addAction("Копировать путь объекта", () => copyText(nodePath(node, state.nodes)));
+    addAction(english ? "Copy Node ID" : "Копировать Node ID", () => copyText(node.node_id));
+    addAction(english ? "Copy Object Path" : "Копировать путь объекта", () => copyText(nodePath(node, state.nodes)));
 
     menu.hidden = false;
     const bounds = menu.getBoundingClientRect();
