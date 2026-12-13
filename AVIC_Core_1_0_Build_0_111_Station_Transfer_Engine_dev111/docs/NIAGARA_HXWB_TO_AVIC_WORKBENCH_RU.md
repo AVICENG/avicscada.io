@@ -262,3 +262,58 @@ Binding не хранит отдельную копию значения и не
 ### Безопасность и границы платформы
 
 Широкие Niagara Java permissions на файлы, сокеты, environment, process exit, clipboard, потоки и shutdown hooks не являются моделью AVIC. JS extensions не получают системные полномочия. В продукт не добавляются BajaScript/Java runtime или Python; AVIC реализует собственную HTML5/JavaScript extension API поверх Rust-owned contracts.
+
+
+## Дополнение: Niagara `bajaui-wb` 4.7.110.32 — UI Framework Workbench
+
+Манифест `bajaui-wb` объявляет широкий набор UI-типов Niagara: базовые widgets, окна и диалоги, меню/toolbar, panes, tree/table, bindings, редакторы, wizard, bookmarks, файловые chooser/view, PX-компоненты и интерфейсы меню/toolbar. Зависимости: `gx-rt`, `net-rt`, `baja`, `entityIo-rt`, `file-rt`, `gx-wb`, `fox-rt`.
+
+### Функциональные группы и соответствия AVIC
+
+| Niagara-типы | Что подтверждает манифест | Компоненты/контракты AVIC |
+|---|---|---|
+| `Widget`, `WidgetShell`, `WidgetApplication`, `NiagaraWidgetApplication` | Базовая модель UI-компонентов и приложений | Component Registry, View Host, жизненный цикл view/widget |
+| `Frame`, `Window`, `Dialog`, `RoundedDialog`, `OptionDialog`, `ReplaceDialog` | Окна и диалоговые сценарии | Модальные/немодальные диалоги, подтверждение опасных команд, единый focus management |
+| `MenuBar`, `Menu`, `MenuItem`, `ActionMenuItem`, `SubMenuItem`, `Accelerator`, `IMenu*` | Командная модель меню и горячих клавиш | Единый Command Registry, контекстные меню, shortcuts, RBAC-aware visibility и execution |
+| `ToolBar`, `IToolBar`, `AbstractBar`, `Button`, `ToggleButton`, `CheckBox`, `DropDown`, `Slider` | Переиспользуемые панели и controls | Общая библиотека HTML controls с типизированными value/command contracts |
+| `SplitPane`, `TabbedPane`, `BorderPane`, `GridPane`, `FlowPane`, `ScrollPane`, `ExpandablePane`, `ResponsivePane` | Layout/pane-композиция | Resizable docking layout: Nav/Palette, workspace tabs, Inspector и нижние dock panels |
+| `Tree`, `TreeTable`, `TreePane`, `List`, `CheckList` | Иерархические и табличные навигационные controls | Station tree, driver/device/point hierarchy, selection model, lazy loading, filtering |
+| `Table`, `BoundTable`, `TableBinding`, `PagedTable`, `PageNavigator` | Таблицы, binding и paging | Унифицированные таблицы Points/Alarms/History с server paging, sorting, filtering и quality |
+| `Binding`, `ValueBinding` | Связь widget с Value; агентные связи указаны для Widget и Value | Типизированные AVIC bindings к Rust-owned object/point contracts; права и валидация на сервере |
+| `TextEditor`, `TextEditorOptions`, `ColorCoding`, `KeyBindings` | Текстовый редактор, подсветка и клавиатурные настройки | Редакторы конфигурации/скриптов только для поддерживаемых AVIC форматов; редактор FBD — отдельный специализированный view |
+| `Wizard`, `WizardHeader`, `WizardButtonMode` | Многошаговые процессы | Commissioning/setup wizards с проверкой каждого шага и безопасным rollback |
+| `Bookmark*`, `Mru*`, `UserOptions`, `Options` | Пользовательские настройки, bookmarks и recent items | Персональные workspace preferences, избранное, недавние проекты/объекты |
+| `Shape`, `Ellipse`, `Line`, `Path`, `Polygon`, `Rect`, `PxMedia`, `PxInclude` | Shape и PX media/include types | SVG scene graph, reusable symbols/templates и версионируемые assets |
+| `DirectoryChooser`, `FileChooser`, `NFileChooser`, `FilePathBar`, `FilePreview`, `TreeView`, `ListView` | Файловые chooser и представления | Файловые операции только через scoped Rust Artifact/File API, без прямого доступа браузера к диску |
+| `IHyperlinkShell`, `IActiveOrdShell`, `WidgetScheme` | Shell/navigation integration и widget naming scheme | Typed navigation intents, deep links на canonical AVIC object IDs, разрешение view через Registry |
+| `FocusEvent`, `InputEvent`, `KeyEvent`, `MouseEvent`, `ScrollEvent`, `WindowEvent` | Набор UI event types | Единая event/focus/keyboard модель с предсказуемой очисткой подписок и обработчиков |
+
+### Выводы для целостного интерфейса AVIC
+
+1. **Единый View Host.** Любой объект дерева открывается через Registry в подходящем view; выбор объекта синхронизируется с Inspector, breadcrumb/path и контекстными командами.
+2. **Общий Selection/Context model.** Один выбранный canonical object ID и его revision используются деревом, рабочей областью, Inspector и нижними панелями. Переключение вкладок не должно терять selection.
+3. **Command Registry.** Меню, toolbar, контекстные меню, shortcuts и 3-dot actions ссылаются на одни command IDs. Видимость и исполнение проверяются отдельно; скрытая кнопка не заменяет RBAC.
+4. **Docking layout.** Базовый каркас: верхнее меню/toolbar; слева две независимые области Nav и Palette; центр с вкладками; справа/снизу Inspector и нижний dock (Watch/Journal/Console/alarms). Разделители изменяют размеры мышью и сохраняют пользовательские настройки.
+5. **Typed editors.** Inspector выбирает редактор по schema/type metadata; значения проходят client-side UX validation и обязательную серверную Rust validation с optimistic revision check.
+6. **Server-driven tables.** Большие таблицы не загружаются целиком; paging/filter/sort исполняются через ограниченный Rust query API. В каждой точке отображаются value, status/quality, timestamp и revision там, где применимо.
+7. **Safe file and hyperlink model.** Навигация использует canonical IDs и разрешённые intents; импорт/экспорт проходит через Rust API и аудит. Никаких произвольных browser filesystem/socket/process permissions.
+8. **HTML5, не Swing/JavaFX.** Наличие `SwingWidget`, `FxWidget` и Java AWT permissions в Niagara отражает настольную Java-платформу Niagara 4. AVIC реализует собственные HTML5 controls; Java/Swing/JavaFX/Baja UI runtime не переносится.
+
+### Особо важное замечание по безопасности
+
+Манифест содержит `java.security.AllPermission` для Workbench, доступ к clipboard, environment, process exit, сокетам и локальному `macros.xml`. Это очень широкие полномочия доверенного настольного клиента Niagara. Они **не должны** копироваться в браузерный AVIC. Clipboard доступен только через явное действие пользователя; файлы — через scoped Artifact API; сеть — только через Rust gateway; опасные команды — с RBAC, подтверждением и audit.
+
+### Границы доказательств
+
+Манифест подтверждает наличие перечисленных типов и зависимостей, но не раскрывает их конкретную реализацию, внешний вид, поведение, event sequencing или внутренние API. Нельзя считать, что каждый объявленный тип активно используется в HTML Workbench или что AVIC уже реализовал его аналог.
+
+### Приёмочные сценарии
+
+- Перетащить/изменить ширину Nav и Palette независимо; переключить вкладки; закрыть и восстановить dock; проверить сохранение layout.
+- Выбрать station/device/point в дереве: breadcrumb, workspace, Inspector и контекстное меню должны согласованно отражать один object ID и revision.
+- Открыть меню и вызвать одну команду через меню, toolbar, context menu и shortcut: все пути используют один command ID и одинаковые RBAC/validation/audit проверки.
+- Открыть Points/Alarms/History table: проверить server paging, sorting, filtering, quality, timestamps и отсутствие потери selection.
+- Открыть Inspector для boolean/numeric/enum/time/secret типов: проверить schema-driven editor, masked secret, server validation и конфликт stale revision.
+- Попробовать неразрешённый file/network/process доступ из UI extension: доступ должен быть невозможен; разрешённый импорт/экспорт идёт через Rust API.
+- Закрыть view и проверить снятие realtime subscriptions и event handlers.
+
