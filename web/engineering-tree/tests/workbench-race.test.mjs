@@ -205,6 +205,9 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /systemMonitor-rt/);
     await expectText(page.locator("#detail-content"), /HeapMemoryMonitor/);
     await expectText(page.locator("#detail-content"), /SocketStateMonitor/);
+    await expectText(page.locator("#detail-content"), /systemMonitor-wb/);
+    await expectText(page.locator("#detail-content"), /chart\/history\/alarm/);
+    await expectText(page.locator("#detail-content"), /не объявляет собственных типов/);
     await expectText(page.locator("#detail-content"), /Частично подключено/);
     await expectText(page.locator("#detail-content"), /Graphics \/ Mnemoschemes/);
     await expectText(page.locator("#detail-content"), /Trends \/ History/);
@@ -260,6 +263,9 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /systemMonitor-rt/);
     await expectText(page.locator("#detail-content"), /Station Health Monitor/);
     await expectText(page.locator("#detail-content"), /JVM-specific/);
+    await expectText(page.locator("#detail-content"), /systemMonitor-wb/);
+    await expectText(page.locator("#detail-content"), /HTML5/);
+    await expectText(page.locator("#detail-content"), /no own types or modulePart/);
     await page.locator('[data-menu="tools"]').click();
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"Raster Images"}).click();
     await expectText(page.locator("#detail-content"), /raster-wb/);
