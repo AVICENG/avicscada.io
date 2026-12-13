@@ -201,6 +201,10 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /System Index Service/);
     await expectText(page.locator("#detail-content"), /systemIndex-rt/);
     await expectText(page.locator("#detail-content"), /IIndexQueryProvider/);
+    await expectText(page.locator("#detail-content"), /System Monitor Service/);
+    await expectText(page.locator("#detail-content"), /systemMonitor-rt/);
+    await expectText(page.locator("#detail-content"), /HeapMemoryMonitor/);
+    await expectText(page.locator("#detail-content"), /SocketStateMonitor/);
     await expectText(page.locator("#detail-content"), /Частично подключено/);
     await expectText(page.locator("#detail-content"), /Graphics \/ Mnemoschemes/);
     await expectText(page.locator("#detail-content"), /Trends \/ History/);
@@ -221,6 +225,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(toolsMenu, /Query Table/);
     await expectText(toolsMenu, /Smart Table \/ CSV \/ PDF/);
     await expectText(toolsMenu, /System Index Service/);
+    await expectText(toolsMenu, /Монитор системы/);
     await expectText(toolsMenu, /Raster Images/);
     await expectText(toolsMenu, /Поиск/);
     await expectText(toolsMenu, /Поиск/);
@@ -250,6 +255,11 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"System Index Service"}).click();
     await expectText(page.locator("#detail-content"), /systemIndex-rt/);
     await expectText(page.locator("#detail-content"), /canonical engineering model/);
+    await page.locator('[data-menu="tools"]').click();
+    await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"Монитор системы"}).click();
+    await expectText(page.locator("#detail-content"), /systemMonitor-rt/);
+    await expectText(page.locator("#detail-content"), /Station Health Monitor/);
+    await expectText(page.locator("#detail-content"), /JVM-specific/);
     await page.locator('[data-menu="tools"]').click();
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"Raster Images"}).click();
     await expectText(page.locator("#detail-content"), /raster-wb/);
