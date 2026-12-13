@@ -99,11 +99,14 @@ function openModules(){
     else if(id==="palette")document.querySelector('.dock-tab[data-dock="palette"]')?.click();
     else if(id==="inspector")document.querySelector(".inspector-dock")?.scrollIntoView({block:"nearest"});
     else {
-     const message=ru?description:(englishDescriptions[id]||"This module is not yet connected as an interactive editor in this Workbench build.");
-     const note=document.createElement("div");note.className="module-detail-note";
-     const strong=document.createElement("strong");strong.textContent=name;
-     const text=document.createElement("p");text.textContent=message;
-     note.append(strong,text);host.querySelector(".module-detail-note")?.remove();host.prepend(note);
+     document.dispatchEvent(new CustomEvent("avic:open-view",{detail:{
+      id:"module-"+id,label:name,title:name,
+      subtitle:ru?"Состояние интеграции модуля":"Module integration status",
+      category:ru?group.group:({ "Инженерная основа":"Engineering Foundation","Станция и инженерные редакторы":"Station & Engineering Editors","Эксплуатация и администрирование":"Operations & Administration"}[group.group]||group.group),
+      status:ru?status:badge.textContent,
+      description:ru?description:(englishDescriptions[id]||description),
+      kind:"module-status"
+     }}));
     }
    });
    footer.append(code,button);card.append(top,body,footer);grid.append(card);
