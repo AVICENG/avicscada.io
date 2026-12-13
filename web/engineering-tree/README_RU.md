@@ -35,7 +35,7 @@ Frontend разделён на независимые модули:
 - `tree-renderer.js` — формирует строки Navigator и обновляет live-значения; state и handlers получает через dependency injection.
 - `menus.js` — верхние раскрывающиеся меню, RU/EN подписи и безопасные состояния команд.
 - `workspace.js` — единый каталог модулей SCADA с группировкой и фактическими статусами подключения; не содержит фиктивных редакторов.
-- `view-manager.js` — многовкладочная центральная рабочая область, переключение и закрытие представлений, Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+W. Пока редактор не подключён, вкладка показывает его фактический статус интеграции, а не имитирует готовый canvas.
+- `view-manager.js` — многовкладочная центральная рабочая область, переключение и закрытие представлений, автоматическое открытие Property Sheet при выборе узла Navigator, Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+W. Пока редактор не подключён, вкладка показывает его фактический статус интеграции, а не имитирует готовый canvas.
 - `tree.js` — Navigator state, tree interactions, selection и асинхронные операции; передаёт отображение Property Sheet отдельному модулю.
 - `shell.js` — Workbench shell language preferences and resizable dock layout.
 
