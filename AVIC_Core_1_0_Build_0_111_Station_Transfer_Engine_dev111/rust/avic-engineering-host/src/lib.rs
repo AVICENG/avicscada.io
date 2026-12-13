@@ -726,6 +726,9 @@ mod tests {
             .route("/menus.js", get(workbench_menus_script))
             .route("/property-sheet.js", get(workbench_property_sheet_script))
             .route("/tree-interactions.js", get(workbench_tree_interactions_script))
+            .route("/workspace.js", get(workbench_workspace_script))
+            .route("/view-manager.js", get(workbench_view_manager_script))
+            .route("/fbd-editor.js", get(workbench_fbd_editor_script))
             .layer(middleware::from_fn_with_state(
                 HostMiddlewareState {
                     authenticator: Arc::new(AllowTreeRead),
@@ -812,7 +815,7 @@ mod tests {
                 .unwrap();
             assert!(!body.is_empty(), "{asset}");
         }
-        assert_eq!(audit.verify().unwrap().records, 22);
+        assert_eq!(audit.verify().unwrap().records, 23);
     }
 
     #[tokio::test]
