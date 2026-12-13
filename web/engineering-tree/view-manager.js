@@ -55,17 +55,23 @@ if(host&&tabStrip&&content&&title&&subtitle){
   let view=views.find(v=>v.id===spec.id);
   if(!view){view={id:spec.id,label:spec.label,title:spec.label,subtitle:spec.subtitle||"",content:document.createElement("div"),refreshDisabled:true,kind:spec.kind||"module"};views.push(view);}
   view.label=spec.label;view.title=spec.title||spec.label;view.subtitle=spec.subtitle||"";
-  const panel=document.createElement("section");panel.className="editor-status-surface";
-  const eyebrow=document.createElement("div");eyebrow.className="editor-status-eyebrow";eyebrow.textContent=spec.category||"AVIC ENGINEERING MODULE";
-  const heading=document.createElement("h2");heading.textContent=spec.label;
-  const state=document.createElement("span");state.className="editor-status-state";state.textContent=spec.status||"Интеграция ожидается";
-  const description=document.createElement("p");description.textContent=spec.description||"Этот редактор будет подключён к соответствующему Rust API. Сейчас интерактивные операции не заявляются как готовые.";
-  const contract=document.createElement("dl");contract.className="editor-contract";
-  for(const [k,v] of [["Владелец модели","Rust Core"],["Клиент","HTML5 / JavaScript"],["Исполнение","Station Runtime"]]){
-   const dt=document.createElement("dt");dt.textContent=k;const dd=document.createElement("dd");dd.textContent=v;contract.append(dt,dd);
+  view.kind=spec.kind||"module";view.refreshDisabled=true;
+  if(view.kind==="fbd-editor"){
+   view.content.replaceChildren();
+   document.dispatchEvent(new CustomEvent("avic:mount-fbd",{detail:{host:view.content}}));
+  }else{
+   const panel=document.createElement("section");panel.className="editor-status-surface";
+   const eyebrow=document.createElement("div");eyebrow.className="editor-status-eyebrow";eyebrow.textContent=spec.category||"AVIC ENGINEERING MODULE";
+   const heading=document.createElement("h2");heading.textContent=spec.label;
+   const state=document.createElement("span");state.className="editor-status-state";state.textContent=spec.status||"Интеграция ожидается";
+   const description=document.createElement("p");description.textContent=spec.description||"Этот редактор будет подключён к соответствующему Rust API. Сейчас интерактивные операции не заявляются как готовые.";
+   const contract=document.createElement("dl");contract.className="editor-contract";
+   for(const [k,v] of [["Владелец модели","Rust Core"],["Клиент","HTML5 / JavaScript"],["Исполнение","Station Runtime"]]){
+    const dt=document.createElement("dt");dt.textContent=k;const dd=document.createElement("dd");dd.textContent=v;contract.append(dt,dd);
+   }
+   panel.append(eyebrow,heading,state,description,contract);
+   view.content.replaceChildren(panel);
   }
-  panel.append(eyebrow,heading,state,description,contract);
-  view.content.replaceChildren(panel);view.kind=spec.kind||"module";view.refreshDisabled=true;
   activate(view.id);
  }
  function activateWorkspaceView(){
