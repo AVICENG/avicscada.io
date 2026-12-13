@@ -50,6 +50,11 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
       response.end(await readFile(path.join(webRoot, "shell.js")));
       return;
     }
+    if (url.pathname === "/engineering-tree/tree-model.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "tree-model.js")));
+      return;
+    }
     if (url.pathname === "/engineering-tree/menus.js") {
       response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
       response.end(await readFile(path.join(webRoot, "menus.js")));
@@ -317,6 +322,11 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     if (url.pathname === "/engineering-tree/shell.js") {
       response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
       response.end(await readFile(path.join(webRoot, "shell.js")));
+      return;
+    }
+    if (url.pathname === "/engineering-tree/tree-model.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "tree-model.js")));
       return;
     }
     if (url.pathname === "/engineering-tree/menus.js") {
