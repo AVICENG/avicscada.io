@@ -132,6 +132,11 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
       return;
     }
 
+    if (url.pathname.endsWith("/tree/breadcrumbs")) {
+      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      response.end(JSON.stringify([]));
+      return;
+    }
     const searchMatch = url.pathname.match(/^\/api\/v1\/projects\/([^/]+)\/tree\/search$/);
     if (searchMatch) {
       const query = url.searchParams.get("q");
