@@ -965,6 +965,22 @@ The descriptor declares a shared Modbus model: `ModbusNetwork`, `ModbusDevice`, 
 
 **Transport boundary:** this descriptor does not prove TCP, RTU or any particular link layer. It also does not establish function codes, exact address offsets, byte/word order algorithms, poll grouping/coalescing, retry/timeout policy, discovery, concurrency limits or conformance. Those must be obtained from the concrete transport/profile descriptors and verified implementation/tests. The AVIC Modbus Core, Client/Server adapters and functional editors are not yet confirmed as implemented; this catalog entry records the Niagara contract only.
 
+## Niagara `modbusCore-wb` → AVIC Modbus Core Workbench
+
+The Workbench descriptor declares five UI types:
+
+- `FlexAddressFE` — an agent bound to `modbusCore:FlexAddress`, with `requiredPermissions="r"`. This confirms a property field editor association for the typed flexible address object; it does not disclose the displayed controls, accepted syntax, validation or address conversion rules.
+- `ModbusDeviceManager` — declared as a Workbench type, but this descriptor does not show an `agent` binding.
+- `ModbusPointManager` — declared as a Workbench type, but this descriptor does not show an `agent` binding.
+- `ModbusClientPointManager` — agent bound to `ModbusClientPointDeviceExt` and `ModbusClientPointFolder`, with `requiredPermissions="r"`.
+- `ModbusServerPointManager` — agent bound to `ModbusServerPointDeviceExt` and `ModbusServerPointFolder`, with `requiredPermissions="r"`.
+
+This establishes distinct Workbench manager entry points for Client-side and Server-side point containers, alongside a common point manager and a FlexAddress field editor. It does not disclose the managers' commands, table columns, context menus, add/learn/remove workflows, dialogs, sorting, batch operations or write authorization. In particular, the `requiredPermissions="r"` values are the Niagara agent metadata shown here; AVIC must implement command-specific authorization in Rust Security Core and must not assume that a read requirement alone describes every action's security policy.
+
+The dependency list includes `wiresheet-wb`, `pxEditor-wb`, `backup-rt/wb`, `schedule-rt/wb`, `smartTableHx-wb`, `queryTable-wb`, `tagdictionary-rt`, `search-rt`, `driver-wb`, `workbench-wb`, `bajaui-wb`, `bajaux-ux` and shared chart/history/alarm/control modules. These are integration surfaces available to the module, not proof that every dependency contributes a visible command or embedded editor to the Modbus managers.
+
+**AVIC Workbench mapping:** retain one shared HTML5 shell and canonical Station → Network → Driver → Device → Points tree. When a Client point container is selected, route to the Client Point Manager; for a Server point container, route to the Server Point Manager. Reuse the shared Point Manager where the model calls for common point operations. Render `FlexAddress` through a typed Property Sheet field editor, with explicit format validation supplied by Rust Modbus Core. Keep common navigation, tables, Inspector, dialogs, selection and command authorization in shared Workbench components; do not create separate shells for Modbus Client and Server. The AVIC functional managers, address editor and backend commands are not yet confirmed as implemented; this section records Niagara's declared UI contract.
+
 ## Niagara `modbusAsync-rt` → AVIC Modbus Async Driver Profile
 
 The descriptor declares exactly three driver model types: `ModbusAsyncNetwork`, `ModbusAsyncDevice` and `ModbusAsyncDeviceFolder`. Its dependencies include `modbusCore-rt`, `serial-rt` and `basicDriver-rt`, in addition to the shared driver, history, schedule, control, query and platform services. This confirms a separate Modbus async network/device family built around the common Modbus Core. It does **not** disclose whether this profile means a specific serial mode, TCP transport, asynchronous scheduling strategy or another transport arrangement. The name alone is not enough to classify it as Modbus TCP or Modbus RTU.
