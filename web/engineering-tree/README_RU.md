@@ -1003,6 +1003,14 @@ Every listed manager agent declares `requiredPermissions="r"`. This is Niagara d
 
 **AVIC mapping:** add these as contextual routes in the existing HTML5 Navigator/Workspace, reusing shared point tables, Inspector, Property Sheet, dialogs, jobs, alarms and export services. MIB operations must stage and validate imported definitions before applying them to the canonical model. Keep community strings and SNMPv3 USM secrets in SecretStore, never browser state or logs. Validate and rate-limit incoming Traps, apply source ACLs, and audit accepted/rejected events. Do not port Niagara's broad Java permissions or deprecated `basicDriver-rt`. The combined RT+WB descriptors describe Niagara's contract; they do not prove the AVIC managers, MIB browser, Trap service or Agent UI are implemented.
 
+## Niagara `snmpMigrator-wb` → AVIC SNMP Network Migration
+
+The descriptor declares exactly one converter type: `SnmpNetworkConverter` (`com.tridium.snmpMigrator.BSnmpNetworkConverter`). Its dependencies include `migration-rt`, `converters-rt`, `snmp-rt` and `snmp-wb`, identifying it as a Workbench migration utility associated with the SNMP network model, not as another runtime driver or transport profile.
+
+The XML does not specify source/target configuration versions, property mappings, default handling, unsupported fields, lossy transformations, reversibility, conflict resolution, transaction boundaries or rollback behavior. The converter type name alone does not establish that migration is complete or lossless.
+
+**AVIC mapping:** expose this under a separate **Migration / Import** command for SNMP networks, not as a new Station driver node. Inventory the source configuration read-only, stage the proposed result outside the canonical engineering model, show a before/after diff and unsupported/lossy fields, validate network/device/point references and security settings, then require explicit engineer approval before applying. Record an audit event and provide rollback/recovery. Build fixtures and round-trip tests before claiming compatibility. Do not port Niagara's broad Java permissions or deprecated `basicDriver-rt`; all mutations remain under Rust Security Core.
+
 ## Niagara `modbusTcp-wb` → AVIC Modbus TCP and Gateway Managers
 
 The Workbench descriptor declares exactly two managers:
