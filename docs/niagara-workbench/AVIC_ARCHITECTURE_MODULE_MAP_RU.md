@@ -263,3 +263,10 @@ Engineering Workbench → Page Definition → Rust Validation/Compiler → Versi
 - Доступ к страницам, точкам, командам, авариям и истории ограничен RBAC.
 
 **Граница доказательств:** в work/niagara-workbench-html5 добавлена демонстрационная UI-область редактора/просмотра страниц. Это не подтверждает production Page Model, live bindings, Publish API, end-user authentication или PC/JACE delivery. Эти функции остаются отдельными задачами реализации и не получают readiness за демонстрационный экран.
+### D. Реальный station/PX reference из загруженного архива
+
+Обезличенный разбор station backup и PX страниц сохранён в [`NIAGARA_STATION_AND_PX_REFERENCE_RU.md`](./NIAGARA_STATION_AND_PX_REFERENCE_RU.md). Он подтверждает фактический паттерн Niagara: `Station → Services / Drivers / Apps / Graphics / Schedule`; под `Drivers` — `NiagaraNetwork`, `ModbusTcpNetwork`, `BacnetOwsNetwork`, `KnxNetwork`, далее device и points. В sample station обнаружены 37 Modbus TCP devices, 11 BACnet devices и 1 KNX device. Это reference topology, не hardcoded AVIC tree.
+
+77 активных PX pages содержат реальные примеры `CanvasPane`, `PxInclude`, `BoundLabel`, `ValueBinding`, `SetPointBinding`, `ActionBinding`, `PopupBinding`, `AlarmConsole`, `AnalogMeter`, `ImageButton` и SVG `Picture`. Эти конструкции становятся требованиями к HTML5 Page Model / Widget Registry / Binding Resolver / Page Runtime; они не означают, что AVIC должен исполнять Niagara PX или Java.
+
+Станционный BOG также подтверждает отдельные сервисные ветви Alarm, History, Audit/Log History, Search, Tags, Templates, Web, Fox, Users/Roles и Authentication. Workbench profile state сохраняет sidebar, console, path bar, split position и workspace profile. Engineering Workbench navigation и operator-facing published-page navigation должны оставаться разными интерфейсными режимами.
