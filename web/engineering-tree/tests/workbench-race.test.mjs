@@ -208,6 +208,8 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     // Navigator context actions must follow the active RU/EN Workbench language.
     const alphaRow = page.locator(".tree-row").filter({ hasText: "Alpha Application" });
     await alphaRow.waitFor({ state: "visible" });
+    await alphaRow.click();
+    await expectText(page.locator("#view-tab-list"), /Property Sheet/);
     await alphaRow.click({ button: "right" });
     const contextMenu = page.locator("#tree-context-menu");
     await expectText(contextMenu, /Открыть Property Sheet/);
