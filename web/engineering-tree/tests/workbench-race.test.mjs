@@ -210,6 +210,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(toolsMenu, /Query \/ Data Explorer/);
     await expectText(toolsMenu, /Query Table/);
     await expectText(toolsMenu, /Raster Images/);
+    await expectText(toolsMenu, /Поиск/);
     await expectText(toolsMenu, /Search/);
     await toolsMenu.locator(".menu-command").filter({hasText:"Query / Data Explorer"}).click();
     await expectText(page.locator("#detail-content"), /типизированный контракт Niagara query-rt/);
@@ -225,8 +226,9 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /PNG, GIF, JPEG и SVG/);
     await expectText(page.locator("#detail-content"), /Rust Host/);
     await page.locator('[data-menu="tools"]').click();
-    await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"Search"}).click();
-    await expectText(page.locator("#detail-content"), /search-rt/);
+    await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"Поиск"}).click();
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "quick-search", "Tools > Search must focus the existing Quick Search input");
+    await expectText(page.locator("#status-message"), /Quick Search|поиск доступен/i);
     await expectText(page.locator("#detail-content"), /поиск по дереву через Rust Engineering API/);
     await expectText(page.locator("#detail-content"), /истории, тревогам, файлам и графике/);
     await page.locator('[data-menu="tools"]').click();
