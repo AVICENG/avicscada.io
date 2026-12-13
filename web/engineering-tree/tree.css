@@ -218,3 +218,17 @@ body.is-resizing-y{cursor:row-resize!important;user-select:none!important}
 .presentation-page-footer{padding:8px 14px;border-top:1px solid #e1e5e9;background:#fff;font-size:9px;color:#7a838c;display:flex;justify-content:space-between}
 .presentation-editor-note{font-size:10px;line-height:1.5;color:#65717c;padding:10px 12px;background:#fff;border:1px dashed #cbd3db;margin-top:9px}
 @media(max-width:760px){.presentation-layout{grid-template-columns:1fr}.presentation-page-list{max-height:170px;overflow:auto}.presentation-dashboard{grid-template-columns:repeat(2,minmax(0,1fr))}.presentation-mimic{grid-column:span 2}.presentation-hero{flex-direction:column}}
+
+
+/* Typed Page Model authoring surface */
+.presentation-authoring-grid{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:10px;margin-top:10px;align-items:start}
+.presentation-authoring-stage{min-height:320px;padding:14px;background:#fff;border:1px solid #dce1e6;border-radius:4px}
+.presentation-authoring-stage h3{font-size:13px;margin:0 0 6px}
+.presentation-authoring-stage>.presentation-editor-note{cursor:pointer}
+.presentation-authoring-stage>.presentation-editor-note.active{border-style:solid;border-color:#879bad;background:#edf2f7}
+.presentation-side label{display:block;font-size:10px;color:#59636d;margin:8px 0}
+.presentation-side input{display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:7px;border:1px solid #cbd3db;border-radius:3px;font:inherit;font-size:11px}
+.presentation-authoring-grid .presentation-side{min-width:0}
+.presentation-canvas-body>.presentation-actions{padding:0 0 10px}
+.presentation-canvas-body>.presentation-actions button{font-size:10px}
+@media(max-width:900px){.presentation-authoring-grid{grid-template-columns:1fr}.presentation-authoring-grid .presentation-side{order:-1}}
