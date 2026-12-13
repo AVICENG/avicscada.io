@@ -209,6 +209,16 @@ impl WebApplicationDocument {
             }
         }
 
+        let root_sites = self
+            .nodes
+            .iter()
+            .filter(|node| node.kind == WebPageNodeKind::Site)
+            .count();
+        if root_sites != 1 {
+            return Err(WebApplicationError::InvalidNodeKind(
+                "exactly one root Site is required".to_owned(),
+            ));
+        }
         let by_id: std::collections::BTreeMap<_, _> =
             self.nodes.iter().map(|node| (node.id.as_str(), node)).collect();
         let mut sibling_slugs = BTreeSet::new();
@@ -399,6 +409,18 @@ impl PublishedPageSnapshot {
         if graphics.iter().any(|snapshot| !snapshot.verify()) {
             return Err(WebApplicationError::InvalidSnapshot(
                 "graphic snapshot digest mismatch".to_owned(),
+            ));
+        }
+        let expected_graphics: BTreeSet<_> =
+            page.graphic_document_ids.iter().map(String::as_str).collect();
+        let actual_graphics: BTreeSet<_> =
+            graphics.iter().map(|snapshot| snapshot.document_id.as_str()).collect();
+        if expected_graphics.len() != page.graphic_document_ids.len()
+            || actual_graphics.len() != graphics.len()
+            || expected_graphics != actual_graphics
+        {
+            return Err(WebApplicationError::InvalidSnapshot(
+                "frozen Graphics snapshots do not exactly match page references".to_owned(),
             ));
         }
         let mut snapshot = Self {
