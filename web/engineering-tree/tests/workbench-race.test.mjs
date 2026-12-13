@@ -213,6 +213,14 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /FxQuickSearch/);
     await expectText(page.locator("#detail-content"), /SearchSideBar/);
     await expectText(page.locator("#detail-content"), /Modbus Core — Client \/ Server/);
+    await expectText(page.locator("#detail-content"), /Modbus TCP Driver/);
+    await expectText(page.locator("#detail-content"), /modbusTcp-rt/);
+    await expectText(page.locator("#detail-content"), /ModbusTcpNetwork/);
+    await expectText(page.locator("#detail-content"), /ModbusTcpDeviceFolder/);
+    await expectText(page.locator("#detail-content"), /ModbusTcpGateway/);
+    await expectText(page.locator("#detail-content"), /ModbusTcpGatewayDevice/);
+    await expectText(page.locator("#detail-content"), /ModbusTcpGatewayDeviceFolder/);
+    await expectText(page.locator("#detail-content"), /SocketStatusEnum/);
     await expectText(page.locator("#detail-content"), /Modbus Slave Driver/);
     await expectText(page.locator("#detail-content"), /modbusSlave-rt/);
     await expectText(page.locator("#detail-content"), /ModbusSlaveNetwork/);
