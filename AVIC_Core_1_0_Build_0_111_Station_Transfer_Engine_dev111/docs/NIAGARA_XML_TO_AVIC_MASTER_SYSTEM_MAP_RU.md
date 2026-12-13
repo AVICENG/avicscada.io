@@ -253,3 +253,59 @@ Project
 8. Если исходник или XML не найден, записать NOT VERIFIED, не восстанавливать выдуманное содержимое.
 
 Следующий технический приоритет: проверить реальный Rust backend для /api/web-pages/* и /published/* на всех целевых ветках; затем довести сквозной сценарий «создать мнемосхему → привязать canonical points → опубликовать → открыть оператором → видеть live values». Это связывает UI, FBD/Graphics, Point Runtime, Security и Published Runtime в один продуктовый результат.
+
+
+## 10. Уточнение после проверки исторических веток: найден legacy Page/Graphics backend
+
+Дополнительно проверены ветки feat/rust-http-host-v1, feat/rust-http-host-static-workbench-v1 и feat/html5-rust-engineering-tree-consumer-v1. В них обнаружены:
+- Python package avic_core/web_pages (models.py, assets.py, service.py);
+- Python package avic_core/graphics (models.py, service.py, binding_engine.py, SVG libraries);
+- Python tests для Page Builder и point binding;
+- отдельный Rust HTTP host и Rust Engineering API для защищённого read-only Engineering Tree.
+
+Это важное историческое свидетельство: Page Builder/Graphics workflow ранее имел серверную реализацию и тесты. Но этот backend написан на Python и не должен переноситься в целевой продукт. Он является только источником поведения/правил для портирования в Rust. Не использовать build/lib копии и не возвращать Python runtime, tests, packaging или CI dependencies в AVIC.
+
+### Семантика, которую необходимо сохранить при Rust-переносе
+
+Из найденного legacy Page Service:
+- дерево Web Application: Site / Folder / Page, station-scoped;
+- optimistic revision / conflict checks;
+- проверка геометрии и допустимых типов блоков;
+- проверка URL scheme и безопасная обработка пользовательского содержимого;
+- назначенная мнемосхема должна принадлежать той же странице/станции;
+- point widget ссылается на стабильный Core Point ID;
+- проверка, что точка существует и принадлежит той же станции;
+- publication snapshot, история версий, rollback и unpublish;
+- published route отделён от редакторского preview;
+- live values читаются из Point Runtime; качество должно оставаться видимым;
+- SVG/HTML не имеет прямого доступа к полевому write.
+
+Из найденного legacy Graphics Service:
+- GraphicDocument station-scoped;
+- элементы принадлежат конкретному документу;
+- символы берутся из каталога, включая custom SVG, ограниченные станцией;
+- PointBinding хранит стабильный point_id и target role/property;
+- физические и FBD-exposed points должны появляться в одном каталоге;
+- сохранение проверяет revision, ownership, IDs, геометрию, symbol и bindings;
+- graphics editor сам не выполняет runtime/field writes.
+
+### Rust-целевая раскладка портирования
+
+| Legacy behavior (не код) | Целевой Rust owner | HTML/JS consumer |
+|---|---|---|
+| WebPageNode tree + CRUD + revision | avic-web-application-core (новый Rust crate или модуль Engineering Core) | Page Builder |
+| Repository assets + MIME/signature/size/scope validation | Rust Repository Asset Service | asset picker / image component |
+| Page layout validation + safe URL/content policy | Rust Page Validation Service | Page Builder diagnostics |
+| Publish snapshot + version history + rollback/unpublish | Rust Publication Service | Publish controls + publication history |
+| Published route + operator read model | Rust Published Runtime HTTP routes | Operator Runtime, independent of Workbench |
+| Graphics document + element persistence | Rust Graphics Core | Graphics Workbench view |
+| SVG symbol catalog + custom asset ownership | Rust Graphics Library Service | Palette |
+| Point bindings + evaluator + quality policy | Rust canonical Point/Graphics binding service | Inspector + Operator Runtime |
+| Operator commands | Rust Command Engine only | operator action controls |
+
+### Новая проверенная граница
+
+В ветке feat/rust-http-host-v1 Rust HTTP host содержит login/session handling и подключение Rust Engineering Tree API. Просмотренный Rust Engineering API является read-only tree router. В просмотренном source tree не найдены Rust реализации WebPageNode store, publication service, Graphics document store и Published Runtime route.
+
+Следовательно, правильная работа — не возвращать legacy Python backend, а портировать его поведение в Rust и подключить существующие HTML/JS editors к Rust endpoints. Пока Rust Page/Graphics backend не найден в другой целевой ветке или не реализован, эти функции не могут получить readiness выше NOT VERIFIED.
+
