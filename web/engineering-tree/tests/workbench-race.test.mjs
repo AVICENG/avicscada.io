@@ -572,6 +572,14 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /Rust canonical engineering model/);
     await expectText(page.locator("#detail-content"), /baja 4.7.110.32/);
     await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
+    const bacnetAlarmRouterCard = page.locator(".module-card").filter({hasText:"BACnet Alarm Router"});
+    await expectText(bacnetAlarmRouterCard, /BacnetAlarmClassReassigner/);
+    await expectText(bacnetAlarmRouterCard, /CustomBacnetEventProcessor/);
+    await expectText(bacnetAlarmRouterCard, /RoundRobinCollector/);
+    await bacnetAlarmRouterCard.locator(".module-open").click();
+    await expectText(page.locator("#detail-content"), /NCAlarmClassReassign/);
+    await expectText(page.locator("#detail-content"), /LOGGING/);
+    await page.locator(".view-tab-select").filter({hasText:"SCADA Modules"}).click();
     const bacnetCoreCard = page.locator(".module-card").filter({hasText:"BACnet Core Driver"});
     await expectText(bacnetCoreCard, /BacnetConfigManager/);
     await expectText(bacnetCoreCard, /BacnetPointManager/);
