@@ -58,7 +58,7 @@ for (const module of registry.modules ?? []) {
       continue;
     }
     const xml = fs.readFileSync(sourcePath, "utf8");
-    const root = xml.match(/<module\\b([^>]*)>/);
+    const root = xml.match(/<module\b([^>]*)>/);
     if (!root) {
       errors.push(id + ": invalid raw XML module root.");
       continue;
@@ -67,11 +67,11 @@ for (const module of registry.modules ?? []) {
     const xmlProfile = attr(root[1], "runtimeProfile");
     if (xmlId !== id) errors.push(id + ": XML root module name mismatch (" + xmlId + ").");
     if (xmlProfile !== module.metadata.runtimeProfile) errors.push(id + ": XML runtimeProfile mismatch.");
-    const depBlock = xml.match(/<dependencies>([\\s\\S]*?)<\\/dependencies>/);
-    const xmlDeps = depBlock ? [...depBlock[1].matchAll(/<dependency\\b([^>]*)\\/?>/g)].map((m) => attr(m[1], "name")).filter(Boolean) : [];
+    const depBlock = xml.match(/<dependencies>([\s\\S]*?)<\/dependencies>/);
+    const xmlDeps = depBlock ? [...depBlock[1].matchAll(/<dependency\b([^>]*)\/?>/g)].map((m) => attr(m[1], "name")).filter(Boolean) : [];
     const registeredDeps = (module.dependencies ?? []).map((d) => d.name);
     if (!listEqual(xmlDeps, registeredDeps)) errors.push(id + ": registered dependency edges differ from raw XML. XML=[" + xmlDeps.join(",") + "] registry=[" + registeredDeps.join(",") + "]");
-    const xmlParts = [...xml.matchAll(/<modulePart\\b([^>]*)\\/?>/g)].map((m) => ({name:attr(m[1],"name"),runtimeProfile:attr(m[1],"runtimeProfile")}));
+    const xmlParts = [...xml.matchAll(/<modulePart\b([^>]*)\/?>/g)].map((m) => ({name:attr(m[1],"name"),runtimeProfile:attr(m[1],"runtimeProfile")}));
     if (!listEqual(xmlParts, module.moduleParts ?? [])) errors.push(id + ": moduleParts differ from raw XML.");
     if (module.dependenciesComplete !== true) errors.push(id + ": raw XML dependencies must be marked complete.");
   } else if (module.source?.kind === "conversation_recovered") {
