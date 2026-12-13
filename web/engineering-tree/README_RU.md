@@ -22,6 +22,30 @@ Workbench включает единый обзор модулей AVIC SCADA (`w
 - Nav dock сворачивается в узкую полосу. Нижние Console / Validation / Events / Jobs переключаются; для неподключённых сервисов интерфейс прямо показывает отсутствие API.
 - Запросы same-origin используют текущую пользовательскую сессию (`credentials: same-origin`). Секреты, токены и пароли в HTML/JS не хранятся.
 
+## Niagara `bajaScript-ux` → AVIC UX / Script Boundary
+
+Source: supplied Niagara 4.7.110.32 descriptor, module `bajaScript-ux`, runtime profile `ux`, release date 2018-10-09. Description: “Building Automation JavaScript Library”.
+
+### What the descriptor confirms
+
+- Installation flag: `noRunningStation="true"`. This means the module installation does not require a running Station; it does **not** establish that script execution is independent of Station.
+- Declared types: `IBajaScriptTypeExt` and `BajaScriptTypeExt`.
+- Dependencies include `js-ux`, `web-rt`, `baja`, `control-rt`, `bql-rt`, `history-rt`, `alarm-rt`, `chart-rt`, `entityIo-rt`, `file-rt`, `box-rt`, `query-rt`, `fox-rt`, and platform/network/web components.
+- The descriptor declares broad Niagara Java station and Workbench permissions, including file logging, sockets, thread/runtime permissions, environment access and clipboard access. These are not AVIC browser permissions and must not be copied.
+
+### What it does not establish
+
+The XML does not provide method signatures or semantics for either type. It does not identify a script editor, script source format, execution engine, sandbox, binding model, build pipeline, runtime lifecycle, security model or allowed APIs. Dependencies show module integration, not proof that each dependency is directly exposed to scripts.
+
+### AVIC decision
+
+- Keep HTML5/JavaScript as the Workbench presentation/client technology.
+- Keep canonical engineering state, automation logic, FBD compilation/scheduling, validation, authorization and execution in Rust-owned services and Station Runtime.
+- Do not port Niagara BajaScript or create a second JavaScript automation runtime based only on this descriptor.
+- Do not confuse UI JavaScript with user-authored automation scripts.
+- If AVIC later requires user-authored scripting, decide its language, sandbox, capabilities, deterministic execution, versioning and audit separately; this descriptor is insufficient evidence for that design.
+
+**Evidence boundary:** two UX type declarations and installation/dependency/permission metadata are confirmed. No AVIC scripting runtime or editor implementation is claimed.
 ## Niagara `basicDriver-rt` → AVIC Legacy Driver Framework Assessment
 
 Source: supplied Niagara 4.7.110.32 descriptor, runtime profile `rt`, release date 2018-10-09. Its description explicitly says **“Basic Niagara Driver framework (deprecated)”**. Treat this as historical architecture evidence, not as a recommended framework to reproduce.
