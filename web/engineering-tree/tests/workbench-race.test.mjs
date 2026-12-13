@@ -198,6 +198,9 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /SearchService/);
     await expectText(page.locator("#detail-content"), /FxQuickSearch/);
     await expectText(page.locator("#detail-content"), /SearchSideBar/);
+    await expectText(page.locator("#detail-content"), /System Index Service/);
+    await expectText(page.locator("#detail-content"), /systemIndex-rt/);
+    await expectText(page.locator("#detail-content"), /IIndexQueryProvider/);
     await expectText(page.locator("#detail-content"), /Частично подключено/);
     await expectText(page.locator("#detail-content"), /Graphics \/ Mnemoschemes/);
     await expectText(page.locator("#detail-content"), /Trends \/ History/);
@@ -217,6 +220,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(toolsMenu, /Query \/ Data Explorer/);
     await expectText(toolsMenu, /Query Table/);
     await expectText(toolsMenu, /Smart Table \/ CSV \/ PDF/);
+    await expectText(toolsMenu, /System Index Service/);
     await expectText(toolsMenu, /Raster Images/);
     await expectText(toolsMenu, /Поиск/);
     await expectText(toolsMenu, /Поиск/);
@@ -242,6 +246,10 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     await expectText(page.locator("#detail-content"), /smartTableHx-wb/);
     await expectText(page.locator("#detail-content"), /HxFieldSheet/);
     await expectText(page.locator("#detail-content"), /permission-checked field editing/);
+    await page.locator('[data-menu="tools"]').click();
+    await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"System Index Service"}).click();
+    await expectText(page.locator("#detail-content"), /systemIndex-rt/);
+    await expectText(page.locator("#detail-content"), /canonical engineering model/);
     await page.locator('[data-menu="tools"]').click();
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({hasText:"Raster Images"}).click();
     await expectText(page.locator("#detail-content"), /raster-wb/);
