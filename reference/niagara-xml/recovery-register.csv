@@ -40,9 +40,9 @@ bacnetAlarmRouter-doc,module documentation descriptor,2026-12-13T17:40:32Z,user-
 web-app,web-app descriptor,2026-12-13T16:56:04Z,user-pasted-confirmed,missing,BacnetAws Backup Download servlet descriptor; complete body confirmed; distinct from bajaux Servlets descriptor
 bacnetAws-ux,module,2026-12-13T16:57:07Z,user-pasted-confirmed,missing,Tridium 4.7.110.32; profile ux; complete XML paste confirmed
 bacnetAws-wb,module,2026-12-13T16:58:03Z,user-pasted-confirmed,missing,Tridium 4.7.110.26; profile wb; complete XML paste confirmed
-bacnetMigrator-wb,module,2026-12-13T16:59:00Z,user-pasted-confirmed,missing,Tridium 4.7.110.26; profile wb; complete XML paste confirmed; timestamp minute-level from message batch
-bacnetOws-rt,module,2026-12-13T17:00:00Z,user-pasted-confirmed,missing,Tridium 4.7.110.26; profile rt; complete XML paste confirmed; timestamp minute-level from message batch
-bacnetOws-ux,module,2026-12-13T17:01:00Z,user-pasted-confirmed,missing,Tridium 4.7.110.32; profile ux; complete XML paste confirmed; timestamp minute-level from message batch
+bacnetMigrator-wb,module,,user-pasted-confirmed,missing,Tridium 4.7.110.26; profile wb; complete XML paste confirmed; timestamp minute-level from message batch
+bacnetOws-rt,module,,user-pasted-confirmed,missing,Tridium 4.7.110.26; profile rt; complete XML paste confirmed; timestamp minute-level from message batch
+bacnetOws-ux,module,,user-pasted-confirmed,missing,Tridium 4.7.110.32; profile ux; complete XML paste confirmed; timestamp minute-level from message batch
 bacnetOws-wb,module,2026-12-13T17:02:11Z,user-pasted-confirmed,missing,Tridium 4.7.110.26; profile wb; complete XML paste confirmed
-ccn-wb,module,2026-12-13T00:00:00Z,user-pasted-confirmed,missing,Full XML paste reported in prior conversation retrieval; exact timestamp and raw body not available in current result
-bacnetAws-rt,module,2026-12-13T00:00:00Z,user-pasted-confirmed,missing,Full XML paste reported in prior conversation retrieval; exact timestamp and raw body not available in current result
+ccn-wb,module,,user-pasted-confirmed,missing,Full XML paste reported in prior conversation retrieval; exact timestamp and raw body not available in current result
+bacnetAws-rt,module,,user-pasted-confirmed,missing,Full XML paste reported in prior conversation retrieval; exact timestamp and raw body not available in current result
