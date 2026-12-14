@@ -164,7 +164,7 @@ pub fn validate_station_services(
         let point = points
             .get(history.source_point_id.as_str())
             .ok_or_else(|| StationServicesError::UnknownPoint(history.source_point_id.clone()))?;
-        if !matches!(point.owner, PointOwner::Physical { .. } | PointOwner::Virtual) {
+        if !matches!(&point.owner, PointOwner::Physical { .. } | PointOwner::Virtual) {
             return Err(StationServicesError::HistoryPointMustBePhysicalOrVirtual(
                 history.id.clone(),
             ));
@@ -180,10 +180,10 @@ pub fn validate_station_services(
             }
             HistorySampling::Periodic { .. } => {}
         }
-        match history.retention {
+        match &history.retention {
             HistoryRetention::Forever => {}
-            HistoryRetention::MaxRecords { records } if records > 0 => {}
-            HistoryRetention::MaxAge { seconds } if seconds > 0 => {}
+            HistoryRetention::MaxRecords { records } if *records > 0 => {}
+            HistoryRetention::MaxAge { seconds } if *seconds > 0 => {}
             _ => return Err(StationServicesError::InvalidRetention(history.id.clone())),
         }
     }
