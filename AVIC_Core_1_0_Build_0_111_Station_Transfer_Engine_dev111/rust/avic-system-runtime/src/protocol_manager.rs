@@ -145,6 +145,131 @@ pub fn discover(
     })
 }
 
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PointReadRequest {
+    BacnetIp {
+        host: String,
+        device_instance: u32,
+        object_type: u16,
+        object_instance: u32,
+        property_id: u32,
+        array_index: Option<u32>,
+        timeout_ms: u32,
+    },
+    ModbusTcp {
+        host: String,
+        port: u16,
+        unit_id: u8,
+        function: u8,
+        address: u16,
+        count: u16,
+        timeout_ms: u32,
+    },
+}
+
+fn build_point_read_payload(
+    manager: ProtocolManagerId,
+    request: &PointReadRequest,
+) -> Result<Value, ProtocolManagerError> {
+    match (manager, request) {
+        (
+            ProtocolManagerId::BacnetDevice,
+            PointReadRequest::BacnetIp {
+                host,
+                device_instance,
+                object_type,
+                object_instance,
+                property_id,
+                array_index,
+                timeout_ms,
+            },
+        ) if !host.trim().is_empty()
+            && host.len() <= 253
+            && *device_instance <= 4_194_303
+            && *object_type <= 1_023
+            && *object_instance <= 4_194_303
+            && (100..=10_000).contains(timeout_ms) =>
+        {
+            let mut payload = json!({
+                "host": host,
+                "device_instance": device_instance,
+                "object_type": object_type,
+                "object_instance": object_instance,
+                "property_id": property_id,
+                "timeout_ms": timeout_ms
+            });
+            if let Some(index) = array_index {
+                payload["array_index"] = json!(index);
+            }
+            Ok(payload)
+        }
+        (
+            ProtocolManagerId::ModbusTcpDevice,
+            PointReadRequest::ModbusTcp {
+                host,
+                port,
+                unit_id,
+                function,
+                address,
+                count,
+                timeout_ms,
+            },
+        ) if !host.trim().is_empty()
+            && host.len() <= 253
+            && *port > 0
+            && (1..=247).contains(unit_id)
+            && (1..=4).contains(function)
+            && *count > 0
+            && (if *function <= 2 { *count <= 2_000 } else { *count <= 125 })
+            && u32::from(*address) + u32::from(*count) <= 65_536
+            && (50..=30_000).contains(timeout_ms) =>
+        {
+            Ok(json!({
+                "protocol": "modbus-tcp",
+                "host": host,
+                "port": port,
+                "unit_id": unit_id,
+                "function": function,
+                "address": address,
+                "count": count,
+                "timeout_ms": timeout_ms
+            }))
+        }
+        _ => Err(ProtocolManagerError::InvalidDiscoveryRequest),
+    }
+}
+
+/// Read a point/property through the already supervised protocol C Worker.
+/// The Rust manager validates the typed request; the C Worker owns wire I/O.
+/// AVIC authorization and audit admission remain mandatory before this call.
+pub fn read_point(
+    supervisor: &mut WorkerSupervisor,
+    manager: ProtocolManagerId,
+    worker_id: &str,
+    request: PointReadRequest,
+    timeout: Duration,
+) -> Result<DiscoveryReply, ProtocolManagerError> {
+    if worker_id.trim().is_empty() || worker_id.len() > 128 {
+        return Err(ProtocolManagerError::InvalidDiscoveryRequest);
+    }
+    let payload = build_point_read_payload(manager, &request)?;
+    let frame = supervisor
+        .request_worker_command(worker_id, "read", payload, timeout)
+        .map_err(ProtocolManagerError::Worker)?;
+    let envelope =
+        IpcEnvelope::parse(&frame).map_err(|_| ProtocolManagerError::InvalidWorkerResponse)?;
+    if envelope.worker_id != worker_id
+        || !matches!(envelope.kind.as_str(), "read_result" | "read_error")
+    {
+        return Err(ProtocolManagerError::InvalidWorkerResponse);
+    }
+    Ok(DiscoveryReply {
+        worker_response_kind: envelope.kind,
+        payload: envelope.payload,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,4 +341,90 @@ mod tests {
             Err(ProtocolManagerError::UnsupportedManagerRequest)
         ));
     }
+
+    #[test]
+    fn bacnet_point_read_is_typed_and_bounded_for_existing_c_worker() {
+        let payload = build_point_read_payload(
+            ProtocolManagerId::BacnetDevice,
+            &PointReadRequest::BacnetIp {
+                host: "192.0.2.10".into(),
+                device_instance: 42,
+                object_type: 8,
+                object_instance: 3,
+                property_id: 85,
+                array_index: Some(1),
+                timeout_ms: 1_000,
+            },
+        )
+        .unwrap();
+        assert_eq!(payload["host"], "192.0.2.10");
+        assert_eq!(payload["array_index"], 1);
+        assert!(build_point_read_payload(
+            ProtocolManagerId::BacnetDevice,
+            &PointReadRequest::BacnetIp {
+                host: "192.0.2.10".into(),
+                device_instance: 42,
+                object_type: 8,
+                object_instance: 3,
+                property_id: 85,
+                array_index: None,
+                timeout_ms: 10,
+            },
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn modbus_tcp_point_read_matches_existing_c_worker_payload() {
+        let payload = build_point_read_payload(
+            ProtocolManagerId::ModbusTcpDevice,
+            &PointReadRequest::ModbusTcp {
+                host: "192.0.2.20".into(),
+                port: 502,
+                unit_id: 7,
+                function: 3,
+                address: 100,
+                count: 2,
+                timeout_ms: 1_000,
+            },
+        )
+        .unwrap();
+        assert_eq!(payload["protocol"], "modbus-tcp");
+        assert_eq!(payload["port"], 502);
+        assert_eq!(payload["unit_id"], 7);
+        assert!(build_point_read_payload(
+            ProtocolManagerId::ModbusTcpDevice,
+            &PointReadRequest::ModbusTcp {
+                host: "192.0.2.20".into(),
+                port: 0,
+                unit_id: 7,
+                function: 3,
+                address: 100,
+                count: 2,
+                timeout_ms: 1_000,
+            },
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn point_read_manager_and_worker_protocol_must_match() {
+        assert!(matches!(
+            build_point_read_payload(
+                ProtocolManagerId::BacnetDevice,
+                &PointReadRequest::ModbusTcp {
+                    host: "192.0.2.20".into(),
+                    port: 502,
+                    unit_id: 1,
+                    function: 3,
+                    address: 0,
+                    count: 1,
+                    timeout_ms: 1_000,
+                }
+            ),
+            Err(ProtocolManagerError::InvalidDiscoveryRequest)
+        ));
+    }
+
+
 }
