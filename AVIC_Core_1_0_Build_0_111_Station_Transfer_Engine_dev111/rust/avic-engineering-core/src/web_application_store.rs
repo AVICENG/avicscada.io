@@ -754,7 +754,10 @@ mod tests {
             .unwrap();
         assert_eq!(
             store.save(document(2, "Lost update"), 0, "engineer-2", &context()),
-            Err(WebApplicationStoreError::Conflict { expected: 0, actual: 1 })
+            Err(WebApplicationStoreError::Conflict {
+                expected: 0,
+                actual: 1
+            })
         );
     }
 
@@ -803,13 +806,17 @@ mod tests {
         .unwrap();
         store.publish(first, 0, "engineer-1").unwrap();
 
-        let disabled = store.unpublish("station-1", "page-1", 1, "engineer-1").unwrap();
+        let disabled = store
+            .unpublish("station-1", "page-1", 1, "engineer-1")
+            .unwrap();
         assert_eq!(disabled.publication_revision, 1);
         assert!(matches!(
             store.resolve_published("station-1", "page-1"),
             Err(WebApplicationStoreError::NotFound(_))
         ));
-        assert!(store.publication_revision_path("station-1", "page-1", 1).exists());
+        assert!(store
+            .publication_revision_path("station-1", "page-1", 1)
+            .exists());
 
         let second = PublishedPageSnapshot::build(
             "station-1",
@@ -818,10 +825,15 @@ mod tests {
             1,
             document(1, "Republished").nodes[1].page.clone().unwrap(),
             vec![],
-        ).unwrap();
+        )
+        .unwrap();
         store.publish(second, 1, "engineer-2").unwrap();
         assert_eq!(
-            store.resolve_published("station-1", "page-1").unwrap().page.title,
+            store
+                .resolve_published("station-1", "page-1")
+                .unwrap()
+                .page
+                .title,
             "Republished"
         );
     }
@@ -841,7 +853,10 @@ mod tests {
         store.publish(first, 0, "engineer-1").unwrap();
         assert_eq!(
             store.unpublish("station-1", "page-1", 0, "engineer-2"),
-            Err(WebApplicationStoreError::Conflict { expected: 0, actual: 1 })
+            Err(WebApplicationStoreError::Conflict {
+                expected: 0,
+                actual: 1
+            })
         );
         assert_eq!(
             store.resolve_published("station-1", "page-1").unwrap().page.title,
@@ -880,9 +895,15 @@ mod tests {
         let resolved = store.resolve_published("station-1", "page-1").unwrap();
         assert_eq!(resolved.publication_revision, 3);
         assert_eq!(resolved.page.title, "First");
-        assert!(store.publication_revision_path("station-1", "page-1", 1).exists());
-        assert!(store.publication_revision_path("station-1", "page-1", 2).exists());
-        assert!(store.publication_revision_path("station-1", "page-1", 3).exists());
+        assert!(store
+            .publication_revision_path("station-1", "page-1", 1)
+            .exists());
+        assert!(store
+            .publication_revision_path("station-1", "page-1", 2)
+            .exists());
+        assert!(store
+            .publication_revision_path("station-1", "page-1", 3)
+            .exists());
     }
 
 }
