@@ -506,12 +506,8 @@ impl TreeIndex {
             }
             let profile_node_id = format!("{driver_parent}/modbus-profile");
             let (profile_label, profile_has_children) = match &profile.profile {
-                ModbusDriverProfile::Client { poll_groups } => {
-                    ("Modbus Client", !poll_groups.is_empty() || true)
-                }
-                ModbusDriverProfile::Server { register_ranges } => {
-                    ("Modbus Server", !register_ranges.is_empty() || true)
-                }
+                ModbusDriverProfile::Client { .. } => ("Modbus Client", true),
+                ModbusDriverProfile::Server { .. } => ("Modbus Server", true),
                 ModbusDriverProfile::TcpDevice => ("Modbus TCP Device", false),
                 ModbusDriverProfile::TcpGateway => ("Modbus TCP Gateway", false),
                 ModbusDriverProfile::TcpSlave => ("Modbus TCP Slave", false),
@@ -1364,10 +1360,28 @@ mod tests {
         )
         .unwrap();
         assert!(children.nodes.iter().any(|node| {
+            node.kind == TreeNodeKind::ModbusProfile
+                && node.display_name == "Modbus Server"
+                && node.has_children
+        }));
+        let profile_node_id = format!("{driver_id}/modbus-profile");
+        let profile_children = children_with_station_web_applications_and_modbus_profiles(
+            &project,
+            &[station.clone()],
+            &[],
+            &[profile.clone()],
+            &TreeQuery {
+                parent_id: profile_node_id.clone(),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert!(profile_children.nodes.iter().any(|node| {
             node.kind == TreeNodeKind::ModbusRegisterRangesFolder
                 && node.display_name == "Register Ranges"
         }));
-        let folder_id = format!("{driver_id}/modbus-register-ranges");
+        let folder_id = format!("{profile_node_id}/register-ranges");
         let ranges = children_with_station_web_applications_and_modbus_profiles(
             &project,
             &[station.clone()],
