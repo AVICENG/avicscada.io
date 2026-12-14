@@ -57,6 +57,118 @@ impl BacnetPointSourceKey {
 
 /// Niagara BFlexAddress address-format enum. Hex/decimal addresses are not
 /// interpreted as 0x/1x/3x/4x register notation.
+/// Exact Niagara BACnet Learn type choices derived from PointLearn.toTypes().
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetLearnPointType {
+    NumericPoint,
+    NumericWritable,
+    BooleanPoint,
+    BooleanWritable,
+    EnumPoint,
+    EnumWritable,
+    StringPoint,
+    StringWritable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetLearnAsnType {
+    Null,
+    Boolean,
+    UnsignedOrSigned,
+    RealOrDouble,
+    OctetOrBitString,
+    CharacterString,
+    Enumerated,
+    DateTimeOrOther,
+    Array,
+    Unsupported,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BacnetLearnEvidence {
+    pub object_type: u16,
+    /// BACnet ASN.1 tag category resolved from Device.getPropertyInfo(),
+    /// or inferred from the discovered value type when metadata is absent.
+    pub asn_type: BacnetLearnAsnType,
+    pub property_is_binary_pv: bool,
+    /// BACnet array index: Niagara rejects array-element Learn when <= 0.
+    pub array_index: Option<i32>,
+}
+
+/// Implements PointLearn.toTypes() choice logic. Order matches Niagara's
+/// addNumericTypes/addBooleanTypes/addEnumTypes/addStringTypes ordering.
+pub fn bacnet_learn_point_types(e: BacnetLearnEvidence) -> Option<Vec<BacnetLearnPointType>> {
+    let writable_object = matches!(e.object_type, 1 | 4 | 14);
+    let mut out = Vec::new();
+    let mut add_numeric = |writable: bool| {
+        if writable { out.push(BacnetLearnPointType::NumericWritable); }
+        out.push(BacnetLearnPointType::NumericPoint);
+        if writable { out.push(BacnetLearnPointType::NumericWritable); }
+    };
+    let mut add_boolean = |writable: bool| {
+        if writable { out.push(BacnetLearnPointType::BooleanWritable); }
+        out.push(BacnetLearnPointType::BooleanPoint);
+        if writable { out.push(BacnetLearnPointType::BooleanWritable); }
+    };
+    let mut add_enum = |writable: bool| {
+        if writable { out.push(BacnetLearnPointType::EnumWritable); }
+        out.push(BacnetLearnPointType::EnumPoint);
+        if writable { out.push(BacnetLearnPointType::EnumWritable); }
+    };
+    let array_element = e.asn_type == BacnetLearnAsnType::Array;
+    if array_element {
+        if !e.array_index.is_some_and(|index| index > 0) {
+            return None;
+        }
+        let array_writable = matches!(e.object_type, 1 | 2 | 4 | 5 | 14 | 19);
+        match e.object_type {
+            1 | 2 => {
+                add_numeric(true);
+                add_boolean(true);
+                add_enum(true);
+            }
+            4 | 5 => {
+                add_boolean(true);
+                add_enum(true);
+                add_numeric(true);
+            }
+            14 | 19 => {
+                add_enum(true);
+                add_numeric(true);
+                add_boolean(true);
+            }
+            _ => {
+                add_numeric(false);
+                add_boolean(false);
+                add_enum(false);
+            }
+        }
+        let _ = array_writable;
+    } else {
+        match e.asn_type {
+            BacnetLearnAsnType::Null | BacnetLearnAsnType::DateTimeOrOther => return None,
+            BacnetLearnAsnType::Boolean => add_boolean(writable_object),
+            BacnetLearnAsnType::UnsignedOrSigned => {
+                add_enum(writable_object);
+                add_boolean(writable_object);
+            }
+            BacnetLearnAsnType::RealOrDouble => add_numeric(writable_object),
+            BacnetLearnAsnType::Enumerated => {
+                if e.property_is_binary_pv { add_boolean(writable_object); }
+                add_enum(writable_object);
+            }
+            BacnetLearnAsnType::OctetOrBitString
+            | BacnetLearnAsnType::CharacterString
+            | BacnetLearnAsnType::Unsupported
+            | BacnetLearnAsnType::Array => {}
+        }
+    }
+    out.push(BacnetLearnPointType::StringPoint);
+    out.push(BacnetLearnPointType::StringWritable);
+    out.dedup();
+    Some(out)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModbusAddressFormat {
@@ -72,7 +184,17 @@ pub enum ModbusAddressSpace {
     Status,
     InputRegister,
     HoldingRegister,
-    /// Hex/decimal format carries a raw address without 0x/1x/3x/4x class.
+    /// Niagara considers 0..9999 coil/digital.
+    Coil,
+    /// Niagara considers 10001..19999 status/digital.
+    Status,
+    /// 10000 and 20000..29999 are valid digital addresses, but are not
+    /// classified by Niagara as coil or status.
+    DigitalOther,
+    /// 30000 and 40000 are valid analog addresses but are not classified as
+    /// input or holding registers by Niagara's predicates.
+    AnalogOther,
+    /// Hex/decimal format carries a raw address without Modbus class.
     Raw,
 }
 
@@ -111,25 +233,10 @@ impl ModbusFlexAddress {
             .map_err(|_| ModbusAddressError::InvalidDigits)?;
 
         match format {
-            ModbusAddressFormat::Hex if value > 0xFFFF => {
-                return Err(ModbusAddressError::OutOfRange);
-            }
-            ModbusAddressFormat::Decimal if value > 65_535 => {
-                return Err(ModbusAddressError::OutOfRange);
-            }
-            ModbusAddressFormat::Modbus => {
-                if value > 65_535 {
-                    return Err(ModbusAddressError::OutOfRange);
-                }
-                // Niagara rejects 10000, 20000..=29999, 30000, 40000,
-                // and all values >= 50000 in Modbus notation.
-                if value == 10_000
-                    || (20_000..=30_000).contains(&value)
-                    || value == 40_000
-                    || value >= 50_000
-                {
-                    return Err(ModbusAddressError::ReservedModbusRange);
-                }
+            // Niagara BFlexAddress parses with java.lang.Integer, not u16.
+            // Hex and Decimal formats accept any non-negative signed 32-bit value.
+            ModbusAddressFormat::Modbus if value >= 50_000 => {
+                return Err(ModbusAddressError::ReservedModbusRange);
             }
             _ => {}
         }
@@ -141,8 +248,17 @@ impl ModbusFlexAddress {
             ModbusAddressFormat::Modbus if value > 30_000 => {
                 (ModbusAddressSpace::InputRegister, value as i32 - 30_001)
             }
+            ModbusAddressFormat::Modbus if value >= 30_000 => {
+                (ModbusAddressSpace::AnalogOther, value as i32 - 30_001)
+            }
+            ModbusAddressFormat::Modbus if value > 20_000 => {
+                (ModbusAddressSpace::AnalogOther, value as i32 - 20_001)
+            }
             ModbusAddressFormat::Modbus if value > 10_000 => {
                 (ModbusAddressSpace::Status, value as i32 - 10_001)
+            }
+            ModbusAddressFormat::Modbus if value >= 10_000 => {
+                (ModbusAddressSpace::DigitalOther, value as i32 - 1)
             }
             ModbusAddressFormat::Modbus => (ModbusAddressSpace::Coil, value as i32 - 1),
             _ => (ModbusAddressSpace::Raw, value as i32),
@@ -164,42 +280,27 @@ impl ModbusFlexAddress {
         if self.format != ModbusAddressFormat::Modbus {
             return Ok(());
         }
+        let value = self.value as u32;
+        let analog_address = (30_000..50_000).contains(&value);
+        let digital_address = value < 30_000;
+        let holding_address = (40_001..50_000).contains(&value);
+        let coil_address = value < 10_000;
         let valid = match point_kind {
             // Niagara read numeric/register-bit/numeric-bit/enum-bit point types.
             ModbusPointKind::NumericRead
             | ModbusPointKind::RegisterBitRead
             | ModbusPointKind::NumericBitsRead
-            | ModbusPointKind::EnumBitsRead => matches!(
-                self.space,
-                ModbusAddressSpace::InputRegister | ModbusAddressSpace::HoldingRegister
-            ),
+            | ModbusPointKind::EnumBitsRead => analog_address,
             // Niagara writable numeric/register-bit/numeric-bit/enum-bit types.
             ModbusPointKind::NumericWrite
             | ModbusPointKind::RegisterBitWrite
             | ModbusPointKind::NumericBitsWrite
             | ModbusPointKind::EnumBitsWrite => {
-                if slave_manager {
-                    matches!(
-                        self.space,
-                        ModbusAddressSpace::InputRegister | ModbusAddressSpace::HoldingRegister
-                    )
-                } else {
-                    self.space == ModbusAddressSpace::HoldingRegister
-                }
+                if slave_manager { analog_address } else { holding_address }
             }
-            ModbusPointKind::BooleanRead => matches!(
-                self.space,
-                ModbusAddressSpace::Coil | ModbusAddressSpace::Status
-            ),
+            ModbusPointKind::BooleanRead => digital_address,
             ModbusPointKind::BooleanWrite => {
-                if slave_manager {
-                    matches!(
-                        self.space,
-                        ModbusAddressSpace::Coil | ModbusAddressSpace::Status
-                    )
-                } else {
-                    self.space == ModbusAddressSpace::Coil
-                }
+                if slave_manager { digital_address } else { coil_address }
             }
             // Niagara's validAddress leaves other component types unrestricted.
             ModbusPointKind::Other => true,
@@ -231,6 +332,42 @@ pub enum ModbusPointKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bacnet_learn_types_follow_pointlearn_asn_and_object_type_rules() {
+        let ai_real = bacnet_learn_point_types(BacnetLearnEvidence {
+            object_type: 0,
+            asn_type: BacnetLearnAsnType::RealOrDouble,
+            property_is_binary_pv: false,
+            array_index: None,
+        }).unwrap();
+        assert!(ai_real.contains(&BacnetLearnPointType::NumericPoint));
+        assert!(!ai_real.contains(&BacnetLearnPointType::NumericWritable));
+
+        let ao_real = bacnet_learn_point_types(BacnetLearnEvidence {
+            object_type: 1,
+            asn_type: BacnetLearnAsnType::RealOrDouble,
+            property_is_binary_pv: false,
+            array_index: None,
+        }).unwrap();
+        assert!(ao_real.contains(&BacnetLearnPointType::NumericWritable));
+
+        let binary_enum = bacnet_learn_point_types(BacnetLearnEvidence {
+            object_type: 3,
+            asn_type: BacnetLearnAsnType::Enumerated,
+            property_is_binary_pv: true,
+            array_index: None,
+        }).unwrap();
+        assert!(binary_enum.contains(&BacnetLearnPointType::BooleanPoint));
+        assert!(binary_enum.contains(&BacnetLearnPointType::EnumPoint));
+
+        assert!(bacnet_learn_point_types(BacnetLearnEvidence {
+            object_type: 0,
+            asn_type: BacnetLearnAsnType::Array,
+            property_is_binary_pv: false,
+            array_index: Some(0),
+        }).is_none());
+    }
 
     #[test]
     fn bacnet_source_identity_includes_property_and_array_index() {
@@ -286,17 +423,32 @@ mod tests {
         );
         let zero = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "0").unwrap();
         assert_eq!(zero.protocol_offset, -1);
+        let ten_thousand = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "10000").unwrap();
+        let twenty_thousand = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "20000").unwrap();
+        let thirty_thousand = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "30000").unwrap();
+        let forty_thousand = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "40000").unwrap();
+        assert_eq!([ten_thousand.protocol_offset, twenty_thousand.protocol_offset, thirty_thousand.protocol_offset, forty_thousand.protocol_offset], [9_999, 19_999, 9_999, 9_999]);
     }
 
     #[test]
-    fn modbus_reserved_address_bands_are_rejected() {
-        for address in ["10000", "20000", "25000", "30000", "40000", "50000"] {
-            assert_eq!(
-                ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, address),
-                Err(ModbusAddressError::ReservedModbusRange),
-                "address {address}"
+    fn modbus_validity_and_point_classification_match_bflex_address() {
+        for address in ["0", "10000", "20000", "25000", "29999", "30000", "40000", "49999"] {
+            assert!(
+                ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, address).is_ok(),
+                "Niagara BFlexAddress accepts {address}"
             );
         }
+        assert_eq!(
+            ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "50000"),
+            Err(ModbusAddressError::ReservedModbusRange)
+        );
+        let digital_other = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "20000").unwrap();
+        let analog_other = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "30000").unwrap();
+        let boundary_40000 = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "40000").unwrap();
+        assert!(digital_other.validate_for_point(ModbusPointKind::BooleanRead, false).is_ok());
+        assert!(digital_other.validate_for_point(ModbusPointKind::BooleanWrite, false).is_err());
+        assert!(analog_other.validate_for_point(ModbusPointKind::NumericRead, false).is_ok());
+        assert!(boundary_40000.validate_for_point(ModbusPointKind::NumericRead, false).is_ok());
     }
 
     #[test]
