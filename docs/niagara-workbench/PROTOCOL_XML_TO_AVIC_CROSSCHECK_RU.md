@@ -262,3 +262,25 @@ SNMP добавить в ту же canonical line:
 - SNMP/Modbus manager mappings должны быть подключены только с соответствующей provenance (raw XML либо recovered user-provided descriptor data).
 
 Текущий code checkpoint: resolver implementation commit f7da2037157c71c709b22c0c48074fec76c59587; полный CI для последующего HEAD должен быть проверен отдельно. Readiness не повышается по факту наличия каталога или resolver tests.
+
+
+## 8. Navigator projection: проверенная структура и ограничения
+
+Проверка Rust `station_tree_api.rs` и `tree_api.rs` на текущей ветке PR #270:
+
+- Каноническая идентичность остаётся в модели `StationDomainDocument`: `Station → Network → Driver → Device → Point`. Navigator не меняет ID и ownership ради визуальной группировки.
+- В видимой навигации технический generic `Network` не создаёт лишний промежуточный узел: protocol Driver отображается непосредственно под `Station → Networks`; исходный Network ID остаётся частью identity path.
+- BACnet: protocol node → `Devices` → Device → `Points` → Point. BACnet manager metadata прикрепляется только к доказанным типам: `BacnetNetwork`, `BacnetDeviceFolder`, `BacnetConfigFolder`, device extensions и отдельной структурной `BacnetPointFolder`. AVIC Point не объявляется Niagara extension.
+- Modbus: protocol node → typed `ModbusProfile`; Client раскрывает `Poll Groups`, Server — `Register Ranges`, Async — отдельный `ModbusAsyncNetwork → Devices`. TCP/Gateway/TCP Slave/Slave сохраняют отдельные значения профиля; нельзя сливать их по одному generic label.
+- SNMP: protocol node → `Device Folder → target devices`; отдельно под profile находятся Point Bindings, Tables, Trap Listener и Export. Target devices не должны переезжать под профиль: они принадлежат Network Device Folder.
+- Manager registrations в Inspector — только source metadata. Niagara permissions не являются AVIC RBAC. Пока нет проверенного raw descriptor для семейства/типа, дерево не должно показывать выдуманный manager или активное действие.
+- KNXnet/IP присутствует в общей Niagara compliance scope, но в текущей проверенной Rust Station projection нет отдельного KNX typed profile/node/manager binding. Не подменять его generic Driver и не добавлять guessed component IDs. Следующий шаг — связать отдельный typed KNX profile с canonical Network/Driver/Device/Point IDs после проверки его module descriptors и классов.
+
+### Инварианты для дальнейшей реализации
+
+1. Один canonical object ID — один объект в модели; UI folders и protocol profiles являются проекциями/конфигурационными ресурсами, не вторыми копиями Device или Point.
+2. Manager resolution выполняется по qualified Niagara component type ID, с many-to-many contributions; не по display name и не по `TreeNodeKind`.
+3. Для каждого Manager показываются module/version/source provenance; действия появляются только после реализации AVIC command/API и отдельной RBAC/audit проверки.
+4. BACnet, Modbus, SNMP, KNX, M-Bus, MQTT, CCN и прочие семейства остаются отдельными profile families. Общими могут быть Station identity, transport contracts, point binding primitives и UI framework, но не семантика их managers/configuration.
+5. Новый тип дерева требует согласованных изменений Rust projection, serialized `TreeNodeKind`, HTML icon/label mapping, Inspector/property sheet, search/breadcrumbs, RU/EN labels и regression tests. Не добавлять тип только в одном слое.
+6. Readiness не повышается по наличию узла в Navigator: нужны persisted typed configuration, runtime/worker integration, commands/quality, tests и точный Linux/Windows CI.
