@@ -142,7 +142,16 @@ function selectNode(node,row) {
   $("current-path").textContent=nodePath(node,state.nodes);
   $("refresh-runtime").disabled=node.kind!=="station";
   if (!selectionHandled) propertySheet.renderNodeDetails(node);
-  renderInspector($("inspector-content"),node);
+  renderInspector($("inspector-content"),node,{
+    onDiscover: async () => {
+      try {
+        await discoverDriver(node);
+      } catch (error) {
+        setStatus("Ошибка Discovery: " + error.message);
+        throw error;
+      }
+    }
+  });
   if (node.kind === "point") void refreshRuntimeForPoint(node, selectionEpoch, projectId, !selectionHandled);
   if (node.kind === "station") void refreshRuntime();
   getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/tree/breadcrumbs?node_id=${encodeURIComponent(node.node_id)}`).then(path=>{
