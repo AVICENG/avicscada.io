@@ -966,13 +966,15 @@ mod tests {
             &reply,
             "bacnet",
             "driver-bacnet",
-            "project-1".into(),
-            "application-1".into(),
-            "station-1".into(),
-            "generation-7".into(),
-            11,
-            12,
-            13,
+            DiscoveryInboxContext {
+                project_id: "project-1".into(),
+                application_id: "application-1".into(),
+                station_id: "station-1".into(),
+                expected_generation: "generation-7".into(),
+                expected_application_revision: 11,
+                expected_document_revision: 12,
+                expected_station_revision: 13,
+            },
         )
         .unwrap();
         assert_eq!(batch.project_id, "project-1");
