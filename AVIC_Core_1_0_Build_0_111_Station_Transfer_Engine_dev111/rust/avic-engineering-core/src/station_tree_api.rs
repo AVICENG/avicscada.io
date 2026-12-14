@@ -2700,6 +2700,56 @@ mod tests {
     }
 
     #[test]
+    fn knx_network_and_device_folder_resolve_native_rust_manager() {
+        let project = project_fixture();
+        let mut station = station_fixture();
+        station.driver_catalog[0].id = "knx".into();
+        station.driver_catalog[0].protocol = ProtocolId("knx".into());
+        station.driver_catalog[0].supported_transports = vec![TransportKind::Ip];
+        station.stations[0].networks[0].drivers[0].manifest_id = "knx".into();
+        station.discovery_inbox.clear();
+
+        let driver_id =
+            "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a";
+        let networks = children_with_station_and_web_applications(
+            &project,
+            std::slice::from_ref(&station),
+            &[],
+            &TreeQuery {
+                parent_id: "application/scada-a/station/station-a/networks".into(),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        let network = networks
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::KnxNetwork)
+            .unwrap();
+        assert_eq!(network.node_id, driver_id);
+        assert_eq!(network.avic_manager_ids, vec!["avic.knx.device-manager"]);
+
+        let folders = children_with_station_and_web_applications(
+            &project,
+            std::slice::from_ref(&station),
+            &[],
+            &TreeQuery {
+                parent_id: driver_id.into(),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        let folder = folders
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::KnxDeviceFolder)
+            .unwrap();
+        assert_eq!(folder.avic_manager_ids, vec!["avic.knx.device-manager"]);
+    }
+
+    #[test]
     fn persisted_web_pages_are_projected_under_station_graphics() {
         let project = project_fixture();
         let station = station_fixture();
