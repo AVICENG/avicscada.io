@@ -1157,9 +1157,11 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     assert.match(acceptancePayload.device_id, /^device-/);
     assert.equal(acceptancePayload.device_name, "modbus · 127.0.0.1:15020/unit/7");
 
-    // Accepting discovery refreshes the Driver branch and recreates its
-    // existing device rows. Re-expand the simulator device before reusing its
-    // Point row in the Page Builder selection flow.
+    // Accepting discovery refreshes the Driver branch. Refresh can collapse
+    // the ancestor path, so reopen Network -> Driver -> simulator device before
+    // reusing its Point row in the Page Builder selection flow.
+    await expand("Modbus TCP Network");
+    await expand("Modbus TCP C Worker");
     await expand("AVIC Modbus Simulator");
     await pointRow.waitFor({ state: "visible" });
 
