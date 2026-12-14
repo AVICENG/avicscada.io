@@ -1,0 +1,381 @@
+//! Native AVIC manager contracts derived from Niagara JAR class structure.
+//!
+//! This is not a Java bridge and contains no copied Niagara implementation.
+//! JAR inspection is used as behavioral evidence: manager classes expose
+//! Model/Controller/Learn/State facets, device discovery hooks and typed
+//! manager columns. AVIC defines its own stable IDs and Rust data contracts.
+//!
+//! A descriptor is evidence about the Workbench surface, not permission to
+//! execute an operation. Commands must be implemented by AVIC managers and
+//! authorized/audited independently by the AVIC command boundary.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ManagerFacet {
+    Model,
+    Controller,
+    Learn,
+    State,
+    Discovery,
+    ComponentEvents,
+    AsyncLoad,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ManagerColumnSpec {
+    /// Stable AVIC field key; never a translated display label.
+    pub field_key: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProtocolManagerDescriptor {
+    /// AVIC-owned identity. It is deliberately not a Niagara Java class name.
+    pub avic_manager_id: &'static str,
+    pub protocol_id: &'static str,
+    /// Exact Niagara component type IDs recovered from module descriptors.
+    pub target_component_types: &'static [&'static str],
+    /// Original class is retained only as source provenance for cross-checking.
+    pub source_class: &'static str,
+    pub facets: &'static [ManagerFacet],
+    pub columns: &'static [ManagerColumnSpec],
+}
+
+const BACNET_DEVICE_FACETS: &[ManagerFacet] = &[
+    ManagerFacet::Model,
+    ManagerFacet::Controller,
+    ManagerFacet::Learn,
+    ManagerFacet::State,
+    ManagerFacet::ComponentEvents,
+];
+
+const BACNET_POINT_FACETS: &[ManagerFacet] = &[
+    ManagerFacet::Model,
+    ManagerFacet::Controller,
+    ManagerFacet::Learn,
+    ManagerFacet::State,
+    ManagerFacet::ComponentEvents,
+];
+
+const MODBUS_DEVICE_FACETS: &[ManagerFacet] = &[ManagerFacet::Model];
+const MODBUS_POINT_FACETS: &[ManagerFacet] =
+    &[ManagerFacet::Model, ManagerFacet::Controller];
+const SNMP_DEVICE_FACETS: &[ManagerFacet] =
+    &[ManagerFacet::Model, ManagerFacet::Controller];
+const KNX_DEVICE_FACETS: &[ManagerFacet] = &[
+    ManagerFacet::Model,
+    ManagerFacet::Controller,
+    ManagerFacet::Learn,
+    ManagerFacet::State,
+    ManagerFacet::Discovery,
+    ManagerFacet::ComponentEvents,
+    ManagerFacet::AsyncLoad,
+];
+
+const BACNET_DEVICE_COLUMNS: &[ManagerColumnSpec] = &[
+    ManagerColumnSpec { field_key: "name" },
+    ManagerColumnSpec { field_key: "type" },
+    ManagerColumnSpec { field_key: "status" },
+    ManagerColumnSpec { field_key: "enabled" },
+    ManagerColumnSpec { field_key: "health" },
+    ManagerColumnSpec { field_key: "address" },
+];
+
+const BACNET_POINT_COLUMNS: &[ManagerColumnSpec] = &[
+    ManagerColumnSpec { field_key: "path" },
+    ManagerColumnSpec { field_key: "name" },
+    ManagerColumnSpec { field_key: "type" },
+    ManagerColumnSpec { field_key: "value" },
+    ManagerColumnSpec { field_key: "object_id" },
+    ManagerColumnSpec { field_key: "property" },
+    ManagerColumnSpec { field_key: "index" },
+    ManagerColumnSpec { field_key: "tuning_policy" },
+    ManagerColumnSpec { field_key: "read_status" },
+    ManagerColumnSpec { field_key: "write_status" },
+    ManagerColumnSpec { field_key: "enabled" },
+    ManagerColumnSpec { field_key: "read_value" },
+    ManagerColumnSpec { field_key: "write_value" },
+    ManagerColumnSpec { field_key: "fault_cause" },
+];
+
+const MODBUS_POINT_COLUMNS: &[ManagerColumnSpec] = &[
+    ManagerColumnSpec { field_key: "path" },
+    ManagerColumnSpec { field_key: "name" },
+    ManagerColumnSpec { field_key: "type" },
+    ManagerColumnSpec { field_key: "value" },
+    ManagerColumnSpec { field_key: "poll_frequency" },
+    ManagerColumnSpec { field_key: "data_address" },
+    ManagerColumnSpec { field_key: "register_type" },
+    ManagerColumnSpec { field_key: "data_type" },
+    ManagerColumnSpec { field_key: "status_type" },
+    ManagerColumnSpec { field_key: "bit_number" },
+    ManagerColumnSpec { field_key: "beginning_bit" },
+    ManagerColumnSpec { field_key: "fault_cause" },
+];
+
+const SNMP_DEVICE_COLUMNS: &[ManagerColumnSpec] = &[
+    ManagerColumnSpec { field_key: "name" },
+    ManagerColumnSpec { field_key: "type" },
+    ManagerColumnSpec { field_key: "device_extensions" },
+    ManagerColumnSpec { field_key: "status" },
+    ManagerColumnSpec { field_key: "enabled" },
+    ManagerColumnSpec { field_key: "health" },
+    ManagerColumnSpec { field_key: "poll_frequency" },
+    ManagerColumnSpec { field_key: "version" },
+    ManagerColumnSpec { field_key: "address" },
+    ManagerColumnSpec { field_key: "port" },
+    ManagerColumnSpec { field_key: "community_secret_ref" },
+    ManagerColumnSpec { field_key: "max_var_binds" },
+    ManagerColumnSpec { field_key: "retries" },
+    ManagerColumnSpec { field_key: "timeout" },
+];
+
+const KNX_DEVICE_COLUMNS: &[ManagerColumnSpec] = &[
+    ManagerColumnSpec { field_key: "installation" },
+    ManagerColumnSpec { field_key: "ip_address" },
+    ManagerColumnSpec { field_key: "port" },
+    ManagerColumnSpec { field_key: "individual_device_address" },
+    ManagerColumnSpec { field_key: "connection_method" },
+    ManagerColumnSpec { field_key: "proxy_device" },
+    ManagerColumnSpec { field_key: "friendly_name" },
+    ManagerColumnSpec { field_key: "mac_address" },
+];
+
+/// Initial source-verified manager surface catalog. This intentionally starts
+/// with the manager families whose JAR class signatures were inspected.
+pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
+    ProtocolManagerDescriptor {
+        avic_manager_id: "avic.bacnet.device-manager",
+        protocol_id: "bacnet",
+        target_component_types: &["bacnet:BacnetNetwork", "bacnet:BacnetDeviceFolder"],
+        source_class: "com.tridium.bacnet.ui.device.BBacnetDeviceManager",
+        facets: BACNET_DEVICE_FACETS,
+        columns: BACNET_DEVICE_COLUMNS,
+    },
+    ProtocolManagerDescriptor {
+        avic_manager_id: "avic.bacnet.point-manager",
+        protocol_id: "bacnet",
+        target_component_types: &[
+            "bacnet:BacnetPointDeviceExt",
+            "bacnet:BacnetPointFolder",
+        ],
+        source_class: "com.tridium.bacnet.ui.point.BBacnetPointManager",
+        facets: BACNET_POINT_FACETS,
+        columns: BACNET_POINT_COLUMNS,
+    },
+    ProtocolManagerDescriptor {
+        avic_manager_id: "avic.modbus-tcp.device-manager",
+        protocol_id: "modbus",
+        target_component_types: &[
+            "modbusTcp:ModbusTcpNetwork",
+            "modbusTcp:ModbusTcpDeviceFolder",
+        ],
+        source_class: "com.tridium.modbusTcp.ui.BModbusTcpDeviceManager",
+        facets: MODBUS_DEVICE_FACETS,
+        columns: &[],
+    },
+    ProtocolManagerDescriptor {
+        avic_manager_id: "avic.modbus.point-manager",
+        protocol_id: "modbus",
+        target_component_types: &[
+            "modbusCore:ModbusClientPointDeviceExt",
+            "modbusCore:ModbusClientPointFolder",
+            "modbusCore:ModbusServerPointDeviceExt",
+            "modbusCore:ModbusServerPointFolder",
+        ],
+        source_class: "com.tridium.modbusCore.ui.BModbusPointManager",
+        facets: MODBUS_POINT_FACETS,
+        columns: MODBUS_POINT_COLUMNS,
+    },
+    ProtocolManagerDescriptor {
+        avic_manager_id: "avic.snmp.device-manager",
+        protocol_id: "snmp",
+        target_component_types: &["snmp:SnmpNetwork", "snmp:SnmpDeviceFolder"],
+        source_class: "com.tridium.snmp.ui.BSnmpDeviceManager",
+        facets: SNMP_DEVICE_FACETS,
+        columns: SNMP_DEVICE_COLUMNS,
+    },
+    ProtocolManagerDescriptor {
+        avic_manager_id: "avic.knx.device-manager",
+        protocol_id: "knx",
+        target_component_types: &["knxnetIp:KnxNetwork", "knxnetIp:KnxDeviceFolder"],
+        source_class: "com.tridiumX.knxnetIp.ui.BKnxDeviceManager",
+        facets: KNX_DEVICE_FACETS,
+        columns: KNX_DEVICE_COLUMNS,
+    },
+];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ManagerCatalogError {
+    EmptyManagerId,
+    DuplicateManagerId(String),
+    EmptyProtocolId(String),
+    InvalidTargetType { manager_id: String, target: String },
+    DuplicateTarget { manager_id: String, target: String },
+    DuplicateColumn { manager_id: String, column: String },
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ProtocolManagerRegistry {
+    by_target: BTreeMap<&'static str, Vec<&'static ProtocolManagerDescriptor>>,
+}
+
+impl ProtocolManagerRegistry {
+    pub fn embedded() -> Result<Self, ManagerCatalogError> {
+        Self::from_descriptors(PROTOCOL_MANAGER_CATALOG)
+    }
+
+    pub fn from_descriptors(
+        descriptors: &'static [ProtocolManagerDescriptor],
+    ) -> Result<Self, ManagerCatalogError> {
+        let mut manager_ids = BTreeSet::new();
+        let mut by_target: BTreeMap<&'static str, Vec<&'static ProtocolManagerDescriptor>> =
+            BTreeMap::new();
+
+        for descriptor in descriptors {
+            if descriptor.avic_manager_id.trim().is_empty() {
+                return Err(ManagerCatalogError::EmptyManagerId);
+            }
+            if !manager_ids.insert(descriptor.avic_manager_id) {
+                return Err(ManagerCatalogError::DuplicateManagerId(
+                    descriptor.avic_manager_id.to_owned(),
+                ));
+            }
+            if descriptor.protocol_id.trim().is_empty() {
+                return Err(ManagerCatalogError::EmptyProtocolId(
+                    descriptor.avic_manager_id.to_owned(),
+                ));
+            }
+
+            let mut targets = BTreeSet::new();
+            for target in descriptor.target_component_types {
+                let Some((module, type_name)) = target.split_once(':') else {
+                    return Err(ManagerCatalogError::InvalidTargetType {
+                        manager_id: descriptor.avic_manager_id.to_owned(),
+                        target: (*target).to_owned(),
+                    });
+                };
+                if module.is_empty()
+                    || type_name.is_empty()
+                    || type_name.contains(':')
+                    || !target
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
+                {
+                    return Err(ManagerCatalogError::InvalidTargetType {
+                        manager_id: descriptor.avic_manager_id.to_owned(),
+                        target: (*target).to_owned(),
+                    });
+                }
+                if !targets.insert(*target) {
+                    return Err(ManagerCatalogError::DuplicateTarget {
+                        manager_id: descriptor.avic_manager_id.to_owned(),
+                        target: (*target).to_owned(),
+                    });
+                }
+                by_target.entry(target).or_default().push(descriptor);
+            }
+
+            let mut columns = BTreeSet::new();
+            for column in descriptor.columns {
+                if !columns.insert(column.field_key) {
+                    return Err(ManagerCatalogError::DuplicateColumn {
+                        manager_id: descriptor.avic_manager_id.to_owned(),
+                        column: column.field_key.to_owned(),
+                    });
+                }
+            }
+        }
+
+        for managers in by_target.values_mut() {
+            managers.sort_by_key(|manager| manager.avic_manager_id);
+        }
+        Ok(Self { by_target })
+    }
+
+    /// Return all AVIC manager contracts applicable to one exact component type.
+    /// Multiple managers may compose on the same node; display labels are not used.
+    pub fn managers_for_target(
+        &self,
+        component_type_id: &str,
+    ) -> Vec<&'static ProtocolManagerDescriptor> {
+        self.by_target
+            .get(component_type_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn target_count(&self) -> usize {
+        self.by_target.len()
+    }
+
+    pub fn manager_count(&self) -> usize {
+        PROTOCOL_MANAGER_CATALOG.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_component_types_resolve_native_avic_manager_contracts() {
+        let registry = ProtocolManagerRegistry::embedded().unwrap();
+        let bacnet_network = registry.managers_for_target("bacnet:BacnetNetwork");
+        assert_eq!(bacnet_network.len(), 1);
+        assert_eq!(bacnet_network[0].avic_manager_id, "avic.bacnet.device-manager");
+
+        let bacnet_device_extension =
+            registry.managers_for_target("bacnet:BacnetPointDeviceExt");
+        assert_eq!(bacnet_device_extension.len(), 1);
+        assert_eq!(
+            bacnet_device_extension[0].avic_manager_id,
+            "avic.bacnet.point-manager"
+        );
+
+        assert!(registry
+            .managers_for_target("baja:UnknownComponent")
+            .is_empty());
+    }
+
+    #[test]
+    fn one_manager_contract_can_bind_multiple_niagara_component_types() {
+        let registry = ProtocolManagerRegistry::embedded().unwrap();
+        for target in [
+            "modbusTcp:ModbusTcpNetwork",
+            "modbusTcp:ModbusTcpDeviceFolder",
+        ] {
+            assert_eq!(
+                registry.managers_for_target(target)[0].avic_manager_id,
+                "avic.modbus-tcp.device-manager"
+            );
+        }
+    }
+
+    #[test]
+    fn class_surface_evidence_is_translated_into_rust_facets_not_java_execution() {
+        let registry = ProtocolManagerRegistry::embedded().unwrap();
+        let knx = registry.managers_for_target("knxnetIp:KnxNetwork");
+        assert!(knx[0].facets.contains(&ManagerFacet::Discovery));
+        assert!(knx[0].facets.contains(&ManagerFacet::AsyncLoad));
+        assert!(knx[0].facets.contains(&ManagerFacet::Learn));
+    }
+
+    #[test]
+    fn point_manager_columns_preserve_protocol_specific_workbench_fields() {
+        let registry = ProtocolManagerRegistry::embedded().unwrap();
+        let bacnet = registry
+            .managers_for_target("bacnet:BacnetPointFolder")
+            .pop()
+            .unwrap();
+        assert!(bacnet.columns.iter().any(|column| column.field_key == "object_id"));
+        assert!(bacnet.columns.iter().any(|column| column.field_key == "read_status"));
+
+        let modbus = registry
+            .managers_for_target("modbusCore:ModbusClientPointFolder")
+            .pop()
+            .unwrap();
+        assert!(modbus.columns.iter().any(|column| column.field_key == "data_address"));
+        assert!(modbus.columns.iter().any(|column| column.field_key == "register_type"));
+    }
+}
