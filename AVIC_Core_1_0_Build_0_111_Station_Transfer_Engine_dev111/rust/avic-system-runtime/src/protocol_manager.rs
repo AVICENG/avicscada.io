@@ -236,9 +236,9 @@ impl DiscoveryReply {
         Ok(observations)
     }
 
-    /// Convert validated Modbus Worker evidence into the canonical Station
-    /// model. Unknown evidence fields are rejected rather than copied into the
-    /// engineering document as untyped JSON.
+    /// Convert validated BACnet/Modbus Worker evidence into the canonical
+    /// Station model. Unknown evidence fields are rejected rather than copied
+    /// into the engineering document as untyped JSON.
     pub fn to_station_observations(
         &self,
         expected_protocol: &str,
@@ -466,6 +466,22 @@ mod tests {
         assert_eq!(payload["high_device_instance"], 4_194_303);
         assert_eq!(payload["timeout_ms"], 1_000);
         assert_eq!(payload["max_devices"], 128);
+    }
+
+    #[test]
+    fn bacnet_manager_rejects_invalid_who_is_bounds() {
+        assert!(matches!(
+            build_discovery_payload(
+                ProtocolManagerId::BacnetDevice,
+                &DiscoveryRequest::BacnetIp {
+                    low_device_instance: 100,
+                    high_device_instance: 10,
+                    timeout_ms: 1_000,
+                    max_devices: 10,
+                },
+            ),
+            Err(ProtocolManagerError::InvalidDiscoveryRequest)
+        ));
     }
 
     #[test]
