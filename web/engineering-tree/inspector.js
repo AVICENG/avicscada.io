@@ -20,4 +20,35 @@ export function renderInspector(host, node) {
     dl.append(term, description);
   }
   host.append(dl);
+
+  if (Array.isArray(node.niagara_extensions) && node.niagara_extensions.length > 0) {
+    const section = document.createElement("section");
+    section.className = "inspector-section";
+    const heading = document.createElement("h3");
+    heading.textContent = "Niagara manager registrations";
+    section.append(heading);
+    const note = document.createElement("p");
+    note.className = "inspector-note";
+    note.textContent = "Подтверждённые XML-привязки типов. Это сведения о регистрации менеджеров, не готовые AVIC-действия и не разрешения.";
+    section.append(note);
+    const list = document.createElement("ul");
+    for (const extension of node.niagara_extensions) {
+      const item = document.createElement("li");
+      const title = document.createElement("strong");
+      title.textContent = extension.manager_name;
+      const details = document.createElement("span");
+      const version = extension.module_version ? " · " + extension.module_version : "";
+      const permission = extension.required_permissions ? " · Niagara permission " + extension.required_permissions : "";
+      details.textContent = extension.module_id + version + permission;
+      item.append(title, document.createTextNode(" — "), details);
+      if (extension.source_path) {
+        const source = document.createElement("small");
+        source.textContent = extension.source_path;
+        item.append(document.createElement("br"), source);
+      }
+      list.append(item);
+    }
+    section.append(list);
+    host.append(section);
+  }
 }
