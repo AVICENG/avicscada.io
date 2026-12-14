@@ -743,7 +743,7 @@ impl TreeIndex {
             let devices_id = format!("{driver_parent}/devices");
             for target in &profile.targets {
                 self.add(make_node(
-                    format!("{driver_parent}/device/{}", target.id),
+                    format!("{devices_id}/target/{}", target.id),
                     Some(devices_id.clone()),
                     TreeNodeKind::SnmpDevice,
                     format!(
@@ -1932,7 +1932,24 @@ mod tests {
             driver_id: "driver-a".into(),
             driver_revision: 1,
             revision: 2,
-            targets: vec![],
+            targets: vec![crate::snmp_profile_contract::SnmpTarget {
+                id: "target-a".into(),
+                name: "SNMP Router".into(),
+                host: "192.0.2.1".into(),
+                port: 161,
+                version: crate::snmp_profile_contract::SnmpVersion::V2c,
+                timeout_ms: 1_000,
+                retries: 1,
+                community_secret: Some(
+                    crate::snmp_profile_contract::SnmpCredentialReference {
+                        secret_ref: "secret-community".into(),
+                    },
+                ),
+                v3_user: None,
+                v3_security_level: None,
+                v3_auth_secret: None,
+                v3_priv_secret: None,
+            }],
             point_bindings: vec![],
             tables: vec![],
             trap: crate::snmp_profile_contract::SnmpTrapProfile {
@@ -1982,6 +1999,25 @@ mod tests {
             .nodes
             .iter()
             .any(|node| node.kind == TreeNodeKind::SnmpDeviceFolder));
+        let device_folder_id = format!("{driver_id}/devices");
+        let target_nodes = children_with_station_web_applications_and_protocol_profiles(
+            &project,
+            &[station.clone()],
+            &[],
+            &[],
+            &[profile.clone()],
+            &TreeQuery {
+                parent_id: device_folder_id.clone(),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert!(target_nodes.nodes.iter().any(|node| {
+            node.kind == TreeNodeKind::SnmpDevice
+                && node.node_id == format!("{device_folder_id}/target/target-a")
+                && node.parent_id.as_deref() == Some(device_folder_id.as_str())
+        }));
 
         let profile_id = format!("{driver_id}/snmp-profile");
         let profile_children = children_with_station_web_applications_and_protocol_profiles(
