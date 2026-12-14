@@ -503,40 +503,6 @@ impl ProtocolManagerRegistry {
         self.manager_count
     }
 
-    /// Union of operations declared by native managers for one canonical
-    /// protocol. Callers must still enforce transport, RBAC and audit policy.
-    pub fn operations_for_protocol(&self, protocol_id: &str) -> Vec<ManagerOperation> {
-        let mut operations = BTreeSet::new();
-        for managers in self.by_target.values() {
-            for manager in managers {
-                if manager.protocol_id == protocol_id {
-                    operations.extend(manager.operations.iter().copied());
-                }
-            }
-        }
-        operations.into_iter().collect()
-    }
-
-    pub fn supports_operation(
-        &self,
-        protocol_id: &str,
-        operation: ManagerOperation,
-    ) -> bool {
-        self.operations_for_protocol(protocol_id).contains(&operation)
-    }
-
-    pub fn operation_names_for_protocol(&self, protocol_id: &str) -> Vec<&'static str> {
-        self.operations_for_protocol(protocol_id)
-            .into_iter()
-            .map(|operation| match operation {
-                ManagerOperation::Discover => "discover",
-                ManagerOperation::WhoHas => "who_has",
-                ManagerOperation::SynchronizeDeviceClock => "synchronize_device_clock",
-                ManagerOperation::ChangeDeviceIdentity => "change_device_identity",
-            })
-            .collect()
-    }
-
     pub fn operation_names_for_target(&self, component_type_id: &str) -> Vec<&'static str> {
         let mut operations = BTreeSet::new();
         for manager in self.managers_for_target(component_type_id) {
@@ -575,13 +541,6 @@ mod tests {
     #[test]
     fn protocol_operations_are_derived_from_registered_manager_contracts() {
         let registry = ProtocolManagerRegistry::embedded().unwrap();
-        assert!(registry.supports_operation("bacnet", ManagerOperation::Discover));
-        assert!(registry.supports_operation("modbus", ManagerOperation::Discover));
-        assert!(!registry.supports_operation("knx", ManagerOperation::Discover));
-        assert_eq!(
-            registry.operation_names_for_protocol("bacnet"),
-            vec!["discover"]
-        );
         assert_eq!(
             registry.operation_names_for_target("bacnet:BacnetNetwork"),
             vec!["discover"]
