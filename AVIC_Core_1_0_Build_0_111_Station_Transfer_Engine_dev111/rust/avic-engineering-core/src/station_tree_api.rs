@@ -7,6 +7,7 @@
 use crate::modbus_profile_contract::{ModbusDriverProfile, ModbusDriverProfileDocument};
 use crate::project_model::{Application, FbdPage, SystemProject};
 use crate::snmp_profile_contract::SnmpDriverProfileDocument;
+use crate::station_service_model::{validate_station_services, StationServicesDocument};
 use crate::station_model::{
     validate_station_document, Device, DiscoveryObservation, DriverInstance, Network, Point,
     PointOwner, Station, StationDomainDocument, StationModelError,
@@ -881,6 +882,127 @@ impl TreeIndex {
         Ok(())
     }
 
+    fn add_station_services(
+        &mut self,
+        project: &SystemProject,
+        station_documents: &[StationDomainDocument],
+        services_documents: &[StationServicesDocument],
+    ) -> Result<(), TreeError> {
+        let mut seen_stations = BTreeSet::new();
+        for services in services_documents {
+            let scope = (
+                services.project_id.as_str(),
+                services.application_id.as_str(),
+                services.station_id.as_str(),
+            );
+            if !seen_stations.insert(scope) {
+                return Err(TreeError::InvalidStationDocument(StationModelError::InvalidId(
+                    format!("duplicate Station services document for {}", services.station_id),
+                )));
+            }
+            let document = station_documents
+                .iter()
+                .find(|document| {
+                    document.project_id == services.project_id
+                        && document.application_id == services.application_id
+                })
+                .ok_or_else(|| {
+                    TreeError::InvalidStationDocument(StationModelError::InvalidId(
+                        "Station services parent document is missing".into(),
+                    ))
+                })?;
+            validate_station_services(document, services).map_err(|error| {
+                TreeError::InvalidStationDocument(StationModelError::InvalidId(format!(
+                    "invalid Station services document: {error:?}"
+                )))
+            })?;
+            if services.histories.is_empty() && services.schedules.is_empty() {
+                continue;
+            }
+
+            let station_id = format!(
+                "application/{}/station/{}",
+                services.application_id, services.station_id
+            );
+            if !self.nodes.contains_key(&station_id) {
+                return Err(TreeError::InvalidStationDocument(StationModelError::InvalidId(
+                    format!("Station services target is missing: {}", services.station_id),
+                )));
+            }
+            if let Some(node) = self.nodes.get_mut(&station_id) {
+                node.has_children = true;
+                if !node.capabilities.contains(&TreeCapability::Expand) {
+                    node.capabilities.push(TreeCapability::Expand);
+                }
+            }
+
+            let services_id = format!("{station_id}/services");
+            self.add(make_node(
+                services_id.clone(),
+                Some(station_id),
+                TreeNodeKind::StationServicesFolder,
+                "Services".into(),
+                true,
+                services.revision,
+                project.revision,
+                ConfigState::Structural,
+            ));
+
+            if !services.histories.is_empty() {
+                let histories_id = format!("{services_id}/histories");
+                self.add(make_node(
+                    histories_id.clone(),
+                    Some(services_id.clone()),
+                    TreeNodeKind::HistoryServicesFolder,
+                    "History".into(),
+                    true,
+                    services.revision,
+                    project.revision,
+                    ConfigState::Structural,
+                ));
+                for history in &services.histories {
+                    self.add(make_node(
+                        format!("{histories_id}/history/{}", history.id),
+                        Some(histories_id.clone()),
+                        TreeNodeKind::HistoryConfig,
+                        history.name.clone(),
+                        false,
+                        history.revision,
+                        project.revision,
+                        ConfigState::Configured,
+                    ));
+                }
+            }
+
+            if !services.schedules.is_empty() {
+                let schedules_id = format!("{services_id}/schedules");
+                self.add(make_node(
+                    schedules_id.clone(),
+                    Some(services_id.clone()),
+                    TreeNodeKind::ScheduleServicesFolder,
+                    "Schedules".into(),
+                    true,
+                    services.revision,
+                    project.revision,
+                    ConfigState::Structural,
+                ));
+                for schedule in &services.schedules {
+                    self.add(make_node(
+                        format!("{schedules_id}/schedule/{}", schedule.id),
+                        Some(schedules_id.clone()),
+                        TreeNodeKind::ScheduleConfig,
+                        schedule.name.clone(),
+                        false,
+                        schedule.revision,
+                        project.revision,
+                        ConfigState::Configured,
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn add_observation(
         &mut self,
         project: &SystemProject,
@@ -1229,6 +1351,26 @@ pub fn children_with_station_web_applications_and_modbus_profiles(
     })
 }
 
+fn build_index_with_web_applications_protocol_profiles_and_station_services(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    web_applications: &[(WebApplicationDocument, PageValidationContext)],
+    modbus_profiles: &[ModbusDriverProfileDocument],
+    snmp_profiles: &[SnmpDriverProfileDocument],
+    station_services: &[StationServicesDocument],
+) -> Result<TreeIndex, TreeError> {
+    let mut index = build_index_with_web_applications_and_protocol_profiles(
+        project,
+        station_documents,
+        web_applications,
+        modbus_profiles,
+        snmp_profiles,
+    )?;
+    index.add_station_services(project, station_documents, station_services)?;
+    index.finish();
+    Ok(index)
+}
+
 /// Return paged children including Station pages and typed Modbus/SNMP resources.
 pub fn children_with_station_web_applications_and_protocol_profiles(
     project: &SystemProject,
@@ -1330,6 +1472,90 @@ pub fn breadcrumbs_with_station_web_applications_and_protocol_profiles(
         let item = index
             .nodes
             .get(current)
+            .ok_or_else(|| TreeError::UnknownNode(current.into()))?;
+        path.push(item.clone());
+        match item.parent_id.as_deref() {
+            Some(parent) => current = parent,
+            None => break,
+        }
+    }
+    path.reverse();
+    Ok(path)
+}
+
+/// Return paged children including persisted protocol profiles and Station services.
+pub fn children_with_station_web_applications_protocol_profiles_and_services(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    web_applications: &[(WebApplicationDocument, PageValidationContext)],
+    modbus_profiles: &[ModbusDriverProfileDocument],
+    snmp_profiles: &[SnmpDriverProfileDocument],
+    station_services: &[StationServicesDocument],
+    query: &TreeQuery,
+) -> Result<TreePage, TreeError> {
+    if query.limit == 0 || query.limit > MAX_PAGE_SIZE {
+        return Err(TreeError::InvalidPageSize);
+    }
+    let index = build_index_with_web_applications_protocol_profiles_and_station_services(
+        project, station_documents, web_applications, modbus_profiles, snmp_profiles,
+        station_services,
+    )?;
+    if !index.nodes.contains_key(&query.parent_id) {
+        return Err(TreeError::UnknownNode(query.parent_id.clone()));
+    }
+    let ids = index.children.get(&query.parent_id).cloned().unwrap_or_default();
+    let total = ids.len();
+    let nodes = ids.iter().skip(query.offset).take(query.limit)
+        .filter_map(|id| index.nodes.get(id).cloned()).collect();
+    Ok(TreePage { parent_id: query.parent_id.clone(), offset: query.offset, limit: query.limit, total, nodes })
+}
+
+/// Search persisted protocol profiles and Station services in the unified tree.
+pub fn search_with_station_web_applications_protocol_profiles_and_services(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    web_applications: &[(WebApplicationDocument, PageValidationContext)],
+    modbus_profiles: &[ModbusDriverProfileDocument],
+    snmp_profiles: &[SnmpDriverProfileDocument],
+    station_services: &[StationServicesDocument],
+    text: &str,
+    limit: usize,
+) -> Result<Vec<TreeNode>, TreeError> {
+    if limit == 0 || limit > MAX_PAGE_SIZE {
+        return Err(TreeError::InvalidPageSize);
+    }
+    let needle = text.trim().to_lowercase();
+    if needle.is_empty() {
+        return Ok(vec![]);
+    }
+    let index = build_index_with_web_applications_protocol_profiles_and_station_services(
+        project, station_documents, web_applications, modbus_profiles, snmp_profiles,
+        station_services,
+    )?;
+    Ok(index.nodes.values()
+        .filter(|node| node.display_name.to_lowercase().contains(&needle)
+            || node.node_id.to_lowercase().contains(&needle))
+        .take(limit).cloned().collect())
+}
+
+/// Return root-first breadcrumbs for protocol profiles and Station services.
+pub fn breadcrumbs_with_station_web_applications_protocol_profiles_and_services(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    web_applications: &[(WebApplicationDocument, PageValidationContext)],
+    modbus_profiles: &[ModbusDriverProfileDocument],
+    snmp_profiles: &[SnmpDriverProfileDocument],
+    station_services: &[StationServicesDocument],
+    node_id: &str,
+) -> Result<Vec<TreeNode>, TreeError> {
+    let index = build_index_with_web_applications_protocol_profiles_and_station_services(
+        project, station_documents, web_applications, modbus_profiles, snmp_profiles,
+        station_services,
+    )?;
+    let mut path = Vec::new();
+    let mut current = node_id;
+    loop {
+        let item = index.nodes.get(current)
             .ok_or_else(|| TreeError::UnknownNode(current.into()))?;
         path.push(item.clone());
         match item.parent_id.as_deref() {
@@ -1788,6 +2014,90 @@ mod tests {
         station.stations[0].networks[0].drivers[0].manifest_id = "modbus".into();
         station.discovery_inbox.clear();
         station
+    }
+
+    #[test]
+    fn persisted_station_history_and_schedule_config_project_under_station_services() {
+        let project = project_fixture();
+        let station = station_fixture();
+        let services = StationServicesDocument {
+            schema_version: crate::station_service_model::STATION_SERVICES_SCHEMA_VERSION,
+            project_id: "project-a".into(),
+            application_id: "scada-a".into(),
+            station_id: "station-a".into(),
+            revision: 2,
+            histories: vec![crate::station_service_model::HistoryConfig {
+                id: "supply-air-history".into(),
+                name: "Supply Air History".into(),
+                revision: 1,
+                source_point_id: "physical-temp".into(),
+                enabled: true,
+                sampling: crate::station_service_model::HistorySampling::Periodic {
+                    interval_ms: 60_000,
+                },
+                retention: crate::station_service_model::HistoryRetention::Forever,
+            }],
+            schedules: vec![crate::station_service_model::ScheduleConfig {
+                id: "occupied-schedule".into(),
+                name: "Occupied Schedule".into(),
+                revision: 1,
+                timezone: "Etc/UTC".into(),
+                enabled: true,
+                target_point_ids: vec!["virtual-mode".into()],
+                weekly_periods: vec![crate::station_service_model::WeeklyPeriod {
+                    days: vec![0],
+                    start_minute: 0,
+                    end_minute: 60,
+                    value: crate::station_service_model::ScheduleValue::Bool(true),
+                }],
+            }],
+        };
+        let station_node = "application/scada-a/station/station-a";
+        let services_id = format!("{station_node}/services");
+        let page = children_with_station_web_applications_protocol_profiles_and_services(
+            &project,
+            std::slice::from_ref(&station),
+            &[],
+            &[],
+            &[],
+            std::slice::from_ref(&services),
+            &TreeQuery {
+                parent_id: station_node.into(),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert!(page.nodes.iter().any(|node| {
+            node.node_id == services_id && node.kind == TreeNodeKind::StationServicesFolder
+        }));
+
+        let service_children = children_with_station_web_applications_protocol_profiles_and_services(
+            &project, std::slice::from_ref(&station), &[], &[], &[],
+            std::slice::from_ref(&services),
+            &TreeQuery { parent_id: services_id.clone(), offset: 0, limit: 50 },
+        ).unwrap();
+        assert!(service_children.nodes.iter().any(|node| node.kind == TreeNodeKind::HistoryServicesFolder));
+        assert!(service_children.nodes.iter().any(|node| node.kind == TreeNodeKind::ScheduleServicesFolder));
+
+        let history_path = format!("{services_id}/histories/history/supply-air-history");
+        let schedule_path = format!("{services_id}/schedules/schedule/occupied-schedule");
+        let history = children_with_station_web_applications_protocol_profiles_and_services(
+            &project, std::slice::from_ref(&station), &[], &[], &[],
+            std::slice::from_ref(&services),
+            &TreeQuery { parent_id: format!("{services_id}/histories"), offset: 0, limit: 50 },
+        ).unwrap();
+        assert!(history.nodes.iter().any(|node| node.node_id == history_path
+            && node.kind == TreeNodeKind::HistoryConfig
+            && node.display_name == "Supply Air History"));
+        let schedule = children_with_station_web_applications_protocol_profiles_and_services(
+            &project, &[station], &[], &[], &[],
+            std::slice::from_ref(&services),
+            &TreeQuery { parent_id: format!("{services_id}/schedules"), offset: 0, limit: 50 },
+        ).unwrap();
+        assert!(schedule.nodes.iter().any(|node| node.node_id == schedule_path
+            && node.kind == TreeNodeKind::ScheduleConfig
+            && node.display_name == "Occupied Schedule"));
     }
 
     #[test]
