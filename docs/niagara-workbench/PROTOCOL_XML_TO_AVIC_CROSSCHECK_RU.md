@@ -284,3 +284,30 @@ SNMP добавить в ту же canonical line:
 4. BACnet, Modbus, SNMP, KNX, M-Bus, MQTT, CCN и прочие семейства остаются отдельными profile families. Общими могут быть Station identity, transport contracts, point binding primitives и UI framework, но не семантика их managers/configuration.
 5. Новый тип дерева требует согласованных изменений Rust projection, serialized `TreeNodeKind`, HTML icon/label mapping, Inspector/property sheet, search/breadcrumbs, RU/EN labels и regression tests. Не добавлять тип только в одном слое.
 6. Readiness не повышается по наличию узла в Navigator: нужны persisted typed configuration, runtime/worker integration, commands/quality, tests и точный Linux/Windows CI.
+
+
+## 9. Manager communication boundary in the HTML5 Workbench
+
+Текущая реализация UI на ветке PR:
+
+- Rust tree API передаёт на каждом узле `niagara_extensions` — resolved manager/editor registrations для его qualified Niagara component type.
+- Property Sheet показывает список кандидатов: manager name, module/version, Java class/source path и исходное Niagara permission.
+- Context menu получает отдельный пункт перехода к регистрации менеджеров на выбранном узле.
+- Inspector сохраняет тот же provenance и предупреждение, что registration metadata не означает готовую команду AVIC.
+
+### Обязательный путь выполнения менеджерской операции
+
+`Navigator selection → canonical node ID → qualified component type → Niagara registration resolver → AVIC manager adapter → typed Rust command → AVIC RBAC → audit journal → Station transaction/runtime → result/event → Property Sheet refresh`
+
+Правила:
+
+1. HTML не вызывает Java class и не трактует `class_name` как URL, endpoint или команду.
+2. Resolver выдаёт только зарегистрированные для точного component type кандидаты. Список может быть many-to-many: несколько Workbench/UX managers на один тип и один manager на несколько типов.
+3. Для каждой поддерживаемой операции нужен явный AVIC adapter с фиксированным `adapter_id`, типизированной схемой аргументов и результата, допустимыми component types и required AVIC capabilities.
+4. Adapter обязан повторно разрешить node ID в canonical Station object и проверить generation/revision, чтобы не выполнять операцию на устаревшем selection.
+5. Rust выполняет RBAC и scope check до side effect; отказ по умолчанию. Niagara `requiredPermissions` сохраняется только как provenance.
+6. Изменяющие операции идут через typed Engineering transaction с idempotency/transaction ID, expected generation/revision и audit. Runtime-команды проходят через Rust Command Engine и Supervisor; C worker не принимает произвольные UI-команды.
+7. Результат возвращается как typed result/event с новым generation/revision и quality/runtime state. UI обновляет узел/Property Sheet только по подтверждённому ответу Rust.
+8. Если adapter не зарегистрирован или реализация не готова, manager остаётся видимым как source registration, но действие не предлагается. Никаких mock-success и вызовов Tridium Java runtime.
+
+**Статус:** contextual discovery/presentation manager registrations добавлены в Workbench. Исполняемый Manager Adapter Registry и полный invocation endpoint ещё не реализованы; не считать взаимодействие с Java managers завершённым. Следующий этап — добавить Rust adapter registry и typed command envelope, затем подключать профили по одному после проверки их XML и Java implementation.
