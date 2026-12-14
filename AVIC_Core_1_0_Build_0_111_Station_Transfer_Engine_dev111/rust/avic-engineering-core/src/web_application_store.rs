@@ -652,7 +652,9 @@ fn sync_directory(_path: &Path) -> Result<(), WebApplicationStoreError> {
     Ok(())
 }
 #[cfg(not(any(unix, windows)))]
-fn sync_directory(_path: &Path) -> Result<(), WebApplicationStoreError> { Ok(()) }
+fn sync_directory(_path: &Path) -> Result<(), WebApplicationStoreError> {
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {
