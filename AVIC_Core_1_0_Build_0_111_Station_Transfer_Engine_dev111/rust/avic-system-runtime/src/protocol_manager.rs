@@ -75,11 +75,25 @@ fn build_discovery_payload(
     request: &DiscoveryRequest,
 ) -> Result<Value, ProtocolManagerError> {
     match (manager, request) {
-        // The current supervised C Worker has no BACnet Who-Is handler.
-        // Fail closed rather than sending a BACnet-shaped payload to the
-        // Modbus-only handle_discover implementation.
-        (ProtocolManagerId::BacnetDevice, DiscoveryRequest::BacnetIp { .. }) => {
-            Err(ProtocolManagerError::UnsupportedManagerRequest)
+        (
+            ProtocolManagerId::BacnetDevice,
+            DiscoveryRequest::BacnetIp {
+                low_device_instance,
+                high_device_instance,
+                timeout_ms,
+                max_devices,
+            },
+        ) if low_device_instance <= high_device_instance
+            && *high_device_instance <= 4_194_303
+            && (100..=10_000).contains(timeout_ms)
+            && (1..=128).contains(max_devices) =>
+        {
+            Ok(json!({
+                "low_device_instance": low_device_instance,
+                "high_device_instance": high_device_instance,
+                "timeout_ms": timeout_ms,
+                "max_devices": max_devices
+            }))
         }
         (
             ProtocolManagerId::ModbusTcpDevice,
@@ -147,8 +161,8 @@ pub struct DiscoveryObservation {
 
 impl DiscoveryReply {
     /// Parse and validate the observation inbox payload without creating
-    /// Devices or Points. The current C Worker discovery implementation is
-    /// Modbus-only; BACnet observations require a future BACnet Who-Is handler.
+    /// Devices or Points. BACnet/IP and Modbus observations are parsed against
+    /// their exact protocol-specific C Worker response contracts.
     pub fn validated_observations(
         &self,
         expected_protocol: &str,
@@ -157,7 +171,7 @@ impl DiscoveryReply {
         if self.worker_response_kind != "discover_result"
             || expected_driver_id.trim().is_empty()
             || expected_driver_id.len() > 128
-            || expected_protocol != "modbus"
+            || !matches!(expected_protocol, "bacnet" | "modbus")
         {
             return Err(ProtocolManagerError::InvalidWorkerResponse);
         }
@@ -211,9 +225,10 @@ impl DiscoveryReply {
     /// engineering document as untyped JSON.
     pub fn to_station_observations(
         &self,
+        expected_protocol: &str,
         expected_driver_id: &str,
     ) -> Result<Vec<StationDiscoveryObservation>, ProtocolManagerError> {
-        self.validated_observations("modbus", expected_driver_id)?
+        self.validated_observations(expected_protocol, expected_driver_id)?
             .into_iter()
             .map(|observation| {
                 let identity_evidence = observation
@@ -518,6 +533,34 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_who_is_observation_converts_vendor_evidence_to_station_model() {
+        let reply = DiscoveryReply {
+            worker_response_kind: "discover_result".into(),
+            payload: json!({
+                "observations": [{
+                    "id": "obs-bacnet-1",
+                    "source_driver_id": "driver-bacnet",
+                    "protocol": "bacnet",
+                    "protocol_address": "192.0.2.30:47808/device-instance/42",
+                    "observed_at_unix_ms": 1_800_000_000_000u64,
+                    "confidence_basis_points": 9_000,
+                    "identity_evidence": [{
+                        "id": "bacnet.vendor_id",
+                        "field": "vendor_identifier",
+                        "value": "5",
+                        "source": "bacnet.i_am"
+                    }]
+                }]
+            }),
+        };
+        let canonical = reply.to_station_observations("bacnet", "driver-bacnet").unwrap();
+        assert_eq!(canonical.len(), 1);
+        assert_eq!(canonical[0].protocol.0, "bacnet");
+        assert_eq!(canonical[0].identity_evidence[0].field, IdentityField::VendorIdentifier);
+        assert_eq!(canonical[0].identity_evidence[0].value, "5");
+    }
+
+    #[test]
     fn modbus_discovery_converts_to_canonical_station_observation() {
         let reply = DiscoveryReply {
             worker_response_kind: "discover_result".into(),
@@ -533,7 +576,7 @@ mod tests {
                 }]
             }),
         };
-        let canonical = reply.to_station_observations("driver-1").unwrap();
+        let canonical = reply.to_station_observations("modbus", "driver-1").unwrap();
         assert_eq!(canonical.len(), 1);
         assert_eq!(canonical[0].protocol.0, "modbus");
         assert_eq!(canonical[0].source_driver_id, "driver-1");
