@@ -10,7 +10,6 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 const EMBEDDED_CATALOG: &str = include_str!("niagara_agent_bindings.json");
-const ARCHIVE_PROTOCOL_CATALOG: &str = include_str!("niagara_protocol_agent_bindings.json");
 pub const NIAGARA_AGENT_CATALOG_SCHEMA_VERSION: u16 = 1;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -79,16 +78,14 @@ pub struct NiagaraAgentRegistry {
 impl NiagaraAgentRegistry {
     /// Load the source-derived catalog embedded at build time.
     pub fn embedded() -> Result<Self, NiagaraAgentRegistryError> {
-        let mut catalog: NiagaraAgentCatalog = serde_json::from_str(EMBEDDED_CATALOG)
-            .expect("embedded Niagara agent catalog is valid JSON");
-        let archive_catalog: NiagaraAgentCatalog =
-            serde_json::from_str(ARCHIVE_PROTOCOL_CATALOG)
-                .expect("embedded Niagara protocol archive catalog is valid JSON");
-        catalog.modules.extend(archive_catalog.modules);
+        let catalog: NiagaraAgentCatalog =
+            serde_json::from_str(EMBEDDED_CATALOG).expect("embedded Niagara agent catalog is valid JSON");
         Self::from_catalog(catalog)
     }
 
-    pub fn from_catalog(catalog: NiagaraAgentCatalog) -> Result<Self, NiagaraAgentRegistryError> {
+    pub fn from_catalog(
+        catalog: NiagaraAgentCatalog,
+    ) -> Result<Self, NiagaraAgentRegistryError> {
         if catalog.schema_version != NIAGARA_AGENT_CATALOG_SCHEMA_VERSION {
             return Err(NiagaraAgentRegistryError::UnsupportedSchemaVersion(
                 catalog.schema_version,
@@ -117,9 +114,7 @@ impl NiagaraAgentRegistry {
                 }
                 let binding_id = binding.stable_id(&module.module_id);
                 if !binding_ids.insert(binding_id.clone()) {
-                    return Err(NiagaraAgentRegistryError::DuplicateBindingId(
-                        binding_id.clone(),
-                    ));
+                    return Err(NiagaraAgentRegistryError::DuplicateBindingId(binding_id.clone()));
                 }
                 for target in &binding.targets {
                     if target.trim().is_empty() {
@@ -154,7 +149,10 @@ impl NiagaraAgentRegistry {
     /// Return all source-declared candidate extensions for a canonical Niagara
     /// component type. Results may include multiple modules and multiple
     /// managers/editors for the same component.
-    pub fn candidates_for_target(&self, component_type_id: &str) -> Vec<ResolvedAgentBinding<'_>> {
+    pub fn candidates_for_target(
+        &self,
+        component_type_id: &str,
+    ) -> Vec<ResolvedAgentBinding<'_>> {
         let Some(catalog) = self.catalog.as_ref() else {
             return Vec::new();
         };
@@ -193,18 +191,12 @@ impl NiagaraAgentRegistry {
     }
 
     pub fn module_count(&self) -> usize {
-        self.catalog
-            .as_ref()
-            .map_or(0, |catalog| catalog.modules.len())
+        self.catalog.as_ref().map_or(0, |catalog| catalog.modules.len())
     }
 
     pub fn binding_count(&self) -> usize {
         self.catalog.as_ref().map_or(0, |catalog| {
-            catalog
-                .modules
-                .iter()
-                .map(|module| module.bindings.len())
-                .sum()
+            catalog.modules.iter().map(|module| module.bindings.len()).sum()
         })
     }
 }
@@ -217,9 +209,9 @@ fn valid_component_type_id(value: &str) -> bool {
         && !type_name.is_empty()
         && !type_name.contains(':')
         && value.len() <= 256
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || b"._:-".contains(&byte)
+        })
 }
 
 #[cfg(test)]
@@ -237,8 +229,8 @@ mod tests {
 
         assert!(ids.contains("bacnet-wb::BacnetDeviceManager"));
         assert!(ids.contains("bacnet-ux::BacnetDeviceUxManager"));
-        assert_eq!(registry.module_count(), 11);
-        assert_eq!(registry.binding_count(), 138);
+        assert_eq!(registry.module_count(), 5);
+        assert_eq!(registry.binding_count(), 120);
     }
 
     #[test]
@@ -248,10 +240,12 @@ mod tests {
         let folder = registry.candidates_for_target("bacnet:BacnetDeviceFolder");
 
         assert!(network.iter().any(|candidate| {
-            candidate.binding.name == "BacnetDeviceManager" && candidate.module_id == "bacnet-wb"
+            candidate.binding.name == "BacnetDeviceManager"
+                && candidate.module_id == "bacnet-wb"
         }));
         assert!(folder.iter().any(|candidate| {
-            candidate.binding.name == "BacnetDeviceManager" && candidate.module_id == "bacnet-wb"
+            candidate.binding.name == "BacnetDeviceManager"
+                && candidate.module_id == "bacnet-wb"
         }));
     }
 
@@ -275,41 +269,14 @@ mod tests {
     }
 
     #[test]
-    fn archive_snmp_and_modbus_managers_resolve_to_exact_xml_targets() {
-        let registry = NiagaraAgentRegistry::embedded().unwrap();
-        let expected = [
-            ("snmp:SnmpNetwork", "SnmpDeviceManager", "snmp-wb"),
-            ("snmp:SnmpDeviceFolder", "SnmpDeviceManager", "snmp-wb"),
-            ("snmp:SnmpTable", "SnmpTableManager", "snmp-wb"),
-            ("snmp:SnmpAlarmDeviceExt", "SnmpTrapManager", "snmp-wb"),
-            ("modbusTcp:ModbusTcpNetwork", "ModbusTcpDeviceManager", "modbusTcp-wb"),
-            ("modbusTcp:ModbusTcpGateway", "ModbusTcpGatewayDeviceManager", "modbusTcp-wb"),
-            ("modbusTcpSlave:ModbusTcpSlaveNetwork", "ModbusTcpSlaveDeviceManager", "modbusTcpSlave-wb"),
-            ("modbusSlave:ModbusSlaveNetwork", "ModbusSlaveDeviceManager", "modbusSlave-wb"),
-            ("modbusCore:ModbusClientPointFolder", "ModbusClientPointManager", "modbusCore-wb"),
-            ("modbusCore:ModbusServerPointFolder", "ModbusServerPointManager", "modbusCore-wb"),
-            ("modbusAsync:ModbusAsyncNetwork", "ModbusAsyncDeviceManager", "modbusAsync-wb"),
-        ];
-
-        for (target, manager, module) in expected {
-            let candidates = registry.candidates_for_target(target);
-            assert!(
-                candidates.iter().any(|candidate| {
-                    candidate.binding.name == manager && candidate.module_id == module
-                }),
-                "missing {module}::{manager} on {target}"
-            );
-        }
-    }
-
-    #[test]
     fn avic_authorization_is_required_for_every_candidate() {
         let registry = NiagaraAgentRegistry::embedded().unwrap();
         let denied = registry.authorized_for_target("bacnet:BacnetNetwork", |_| false);
         assert!(denied.is_empty());
 
         let allowed = registry.authorized_for_target("bacnet:BacnetNetwork", |candidate| {
-            candidate.module_id == "bacnet-wb" && candidate.binding.name == "BacnetDeviceManager"
+            candidate.module_id == "bacnet-wb"
+                && candidate.binding.name == "BacnetDeviceManager"
         });
         assert_eq!(allowed.len(), 1);
         assert_eq!(
