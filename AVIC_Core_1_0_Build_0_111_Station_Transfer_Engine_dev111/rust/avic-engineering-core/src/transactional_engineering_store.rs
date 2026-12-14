@@ -1121,6 +1121,43 @@ fn encode_snapshot(
         });
     }
 
+    if snapshot.station_services.len() > MAX_STATION_SERVICES {
+        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+            "too many Station History/Schedule service documents".into(),
+        ));
+    }
+    let mut station_service_keys = BTreeSet::new();
+    for services in &snapshot.station_services {
+        let station_key = station_resource_id(&services.project_id, &services.application_id);
+        let station_document = station_by_key.get(&station_key).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station services have no matching Station document".into(),
+            )
+        })?;
+        validate_station_services(station_document, services).map_err(|error| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                "invalid Station History/Schedule configuration: {error:?}"
+            ))
+        })?;
+        let key = station_services_resource_id(
+            &services.project_id,
+            &services.application_id,
+            &services.station_id,
+        );
+        if !station_service_keys.insert(key.clone()) {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "duplicate Station services resource".into(),
+            ));
+        }
+        let bytes = serde_json::to_vec(services)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        resources.push(ResourceSnapshot {
+            resource_id: key,
+            revision: services.revision,
+            bytes,
+        });
+    }
+
     if snapshot.snmp_profiles.len() > MAX_SNMP_PROFILES {
         return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
             "too many SNMP driver profiles".into(),
@@ -1225,6 +1262,7 @@ fn decode_snapshot(
     let mut bindings = Vec::new();
     let mut modbus_profiles = Vec::new();
     let mut snmp_profiles = Vec::new();
+    let mut station_services = Vec::new();
     for (key, resource) in &manifest.resources {
         if key.starts_with("station.") {
             let station = decode_station_document(&resource.bytes)
@@ -1274,6 +1312,24 @@ fn decode_snapshot(
                 ));
             }
             modbus_profiles.push(profile);
+        } else if key.starts_with("station-services.") {
+            let services: StationServicesDocument = serde_json::from_slice(&resource.bytes)
+                .map_err(|error| {
+                    EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                })?;
+            if services.revision != resource.revision
+                || key
+                    != &station_services_resource_id(
+                        &services.project_id,
+                        &services.application_id,
+                        &services.station_id,
+                    )
+            {
+                return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                    "Station services resource identity/revision mismatch".into(),
+                ));
+            }
+            station_services.push(services);
         } else if key.starts_with("snmp-profile.") {
             let profile: SnmpDriverProfileDocument = serde_json::from_slice(&resource.bytes)
                 .map_err(|error| {
@@ -1301,6 +1357,7 @@ fn decode_snapshot(
         bindings,
         modbus_profiles,
         snmp_profiles,
+        station_services,
     };
     // Decode is not a trusted fast path: run the same full validation on read.
     encode_snapshot(&snapshot, "store-read-validation", registry)?;
@@ -1313,6 +1370,18 @@ fn station_resource_id(project_id: &str, application_id: &str) -> String {
 fn binding_resource_id(project_id: &str, application_id: &str, station_id: &str) -> String {
     format!(
         "binding.{}.{}.{}",
+        hex_id(project_id),
+        hex_id(application_id),
+        hex_id(station_id)
+    )
+}
+fn station_services_resource_id(
+    project_id: &str,
+    application_id: &str,
+    station_id: &str,
+) -> String {
+    format!(
+        "station-services.{}.{}.{}",
         hex_id(project_id),
         hex_id(application_id),
         hex_id(station_id)
@@ -1507,6 +1576,7 @@ mod tests {
                 bindings: vec![binding],
                 modbus_profiles: vec![],
                 snmp_profiles: vec![],
+                station_services: vec![],
             },
             registry,
         )
