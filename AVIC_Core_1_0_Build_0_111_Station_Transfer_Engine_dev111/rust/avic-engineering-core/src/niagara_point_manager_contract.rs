@@ -448,7 +448,8 @@ mod tests {
             asn_type: BacnetLearnAsnType::Enumerated,
             property_is_binary_pv: true,
             array_index: None,
-        }).unwrap();
+        })
+        .unwrap();
         assert!(binary_enum.contains(&BacnetLearnPointType::BooleanPoint));
         assert!(binary_enum.contains(&BacnetLearnPointType::EnumPoint));
 
