@@ -970,7 +970,11 @@ async fn accept_discovered_device(
     let task = task::spawn_blocking(move || {
         store
             .accept_discovered_device(&transaction_id, &acceptance, &actor, &registry)
-            .map_err(|_| ApiError::Conflict)
+            .map_err(|error| {
+                #[cfg(test)]
+                eprintln!("discovered-device acceptance rejected: {error:?}");
+                ApiError::Conflict
+            })
     });
     match time::timeout(Duration::from_secs(10), task).await {
         Ok(Ok(Ok(manifest))) => Ok(Json(serde_json::json!({
