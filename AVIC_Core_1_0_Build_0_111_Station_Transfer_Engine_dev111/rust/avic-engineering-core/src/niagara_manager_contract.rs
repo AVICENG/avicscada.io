@@ -64,11 +64,15 @@ const BACNET_DEVICE_FACETS: &[ManagerFacet] = &[
     ManagerFacet::ComponentEvents,
 ];
 
+// BacnetPointController.doDiscover() submits a BBacnetDiscoverPointsJob and
+// attaches its asynchronous job Ord to PointLearn. The facet is source-derived;
+// AVIC does not expose the operation until the C point-discovery command exists.
 const BACNET_POINT_FACETS: &[ManagerFacet] = &[
     ManagerFacet::Model,
     ManagerFacet::Controller,
     ManagerFacet::Learn,
     ManagerFacet::State,
+    ManagerFacet::Discovery,
     ManagerFacet::ComponentEvents,
 ];
 
@@ -141,34 +145,20 @@ const BACNET_POINT_COLUMNS: &[ManagerColumnSpec] = &[
     ManagerColumnSpec { field_key: "name" },
     ManagerColumnSpec { field_key: "type" },
     ManagerColumnSpec { field_key: "value" },
-    ManagerColumnSpec {
-        field_key: "object_id",
-    },
-    ManagerColumnSpec {
-        field_key: "property",
-    },
+    ManagerColumnSpec { field_key: "object_id" },
+    ManagerColumnSpec { field_key: "property" },
     ManagerColumnSpec { field_key: "index" },
-    ManagerColumnSpec {
-        field_key: "tuning_policy",
-    },
-    ManagerColumnSpec {
-        field_key: "read_status",
-    },
-    ManagerColumnSpec {
-        field_key: "write_status",
-    },
-    ManagerColumnSpec {
-        field_key: "enabled",
-    },
-    ManagerColumnSpec {
-        field_key: "read_value",
-    },
-    ManagerColumnSpec {
-        field_key: "write_value",
-    },
-    ManagerColumnSpec {
-        field_key: "fault_cause",
-    },
+    ManagerColumnSpec { field_key: "tuning_policy" },
+    ManagerColumnSpec { field_key: "asn_type" },
+    ManagerColumnSpec { field_key: "read_status" },
+    ManagerColumnSpec { field_key: "write_status" },
+    ManagerColumnSpec { field_key: "device_facets" },
+    ManagerColumnSpec { field_key: "facets" },
+    ManagerColumnSpec { field_key: "conversion" },
+    ManagerColumnSpec { field_key: "enabled" },
+    ManagerColumnSpec { field_key: "read_value" },
+    ManagerColumnSpec { field_key: "write_value" },
+    ManagerColumnSpec { field_key: "fault_cause" },
 ];
 
 const MODBUS_POINT_COLUMNS: &[ManagerColumnSpec] = &[
@@ -176,30 +166,25 @@ const MODBUS_POINT_COLUMNS: &[ManagerColumnSpec] = &[
     ManagerColumnSpec { field_key: "name" },
     ManagerColumnSpec { field_key: "type" },
     ManagerColumnSpec { field_key: "value" },
-    ManagerColumnSpec {
-        field_key: "poll_frequency",
-    },
-    ManagerColumnSpec {
-        field_key: "data_address",
-    },
-    ManagerColumnSpec {
-        field_key: "register_type",
-    },
-    ManagerColumnSpec {
-        field_key: "data_type",
-    },
-    ManagerColumnSpec {
-        field_key: "status_type",
-    },
-    ManagerColumnSpec {
-        field_key: "bit_number",
-    },
-    ManagerColumnSpec {
-        field_key: "beginning_bit",
-    },
-    ManagerColumnSpec {
-        field_key: "fault_cause",
-    },
+    ManagerColumnSpec { field_key: "poll_frequency" },
+    ManagerColumnSpec { field_key: "data_address" },
+    ManagerColumnSpec { field_key: "register_type" },
+    ManagerColumnSpec { field_key: "data_type" },
+    ManagerColumnSpec { field_key: "status_type" },
+    ManagerColumnSpec { field_key: "bit_number" },
+    ManagerColumnSpec { field_key: "beginning_bit" },
+    ManagerColumnSpec { field_key: "number_of_bits" },
+    ManagerColumnSpec { field_key: "device_facets" },
+    ManagerColumnSpec { field_key: "facets" },
+    ManagerColumnSpec { field_key: "conversion" },
+    ManagerColumnSpec { field_key: "enabled" },
+    ManagerColumnSpec { field_key: "device_value" },
+    ManagerColumnSpec { field_key: "execution_result" },
+    ManagerColumnSpec { field_key: "tuning" },
+    ManagerColumnSpec { field_key: "absolute_address" },
+    ManagerColumnSpec { field_key: "data_source" },
+    ManagerColumnSpec { field_key: "fault_cause" },
+    ManagerColumnSpec { field_key: "number_of_registers" },
 ];
 
 const SNMP_DEVICE_COLUMNS: &[ManagerColumnSpec] = &[
