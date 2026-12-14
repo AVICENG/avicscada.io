@@ -529,6 +529,13 @@ mod tests {
         assert!(registry.supports_operation("modbus", ManagerOperation::Discover));
         assert!(!registry.supports_operation("knx", ManagerOperation::Discover));
         assert_eq!(registry.operation_names_for_protocol("bacnet"), vec!["discover"]);
+        assert_eq!(
+            registry.operation_names_for_target("bacnet:BacnetNetwork"),
+            vec!["discover"]
+        );
+        assert!(registry
+            .operation_names_for_target("bacnet:BacnetPointDeviceExt")
+            .is_empty());
     }
 
     #[test]
