@@ -82,7 +82,6 @@ pub enum BacnetLearnAsnType {
     Unsupported,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 impl BacnetLearnAsnType {
     /// Maps the numeric ASN tags used by PointLearn.toTypes() switch.
     pub fn from_niagara_tag(tag: i32) -> Self {
@@ -102,6 +101,7 @@ impl BacnetLearnAsnType {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BacnetLearnEvidence {
     pub object_type: u16,
     /// BACnet ASN.1 tag category resolved from Device.getPropertyInfo(),
@@ -192,8 +192,7 @@ pub fn bacnet_learn_point_types(e: BacnetLearnEvidence) -> Option<Vec<BacnetLear
             | BacnetLearnAsnType::CharacterString
             | BacnetLearnAsnType::DateTimeOrOther
             | BacnetLearnAsnType::Unsupported
-            | BacnetLearnAsnType::Array
-            | BacnetLearnAsnType::NoLearnTypes => {}
+            | BacnetLearnAsnType::Array => {}
         }
     }
     out.push(BacnetLearnPointType::StringPoint);
@@ -449,8 +448,14 @@ mod tests {
 
     #[test]
     fn bacnet_asn_tags_match_pointlearn_switch_cases() {
-        assert_eq!(BacnetLearnAsnType::from_niagara_tag(0), BacnetLearnAsnType::Null);
-        assert_eq!(BacnetLearnAsnType::from_niagara_tag(1), BacnetLearnAsnType::Boolean);
+        assert_eq!(
+            BacnetLearnAsnType::from_niagara_tag(0),
+            BacnetLearnAsnType::Null
+        );
+        assert_eq!(
+            BacnetLearnAsnType::from_niagara_tag(1),
+            BacnetLearnAsnType::Boolean
+        );
         assert_eq!(
             BacnetLearnAsnType::from_niagara_tag(2),
             BacnetLearnAsnType::UnsignedOrSigned
@@ -459,10 +464,22 @@ mod tests {
             BacnetLearnAsnType::from_niagara_tag(4),
             BacnetLearnAsnType::RealOrDouble
         );
-        assert_eq!(BacnetLearnAsnType::from_niagara_tag(9), BacnetLearnAsnType::Enumerated);
-        assert_eq!(BacnetLearnAsnType::from_niagara_tag(11), BacnetLearnAsnType::DateTimeOrOther);
-        assert_eq!(BacnetLearnAsnType::from_niagara_tag(-2), BacnetLearnAsnType::Array);
-        assert_eq!(BacnetLearnAsnType::from_niagara_tag(-3), BacnetLearnAsnType::NoLearnTypes);
+        assert_eq!(
+            BacnetLearnAsnType::from_niagara_tag(9),
+            BacnetLearnAsnType::Enumerated
+        );
+        assert_eq!(
+            BacnetLearnAsnType::from_niagara_tag(11),
+            BacnetLearnAsnType::DateTimeOrOther
+        );
+        assert_eq!(
+            BacnetLearnAsnType::from_niagara_tag(-2),
+            BacnetLearnAsnType::Array
+        );
+        assert_eq!(
+            BacnetLearnAsnType::from_niagara_tag(-3),
+            BacnetLearnAsnType::NoLearnTypes
+        );
     }
 
     #[test]
@@ -591,8 +608,7 @@ mod tests {
         );
         let zero = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "0").unwrap();
         assert_eq!(zero.protocol_offset, -1);
-        let ten_thousand =
-            ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "10000").unwrap();
+        let ten_thousand = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "10000").unwrap();
         let twenty_thousand =
             ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "20000").unwrap();
         let thirty_thousand =
@@ -624,10 +640,8 @@ mod tests {
             ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "50000"),
             Err(ModbusAddressError::ReservedModbusRange)
         );
-        let digital_other =
-            ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "20000").unwrap();
-        let analog_other =
-            ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "30000").unwrap();
+        let digital_other = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "20000").unwrap();
+        let analog_other = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "30000").unwrap();
         let boundary_40000 =
             ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "40000").unwrap();
         assert!(digital_other
@@ -677,8 +691,7 @@ mod tests {
     #[test]
     fn non_modbus_address_formats_remain_raw_addresses() {
         let hex = ModbusFlexAddress::parse(ModbusAddressFormat::Hex, "00FF").unwrap();
-        let decimal =
-            ModbusFlexAddress::parse(ModbusAddressFormat::Decimal, "70000").unwrap();
+        let decimal = ModbusFlexAddress::parse(ModbusAddressFormat::Decimal, "70000").unwrap();
         assert_eq!(hex.protocol_offset, 255);
         assert_eq!(decimal.protocol_offset, 70_000);
         assert_eq!(hex.space, ModbusAddressSpace::Raw);
