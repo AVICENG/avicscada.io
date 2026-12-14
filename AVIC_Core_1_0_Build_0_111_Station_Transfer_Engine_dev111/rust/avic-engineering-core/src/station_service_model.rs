@@ -182,7 +182,7 @@ pub fn validate_station_services(
         }
         match &history.sampling {
             HistorySampling::OnChange { deadband } => {
-                if deadband.is_some_and(|value| !valid_decimal(value)) {
+                if deadband.is_some_and(|value| !valid_decimal(value) || value.coefficient < 0) {
                     return Err(StationServicesError::InvalidSampling(history.id.clone()));
                 }
             }
