@@ -334,32 +334,40 @@ impl DiscoveryReply {
 /// Build the exact revision-fenced inbox transaction from a validated C-worker
 /// discovery reply. Persistence remains an explicit Station-store transaction;
 /// this helper never mutates the canonical model or tree itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiscoveryInboxContext {
+    pub project_id: String,
+    pub application_id: String,
+    pub station_id: String,
+    pub expected_generation: String,
+    pub expected_application_revision: u64,
+    pub expected_document_revision: u64,
+    pub expected_station_revision: u64,
+}
+
+/// Build the exact revision-fenced inbox transaction from a validated C-worker
+/// discovery reply. Persistence remains an explicit Station-store transaction;
+/// this helper never mutates the canonical model or tree itself.
 pub fn discovery_inbox_batch(
     reply: &DiscoveryReply,
     expected_protocol: &str,
     expected_driver_id: &str,
-    project_id: String,
-    application_id: String,
-    station_id: String,
-    expected_generation: String,
-    expected_application_revision: u64,
-    expected_document_revision: u64,
-    expected_station_revision: u64,
+    context: DiscoveryInboxContext,
 ) -> Result<DiscoveryInboxBatch, ProtocolManagerError> {
     let observations = reply.to_station_observations(expected_protocol, expected_driver_id)?;
     if observations.is_empty() {
         return Err(ProtocolManagerError::InvalidWorkerResponse);
     }
     Ok(DiscoveryInboxBatch {
-        project_id,
-        application_id,
-        station_id,
+        project_id: context.project_id,
+        application_id: context.application_id,
+        station_id: context.station_id,
         driver_id: expected_driver_id.to_owned(),
         protocol: expected_protocol.to_owned(),
-        expected_generation,
-        expected_application_revision,
-        expected_document_revision,
-        expected_station_revision,
+        expected_generation: context.expected_generation,
+        expected_application_revision: context.expected_application_revision,
+        expected_document_revision: context.expected_document_revision,
+        expected_station_revision: context.expected_station_revision,
         observations,
     })
 }
