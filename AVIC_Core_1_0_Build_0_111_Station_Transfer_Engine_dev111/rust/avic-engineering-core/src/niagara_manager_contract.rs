@@ -67,7 +67,7 @@ const BACNET_POINT_FACETS: &[ManagerFacet] = &[
     ManagerFacet::ComponentEvents,
 ];
 
-const MODBUS_DEVICE_FACETS: &[ManagerFacet] = &[ManagerFacet::Model];
+const MODBUS_DEVICE_FACETS: &[ManagerFacet] = &[ManagerFacet::Model, ManagerFacet::Controller];
 const MODBUS_POINT_FACETS: &[ManagerFacet] = &[ManagerFacet::Model, ManagerFacet::Controller];
 // The C Worker supports bounded TCP and RTU probes. Discovery is bound only
 // to the Niagara TCP device and serial Async profiles. Gateway/slave profiles
@@ -767,6 +767,17 @@ mod tests {
             .pop()
             .unwrap();
         assert!(knx.operations.is_empty());
+    }
+
+    #[test]
+    fn modbus_device_manager_facets_match_java_class_surface() {
+        let registry = ProtocolManagerRegistry::embedded().unwrap();
+        let manager = registry
+            .managers_for_target("modbusTcp:ModbusTcpNetwork")
+            .pop()
+            .unwrap();
+        assert!(manager.facets.contains(&ManagerFacet::Model));
+        assert!(manager.facets.contains(&ManagerFacet::Controller));
     }
 
     #[test]
