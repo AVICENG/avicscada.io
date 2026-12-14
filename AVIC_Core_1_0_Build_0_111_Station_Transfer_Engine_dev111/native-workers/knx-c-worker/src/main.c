@@ -695,26 +695,50 @@ static json_t *discover_installations(worker_t *worker, unsigned timeout_ms)
         if (avic_knx_search_response_decode(datagram, (size_t)received, &response) != AVIC_KNX_OK)
             continue;
         char control_ip[INET_ADDRSTRLEN] = {0};
-        char serial[13];
+        char serial[13], mac[13];
         (void)inet_ntop(AF_INET, response.control_endpoint.address,
                         control_ip, sizeof(control_ip));
         bytes_to_hex(response.serial_number, sizeof(response.serial_number), serial, sizeof(serial));
+        bytes_to_hex(response.mac_address, sizeof(response.mac_address), mac, sizeof(mac));
         char observation_id[37], protocol_address[256];
         (void)snprintf(protocol_address, sizeof(protocol_address),
-            "%s:%u/individual-address/0x%04x/serial/%s",
+            "%s:%u/individual-address/0x%04x/mac/%s",
             control_ip, (unsigned)response.control_endpoint.port,
-            (unsigned)response.individual_address, serial);
+            (unsigned)response.individual_address, mac);
         int duplicate = 0;
         for (size_t i = 0; i < json_array_size(observations); ++i) {
             json_t *prior = json_array_get(observations, i);
-            const char *prior_address = strval(prior, "protocol_address");
-            if (prior_address != NULL && strcmp(prior_address, protocol_address) == 0) {
-                duplicate = 1;
-                break;
+            json_t *prior_evidence = json_object_get(prior, "identity_evidence");
+            for (size_t j = 0; json_is_array(prior_evidence) &&
+                 j < json_array_size(prior_evidence); ++j) {
+                json_t *evidence = json_array_get(prior_evidence, j);
+                const char *field = strval(evidence, "field");
+                const char *value = strval(evidence, "value");
+                if (field && value && strcmp(field, "hardware_address") == 0 &&
+                    strcmp(value, mac) == 0) { duplicate = 1; break; }
             }
+            if (duplicate) break;
         }
         if (duplicate) continue;
         if (!make_uuid(observation_id)) goto failed;
+        json_t *identity_evidence = json_array();
+        if (identity_evidence == NULL) goto failed;
+        if (json_array_append_new(identity_evidence, json_pack("{s:s,s:s,s:s,s:s}",
+                "id", "knx.mac_address", "field", "hardware_address",
+                "value", mac, "source", "knxnetip.device_info_dib")) != 0 ||
+            json_array_append_new(identity_evidence, json_pack("{s:s,s:s,s:s,s:s}",
+                "id", "knx.serial_number", "field", "serial_number",
+                "value", serial, "source", "knxnetip.device_info_dib")) != 0) {
+            json_decref(identity_evidence);
+            goto failed;
+        }
+        if (response.friendly_name[0] != 0 &&
+            json_array_append_new(identity_evidence, json_pack("{s:s,s:s,s:s,s:s}",
+                "id", "knx.friendly_name", "field", "device_name",
+                "value", response.friendly_name, "source", "knxnetip.device_info_dib")) != 0) {
+            json_decref(identity_evidence);
+            goto failed;
+        }
         json_t *item = json_pack("{s:s,s:s,s:s,s:s,s:I,s:i,s:O}",
             "id", observation_id,
             "source_driver_id", worker->driver_instance_id,
@@ -722,7 +746,7 @@ static json_t *discover_installations(worker_t *worker, unsigned timeout_ms)
             "protocol_address", protocol_address,
             "observed_at_unix_ms", (json_int_t)unix_timestamp_ms(),
             "confidence_basis_points", 9000,
-            "identity_evidence", json_array());
+            "identity_evidence", identity_evidence);
         if (item == NULL || json_array_append_new(observations, item) != 0) {
             if (item) json_decref(item);
             goto failed;
