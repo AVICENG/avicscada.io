@@ -156,3 +156,52 @@ Commits:
 На предыдущем HEAD `e3f454317895c9ad706bbc912204a990f70c3a42` CI выявил синтаксическую ошибку в границе тестового модуля `station_tree_api.rs` (пропущено объявление функции projection). Она исправлена в `b2a38dbed76c4195a9bd3dbe8fb7b72f6ca44148`. Следующая проверка выявила rustfmt diffs в tree service/API/store; исправления внесены последовательными коммитами, последний из которых на момент checkpoint — `cd420bdb8c632b8f771893da36c4329b7317fcc3`.
 
 CI на последнем HEAD повторно запущен для BACnet/IP, Modbus TCP/RTU, Rust Supervisor, HTML5 Tree и архитектурного gate. На момент записи результаты ещё выполняются; поэтому этот checkpoint **не объявляет PASS** и не повышает readiness. BACnet/IP workflow включает Linux/Windows build, Rust Supervisor verification и discovery against pinned BACnet simulator. MS/TP остаётся отдельным неоперационным gap, пока не будет полного serial lease + worker lifecycle acceptance.
+
+
+## 9. SNMP — обязательный Niagara XML профиль (восстановлено из сообщений пользователя)
+
+SNMP является отдельной частью Niagara reference contract. Его нельзя потерять за BACnet и Modbus и нельзя свести к generic TCP driver.
+
+### 9.1 Подтверждённые XML descriptors
+
+Пользователь присылал полные XML:
+- `snmp-wb` — Niagara Workbench module, Niagara 4.7.110.32, runtimeProfile `wb`.
+- `snmpMigrator-wb` — Workbench migration module.
+
+Архивное ограничение: эти два XML были в сообщениях пользователя и извлечены в реестр/сверку, но не входят в пять raw XML payload, физически сохранённых в `source-descriptors`. Не утверждать, что исходные полные XML уже лежат в Git.
+
+Для `snmp-wb` восстановлены зависимости, включая `snmp-rt`, `driver-wb`, `driver-rt`, `workbench-wb`, `serial-rt`, `net-rt`, `web-rt`, `baja` и другие Niagara platform modules. В XML присутствуют station / all / workbench permission profiles; среди разрешений встречаются logging/file, Niagara sockets, runtime/property/logging и environment access. При переносе permissions должны быть разобраны по точным XML entries, а не превращены в общий административный bypass.
+
+### 9.2 Workbench managers и UI types, извлечённые из snmp-wb
+
+Подтверждённые manager/type mappings:
+- `SnmpDeviceManager` → `SnmpNetwork`, `SnmpDeviceFolder`.
+- `SnmpPointManager` → `SnmpPointDeviceExt`, `SnmpPointFolder`.
+- `SnmpObjectManager` → `SnmpObjectDeviceExt`.
+- `SnmpTableManager` → `SnmpTable`.
+- `SnmpAgentPointManager` → `SnmpAgentPointDeviceExt`, `SnmpAgentPointFolder`.
+- `SnmpTrapManager` → `SnmpAlarmDeviceExt`.
+- `SnmpExportManager` → `SnmpExportTable`, `SnmpExportFolder`.
+- `SnmpMgrTable`, `SnmpPointMgrTable`.
+- `SnmpLocalDeviceMenuAgent` → `SnmpAgent`.
+- Editor/config helper types: `SnmpAgentDefaultValuePlugin`, `NetworkManagerConfigurationPlugin`, `MibListDialog`, `MibPathDialog`, `SnmpAutoMibOptions`.
+
+Это не просто перечень иконок: менеджеры задают ожидаемые операции и контекстные редакторы Station Tree. HTML5 должен предоставить рабочие Config/Device/Point/Object/Table/Agent/Trap/Export managers через Rust APIs и общий Property Sheet.
+
+### 9.3 Migration module
+
+`snmpMigrator-wb` зависит от `snmp-rt`, `snmp-wb`, `migration-rt`, `converters-rt` и объявляет `SnmpNetworkConverter`. Это отдельный migration adapter, не runtime driver и не новый сетевой профиль. AVIC migration должен быть явным, версионированным и проверяемым; нельзя смешивать его с normal station startup.
+
+### 9.4 Требуемая AVIC архитектура SNMP
+
+SNMP добавить в ту же canonical line:
+- Rust-owned typed SNMP profile/configuration, network/device/agent/object/table/point/alarm-trap/export resources, versioned persistence and validation;
+- C worker(s) только для protocol I/O, supervised Rust lifecycle, без владения Station model/WAL/history;
+- Rust-owned discovery, MIB/object mapping, polling, point quality, trap/event ingestion, command authorization and audit;
+- HTML5 Station Navigator + contextual managers/editors для Device, Point, Object, Table, Agent, Trap и Export;
+- SNMP permissions переводятся в AVIC RBAC capabilities по минимальным правам; ни Niagara Java permission profile, ни SNMP community/credential не становятся hard-coded bypass;
+- migration converter — отдельный импортный pipeline с отчётом и валидацией.
+
+### 9.5 Текущий статус и границы доказательств
+
+В проверенных Modbus/BACnet slices текущего PR #270 SNMP runtime profile, persisted typed SNMP resources, C SNMP worker, Station Tree projection и HTML5 managers не подтверждены. Поэтому SNMP readiness не повышается и не заявляется как реализованный. Полный `snmp-rt` raw descriptor body не подтверждён в сохранённом XML corpus; пока не подменять его предположениями. Следующий XML audit должен извлечь точные runtime types/dependencies/permissions из исходного `snmp-rt` descriptor, после чего строить typed Rust model и UI contract.
