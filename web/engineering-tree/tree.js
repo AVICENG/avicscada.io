@@ -277,11 +277,14 @@ async function discoverDriver(node) {
   const protocol=detail.manifest?.protocol;
   const transport=detail.driver?.transport||{};
   const canDiscover=(protocol==="bacnet" && transport.kind==="ip")
-    || (protocol==="modbus" && (transport.kind==="ip" || transport.kind==="serial"));
+    || (protocol==="modbus" && (transport.kind==="ip" || transport.kind==="serial"))
+    || (protocol==="knx" && transport.kind==="ip");
   if(!canDiscover) throw new Error("Для этого профиля нет проверенного C-worker Discovery.");
   const probe=protocol==="bacnet"
     ?{low_device_instance:0,high_device_instance:4194303,timeout_ms:10000,max_devices:128}
-    :{protocol:transport.kind==="serial"?"modbus-rtu":"modbus-tcp",function:3,address:0,count:2};
+    :protocol==="knx"
+      ?{timeout_ms:10000}
+      :{protocol:transport.kind==="serial"?"modbus-rtu":"modbus-tcp",function:3,address:0,count:2};
   const transactionId=globalThis.crypto?.randomUUID
     ?globalThis.crypto.randomUUID()
     :("discovery-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2));
@@ -372,7 +375,9 @@ async function loadDriverInterface(node,host,note) {
         try {
           const probe=protocol==="bacnet"
             ?{low_device_instance:0,high_device_instance:4194303,timeout_ms:10000,max_devices:128}
-            :{protocol:transport.kind==="serial"?"modbus-rtu":"modbus-tcp",function:3,address:0,count:2};
+            :protocol==="knx"
+              ?{timeout_ms:10000}
+              :{protocol:transport.kind==="serial"?"modbus-rtu":"modbus-tcp",function:3,address:0,count:2};
           const transactionId=globalThis.crypto?.randomUUID
             ?globalThis.crypto.randomUUID()
             :("discovery-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2));
