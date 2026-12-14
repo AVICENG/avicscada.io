@@ -20,8 +20,7 @@ use crate::tree_api::{
 };
 use crate::{
     station_model::{DriverInstance, DriverManifest, Network, Point, PointOwner},
-    web_application::PageValidationContext,
-    web_application::{WebApplicationDocument},
+    web_application::{PageValidationContext, WebApplicationDocument},
     web_application_store::WebApplicationStoreError,
     BlockTypeRegistry,
 };
@@ -132,11 +131,16 @@ impl EngineeringTreeReadService {
     fn load_web_applications(
         &self,
         snapshot: &ProjectStationSnapshot,
-    ) -> Result<Vec<(WebApplicationDocument, PageValidationContext)>, EngineeringTreeReadError> {
+    ) -> Result<
+        Vec<(WebApplicationDocument, PageValidationContext)>,
+        EngineeringTreeReadError,
+    > {
         let store = match &self.store {
             EngineeringTreeStore::Transactional(store) => store
                 .web_application_store()
-                .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?,
+                .map_err(|error| {
+                    EngineeringTreeReadError::Transactional(format!("{error:?}"))
+                })?,
             #[cfg(test)]
             EngineeringTreeStore::Legacy(_) => return Ok(vec![]),
         };
