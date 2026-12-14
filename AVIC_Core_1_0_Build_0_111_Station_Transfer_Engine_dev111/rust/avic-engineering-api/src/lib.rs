@@ -2351,7 +2351,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn authenticated_engineer_can_read_persisted_modbus_simulator_point_under_device_points_folder() {
+    async fn authenticated_engineer_can_read_persisted_modbus_simulator_point_under_device_points_folder(
+    ) {
         let (app, _root) = fixture_router();
         let response = authorized(app)
             .oneshot(
