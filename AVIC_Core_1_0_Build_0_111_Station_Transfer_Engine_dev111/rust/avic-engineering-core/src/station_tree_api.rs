@@ -1662,6 +1662,8 @@ mod tests {
         );
     }
 }
+
+fn build_index_with_web_applications(
     project: &SystemProject,
     station_documents: &[StationDomainDocument],
     web_applications: &[(WebApplicationDocument, PageValidationContext)],
