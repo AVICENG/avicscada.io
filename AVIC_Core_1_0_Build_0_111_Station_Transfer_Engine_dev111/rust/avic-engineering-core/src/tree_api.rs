@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 
 pub use crate::station_tree_api::{
     breadcrumbs_with_station_resources, children_with_station_resources,
-    search_with_station_resources,
+    search_with_station_resources, breadcrumbs_with_station_and_web_applications,
+    children_with_station_and_web_applications, search_with_station_and_web_applications,
 };
 
 pub const DEFAULT_PAGE_SIZE: usize = 100;
@@ -29,6 +30,16 @@ pub enum TreeNodeKind {
     ConnectionsFolder,
     Connection,
     Station,
+    ServicesFolder,
+    GraphicsFolder,
+    WebSite,
+    WebFolder,
+    WebPage,
+    HistoryFolder,
+    AlarmsFolder,
+    SchedulesFolder,
+    UsersFolder,
+    RolesFolder,
     NetworksFolder,
     Network,
     DriverInstance,
@@ -93,6 +104,9 @@ pub enum TreeError {
     UnknownApplication(String),
     DuplicateStationResource(String),
     StaleApplicationRevision { expected: u64, actual: u64 },
+    InvalidWebApplication(String),
+    UnknownWebApplicationStation(String),
+    DuplicateWebApplication(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
