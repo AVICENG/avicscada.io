@@ -599,6 +599,125 @@ static json_t *poll_tunneling(worker_t *worker, unsigned timeout_ms, const char 
     return telegram;
 }
 
+static void bytes_to_hex(const uint8_t *bytes, size_t length, char *out, size_t capacity)
+{
+    static const char hex[] = "0123456789abcdef";
+    if (capacity < length * 2u + 1u) { if (capacity) out[0] = 0; return; }
+    for (size_t i = 0; i < length; ++i) {
+        out[i * 2u] = hex[bytes[i] >> 4];
+        out[i * 2u + 1u] = hex[bytes[i] & 0x0fu];
+    }
+    out[length * 2u] = 0;
+}
+
+/* Niagara BDiscoverDevicesJob equivalent: one Core Search Request, then
+ * collect and validate Core Search Responses until the bounded deadline. */
+static json_t *discover_installations(worker_t *worker, unsigned timeout_ms)
+{
+    socket_t fd = INVALID_SOCKET;
+    struct sockaddr_in multicast_endpoint, local_endpoint;
+    uint8_t request[64], datagram[AVIC_KNXNETIP_MAX_DATAGRAM], local_ip[4];
+    size_t request_length = 0;
+    socklen_t local_length = (socklen_t)sizeof(local_endpoint);
+    json_t *observations = json_array();
+    json_t *result = NULL;
+    uint64_t deadline;
+    if (observations == NULL) return NULL;
+    fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (fd == INVALID_SOCKET) goto failed;
+    memset(&multicast_endpoint, 0, sizeof(multicast_endpoint));
+    multicast_endpoint.sin_family = AF_INET;
+    multicast_endpoint.sin_port = htons(DEFAULT_KNX_PORT);
+    if (inet_pton(AF_INET, worker->multicast[0] ? worker->multicast : DEFAULT_MULTICAST,
+                  &multicast_endpoint.sin_addr) != 1 ||
+        !IN_MULTICAST(ntohl(multicast_endpoint.sin_addr.s_addr))) goto failed;
+    /* UDP connect selects the egress interface and assigns an ephemeral
+     * source port without sending an application datagram. */
+    if (connect(fd, (struct sockaddr *)&multicast_endpoint,
+                (int)sizeof(multicast_endpoint)) == SOCKET_ERROR) goto failed;
+    memset(&local_endpoint, 0, sizeof(local_endpoint));
+    if (getsockname(fd, (struct sockaddr *)&local_endpoint, &local_length) == SOCKET_ERROR ||
+        local_endpoint.sin_port == 0u ||
+        local_endpoint.sin_addr.s_addr == htonl(INADDR_ANY)) goto failed;
+    memcpy(local_ip, &local_endpoint.sin_addr, sizeof(local_ip));
+    if (avic_knx_search_request_encode(local_ip, ntohs(local_endpoint.sin_port),
+            request, sizeof(request), &request_length) != AVIC_KNX_OK) goto failed;
+    if (sendto(fd, (const char *)request, (int)request_length, 0,
+            (struct sockaddr *)&multicast_endpoint, (int)sizeof(multicast_endpoint)) == SOCKET_ERROR)
+        goto failed;
+    deadline = monotonic_milliseconds() + timeout_ms;
+    while (monotonic_milliseconds() < deadline && json_array_size(observations) < 256u) {
+        fd_set read_set;
+        struct timeval wait;
+        uint64_t remaining = deadline - monotonic_milliseconds();
+        int ready;
+        struct sockaddr_in peer;
+        socklen_t peer_length = (socklen_t)sizeof(peer);
+        FD_ZERO(&read_set);
+        FD_SET(fd, &read_set);
+        wait.tv_sec = (long)(remaining / 1000u);
+        wait.tv_usec = (long)((remaining % 1000u) * 1000u);
+#ifdef _WIN32
+        ready = select(0, &read_set, NULL, NULL, &wait);
+#else
+        ready = select(fd + 1, &read_set, NULL, NULL, &wait);
+#endif
+        if (ready == 0) break;
+        if (ready < 0) goto failed;
+        int received = (int)recvfrom(fd, (char *)datagram, (int)sizeof(datagram), 0,
+            (struct sockaddr *)&peer, &peer_length);
+        if (received <= 0) continue;
+        avic_knx_search_response response;
+        if (avic_knx_search_response_decode(datagram, (size_t)received, &response) != AVIC_KNX_OK)
+            continue;
+        char source_ip[INET_ADDRSTRLEN] = {0};
+        char serial[13], mac[13], control_ip[INET_ADDRSTRLEN] = {0};
+        (void)inet_ntop(AF_INET, &peer.sin_addr, source_ip, sizeof(source_ip));
+        (void)inet_ntop(AF_INET, response.control_endpoint.address, control_ip, sizeof(control_ip));
+        bytes_to_hex(response.serial_number, sizeof(response.serial_number), serial, sizeof(serial));
+        bytes_to_hex(response.mac_address, sizeof(response.mac_address), mac, sizeof(mac));
+        int duplicate = 0;
+        for (size_t i = 0; i < json_array_size(observations); ++i) {
+            json_t *prior = json_array_get(observations, i);
+            const char *prior_serial = strval(prior, "serial_number");
+            if ((prior_serial && strcmp(prior_serial, serial) == 0) ||
+                (json_integer_value(json_object_get(prior, "individual_address")) ==
+                    response.individual_address &&
+                 strcmp(strval(prior, "source_ip") ? strval(prior, "source_ip") : "",
+                        source_ip) == 0)) { duplicate = 1; break; }
+        }
+        if (duplicate) continue;
+        json_t *item = json_pack("{s:s,s:s,s:s,s:i,s:i,s:i,s:i,s:s,s:s,s:s,s:i}",
+            "source_ip", source_ip,
+            "control_ip", control_ip,
+            "serial_number", serial,
+            "individual_address", (int)response.individual_address,
+            "project_installation_id", (int)response.project_installation_id,
+            "medium", (int)response.medium,
+            "status", (int)response.status,
+            "mac_address", mac,
+            "friendly_name", response.friendly_name,
+            "multicast_address", worker->multicast,
+            "control_port", (int)response.control_endpoint.port);
+        if (item == NULL || json_array_append_new(observations, item) != 0) {
+            if (item) json_decref(item);
+            goto failed;
+        }
+    }
+    result = json_pack("{s:o,s:i,s:i}",
+        "observations", observations,
+        "count", (int)json_array_size(observations),
+        "timeout_ms", (int)timeout_ms);
+    observations = NULL;
+    goto done;
+failed:
+    if (observations) json_decref(observations);
+    observations = NULL;
+done:
+    if (fd != INVALID_SOCKET) CLOSE_SOCKET(fd);
+    return result;
+}
+
 static int process(worker_t *worker, json_t *request, int *exit_after)
 {
     const char *kind = strval(request, "kind");
@@ -628,7 +747,7 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
             worker->ready = 1; reply_kind = "ready";
             reply_payload = json_pack("{s:s,s:s,s:s,s:o}", "driver_id", "knxnet-ip",
                 "package_version", "0.1.0", "ipc_contract_version", "1.0",
-                "capabilities", json_pack("[s,s,s,s,s]", "routing.receive", "tunneling.receive",
+                "capabilities", json_pack("[s,s,s,s,s,s]", "routing.receive", "tunneling.receive", "core.search",
                     "cemi.decode", "group_address.decode", "dpt.decode.1.001/5.001/9.001/14.000"));
         }
     } else if (strcmp(kind, "heartbeat") == 0) {
@@ -713,6 +832,18 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
         else if (strcmp(worker->mode, "tunneling") == 0 && !start_tunneling(worker))
             reply_payload = error_payload("TUNNEL_CONNECT_FAILED", "KNXnet/IP CONNECT_REQUEST failed, timed out or returned an invalid channel/data endpoint");
         else { reply_kind = "status"; reply_payload = json_pack("{s:s,s:s}", "state", "RUNNING", "mode", worker->mode); }
+    } else if (strcmp(kind, "discover") == 0) {
+        json_int_t timeout;
+        if (!worker->ready || !worker->configured ||
+            !intval(payload, "timeout_ms", &timeout) || timeout < 1000 || timeout > 10000) {
+            reply_payload = error_payload("INVALID_DISCOVERY_REQUEST",
+                "KNX Core Search requires a configured READY worker and timeout_ms 1000..10000");
+        } else {
+            reply_payload = discover_installations(worker, (unsigned)timeout);
+            if (reply_payload != NULL) reply_kind = "discovery_result";
+            else reply_payload = error_payload("KNX_SEARCH_FAILED",
+                "Unable to select an egress interface or send/collect KNX Core Search traffic");
+        }
     } else if (strcmp(kind, "poll") == 0) {
         json_int_t timeout;
         if (!worker->started) reply_payload = error_payload("DRIVER_NOT_RUNNING", "KNXnet/IP socket is not running");
