@@ -10,7 +10,7 @@ use crate::project_model::{
     ProjectWritePrecondition, SystemProject, MAX_PROJECT_DOCUMENT_BYTES,
 };
 use crate::station_model::{
-    decode_station_document, encode_station_document, validate_station_write,
+    decode_station_document, encode_station_document, validate_station_write, DiscoveryObservation,
     StationDomainDocument, StationModelError, StationWritePrecondition, MAX_STATION_DOCUMENT_BYTES,
 };
 use crate::BlockTypeRegistry;
@@ -541,6 +541,130 @@ impl DurableProjectStore {
             &bytes,
         )?;
         Ok(record)
+    }
+
+    /// Append trusted, already-parsed Worker observations to the canonical
+    /// Station Discovery Inbox. This is a persistence operation only: callers
+    /// must authorize and audit the discovery result before invoking it.
+    /// Repeated observations for the same driver/address update the pending
+    /// record instead of creating duplicate inbox rows.
+    pub fn append_discovery_observations(
+        &self,
+        project_id: &str,
+        application_id: &str,
+        station_id: &str,
+        observations: &[DiscoveryObservation],
+        precondition: &StationWritePrecondition,
+        actor: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<StationRevisionRecord, DurableProjectStoreError> {
+        if actor.trim().is_empty() {
+            return Err(DurableProjectStoreError::InvalidActor);
+        }
+        if observations.is_empty() {
+            return Err(DurableProjectStoreError::InvalidStation(
+                StationModelError::InvalidDiscoveryObservation("empty-batch".into()),
+            ));
+        }
+        if precondition.project_id != project_id
+            || precondition.application_id != application_id
+            || precondition.station_id != station_id
+        {
+            return Err(DurableProjectStoreError::StationConflict(
+                StationModelError::IdentityChanged,
+            ));
+        }
+
+        let mut proposed = self.load_station_domain(project_id, application_id, registry)?;
+        let station = proposed
+            .stations
+            .iter_mut()
+            .find(|station| station.id == station_id)
+            .ok_or_else(|| DurableProjectStoreError::NotFound(station_id.to_owned()))?;
+        let station_driver_ids: std::collections::BTreeSet<&str> = station
+            .networks
+            .iter()
+            .flat_map(|network| network.drivers.iter().map(|driver| driver.id.as_str()))
+            .collect();
+        let mut changed = false;
+
+        for incoming in observations {
+            if !station_driver_ids.contains(incoming.source_driver_id.as_str()) {
+                return Err(DurableProjectStoreError::InvalidStation(
+                    StationModelError::UnknownDiscoveryDriver(incoming.source_driver_id.clone()),
+                ));
+            }
+
+            if let Some(by_id) = proposed
+                .discovery_inbox
+                .iter()
+                .find(|current| current.id == incoming.id)
+            {
+                if by_id != incoming {
+                    return Err(DurableProjectStoreError::InvalidStation(
+                        StationModelError::DuplicateId(incoming.id.clone()),
+                    ));
+                }
+                continue;
+            }
+
+            if let Some(existing) = proposed.discovery_inbox.iter_mut().find(|current| {
+                current.source_driver_id == incoming.source_driver_id
+                    && current.protocol_address == incoming.protocol_address
+            }) {
+                if incoming.observed_at_unix_ms > existing.observed_at_unix_ms {
+                    existing.observed_at_unix_ms = incoming.observed_at_unix_ms;
+                    changed = true;
+                }
+                if incoming.confidence_basis_points > existing.confidence_basis_points {
+                    existing.confidence_basis_points = incoming.confidence_basis_points;
+                    changed = true;
+                }
+                for evidence in &incoming.identity_evidence {
+                    if let Some(prior) = existing
+                        .identity_evidence
+                        .iter()
+                        .find(|prior| prior.id == evidence.id)
+                    {
+                        if prior != evidence {
+                            return Err(DurableProjectStoreError::InvalidStation(
+                                StationModelError::InvalidDiscoveryObservation(
+                                    incoming.id.clone(),
+                                ),
+                            ));
+                        }
+                    } else {
+                        existing.identity_evidence.push(evidence.clone());
+                        changed = true;
+                    }
+                }
+            } else {
+                proposed.discovery_inbox.push(incoming.clone());
+                changed = true;
+            }
+        }
+
+        if !changed {
+            return self
+                .station_history(project_id, application_id, registry)?
+                .into_iter()
+                .last()
+                .ok_or_else(|| {
+                    DurableProjectStoreError::NotFound(format!(
+                        "{project_id}/{application_id}/history"
+                    ))
+                });
+        }
+
+        proposed.revision = proposed.revision.checked_add(1).ok_or_else(|| {
+            DurableProjectStoreError::InvalidStation(StationModelError::InvalidDocumentRevision)
+        })?;
+        station.revision = station.revision.checked_add(1).ok_or_else(|| {
+            DurableProjectStoreError::InvalidStation(StationModelError::InvalidRevision(
+                station_id.to_owned(),
+            ))
+        })?;
+        self.save_station_domain(proposed, precondition, actor, registry)
     }
 
     /// Return immutable Station history up to the current committed revision.
