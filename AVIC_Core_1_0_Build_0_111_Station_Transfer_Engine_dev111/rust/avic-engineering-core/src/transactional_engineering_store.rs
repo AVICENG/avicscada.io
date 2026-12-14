@@ -2438,20 +2438,51 @@ mod tests {
                     seconds: 2_592_000,
                 },
             }],
-            schedules: vec![],
+            schedules: vec![crate::station_service_model::ScheduleConfig {
+                id: "schedule-occupied".into(),
+                name: "Occupancy Schedule".into(),
+                revision: 1,
+                timezone: "Europe/Amsterdam".into(),
+                enabled: true,
+                target_point_ids: vec!["occupied".into()],
+                weekly_periods: vec![crate::station_service_model::WeeklyPeriod {
+                    days: vec![0, 1, 2, 3, 4],
+                    start_minute: 480,
+                    end_minute: 1080,
+                    value: crate::station_service_model::ScheduleValue::Bool(true),
+                }],
+            }],
         }
+    }
+
+    fn add_schedule_target(snapshot: &mut EngineeringConfigurationSnapshot) {
+        snapshot.stations[0].stations[0].points.push(Point {
+            id: "occupied".into(),
+            name: "Occupied".into(),
+            revision: 1,
+            value_type: PointValueType {
+                scalar: StationScalar::Bool,
+                dimension: UnitDimension::Dimensionless,
+                unit_code: "none".into(),
+            },
+            direction: PointDirection::Bidirectional,
+            access: PointAccess::ReadWrite,
+            owner: PointOwner::Virtual,
+            quality_semantics: QualitySemantics::NotProvidedBySource,
+        });
     }
 
     #[test]
     fn station_history_schedule_commit_reopen_and_revision_cas_share_station_generation() {
         let root = root();
-        let (_snapshot, registry) = fixture();
+        let (mut snapshot, registry) = fixture();
+        add_schedule_target(&mut snapshot);
         let store = TransactionalEngineeringStore::open(&root).unwrap();
         let initial = store
             .commit(
                 "generation-1",
                 None,
-                &fixture().0,
+                &snapshot,
                 "test-engineer",
                 &registry,
             )
@@ -2522,13 +2553,14 @@ mod tests {
     #[test]
     fn invalid_station_history_reference_blocks_entire_manifest_generation() {
         let root = root();
-        let (_snapshot, registry) = fixture();
+        let (mut snapshot, registry) = fixture();
+        add_schedule_target(&mut snapshot);
         let store = TransactionalEngineeringStore::open(&root).unwrap();
         store
             .commit(
                 "generation-1",
                 None,
-                &fixture().0,
+                &snapshot,
                 "test-engineer",
                 &registry,
             )
