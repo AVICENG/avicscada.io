@@ -12,13 +12,16 @@ use crate::durable_project_store::{DurableProjectStoreError, ProjectStationSnaps
 use crate::transactional_engineering_store::{
     EngineeringSnapshotStoreError, TransactionalEngineeringStore,
 };
+use crate::modbus_profile_contract::ModbusDriverProfileDocument;
 use crate::tree_api::{
     breadcrumbs_with_station_and_web_applications, breadcrumbs_with_station_resources,
-    children_with_station_and_web_applications, children_with_station_resources,
+    children_with_station_and_web_applications,
+    children_with_station_web_applications_and_modbus_profiles, children_with_station_resources,
     search_with_station_and_web_applications, search_with_station_resources, TreeError, TreeNode,
     TreePage, TreeQuery,
 };
 use crate::{
+    project_model::SystemProject,
     station_model::{DriverInstance, DriverManifest, Network, Point, PointOwner},
     web_application::{PageValidationContext, WebApplicationDocument},
     web_application_store::WebApplicationStoreError,
@@ -54,6 +57,13 @@ pub struct StationDriverDetails {
     pub driver: DriverInstance,
     pub manifest: Option<DriverManifest>,
     pub points: Vec<Point>,
+}
+
+#[derive(Clone, Debug)]
+struct LoadedEngineeringTreeSnapshot {
+    project: SystemProject,
+    station_documents: Vec<crate::station_model::StationDomainDocument>,
+    modbus_profiles: Vec<ModbusDriverProfileDocument>,
 }
 
 #[derive(Clone, Debug)]
@@ -95,12 +105,19 @@ impl EngineeringTreeReadService {
     fn load_snapshot(
         &self,
         project_id: &str,
-    ) -> Result<ProjectStationSnapshot, EngineeringTreeReadError> {
+    ) -> Result<LoadedEngineeringTreeSnapshot, EngineeringTreeReadError> {
         match &self.store {
             #[cfg(test)]
-            EngineeringTreeStore::Legacy(store) => store
-                .load_project_station_snapshot(project_id, &self.registry)
-                .map_err(EngineeringTreeReadError::Store),
+            EngineeringTreeStore::Legacy(store) => {
+                let snapshot = store
+                    .load_project_station_snapshot(project_id, &self.registry)
+                    .map_err(EngineeringTreeReadError::Store)?;
+                Ok(LoadedEngineeringTreeSnapshot {
+                    project: snapshot.project,
+                    station_documents: snapshot.station_documents,
+                    modbus_profiles: vec![],
+                })
+            },
             EngineeringTreeStore::Transactional(store) => {
                 let current = store.load_current(&self.registry).map_err(
                     |error: EngineeringSnapshotStoreError| {
@@ -117,9 +134,10 @@ impl EngineeringTreeReadService {
                         DurableProjectStoreError::NotFound(project_id.to_owned()),
                     ));
                 }
-                Ok(ProjectStationSnapshot {
+                Ok(LoadedEngineeringTreeSnapshot {
                     project: snapshot.project,
                     station_documents: snapshot.stations,
+                    modbus_profiles: snapshot.modbus_profiles,
                 })
             }
         }
@@ -130,7 +148,7 @@ impl EngineeringTreeReadService {
     /// Graphic/asset references remain unavailable until their canonical stores are connected.
     fn load_web_applications(
         &self,
-        snapshot: &ProjectStationSnapshot,
+        snapshot: &LoadedEngineeringTreeSnapshot,
     ) -> Result<Vec<(WebApplicationDocument, PageValidationContext)>, EngineeringTreeReadError>
     {
         let store = match &self.store {
@@ -220,7 +238,15 @@ impl EngineeringTreeReadService {
     ) -> Result<TreePage, EngineeringTreeReadError> {
         let snapshot = self.load_snapshot(project_id)?;
         let web_applications = self.load_web_applications(&snapshot)?;
-        if web_applications.is_empty() {
+        if !snapshot.modbus_profiles.is_empty() {
+            children_with_station_web_applications_and_modbus_profiles(
+                &snapshot.project,
+                &snapshot.station_documents,
+                &web_applications,
+                &snapshot.modbus_profiles,
+                query,
+            )
+        } else if web_applications.is_empty() {
             children_with_station_resources(&snapshot.project, &snapshot.station_documents, query)
         } else {
             children_with_station_and_web_applications(
