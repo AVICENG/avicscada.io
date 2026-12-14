@@ -1152,6 +1152,12 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     assert.match(acceptancePayload.device_id, /^device-/);
     assert.equal(acceptancePayload.device_name, "modbus · 127.0.0.1:15020/unit/7");
 
+    // Accepting discovery refreshes the Driver branch and recreates its
+    // existing device rows. Re-expand the simulator device before reusing its
+    // Point row in the Page Builder selection flow.
+    await expand("AVIC Modbus Simulator");
+    await pointRow.waitFor({ state: "visible" });
+
     // End-user page presentation is a first-class Workbench view.
     await page.locator('[data-menu="view"]').click();
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({ hasText: /Редактор и публикация страниц|Page Editor & Presentation Runtime/ }).click();
