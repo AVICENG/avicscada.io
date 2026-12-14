@@ -584,6 +584,28 @@ pub fn read_point(
     })
 }
 
+/// Execute a read for one canonical Station Point. The caller must complete
+/// RBAC authorization and durable audit admission before invoking this method.
+pub fn read_station_point(
+    supervisor: &mut WorkerSupervisor,
+    worker_id: &str,
+    protocol: &str,
+    point: &Point,
+    driver: &DriverInstance,
+    modbus_mapping: Option<&ModbusPointMapping>,
+    timeout_ms: u32,
+) -> Result<DiscoveryReply, ProtocolManagerError> {
+    let (manager, request) = point_read_request_for_station_point(
+        protocol,
+        point,
+        driver,
+        modbus_mapping,
+        timeout_ms,
+    )?;
+    let timeout = Duration::from_millis(u64::from(timeout_ms));
+    read_point(supervisor, manager, worker_id, request, timeout)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
