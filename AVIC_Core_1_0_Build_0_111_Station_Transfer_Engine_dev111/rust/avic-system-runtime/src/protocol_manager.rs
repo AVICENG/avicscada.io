@@ -503,15 +503,10 @@ mod tests {
                     "id": "obs-1",
                     "source_driver_id": "driver-1",
                     "protocol": "modbus",
-                    "protocol_address": "192.0.2.10:47808/device-instance/42",
+                    "protocol_address": "192.0.2.10:502/unit/7",
                     "observed_at_unix_ms": 1_800_000_000_000u64,
                     "confidence_basis_points": 9_000,
-                    "identity_evidence": [{
-                        "id": "bacnet.vendor_id",
-                        "field": "vendor_identifier",
-                        "value": "5",
-                        "source": "bacnet.i_am"
-                    }]
+                    "identity_evidence": []
                 }]
             }),
         };
