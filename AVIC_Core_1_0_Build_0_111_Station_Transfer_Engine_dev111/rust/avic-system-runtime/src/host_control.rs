@@ -2401,7 +2401,8 @@ mod tests {
             "timeout_ms": 1_000,
             "max_devices": 10
         });
-        let (manager, request) = protocol_discovery_request_for_driver("bacnet-ip", &bacnet).unwrap();
+        let (manager, request) =
+            protocol_discovery_request_for_driver("bacnet-ip", &bacnet).unwrap();
         assert_eq!(manager, ProtocolManagerId::BacnetDevice);
         assert!(matches!(
             request,
