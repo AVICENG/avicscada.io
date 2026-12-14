@@ -1,4 +1,5 @@
 /* Property Inspector renderer. Receives its host explicitly; no global app state. */
+import { getWorkbenchLanguage } from "./shell.js";
 export function renderInspector(host, node) {
   host.replaceChildren();
   const dl = document.createElement("dl");
@@ -10,7 +11,8 @@ export function renderInspector(host, node) {
     ["Parent", node.parent_id],
     ["Revision", node.object_revision],
     ["State", node.config_state],
-    ["Device origin", node.device_origin]
+    ["Device origin", node.device_origin],
+    ["Niagara component type", node.niagara_component_type_id]
   ];
   for (const [key, value] of entries) {
     const term = document.createElement("dt");
@@ -22,14 +24,17 @@ export function renderInspector(host, node) {
   host.append(dl);
 
   if (Array.isArray(node.niagara_extensions) && node.niagara_extensions.length > 0) {
+    const english = getWorkbenchLanguage() === "en";
     const section = document.createElement("section");
     section.className = "inspector-section";
     const heading = document.createElement("h3");
-    heading.textContent = "Niagara manager registrations";
+    heading.textContent = english ? "Niagara manager registrations" : "Регистрации менеджеров Niagara";
     section.append(heading);
     const note = document.createElement("p");
     note.className = "inspector-note";
-    note.textContent = "Подтверждённые XML-привязки типов. Это сведения о регистрации менеджеров, не готовые AVIC-действия и не разрешения.";
+    note.textContent = english
+      ? "XML-verified type registrations. These are manager registration records, not implemented AVIC actions or authorization grants."
+      : "Подтверждённые XML-привязки типов. Это сведения о регистрации менеджеров, не готовые AVIC-действия и не разрешения.";
     section.append(note);
     const list = document.createElement("ul");
     for (const extension of node.niagara_extensions) {
@@ -38,7 +43,9 @@ export function renderInspector(host, node) {
       title.textContent = extension.manager_name;
       const details = document.createElement("span");
       const version = extension.module_version ? " · " + extension.module_version : "";
-      const permission = extension.required_permissions ? " · Niagara permission " + extension.required_permissions : "";
+      const permission = extension.required_permissions
+        ? (english ? " · Niagara permission " : " · право Niagara ") + extension.required_permissions
+        : "";
       details.textContent = extension.module_id + version + permission;
       item.append(title, document.createTextNode(" — "), details);
       if (extension.source_path) {
