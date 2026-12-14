@@ -1701,15 +1701,6 @@ fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
     Ok(())
 }
 
-fn discovery_observation_protocol_for_driver(driver_id: &str) -> Option<&'static str> {
-    match driver_id {
-        // The current C Worker implements bounded Modbus discovery only.
-        // BACnet/IP Who-Is must not be routed through its Modbus handler.
-        "modbus-tcp" | "modbus-rtu" => Some("modbus"),
-        _ => None,
-    }
-}
-
 fn protocol_discovery_request_for_driver(
     driver_id: &str,
     probe: &Value,
@@ -1771,32 +1762,6 @@ fn protocol_discovery_request_for_driver(
         ("bacnet-ip", _) => Err("driver_discovery_not_supported_by_worker"),
         _ => Err("driver_discovery_probe_protocol_mismatch"),
     }
-}
-
-fn stamp_discovery_observation_origin(
-    observations: &[Value],
-    origin: DeviceOrigin,
-) -> Result<Vec<Value>, &'static str> {
-    let origin = match origin {
-        DeviceOrigin::Unknown => "unknown",
-        DeviceOrigin::Simulator => "simulator",
-        DeviceOrigin::RealDevice => "real_device",
-    };
-    let mut stamped = Vec::with_capacity(observations.len());
-    for observation in observations {
-        let mut observation = observation.clone();
-        let object = observation
-            .as_object_mut()
-            .ok_or("driver_discovery_observation_contract_invalid")?;
-        // The native Worker contract has exactly seven fields. In particular,
-        // it cannot assert or override trusted provenance.
-        if object.len() != 7 || object.contains_key("origin") {
-            return Err("driver_discovery_observation_contract_invalid");
-        }
-        object.insert("origin".to_owned(), Value::String(origin.to_owned()));
-        stamped.push(observation);
-    }
-    Ok(stamped)
 }
 
 impl HostControlRequest {
@@ -2365,11 +2330,41 @@ mod tests {
     }
 
     #[test]
-    fn discovery_worker_protocol_mapping_excludes_unimplemented_bacnet_who_is() {
-        assert_eq!(discovery_observation_protocol_for_driver("modbus-tcp"), Some("modbus"));
-        assert_eq!(discovery_observation_protocol_for_driver("modbus-rtu"), Some("modbus"));
-        assert_eq!(discovery_observation_protocol_for_driver("bacnet-ip"), None);
-        assert_eq!(discovery_observation_protocol_for_driver("snmp"), None);
+    fn protocol_discovery_manager_matches_the_configured_c_worker() {
+        let tcp = serde_json::json!({
+            "protocol": "modbus-tcp",
+            "unit_ids": [7],
+            "function": 3,
+            "address": 0,
+            "count": 10
+        });
+        let (manager, request) =
+            protocol_discovery_request_for_driver("modbus-tcp", &tcp).unwrap();
+        assert_eq!(manager, ProtocolManagerId::ModbusTcpDevice);
+        assert!(matches!(request, DiscoveryRequest::ModbusTcp { unit_id: Some(7), .. }));
+
+        let rtu = serde_json::json!({
+            "protocol": "modbus-rtu",
+            "unit_ids": [11],
+            "function": 3,
+            "address": 0,
+            "count": 10
+        });
+        let (manager, request) =
+            protocol_discovery_request_for_driver("modbus-rtu", &rtu).unwrap();
+        assert_eq!(manager, ProtocolManagerId::ModbusRtuDevice);
+        assert!(matches!(request, DiscoveryRequest::ModbusRtu { unit_id: Some(11), .. }));
+
+        let bacnet = serde_json::json!({
+            "low_device_instance": 0,
+            "high_device_instance": 100,
+            "timeout_ms": 1_000,
+            "max_devices": 10
+        });
+        assert_eq!(
+            protocol_discovery_request_for_driver("bacnet-ip", &bacnet),
+            Err("driver_discovery_not_supported_by_worker")
+        );
     }
 
     #[test]
