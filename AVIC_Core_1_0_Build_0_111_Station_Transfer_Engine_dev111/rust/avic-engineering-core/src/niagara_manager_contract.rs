@@ -275,7 +275,7 @@ pub fn driver_manager_target_component_types(
             (Some(crate::modbus_profile_contract::ModbusDriverProfile::Slave), _) => {
                 vec!["modbusSlave:ModbusSlaveNetwork"]
             }
-            | (Some(crate::modbus_profile_contract::ModbusDriverProfile::Client { .. }), _)
+            (Some(crate::modbus_profile_contract::ModbusDriverProfile::Client { .. }), _)
             | (Some(crate::modbus_profile_contract::ModbusDriverProfile::Server { .. }), _)
             | (Some(crate::modbus_profile_contract::ModbusDriverProfile::TcpDevice), _)
             | (Some(crate::modbus_profile_contract::ModbusDriverProfile::TcpGateway), _)
