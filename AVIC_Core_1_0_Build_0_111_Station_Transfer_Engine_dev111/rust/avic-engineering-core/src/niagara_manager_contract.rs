@@ -79,8 +79,15 @@ const SNMP_DEVICE_FACETS: &[ManagerFacet] = &[ManagerFacet::Model, ManagerFacet:
 // (Who-Is request / I-Am collection). It is read-only; no clock sync, identity
 // mutation, Who-Has command, or physical write is exposed by that worker.
 const BACNET_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discover];
-// KNX manager metadata is registered, but this branch has no verified KNX
-// C-worker discovery command wired to the manager boundary yet.
+// Niagara Java evidence (knxnetIp-wb.jar):
+// BKnxDeviceManager.processDiscoveryRequest(BDiscoveryKnxInstallations, Context)
+// clears its discovered rows, calls
+// BKnxNetwork.getLocalInterfaces().submitDeviceDiscoveryJob(request), then
+// attaches the returned job Ord to MgrLearn.setJob(). This is an asynchronous
+// KNX installation-discovery job, not the generic Modbus-style probe contract.
+// Keep the Rust Discovery/AsyncLoad facets visible as source semantics, but do
+// not expose an executable Discover operation until the C worker implements
+// the same installation-discovery request/result and job lifecycle.
 const KNX_DEVICE_OPERATIONS: &[ManagerOperation] = &[];
 const NO_OPERATIONS: &[ManagerOperation] = &[];
 
