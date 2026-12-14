@@ -223,9 +223,13 @@ impl DiscoveryReply {
                 .get("observed_at_unix_ms")
                 .and_then(Value::as_u64)
                 .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
-            let confidence = value.get("confidence_basis_points").and_then(Value::as_u64)
+            let confidence = value
+                .get("confidence_basis_points")
+                .and_then(Value::as_u64)
                 .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
-            let identity_evidence = value.get("identity_evidence").and_then(Value::as_array)
+            let identity_evidence = value
+                .get("identity_evidence")
+                .and_then(Value::as_array)
                 .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
             if id.is_empty()
                 || id.len() > 64
