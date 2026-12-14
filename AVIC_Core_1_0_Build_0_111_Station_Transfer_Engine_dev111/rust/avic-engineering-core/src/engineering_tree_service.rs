@@ -371,6 +371,11 @@ mod tests {
         },
         transactional_engineering_store::EngineeringConfigurationSnapshot,
         tree_api::{TreeNodeKind, DEFAULT_PAGE_SIZE},
+        web_application::{
+            PageDocument, PageElement, PageElementKind, PageValidationContext, WebApplicationDocument,
+            WebPageNode, WebPageNodeKind, WEB_APPLICATION_SCHEMA_VERSION,
+        },
+        web_application_store::DurableWebApplicationStore,
         FbdGraph,
     };
     use std::path::PathBuf;
@@ -488,6 +493,135 @@ mod tests {
                 .point_ids,
             vec!["space.temp"]
         );
+        drop(service);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn read_service_projects_persisted_web_pages_under_station_graphics() {
+        let (registry, project, root) = fixture();
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit(
+                "transaction-web-pages",
+                None,
+                &EngineeringConfigurationSnapshot {
+                    project,
+                    stations: vec![station_fixture()],
+                    bindings: vec![],
+                },
+                "engineer-a",
+                &registry,
+            )
+            .unwrap();
+
+        let web_store = DurableWebApplicationStore::open(&root).unwrap();
+        let context = PageValidationContext {
+            station_id: "station-a".into(),
+            point_ids: ["space.temp".to_owned()].into_iter().collect(),
+            graphic_document_ids: BTreeSet::new(),
+            asset_ids: BTreeSet::new(),
+        };
+        let document = WebApplicationDocument {
+            schema_version: WEB_APPLICATION_SCHEMA_VERSION,
+            station_id: "station-a".into(),
+            revision: 1,
+            nodes: vec![
+                WebPageNode {
+                    id: "operator-site".into(),
+                    station_id: "station-a".into(),
+                    parent_id: None,
+                    kind: WebPageNodeKind::Site,
+                    name: "Operator Site".into(),
+                    slug: None,
+                    revision: 1,
+                    page: None,
+                },
+                WebPageNode {
+                    id: "ahu-overview".into(),
+                    station_id: "station-a".into(),
+                    parent_id: Some("operator-site".into()),
+                    kind: WebPageNodeKind::Page,
+                    name: "AHU Overview".into(),
+                    slug: Some("ahu-overview".into()),
+                    revision: 1,
+                    page: Some(PageDocument {
+                        title: "AHU Overview".into(),
+                        width: 1280,
+                        height: 720,
+                        elements: vec![PageElement {
+                            id: "space-temperature".into(),
+                            kind: PageElementKind::PointValue,
+                            x: 16,
+                            y: 16,
+                            width: 180,
+                            height: 40,
+                            text: None,
+                            point_id: Some("space.temp".into()),
+                            graphic_document_id: None,
+                            asset_id: None,
+                            href: None,
+                        }],
+                        graphic_document_ids: vec![],
+                    }),
+                },
+            ],
+        };
+        web_store.create(document, "engineer-a", &context).unwrap();
+
+        let service = EngineeringTreeReadService::new_transactional(store, registry);
+        let station_id = "application/scada-app/station/station-a";
+        let graphics = service
+            .children(
+                "site-a",
+                &TreeQuery {
+                    parent_id: station_id.into(),
+                    offset: 0,
+                    limit: DEFAULT_PAGE_SIZE,
+                },
+            )
+            .unwrap();
+        assert!(graphics
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::GraphicsFolder));
+
+        let graphics_id = format!("{station_id}/graphics");
+        let site = service
+            .children(
+                "site-a",
+                &TreeQuery {
+                    parent_id: graphics_id,
+                    offset: 0,
+                    limit: DEFAULT_PAGE_SIZE,
+                },
+            )
+            .unwrap();
+        assert_eq!(site.nodes.len(), 1);
+        assert_eq!(site.nodes[0].kind, TreeNodeKind::WebSite);
+
+        let page = service
+            .children(
+                "site-a",
+                &TreeQuery {
+                    parent_id: site.nodes[0].node_id.clone(),
+                    offset: 0,
+                    limit: DEFAULT_PAGE_SIZE,
+                },
+            )
+            .unwrap();
+        assert_eq!(page.nodes.len(), 1);
+        assert_eq!(page.nodes[0].kind, TreeNodeKind::WebPage);
+        assert_eq!(page.nodes[0].display_name, "AHU Overview");
+        assert_eq!(
+            service.search("site-a", "AHU Overview", 20).unwrap()[0].kind,
+            TreeNodeKind::WebPage
+        );
+        let breadcrumbs = service
+            .breadcrumbs("site-a", &page.nodes[0].node_id)
+            .unwrap();
+        assert_eq!(breadcrumbs.last().unwrap().kind, TreeNodeKind::WebPage);
+
         drop(service);
         std::fs::remove_dir_all(root).unwrap();
     }
