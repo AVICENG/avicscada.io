@@ -154,6 +154,54 @@ pub enum ModbusMappingError {
 }
 
 impl ModbusMappingContract {
+    /// Validate every physical mapping against the canonical Station Point set.
+    /// The caller must pass the driver that owns this mapping resource; mappings
+    /// cannot bind points belonging to another protocol driver.
+    pub fn validate_against_station(
+        &self,
+        points: &[crate::station_model::Point],
+        expected_driver_id: &str,
+    ) -> Result<(), ModbusMappingError> {
+        self.validate()?;
+        if expected_driver_id.trim().is_empty() || expected_driver_id.len() > 128 {
+            return Err(ModbusMappingError::InvalidPointId);
+        }
+        for mapping in &self.mappings {
+            let point = points
+                .iter()
+                .find(|point| point.id == mapping.point_id)
+                .ok_or(ModbusMappingError::InvalidPointId)?;
+            match &point.owner {
+                crate::station_model::PointOwner::Physical { driver_id, .. }
+                    if driver_id == expected_driver_id => {}
+                _ => return Err(ModbusMappingError::InvalidPointId),
+            }
+            let compatible = matches!(
+                (mapping.value_type, point.value_type.scalar),
+                (ModbusValueType::Bool, crate::station_model::ScalarType::Bool)
+                    | (ModbusValueType::U16, crate::station_model::ScalarType::U32)
+                    | (ModbusValueType::I16, crate::station_model::ScalarType::I32)
+                    | (ModbusValueType::U32, crate::station_model::ScalarType::U32)
+                    | (ModbusValueType::I32, crate::station_model::ScalarType::I32)
+                    | (ModbusValueType::F32, crate::station_model::ScalarType::F32)
+                    | (ModbusValueType::U64, crate::station_model::ScalarType::U64)
+                    | (ModbusValueType::I64, crate::station_model::ScalarType::I64)
+                    | (ModbusValueType::F64, crate::station_model::ScalarType::F64)
+            );
+            if !compatible {
+                return Err(ModbusMappingError::InvalidBooleanValue);
+            }
+            if mapping.bit_slice.is_some()
+                && !matches!(
+                    mapping.value_type,
+                    ModbusValueType::Bool | ModbusValueType::U16 | ModbusValueType::I16
+                )
+            {
+                return Err(ModbusMappingError::InvalidBitSlice);
+            }
+        }
+        Ok(())
+    }
     pub fn validate(&self) -> Result<(), ModbusMappingError> {
         if self.schema_version != MODBUS_MAPPING_SCHEMA_VERSION {
             return Err(ModbusMappingError::UnsupportedSchemaVersion);
