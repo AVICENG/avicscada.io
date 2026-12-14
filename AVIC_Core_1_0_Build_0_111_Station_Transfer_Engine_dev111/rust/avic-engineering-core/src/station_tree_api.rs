@@ -447,7 +447,11 @@ impl TreeIndex {
         device: &Device,
         parent: &str,
     ) {
-        let device_id = format!("{parent}/device/{}", device.id);
+        // Keep canonical device identity independent of its Navigator folder.
+        let device_id = format!(
+            "application/{}/station/{}/networks/network/{}/driver/{}/device/{}",
+            app.id, station.id, network.id, driver.id, device.id
+        );
         let points: Vec<&Point> = station.points.iter().filter(|point| matches!(
             &point.owner,
             PointOwner::Physical { network_id, driver_id, device_id: owner_device, .. }
@@ -738,7 +742,7 @@ impl TreeIndex {
             let devices_id = format!("{driver_parent}/devices");
             for target in &profile.targets {
                 self.add(make_node(
-                    format!("{devices_id}/device/{}", target.id),
+                    format!("{driver_parent}/device/{}", target.id),
                     Some(devices_id.clone()),
                     TreeNodeKind::SnmpDevice,
                     format!(
