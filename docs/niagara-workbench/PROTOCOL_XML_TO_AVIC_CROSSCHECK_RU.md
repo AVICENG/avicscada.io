@@ -205,3 +205,18 @@ SNMP добавить в ту же canonical line:
 ### 9.5 Текущий статус и границы доказательств
 
 В проверенных Modbus/BACnet slices текущего PR #270 SNMP runtime profile, persisted typed SNMP resources, C SNMP worker, Station Tree projection и HTML5 managers не подтверждены. Поэтому SNMP readiness не повышается и не заявляется как реализованный. Полный `snmp-rt` raw descriptor body не подтверждён в сохранённом XML corpus; пока не подменять его предположениями. Следующий XML audit должен извлечь точные runtime types/dependencies/permissions из исходного `snmp-rt` descriptor, после чего строить typed Rust model и UI contract.
+
+
+### 9.6 Первый Rust contract slice
+
+В PR добавлен модуль `avic-engineering-core/src/snmp_profile_contract.rs` и зарегистрирован в crate:
+- versioned `SnmpDriverProfileDocument`;
+- SNMP v1 / v2c / v3 target settings;
+- v3 security level и только opaque SecretStore references (секреты не сериализуются в engineering document);
+- OID point bindings с проверкой numeric OID, poll interval и canonical Point ownership;
+- table roots/index/columns;
+- trap listener/source device references;
+- export table references;
+- проверка Driver manifest protocol, driver revision, Station/Project identity и ограничений размеров.
+
+Это **только типизированный contract + unit tests**, не persisted transaction resource, не Station Tree projection и не работающий SNMP runtime. Следующий шаг — включить документ в transactional snapshot/CAS и вывести его в Navigator; после этого сделать HTML5 managers. До прохождения Rust CI этот код не получает readiness credit.
