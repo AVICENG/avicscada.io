@@ -241,8 +241,6 @@ const KNX_DEVICE_COLUMNS: &[ManagerColumnSpec] = &[
     },
 ];
 
-/// Initial source-verified manager surface catalog. This intentionally starts
-/// with the manager families whose JAR class signatures were inspected.
 /// Resolve the exact Niagara network component type for one configured
 /// protocol driver. Modbus profiles and physical transports remain distinct;
 /// unsupported profile/transport pairs intentionally yield no manager target.
@@ -287,6 +285,8 @@ pub fn driver_manager_target_component_types(
     }
 }
 
+/// Initial source-verified manager surface catalog. This intentionally starts
+/// with the manager families whose JAR class signatures were inspected.
 pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
     ProtocolManagerDescriptor {
         avic_manager_id: "avic.bacnet.device-manager",
