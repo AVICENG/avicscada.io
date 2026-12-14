@@ -142,7 +142,7 @@ function selectNode(node,row) {
   $("refresh-runtime").disabled=node.kind!=="station";
   if (!selectionHandled) propertySheet.renderNodeDetails(node);
   renderInspector($("inspector-content"),node);
-  if (node.kind === "point") void refreshRuntimeForPoint(node, selectionEpoch, projectId);
+  if (node.kind === "point") void refreshRuntimeForPoint(node, selectionEpoch, projectId, !selectionHandled);
   if (node.kind === "station") void refreshRuntime();
   getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/tree/breadcrumbs?node_id=${encodeURIComponent(node.node_id)}`).then(path=>{
     if(state.projectId===projectId && state.selectionEpoch===selectionEpoch && state.selected?.node_id===node.node_id){
@@ -152,7 +152,7 @@ function selectNode(node,row) {
   }).catch(()=>{});
 }
 
-async function refreshRuntimeForPoint(node, selectionEpoch, projectId) {
+async function refreshRuntimeForPoint(node, selectionEpoch, projectId, renderPropertySheet) {
   const match = node.node_id.match(/^point\/([^/]+)\/([^/]+)\/(.+)$/);
   if (!match) return;
   const [, appId, stationId] = match;
@@ -173,7 +173,7 @@ async function refreshRuntimeForPoint(node, selectionEpoch, projectId) {
       const live = row.querySelector(".node-live");
       if (item && live) updateTreeNodeLive(item, live, state);
     });
-    propertySheet.renderNodeDetails(node);
+    if (renderPropertySheet) propertySheet.renderNodeDetails(node);
     setStatus(`Runtime snapshot получен · Generation ${snapshot.generation ?? "—"}`, true);
   } catch (error) {
     if (!isAbortError(error)
