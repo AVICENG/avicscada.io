@@ -1692,8 +1692,60 @@ mod tests {
     }
 
     fn modbus_station_fixture() -> StationDomainDocument {
-        let station = modbus_station_fixture();
+        let mut station = station_fixture();
+        station.driver_catalog[0].id = "modbus".into();
+        station.driver_catalog[0].protocol = ProtocolId("modbus".into());
+        station.driver_catalog[0].supported_transports = vec![TransportKind::Ip];
+        station.stations[0].networks[0].drivers[0].manifest_id = "modbus".into();
+        station.discovery_inbox.clear();
         station
+    }
+
+    #[test]
+    fn persisted_modbus_async_profile_projects_network_and_device_folder() {
+        let project = project_fixture();
+        let station = modbus_station_fixture();
+        let profile = ModbusDriverProfileDocument {
+            schema_version: MODBUS_PROFILE_SCHEMA_VERSION,
+            project_id: "project-a".into(),
+            application_id: "scada-a".into(),
+            station_id: "station-a".into(),
+            driver_id: "driver-a".into(),
+            driver_revision: 1,
+            revision: 2,
+            profile: ModbusDriverProfile::Async,
+        };
+        let driver_id =
+            "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a";
+        let profile_id = format!("{driver_id}/modbus-profile");
+        let profile_children = children_with_station_web_applications_and_modbus_profiles(
+            &project,
+            &[station.clone()],
+            &[],
+            &[profile.clone()],
+            &TreeQuery {
+                parent_id: profile_id,
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert!(profile_children.nodes.iter().any(|node| node.kind == TreeNodeKind::ModbusAsyncNetwork));
+
+        let network_id = format!("{driver_id}/modbus-profile/network");
+        let network_children = children_with_station_web_applications_and_modbus_profiles(
+            &project,
+            &[station],
+            &[],
+            &[profile],
+            &TreeQuery {
+                parent_id: network_id,
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert!(network_children.nodes.iter().any(|node| node.kind == TreeNodeKind::ModbusAsyncDeviceFolder));
     }
 
     #[test]
