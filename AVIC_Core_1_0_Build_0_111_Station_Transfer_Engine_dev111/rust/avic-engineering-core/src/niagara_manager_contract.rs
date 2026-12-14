@@ -69,10 +69,10 @@ const BACNET_POINT_FACETS: &[ManagerFacet] = &[
 
 const MODBUS_DEVICE_FACETS: &[ManagerFacet] = &[ManagerFacet::Model];
 const MODBUS_POINT_FACETS: &[ManagerFacet] = &[ManagerFacet::Model, ManagerFacet::Controller];
-// The shared native Modbus C Worker has a bounded "discover" command for
-// configured TCP/RTU transports. Only the Modbus TCP network manager is bound
-// here; gateway/slave/async profiles need their own verified worker contract.
+// The shared native Modbus C Worker has bounded discovery for configured
+// TCP/RTU transports. Gateway/slave profiles remain unbound until verified.
 const MODBUS_TCP_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discover];
+const MODBUS_ASYNC_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discover];
 const SNMP_DEVICE_FACETS: &[ManagerFacet] = &[ManagerFacet::Model, ManagerFacet::Controller];
 // The BACnet/IP C Worker currently accepts the bounded "discover" command
 // (Who-Is request / I-Am collection). It is read-only; no clock sync, identity
@@ -307,7 +307,7 @@ pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
         source_class: "com.tridium.modbusAsync.ui.BModbusAsyncDeviceManager",
         facets: MODBUS_DEVICE_FACETS,
         columns: &[],
-        operations: NO_OPERATIONS,
+        operations: MODBUS_ASYNC_DEVICE_OPERATIONS,
     },
     ProtocolManagerDescriptor {
         avic_manager_id: "avic.modbus-slave.device-manager",
@@ -530,7 +530,7 @@ mod tests {
 
         let modbus_async = registry.managers_for_target("modbusAsync:ModbusAsyncNetwork");
         assert_eq!(modbus_async.len(), 1);
-        assert!(modbus_async[0].operations.is_empty());
+        assert_eq!(modbus_async[0].operations, &[ManagerOperation::Discover]);
 
         let knx = registry.managers_for_target("knxnetIp:KnxNetwork");
         assert_eq!(knx.len(), 1);
