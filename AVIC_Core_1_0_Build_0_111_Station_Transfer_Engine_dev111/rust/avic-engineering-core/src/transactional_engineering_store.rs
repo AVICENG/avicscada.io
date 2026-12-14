@@ -5,7 +5,9 @@
 //! Legacy DurableProjectStore files remain readable during staged migration;
 //! they are not silently mixed with this store's committed generation.
 use crate::bacnet_point_binding_contract::BacnetPointBinding;
-use crate::modbus_mapping_contract::{ModbusMappingContract, ModbusPointMapping, MODBUS_MAPPING_SCHEMA_VERSION};
+use crate::modbus_mapping_contract::{
+    ModbusMappingContract, ModbusPointMapping, MODBUS_MAPPING_SCHEMA_VERSION,
+};
 use crate::modbus_profile_contract::ModbusDriverProfileDocument;
 use crate::point_binding_store::{FbdPointBinding, StationBindingDocument};
 use crate::point_dependency_index::{
@@ -944,13 +946,12 @@ impl TransactionalEngineeringStore {
                 quality_semantics: candidate.quality_semantics,
             };
             if batch.protocol.eq_ignore_ascii_case("bacnet") {
-                let binding = BacnetPointBinding::decode(&candidate.source_binding).map_err(
-                    |error| {
+                let binding =
+                    BacnetPointBinding::decode(&candidate.source_binding).map_err(|error| {
                         EngineeringSnapshotStoreError::InvalidSnapshot(format!(
                             "invalid BACnet point binding: {error:?}"
                         ))
-                    },
-                )?;
+                    })?;
                 binding
                     .validate_for_point(
                         &point,
@@ -964,14 +965,12 @@ impl TransactionalEngineeringStore {
                         ))
                     })?;
             } else if batch.protocol.eq_ignore_ascii_case("modbus") {
-                let mapping =
-                    ModbusPointMapping::decode_source_binding(&candidate.source_binding).map_err(
-                        |error| {
-                            EngineeringSnapshotStoreError::InvalidSnapshot(format!(
-                                "invalid Modbus point mapping: {error:?}"
-                            ))
-                        },
-                    )?;
+                let mapping = ModbusPointMapping::decode_source_binding(&candidate.source_binding)
+                    .map_err(|error| {
+                        EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                            "invalid Modbus point mapping: {error:?}"
+                        ))
+                    })?;
                 if mapping.point_id != point.id {
                     return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                         "Modbus mapping point id does not match candidate Point".into(),
