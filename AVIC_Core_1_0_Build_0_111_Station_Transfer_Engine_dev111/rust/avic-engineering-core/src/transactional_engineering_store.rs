@@ -1469,6 +1469,14 @@ mod tests {
         });
     }
 
+    fn add_snmp_device(snapshot: &mut EngineeringConfigurationSnapshot) {
+        add_modbus_device(snapshot);
+        snapshot.stations[0].driver_catalog[0].protocol = ProtocolId("snmp".into());
+        snapshot.stations[0].driver_catalog[0].id = "snmp-agent".into();
+        snapshot.stations[0].stations[0].networks[0].drivers[0].manifest_id = "snmp-agent".into();
+        snapshot.stations[0].stations[0].networks[0].drivers[0].name = "SNMP".into();
+    }
+
     fn modbus_acceptance(generation: &str) -> PhysicalPointAcceptanceBatch {
         PhysicalPointAcceptanceBatch {
             project_id: "p".into(),
@@ -1969,6 +1977,87 @@ mod tests {
                     count: 10,
                     point_ids: vec!["space.temp".into()],
                 }],
+            },
+        });
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        assert!(matches!(
+            store.commit("generation-1", None, &snapshot, "test-engineer", &registry),
+            Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
+        ));
+        assert!(store.load_current(&registry).unwrap().is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn commits_and_reopens_snmp_driver_profile_in_same_transaction_generation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_snmp_device(&mut snapshot);
+        snapshot.snmp_profiles.push(SnmpDriverProfileDocument {
+            schema_version: crate::snmp_profile_contract::SNMP_PROFILE_SCHEMA_VERSION,
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            driver_revision: 1,
+            revision: 1,
+            targets: vec![],
+            point_bindings: vec![],
+            tables: vec![],
+            trap: crate::snmp_profile_contract::SnmpTrapProfile {
+                enabled: false,
+                listen_address: "0.0.0.0".into(),
+                listen_port: 162,
+                source_device_ids: vec![],
+            },
+            export: crate::snmp_profile_contract::SnmpExportProfile {
+                enabled: false,
+                export_table_ids: vec![],
+            },
+        });
+
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        let committed = store
+            .commit("generation-1", None, &snapshot, "test-engineer", &registry)
+            .unwrap();
+        assert_eq!(committed.transaction_id, "generation-1");
+
+        let reopened = TransactionalEngineeringStore::open(&root).unwrap();
+        let (generation, loaded, _) = reopened.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-1");
+        assert_eq!(loaded.snmp_profiles, snapshot.snmp_profiles);
+        assert!(committed
+            .resources
+            .keys()
+            .any(|key| key.starts_with("snmp-profile.")));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_snmp_profile_blocks_entire_transaction_generation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_snmp_device(&mut snapshot);
+        snapshot.snmp_profiles.push(SnmpDriverProfileDocument {
+            schema_version: crate::snmp_profile_contract::SNMP_PROFILE_SCHEMA_VERSION,
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            driver_revision: 99,
+            revision: 1,
+            targets: vec![],
+            point_bindings: vec![],
+            tables: vec![],
+            trap: crate::snmp_profile_contract::SnmpTrapProfile {
+                enabled: false,
+                listen_address: "0.0.0.0".into(),
+                listen_port: 162,
+                source_device_ids: vec![],
+            },
+            export: crate::snmp_profile_contract::SnmpExportProfile {
+                enabled: false,
+                export_table_ids: vec![],
             },
         });
         let store = TransactionalEngineeringStore::open(&root).unwrap();
