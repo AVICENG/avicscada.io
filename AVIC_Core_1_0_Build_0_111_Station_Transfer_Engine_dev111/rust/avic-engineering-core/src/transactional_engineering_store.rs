@@ -723,11 +723,27 @@ impl TransactionalEngineeringStore {
                 "observation protocol does not match selected driver manifest".into(),
             ));
         }
+        let observed_hardware_address = observation
+            .identity_evidence
+            .iter()
+            .find(|evidence| evidence.field == crate::station_model::IdentityField::HardwareAddress)
+            .map(|evidence| evidence.value.as_str());
+        let duplicate_hardware_address = observed_hardware_address.is_some_and(|address| {
+            driver.devices.iter().any(|device| {
+                device.protocol_address.rsplit("/mac/").next() == Some(address)
+                    || device.verified_identity.as_ref().is_some_and(|identity| {
+                        identity.evidence.iter().any(|evidence| {
+                            evidence.field == crate::station_model::IdentityField::HardwareAddress
+                                && evidence.value == address
+                        })
+                    })
+            })
+        });
         if driver.devices.iter().any(|item| {
             item.id == request.device_id || item.protocol_address == observation.protocol_address
-        }) {
+        }) || duplicate_hardware_address {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "device identity or protocol address already configured".into(),
+                "device identity, KNX hardware address or protocol address already configured".into(),
             ));
         }
         driver.devices.push(Device {
