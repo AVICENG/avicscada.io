@@ -196,8 +196,7 @@ impl EngineeringTreeReadService {
                     "engineering snapshot disappeared while loading Web Applications".into(),
                 ));
             };
-            if current.project != snapshot.project
-                || current.stations != snapshot.station_documents
+            if current.project != snapshot.project || current.stations != snapshot.station_documents
             {
                 return Err(EngineeringTreeReadError::Transactional(
                     "Project/Station snapshot changed while loading Web Applications".into(),
