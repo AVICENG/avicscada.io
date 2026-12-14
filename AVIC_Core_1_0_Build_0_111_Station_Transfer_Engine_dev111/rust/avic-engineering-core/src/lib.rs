@@ -13,6 +13,7 @@ pub mod engineering_tree_service;
 pub mod interface_contracts;
 pub mod modbus_mapping_contract;
 pub mod modbus_profile_contract;
+pub mod snmp_profile_contract;
 pub mod point_binding_contract;
 pub mod point_binding_store;
 pub mod point_dependency_index;
