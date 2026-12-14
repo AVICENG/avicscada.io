@@ -45,7 +45,9 @@ pub enum ModbusDriverProfile {
     /// Niagara modbusCore Client role. Poll execution is not performed here.
     Client { poll_groups: Vec<ModbusPollGroup> },
     /// Niagara modbusCore Server role. Publishing is not performed here.
-    Server { register_ranges: Vec<ModbusRegisterRange> },
+    Server {
+        register_ranges: Vec<ModbusRegisterRange>,
+    },
     /// Niagara modbusTcp Network/Device family.
     TcpDevice,
     /// Niagara modbusTcp Gateway/GatewayDevice family.
@@ -162,8 +164,7 @@ impl ModbusDriverProfileDocument {
             .driver_catalog
             .iter()
             .find(|manifest| {
-                manifest.id == driver.manifest_id
-                    && manifest.version == driver.manifest_version
+                manifest.id == driver.manifest_id && manifest.version == driver.manifest_version
             })
             .ok_or(ModbusProfileError::WrongProtocol)?;
         if !manifest.protocol.0.eq_ignore_ascii_case("modbus") {
@@ -208,7 +209,11 @@ impl ModbusDriverProfileDocument {
                     if range.unit_id == 0 || range.unit_id > 247 {
                         return Err(ModbusProfileError::InvalidUnitId(range.id.clone()));
                     }
-                    let max_count = if range.space.is_bit_space() { 2000 } else { 125 };
+                    let max_count = if range.space.is_bit_space() {
+                        2000
+                    } else {
+                        125
+                    };
                     if range.count == 0
                         || range.count > max_count
                         || range.start_address.checked_add(range.count - 1).is_none()
@@ -280,8 +285,9 @@ fn validate_point_refs(
             .ok_or_else(|| ModbusProfileError::UnknownPoint(point_id.clone()))?;
         if let Some(expected_driver_id) = expected_driver_id {
             match &point.owner {
-                PointOwner::Physical { driver_id: owner, .. }
-                    if owner == expected_driver_id => {}
+                PointOwner::Physical {
+                    driver_id: owner, ..
+                } if owner == expected_driver_id => {}
                 _ => {
                     return Err(ModbusProfileError::PointOwnedByDifferentDriver(
                         point_id.clone(),
@@ -475,7 +481,9 @@ mod tests {
         let driver = &mut station.stations[0].networks[0].drivers[0];
         driver.transport = TransportBinding::Virtual;
         station.stations[0].networks[0].kind = NetworkKind::Virtual;
-        station.driver_catalog[0].supported_transports.push(TransportKind::Virtual);
+        station.driver_catalog[0]
+            .supported_transports
+            .push(TransportKind::Virtual);
         let profile = document(ModbusDriverProfile::Async);
         assert!(profile.validate_against(&station, "station").is_ok());
     }
