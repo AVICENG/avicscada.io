@@ -12,6 +12,7 @@ use crate::point_dependency_index::{
 };
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
 use crate::snmp_profile_contract::SnmpDriverProfileDocument;
+use crate::station_service_model::{validate_station_services, StationServicesDocument};
 use crate::station_model::{
     decode_station_document, encode_station_document, validate_station_write, Device,
     DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner, PointValueType,
@@ -30,6 +31,7 @@ const PROJECT_RESOURCE: &str = "project";
 const MAX_BINDINGS: usize = 100_000;
 const MAX_MODBUS_PROFILES: usize = 100_000;
 const MAX_SNMP_PROFILES: usize = 100_000;
+const MAX_STATION_SERVICES: usize = 100_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,6 +50,9 @@ pub struct EngineeringConfigurationSnapshot {
     pub modbus_profiles: Vec<ModbusDriverProfileDocument>,
     /// Typed SNMP profiles, atomically committed with their Station and Driver.
     pub snmp_profiles: Vec<SnmpDriverProfileDocument>,
+    /// Station-scoped History and Schedule configuration resources, committed
+    /// atomically with the Station and its other engineering resources.
+    pub station_services: Vec<StationServicesDocument>,
 }
 
 /// FBD compilation result derived from one immutable committed snapshot.
@@ -79,6 +84,7 @@ pub enum EngineeringSnapshotStoreError {
     Transaction(TransactionStoreError),
     MissingResource(String),
     CorruptSnapshot(String),
+    ServiceRevisionConflict { expected: Option<u64>, actual: Option<u64> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -246,6 +252,90 @@ impl TransactionalEngineeringStore {
             ));
         }
         Ok(Some((manifest.transaction_id, snapshot, meta.actor)))
+    }
+
+    /// Create or update one Station's History/Schedule configuration inside
+    /// the authoritative Project/Station transaction generation. The expected
+    /// generation and service revision form a two-level compare-and-swap.
+    pub fn save_station_services(
+        &self,
+        transaction_id: &str,
+        expected_generation: &str,
+        project_id: &str,
+        application_id: &str,
+        expected_service_revision: Option<u64>,
+        services: StationServicesDocument,
+        actor: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        if actor.trim().is_empty() {
+            return Err(EngineeringSnapshotStoreError::InvalidActor);
+        }
+        let (generation, mut snapshot, _) = self.load_current(registry)?.ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "cannot save Station services before the first engineering generation".into(),
+            )
+        })?;
+        if generation != expected_generation
+            || snapshot.project.id != project_id
+            || services.project_id != project_id
+            || services.application_id != application_id
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station services generation or Project/Application scope conflict".into(),
+            ));
+        }
+        let station_document = snapshot
+            .stations
+            .iter()
+            .find(|document| {
+                document.project_id == project_id && document.application_id == application_id
+            })
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station services have no matching Station document".into(),
+                )
+            })?;
+        validate_station_services(station_document, &services).map_err(|error| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                "invalid Station History/Schedule configuration: {error:?}"
+            ))
+        })?;
+
+        let existing_index = snapshot.station_services.iter().position(|existing| {
+            existing.project_id == project_id
+                && existing.application_id == application_id
+                && existing.station_id == services.station_id
+        });
+        let actual_revision = existing_index.map(|index| snapshot.station_services[index].revision);
+        if actual_revision != expected_service_revision {
+            return Err(EngineeringSnapshotStoreError::ServiceRevisionConflict {
+                expected: expected_service_revision,
+                actual: actual_revision,
+            });
+        }
+        let expected_next_revision = actual_revision.unwrap_or(0).checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station services revision exhausted".into(),
+            )
+        })?;
+        if services.revision != expected_next_revision {
+            return Err(EngineeringSnapshotStoreError::ServiceRevisionConflict {
+                expected: Some(expected_next_revision),
+                actual: Some(services.revision),
+            });
+        }
+        match existing_index {
+            Some(index) => snapshot.station_services[index] = services,
+            None => snapshot.station_services.push(services),
+        }
+        self.commit(
+            transaction_id,
+            Some(&generation),
+            &snapshot,
+            actor,
+            registry,
+        )
     }
 
     /// Compile every Station execution context from exactly one committed
