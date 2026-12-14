@@ -782,6 +782,19 @@ mod tests {
     }
 
     #[test]
+    fn snmp_point_manager_binds_exact_device_extension_and_folder_types() {
+        let registry = ProtocolManagerRegistry::embedded().unwrap();
+        for target in ["snmp:SnmpPointDeviceExt", "snmp:SnmpPointFolder"] {
+            let managers = registry.managers_for_target(target);
+            assert_eq!(managers.len(), 1, "{target}");
+            assert_eq!(managers[0].avic_manager_id, "avic.snmp.point-manager");
+            assert!(managers[0].facets.contains(&ManagerFacet::Learn));
+            assert!(managers[0].facets.contains(&ManagerFacet::Controller));
+            assert!(managers[0].operations.is_empty());
+        }
+    }
+
+    #[test]
     fn class_surface_evidence_is_translated_into_rust_facets_not_java_execution() {
         let registry = ProtocolManagerRegistry::embedded().unwrap();
         let knx = registry.managers_for_target("knxnetIp:KnxNetwork");
