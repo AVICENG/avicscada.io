@@ -1149,6 +1149,7 @@ fn make_node(
         niagara_component_type_ids: Vec::new(),
         niagara_extensions: Vec::new(),
         avic_manager_ids: Vec::new(),
+        avic_manager_operations: Vec::new(),
         node_id,
         parent_id,
         kind,
@@ -1186,6 +1187,17 @@ fn attach_niagara_extensions(node: &mut TreeNode, component_type_id: &str) {
         {
             node.avic_manager_ids
                 .push(manager.avic_manager_id.to_owned());
+        }
+    }
+    for operation in avic_registry.operation_names_for_protocol(
+        avic_registry
+            .managers_for_target(component_type_id)
+            .first()
+            .map(|manager| manager.protocol_id)
+            .unwrap_or_default(),
+    ) {
+        if !node.avic_manager_operations.iter().any(|existing| existing == operation) {
+            node.avic_manager_operations.push(operation.to_owned());
         }
     }
     let additions: Vec<crate::tree_api::NiagaraTreeExtension> = registry
