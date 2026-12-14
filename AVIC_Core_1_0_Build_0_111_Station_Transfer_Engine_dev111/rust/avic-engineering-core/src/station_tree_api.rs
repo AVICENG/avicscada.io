@@ -1789,16 +1789,15 @@ mod tests {
             },
         )
         .unwrap();
-        let kinds = profile_children
-            .nodes
-            .iter()
-            .map(|node| node.kind)
-            .collect::<BTreeSet<_>>();
-        assert!(kinds.contains(&TreeNodeKind::SnmpDevicesFolder));
-        assert!(kinds.contains(&TreeNodeKind::SnmpPointsFolder));
-        assert!(kinds.contains(&TreeNodeKind::SnmpTablesFolder));
-        assert!(kinds.contains(&TreeNodeKind::SnmpTrapProfile));
-        assert!(kinds.contains(&TreeNodeKind::SnmpExportProfile));
+        for expected in [
+            TreeNodeKind::SnmpDevicesFolder,
+            TreeNodeKind::SnmpPointsFolder,
+            TreeNodeKind::SnmpTablesFolder,
+            TreeNodeKind::SnmpTrapProfile,
+            TreeNodeKind::SnmpExportProfile,
+        ] {
+            assert!(profile_children.nodes.iter().any(|node| node.kind == expected));
+        }
     }
 
     #[test]
