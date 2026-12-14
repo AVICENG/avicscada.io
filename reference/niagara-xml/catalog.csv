@@ -1,0 +1,6 @@
+module,vendor_version,source_capture,xml_file,dependency_count
+bacnet-rt,4.7.110.26,source-captures/bacnet-rt.source.txt,modules/bacnet-rt.xml,21
+bacnet-ux,4.7.110.32,source-captures/bacnet-ux.source.txt,modules/bacnet-ux.xml,30
+bacnet-wb,4.7.110.26,source-captures/bacnet-wb.source.txt,modules/bacnet-wb.xml,52
+baja,4.7.110.32,source-captures/baja.source.txt,modules/baja.xml,0
+bajaui-wb,4.7.110.32,source-captures/bajaui-wb.source.txt,modules/bajaui-wb.xml,7
