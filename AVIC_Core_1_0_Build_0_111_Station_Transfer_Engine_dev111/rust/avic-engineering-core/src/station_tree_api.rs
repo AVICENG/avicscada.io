@@ -2303,6 +2303,30 @@ mod tests {
                 && node.display_name == "Modbus Server"
                 && node.has_children
         }));
+        let device = children
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::Device)
+            .unwrap();
+        assert!(device
+            .avic_manager_ids
+            .contains(&"avic.modbus.point-manager".to_owned()));
+        let points = children_with_station_web_applications_and_modbus_profiles(
+            &project,
+            std::slice::from_ref(&station),
+            &[],
+            std::slice::from_ref(&profile),
+            &TreeQuery {
+                parent_id: format!("{}/points", device.node_id),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        let points_folder = points.nodes.first().unwrap();
+        assert!(points_folder
+            .avic_manager_ids
+            .contains(&"avic.modbus.point-manager".to_owned()));
         let profile_node_id = format!("{driver_id}/modbus-profile");
         let profile_children = children_with_station_web_applications_and_modbus_profiles(
             &project,
