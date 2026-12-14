@@ -218,6 +218,7 @@ pub enum ManagerCatalogError {
 #[derive(Clone, Debug, Default)]
 pub struct ProtocolManagerRegistry {
     by_target: BTreeMap<&'static str, Vec<&'static ProtocolManagerDescriptor>>,
+    manager_count: usize,
 }
 
 impl ProtocolManagerRegistry {
@@ -273,7 +274,7 @@ impl ProtocolManagerRegistry {
                         target: (*target).to_owned(),
                     });
                 }
-                by_target.entry(target).or_default().push(descriptor);
+                by_target.entry(*target).or_default().push(descriptor);
             }
 
             let mut columns = BTreeSet::new();
@@ -290,7 +291,7 @@ impl ProtocolManagerRegistry {
         for managers in by_target.values_mut() {
             managers.sort_by_key(|manager| manager.avic_manager_id);
         }
-        Ok(Self { by_target })
+        Ok(Self {\n            by_target,\n            manager_count: descriptors.len(),\n        })
     }
 
     /// Return all AVIC manager contracts applicable to one exact component type.
@@ -310,7 +311,7 @@ impl ProtocolManagerRegistry {
     }
 
     pub fn manager_count(&self) -> usize {
-        PROTOCOL_MANAGER_CATALOG.len()
+        self.manager_count
     }
 }
 
