@@ -707,18 +707,24 @@ static json_t *discover_installations(worker_t *worker, unsigned timeout_ms)
                         source_ip) == 0)) { duplicate = 1; break; }
         }
         if (duplicate) continue;
-        json_t *item = json_pack("{s:s,s:s,s:s,s:i,s:i,s:i,s:i,s:s,s:s,s:s,s:i}",
+        char observation_id[37], protocol_address[256];
+        if (!make_uuid(observation_id)) goto failed;
+        (void)snprintf(protocol_address, sizeof(protocol_address),
+            "%s:%u/individual-address/0x%04x/serial/%s",
+            source_ip, (unsigned)ntohs(peer.sin_port),
+            (unsigned)response.individual_address, serial);
+        json_t *item = json_pack("{s:s,s:s,s:s,s:s,s:I,s:i,s:i,s:i,s:s,s:s,s:s}",
+            "id", observation_id,
+            "source_driver_id", worker->driver_instance_id,
+            "protocol", "knx",
+            "protocol_address", protocol_address,
+            "observed_at_unix_ms", (json_int_t)unix_timestamp_ms(),
+            "confidence_basis_points", 9000,
+            "identity_evidence", json_array(),
             "source_ip", source_ip,
             "control_ip", control_ip,
             "serial_number", serial,
-            "individual_address", (int)response.individual_address,
-            "project_installation_id", (int)response.project_installation_id,
-            "medium", (int)response.medium,
-            "status", (int)response.status,
-            "mac_address", mac,
-            "friendly_name", response.friendly_name,
-            "multicast_address", worker->multicast,
-            "control_port", (int)response.control_endpoint.port);
+            "mac_address", mac);
         if (item == NULL || json_array_append_new(observations, item) != 0) {
             if (item) json_decref(item);
             goto failed;
