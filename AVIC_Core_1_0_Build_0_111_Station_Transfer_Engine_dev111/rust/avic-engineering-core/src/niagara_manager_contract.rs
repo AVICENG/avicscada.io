@@ -72,7 +72,6 @@ const BACNET_POINT_FACETS: &[ManagerFacet] = &[
     ManagerFacet::Controller,
     ManagerFacet::Learn,
     ManagerFacet::State,
-    ManagerFacet::Discovery,
     ManagerFacet::ComponentEvents,
 ];
 
