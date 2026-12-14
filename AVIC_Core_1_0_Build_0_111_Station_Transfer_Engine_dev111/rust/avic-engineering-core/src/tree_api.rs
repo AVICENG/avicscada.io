@@ -91,6 +91,12 @@ pub enum ConfigState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TreeNode {
+    /// Exact Niagara component type, only when established by a source descriptor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub niagara_component_type_id: Option<String>,
+    /// Source-declared candidate manager registrations; never authorization grants.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub niagara_extensions: Vec<NiagaraTreeExtension>,
     pub node_id: String,
     pub parent_id: Option<String>,
     pub kind: TreeNodeKind,
@@ -103,6 +109,21 @@ pub struct TreeNode {
     pub project_revision: u64,
     pub config_state: ConfigState,
     pub capabilities: Vec<TreeCapability>,
+}
+
+/// A Niagara agent/on registration projected as read-only source evidence.
+/// It is not an executable AVIC command and grants no AVIC permission.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NiagaraTreeExtension {
+    pub stable_id: String,
+    pub module_id: String,
+    pub module_version: Option<String>,
+    pub manager_name: String,
+    pub class_name: Option<String>,
+    pub required_permissions: Option<String>,
+    pub source_path: Option<String>,
+    pub source_blob_sha: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -337,6 +358,8 @@ fn node(
         capabilities.push(TreeCapability::Open);
     }
     TreeNode {
+        niagara_component_type_id: None,
+        niagara_extensions: Vec::new(),
         node_id,
         parent_id,
         kind,
