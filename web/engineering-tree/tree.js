@@ -83,7 +83,15 @@ async function loadChildren(parentId, container) {
 async function toggleNode(node, wrap, row, twisty) {
   const epoch = state.viewEpoch;
   const children = wrap.querySelector(":scope > .tree-children");
-  if (!children.hidden) { children.hidden=true; row.setAttribute("aria-expanded","false"); twisty.textContent="▸"; state.expanded.delete(node.node_id); return; }
+  if (!children.hidden) {
+    children.hidden = true;
+    row.setAttribute("aria-expanded", "false");
+    twisty.setAttribute("aria-expanded", "false");
+    twisty.setAttribute("aria-label", `Expand ${node.display_name}`);
+    twisty.textContent = "▸";
+    state.expanded.delete(node.node_id);
+    return;
+  }
   if (!children.dataset.loaded) {
     if (state.loadingNodes.get(node.node_id) === epoch) return;
     state.loadingNodes.set(node.node_id,epoch);
@@ -95,7 +103,12 @@ async function toggleNode(node, wrap, row, twisty) {
     finally { if (state.loadingNodes.get(node.node_id) === epoch) state.loadingNodes.delete(node.node_id); }
   }
   if (!isCurrentView(epoch)) return;
-  children.hidden=false; row.setAttribute("aria-expanded","true"); twisty.textContent="▾"; state.expanded.add(node.node_id);
+  children.hidden = false;
+  row.setAttribute("aria-expanded", "true");
+  twisty.setAttribute("aria-expanded", "true");
+  twisty.setAttribute("aria-label", `Collapse ${node.display_name}`);
+  twisty.textContent = "▾";
+  state.expanded.add(node.node_id);
 }
 async function expandTreeNode(nodeId) {
   const node=state.nodes.get(nodeId);
