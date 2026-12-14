@@ -13,13 +13,19 @@ use crate::transactional_engineering_store::{
     EngineeringSnapshotStoreError, TransactionalEngineeringStore,
 };
 use crate::tree_api::{
-    breadcrumbs_with_station_resources, children_with_station_resources,
-    search_with_station_resources, TreeError, TreeNode, TreePage, TreeQuery,
+    breadcrumbs_with_station_and_web_applications, breadcrumbs_with_station_resources,
+    children_with_station_and_web_applications, children_with_station_resources,
+    search_with_station_and_web_applications, search_with_station_resources, TreeError, TreeNode,
+    TreePage, TreeQuery,
 };
 use crate::{
     station_model::{DriverInstance, DriverManifest, Network, Point, PointOwner},
+    web_application::PageValidationContext,
+    web_application::{WebApplicationDocument},
+    web_application_store::WebApplicationStoreError,
     BlockTypeRegistry,
 };
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineeringTreeReadError {
@@ -120,6 +126,61 @@ impl EngineeringTreeReadService {
         }
     }
 
+    /// Load station-scoped Web Application documents under the same project lock.
+    /// Point references are validated against the committed Station snapshot.
+    /// Graphic/asset references remain unavailable until their canonical stores are connected.
+    fn load_web_applications(
+        &self,
+        snapshot: &ProjectStationSnapshot,
+    ) -> Result<Vec<(WebApplicationDocument, PageValidationContext)>, EngineeringTreeReadError> {
+        let store = match &self.store {
+            EngineeringTreeStore::Transactional(store) => store
+                .web_application_store()
+                .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?,
+            #[cfg(test)]
+            EngineeringTreeStore::Legacy(_) => return Ok(vec![]),
+        };
+
+        let mut counts = BTreeMap::<&str, usize>::new();
+        for document in &snapshot.station_documents {
+            for station in &document.stations {
+                *counts.entry(station.id.as_str()).or_default() += 1;
+            }
+        }
+
+        let mut loaded = Vec::new();
+        let mut visited = BTreeSet::new();
+        for document in &snapshot.station_documents {
+            for station in &document.stations {
+                if !visited.insert(station.id.as_str()) {
+                    continue;
+                }
+                let context = PageValidationContext {
+                    station_id: station.id.clone(),
+                    point_ids: station.points.iter().map(|point| point.id.clone()).collect(),
+                    graphic_document_ids: BTreeSet::new(),
+                    asset_ids: BTreeSet::new(),
+                };
+                match store.load(&station.id, &context) {
+                    Ok(web_document) => {
+                        if counts.get(station.id.as_str()).copied().unwrap_or_default() != 1 {
+                            return Err(EngineeringTreeReadError::Transactional(format!(
+                                "Web Application station id is ambiguous: {}",
+                                station.id
+                            )));
+                        }
+                        loaded.push((web_document, context));
+                    }
+                    Err(WebApplicationStoreError::NotFound(_)) => {}
+                    Err(error) => {
+                        return Err(EngineeringTreeReadError::Transactional(format!("{error:?}")));
+                    }
+                }
+            }
+        }
+        Ok(loaded)
+    }
+
     /// Return a bounded page of direct children from one persisted snapshot.
     pub fn children(
         &self,
@@ -127,8 +188,18 @@ impl EngineeringTreeReadService {
         query: &TreeQuery,
     ) -> Result<TreePage, EngineeringTreeReadError> {
         let snapshot = self.load_snapshot(project_id)?;
-        children_with_station_resources(&snapshot.project, &snapshot.station_documents, query)
-            .map_err(EngineeringTreeReadError::Projection)
+        let web_applications = self.load_web_applications(&snapshot)?;
+        if web_applications.is_empty() {
+            children_with_station_resources(&snapshot.project, &snapshot.station_documents, query)
+        } else {
+            children_with_station_and_web_applications(
+                &snapshot.project,
+                &snapshot.station_documents,
+                &web_applications,
+                query,
+            )
+        }
+        .map_err(EngineeringTreeReadError::Projection)
     }
 
     /// Search canonical Project and Station configuration from one snapshot.
@@ -139,8 +210,19 @@ impl EngineeringTreeReadService {
         limit: usize,
     ) -> Result<Vec<TreeNode>, EngineeringTreeReadError> {
         let snapshot = self.load_snapshot(project_id)?;
-        search_with_station_resources(&snapshot.project, &snapshot.station_documents, text, limit)
-            .map_err(EngineeringTreeReadError::Projection)
+        let web_applications = self.load_web_applications(&snapshot)?;
+        if web_applications.is_empty() {
+            search_with_station_resources(&snapshot.project, &snapshot.station_documents, text, limit)
+        } else {
+            search_with_station_and_web_applications(
+                &snapshot.project,
+                &snapshot.station_documents,
+                &web_applications,
+                text,
+                limit,
+            )
+        }
+        .map_err(EngineeringTreeReadError::Projection)
     }
 
     /// Resolve the canonical configured Point catalog for one Station.
@@ -259,8 +341,18 @@ impl EngineeringTreeReadService {
         node_id: &str,
     ) -> Result<Vec<TreeNode>, EngineeringTreeReadError> {
         let snapshot = self.load_snapshot(project_id)?;
-        breadcrumbs_with_station_resources(&snapshot.project, &snapshot.station_documents, node_id)
-            .map_err(EngineeringTreeReadError::Projection)
+        let web_applications = self.load_web_applications(&snapshot)?;
+        if web_applications.is_empty() {
+            breadcrumbs_with_station_resources(&snapshot.project, &snapshot.station_documents, node_id)
+        } else {
+            breadcrumbs_with_station_and_web_applications(
+                &snapshot.project,
+                &snapshot.station_documents,
+                &web_applications,
+                node_id,
+            )
+        }
+        .map_err(EngineeringTreeReadError::Projection)
     }
 }
 
