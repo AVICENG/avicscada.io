@@ -1010,7 +1010,9 @@ mod tests {
         project_model::{Application, ApplicationKind, ExecutionTarget},
         standard_logic_block_registry,
         station_model::{
-            Station, StationDomainDocument, StationWritePrecondition, STATION_MODEL_SCHEMA_VERSION,
+            DeviceOrigin, DiscoveryObservation, DriverInstance, DriverManifest, Network,
+            NetworkKind, ProtocolId, Station, StationDomainDocument, StationWritePrecondition,
+            TransportBinding, TransportKind, STATION_MODEL_SCHEMA_VERSION,
         },
         FbdGraph,
     };
@@ -1055,16 +1057,113 @@ mod tests {
             application_id: application_id.into(),
             application_revision: 1,
             revision: 1,
-            driver_catalog: vec![],
+            driver_catalog: vec![DriverManifest {
+                id: "modbus-tcp".into(),
+                version: 1,
+                protocol: ProtocolId("modbus".into()),
+                supported_transports: vec![TransportKind::Ip],
+            }],
             stations: vec![Station {
                 id: "station-a".into(),
                 name: "Main Station".into(),
                 revision: 1,
-                networks: vec![],
+                networks: vec![Network {
+                    id: "network-a".into(),
+                    name: "Modbus Network".into(),
+                    revision: 1,
+                    kind: NetworkKind::Ip,
+                    drivers: vec![DriverInstance {
+                        id: "driver-a".into(),
+                        name: "Modbus TCP".into(),
+                        revision: 1,
+                        manifest_id: "modbus-tcp".into(),
+                        manifest_version: 1,
+                        transport: TransportBinding::Ip {
+                            host: "192.0.2.10".into(),
+                            port: 502,
+                        },
+                        devices: vec![],
+                    }],
+                }],
                 points: vec![],
             }],
             discovery_inbox: vec![],
         }
+    }
+
+    #[test]
+    fn modbus_discovery_observations_are_persisted_and_deduplicated_in_station_inbox() {
+        let (registry, project, root) = fixture();
+        let store = DurableProjectStore::open(&root).unwrap();
+        store.create(project, "engineer-a", &registry).unwrap();
+        let station = station_fixture("site-a", "scada-app");
+        store
+            .create_station_domain(station, "engineer-a", &registry)
+            .unwrap();
+
+        let observation = DiscoveryObservation {
+            id: "observation-1".into(),
+            source_driver_id: "driver-a".into(),
+            protocol: ProtocolId("modbus".into()),
+            protocol_address: "192.0.2.10:502/unit/7".into(),
+            origin: DeviceOrigin::Unknown,
+            observed_at_unix_ms: 1_800_000_000_000,
+            confidence_basis_points: 5_000,
+            identity_evidence: vec![],
+        };
+        store
+            .append_discovery_observations(
+                "site-a",
+                "scada-app",
+                "station-a",
+                std::slice::from_ref(&observation),
+                &StationWritePrecondition {
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    station_id: "station-a".into(),
+                    expected_application_revision: 1,
+                    expected_document_revision: 1,
+                    expected_station_revision: 1,
+                },
+                "engineer-a",
+                &registry,
+            )
+            .unwrap();
+
+        let mut repeated = observation;
+        repeated.id = "observation-2".into();
+        repeated.observed_at_unix_ms += 1_000;
+        store
+            .append_discovery_observations(
+                "site-a",
+                "scada-app",
+                "station-a",
+                std::slice::from_ref(&repeated),
+                &StationWritePrecondition {
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    station_id: "station-a".into(),
+                    expected_application_revision: 1,
+                    expected_document_revision: 2,
+                    expected_station_revision: 2,
+                },
+                "engineer-a",
+                &registry,
+            )
+            .unwrap();
+
+        let loaded = store
+            .load_station_domain("site-a", "scada-app", &registry)
+            .unwrap();
+        assert_eq!(loaded.discovery_inbox.len(), 1);
+        assert_eq!(loaded.discovery_inbox[0].id, "observation-1");
+        assert_eq!(
+            loaded.discovery_inbox[0].observed_at_unix_ms,
+            repeated.observed_at_unix_ms
+        );
+        assert_eq!(loaded.revision, 3);
+        assert_eq!(loaded.stations[0].revision, 3);
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
