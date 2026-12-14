@@ -292,17 +292,20 @@ impl EngineeringHost {
         .route("/tree.css", get(workbench_stylesheet))
         .route("/tree.js", get(workbench_script))
         .route("/shell.js", get(workbench_shell_script))
-            .route("/tree-model.js", get(workbench_tree_model_script))
-            .route("/tree-api.js", get(workbench_tree_api_script))
-            .route("/inspector.js", get(workbench_inspector_script))
-            .route("/tree-renderer.js", get(workbench_tree_renderer_script))
-            .route("/menus.js", get(workbench_menus_script))
-            .route("/property-sheet.js", get(workbench_property_sheet_script))
-            .route("/tree-interactions.js", get(workbench_tree_interactions_script))
-            .route("/workspace.js", get(workbench_workspace_script))
-            .route("/view-manager.js", get(workbench_view_manager_script))
-            .route("/fbd-editor.js", get(workbench_fbd_editor_script))
-            .route("/presentation.js", get(workbench_presentation_script))
+        .route("/tree-model.js", get(workbench_tree_model_script))
+        .route("/tree-api.js", get(workbench_tree_api_script))
+        .route("/inspector.js", get(workbench_inspector_script))
+        .route("/tree-renderer.js", get(workbench_tree_renderer_script))
+        .route("/menus.js", get(workbench_menus_script))
+        .route("/property-sheet.js", get(workbench_property_sheet_script))
+        .route(
+            "/tree-interactions.js",
+            get(workbench_tree_interactions_script),
+        )
+        .route("/workspace.js", get(workbench_workspace_script))
+        .route("/view-manager.js", get(workbench_view_manager_script))
+        .route("/fbd-editor.js", get(workbench_fbd_editor_script))
+        .route("/presentation.js", get(workbench_presentation_script))
         .layer(middleware::from_fn_with_state(
             HostMiddlewareState {
                 authenticator: self.authenticator.clone(),
@@ -329,17 +332,24 @@ const WORKBENCH_HTML: &str = include_str!("../../../../web/engineering-tree/inde
 const WORKBENCH_CSS: &str = include_str!("../../../../web/engineering-tree/tree.css");
 const WORKBENCH_JS: &str = include_str!("../../../../web/engineering-tree/tree.js");
 const WORKBENCH_SHELL_JS: &str = include_str!("../../../../web/engineering-tree/shell.js");
-const WORKBENCH_TREE_MODEL_JS: &str = include_str!("../../../../web/engineering-tree/tree-model.js");
+const WORKBENCH_TREE_MODEL_JS: &str =
+    include_str!("../../../../web/engineering-tree/tree-model.js");
 const WORKBENCH_TREE_API_JS: &str = include_str!("../../../../web/engineering-tree/tree-api.js");
 const WORKBENCH_INSPECTOR_JS: &str = include_str!("../../../../web/engineering-tree/inspector.js");
-const WORKBENCH_TREE_RENDERER_JS: &str = include_str!("../../../../web/engineering-tree/tree-renderer.js");
+const WORKBENCH_TREE_RENDERER_JS: &str =
+    include_str!("../../../../web/engineering-tree/tree-renderer.js");
 const WORKBENCH_MENUS_JS: &str = include_str!("../../../../web/engineering-tree/menus.js");
-const WORKBENCH_PROPERTY_SHEET_JS: &str = include_str!("../../../../web/engineering-tree/property-sheet.js");
-const WORKBENCH_TREE_INTERACTIONS_JS: &str = include_str!("../../../../web/engineering-tree/tree-interactions.js");
+const WORKBENCH_PROPERTY_SHEET_JS: &str =
+    include_str!("../../../../web/engineering-tree/property-sheet.js");
+const WORKBENCH_TREE_INTERACTIONS_JS: &str =
+    include_str!("../../../../web/engineering-tree/tree-interactions.js");
 const WORKBENCH_WORKSPACE_JS: &str = include_str!("../../../../web/engineering-tree/workspace.js");
-const WORKBENCH_VIEW_MANAGER_JS: &str = include_str!("../../../../web/engineering-tree/view-manager.js");
-const WORKBENCH_FBD_EDITOR_JS: &str = include_str!("../../../../web/engineering-tree/fbd-editor.js");
-const WORKBENCH_PRESENTATION_JS: &str = include_str!("../../../../web/engineering-tree/presentation.js");
+const WORKBENCH_VIEW_MANAGER_JS: &str =
+    include_str!("../../../../web/engineering-tree/view-manager.js");
+const WORKBENCH_FBD_EDITOR_JS: &str =
+    include_str!("../../../../web/engineering-tree/fbd-editor.js");
+const WORKBENCH_PRESENTATION_JS: &str =
+    include_str!("../../../../web/engineering-tree/presentation.js");
 
 async fn workbench_index() -> Response {
     workbench_asset(WORKBENCH_HTML, "text/html; charset=utf-8")
@@ -378,11 +388,17 @@ async fn workbench_menus_script() -> Response {
 }
 
 async fn workbench_property_sheet_script() -> Response {
-    workbench_asset(WORKBENCH_PROPERTY_SHEET_JS, "text/javascript; charset=utf-8")
+    workbench_asset(
+        WORKBENCH_PROPERTY_SHEET_JS,
+        "text/javascript; charset=utf-8",
+    )
 }
 
 async fn workbench_tree_interactions_script() -> Response {
-    workbench_asset(WORKBENCH_TREE_INTERACTIONS_JS, "text/javascript; charset=utf-8")
+    workbench_asset(
+        WORKBENCH_TREE_INTERACTIONS_JS,
+        "text/javascript; charset=utf-8",
+    )
 }
 
 async fn workbench_workspace_script() -> Response {
@@ -725,16 +741,16 @@ mod tests {
             .route("/tree.css", get(workbench_stylesheet))
             .route("/tree.js", get(workbench_script))
             .route("/shell.js", get(workbench_shell_script))
-            .route("/tree-model.js", get(workbench_tree_model_script))
-            .route("/tree-api.js", get(workbench_tree_api_script))
-            .route("/inspector.js", get(workbench_inspector_script))
-            .route("/tree-renderer.js", get(workbench_tree_renderer_script))
-            .route("/menus.js", get(workbench_menus_script))
-            .route("/property-sheet.js", get(workbench_property_sheet_script))
-            .route("/tree-interactions.js", get(workbench_tree_interactions_script))
-            .route("/workspace.js", get(workbench_workspace_script))
-            .route("/view-manager.js", get(workbench_view_manager_script))
-            .route("/fbd-editor.js", get(workbench_fbd_editor_script))
+        .route("/tree-model.js", get(workbench_tree_model_script))
+        .route("/tree-api.js", get(workbench_tree_api_script))
+        .route("/inspector.js", get(workbench_inspector_script))
+        .route("/tree-renderer.js", get(workbench_tree_renderer_script))
+        .route("/menus.js", get(workbench_menus_script))
+        .route("/property-sheet.js", get(workbench_property_sheet_script))
+        .route("/tree-interactions.js", get(workbench_tree_interactions_script))
+        .route("/workspace.js", get(workbench_workspace_script))
+        .route("/view-manager.js", get(workbench_view_manager_script))
+        .route("/fbd-editor.js", get(workbench_fbd_editor_script))
             .layer(middleware::from_fn_with_state(
                 HostMiddlewareState {
                     authenticator: Arc::new(AllowTreeRead),
@@ -812,7 +828,10 @@ mod tests {
                 .unwrap();
             assert_eq!(response.status(), StatusCode::OK, "{asset}");
             assert_eq!(
-                response.headers().get(axum::http::header::CONTENT_TYPE).unwrap(),
+                response
+                    .headers()
+                    .get(axum::http::header::CONTENT_TYPE)
+                    .unwrap(),
                 "text/javascript; charset=utf-8",
                 "{asset}"
             );
