@@ -4,8 +4,8 @@
 //! aggregate is validated before commit and published as one manifest pointer.
 //! Legacy DurableProjectStore files remain readable during staged migration;
 //! they are not silently mixed with this store's committed generation.
-use crate::point_binding_store::{FbdPointBinding, StationBindingDocument};
 use crate::modbus_profile_contract::ModbusDriverProfileDocument;
+use crate::point_binding_store::{FbdPointBinding, StationBindingDocument};
 use crate::point_dependency_index::{
     compile_station_application, PointDependencyIndex, PointDependencyIndexError,
     StationFbdCompileError,
@@ -1111,8 +1111,8 @@ fn decode_snapshot(
             }
             bindings.push(binding);
         } else if key.starts_with("modbus-profile.") {
-            let profile: ModbusDriverProfileDocument =
-                serde_json::from_slice(&resource.bytes).map_err(|error| {
+            let profile: ModbusDriverProfileDocument = serde_json::from_slice(&resource.bytes)
+                .map_err(|error| {
                     EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
                 })?;
             if profile.revision != resource.revision
@@ -1179,8 +1179,8 @@ fn hex_id(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::point_binding_store::FbdPointBinding;
     use crate::modbus_mapping_contract::RegisterSpace;
+    use crate::point_binding_store::FbdPointBinding;
     use crate::modbus_profile_contract::{
         ModbusDriverProfile, ModbusRegisterRange, MODBUS_PROFILE_SCHEMA_VERSION,
     };
@@ -1849,7 +1849,10 @@ mod tests {
         assert_eq!(generation, "generation-1");
         assert_eq!(loaded.modbus_profiles.len(), 1);
         assert_eq!(loaded.modbus_profiles[0], snapshot.modbus_profiles[0]);
-        assert!(committed.resources.keys().any(|key| key.starts_with("modbus-profile.")));
+        assert!(committed
+            .resources
+            .keys()
+            .any(|key| key.starts_with("modbus-profile.")));
         fs::remove_dir_all(root).unwrap();
     }
 
