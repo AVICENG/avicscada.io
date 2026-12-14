@@ -33,7 +33,7 @@ pub enum DiscoveryRequest {
         max_devices: u16,
     },
     ModbusTcp {
-        unit_ids: Vec<u8>,
+        unit_id: u8,
         function: u8,
         address: u16,
         count: u16,
@@ -85,17 +85,14 @@ fn build_discovery_payload(
         (
             ProtocolManagerId::ModbusTcpDevice,
             DiscoveryRequest::ModbusTcp {
-                unit_ids,
+                unit_id,
                 function,
                 address,
                 count,
             },
         ) => {
             let max_count = if *function <= 2 { 2_000 } else { 125 };
-            let mut seen = std::collections::BTreeSet::new();
-            if unit_ids.is_empty()
-                || unit_ids.len() > 247
-                || unit_ids.iter().any(|unit| *unit == 0 || !seen.insert(*unit))
+            if *unit_id == 0
                 || !(1..=4).contains(function)
                 || *count == 0
                 || u32::from(*count) > max_count
@@ -105,7 +102,7 @@ fn build_discovery_payload(
             }
             Ok(json!({
                 "protocol": "modbus-tcp",
-                "unit_ids": unit_ids,
+                "unit_ids": [unit_id],
                 "function": function,
                 "address": address,
                 "count": count
@@ -183,7 +180,7 @@ mod tests {
         let payload = build_discovery_payload(
             ProtocolManagerId::ModbusTcpDevice,
             &DiscoveryRequest::ModbusTcp {
-                unit_ids: vec![1, 7],
+                unit_id: 7,
                 function: 3,
                 address: 100,
                 count: 125,
@@ -191,11 +188,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(payload["protocol"], "modbus-tcp");
-        assert_eq!(payload["unit_ids"], json!([1, 7]));
+        assert_eq!(payload["unit_ids"], json!([7]));
         assert!(build_discovery_payload(
             ProtocolManagerId::ModbusTcpDevice,
             &DiscoveryRequest::ModbusTcp {
-                unit_ids: vec![1, 1],
+                unit_id: 0,
                 function: 3,
                 address: 100,
                 count: 10,
