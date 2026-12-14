@@ -2234,10 +2234,24 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(network_children
+        let async_network = network_children
             .nodes
             .iter()
-            .any(|node| node.kind == TreeNodeKind::ModbusAsyncDeviceFolder));
+            .find(|node| node.kind == TreeNodeKind::ModbusAsyncNetwork)
+            .unwrap();
+        assert_eq!(
+            async_network.avic_manager_ids,
+            vec!["avic.modbus-async.device-manager"]
+        );
+        let async_devices = network_children
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::ModbusAsyncDeviceFolder)
+            .unwrap();
+        assert_eq!(
+            async_devices.avic_manager_ids,
+            vec!["avic.modbus-async.device-manager"]
+        );
     }
 
     #[test]
