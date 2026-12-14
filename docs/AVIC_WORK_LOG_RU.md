@@ -102,3 +102,12 @@
 - При этом engineering_tree_service.rs пока формирует `PageValidationContext` с пустыми `graphic_document_ids` и `asset_ids`; комментарий к loader явно фиксирует, что canonical Graphics/Asset stores ещё не подключены. Поэтому полноценные graphics bindings/resources и Published Runtime не считаются завершёнными.
 - station_model.rs на этой ветке содержит Station/Network/Driver/Device/Point и Discovery, но не typed Services/History/Alarms/Schedules/Users/Roles resources. Не добавлять пустые папки/иконки вместо моделей и persistence. Следующий backend slice — определить владельцев и durable contracts этих ресурсов, затем typed tree/API/RBAC и acceptance tests.
 - Документы NIAGARA_STATION_AND_PX_REFERENCE_RU.md и compliance matrix содержат более ранний снимок backend gaps; это уточнение branch-specific и не повышает main readiness. Не переносить PR-ветку в main и не менять readiness без merge + exact-HEAD CI.
+
+
+## 2026-12-14 — PR #270: preserve Page Editor during Navigator Point binding
+
+- Exact test run `49234032190` on commit `8af489215b887461ebed13ece9a1f6966a93b2e1` still failed in the second browser scenario. The Rust Point ID assertion now passed; the next failure exposed a real UI event-boundary defect: `selectNode()` observed `avic:node-selected` being cancelled by the active Page Editor binding handler, but then unconditionally replaced `#detail-content` with the Property Sheet. This destroyed the active editor before the user could switch to End-user view.
+- Fixed `web/engineering-tree/tree.js`: when a view/editor handles the cancellable selection event, keep that workspace mounted; only render the Property Sheet when no handler consumed the selection. Navigator selection, breadcrumbs, Inspector update and lazy Runtime refresh remain active.
+- Commit: `d7fc1b660ef4fcd7136659bb9da672c01fa8859b`. HTML5 Engineering Tree CI run `49234364311` started on this exact SHA; status was in progress at checkpoint. No PASS claimed yet.
+- This fixes a real interaction contract: selecting a Point while a Page Editor PointValue element is active must bind the canonical Point reference without navigating away from the editor. This is required for Niagara-like drag/select binding workflow.
+- No readiness changes. PR #270 remains unmerged; the end-user Publish path remains disabled until canonical Graphics/Asset stores, RBAC, HTTP publication and Published Runtime are connected.
