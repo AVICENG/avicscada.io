@@ -46,11 +46,8 @@ fn append_numeric(out: &mut Vec<BacnetPointCandidate>, writable: bool) {
 fn append_enum(out: &mut Vec<BacnetPointCandidate>, writable: bool) {
     append_kind(out, BacnetPointKind::Enum, writable);
 }
-fn append_string_read_only(out: &mut Vec<BacnetPointCandidate>) {
-    out.push(BacnetPointCandidate {
-        kind: BacnetPointKind::String,
-        access: BacnetPointAccess::ReadOnly,
-    });
+fn append_string(out: &mut Vec<BacnetPointCandidate>, writable: bool) {
+    append_kind(out, BacnetPointKind::String, writable);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,7 +113,7 @@ pub fn bacnet_point_learn_types(e: BacnetPointLearnEvidence) -> Vec<BacnetPointC
         // ASN -4/-5/-6 and unknown values reach the Java switch default.
         _ => {}
     }
-    append_string_read_only(&mut out);
+    append_string(&mut out, false);
     out
 }
 
@@ -215,7 +212,8 @@ mod tests {
         e.array_index = Some(1);
         let types = bacnet_point_learn_types(e);
         assert_eq!(types[0], BacnetPointCandidate { kind: BacnetPointKind::Numeric, access: BacnetPointAccess::Writable });
-        assert_eq!(types[6].kind, BacnetPointKind::String);
+        assert_eq!(types[6], BacnetPointCandidate { kind: BacnetPointKind::String, access: BacnetPointAccess::ReadOnly });
+        assert_eq!(types[7].access, BacnetPointAccess::Writable);
         let mut read_only = evidence(-2, 3);
         read_only.array_index = Some(2);
         assert_eq!(bacnet_point_learn_types(read_only)[0].access, BacnetPointAccess::ReadOnly);
@@ -228,6 +226,10 @@ mod tests {
         assert_eq!(
             bacnet_point_learn_types(evidence(99, 0))[0].kind,
             BacnetPointKind::String
+        );
+        assert_eq!(
+            bacnet_point_learn_types(evidence(99, 0))[1].access,
+            BacnetPointAccess::Writable
         );
     }
 
