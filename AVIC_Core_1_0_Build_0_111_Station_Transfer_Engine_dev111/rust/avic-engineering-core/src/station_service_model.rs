@@ -2,7 +2,8 @@
 //!
 //! These are engineering configuration records, not runtime samples or an
 //! execution engine. Runtime acquisition, persistence, evaluation and writes
-//! remain separate Station Runtime responsibilities.
+//! remain separate Station Runtime responsibilities. Durable configuration is
+//! committed through TransactionalEngineeringStore with the Station generation.
 use crate::station_model::{
     Point, PointAccess, PointOwner, PointValueType, ScalarType, StationDomainDocument,
 };
