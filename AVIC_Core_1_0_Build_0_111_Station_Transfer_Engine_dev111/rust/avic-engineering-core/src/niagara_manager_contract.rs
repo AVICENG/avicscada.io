@@ -75,6 +75,28 @@ const BACNET_POINT_FACETS: &[ManagerFacet] = &[
     ManagerFacet::ComponentEvents,
 ];
 
+// bacnet-wb.jar: BBacnetConfigManager explicitly constructs Model, Learn,
+// Controller and State. Its FolderModel is parameterized by
+// bacnet:BacnetConfigFolder and dynamically offers configTypes except
+// bacnet:BacnetDeviceObject.
+const BACNET_CONFIG_FACETS: &[ManagerFacet] = &[
+    ManagerFacet::Model,
+    ManagerFacet::Controller,
+    ManagerFacet::Learn,
+    ManagerFacet::State,
+];
+const BACNET_CONFIG_COLUMNS: &[ManagerColumnSpec] = &[
+    ManagerColumnSpec { field_key: "path" },
+    ManagerColumnSpec { field_key: "name" },
+    ManagerColumnSpec { field_key: "type" },
+    ManagerColumnSpec { field_key: "value" },
+    ManagerColumnSpec { field_key: "object_id" },
+    ManagerColumnSpec { field_key: "object_name" },
+    ManagerColumnSpec { field_key: "description" },
+    ManagerColumnSpec { field_key: "poll_frequency" },
+    // Learn columns are the discovery record's name/object_id/value/description.
+];
+
 // JAR evidence: BModbusDeviceManager creates Model + Controller only;
 // ModbusController.promptForNew() constructs the profile-specific device
 // editor. Unlike BACnet's manager, this class has no MgrLearn implementation.
@@ -423,6 +445,17 @@ pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
         source_class: "com.tridium.bacnet.ui.point.BBacnetPointManager",
         facets: BACNET_POINT_FACETS,
         columns: BACNET_POINT_COLUMNS,
+        operations: NO_OPERATIONS,
+    },
+    ProtocolManagerDescriptor {
+        avic_manager_id: "avic.bacnet.config-manager",
+        protocol_id: "bacnet",
+        target_component_types: &["bacnet:BacnetConfigDeviceExt", "bacnet:BacnetConfigFolder"],
+        source_class: "com.tridium.bacnet.ui.config.BBacnetConfigManager",
+        facets: BACNET_CONFIG_FACETS,
+        columns: BACNET_CONFIG_COLUMNS,
+        // Niagara exposes Discover, but AVIC's C worker does not yet implement
+        // BACnet configuration-object enumeration/import.
         operations: NO_OPERATIONS,
     },
     ProtocolManagerDescriptor {
@@ -934,7 +967,33 @@ mod tests {
             assert_eq!(managers.len(), 1, "{component_type}");
             assert_eq!(managers[0].avic_manager_id, manager_id);
         }
-        assert_eq!(registry.manager_count(), 16);
+        assert_eq!(registry.manager_count(), 17);
+    }
+
+    #[test]
+    fn bacnet_config_manager_binds_folder_and_device_extension_targets() {
+        let registry = ProtocolManagerRegistry::embedded().unwrap();
+        for target in ["bacnet:BacnetConfigDeviceExt", "bacnet:BacnetConfigFolder"] {
+            let managers = registry.managers_for_target(target);
+            assert_eq!(managers.len(), 1, "{target}");
+            assert_eq!(managers[0].avic_manager_id, "avic.bacnet.config-manager");
+            assert_eq!(
+                managers[0].source_class,
+                "com.tridium.bacnet.ui.config.BBacnetConfigManager"
+            );
+            assert_eq!(managers[0].facets, BACNET_CONFIG_FACETS);
+            assert!(managers[0].operations.is_empty());
+        }
+        let manager = registry
+            .managers_for_target("bacnet:BacnetConfigFolder")
+            .pop()
+            .unwrap();
+        for column in ["object_id", "object_name", "poll_frequency", "description"] {
+            assert!(
+                manager.columns.iter().any(|entry| entry.field_key == column),
+                "{column}"
+            );
+        }
     }
 
     #[test]
