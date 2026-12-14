@@ -2418,4 +2418,141 @@ mod tests {
         );
         fs::remove_dir_all(root).unwrap();
     }
+    fn sample_station_services(revision: u64) -> StationServicesDocument {
+        StationServicesDocument {
+            schema_version: crate::station_service_model::STATION_SERVICES_SCHEMA_VERSION,
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            revision,
+            histories: vec![crate::station_service_model::HistoryConfig {
+                id: "history-space-temp".into(),
+                name: "Space Temperature History".into(),
+                revision: 1,
+                source_point_id: "space.temp".into(),
+                enabled: true,
+                sampling: crate::station_service_model::HistorySampling::Periodic {
+                    interval_ms: 60_000,
+                },
+                retention: crate::station_service_model::HistoryRetention::MaxAge {
+                    seconds: 2_592_000,
+                },
+            }],
+            schedules: vec![],
+        }
+    }
+
+    #[test]
+    fn station_history_schedule_commit_reopen_and_revision_cas_share_station_generation() {
+        let root = root();
+        let (_snapshot, registry) = fixture();
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        let initial = store
+            .commit(
+                "generation-1",
+                None,
+                &fixture().0,
+                "test-engineer",
+                &registry,
+            )
+            .unwrap();
+        assert_eq!(initial.transaction_id, "generation-1");
+
+        let first = sample_station_services(1);
+        let committed = store
+            .save_station_services(
+                "generation-2",
+                "generation-1",
+                "p",
+                "a",
+                None,
+                first.clone(),
+                "test-engineer",
+                &registry,
+            )
+            .unwrap();
+        assert_eq!(committed.transaction_id, "generation-2");
+        assert!(committed
+            .resources
+            .contains_key(&station_services_resource_id("p", "a", "s")));
+
+        let reopened = TransactionalEngineeringStore::open(&root).unwrap();
+        let (generation, loaded, _) = reopened.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-2");
+        assert_eq!(loaded.station_services, vec![first]);
+
+        let mut second = sample_station_services(2);
+        second.histories[0].enabled = false;
+        reopened
+            .save_station_services(
+                "generation-3",
+                "generation-2",
+                "p",
+                "a",
+                Some(1),
+                second.clone(),
+                "test-engineer",
+                &registry,
+            )
+            .unwrap();
+        let (generation, loaded, _) = reopened.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-3");
+        assert_eq!(loaded.station_services, vec![second]);
+
+        assert!(matches!(
+            reopened.save_station_services(
+                "generation-4",
+                "generation-2",
+                "p",
+                "a",
+                Some(1),
+                sample_station_services(2),
+                "test-engineer",
+                &registry,
+            ),
+            Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
+        ));
+        assert_eq!(
+            reopened.load_current(&registry).unwrap().unwrap().0,
+            "generation-3"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_station_history_reference_blocks_entire_manifest_generation() {
+        let root = root();
+        let (_snapshot, registry) = fixture();
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit(
+                "generation-1",
+                None,
+                &fixture().0,
+                "test-engineer",
+                &registry,
+            )
+            .unwrap();
+        let mut invalid = sample_station_services(1);
+        invalid.histories[0].source_point_id = "point-from-another-station".into();
+        assert!(matches!(
+            store.save_station_services(
+                "generation-2",
+                "generation-1",
+                "p",
+                "a",
+                None,
+                invalid,
+                "test-engineer",
+                &registry,
+            ),
+            Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
+        ));
+        assert_eq!(
+            store.load_current(&registry).unwrap().unwrap().0,
+            "generation-1"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
 }
