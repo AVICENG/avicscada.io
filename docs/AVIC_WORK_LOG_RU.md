@@ -80,3 +80,15 @@
 - Проверка main HEAD после документальных изменений: `18b4d57ac522dafa8ab00564ba843f35b49d33c4`.
 - Границы проверки: это документальная защита процесса, не CI/кодовая реализация; branch heads профильных веток и состояние всех PR/CI в рамках этого изменения не пересчитывались. Не повышать readiness.
 - Следующий обязательный шаг перед кодовой задачей: выполнить checkpoint по `AVIC_SESSION_CONTROL_RU.md` для выбранной профильной ветки и актуального PR/CI.
+
+
+## 2026-12-14 — Workbench live Point selection and Rust identity
+
+- Продолжение PR #270, ветка `fix/niagara-web-pages-station-tree-validation-v2`; изменения не влиты в `main`.
+- Исходная проверка CI run `49231708173` на HEAD `55d05126ce7df48969ec4617714afed310fbd2c6`: первый browser race test PASS; второй тест обнаружил два связанных дефекта Property Sheet — при повторном открытии проекта runtime snapshot очищался и при выборе Point повторно не запрашивался; canonical Rust Point ID не показывался отдельно от полного Navigator Node ID.
+- В `web/engineering-tree/tree.js` добавлен ленивый запрос Station Runtime snapshot при выборе Point, если snapshot отсутствует в кэше. Ответ применяется только при совпадении view epoch, selection epoch, project и selected node; обновляются live значения в дереве и Property Sheet.
+- В `web/engineering-tree/property-sheet.js` добавлено явное поле `Rust Point ID` с каноническим идентификатором из Point node ID.
+- Commits: tree runtime selection `80536e92cdfa15f16681784e94fffc7d78d6f8be`; Point identity `d44f24c54ef4c752276c4055e4ca10f8a2d5fbd6`. Текущий PR head при записи: `d44f24c54ef4c752276c4055e4ca10f8a2d5fbd6`.
+- CI на exact HEAD `d44f24c54ef4c752276c4055e4ca10f8a2d5fbd6`: Architecture Gate run `49233307447` PASS; HTML5 Engineering Tree runs `49233303432` (push) и `49233307493` (pull_request) ещё выполняются; Rust-only Release Guard, Modbus TCP/RTU и BACnet/IP workflows также выполняются. Это не является полным CI PASS.
+- Readiness не повышалась. Отдельно: browser fixture проверяет UI/runtime API contract и native simulator response; не доказывает production C Worker → Rust Station Runtime admission.
+- Next: дождаться HTML5 CI на exact HEAD, разобрать результат; затем проверить оставшиеся Rust/worker gates и обновить PR summary. Не вливать PR до полного требуемого набора PASS.
