@@ -715,7 +715,7 @@ static json_t *discover_installations(worker_t *worker, unsigned timeout_ms)
         }
         if (duplicate) continue;
         if (!make_uuid(observation_id)) goto failed;
-        json_t *item = json_pack("{s:s,s:s,s:s,s:s,s:I,s:i,s:o}",
+        json_t *item = json_pack("{s:s,s:s,s:s,s:s,s:I,s:i,s:O}",
             "id", observation_id,
             "source_driver_id", worker->driver_instance_id,
             "protocol", "knx",
@@ -728,7 +728,7 @@ static json_t *discover_installations(worker_t *worker, unsigned timeout_ms)
             goto failed;
         }
     }
-    result = json_pack("{s:o,s:i,s:i}",
+    result = json_pack("{s:O,s:i,s:i}",
         "observations", observations,
         "count", (int)json_array_size(observations),
         "timeout_ms", (int)timeout_ms);
