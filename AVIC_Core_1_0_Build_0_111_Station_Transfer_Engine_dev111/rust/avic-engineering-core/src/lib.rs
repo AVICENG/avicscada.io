@@ -22,6 +22,7 @@ pub mod project_store;
 pub mod snmp_profile_contract;
 pub mod station_artifact_draft;
 pub mod station_model;
+pub mod station_service_model;
 mod station_tree_api;
 pub mod transaction_manifest;
 pub mod transactional_engineering_store;
