@@ -40,3 +40,30 @@ OWN/Authority/Lease, Artifact Generation, process fencing, IPC framing, telemetr
 - SNMP manifest → `SnmpNetwork` непосредственно под `Station/Networks` → `SnmpDeviceFolder` → profile target devices; SNMP Profile является отдельным дочерним конфигурационным объектом сети с Point Bindings, Tables, Trap и Export.
 
 Это частичная типизированная проекция, а не полная Niagara parity. В частности, BACnet Object hierarchy/typed object properties, точные Workbench Manager actions/editors, полный net-rt network-port/link-layer model, SNMP manager permission matrix и все Modbus manager/editor flows ещё не реализованы. До появления этих моделей и проверок нельзя повышать readiness до ACCEPTED.
+
+
+## 10. Niagara agent/on manager composition connected to Navigator (PR #270)
+
+### Verified source contract
+
+The embedded registry contains five preserved raw Niagara module descriptors and 120 extracted `agent/on` bindings. For BACnet, the exact source records establish:
+
+- `bacnet:BacnetNetwork` → `BacnetDeviceManager` (Workbench) + `BacnetDeviceUxManager` (UX).
+- `bacnet:BacnetDeviceFolder` → the same two managers.
+- Both bindings retain module ID, Niagara module version, manager/class name, source path/blob SHA and original Niagara permission metadata.
+
+### Implemented connection
+
+- Rust `TreeNode` includes an optional exact Niagara component type ID and a list of source-derived manager registrations.
+- BACnet Station projection resolves the two types through `NiagaraAgentRegistry`; it does not infer a type from display names.
+- The HTML5 Inspector renders those registrations and their provenance for the selected node.
+- Regression tests assert composition on both BACnet Network and Device Folder nodes, including both Workbench and UX contributions.
+
+### Strict limits
+
+- A Niagara manager registration is not itself an AVIC action implementation. XML does not disclose method semantics; therefore no menu command is fabricated from a class name.
+- `requiredPermissions` remains source metadata, not an AVIC RBAC grant. Any future command must pass an independent AVIC authorization decision and audit path.
+- This wiring currently covers the exact BACnet Network and Device Folder targets present in the embedded raw-XML corpus. It does not claim that BACnet point/config/export managers are connected to corresponding Station objects, nor that SNMP/Modbus manager mappings have been fully recovered and integrated.
+- Current CI for the latest source commit is queued. Formatting, Rust tests/Clippy, HTML5 checks and Architecture Gate remain **PENDING** until their exact-head conclusions are visible.
+
+**Readiness effect:** no percentage increase. The work closes one concrete source-to-Rust-to-HTML metadata integration gap; functional Niagara manager actions, editors and permission-enforced operations remain open work.
