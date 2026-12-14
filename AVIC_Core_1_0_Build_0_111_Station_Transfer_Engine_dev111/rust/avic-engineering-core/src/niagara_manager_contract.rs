@@ -500,6 +500,22 @@ impl ProtocolManagerRegistry {
             })
             .collect()
     }
+
+    pub fn operation_names_for_target(&self, component_type_id: &str) -> Vec<&'static str> {
+        let mut operations = BTreeSet::new();
+        for manager in self.managers_for_target(component_type_id) {
+            operations.extend(manager.operations.iter().copied());
+        }
+        operations
+            .into_iter()
+            .map(|operation| match operation {
+                ManagerOperation::Discover => "discover",
+                ManagerOperation::WhoHas => "who_has",
+                ManagerOperation::SynchronizeDeviceClock => "synchronize_device_clock",
+                ManagerOperation::ChangeDeviceIdentity => "change_device_identity",
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
