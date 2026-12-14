@@ -665,7 +665,10 @@ static json_t *discover_installations(worker_t *worker, unsigned timeout_ms)
     memset(&membership, 0, sizeof(membership));
     membership.imr_multiaddr = multicast_endpoint.sin_addr;
     memcpy(&membership.imr_interface, local_ip, sizeof(local_ip));
-    if (setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP,
+    if (setsockopt(fd, IPPROTO_IP, IP_MULTICAST_IF,
+            (const char *)&membership.imr_interface,
+            (int)sizeof(membership.imr_interface)) == SOCKET_ERROR ||
+        setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP,
             (const char *)&membership, (int)sizeof(membership)) == SOCKET_ERROR)
         goto failed;
     if (avic_knx_search_request_encode(multicast_ip, ntohs(local_endpoint.sin_port),
