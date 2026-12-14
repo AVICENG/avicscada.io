@@ -387,6 +387,7 @@ impl TreeIndex {
                 Some(TreeNodeKind::BacnetDeviceFolder),
                 "Devices",
             ),
+            "modbus" => (TreeNodeKind::ModbusNetwork, None, ""),
             "snmp" => (
                 TreeNodeKind::SnmpNetwork,
                 Some(TreeNodeKind::SnmpDeviceFolder),
@@ -876,6 +877,7 @@ fn make_node(
             | TreeNodeKind::Station
             | TreeNodeKind::Network
             | TreeNodeKind::BacnetNetwork
+            | TreeNodeKind::ModbusNetwork
             | TreeNodeKind::SnmpNetwork
             | TreeNodeKind::ModbusAsyncNetwork
             | TreeNodeKind::DriverInstance
@@ -1715,6 +1717,23 @@ mod tests {
         };
         let driver_id =
             "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a";
+        let network_nodes = children_with_station_web_applications_and_modbus_profiles(
+            &project,
+            &[station.clone()],
+            &[],
+            &[profile.clone()],
+            &TreeQuery {
+                parent_id: "application/scada-a/station/station-a/networks".into(),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert!(network_nodes
+            .nodes
+            .iter()
+            .any(|node| node.node_id == driver_id && node.kind == TreeNodeKind::ModbusNetwork));
+
         let profile_id = format!("{driver_id}/modbus-profile");
         let profile_children = children_with_station_web_applications_and_modbus_profiles(
             &project,
