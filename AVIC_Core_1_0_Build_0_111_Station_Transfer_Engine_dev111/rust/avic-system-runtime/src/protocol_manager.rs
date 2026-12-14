@@ -19,6 +19,7 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProtocolManagerId {
     BacnetDevice,
+    BacnetConfig,
     ModbusTcpDevice,
     ModbusRtuDevice,
     KnxDevice,
@@ -28,6 +29,7 @@ impl ProtocolManagerId {
     pub const fn stable_id(self) -> &'static str {
         match self {
             Self::BacnetDevice => "avic.bacnet.device-manager",
+            Self::BacnetConfig => "avic.bacnet.config-manager",
             Self::ModbusTcpDevice => "avic.modbus-tcp.device-manager",
             Self::ModbusRtuDevice => "avic.modbus-async.device-manager",
             Self::KnxDevice => "avic.knx.device-manager",
@@ -533,7 +535,7 @@ fn build_bacnet_config_read_payload(
     manager: ProtocolManagerId,
     request: &BacnetConfigReadRequest,
 ) -> Result<Value, ProtocolManagerError> {
-    if manager != ProtocolManagerId::BacnetDevice
+    if manager != ProtocolManagerId::BacnetConfig
         || request.host.trim().is_empty()
         || request.host.len() > 253
         || request.device_instance > 4_194_303
@@ -571,7 +573,7 @@ pub fn read_bacnet_config_property(
     if worker_id.trim().is_empty() || worker_id.len() > 128 {
         return Err(ProtocolManagerError::InvalidPointReadRequest);
     }
-    let payload = build_bacnet_config_read_payload(ProtocolManagerId::BacnetDevice, &request)?;
+    let payload = build_bacnet_config_read_payload(ProtocolManagerId::BacnetConfig, &request)?;
     let frame = supervisor
         .request_worker_command(worker_id, "read", payload, timeout)
         .map_err(ProtocolManagerError::Worker)?;
@@ -787,8 +789,12 @@ mod tests {
             array_index: Some(1),
             timeout_ms: 1_000,
         };
+        assert_eq!(
+            ProtocolManagerId::BacnetConfig.stable_id(),
+            "avic.bacnet.config-manager"
+        );
         let payload =
-            build_bacnet_config_read_payload(ProtocolManagerId::BacnetDevice, &request).unwrap();
+            build_bacnet_config_read_payload(ProtocolManagerId::BacnetConfig, &request).unwrap();
         assert_eq!(payload["purpose"], "config");
         assert_eq!(payload["property_id"], 76);
         assert_eq!(payload["array_index"], 1);
