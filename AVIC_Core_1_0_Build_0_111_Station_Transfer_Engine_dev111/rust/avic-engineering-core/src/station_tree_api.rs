@@ -7,11 +7,11 @@
 use crate::modbus_profile_contract::{ModbusDriverProfile, ModbusDriverProfileDocument};
 use crate::project_model::{Application, FbdPage, SystemProject};
 use crate::snmp_profile_contract::SnmpDriverProfileDocument;
-use crate::station_service_model::{validate_station_services, StationServicesDocument};
 use crate::station_model::{
     validate_station_document, Device, DiscoveryObservation, DriverInstance, Network, Point,
     PointOwner, Station, StationDomainDocument, StationModelError,
 };
+use crate::station_service_model::{validate_station_services, StationServicesDocument};
 use crate::tree_api::{
     ConfigState, TreeCapability, TreeError, TreeNode, TreeNodeKind, TreePage, TreeQuery,
     MAX_PAGE_SIZE,
@@ -610,9 +610,7 @@ impl TreeIndex {
             let driver_component_type = match &profile.profile {
                 ModbusDriverProfile::TcpDevice => Some("modbusTcp:ModbusTcpNetwork"),
                 ModbusDriverProfile::TcpGateway => Some("modbusTcp:ModbusTcpGateway"),
-                ModbusDriverProfile::TcpSlave => {
-                    Some("modbusTcpSlave:ModbusTcpSlaveNetwork")
-                }
+                ModbusDriverProfile::TcpSlave => Some("modbusTcpSlave:ModbusTcpSlaveNetwork"),
                 ModbusDriverProfile::Slave => Some("modbusSlave:ModbusSlaveNetwork"),
                 ModbusDriverProfile::Client { .. }
                 | ModbusDriverProfile::Server { .. }
@@ -637,12 +635,17 @@ impl TreeIndex {
             };
             if let Some((device_type, folder_type)) = point_component_types {
                 for network in &station.networks {
-                    for driver in network.drivers.iter().filter(|driver| driver.id == profile.driver_id) {
+                    for driver in network
+                        .drivers
+                        .iter()
+                        .filter(|driver| driver.id == profile.driver_id)
+                    {
                         for device in &driver.devices {
-                            let device_node_id = format!(
-                                "application/{}/station/{}/networks/network/{}/driver/{}/device/{}",
-                                profile.application_id, station.id, network.id, driver.id, device.id
-                            );
+                            let device_node_id =
+                                format!(
+                                    "application/{}/station/{}/networks/network/{}/driver/{}/device/{}",
+                                    profile.application_id, station.id, network.id, driver.id, device.id
+                                );
                             if let Some(device_node) = self.nodes.get_mut(&device_node_id) {
                                 attach_niagara_extensions(device_node, device_type);
                             }
@@ -752,10 +755,7 @@ impl TreeIndex {
                         project.revision,
                         ConfigState::Configured,
                     );
-                    attach_niagara_extensions(
-                        &mut network_node,
-                        "modbusAsync:ModbusAsyncNetwork",
-                    );
+                    attach_niagara_extensions(&mut network_node, "modbusAsync:ModbusAsyncNetwork");
                     self.add(network_node);
                     let mut device_folder = make_node(
                         format!("{network_id}/devices"),
@@ -967,9 +967,12 @@ impl TreeIndex {
                 services.station_id.as_str(),
             );
             if !seen_stations.insert(scope) {
-                return Err(TreeError::InvalidStationDocument(StationModelError::InvalidId(
-                    format!("duplicate Station services document for {}", services.station_id),
-                )));
+                return Err(TreeError::InvalidStationDocument(
+                    StationModelError::InvalidId(format!(
+                        "duplicate Station services document for {}",
+                        services.station_id
+                    )),
+                ));
             }
             let document = station_documents
                 .iter()
@@ -996,9 +999,12 @@ impl TreeIndex {
                 services.application_id, services.station_id
             );
             if !self.nodes.contains_key(&station_id) {
-                return Err(TreeError::InvalidStationDocument(StationModelError::InvalidId(
-                    format!("Station services target is missing: {}", services.station_id),
-                )));
+                return Err(TreeError::InvalidStationDocument(
+                    StationModelError::InvalidId(format!(
+                        "Station services target is missing: {}",
+                        services.station_id
+                    )),
+                ));
             }
             if let Some(node) = self.nodes.get_mut(&station_id) {
                 node.has_children = true;
@@ -1170,8 +1176,13 @@ fn attach_niagara_extensions(node: &mut TreeNode, component_type_id: &str) {
     let avic_registry = crate::niagara_manager_contract::ProtocolManagerRegistry::embedded()
         .expect("embedded AVIC protocol manager catalog must validate");
     for manager in avic_registry.managers_for_target(component_type_id) {
-        if !node.avic_manager_ids.iter().any(|id| id == manager.avic_manager_id) {
-            node.avic_manager_ids.push(manager.avic_manager_id.to_owned());
+        if !node
+            .avic_manager_ids
+            .iter()
+            .any(|id| id == manager.avic_manager_id)
+        {
+            node.avic_manager_ids
+                .push(manager.avic_manager_id.to_owned());
         }
     }
     let additions: Vec<crate::tree_api::NiagaraTreeExtension> = registry
@@ -1577,17 +1588,35 @@ pub fn children_with_station_web_applications_protocol_profiles_and_services(
         return Err(TreeError::InvalidPageSize);
     }
     let index = build_index_with_web_applications_protocol_profiles_and_station_services(
-        project, station_documents, web_applications, modbus_profiles, snmp_profiles,
+        project,
+        station_documents,
+        web_applications,
+        modbus_profiles,
+        snmp_profiles,
         station_services,
     )?;
     if !index.nodes.contains_key(&query.parent_id) {
         return Err(TreeError::UnknownNode(query.parent_id.clone()));
     }
-    let ids = index.children.get(&query.parent_id).cloned().unwrap_or_default();
+    let ids = index
+        .children
+        .get(&query.parent_id)
+        .cloned()
+        .unwrap_or_default();
     let total = ids.len();
-    let nodes = ids.iter().skip(query.offset).take(query.limit)
-        .filter_map(|id| index.nodes.get(id).cloned()).collect();
-    Ok(TreePage { parent_id: query.parent_id.clone(), offset: query.offset, limit: query.limit, total, nodes })
+    let nodes = ids
+        .iter()
+        .skip(query.offset)
+        .take(query.limit)
+        .filter_map(|id| index.nodes.get(id).cloned())
+        .collect();
+    Ok(TreePage {
+        parent_id: query.parent_id.clone(),
+        offset: query.offset,
+        limit: query.limit,
+        total,
+        nodes,
+    })
 }
 
 /// Search persisted protocol profiles and Station services in the unified tree.
@@ -1612,10 +1641,16 @@ pub fn search_with_station_web_applications_protocol_profiles_and_services(
         project, station_documents, web_applications, modbus_profiles, snmp_profiles,
         station_services,
     )?;
-    Ok(index.nodes.values()
-        .filter(|node| node.display_name.to_lowercase().contains(&needle)
-            || node.node_id.to_lowercase().contains(&needle))
-        .take(limit).cloned().collect())
+    Ok(index
+        .nodes
+        .values()
+        .filter(|node| {
+            node.display_name.to_lowercase().contains(&needle)
+                || node.node_id.to_lowercase().contains(&needle)
+        })
+        .take(limit)
+        .cloned()
+        .collect())
 }
 
 /// Return root-first breadcrumbs for protocol profiles and Station services.
@@ -1635,7 +1670,9 @@ pub fn breadcrumbs_with_station_web_applications_protocol_profiles_and_services(
     let mut path = Vec::new();
     let mut current = node_id;
     loop {
-        let item = index.nodes.get(current)
+        let item = index
+            .nodes
+            .get(current)
             .ok_or_else(|| TreeError::UnknownNode(current.into()))?;
         path.push(item.clone());
         match item.parent_id.as_deref() {
@@ -2152,32 +2189,69 @@ mod tests {
             node.node_id == services_id && node.kind == TreeNodeKind::StationServicesFolder
         }));
 
-        let service_children = children_with_station_web_applications_protocol_profiles_and_services(
-            &project, std::slice::from_ref(&station), &[], &[], &[],
-            std::slice::from_ref(&services),
-            &TreeQuery { parent_id: services_id.clone(), offset: 0, limit: 50 },
-        ).unwrap();
-        assert!(service_children.nodes.iter().any(|node| node.kind == TreeNodeKind::HistoryServicesFolder));
-        assert!(service_children.nodes.iter().any(|node| node.kind == TreeNodeKind::ScheduleServicesFolder));
+        let service_children =
+            children_with_station_web_applications_protocol_profiles_and_services(
+                &project,
+                std::slice::from_ref(&station),
+                &[],
+                &[],
+                &[],
+                std::slice::from_ref(&services),
+                &TreeQuery {
+                    parent_id: services_id.clone(),
+                    offset: 0,
+                    limit: 50,
+                },
+            )
+            .unwrap();
+        assert!(service_children
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::HistoryServicesFolder));
+        assert!(service_children
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::ScheduleServicesFolder));
 
         let history_path = format!("{services_id}/histories/history/supply-air-history");
         let schedule_path = format!("{services_id}/schedules/schedule/occupied-schedule");
         let history = children_with_station_web_applications_protocol_profiles_and_services(
-            &project, std::slice::from_ref(&station), &[], &[], &[],
+            &project,
+            std::slice::from_ref(&station),
+            &[],
+            &[],
+            &[],
             std::slice::from_ref(&services),
-            &TreeQuery { parent_id: format!("{services_id}/histories"), offset: 0, limit: 50 },
-        ).unwrap();
+            &TreeQuery {
+                parent_id: format!("{services_id}/histories"),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
         assert!(history.nodes.iter().any(|node| node.node_id == history_path
             && node.kind == TreeNodeKind::HistoryConfig
             && node.display_name == "Supply Air History"));
         let schedule = children_with_station_web_applications_protocol_profiles_and_services(
-            &project, &[station], &[], &[], &[],
+            &project,
+            &[station],
+            &[],
+            &[],
+            &[],
             std::slice::from_ref(&services),
-            &TreeQuery { parent_id: format!("{services_id}/schedules"), offset: 0, limit: 50 },
-        ).unwrap();
-        assert!(schedule.nodes.iter().any(|node| node.node_id == schedule_path
-            && node.kind == TreeNodeKind::ScheduleConfig
-            && node.display_name == "Occupied Schedule"));
+            &TreeQuery {
+                parent_id: format!("{services_id}/schedules"),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert!(schedule
+            .nodes
+            .iter()
+            .any(|node| node.node_id == schedule_path
+                && node.kind == TreeNodeKind::ScheduleConfig
+                && node.display_name == "Occupied Schedule"));
     }
 
     #[test]
@@ -2492,7 +2566,9 @@ mod tests {
             Some("bacnet:BacnetPointDeviceExt")
         );
         assert!(device_managers.contains("BacnetPointManager"));
-        assert!(device.avic_manager_ids.contains(&"avic.bacnet.point-manager".to_owned()));
+        assert!(device
+            .avic_manager_ids
+            .contains(&"avic.bacnet.point-manager".to_owned()));
         assert!(device_managers.contains("BacnetPointUxManager"));
         assert!(device_managers.contains("BacnetConfigManager"));
         assert!(device
@@ -2525,7 +2601,9 @@ mod tests {
             .map(|extension| extension.manager_name.as_str())
             .collect();
         assert!(folder_managers.contains("BacnetPointManager"));
-        assert!(point_folder.avic_manager_ids.contains(&"avic.bacnet.point-manager".to_owned()));
+        assert!(point_folder
+            .avic_manager_ids
+            .contains(&"avic.bacnet.point-manager".to_owned()));
         assert!(folder_managers.contains("BacnetPointUxManager"));
         assert!(point_folder
             .niagara_component_type_ids
