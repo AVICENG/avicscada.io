@@ -356,6 +356,10 @@ impl TreeIndex {
         }
     }
 
+    // Project, Application, Station, Network and Driver remain separate
+    // canonical scopes; parent and identity_parent intentionally differ because
+    // Navigator hides the generic transport grouping.
+    #[allow(clippy::too_many_arguments)]
     fn add_driver(
         &mut self,
         project: &SystemProject,
@@ -2141,7 +2145,7 @@ mod tests {
                 &project,
                 std::slice::from_ref(&station),
                 &TreeQuery {
-                    parent_id: driver_id.into(),
+                    parent_id: format!("{driver_id}/devices"),
                     offset: 0,
                     limit: 20,
                 },
