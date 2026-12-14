@@ -944,6 +944,7 @@ fn make_node(
     }
     TreeNode {
         niagara_component_type_id: None,
+        niagara_component_type_ids: Vec::new(),
         niagara_extensions: Vec::new(),
         node_id,
         parent_id,
