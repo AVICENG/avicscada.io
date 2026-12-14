@@ -1700,8 +1700,9 @@ fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
 
 fn discovery_observation_protocol_for_driver(driver_id: &str) -> Option<&'static str> {
     match driver_id {
+        // The current C Worker implements bounded Modbus discovery only.
+        // BACnet/IP Who-Is must not be routed through its Modbus handler.
         "modbus-tcp" | "modbus-rtu" => Some("modbus"),
-        "bacnet-ip" => Some("bacnet"),
         _ => None,
     }
 }
@@ -2298,6 +2299,14 @@ mod tests {
     }
 
     #[test]
+    fn discovery_worker_protocol_mapping_excludes_unimplemented_bacnet_who_is() {
+        assert_eq!(discovery_observation_protocol_for_driver("modbus-tcp"), Some("modbus"));
+        assert_eq!(discovery_observation_protocol_for_driver("modbus-rtu"), Some("modbus"));
+        assert_eq!(discovery_observation_protocol_for_driver("bacnet-ip"), None);
+        assert_eq!(discovery_observation_protocol_for_driver("snmp"), None);
+    }
+
+    #[test]
     fn v2_discovery_accepts_only_bounded_protocol_probe_payloads() {
         let valid = serde_json::json!({
             "contract": HOST_CONTROL_CONTRACT,
@@ -2558,9 +2567,11 @@ impl HostControlRequest {
                                 .and_then(|trusted| trusted.profile(&record.prepared.profile_id))
                                 .map(|profile| profile.device_origin())
                                 .unwrap_or(DeviceOrigin::Unknown);
-                            let expected_protocol = discovery_observation_protocol_for_driver(
+                            let Some(expected_protocol) = discovery_observation_protocol_for_driver(
                                 &record.prepared.spec.expected_identity.driver_id,
-                            );
+                            ) else {
+                                return Err("driver_discovery_not_supported_by_worker");
+                            };
                             let worker_id = record.prepared.spec.id.clone();
                             match supervisor.status(&worker_id) {
                                 Ok(status) if status.state == crate::WorkerState::Running => {
@@ -2582,8 +2593,7 @@ impl HostControlRequest {
                                                             .ok_or("driver_discovery_observations_missing");
                                                         match observations {
                                                             Ok(observations) if observations.len() <= 256 => {
-                                                                let valid = expected_protocol.is_some_and(|expected_protocol| {
-                                                                    observations.iter().all(|observation| {
+                                                                let valid = observations.iter().all(|observation| {
                                                                         observation.as_object().is_some_and(|object| {
                                                                             object.len() == 7
                                                                                 && object.get("id").and_then(Value::as_str).is_some_and(|value| !value.is_empty())
@@ -2594,8 +2604,7 @@ impl HostControlRequest {
                                                                                 && object.get("confidence_basis_points").and_then(Value::as_u64).is_some_and(|value| value <= 10_000)
                                                                                 && object.get("identity_evidence").and_then(Value::as_array).is_some()
                                                                         })
-                                                                    })
-                                                                });
+                                                                    });
                                                                 if valid {
                                                                     match stamp_discovery_observation_origin(observations, device_origin) {
                                                                         Ok(trusted_observations) => Ok(serde_json::json!({
