@@ -1133,7 +1133,11 @@ pub fn search_with_station_web_applications_and_protocol_profiles(
         return Ok(vec![]);
     }
     let index = build_index_with_web_applications_and_protocol_profiles(
-        project, station_documents, web_applications, modbus_profiles, snmp_profiles,
+        project,
+        station_documents,
+        web_applications,
+        modbus_profiles,
+        snmp_profiles,
     )?;
     Ok(index
         .nodes
@@ -1157,7 +1161,11 @@ pub fn breadcrumbs_with_station_web_applications_and_protocol_profiles(
     node_id: &str,
 ) -> Result<Vec<TreeNode>, TreeError> {
     let index = build_index_with_web_applications_and_protocol_profiles(
-        project, station_documents, web_applications, modbus_profiles, snmp_profiles,
+        project,
+        station_documents,
+        web_applications,
+        modbus_profiles,
+        snmp_profiles,
     )?;
     let mut path = Vec::new();
     let mut current = node_id;
