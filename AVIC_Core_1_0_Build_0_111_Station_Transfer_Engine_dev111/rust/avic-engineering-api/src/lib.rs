@@ -2351,12 +2351,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn authenticated_engineer_can_read_persisted_modbus_simulator_point_under_device() {
+    async fn authenticated_engineer_can_read_persisted_modbus_simulator_point_under_device_points_folder() {
         let (app, _root) = fixture_router();
         let response = authorized(app)
             .oneshot(
                 HttpRequest::builder()
-                    .uri("/api/v1/projects/site-a/tree/children?parent_id=application%2Fscada-app%2Fstation%2Fstation-a%2Fnetworks%2Fnetwork%2Fnetwork-modbus%2Fdriver%2Fdriver-modbus%2Fdevice%2Fdevice-simulator")
+                    .uri("/api/v1/projects/site-a/tree/children?parent_id=application%2Fscada-app%2Fstation%2Fstation-a%2Fnetworks%2Fnetwork%2Fnetwork-modbus%2Fdriver%2Fdriver-modbus%2Fdevice%2Fdevice-simulator%2Fpoints")
                     .body(Body::empty())
                     .unwrap(),
             )
