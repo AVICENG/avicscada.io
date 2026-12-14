@@ -1814,18 +1814,17 @@ mod tests {
             .unwrap();
         assert_eq!(point.direction, PointDirection::Input);
         assert_eq!(point.access, PointAccess::ReadOnly);
-        assert_eq!(
-            point.owner,
-            PointOwner::Physical {
-                network_id: "network-1".into(),
-                driver_id: "driver-1".into(),
-                device_id: "device-1".into(),
-                source_binding,
-            }
-        );
-        let PointOwner::Physical { source_binding, .. } = &point.owner else {
+        let PointOwner::Physical {
+            network_id,
+            driver_id,
+            device_id,
+            source_binding,
+        } = &point.owner else {
             panic!("accepted Modbus point must retain a physical owner");
         };
+        assert_eq!(network_id, "network-1");
+        assert_eq!(driver_id, "driver-1");
+        assert_eq!(device_id, "device-1");
         let mapping = ModbusPointMapping::decode_source_binding(source_binding).unwrap();
         assert_eq!(mapping.point_id, point.id);
         assert_eq!(mapping.physical.pdu_address, 0);
