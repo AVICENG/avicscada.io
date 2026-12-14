@@ -261,14 +261,12 @@ pub enum ModbusAddressFormat {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModbusAddressSpace {
-    Coil,
-    Status,
-    InputRegister,
-    HoldingRegister,
     /// Niagara considers 0..9999 coil/digital.
     Coil,
     /// Niagara considers 10001..19999 status/digital.
     Status,
+    InputRegister,
+    HoldingRegister,
     /// 10000 and 20000..29999 are valid digital addresses, but are not
     /// classified by Niagara as coil or status.
     DigitalOther,
