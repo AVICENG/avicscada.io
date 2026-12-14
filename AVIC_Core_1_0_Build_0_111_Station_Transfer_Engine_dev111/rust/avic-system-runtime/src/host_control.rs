@@ -2428,6 +2428,14 @@ mod tests {
                 ..
             }
         ));
+
+        let knx = serde_json::json!({ "timeout_ms": 8_000 });
+        validate_discovery_probe(&knx).unwrap();
+        let (manager, request) =
+            protocol_discovery_request_for_driver("knxnet-ip", &knx).unwrap();
+        assert_eq!(manager, ProtocolManagerId::KnxDevice);
+        assert!(matches!(request, DiscoveryRequest::KnxNetIp { timeout_ms: 8_000 }));
+        assert!(validate_discovery_probe(&serde_json::json!({ "timeout_ms": 50_000 })).is_err());
     }
 
     #[test]
