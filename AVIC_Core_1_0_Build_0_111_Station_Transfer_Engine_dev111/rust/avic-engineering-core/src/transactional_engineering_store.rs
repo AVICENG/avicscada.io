@@ -317,8 +317,7 @@ impl TransactionalEngineeringStore {
                 && existing.application_id == write.application_id
                 && existing.station_id == write.services.station_id
         });
-        let actual_revision =
-            existing_index.map(|index| snapshot.station_services[index].revision);
+        let actual_revision = existing_index.map(|index| snapshot.station_services[index].revision);
         if actual_revision != write.expected_service_revision {
             return Err(EngineeringSnapshotStoreError::ServiceRevisionConflict {
                 expected: write.expected_service_revision,
@@ -2495,7 +2494,8 @@ mod tests {
         assert_eq!(initial.transaction_id, "generation-1");
 
         let first = sample_station_services(1);
-        let committed = store.save_station_services(
+        let committed = store
+            .save_station_services(
                 StationServicesWrite {
                     transaction_id: "generation-2".into(),
                     expected_generation: "generation-1".into(),
@@ -2520,7 +2520,8 @@ mod tests {
 
         let mut second = sample_station_services(2);
         second.histories[0].enabled = false;
-        reopened.save_station_services(
+        reopened
+            .save_station_services(
                 StationServicesWrite {
                     transaction_id: "generation-3".into(),
                     expected_generation: "generation-2".into(),
