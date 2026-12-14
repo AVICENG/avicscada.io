@@ -1588,7 +1588,8 @@ mod tests {
     use super::*;
     use crate::modbus_mapping_contract::RegisterSpace;
     use crate::modbus_profile_contract::{
-        ModbusDriverProfile, ModbusRegisterRange, MODBUS_PROFILE_SCHEMA_VERSION,
+        ModbusDriverProfile, ModbusDriverProfileDocument, ModbusRegisterRange,
+        MODBUS_PROFILE_SCHEMA_VERSION,
     };
     use crate::point_binding_store::FbdPointBinding;
     use crate::project_model::{Application, ApplicationKind, ExecutionTarget};
@@ -2067,6 +2068,16 @@ mod tests {
         let root = root();
         let (mut snapshot, registry) = fixture();
         add_modbus_device(&mut snapshot);
+        snapshot.modbus_profiles.push(ModbusDriverProfileDocument {
+            schema_version: MODBUS_PROFILE_SCHEMA_VERSION,
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            driver_revision: 1,
+            revision: 1,
+            profile: ModbusDriverProfile::TcpDevice,
+        });
         let store = TransactionalEngineeringStore::open(&root).unwrap();
         store
             .commit("generation-1", None, &snapshot, "engineer", &registry)
@@ -2131,6 +2142,9 @@ mod tests {
         assert_eq!(device.verified_identity, None);
         assert_eq!(station.networks[0].revision, 2);
         assert_eq!(station.networks[0].drivers[0].revision, 2);
+        assert_eq!(loaded.modbus_profiles.len(), 1);
+        assert_eq!(loaded.modbus_profiles[0].driver_revision, 2);
+        assert_eq!(loaded.modbus_profiles[0].revision, 2);
 
         let tree = crate::engineering_tree_service::EngineeringTreeReadService::new_transactional(
             store.clone(),
