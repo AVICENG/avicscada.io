@@ -140,6 +140,9 @@ fn build_discovery_payload(
             }
             Ok(payload)
         }
+        (ProtocolManagerId::BacnetDevice, DiscoveryRequest::BacnetIp { .. }) => {
+            Err(ProtocolManagerError::InvalidDiscoveryRequest)
+        }
         _ => Err(ProtocolManagerError::UnsupportedManagerRequest),
     }
 }
