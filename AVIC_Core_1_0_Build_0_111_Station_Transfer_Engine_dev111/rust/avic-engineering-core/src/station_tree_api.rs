@@ -569,6 +569,7 @@ fn build_index(
 }
 
 /// Build the canonical Station tree plus persisted Web Application page resources.
+///
 /// Each document is paired with the point/graphic/asset validation context loaded
 /// from the same committed engineering generation. No synthetic pages are created.
 fn build_index_with_web_applications(
@@ -578,41 +579,96 @@ fn build_index_with_web_applications(
 ) -> Result<TreeIndex, TreeError> {
     let mut index = build_index(project, station_documents)?;
     let mut seen_stations = BTreeSet::new();
+
     for (document, context) in web_applications {
-        document.validate(context).map_err(|error| TreeError::InvalidWebApplication(format!("{error:?}")))?;
+        document
+            .validate(context)
+            .map_err(|error| TreeError::InvalidWebApplication(format!("{error:?}")))?;
         if document.station_id != context.station_id {
-            return Err(TreeError::InvalidWebApplication("document/context station mismatch".into()));
+            return Err(TreeError::InvalidWebApplication(
+                "document/context station mismatch".into(),
+            ));
         }
         if !seen_stations.insert(document.station_id.as_str()) {
-            return Err(TreeError::DuplicateWebApplication(document.station_id.clone()));
+            return Err(TreeError::DuplicateWebApplication(
+                document.station_id.clone(),
+            ));
         }
-        let station_node = index.nodes.values().find(|node| node.kind == TreeNodeKind::Station
-            && node.node_id.ends_with(&format!("/station/{}", document.station_id)))
-            .cloned().ok_or_else(|| TreeError::UnknownWebApplicationStation(document.station_id.clone()))?;
+
+        let station_node = index
+            .nodes
+            .values()
+            .find(|node| {
+                node.kind == TreeNodeKind::Station
+                    && node
+                        .node_id
+                        .ends_with(&format!("/station/{}", document.station_id))
+            })
+            .cloned()
+            .ok_or_else(|| {
+                TreeError::UnknownWebApplicationStation(document.station_id.clone())
+            })?;
+
         let graphics_id = format!("{}/graphics", station_node.node_id);
-        index.add(make_node(graphics_id.clone(), Some(station_node.node_id.clone()),
-            TreeNodeKind::GraphicsFolder, "Graphics".into(), !document.nodes.is_empty(),
-            document.revision, project.revision, ConfigState::Structural));
-        let ids: BTreeMap<&str, String> = document.nodes.iter().map(|node| {
-            let segment = match node.kind { WebPageNodeKind::Site => "site", WebPageNodeKind::Folder => "folder", WebPageNodeKind::Page => "page" };
-            (node.id.as_str(), format!("{graphics_id}/{segment}/{}", node.id))
-        }).collect();
+        index.add(make_node(
+            graphics_id.clone(),
+            Some(station_node.node_id.clone()),
+            TreeNodeKind::GraphicsFolder,
+            "Graphics".into(),
+            !document.nodes.is_empty(),
+            document.revision,
+            project.revision,
+            ConfigState::Structural,
+        ));
+
+        let ids: BTreeMap<&str, String> = document
+            .nodes
+            .iter()
+            .map(|node| {
+                let segment = match node.kind {
+                    WebPageNodeKind::Site => "site",
+                    WebPageNodeKind::Folder => "folder",
+                    WebPageNodeKind::Page => "page",
+                };
+                (
+                    node.id.as_str(),
+                    format!("{graphics_id}/{segment}/{}", node.id),
+                )
+            })
+            .collect();
+
         for node in &document.nodes {
             let id = ids[node.id.as_str()].clone();
             let parent_id = match &node.parent_id {
                 Some(parent) => ids.get(parent.as_str()).cloned(),
                 None => Some(graphics_id.clone()),
-            }.ok_or_else(|| TreeError::InvalidWebApplication(format!("missing parent for {}", node.id)))?;
-            let has_children = document.nodes.iter().any(|child| child.parent_id.as_deref() == Some(node.id.as_str()));
+            }
+            .ok_or_else(|| {
+                TreeError::InvalidWebApplication(format!("missing parent for {}", node.id))
+            })?;
+            let has_children = document
+                .nodes
+                .iter()
+                .any(|child| child.parent_id.as_deref() == Some(node.id.as_str()));
             let (kind, state) = match node.kind {
                 WebPageNodeKind::Site => (TreeNodeKind::WebSite, ConfigState::Configured),
                 WebPageNodeKind::Folder => (TreeNodeKind::WebFolder, ConfigState::Structural),
                 WebPageNodeKind::Page => (TreeNodeKind::WebPage, ConfigState::Configured),
             };
-            index.add(make_node(id, Some(parent_id), kind, node.name.clone(), has_children,
-                node.revision, project.revision, state));
+
+            index.add(make_node(
+                id,
+                Some(parent_id),
+                kind,
+                node.name.clone(),
+                has_children,
+                node.revision,
+                project.revision,
+                state,
+            ));
         }
     }
+
     index.finish();
     Ok(index)
 }
@@ -624,13 +680,35 @@ pub fn children_with_station_and_web_applications(
     web_applications: &[(WebApplicationDocument, PageValidationContext)],
     query: &TreeQuery,
 ) -> Result<TreePage, TreeError> {
-    if query.limit == 0 || query.limit > MAX_PAGE_SIZE { return Err(TreeError::InvalidPageSize); }
-    let index = build_index_with_web_applications(project, station_documents, web_applications)?;
-    if !index.nodes.contains_key(&query.parent_id) { return Err(TreeError::UnknownNode(query.parent_id.clone())); }
-    let ids = index.children.get(&query.parent_id).cloned().unwrap_or_default();
+    if query.limit == 0 || query.limit > MAX_PAGE_SIZE {
+        return Err(TreeError::InvalidPageSize);
+    }
+    let index =
+        build_index_with_web_applications(project, station_documents, web_applications)?;
+    if !index.nodes.contains_key(&query.parent_id) {
+        return Err(TreeError::UnknownNode(query.parent_id.clone()));
+    }
+
+    let ids = index
+        .children
+        .get(&query.parent_id)
+        .cloned()
+        .unwrap_or_default();
     let total = ids.len();
-    let nodes = ids.iter().skip(query.offset).take(query.limit).filter_map(|id| index.nodes.get(id).cloned()).collect();
-    Ok(TreePage { parent_id: query.parent_id.clone(), offset: query.offset, limit: query.limit, total, nodes })
+    let nodes = ids
+        .iter()
+        .skip(query.offset)
+        .take(query.limit)
+        .filter_map(|id| index.nodes.get(id).cloned())
+        .collect();
+
+    Ok(TreePage {
+        parent_id: query.parent_id.clone(),
+        offset: query.offset,
+        limit: query.limit,
+        total,
+        nodes,
+    })
 }
 
 /// Search canonical Station and Web Application resources in one tree index.
@@ -641,12 +719,26 @@ pub fn search_with_station_and_web_applications(
     text: &str,
     limit: usize,
 ) -> Result<Vec<TreeNode>, TreeError> {
-    if limit == 0 || limit > MAX_PAGE_SIZE { return Err(TreeError::InvalidPageSize); }
+    if limit == 0 || limit > MAX_PAGE_SIZE {
+        return Err(TreeError::InvalidPageSize);
+    }
     let needle = text.trim().to_lowercase();
-    if needle.is_empty() { return Ok(vec![]); }
-    let index = build_index_with_web_applications(project, station_documents, web_applications)?;
-    Ok(index.nodes.values().filter(|node| node.display_name.to_lowercase().contains(&needle)
-        || node.node_id.to_lowercase().contains(&needle)).take(limit).cloned().collect())
+    if needle.is_empty() {
+        return Ok(vec![]);
+    }
+
+    let index =
+        build_index_with_web_applications(project, station_documents, web_applications)?;
+    Ok(index
+        .nodes
+        .values()
+        .filter(|node| {
+            node.display_name.to_lowercase().contains(&needle)
+                || node.node_id.to_lowercase().contains(&needle)
+        })
+        .take(limit)
+        .cloned()
+        .collect())
 }
 
 /// Return root-first breadcrumbs for a page in the unified Station tree.
@@ -656,14 +748,25 @@ pub fn breadcrumbs_with_station_and_web_applications(
     web_applications: &[(WebApplicationDocument, PageValidationContext)],
     node_id: &str,
 ) -> Result<Vec<TreeNode>, TreeError> {
-    let index = build_index_with_web_applications(project, station_documents, web_applications)?;
-    let mut path = Vec::new(); let mut current = node_id;
+    let index =
+        build_index_with_web_applications(project, station_documents, web_applications)?;
+    let mut path = Vec::new();
+    let mut current = node_id;
+
     loop {
-        let item = index.nodes.get(current).ok_or_else(|| TreeError::UnknownNode(current.into()))?;
+        let item = index
+            .nodes
+            .get(current)
+            .ok_or_else(|| TreeError::UnknownNode(current.into()))?;
         path.push(item.clone());
-        match item.parent_id.as_deref() { Some(parent) => current = parent, None => break }
+        match item.parent_id.as_deref() {
+            Some(parent) => current = parent,
+            None => break,
+        }
     }
-    path.reverse(); Ok(path)
+
+    path.reverse();
+    Ok(path)
 }
 
 /// Return one bounded page of direct children in the full Project/Station tree.
