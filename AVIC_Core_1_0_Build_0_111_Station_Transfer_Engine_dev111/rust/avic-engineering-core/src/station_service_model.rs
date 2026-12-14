@@ -94,7 +94,12 @@ pub struct WeeklyPeriod {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "value", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
 pub enum ScheduleValue {
     Bool(bool),
     Signed(i64),
@@ -123,7 +128,10 @@ pub enum StationServicesError {
     EmptyScheduleTargets(String),
     DuplicateScheduleTarget(String),
     ScheduleTargetNotWritable(String),
-    ScheduleValueTypeMismatch { schedule_id: String, point_id: String },
+    ScheduleValueTypeMismatch {
+        schedule_id: String,
+        point_id: String,
+    },
     TooManyWeeklyPeriods(String),
     InvalidWeekday(String),
     InvalidWeeklyTime(String),
@@ -138,7 +146,9 @@ pub fn validate_station_services(
     services: &StationServicesDocument,
 ) -> Result<(), StationServicesError> {
     if services.schema_version != STATION_SERVICES_SCHEMA_VERSION {
-        return Err(StationServicesError::UnsupportedSchema(services.schema_version));
+        return Err(StationServicesError::UnsupportedSchema(
+            services.schema_version,
+        ));
     }
     if !valid_id(&services.project_id)
         || !valid_id(&services.application_id)
@@ -175,7 +185,10 @@ pub fn validate_station_services(
         let point = points
             .get(history.source_point_id.as_str())
             .ok_or_else(|| StationServicesError::UnknownPoint(history.source_point_id.clone()))?;
-        if !matches!(&point.owner, PointOwner::Physical { .. } | PointOwner::Virtual) {
+        if !matches!(
+            &point.owner,
+            PointOwner::Physical { .. } | PointOwner::Virtual
+        ) {
             return Err(StationServicesError::HistoryPointMustBePhysicalOrVirtual(
                 history.id.clone(),
             ));
@@ -202,21 +215,32 @@ pub fn validate_station_services(
     for schedule in &services.schedules {
         validate_identity(&mut ids, &schedule.id, &schedule.name, schedule.revision)?;
         if schedule.timezone.trim().is_empty() || schedule.timezone.len() > 128 {
-            return Err(StationServicesError::InvalidScheduleTimezone(schedule.id.clone()));
+            return Err(StationServicesError::InvalidScheduleTimezone(
+                schedule.id.clone(),
+            ));
         }
         if schedule.target_point_ids.is_empty() {
-            return Err(StationServicesError::EmptyScheduleTargets(schedule.id.clone()));
+            return Err(StationServicesError::EmptyScheduleTargets(
+                schedule.id.clone(),
+            ));
         }
         let mut targets = BTreeSet::new();
         for point_id in &schedule.target_point_ids {
             if !targets.insert(point_id.as_str()) {
-                return Err(StationServicesError::DuplicateScheduleTarget(schedule.id.clone()));
+                return Err(StationServicesError::DuplicateScheduleTarget(
+                    schedule.id.clone(),
+                ));
             }
             let point = points
                 .get(point_id.as_str())
                 .ok_or_else(|| StationServicesError::UnknownPoint(point_id.clone()))?;
-            if !matches!(point.access, PointAccess::WriteOnly | PointAccess::ReadWrite) {
-                return Err(StationServicesError::ScheduleTargetNotWritable(point_id.clone()));
+            if !matches!(
+                point.access,
+                PointAccess::WriteOnly | PointAccess::ReadWrite
+            ) {
+                return Err(StationServicesError::ScheduleTargetNotWritable(
+                    point_id.clone(),
+                ));
             }
         }
         if schedule.weekly_periods.len() > MAX_WEEKLY_PERIODS {
