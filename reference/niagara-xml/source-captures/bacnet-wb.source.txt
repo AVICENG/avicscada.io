@@ -1,0 +1,255 @@
+This XML file does not appear to have any style information associated with it. The document tree is shown below.
+<module name="bacnet-wb" bajaVersion="0" vendor="Tridium" vendorVersion="4.7.110.26" description="Niagara BACnet Driver" preferredSymbol="bac" nre="true" autoload="true" installable="true" buildMillis="1552670111792" buildHost="va51ux-bld010" moduleName="bacnet" runtimeProfile="wb" releaseDate="2018-10-09">
+<dependencies>
+<dependency name="wiresheet-wb" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="bajaScript-ux" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="pxEditor-wb" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="web-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="net-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="template-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="tagdictionary-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="backup-wb" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="control-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="smartTableHx-wb" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="chart-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="neql-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="driver-wb" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="workbench-wb" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="serial-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="file-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="schedule-wb" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="gx-wb" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="platform-wb" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="converters-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="platBacnet-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="bajaui-wb" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="history-wb" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="bql-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="bajaux-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="query-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="search-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="schedule-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="backup-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="baja" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="platSerial-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="nsh-wb" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="wbutil-wb" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="jetty-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="bacnet-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="webEditors-ux" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="gx-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="chart-wb" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="alarm-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="template-wb" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="box-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="fox-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="driver-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="history-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="pdf-wb" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="platform-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="platMstp-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="queryTable-wb" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="bajaux-ux" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="js-ux" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="hx-wb" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="entityIo-rt" vendor="Tridium" vendorVersion="4.7"/>
+</dependencies>
+<dirs/>
+<types>
+<type name="BacnetConfigManager" class="com.tridium.bacnet.ui.config.BBacnetConfigManager">
+<agent requiredPermissions="W">
+<on type="bacnet:BacnetConfigDeviceExt"/>
+<on type="bacnet:BacnetConfigFolder"/>
+</agent>
+</type>
+<type name="BacnetDeviceManager" class="com.tridium.bacnet.ui.device.BBacnetDeviceManager">
+<agent requiredPermissions="W">
+<on type="bacnet:BacnetNetwork"/>
+<on type="bacnet:BacnetDeviceFolder"/>
+</agent>
+</type>
+<type name="BacnetLearnTable" class="com.tridium.bacnet.ui.device.BBacnetLearnTable"/>
+<type name="BacnetNiagaraLogExportManager" class="com.tridium.bacnet.ui.export.BBacnetNiagaraLogExportManager">
+<agent requiredPermissions="W">
+<on type="bacnet:BacnetExportTable"/>
+<on type="bacnet:BacnetExportFolder"/>
+</agent>
+</type>
+<type name="BacnetFileExportManager" class="com.tridium.bacnet.ui.export.BBacnetFileExportManager">
+<agent requiredPermissions="W">
+<on type="bacnet:BacnetExportTable"/>
+<on type="bacnet:BacnetExportFolder"/>
+</agent>
+</type>
+<type name="BacnetExportManager" class="com.tridium.bacnet.ui.export.BBacnetExportManager">
+<agent requiredPermissions="W">
+<on type="bacnet:BacnetExportTable"/>
+<on type="bacnet:BacnetExportFolder"/>
+</agent>
+</type>
+<type name="SvoSubordinateManager" class="com.tridium.bacnet.ui.export.BSvoSubordinateManager">
+<agent requiredPermissions="W">
+<on type="bacnet:BacnetExportFolder"/>
+</agent>
+</type>
+<type name="WritableSlotsEditor" class="com.tridium.bacnet.ui.export.BWritableSlotsEditor"/>
+<type name="MultiWildcardableFieldFE" class="com.tridium.bacnet.ui.fe.BMultiWildcardableFieldFE"/>
+<type name="BacnetAnyFE" class="com.tridium.bacnet.ui.fe.BBacnetAnyFE">
+<agent>
+<on type="bacnet:BacnetAny"/>
+</agent>
+</type>
+<type name="BacnetAddressFE" class="com.tridium.bacnet.ui.fe.BBacnetAddressFE">
+<agent>
+<on type="bacnet:BacnetAddress"/>
+</agent>
+</type>
+<type name="BacnetBinaryPvFE" class="com.tridium.bacnet.ui.fe.BBacnetBinaryPvFE">
+<agent>
+<on type="bacnet:BacnetBinaryPv"/>
+</agent>
+</type>
+<type name="BacnetBitStringFE" class="com.tridium.bacnet.ui.fe.BBacnetBitStringFE">
+<agent>
+<on type="bacnet:BacnetBitString"/>
+</agent>
+</type>
+<type name="BacnetCalendarEntryFE" class="com.tridium.bacnet.ui.fe.BBacnetCalendarEntryFE">
+<agent>
+<on type="bacnet:BacnetCalendarEntry"/>
+</agent>
+</type>
+<type name="BacnetDateFE" class="com.tridium.bacnet.ui.fe.BBacnetDateFE">
+<agent>
+<on type="bacnet:BacnetDate"/>
+</agent>
+</type>
+<type name="BacnetNotifyTypeFE" class="com.tridium.bacnet.ui.fe.BBacnetNotifyTypeFE"/>
+<type name="BacnetNullFE" class="com.tridium.bacnet.ui.fe.BBacnetNullFE">
+<agent>
+<on type="bacnet:BacnetNull"/>
+</agent>
+</type>
+<type name="BacnetObjectIdentifierFE" class="com.tridium.bacnet.ui.fe.BBacnetObjectIdentifierFE">
+<agent>
+<on type="bacnet:BacnetObjectIdentifier"/>
+</agent>
+</type>
+<type name="BacnetPriorityValueFE" class="com.tridium.bacnet.ui.fe.BBacnetPriorityValueFE">
+<agent>
+<on type="bacnet:BacnetPriorityValue"/>
+</agent>
+</type>
+<type name="BacnetRecipientFE" class="com.tridium.bacnet.ui.fe.BBacnetRecipientFE">
+<agent>
+<on type="bacnet:BacnetRecipient"/>
+</agent>
+</type>
+<type name="BacnetScaleFE" class="com.tridium.bacnet.ui.fe.BBacnetScaleFE">
+<agent>
+<on type="bacnet:BacnetScale"/>
+</agent>
+</type>
+<type name="BacnetTimeFE" class="com.tridium.bacnet.ui.fe.BBacnetTimeFE">
+<agent>
+<on type="bacnet:BacnetTime"/>
+</agent>
+</type>
+<type name="BacnetTimeStampFE" class="com.tridium.bacnet.ui.fe.BBacnetTimeStampFE">
+<agent>
+<on type="bacnet:BacnetTimeStamp"/>
+</agent>
+</type>
+<type name="BacnetTimeValueFE" class="com.tridium.bacnet.ui.fe.BBacnetTimeValueFE">
+<agent>
+<on type="bacnet:BacnetTimeValue"/>
+</agent>
+</type>
+<type name="BacnetUnsignedFE" class="com.tridium.bacnet.ui.fe.BBacnetUnsignedFE">
+<agent>
+<on type="bacnet:BacnetUnsigned"/>
+</agent>
+</type>
+<type name="BacnetWeekNDayFE" class="com.tridium.bacnet.ui.fe.BBacnetWeekNDayFE"/>
+<type name="DiscoveryNetworksFE" class="com.tridium.bacnet.ui.fe.BDiscoveryNetworksFE">
+<agent>
+<on type="bacnet:DiscoveryNetworks"/>
+</agent>
+</type>
+<type name="VirtualTuningPolicyNameFE" class="com.tridium.bacnet.ui.fe.BVirtualTuningPolicyNameFE"/>
+<type name="BacnetEventTypeFE" class="com.tridium.bacnet.ui.fe.BBacnetEventTypeFE"/>
+<type name="BacnetHexFileEditor" class="com.tridium.bacnet.ui.file.BBacnetHexFileEditor">
+<agent>
+<on type="bacnet:BacnetFile"/>
+</agent>
+</type>
+<type name="BacnetHistoryImportManager" class="com.tridium.bacnet.ui.history.BBacnetHistoryImportManager">
+<agent requiredPermissions="W">
+<on type="bacnet:BacnetHistoryDeviceExt"/>
+</agent>
+</type>
+<type name="BacnetTrendMultipleView" class="com.tridium.bacnet.ui.history.BBacnetTrendMultipleView">
+<agent requiredPermissions="W">
+<on type="bacnet:BacnetTrendLogMultipleImport"/>
+</agent>
+</type>
+<type name="MultiRecordTable" class="com.tridium.bacnet.ui.history.BMultiRecordTable"/>
+<type name="MultiRecord" class="com.tridium.bacnet.ui.history.BMultiRecord"/>
+<type name="BdtManager" class="com.tridium.bacnet.ui.ip.BBdtManager">
+<agent requiredPermissions="W">
+<on type="bacnet:BroadcastDistributionTable"/>
+</agent>
+</type>
+<type name="FdtManager" class="com.tridium.bacnet.ui.ip.BFdtManager">
+<agent requiredPermissions="W">
+<on type="bacnet:ForeignDeviceTable"/>
+</agent>
+</type>
+<type name="BacnetPointManager" class="com.tridium.bacnet.ui.point.BBacnetPointManager">
+<agent requiredPermissions="W">
+<on type="bacnet:BacnetPointDeviceExt"/>
+<on type="bacnet:BacnetPointFolder"/>
+</agent>
+</type>
+<type name="BacnetScheduleExportManager" class="com.tridium.bacnet.ui.schedule.BBacnetScheduleExportManager">
+<agent requiredPermissions="W">
+<on type="bacnet:BacnetScheduleDeviceExt"/>
+</agent>
+</type>
+<type name="BacnetScheduleImportManager" class="com.tridium.bacnet.ui.schedule.BBacnetScheduleImportManager">
+<agent requiredPermissions="W">
+<on type="bacnet:BacnetScheduleDeviceExt"/>
+</agent>
+</type>
+<type name="ChangeTypeDialog" class="com.tridium.bacnet.ui.schedule.BChangeTypeDialog"/>
+<type name="BacnetVirtualPropertyView" class="com.tridium.bacnet.ui.virtual.BBacnetVirtualPropertyView">
+<agent>
+<on type="bacnet:BacnetVirtualProperty"/>
+</agent>
+</type>
+</types>
+<permissions>
+<java-permissions type="station">
+<java-permission action="read,write" class="java.io.FilePermission" name="${niagara.home}${/}defaults${/}bacnetObjectTypes.xml"/>
+<java-permission action="read,write" class="java.io.FilePermission" name="${niagara.user.home}${/}logging"/>
+<java-permission action="read,write" class="java.io.FilePermission" name="${niagara.user.home}${/}logging${/}-"/>
+<java-permission action="accept,connect,listen,resolve" class="com.tridium.nre.security.NiagaraSocketPermission" name="*:1-100000"/>
+<java-permission class="java.lang.RuntimePermission" name="setIO"/>
+<java-permission class="java.lang.RuntimePermission" name="modifyThread"/>
+<java-permission class="java.lang.RuntimePermission" name="modifyThreadGroup"/>
+<java-permission class="java.lang.RuntimePermission" name="shutdownHooks"/>
+</java-permissions>
+<java-permissions type="all">
+<java-permission action="read" class="java.util.PropertyPermission" name="*"/>
+<java-permission class="java.util.logging.LoggingPermission" name="control"/>
+</java-permissions>
+<java-permissions type="workbench">
+<java-permission class="java.lang.RuntimePermission" name="getenv.*"/>
+<java-permission class="java.lang.RuntimePermission" name="exitVM.*"/>
+<java-permission class="java.lang.RuntimePermission" name="accessClassInPackage.sun.util.logging.resources"/>
+<java-permission action="connect,resolve" class="com.tridium.nre.security.NiagaraSocketPermission" name="*:1-100000"/>
+<java-permission class="java.awt.AWTPermission" name="accessClipboard"/>
+<java-permission class="java.awt.AWTPermission" name="showWindowWithoutWarningBanner"/>
+</java-permissions>
+</permissions>
+</module>
