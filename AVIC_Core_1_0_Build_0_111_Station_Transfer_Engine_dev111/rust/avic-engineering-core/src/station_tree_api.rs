@@ -724,8 +724,7 @@ pub fn search_with_station_and_web_applications(
         return Ok(vec![]);
     }
 
-    let index =
-        build_index_with_web_applications(project, station_documents, web_applications)?;
+    let index = build_index_with_web_applications(project, station_documents, web_applications)?;
     Ok(index
         .nodes
         .values()
