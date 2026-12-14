@@ -2021,12 +2021,11 @@ mod tests {
         assert!(folder_managers.contains("BacnetDeviceManager"));
         assert!(folder_managers.contains("BacnetDeviceUxManager"));
         assert!(folder_managers.contains("BacnetConfigManager"));
-        assert!(folder.niagara_component_type_ids.contains(&"bacnet:BacnetConfigFolder".to_owned()));
+        assert!(folder
+            .niagara_component_type_ids
+            .contains(&"bacnet:BacnetConfigFolder".to_owned()));
         assert!(folder.niagara_extensions.iter().all(|extension| {
-            matches!(
-                extension.required_permissions.as_deref(),
-                Some("W") | None
-            )
+            matches!(extension.required_permissions.as_deref(), Some("W") | None)
         }));
 
         let device_folder = format!("{driver_id}/devices");
@@ -2062,7 +2061,9 @@ mod tests {
         assert!(device_managers.contains("BacnetPointManager"));
         assert!(device_managers.contains("BacnetPointUxManager"));
         assert!(device_managers.contains("BacnetConfigManager"));
-        assert!(device.niagara_component_type_ids.contains(&"bacnet:BacnetConfigDeviceExt".to_owned()));
+        assert!(device
+            .niagara_component_type_ids
+            .contains(&"bacnet:BacnetConfigDeviceExt".to_owned()));
 
         let point_folder_page = children_with_station_and_web_applications(
             &project,
@@ -2075,7 +2076,9 @@ mod tests {
             },
         )
         .unwrap();
-        let point_folder = point_folder_page.nodes.iter()
+        let point_folder = point_folder_page
+            .nodes
+            .iter()
             .find(|node| node.kind == TreeNodeKind::PointsFolder)
             .unwrap();
         assert_eq!(
@@ -2089,7 +2092,9 @@ mod tests {
             .collect();
         assert!(folder_managers.contains("BacnetPointManager"));
         assert!(folder_managers.contains("BacnetPointUxManager"));
-        assert!(point_folder.niagara_component_type_ids.contains(&"bacnet:BacnetPointFolder".to_owned()));
+        assert!(point_folder
+            .niagara_component_type_ids
+            .contains(&"bacnet:BacnetPointFolder".to_owned()));
 
         let points = children_with_station_and_web_applications(
             &project,
