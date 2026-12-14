@@ -1067,6 +1067,7 @@ fn make_node(
         niagara_component_type_id: None,
         niagara_component_type_ids: Vec::new(),
         niagara_extensions: Vec::new(),
+        avic_manager_ids: Vec::new(),
         node_id,
         parent_id,
         kind,
@@ -1093,6 +1094,13 @@ fn attach_niagara_extensions(node: &mut TreeNode, component_type_id: &str) {
     {
         node.niagara_component_type_ids
             .push(component_type_id.to_owned());
+    }
+    let avic_registry = crate::niagara_manager_contract::ProtocolManagerRegistry::embedded()
+        .expect("embedded AVIC protocol manager catalog must validate");
+    for manager in avic_registry.managers_for_target(component_type_id) {
+        if !node.avic_manager_ids.iter().any(|id| id == manager.avic_manager_id) {
+            node.avic_manager_ids.push(manager.avic_manager_id.to_owned());
+        }
     }
     let additions: Vec<crate::tree_api::NiagaraTreeExtension> = registry
         .candidates_for_target(component_type_id)
