@@ -1776,6 +1776,17 @@ mod tests {
             "192.0.2.10:3671/individual-address/0x1101/mac/aabbccddeeff".into();
     }
 
+    fn add_bacnet_device(snapshot: &mut EngineeringConfigurationSnapshot) {
+        add_modbus_device(snapshot);
+        snapshot.stations[0].driver_catalog[0].protocol = ProtocolId("bacnet".into());
+        snapshot.stations[0].driver_catalog[0].id = "bacnet-ip".into();
+        let driver = &mut snapshot.stations[0].stations[0].networks[0].drivers[0];
+        driver.manifest_id = "bacnet-ip".into();
+        driver.name = "BACnet/IP".into();
+        driver.devices[0].protocol_address =
+            "192.0.2.10:47808/device-instance/1234".into();
+    }
+
     fn modbus_acceptance(generation: &str) -> PhysicalPointAcceptanceBatch {
         PhysicalPointAcceptanceBatch {
             project_id: "p".into(),
@@ -2197,6 +2208,63 @@ mod tests {
                 .len(),
             1
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn bacnet_acceptance_rejects_existing_device_by_object_id_like_niagara_learn() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_bacnet_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store.commit("generation-1", None, &snapshot, "engineer", &registry).unwrap();
+        let batch = DiscoveryInboxBatch {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            protocol: "bacnet".into(),
+            expected_generation: "generation-1".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 1,
+            expected_station_revision: 1,
+            observations: vec![DiscoveryObservation {
+                id: "bacnet-observation-1".into(),
+                source_driver_id: "driver-1".into(),
+                protocol: ProtocolId("bacnet".into()),
+                protocol_address: "192.0.2.99:47808/device-instance/1234".into(),
+                origin: crate::station_model::DeviceOrigin::Unknown,
+                observed_at_unix_ms: 1_800_000_000_000,
+                confidence_basis_points: 9_000,
+                identity_evidence: vec![crate::station_model::IdentityEvidence {
+                    id: "bacnet.object_identifier".into(),
+                    field: crate::station_model::IdentityField::ObjectIdentifier,
+                    value: "device:1234".into(),
+                    source: "bacnet.i_am".into(),
+                }],
+            }],
+        };
+        store.record_discovery_observations("generation-2", &batch, "engineer", &registry).unwrap();
+        let acceptance = DiscoveredDeviceAcceptance {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            network_id: "network-1".into(),
+            driver_id: "driver-1".into(),
+            observation_id: "bacnet-observation-1".into(),
+            device_id: "bacnet-new".into(),
+            device_name: "New BACnet Device".into(),
+            expected_generation: "generation-2".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 2,
+            expected_station_revision: 2,
+        };
+        assert!(store.accept_discovered_device(
+            "generation-3", &acceptance, "engineer", &registry
+        ).is_err());
+        let (_, loaded, _) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(loaded.stations[0].discovery_inbox.len(), 1);
+        assert_eq!(loaded.stations[0].stations[0].networks[0].drivers[0].devices.len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
 
