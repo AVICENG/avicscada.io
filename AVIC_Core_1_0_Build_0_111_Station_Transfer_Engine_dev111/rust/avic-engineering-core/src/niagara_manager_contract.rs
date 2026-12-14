@@ -95,6 +95,10 @@ const SNMP_POINT_FACETS: &[ManagerFacet] = &[
     ManagerFacet::Learn,
     ManagerFacet::State,
 ];
+// JAR bytecode confirms SnmpTableController exposes the WalkMib controller
+// command. The UI/controller facet is represented, but WalkMib is not an AVIC
+// operation until the C worker and Rust command path implement it.
+const SNMP_TABLE_FACETS: &[ManagerFacet] = &[ManagerFacet::Controller];
 // Java evidence: BacnetDeviceController.doDiscover builds
 // BDeviceDiscoveryConfig from router DNETs, allows global/local networks and
 // device-instance bounds, then submits BBacnetDiscoverDevicesJob. The job
@@ -531,7 +535,7 @@ pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
         protocol_id: "snmp",
         target_component_types: &["snmp:SnmpTable"],
         source_class: "com.tridium.snmp.ui.BSnmpTableManager",
-        facets: &[],
+        facets: SNMP_TABLE_FACETS,
         columns: &[],
         operations: NO_OPERATIONS,
     },
@@ -961,6 +965,12 @@ mod tests {
         // SnmpTable participates in both the point manager's include model
         // and the dedicated table manager; preserve this many-to-many binding.
         let table = registry.managers_for_target("snmp:SnmpTable");
+        let table_manager = table
+            .iter()
+            .find(|manager| manager.avic_manager_id == "avic.snmp.table-manager")
+            .unwrap();
+        assert_eq!(table_manager.facets, SNMP_TABLE_FACETS);
+        assert!(table_manager.operations.is_empty());
         assert!(table
             .iter()
             .any(|manager| manager.avic_manager_id == "avic.snmp.point-manager"));
