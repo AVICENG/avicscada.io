@@ -666,7 +666,7 @@ static json_t *discover_installations(worker_t *worker, unsigned timeout_ms)
             (struct sockaddr *)&multicast_endpoint, (int)sizeof(multicast_endpoint)) == SOCKET_ERROR)
         goto failed;
     deadline = monotonic_milliseconds() + timeout_ms;
-    while (monotonic_milliseconds() < deadline && json_array_size(observations) < 256u) {
+    while (monotonic_milliseconds() < deadline && json_array_size(observations) < 128u) {
         fd_set read_set;
         struct timeval wait;
         uint64_t remaining = deadline - monotonic_milliseconds();
