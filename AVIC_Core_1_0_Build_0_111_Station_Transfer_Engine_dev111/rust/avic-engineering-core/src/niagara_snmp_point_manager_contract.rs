@@ -6,9 +6,9 @@
 use serde::{Deserialize, Serialize};
 
 pub const SNMP_POINT_MANAGER_INCLUDE_TYPES: &[&str] = &[
-    "control:BControlPoint",
-    "driver:BPointFolder",
-    "snmp:BSnmpTable",
+    "control:ControlPoint",
+    "driver:PointFolder",
+    "snmp:SnmpTable",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
