@@ -1100,7 +1100,12 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     assert.ok(await page.locator("#tree-root .tree-row").count(), `Simulator project root must load; status=${await page.locator("#status-message").innerText()}; errors=${errors.join(" | ")}`);
     const expand = async (label) => {
       const row = page.locator(".tree-row").filter({ hasText: label }).first();
-      await row.locator(".twisty").click();
+      await row.waitFor({ state: "visible" });
+      // Expansion is idempotent: a refresh may preserve an already-open
+      // branch, so never toggle it closed merely to "re-expand" it.
+      if (await row.getAttribute("aria-expanded") !== "true") {
+        await row.locator(".twisty").click();
+      }
     };
     await expand("Applications");
     await expand("Simulation App");
