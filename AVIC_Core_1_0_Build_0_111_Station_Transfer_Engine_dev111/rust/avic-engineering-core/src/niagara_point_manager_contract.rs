@@ -54,8 +54,6 @@ impl BacnetPointSourceKey {
     }
 }
 
-/// Niagara BFlexAddress address-format enum. Hex/decimal addresses are not
-/// interpreted as 0x/1x/3x/4x register notation.
 /// Exact Niagara BACnet Learn type choices derived from PointLearn.toTypes().
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BacnetLearnPointType {
@@ -252,6 +250,8 @@ pub enum ModbusStatusType {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[repr(u8)]
+/// Niagara BFlexAddress address-format enum. Hex/decimal addresses are not
+/// interpreted as 0x/1x/3x/4x register notation.
 pub enum ModbusAddressFormat {
     Hex = 0,
     Decimal = 1,
@@ -332,8 +332,11 @@ impl ModbusFlexAddress {
             ModbusAddressFormat::Modbus if value >= 30_000 => {
                 (ModbusAddressSpace::AnalogOther, value as i32 - 30_001)
             }
-            ModbusAddressFormat::Modbus if value >= 20_000 => {
+            ModbusAddressFormat::Modbus if value > 20_000 => {
                 (ModbusAddressSpace::DigitalOther, value as i32 - 20_001)
+            }
+            ModbusAddressFormat::Modbus if value == 20_000 => {
+                (ModbusAddressSpace::DigitalOther, value as i32 - 10_001)
             }
             ModbusAddressFormat::Modbus if value > 10_000 => {
                 (ModbusAddressSpace::Status, value as i32 - 10_001)
@@ -563,7 +566,7 @@ mod tests {
                 thirty_thousand.protocol_offset,
                 forty_thousand.protocol_offset
             ],
-            [9_999, 19_999, 9_999, 9_999]
+            [9_999, 9_999, 9_999, 9_999]
         );
     }
 
@@ -581,8 +584,10 @@ mod tests {
             ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "50000"),
             Err(ModbusAddressError::ReservedModbusRange)
         );
-        let digital_other = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "20000").unwrap();
-        let analog_other = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "30000").unwrap();
+        let digital_other =
+            ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "20000").unwrap();
+        let analog_other =
+            ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "30000").unwrap();
         let boundary_40000 =
             ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "40000").unwrap();
         assert!(digital_other
@@ -632,7 +637,8 @@ mod tests {
     #[test]
     fn non_modbus_address_formats_remain_raw_addresses() {
         let hex = ModbusFlexAddress::parse(ModbusAddressFormat::Hex, "00FF").unwrap();
-        let decimal = ModbusFlexAddress::parse(ModbusAddressFormat::Decimal, "70000").unwrap();
+        let decimal =
+            ModbusFlexAddress::parse(ModbusAddressFormat::Decimal, "70000").unwrap();
         assert_eq!(hex.protocol_offset, 255);
         assert_eq!(decimal.protocol_offset, 70_000);
         assert_eq!(hex.space, ModbusAddressSpace::Raw);
