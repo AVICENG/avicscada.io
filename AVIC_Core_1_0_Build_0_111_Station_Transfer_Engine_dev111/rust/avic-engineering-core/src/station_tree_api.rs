@@ -419,22 +419,6 @@ impl TreeIndex {
                 ));
                 folder
             }
-            "modbus_async" | "modbus-async" => {
-                let network_node = format!("{driver_id}/modbus-async-network");
-                self.add(make_node(
-                    network_node.clone(), Some(driver_id.clone()),
-                    TreeNodeKind::ModbusAsyncNetwork, "Modbus Async Network".into(), true,
-                    driver.revision, project.revision, ConfigState::Configured,
-                ));
-                let folder = format!("{network_node}/devices");
-                self.add(make_node(
-                    folder.clone(), Some(network_node),
-                    TreeNodeKind::ModbusAsyncDeviceFolder, "Devices".into(),
-                    !driver.devices.is_empty(), driver.revision, project.revision,
-                    ConfigState::Structural,
-                ));
-                folder
-            }
             _ => driver_id.clone(),
         };
         for device in &driver.devices {
@@ -568,7 +552,7 @@ impl TreeIndex {
                 ModbusDriverProfile::TcpGateway => ("Modbus TCP Gateway", false),
                 ModbusDriverProfile::TcpSlave => ("Modbus TCP Slave", false),
                 ModbusDriverProfile::Slave => ("Modbus Slave", false),
-                ModbusDriverProfile::Async => ("Modbus Async", false),
+                ModbusDriverProfile::Async => ("Modbus Async", true),
             };
             self.add(make_node(
                 profile_node_id.clone(),
@@ -639,6 +623,29 @@ impl TreeIndex {
                         ));
                     }
                 }
+                ModbusDriverProfile::Async => {
+                    let network_id = format!("{profile_node_id}/network");
+                    self.add(make_node(
+                        network_id.clone(),
+                        Some(profile_node_id.clone()),
+                        TreeNodeKind::ModbusAsyncNetwork,
+                        "Modbus Async Network".into(),
+                        true,
+                        profile.revision,
+                        project.revision,
+                        ConfigState::Configured,
+                    ));
+                    self.add(make_node(
+                        format!("{network_id}/devices"),
+                        Some(network_id),
+                        TreeNodeKind::ModbusAsyncDeviceFolder,
+                        "Devices".into(),
+                        false,
+                        profile.revision,
+                        project.revision,
+                        ConfigState::Structural,
+                    ));
+                }
                 _ => {}
             }
         }
@@ -706,10 +713,11 @@ impl TreeIndex {
                 }
             }
 
-            let profile_id = format!("{driver_parent}/snmp-profile");
+            let network_id = format!("{driver_parent}/snmp-network");
+            let profile_id = format!("{network_id}/snmp-profile");
             self.add(make_node(
                 profile_id.clone(),
-                Some(driver_parent.clone()),
+                Some(network_id),
                 TreeNodeKind::SnmpProfile,
                 "SNMP Profile".into(),
                 true,
@@ -1785,6 +1793,41 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_devices_are_projected_under_protocol_network_and_device_folder() {
+        let project = project_fixture();
+        let station = station_fixture();
+        let driver_id =
+            "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a";
+        let children = children_with_station_and_web_applications(
+            &project,
+            &[station.clone()],
+            &[],
+            &TreeQuery {
+                parent_id: driver_id.into(),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert!(children.nodes.iter().any(|node| node.kind == TreeNodeKind::BacnetNetwork));
+        assert!(children.nodes.iter().any(|node| node.kind == TreeNodeKind::BacnetDeviceFolder));
+
+        let device_folder = format!("{driver_id}/bacnet-network/devices");
+        let devices = children_with_station_and_web_applications(
+            &project,
+            &[station],
+            &[],
+            &TreeQuery {
+                parent_id: device_folder,
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert!(devices.nodes.iter().any(|node| node.kind == TreeNodeKind::Device));
+    }
+
+    #[test]
     fn persisted_snmp_profile_projects_manager_families_under_profile() {
         let project = project_fixture();
         let mut station = station_fixture();
@@ -1837,7 +1880,7 @@ mod tests {
             node.kind == TreeNodeKind::SnmpProfile && node.display_name == "SNMP Profile"
         }));
 
-        let profile_id = format!("{driver_id}/snmp-profile");
+        let profile_id = format!("{driver_id}/snmp-network/snmp-profile");
         let profile_children = children_with_station_web_applications_and_protocol_profiles(
             &project,
             &[station.clone()],
