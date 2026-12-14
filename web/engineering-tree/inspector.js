@@ -12,7 +12,9 @@ export function renderInspector(host, node) {
     ["Revision", node.object_revision],
     ["State", node.config_state],
     ["Device origin", node.device_origin],
-    ["Niagara component type", node.niagara_component_type_id]
+    ["Niagara component types", Array.isArray(node.niagara_component_type_ids) && node.niagara_component_type_ids.length
+      ? node.niagara_component_type_ids.join(", ")
+      : node.niagara_component_type_id]
   ];
   for (const [key, value] of entries) {
     const term = document.createElement("dt");
