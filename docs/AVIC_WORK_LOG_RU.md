@@ -111,3 +111,10 @@
 - Commit: `d7fc1b660ef4fcd7136659bb9da672c01fa8859b`. HTML5 Engineering Tree CI run `49234364311` started on this exact SHA; status was in progress at checkpoint. No PASS claimed yet.
 - This fixes a real interaction contract: selecting a Point while a Page Editor PointValue element is active must bind the canonical Point reference without navigating away from the editor. This is required for Niagara-like drag/select binding workflow.
 - No readiness changes. PR #270 remains unmerged; the end-user Publish path remains disabled until canonical Graphics/Asset stores, RBAC, HTTP publication and Published Runtime are connected.
+
+
+## 2026-12-14 — PR #270: точная граница Point Binding → Graphics
+
+- Дополнительная проверка `point_binding_contract.rs` и `point_binding_store.rs` подтвердила разрыв: валидатор уже понимает `PointBindingConsumer::GraphicElement` и проверяет роль/направление/командуемость точки, но durable `StationBindingDocument.bindings` пока содержит только `FbdPointBinding { block_id, port_id }`. Следовательно, Graphic binding validation существует, а отдельное durable хранение привязок GraphicElement — нет.
+- Следующий безопасный шаг не маскировать это расширением FBD binding под графику: ввести версионированный общий binding resource или отдельный `GraphicBindingDocument` с CAS/revision, canonical Point ID + point revision, graphic document/element/property identity, read/display vs command role, validation against Graphics/Asset catalogues, migration policy and tests. Командные роли обязаны оставаться за Rust Command Manager + RBAC/interlocks/audit; SVG/JS не пишет в Point напрямую.
+- Это уточняет sequencing: сначала durable Graphics/Asset catalogues и Graphic binding persistence; затем evaluation/runtime projection and Published Runtime. Readiness unchanged.
