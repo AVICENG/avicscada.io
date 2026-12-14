@@ -4,6 +4,9 @@
 //! canonical Project model. It is read-only: mutation, authorization and audit
 //! belong to typed Engineering commands. Runtime telemetry is not projected.
 
+use crate::modbus_profile_contract::{
+    ModbusDriverProfile, ModbusDriverProfileDocument,
+};
 use crate::project_model::{Application, FbdPage, SystemProject};
 use crate::station_model::{
     validate_station_document, Device, DiscoveryObservation, DriverInstance, Network, Point,
@@ -440,6 +443,125 @@ impl TreeIndex {
         ));
     }
 
+    fn add_modbus_profiles(
+        &mut self,
+        project: &SystemProject,
+        documents: &[StationDomainDocument],
+        profiles: &[ModbusDriverProfileDocument],
+    ) -> Result<(), TreeError> {
+        for profile in profiles {
+            let document = documents
+                .iter()
+                .find(|document| {
+                    document.project_id == profile.project_id
+                        && document.application_id == profile.application_id
+                })
+                .ok_or_else(|| {
+                    TreeError::InvalidStationDocument(StationModelError::InvalidId(
+                        "Modbus profile Station document is missing".into(),
+                    ))
+                })?;
+            profile
+                .validate_against(document, &profile.station_id)
+                .map_err(|error| {
+                    TreeError::InvalidStationDocument(StationModelError::InvalidId(format!(
+                        "invalid Modbus profile: {error:?}"
+                    )))
+                })?;
+            let station = document
+                .stations
+                .iter()
+                .find(|station| station.id == profile.station_id)
+                .ok_or_else(|| {
+                    TreeError::InvalidStationDocument(StationModelError::InvalidId(
+                        profile.station_id.clone(),
+                    ))
+                })?;
+            let driver_parent = station
+                .networks
+                .iter()
+                .find_map(|network| {
+                    network
+                        .drivers
+                        .iter()
+                        .find(|driver| driver.id == profile.driver_id)
+                        .map(|_| {
+                            format!(
+                                "application/{}/station/{}/networks/network/{}/driver/{}",
+                                profile.application_id, station.id, network.id, profile.driver_id
+                            )
+                        })
+                })
+                .ok_or_else(|| {
+                    TreeError::InvalidStationDocument(StationModelError::InvalidId(
+                        profile.driver_id.clone(),
+                    ))
+                })?;
+
+            match &profile.profile {
+                ModbusDriverProfile::Client { poll_groups } => {
+                    let folder_id = format!("{driver_parent}/modbus-poll-groups");
+                    self.add(make_node(
+                        folder_id.clone(),
+                        Some(driver_parent),
+                        TreeNodeKind::ModbusPollGroupsFolder,
+                        "Poll Groups".into(),
+                        !poll_groups.is_empty(),
+                        profile.revision,
+                        project.revision,
+                        ConfigState::Structural,
+                    ));
+                    for group in poll_groups {
+                        self.add(make_node(
+                            format!("{folder_id}/poll-group/{}", group.id),
+                            Some(folder_id.clone()),
+                            TreeNodeKind::ModbusPollGroup,
+                            group.name.clone(),
+                            false,
+                            profile.revision,
+                            project.revision,
+                            ConfigState::Configured,
+                        ));
+                    }
+                }
+                ModbusDriverProfile::Server { register_ranges } => {
+                    let folder_id = format!("{driver_parent}/modbus-register-ranges");
+                    self.add(make_node(
+                        folder_id.clone(),
+                        Some(driver_parent),
+                        TreeNodeKind::ModbusRegisterRangesFolder,
+                        "Register Ranges".into(),
+                        !register_ranges.is_empty(),
+                        profile.revision,
+                        project.revision,
+                        ConfigState::Structural,
+                    ));
+                    for range in register_ranges {
+                        self.add(make_node(
+                            format!("{folder_id}/register-range/{}", range.id),
+                            Some(folder_id.clone()),
+                            TreeNodeKind::ModbusRegisterRange,
+                            format!(
+                                "{} · Unit {} · {:?} · {}..{}",
+                                range.name,
+                                range.unit_id,
+                                range.space,
+                                range.start_address,
+                                u32::from(range.start_address) + u32::from(range.count) - 1
+                            ),
+                            false,
+                            profile.revision,
+                            project.revision,
+                            ConfigState::Configured,
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     fn add_observation(
         &mut self,
         project: &SystemProject,
@@ -572,7 +694,776 @@ fn build_index(
 ///
 /// Each document is paired with the point/graphic/asset validation context loaded
 /// from the same committed engineering generation. No synthetic pages are created.
+/// Build the canonical Station tree with persisted Web Application and
+/// typed Modbus profile resources from the same committed generation.
+fn build_index_with_web_applications_and_modbus_profiles(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    web_applications: &[(WebApplicationDocument, PageValidationContext)],
+    modbus_profiles: &[ModbusDriverProfileDocument],
+) -> Result<TreeIndex, TreeError> {
+    let mut index = build_index_with_web_applications(project, station_documents, web_applications)?;
+    index.add_modbus_profiles(project, station_documents, modbus_profiles)?;
+    index.finish();
+    Ok(index)
+}
+
 fn build_index_with_web_applications(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    web_applications: &[(WebApplicationDocument, PageValidationContext)],
+) -> Result<TreeIndex, TreeError> {
+    let mut index = build_index(project, station_documents)?;
+    let mut seen_stations = BTreeSet::new();
+
+    for (document, context) in web_applications {
+        document
+            .validate(context)
+            .map_err(|error| TreeError::InvalidWebApplication(format!("{error:?}")))?;
+        if document.station_id != context.station_id {
+            return Err(TreeError::InvalidWebApplication(
+                "document/context station mismatch".into(),
+            ));
+        }
+        if !seen_stations.insert(document.station_id.as_str()) {
+            return Err(TreeError::DuplicateWebApplication(
+                document.station_id.clone(),
+            ));
+        }
+
+        let station_node = index
+            .nodes
+            .values()
+            .find(|node| {
+                node.kind == TreeNodeKind::Station
+                    && node
+                        .node_id
+                        .ends_with(&format!("/station/{}", document.station_id))
+            })
+            .cloned()
+            .ok_or_else(|| TreeError::UnknownWebApplicationStation(document.station_id.clone()))?;
+
+        let graphics_id = format!("{}/graphics", station_node.node_id);
+        index.add(make_node(
+            graphics_id.clone(),
+            Some(station_node.node_id.clone()),
+            TreeNodeKind::GraphicsFolder,
+            "Graphics".into(),
+            !document.nodes.is_empty(),
+            document.revision,
+            project.revision,
+            ConfigState::Structural,
+        ));
+
+        let ids: BTreeMap<&str, String> = document
+            .nodes
+            .iter()
+            .map(|node| {
+                let segment = match node.kind {
+                    WebPageNodeKind::Site => "site",
+                    WebPageNodeKind::Folder => "folder",
+                    WebPageNodeKind::Page => "page",
+                };
+                (
+                    node.id.as_str(),
+                    format!("{graphics_id}/{segment}/{}", node.id),
+                )
+            })
+            .collect();
+
+        for node in &document.nodes {
+            let id = ids[node.id.as_str()].clone();
+            let parent_id = match &node.parent_id {
+                Some(parent) => ids.get(parent.as_str()).cloned(),
+                None => Some(graphics_id.clone()),
+            }
+            .ok_or_else(|| {
+                TreeError::InvalidWebApplication(format!("missing parent for {}", node.id))
+            })?;
+            let has_children = document
+                .nodes
+                .iter()
+                .any(|child| child.parent_id.as_deref() == Some(node.id.as_str()));
+            let (kind, state) = match node.kind {
+                WebPageNodeKind::Site => (TreeNodeKind::WebSite, ConfigState::Configured),
+                WebPageNodeKind::Folder => (TreeNodeKind::WebFolder, ConfigState::Structural),
+                WebPageNodeKind::Page => (TreeNodeKind::WebPage, ConfigState::Configured),
+            };
+
+            index.add(make_node(
+                id,
+                Some(parent_id),
+                kind,
+                node.name.clone(),
+                has_children,
+                node.revision,
+                project.revision,
+                state,
+            ));
+        }
+    }
+
+    index.finish();
+    Ok(index)
+}
+
+/// Return paged children including persisted Graphics and Modbus profile resources.
+pub fn children_with_station_web_applications_and_modbus_profiles(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    web_applications: &[(WebApplicationDocument, PageValidationContext)],
+    modbus_profiles: &[ModbusDriverProfileDocument],
+    query: &TreeQuery,
+) -> Result<TreePage, TreeError> {
+    if query.limit == 0 || query.limit > MAX_PAGE_SIZE {
+        return Err(TreeError::InvalidPageSize);
+    }
+    let index = build_index_with_web_applications_and_modbus_profiles(
+        project,
+        station_documents,
+        web_applications,
+        modbus_profiles,
+    )?;
+    if !index.nodes.contains_key(&query.parent_id) {
+        return Err(TreeError::UnknownNode(query.parent_id.clone()));
+    }
+    let ids = index.children.get(&query.parent_id).cloned().unwrap_or_default();
+    let total = ids.len();
+    let nodes = ids
+        .iter()
+        .skip(query.offset)
+        .take(query.limit)
+        .filter_map(|id| index.nodes.get(id).cloned())
+        .collect();
+    Ok(TreePage {
+        parent_id: query.parent_id.clone(),
+        offset: query.offset,
+        limit: query.limit,
+        total,
+        nodes,
+    })
+}
+
+/// Return paged children including persisted Graphics/Site/Folder/Page resources.
+pub fn children_with_station_and_web_applications(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    web_applications: &[(WebApplicationDocument, PageValidationContext)],
+    query: &TreeQuery,
+) -> Result<TreePage, TreeError> {
+    if query.limit == 0 || query.limit > MAX_PAGE_SIZE {
+        return Err(TreeError::InvalidPageSize);
+    }
+    let index = build_index_with_web_applications(project, station_documents, web_applications)?;
+    if !index.nodes.contains_key(&query.parent_id) {
+        return Err(TreeError::UnknownNode(query.parent_id.clone()));
+    }
+
+    let ids = index
+        .children
+        .get(&query.parent_id)
+        .cloned()
+        .unwrap_or_default();
+    let total = ids.len();
+    let nodes = ids
+        .iter()
+        .skip(query.offset)
+        .take(query.limit)
+        .filter_map(|id| index.nodes.get(id).cloned())
+        .collect();
+
+    Ok(TreePage {
+        parent_id: query.parent_id.clone(),
+        offset: query.offset,
+        limit: query.limit,
+        total,
+        nodes,
+    })
+}
+
+/// Search canonical Station and Web Application resources in one tree index.
+pub fn search_with_station_and_web_applications(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    web_applications: &[(WebApplicationDocument, PageValidationContext)],
+    text: &str,
+    limit: usize,
+) -> Result<Vec<TreeNode>, TreeError> {
+    if limit == 0 || limit > MAX_PAGE_SIZE {
+        return Err(TreeError::InvalidPageSize);
+    }
+    let needle = text.trim().to_lowercase();
+    if needle.is_empty() {
+        return Ok(vec![]);
+    }
+
+    let index = build_index_with_web_applications(project, station_documents, web_applications)?;
+    Ok(index
+        .nodes
+        .values()
+        .filter(|node| {
+            node.display_name.to_lowercase().contains(&needle)
+                || node.node_id.to_lowercase().contains(&needle)
+        })
+        .take(limit)
+        .cloned()
+        .collect())
+}
+
+/// Return root-first breadcrumbs for a page in the unified Station tree.
+pub fn breadcrumbs_with_station_and_web_applications(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    web_applications: &[(WebApplicationDocument, PageValidationContext)],
+    node_id: &str,
+) -> Result<Vec<TreeNode>, TreeError> {
+    let index = build_index_with_web_applications(project, station_documents, web_applications)?;
+    let mut path = Vec::new();
+    let mut current = node_id;
+
+    loop {
+        let item = index
+            .nodes
+            .get(current)
+            .ok_or_else(|| TreeError::UnknownNode(current.into()))?;
+        path.push(item.clone());
+        match item.parent_id.as_deref() {
+            Some(parent) => current = parent,
+            None => break,
+        }
+    }
+
+    path.reverse();
+    Ok(path)
+}
+
+/// Return one bounded page of direct children in the full Project/Station tree.
+pub fn children_with_station_resources(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    query: &TreeQuery,
+) -> Result<TreePage, TreeError> {
+    if query.limit == 0 || query.limit > MAX_PAGE_SIZE {
+        return Err(TreeError::InvalidPageSize);
+    }
+    let index = build_index(project, station_documents)?;
+    if !index.nodes.contains_key(&query.parent_id) {
+        return Err(TreeError::UnknownNode(query.parent_id.clone()));
+    }
+    let ids = index
+        .children
+        .get(&query.parent_id)
+        .cloned()
+        .unwrap_or_default();
+    let total = ids.len();
+    let nodes = ids
+        .iter()
+        .skip(query.offset)
+        .take(query.limit)
+        .filter_map(|id| index.nodes.get(id).cloned())
+        .collect();
+    Ok(TreePage {
+        parent_id: query.parent_id.clone(),
+        offset: query.offset,
+        limit: query.limit,
+        total,
+        nodes,
+    })
+}
+
+/// Search across canonical Project and Station configuration entities.
+pub fn search_with_station_resources(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    text: &str,
+    limit: usize,
+) -> Result<Vec<TreeNode>, TreeError> {
+    if limit == 0 || limit > MAX_PAGE_SIZE {
+        return Err(TreeError::InvalidPageSize);
+    }
+    let needle = text.trim().to_lowercase();
+    if needle.is_empty() {
+        return Ok(vec![]);
+    }
+    let index = build_index(project, station_documents)?;
+    Ok(index
+        .nodes
+        .values()
+        .filter(|node| {
+            node.display_name.to_lowercase().contains(&needle)
+                || node.node_id.to_lowercase().contains(&needle)
+        })
+        .take(limit)
+        .cloned()
+        .collect())
+}
+
+/// Return root-first breadcrumbs for a Project or Station node.
+pub fn breadcrumbs_with_station_resources(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    node_id: &str,
+) -> Result<Vec<TreeNode>, TreeError> {
+    let index = build_index(project, station_documents)?;
+    let mut path = Vec::new();
+    let mut current = node_id;
+    loop {
+        let item = index
+            .nodes
+            .get(current)
+            .ok_or_else(|| TreeError::UnknownNode(current.into()))?;
+        path.push(item.clone());
+        match item.parent_id.as_deref() {
+            Some(parent) => current = parent,
+            None => break,
+        }
+    }
+    path.reverse();
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        project_model::{ApplicationKind, ExecutionTarget},
+        station_model::{
+            Device, DiscoveryObservation, DriverInstance, DriverManifest, IdentityEvidence,
+            Network, NetworkKind, Point, PointAccess, PointDirection, PointOwner, PointValueType,
+            ProtocolId, QualitySemantics, ScalarType, TransportBinding, TransportKind,
+            UnitDimension,
+        },
+        tree_api::{TreeQuery, DEFAULT_PAGE_SIZE},
+        FbdGraph,
+    };
+
+    fn project_fixture() -> SystemProject {
+        SystemProject {
+            id: "project-a".into(),
+            name: "Project A".into(),
+            revision: 7,
+            applications: vec![Application {
+                id: "scada-a".into(),
+                name: "Main SCADA".into(),
+                kind: ApplicationKind::Scada,
+                target: ExecutionTarget::ScadaHost {
+                    host_id: "host-a".into(),
+                },
+                revision: 3,
+                graph: FbdGraph::default(),
+                pages: vec![],
+            }],
+        }
+    }
+
+    fn station_fixture() -> StationDomainDocument {
+        StationDomainDocument {
+            schema_version: crate::station_model::STATION_MODEL_SCHEMA_VERSION,
+            project_id: "project-a".into(),
+            application_id: "scada-a".into(),
+            application_revision: 3,
+            revision: 1,
+            driver_catalog: vec![DriverManifest {
+                id: "bacnet-ip".into(),
+                version: 1,
+                protocol: ProtocolId("bacnet".into()),
+                supported_transports: vec![TransportKind::Ip],
+            }],
+            stations: vec![Station {
+                id: "station-a".into(),
+                name: "Main Station".into(),
+                revision: 1,
+                networks: vec![Network {
+                    id: "network-a".into(),
+                    name: "Building LAN".into(),
+                    revision: 1,
+                    kind: NetworkKind::Ip,
+                    drivers: vec![DriverInstance {
+                        id: "driver-a".into(),
+                        name: "BACnet Driver".into(),
+                        revision: 1,
+                        manifest_id: "bacnet-ip".into(),
+                        manifest_version: 1,
+                        transport: TransportBinding::Ip {
+                            host: "10.0.0.10".into(),
+                            port: 47808,
+                        },
+                        devices: vec![Device {
+                            id: "device-a".into(),
+                            name: "AHU Controller".into(),
+                            revision: 1,
+                            protocol_address: "device:1001".into(),
+                            origin: crate::station_model::DeviceOrigin::Unknown,
+                            verified_identity: None,
+                        }],
+                    }],
+                }],
+                points: vec![
+                    Point {
+                        id: "physical-temp".into(),
+                        name: "Supply Air Temperature".into(),
+                        revision: 1,
+                        value_type: PointValueType {
+                            scalar: ScalarType::F64,
+                            dimension: UnitDimension::Temperature,
+                            unit_code: "degC".into(),
+                        },
+                        direction: PointDirection::Input,
+                        access: PointAccess::ReadOnly,
+                        owner: PointOwner::Physical {
+                            network_id: "network-a".into(),
+                            driver_id: "driver-a".into(),
+                            device_id: "device-a".into(),
+                            source_binding: "analog-input:1/present-value".into(),
+                        },
+                        quality_semantics: QualitySemantics::ReportedBySource,
+                    },
+                    Point {
+                        id: "virtual-mode".into(),
+                        name: "Occupied Mode".into(),
+                        revision: 1,
+                        value_type: PointValueType {
+                            scalar: ScalarType::Bool,
+                            dimension: UnitDimension::Dimensionless,
+                            unit_code: "none".into(),
+                        },
+                        direction: PointDirection::Bidirectional,
+                        access: PointAccess::ReadWrite,
+                        owner: PointOwner::Virtual,
+                        quality_semantics: QualitySemantics::NotProvidedBySource,
+                    },
+                    Point {
+                        id: "derived-setpoint".into(),
+                        name: "Supply Air Setpoint".into(),
+                        revision: 1,
+                        value_type: PointValueType {
+                            scalar: ScalarType::F64,
+                            dimension: UnitDimension::Temperature,
+                            unit_code: "degC".into(),
+                        },
+                        direction: PointDirection::Output,
+                        access: PointAccess::ReadOnly,
+                        owner: PointOwner::FbdDerived {
+                            application_id: "scada-a".into(),
+                            block_id: "setpoint".into(),
+                            port_id: "out".into(),
+                        },
+                        quality_semantics: QualitySemantics::DerivedFromInputs,
+                    },
+                ],
+            }],
+            discovery_inbox: vec![DiscoveryObservation {
+                id: "observation-a".into(),
+                source_driver_id: "driver-a".into(),
+                protocol: ProtocolId("bacnet".into()),
+                protocol_address: "device:2002".into(),
+                origin: crate::station_model::DeviceOrigin::Unknown,
+                observed_at_unix_ms: 1_800_000_000_000,
+                confidence_basis_points: 8_000,
+                identity_evidence: vec![IdentityEvidence {
+                    id: "evidence-a".into(),
+                    field: crate::station_model::IdentityField::VendorIdentifier,
+                    value: "123".into(),
+                    source: "bacnet-i-am".into(),
+                }],
+            }],
+        }
+    }
+
+    fn web_application_fixture() -> (WebApplicationDocument, PageValidationContext) {
+        let context = PageValidationContext {
+            station_id: "station-a".into(),
+            point_ids: BTreeSet::new(),
+            graphic_document_ids: BTreeSet::new(),
+            asset_ids: BTreeSet::new(),
+        };
+        let document = WebApplicationDocument {
+            schema_version: crate::web_application::WEB_APPLICATION_SCHEMA_VERSION,
+            station_id: "station-a".into(),
+            revision: 4,
+            nodes: vec![
+                crate::web_application::WebPageNode {
+                    id: "operator-site".into(),
+                    station_id: "station-a".into(),
+                    parent_id: None,
+                    kind: WebPageNodeKind::Site,
+                    name: "Operator Site".into(),
+                    slug: None,
+                    revision: 1,
+                    page: None,
+                },
+                crate::web_application::WebPageNode {
+                    id: "ahu-page".into(),
+                    station_id: "station-a".into(),
+                    parent_id: Some("operator-site".into()),
+                    kind: WebPageNodeKind::Page,
+                    name: "AHU Overview".into(),
+                    slug: Some("ahu-overview".into()),
+                    revision: 2,
+                    page: Some(crate::web_application::PageDocument {
+                        title: "AHU Overview".into(),
+                        width: 1280,
+                        height: 720,
+                        elements: vec![],
+                        graphic_document_ids: vec![],
+                    }),
+                },
+            ],
+        };
+        (document, context)
+    }
+
+    #[test]
+    fn persisted_web_pages_are_projected_under_station_graphics() {
+        let project = project_fixture();
+        let station = station_fixture();
+        let (web, context) = web_application_fixture();
+        let station_id = "application/scada-a/station/station-a";
+
+        let children = children_with_station_and_web_applications(
+            &project,
+            &[station],
+            &[(web, context)],
+            &TreeQuery {
+                parent_id: station_id.into(),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert!(children
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::GraphicsFolder));
+
+        let graphics_id = format!("{station_id}/graphics");
+        let graphics = children_with_station_and_web_applications(
+            &project,
+            &[station_fixture()],
+            &[web_application_fixture()],
+            &TreeQuery {
+                parent_id: graphics_id,
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert_eq!(graphics.nodes.len(), 1);
+        assert_eq!(graphics.nodes[0].kind, TreeNodeKind::WebSite);
+
+        let site_id = graphics.nodes[0].node_id.clone();
+        let site = children_with_station_and_web_applications(
+            &project,
+            &[station_fixture()],
+            &[web_application_fixture()],
+            &TreeQuery {
+                parent_id: site_id,
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert_eq!(site.nodes.len(), 1);
+        assert_eq!(site.nodes[0].kind, TreeNodeKind::WebPage);
+        assert_eq!(site.nodes[0].display_name, "AHU Overview");
+    }
+
+    #[test]
+    fn exposes_only_persisted_station_entities() {
+        let project = project_fixture();
+        let station = station_fixture();
+        let page = children_with_station_resources(
+            &project,
+            &[station],
+            &TreeQuery {
+                parent_id: "application/scada-a".into(),
+                offset: 0,
+                limit: DEFAULT_PAGE_SIZE,
+            },
+        )
+        .unwrap();
+        assert!(page
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::Station));
+        assert!(!page
+            .nodes
+            .iter()
+            .any(|node| node.display_name == "Unassigned"));
+    }
+
+    #[test]
+    fn canonical_device_tree_preserves_trusted_simulator_and_real_origins() {
+        let project = project_fixture();
+        let driver_id =
+            "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a";
+        for (origin, expected) in [
+            (crate::station_model::DeviceOrigin::Simulator, "simulator"),
+            (
+                crate::station_model::DeviceOrigin::RealDevice,
+                "real_device",
+            ),
+        ] {
+            let mut station = station_fixture();
+            station.stations[0].networks[0].drivers[0].devices[0].origin = origin;
+            let page = children_with_station_resources(
+                &project,
+                std::slice::from_ref(&station),
+                &TreeQuery {
+                    parent_id: driver_id.into(),
+                    offset: 0,
+                    limit: 20,
+                },
+            )
+            .unwrap();
+            let device = page
+                .nodes
+                .iter()
+                .find(|node| node.kind == TreeNodeKind::Device)
+                .expect("canonical Device node must be present");
+            assert_eq!(device.device_origin, Some(origin));
+            assert_eq!(
+                serde_json::to_value(device).unwrap()["device_origin"],
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn physical_virtual_and_derived_points_keep_one_canonical_identity() {
+        let project = project_fixture();
+        let station = station_fixture();
+        let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/device/device-a";
+        let device_points = children_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            &TreeQuery {
+                parent_id: device_id.into(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        assert_eq!(device_points.nodes.len(), 1);
+        assert_eq!(
+            device_points.nodes[0].node_id,
+            "point/scada-a/station-a/physical-temp"
+        );
+
+        let virtual_id = "application/scada-a/station/station-a/points/virtual";
+        let virtual_points = children_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            &TreeQuery {
+                parent_id: virtual_id.into(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            virtual_points.nodes[0].node_id,
+            "point/scada-a/station-a/virtual-mode"
+        );
+
+        let derived_id = "application/scada-a/station/station-a/points/derived";
+        let derived_points = children_with_station_resources(
+            &project,
+            &[station],
+            &TreeQuery {
+                parent_id: derived_id.into(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            derived_points.nodes[0].node_id,
+            "point/scada-a/station-a/derived-setpoint"
+        );
+    }
+
+    #[test]
+    fn fbd_is_nested_under_the_single_station_for_the_application() {
+        let project = project_fixture();
+        let station = station_fixture();
+        let station_id = "application/scada-a/station/station-a";
+        let children = children_with_station_resources(
+            &project,
+            &[station],
+            &TreeQuery {
+                parent_id: station_id.into(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        assert!(children
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::FbdFolder));
+    }
+
+    #[test]
+    fn discovery_observations_are_inbox_items_not_configured_devices() {
+        let project = project_fixture();
+        let station = station_fixture();
+        let inbox = "application/scada-a/station/station-a/discovery-inbox";
+        let items = children_with_station_resources(
+            &project,
+            &[station],
+            &TreeQuery {
+                parent_id: inbox.into(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        assert_eq!(items.nodes.len(), 1);
+        assert_eq!(items.nodes[0].kind, TreeNodeKind::DiscoveryObservation);
+        assert!(items.nodes[0].display_name.contains("device:2002"));
+        assert!(!items.nodes[0].capabilities.contains(&TreeCapability::Open));
+    }
+
+    #[test]
+    fn rejects_station_resources_from_wrong_or_stale_project_context() {
+        let project = project_fixture();
+        let mut station = station_fixture();
+        station.application_revision = 2;
+        assert!(matches!(
+            children_with_station_resources(
+                &project,
+                &[station],
+                &TreeQuery {
+                    parent_id: "project/project-a".into(),
+                    offset: 0,
+                    limit: 20,
+                }
+            ),
+            Err(TreeError::StaleApplicationRevision { .. })
+        ));
+    }
+
+    #[test]
+    fn breadcrumbs_and_search_include_station_topology() {
+        let project = project_fixture();
+        let station = station_fixture();
+        let path = breadcrumbs_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            "point/scada-a/station-a/physical-temp",
+        )
+        .unwrap();
+        assert_eq!(path.first().unwrap().node_id, "project/project-a");
+        assert_eq!(path.last().unwrap().display_name, "Supply Air Temperature");
+        assert_eq!(
+            search_with_station_resources(&project, &[station], "BACnet Driver", 20)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+}
     project: &SystemProject,
     station_documents: &[StationDomainDocument],
     web_applications: &[(WebApplicationDocument, PageValidationContext)],
