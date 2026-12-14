@@ -10,7 +10,7 @@ use crate::host_generation_ledger::HostGenerationLedger;
 use crate::host_instance_table::{HostInstanceState, HostInstanceTable};
 use crate::ipc::WorkerScope;
 use crate::protocol_manager::{
-    discover as dispatch_protocol_discovery, DiscoveryReply, DiscoveryRequest, ProtocolManagerId,
+    discover as dispatch_protocol_discovery, DiscoveryRequest, ProtocolManagerId,
 };
 use crate::session_auth::VerifiedSession;
 use crate::station_control_service::StationMonotonicClock;
@@ -5748,6 +5748,7 @@ mod measured_worker_binary_identity_tests {
 #[cfg(test)]
 mod discovery_provenance_tests {
     use super::*;
+    use crate::protocol_manager::DiscoveryReply;
 
     fn worker_observation() -> Value {
         serde_json::json!({
