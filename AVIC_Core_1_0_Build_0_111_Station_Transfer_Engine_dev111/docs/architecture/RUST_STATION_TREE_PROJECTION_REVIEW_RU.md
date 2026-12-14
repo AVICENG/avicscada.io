@@ -89,3 +89,24 @@ The embedded registry contains five preserved raw Niagara module descriptors and
 - HTML5 Inspector displays the complete composed type list and manager provenance.
 - Regression assertions cover Device, Config Folder, Point Folder and plain Point boundaries. This is still metadata composition, not yet implementation of Niagara manager operations, editors, BACnet object model, or AVIC RBAC actions.
 - Exact HEAD CI is pending; readiness remains unchanged.
+
+
+## 13. Station History and Schedule canonical configuration contracts
+
+Added Rust module `station_service_model.rs` and exported it from the Engineering Core crate.
+
+### History contract
+- Stable service ID/name/revision and explicit canonical `source_point_id`.
+- Sampling is explicit: OnChange with exact decimal deadband, or Periodic with nonzero interval in milliseconds.
+- Retention is explicit: Forever, positive MaxRecords, or positive MaxAge seconds.
+- History references must resolve to a Point in the same Station. FBD-derived outputs are not silently treated as physical/virtual acquisition sources.
+
+### Schedule contract
+- Stable service identity, IANA timezone string, enabled flag and one-or-more canonical target Point IDs.
+- Weekly periods use Monday=0 through Sunday=6 and minute-of-day boundaries; invalid days, empty/duplicate day lists, zero-length/out-of-range intervals and overlapping periods are rejected.
+- Targets must have write access. Every period value is checked against every target's canonical scalar type. Decimal values use coefficient/scale representation, not binary floating point.
+
+### Boundaries and gaps
+- The document is a separate Station-scoped configuration resource to avoid silently breaking the existing Station schema. It is not yet attached to the durable Station aggregate/store or exposed in Navigator.
+- No history sampler, WAL/archive, schedule evaluator, timezone database resolution, exception calendar, command authorization, AVIC RBAC or physical write has been implemented by this contract.
+- This is a Rust configuration/validation foundation only; no runtime readiness increase until persistence, tree projection, runtime integration and CI are verified.
