@@ -89,6 +89,12 @@ const MODBUS_POINT_FACETS: &[ManagerFacet] = &[ManagerFacet::Model, ManagerFacet
 const MODBUS_TCP_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discover];
 const MODBUS_ASYNC_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discover];
 const SNMP_DEVICE_FACETS: &[ManagerFacet] = &[ManagerFacet::Model, ManagerFacet::Controller];
+const SNMP_POINT_FACETS: &[ManagerFacet] = &[
+    ManagerFacet::Model,
+    ManagerFacet::Controller,
+    ManagerFacet::Learn,
+    ManagerFacet::State,
+];
 // Java evidence: BacnetDeviceController.doDiscover builds
 // BDeviceDiscoveryConfig from router DNETs, allows global/local networks and
 // device-instance bounds, then submits BBacnetDiscoverDevicesJob. The job
@@ -288,6 +294,23 @@ const SNMP_DEVICE_COLUMNS: &[ManagerColumnSpec] = &[
     },
 ];
 
+const SNMP_POINT_COLUMNS: &[ManagerColumnSpec] = &[
+    ManagerColumnSpec { field_key: "path" },
+    ManagerColumnSpec { field_key: "name" },
+    ManagerColumnSpec { field_key: "type" },
+    ManagerColumnSpec { field_key: "value" },
+    ManagerColumnSpec { field_key: "object_identifier" },
+    ManagerColumnSpec { field_key: "variable_type" },
+    ManagerColumnSpec { field_key: "enabled" },
+    ManagerColumnSpec { field_key: "device_facets" },
+    ManagerColumnSpec { field_key: "facets" },
+    ManagerColumnSpec { field_key: "conversion" },
+    ManagerColumnSpec { field_key: "device_value" },
+    ManagerColumnSpec { field_key: "execution_result" },
+    ManagerColumnSpec { field_key: "tuning" },
+    ManagerColumnSpec { field_key: "fault_cause" },
+];
+
 const KNX_DEVICE_COLUMNS: &[ManagerColumnSpec] = &[
     ManagerColumnSpec {
         field_key: "installation",
@@ -459,6 +482,15 @@ pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
         source_class: "com.tridium.snmp.ui.BSnmpDeviceManager",
         facets: SNMP_DEVICE_FACETS,
         columns: SNMP_DEVICE_COLUMNS,
+        operations: NO_OPERATIONS,
+    },
+    ProtocolManagerDescriptor {
+        avic_manager_id: "avic.snmp.point-manager",
+        protocol_id: "snmp",
+        target_component_types: &["snmp:SnmpPointDeviceExt", "snmp:SnmpPointFolder"],
+        source_class: "com.tridium.snmp.ui.BSnmpPointManager",
+        facets: SNMP_POINT_FACETS,
+        columns: SNMP_POINT_COLUMNS,
         operations: NO_OPERATIONS,
     },
     ProtocolManagerDescriptor {
@@ -816,7 +848,7 @@ mod tests {
             assert_eq!(managers.len(), 1, "{component_type}");
             assert_eq!(managers[0].avic_manager_id, manager_id);
         }
-        assert_eq!(registry.manager_count(), 10);
+        assert_eq!(registry.manager_count(), 11);
     }
 
     #[test]
