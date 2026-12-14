@@ -5,9 +5,6 @@
 //! belong to typed Engineering commands. Runtime telemetry is not projected.
 
 use crate::project_model::{Application, FbdPage, SystemProject};
-use crate::web_application::{
-    PageValidationContext, WebApplicationDocument, WebPageNodeKind,
-};
 use crate::station_model::{
     validate_station_document, Device, DiscoveryObservation, DriverInstance, Network, Point,
     PointOwner, Station, StationDomainDocument, StationModelError,
@@ -16,6 +13,7 @@ use crate::tree_api::{
     ConfigState, TreeCapability, TreeError, TreeNode, TreeNodeKind, TreePage, TreeQuery,
     MAX_PAGE_SIZE,
 };
+use crate::web_application::{PageValidationContext, WebApplicationDocument, WebPageNodeKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Default)]
@@ -607,9 +605,7 @@ fn build_index_with_web_applications(
                         .ends_with(&format!("/station/{}", document.station_id))
             })
             .cloned()
-            .ok_or_else(|| {
-                TreeError::UnknownWebApplicationStation(document.station_id.clone())
-            })?;
+            .ok_or_else(|| TreeError::UnknownWebApplicationStation(document.station_id.clone()))?;
 
         let graphics_id = format!("{}/graphics", station_node.node_id);
         index.add(make_node(
@@ -685,8 +681,7 @@ pub fn children_with_station_and_web_applications(
     if query.limit == 0 || query.limit > MAX_PAGE_SIZE {
         return Err(TreeError::InvalidPageSize);
     }
-    let index =
-        build_index_with_web_applications(project, station_documents, web_applications)?;
+    let index = build_index_with_web_applications(project, station_documents, web_applications)?;
     if !index.nodes.contains_key(&query.parent_id) {
         return Err(TreeError::UnknownNode(query.parent_id.clone()));
     }
