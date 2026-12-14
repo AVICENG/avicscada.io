@@ -251,6 +251,15 @@ impl DiscoveryReply {
                     .identity_evidence
                     .iter()
                     .map(|evidence| {
+                        let object = evidence
+                            .as_object()
+                            .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
+                        let allowed_fields = ["id", "field", "value", "source"];
+                        if object.len() != allowed_fields.len()
+                            || object.keys().any(|key| !allowed_fields.contains(&key.as_str()))
+                        {
+                            return Err(ProtocolManagerError::InvalidWorkerResponse);
+                        }
                         let field = match evidence.get("field").and_then(Value::as_str) {
                             Some("manufacturer") => IdentityField::Manufacturer,
                             Some("model") => IdentityField::Model,
@@ -623,6 +632,33 @@ mod tests {
         assert_eq!(canonical[0].protocol.0, "modbus");
         assert_eq!(canonical[0].source_driver_id, "driver-1");
         assert!(canonical[0].identity_evidence.is_empty());
+    }
+
+    #[test]
+    fn discovery_identity_evidence_rejects_unknown_fields() {
+        let reply = DiscoveryReply {
+            worker_response_kind: "discover_result".into(),
+            payload: json!({
+                "observations": [{
+                    "id": "obs-bacnet-1",
+                    "source_driver_id": "driver-bacnet",
+                    "protocol": "bacnet",
+                    "protocol_address": "192.0.2.30:47808/device-instance/42",
+                    "observed_at_unix_ms": 1_800_000_000_000u64,
+                    "confidence_basis_points": 9_000,
+                    "identity_evidence": [{
+                        "id": "bacnet.vendor_id",
+                        "field": "vendor_identifier",
+                        "value": "5",
+                        "source": "bacnet.i_am",
+                        "untrusted_extra": true
+                    }]
+                }]
+            }),
+        };
+        assert!(reply
+            .to_station_observations("bacnet", "driver-bacnet")
+            .is_err());
     }
 
     #[test]
