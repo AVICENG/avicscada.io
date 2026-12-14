@@ -1756,7 +1756,22 @@ mod tests {
                     dimension: UnitDimension::Temperature,
                     unit_code: "degC".into(),
                 },
-                source_binding: "holding_register:40001".into(),
+                source_binding: ModbusPointMapping {
+                    point_id: "modbus.holding.40001".into(),
+                    physical: crate::modbus_mapping_contract::PhysicalAddress {
+                        unit_id: 1,
+                        space: crate::modbus_mapping_contract::RegisterSpace::HoldingRegister,
+                        pdu_address: 0,
+                    },
+                    value_type: crate::modbus_mapping_contract::ModbusValueType::F64,
+                    byte_word_order: crate::modbus_mapping_contract::ByteWordOrder::BigEndian,
+                    bit_slice: None,
+                    scale: 1.0,
+                    offset: 0.0,
+                    poll_rate: crate::modbus_mapping_contract::PollRate::Normal,
+                }
+                .encode_source_binding()
+                .unwrap(),
                 quality_semantics: QualitySemantics::ReportedBySource,
             }],
         }
@@ -1805,9 +1820,15 @@ mod tests {
                 network_id: "network-1".into(),
                 driver_id: "driver-1".into(),
                 device_id: "device-1".into(),
-                source_binding: "holding_register:40001".into(),
+                source_binding,
             }
         );
+        let PointOwner::Physical { source_binding, .. } = &point.owner else {
+            panic!("accepted Modbus point must retain a physical owner");
+        };
+        let mapping = ModbusPointMapping::decode_source_binding(source_binding).unwrap();
+        assert_eq!(mapping.point_id, point.id);
+        assert_eq!(mapping.physical.pdu_address, 0);
 
         let tree = crate::engineering_tree_service::EngineeringTreeReadService::new_transactional(
             store.clone(),
