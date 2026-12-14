@@ -4,6 +4,7 @@
 //! aggregate is validated before commit and published as one manifest pointer.
 //! Legacy DurableProjectStore files remain readable during staged migration;
 //! they are not silently mixed with this store's committed generation.
+use crate::bacnet_point_binding_contract::BacnetPointBinding;
 use crate::modbus_profile_contract::ModbusDriverProfileDocument;
 use crate::point_binding_store::{FbdPointBinding, StationBindingDocument};
 use crate::point_dependency_index::{
@@ -926,7 +927,7 @@ impl TransactionalEngineeringStore {
             }
         }
         for candidate in &batch.points {
-            station.points.push(Point {
+            let point = Point {
                 id: candidate.id.clone(),
                 name: candidate.name.clone(),
                 revision: 1,
@@ -940,7 +941,29 @@ impl TransactionalEngineeringStore {
                     source_binding: candidate.source_binding.clone(),
                 },
                 quality_semantics: candidate.quality_semantics,
-            });
+            };
+            if batch.protocol.eq_ignore_ascii_case("bacnet") {
+                let binding = BacnetPointBinding::decode(&candidate.source_binding).map_err(
+                    |error| {
+                        EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                            "invalid BACnet point binding: {error:?}"
+                        ))
+                    },
+                )?;
+                binding
+                    .validate_for_point(
+                        &point,
+                        &batch.network_id,
+                        &batch.driver_id,
+                        &batch.device_id,
+                    )
+                    .map_err(|error| {
+                        EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                            "BACnet point binding does not match Station Point: {error:?}"
+                        ))
+                    })?;
+            }
+            station.points.push(point);
         }
         let expected_station_revision = station.revision;
         station.revision = station.revision.checked_add(1).ok_or_else(|| {
