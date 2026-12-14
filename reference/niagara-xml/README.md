@@ -85,3 +85,12 @@ These must not be silently promoted to source documents: `gx-rt`, `gx-wb`, `kitC
 4. Extract dependencies, types, agents, permissions, servlet mappings, and module metadata into machine-readable indexes.
 5. Never infer a missing XML document from a dependency name or generate a fake descriptor.
 6. Mark an item `recovered` only after the complete source has been fetched and committed to this branch.
+
+
+## Additional recovery pass — 2026-12-14
+
+A recursive Library inventory found 68 items. The four older text captures dated 2026-11-26 and 2026-12-03 are AVIC build/test logs, shell listings, or architecture notes; they do not contain recoverable Niagara module descriptor source. The five 2026-12-13 captures remain the only complete Niagara XML source files found in the Library inventory.
+
+Conversation-history retrieval additionally confirms that complete XML was pasted for `template-rt`, `template-wb`, `wiresheet-wb`, and `pxEditor-wb`. Their raw message bodies are not available in the currently retrievable file/library payload, so they are recorded as confirmed-pasted but not archived. This is deliberately different from a recovered source file. Do not generate substitutes.
+
+The archive currently contains **5 complete module descriptors**. The recovery register tracks additional confirmed or reported source items separately. This count is a count of committed complete source descriptors, not a count of all modules mentioned in dependencies.
