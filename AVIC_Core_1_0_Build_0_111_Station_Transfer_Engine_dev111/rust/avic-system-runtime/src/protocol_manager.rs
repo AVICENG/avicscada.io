@@ -4,6 +4,10 @@
 //! existing supervised C Worker. They do not implement BACnet/Modbus wire stacks.
 //! Callers must perform AVIC authorization and audit admission before dispatch.
 
+use avic_engineering_core::station_model::{
+    DeviceOrigin, DiscoveryObservation as StationDiscoveryObservation, IdentityEvidence,
+    IdentityField, ProtocolId,
+};
 use crate::ipc::IpcEnvelope;
 use crate::{SupervisorError, WorkerSupervisor};
 use serde_json::{json, Value};
@@ -173,6 +177,56 @@ impl DiscoveryReply {
             });
         }
         Ok(observations)
+    }
+
+    /// Convert validated Modbus Worker evidence into the canonical Station
+    /// model. Unknown evidence fields are rejected rather than copied into the
+    /// engineering document as untyped JSON.
+    pub fn to_station_observations(
+        &self,
+        expected_driver_id: &str,
+    ) -> Result<Vec<StationDiscoveryObservation>, ProtocolManagerError> {
+        self.validated_observations("modbus", expected_driver_id)?
+            .into_iter()
+            .map(|observation| {
+                let identity_evidence = observation
+                    .identity_evidence
+                    .iter()
+                    .map(|evidence| {
+                        let field = match evidence.get("field").and_then(Value::as_str) {
+                            Some("manufacturer") => IdentityField::Manufacturer,
+                            Some("model") => IdentityField::Model,
+                            Some("firmware") => IdentityField::Firmware,
+                            Some("vendor_identifier") => IdentityField::VendorIdentifier,
+                            Some("product_identifier") => IdentityField::ProductIdentifier,
+                            _ => return Err(ProtocolManagerError::InvalidWorkerResponse),
+                        };
+                        Ok(IdentityEvidence {
+                            id: evidence.get("id").and_then(Value::as_str)
+                                .ok_or(ProtocolManagerError::InvalidWorkerResponse)?
+                                .to_owned(),
+                            field,
+                            value: evidence.get("value").and_then(Value::as_str)
+                                .ok_or(ProtocolManagerError::InvalidWorkerResponse)?
+                                .to_owned(),
+                            source: evidence.get("source").and_then(Value::as_str)
+                                .ok_or(ProtocolManagerError::InvalidWorkerResponse)?
+                                .to_owned(),
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(StationDiscoveryObservation {
+                    id: observation.id,
+                    source_driver_id: observation.source_driver_id,
+                    protocol: ProtocolId(observation.protocol),
+                    protocol_address: observation.protocol_address,
+                    origin: DeviceOrigin::Unknown,
+                    observed_at_unix_ms: observation.observed_at_unix_ms,
+                    confidence_basis_points: observation.confidence_basis_points,
+                    identity_evidence,
+                })
+            })
+            .collect()
     }
 }
 
@@ -423,6 +477,29 @@ mod tests {
         assert_eq!(observations[0].confidence_basis_points, 9_000);
         assert!(reply.validated_observations("bacnet", "driver-1").is_err());
         assert!(reply.validated_observations("modbus", "another-driver").is_err());
+    }
+
+    #[test]
+    fn modbus_discovery_converts_to_canonical_station_observation() {
+        let reply = DiscoveryReply {
+            worker_response_kind: "discover_result".into(),
+            payload: json!({
+                "observations": [{
+                    "id": "obs-modbus-1",
+                    "source_driver_id": "driver-1",
+                    "protocol": "modbus",
+                    "protocol_address": "192.0.2.10:502/unit/7",
+                    "observed_at_unix_ms": 1_800_000_000_000u64,
+                    "confidence_basis_points": 5_000,
+                    "identity_evidence": []
+                }]
+            }),
+        };
+        let canonical = reply.to_station_observations("driver-1").unwrap();
+        assert_eq!(canonical.len(), 1);
+        assert_eq!(canonical[0].protocol.0, "modbus");
+        assert_eq!(canonical[0].source_driver_id, "driver-1");
+        assert!(canonical[0].identity_evidence.is_empty());
     }
 
     #[test]
