@@ -103,10 +103,9 @@ fn build_discovery_payload(
                 "max_devices": max_devices
             }))
         }
-        (
-            ProtocolManagerId::KnxDevice,
-            DiscoveryRequest::KnxNetIp { timeout_ms },
-        ) if (1_000..=10_000).contains(timeout_ms) => {
+        (ProtocolManagerId::KnxDevice, DiscoveryRequest::KnxNetIp { timeout_ms })
+            if (1_000..=10_000).contains(timeout_ms) =>
+        {
             Ok(json!({ "timeout_ms": timeout_ms }))
         }
         (
@@ -880,7 +879,8 @@ mod tests {
         assert!(build_discovery_payload(
             ProtocolManagerId::KnxDevice,
             &DiscoveryRequest::KnxNetIp { timeout_ms: 20_000 },
-        ).is_err());
+        )
+        .is_err());
 
         let reply = DiscoveryReply {
             worker_response_kind: "discover_result".into(),
@@ -904,10 +904,21 @@ mod tests {
         assert_eq!(observations.len(), 1);
         assert_eq!(observations[0].protocol.0, "knx");
         assert_eq!(observations[0].identity_evidence.len(), 3);
-        assert_eq!(observations[0].identity_evidence[0].field, IdentityField::HardwareAddress);
-        assert_eq!(observations[0].identity_evidence[1].field, IdentityField::SerialNumber);
-        assert_eq!(observations[0].identity_evidence[2].field, IdentityField::DeviceName);
-        assert!(reply.to_station_observations("knx", "another-driver").is_err());
+        assert_eq!(
+            observations[0].identity_evidence[0].field,
+            IdentityField::HardwareAddress
+        );
+        assert_eq!(
+            observations[0].identity_evidence[1].field,
+            IdentityField::SerialNumber
+        );
+        assert_eq!(
+            observations[0].identity_evidence[2].field,
+            IdentityField::DeviceName
+        );
+        assert!(reply
+            .to_station_observations("knx", "another-driver")
+            .is_err());
     }
 
     #[test]
