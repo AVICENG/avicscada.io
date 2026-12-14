@@ -871,6 +871,45 @@ mod tests {
     }
 
     #[test]
+    fn validated_worker_discovery_builds_revision_fenced_station_inbox_batch() {
+        let reply = DiscoveryReply {
+            worker_response_kind: "discover_result".into(),
+            payload: json!({
+                "observations": [{
+                    "id": "obs-bacnet-1",
+                    "source_driver_id": "driver-bacnet",
+                    "protocol": "bacnet",
+                    "protocol_address": "192.0.2.30:47808/device-instance/42",
+                    "observed_at_unix_ms": 1_800_000_000_000u64,
+                    "confidence_basis_points": 9_000,
+                    "identity_evidence": []
+                }]
+            }),
+        };
+        let batch = discovery_inbox_batch(
+            &reply,
+            "bacnet",
+            "driver-bacnet",
+            "project-1".into(),
+            "application-1".into(),
+            "station-1".into(),
+            "generation-7".into(),
+            11,
+            12,
+            13,
+        )
+        .unwrap();
+        assert_eq!(batch.project_id, "project-1");
+        assert_eq!(batch.driver_id, "driver-bacnet");
+        assert_eq!(batch.expected_generation, "generation-7");
+        assert_eq!(batch.expected_application_revision, 11);
+        assert_eq!(batch.expected_document_revision, 12);
+        assert_eq!(batch.expected_station_revision, 13);
+        assert_eq!(batch.observations.len(), 1);
+        assert_eq!(batch.observations[0].origin, DeviceOrigin::Unknown);
+    }
+
+    #[test]
     fn bacnet_who_is_observation_converts_vendor_evidence_to_station_model() {
         let reply = DiscoveryReply {
             worker_response_kind: "discover_result".into(),
