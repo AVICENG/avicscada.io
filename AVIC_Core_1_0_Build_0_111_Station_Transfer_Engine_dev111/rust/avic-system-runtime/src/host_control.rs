@@ -1635,6 +1635,14 @@ fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
             .and_then(Value::as_u64)
             .ok_or(HostControlError::InvalidPayload)
     };
+    if object.len() == 1 && object.contains_key("timeout_ms") {
+        let timeout = unsigned("timeout_ms")?;
+        if !(1_000..=10_000).contains(&timeout) {
+            return Err(HostControlError::InvalidPayload);
+        }
+        return Ok(());
+    }
+
     if let Some(protocol) = object.get("protocol").and_then(Value::as_str) {
         if !matches!(protocol, "modbus-tcp" | "modbus-rtu")
             || object.keys().any(|key| {
@@ -1723,6 +1731,14 @@ fn protocol_discovery_request_for_driver(
             .ok_or("driver_discovery_probe_invalid")
     };
     match driver_id {
+        "knxnet-ip" => {
+            let timeout_ms = u32::try_from(unsigned("timeout_ms")?)
+                .map_err(|_| "driver_discovery_probe_invalid")?;
+            Ok((
+                ProtocolManagerId::KnxDevice,
+                DiscoveryRequest::KnxNetIp { timeout_ms },
+            ))
+        }
         "bacnet-ip" => {
             let low_device_instance = u32::try_from(unsigned("low_device_instance")?)
                 .map_err(|_| "driver_discovery_probe_invalid")?;
@@ -2697,6 +2713,7 @@ impl HostControlRequest {
                                                             ProtocolManagerId::BacnetDevice => "bacnet",
                                                             ProtocolManagerId::ModbusTcpDevice
                                                             | ProtocolManagerId::ModbusRtuDevice => "modbus",
+                                                            ProtocolManagerId::KnxDevice => "knx",
                                                         };
                                                         match reply.to_station_observations(
                                                             expected_protocol,
