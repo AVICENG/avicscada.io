@@ -616,7 +616,8 @@ static json_t *discover_installations(worker_t *worker, unsigned timeout_ms)
 {
     socket_t fd = INVALID_SOCKET, route_fd = INVALID_SOCKET;
     struct sockaddr_in multicast_endpoint, local_endpoint, bind_endpoint;
-    uint8_t request[64], datagram[AVIC_KNXNETIP_MAX_DATAGRAM], local_ip[4];
+    struct ip_mreq membership;
+    uint8_t request[64], datagram[AVIC_KNXNETIP_MAX_DATAGRAM], local_ip[4], multicast_ip[4];
     size_t request_length = 0;
 #ifdef _WIN32
     int local_length = (int)sizeof(local_endpoint);
@@ -660,7 +661,14 @@ static json_t *discover_installations(worker_t *worker, unsigned timeout_ms)
 #endif
     if (getsockname(fd, (struct sockaddr *)&local_endpoint, &local_length) == SOCKET_ERROR ||
         local_endpoint.sin_port == 0u) goto failed;
-    if (avic_knx_search_request_encode(local_ip, ntohs(local_endpoint.sin_port),
+    memcpy(multicast_ip, &multicast_endpoint.sin_addr, sizeof(multicast_ip));
+    memset(&membership, 0, sizeof(membership));
+    membership.imr_multiaddr = multicast_endpoint.sin_addr;
+    memcpy(&membership.imr_interface, local_ip, sizeof(local_ip));
+    if (setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP,
+            (const char *)&membership, (int)sizeof(membership)) == SOCKET_ERROR)
+        goto failed;
+    if (avic_knx_search_request_encode(multicast_ip, ntohs(local_endpoint.sin_port),
             request, sizeof(request), &request_length) != AVIC_KNX_OK) goto failed;
     if (sendto(fd, (const char *)request, (int)request_length, 0,
             (struct sockaddr *)&multicast_endpoint, (int)sizeof(multicast_endpoint)) == SOCKET_ERROR)
