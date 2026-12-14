@@ -138,13 +138,23 @@ pub struct DiscoveryInboxBatch {
 #[derive(Clone, Debug)]
 pub struct TransactionalEngineeringStore {
     inner: TransactionManifestStore,
+    root: PathBuf,
 }
 
 impl TransactionalEngineeringStore {
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, EngineeringSnapshotStoreError> {
-        let inner = TransactionManifestStore::open(root)
+        let root = root.into();
+        let inner = TransactionManifestStore::open(&root)
             .map_err(EngineeringSnapshotStoreError::Transaction)?;
-        Ok(Self { inner })
+        Ok(Self { inner, root })
+    }
+
+    /// Open the Web Application store under the same root and project lock.
+    /// Page documents therefore share the station/project lock domain.
+    pub fn web_application_store(
+        &self,
+    ) -> Result<crate::web_application_store::DurableWebApplicationStore, crate::web_application_store::WebApplicationStoreError> {
+        crate::web_application_store::DurableWebApplicationStore::open(self.root.clone())
     }
 
     /// Validate and publish the complete engineering configuration as one
