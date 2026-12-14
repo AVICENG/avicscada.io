@@ -291,7 +291,10 @@ impl ProtocolManagerRegistry {
         for managers in by_target.values_mut() {
             managers.sort_by_key(|manager| manager.avic_manager_id);
         }
-        Ok(Self {\n            by_target,\n            manager_count: descriptors.len(),\n        })
+        Ok(Self {
+            by_target,
+            manager_count: descriptors.len(),
+        })
     }
 
     /// Return all AVIC manager contracts applicable to one exact component type.
