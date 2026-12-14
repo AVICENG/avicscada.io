@@ -1,6 +1,6 @@
 /* Property Inspector renderer. Receives its host explicitly; no global app state. */
 import { getWorkbenchLanguage } from "./shell.js";
-export function renderInspector(host, node) {
+export function renderInspector(host, node, actions = {}) {
   host.replaceChildren();
   const dl = document.createElement("dl");
   dl.className = "meta-grid";
@@ -45,6 +45,45 @@ export function renderInspector(host, node) {
       list.append(item);
     }
     section.append(list);
+    host.append(section);
+  }
+
+  const managerOperations = Array.isArray(node.avic_manager_operations)
+    ? node.avic_manager_operations : [];
+  if (managerOperations.length > 0) {
+    const english = getWorkbenchLanguage() === "en";
+    const section = document.createElement("section");
+    section.className = "inspector-section";
+    const heading = document.createElement("h3");
+    heading.textContent = english ? "Available AVIC manager operations" : "Доступные операции менеджеров AVIC";
+    section.append(heading);
+    const list = document.createElement("ul");
+    for (const operation of managerOperations) {
+      const item = document.createElement("li");
+      item.textContent = operation;
+      list.append(item);
+    }
+    section.append(list);
+    if (managerOperations.includes("discover") && typeof actions.onDiscover === "function") {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "discovery-action";
+      button.textContent = english ? "Discover devices" : "Обнаружить устройства";
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          await actions.onDiscover();
+        } catch (error) {
+          const note = document.createElement("p");
+          note.className = "inspector-note";
+          note.textContent = (english ? "Discovery failed: " : "Ошибка Discovery: ") + error.message;
+          section.append(note);
+        } finally {
+          button.disabled = false;
+        }
+      });
+      section.append(button);
+    }
     host.append(section);
   }
 
