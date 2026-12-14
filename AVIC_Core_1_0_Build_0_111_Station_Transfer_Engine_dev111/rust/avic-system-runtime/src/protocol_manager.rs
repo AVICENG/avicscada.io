@@ -563,7 +563,6 @@ mod tests {
         ));
     }
 
-
     #[test]
     fn discovery_observations_are_validated_and_not_promoted_to_devices() {
         let reply = DiscoveryReply {
