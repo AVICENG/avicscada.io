@@ -272,7 +272,9 @@ pub fn driver_manager_target_component_types(
                 Some(crate::modbus_profile_contract::ModbusDriverProfile::Async),
                 Some(crate::station_model::TransportKind::Serial),
             ) => vec!["modbusAsync:ModbusAsyncNetwork"],
-            (Some(crate::modbus_profile_contract::ModbusDriverProfile::Slave), _)
+            (Some(crate::modbus_profile_contract::ModbusDriverProfile::Slave), _) => {
+                vec!["modbusSlave:ModbusSlaveNetwork"]
+            }
             | (Some(crate::modbus_profile_contract::ModbusDriverProfile::Client { .. }), _)
             | (Some(crate::modbus_profile_contract::ModbusDriverProfile::Server { .. }), _)
             | (Some(crate::modbus_profile_contract::ModbusDriverProfile::TcpDevice), _)
