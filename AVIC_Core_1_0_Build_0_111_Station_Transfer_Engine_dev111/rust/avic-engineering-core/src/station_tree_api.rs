@@ -5,6 +5,7 @@
 //! belong to typed Engineering commands. Runtime telemetry is not projected.
 
 use crate::project_model::{Application, FbdPage, SystemProject};
+use crate::web_application::{PageValidationContext, WebApplicationDocument, WebPageNodeKind};
 use crate::station_model::{
     validate_station_document, Device, DiscoveryObservation, DriverInstance, Network, Point,
     PointOwner, Station, StationDomainDocument, StationModelError,
@@ -485,6 +486,7 @@ fn make_node(
             | TreeNodeKind::Device
             | TreeNodeKind::Point
             | TreeNodeKind::Page
+            | TreeNodeKind::WebPage
             | TreeNodeKind::Block
     );
     let mut capabilities = vec![TreeCapability::Select, TreeCapability::Inspect];
@@ -564,6 +566,104 @@ fn build_index(
     }
     index.finish();
     Ok(index)
+}
+
+/// Build the canonical Station tree plus persisted Web Application page resources.
+/// Each document is paired with the point/graphic/asset validation context loaded
+/// from the same committed engineering generation. No synthetic pages are created.
+fn build_index_with_web_applications(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    web_applications: &[(WebApplicationDocument, PageValidationContext)],
+) -> Result<TreeIndex, TreeError> {
+    let mut index = build_index(project, station_documents)?;
+    let mut seen_stations = BTreeSet::new();
+    for (document, context) in web_applications {
+        document.validate(context).map_err(|error| TreeError::InvalidWebApplication(format!("{error:?}")))?;
+        if document.station_id != context.station_id {
+            return Err(TreeError::InvalidWebApplication("document/context station mismatch".into()));
+        }
+        if !seen_stations.insert(document.station_id.as_str()) {
+            return Err(TreeError::DuplicateWebApplication(document.station_id.clone()));
+        }
+        let station_node = index.nodes.values().find(|node| node.kind == TreeNodeKind::Station
+            && node.node_id.ends_with(&format!("/station/{}", document.station_id)))
+            .cloned().ok_or_else(|| TreeError::UnknownWebApplicationStation(document.station_id.clone()))?;
+        let graphics_id = format!("{}/graphics", station_node.node_id);
+        index.add(make_node(graphics_id.clone(), Some(station_node.node_id.clone()),
+            TreeNodeKind::GraphicsFolder, "Graphics".into(), !document.nodes.is_empty(),
+            document.revision, project.revision, ConfigState::Structural));
+        let ids: BTreeMap<&str, String> = document.nodes.iter().map(|node| {
+            let segment = match node.kind { WebPageNodeKind::Site => "site", WebPageNodeKind::Folder => "folder", WebPageNodeKind::Page => "page" };
+            (node.id.as_str(), format!("{graphics_id}/{segment}/{}", node.id))
+        }).collect();
+        for node in &document.nodes {
+            let id = ids[node.id.as_str()].clone();
+            let parent_id = match &node.parent_id {
+                Some(parent) => ids.get(parent.as_str()).cloned(),
+                None => Some(graphics_id.clone()),
+            }.ok_or_else(|| TreeError::InvalidWebApplication(format!("missing parent for {}", node.id)))?;
+            let has_children = document.nodes.iter().any(|child| child.parent_id.as_deref() == Some(node.id.as_str()));
+            let (kind, state) = match node.kind {
+                WebPageNodeKind::Site => (TreeNodeKind::WebSite, ConfigState::Configured),
+                WebPageNodeKind::Folder => (TreeNodeKind::WebFolder, ConfigState::Structural),
+                WebPageNodeKind::Page => (TreeNodeKind::WebPage, ConfigState::Configured),
+            };
+            index.add(make_node(id, Some(parent_id), kind, node.name.clone(), has_children,
+                node.revision, project.revision, state));
+        }
+    }
+    index.finish();
+    Ok(index)
+}
+
+/// Return paged children including persisted Graphics/Site/Folder/Page resources.
+pub fn children_with_station_and_web_applications(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    web_applications: &[(WebApplicationDocument, PageValidationContext)],
+    query: &TreeQuery,
+) -> Result<TreePage, TreeError> {
+    if query.limit == 0 || query.limit > MAX_PAGE_SIZE { return Err(TreeError::InvalidPageSize); }
+    let index = build_index_with_web_applications(project, station_documents, web_applications)?;
+    if !index.nodes.contains_key(&query.parent_id) { return Err(TreeError::UnknownNode(query.parent_id.clone())); }
+    let ids = index.children.get(&query.parent_id).cloned().unwrap_or_default();
+    let total = ids.len();
+    let nodes = ids.iter().skip(query.offset).take(query.limit).filter_map(|id| index.nodes.get(id).cloned()).collect();
+    Ok(TreePage { parent_id: query.parent_id.clone(), offset: query.offset, limit: query.limit, total, nodes })
+}
+
+/// Search canonical Station and Web Application resources in one tree index.
+pub fn search_with_station_and_web_applications(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    web_applications: &[(WebApplicationDocument, PageValidationContext)],
+    text: &str,
+    limit: usize,
+) -> Result<Vec<TreeNode>, TreeError> {
+    if limit == 0 || limit > MAX_PAGE_SIZE { return Err(TreeError::InvalidPageSize); }
+    let needle = text.trim().to_lowercase();
+    if needle.is_empty() { return Ok(vec![]); }
+    let index = build_index_with_web_applications(project, station_documents, web_applications)?;
+    Ok(index.nodes.values().filter(|node| node.display_name.to_lowercase().contains(&needle)
+        || node.node_id.to_lowercase().contains(&needle)).take(limit).cloned().collect())
+}
+
+/// Return root-first breadcrumbs for a page in the unified Station tree.
+pub fn breadcrumbs_with_station_and_web_applications(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    web_applications: &[(WebApplicationDocument, PageValidationContext)],
+    node_id: &str,
+) -> Result<Vec<TreeNode>, TreeError> {
+    let index = build_index_with_web_applications(project, station_documents, web_applications)?;
+    let mut path = Vec::new(); let mut current = node_id;
+    loop {
+        let item = index.nodes.get(current).ok_or_else(|| TreeError::UnknownNode(current.into()))?;
+        path.push(item.clone());
+        match item.parent_id.as_deref() { Some(parent) => current = parent, None => break }
+    }
+    path.reverse(); Ok(path)
 }
 
 /// Return one bounded page of direct children in the full Project/Station tree.
@@ -797,6 +897,33 @@ mod tests {
                 }],
             }],
         }
+    }
+
+    fn web_application_fixture() -> (WebApplicationDocument, PageValidationContext) {
+        let context = PageValidationContext { station_id: "station-a".into(), point_ids: BTreeSet::new(), graphic_document_ids: BTreeSet::new(), asset_ids: BTreeSet::new() };
+        let document = WebApplicationDocument { schema_version: crate::web_application::WEB_APPLICATION_SCHEMA_VERSION, station_id: "station-a".into(), revision: 4, nodes: vec![
+            crate::web_application::WebPageNode { id: "operator-site".into(), station_id: "station-a".into(), parent_id: None, kind: WebPageNodeKind::Site, name: "Operator Site".into(), slug: None, revision: 1, page: None },
+            crate::web_application::WebPageNode { id: "ahu-page".into(), station_id: "station-a".into(), parent_id: Some("operator-site".into()), kind: WebPageNodeKind::Page, name: "AHU Overview".into(), slug: Some("ahu-overview".into()), revision: 2, page: Some(crate::web_application::PageDocument { title: "AHU Overview".into(), width: 1280, height: 720, elements: vec![], graphic_document_ids: vec![] }) },
+        ]}; (document, context)
+    }
+
+    #[test]
+    fn persisted_web_pages_are_projected_under_station_graphics() {
+        let project = project_fixture(); let station = station_fixture();
+        let (web, context) = web_application_fixture();
+        let station_id = "application/scada-a/station/station-a";
+        let children = children_with_station_and_web_applications(&project, &[station], &[(web, context)],
+            &TreeQuery { parent_id: station_id.into(), offset: 0, limit: 50 }).unwrap();
+        assert!(children.nodes.iter().any(|node| node.kind == TreeNodeKind::GraphicsFolder));
+        let graphics_id = format!("{station_id}/graphics");
+        let graphics = children_with_station_and_web_applications(&project, &[station_fixture()], &[web_application_fixture()],
+            &TreeQuery { parent_id: graphics_id, offset: 0, limit: 50 }).unwrap();
+        assert_eq!(graphics.nodes.len(), 1); assert_eq!(graphics.nodes[0].kind, TreeNodeKind::WebSite);
+        let site_id = graphics.nodes[0].node_id.clone();
+        let site = children_with_station_and_web_applications(&project, &[station_fixture()], &[web_application_fixture()],
+            &TreeQuery { parent_id: site_id, offset: 0, limit: 50 }).unwrap();
+        assert_eq!(site.nodes.len(), 1); assert_eq!(site.nodes[0].kind, TreeNodeKind::WebPage);
+        assert_eq!(site.nodes[0].display_name, "AHU Overview");
     }
 
     #[test]
