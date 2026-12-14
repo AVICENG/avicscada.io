@@ -350,8 +350,11 @@ impl ModbusFlexAddress {
             ModbusAddressFormat::Modbus if value > 30_000 && value < 40_000 => {
                 (ModbusAddressSpace::InputRegister, value as i32 - 30_001)
             }
-            ModbusAddressFormat::Modbus if value >= 30_000 => {
+            ModbusAddressFormat::Modbus if value == 40_000 => {
                 (ModbusAddressSpace::AnalogOther, value as i32 - 30_001)
+            }
+            ModbusAddressFormat::Modbus if value == 30_000 => {
+                (ModbusAddressSpace::AnalogOther, value as i32 - 20_001)
             }
             ModbusAddressFormat::Modbus if value > 20_000 => {
                 (ModbusAddressSpace::DigitalOther, value as i32 - 20_001)
@@ -491,8 +494,15 @@ mod tests {
             array_index: None,
         })
         .unwrap();
-        assert!(ai_real.contains(&BacnetLearnPointType::NumericPoint));
-        assert!(!ai_real.contains(&BacnetLearnPointType::NumericWritable));
+        assert_eq!(
+            ai_real,
+            vec![
+                BacnetLearnPointType::NumericPoint,
+                BacnetLearnPointType::NumericWritable,
+                BacnetLearnPointType::StringPoint,
+                BacnetLearnPointType::StringWritable,
+            ]
+        );
 
         let ao_real = bacnet_learn_point_types(BacnetLearnEvidence {
             object_type: 1,
