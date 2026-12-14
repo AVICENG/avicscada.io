@@ -108,3 +108,21 @@ These Niagara permission labels are evidence for the original Workbench agents, 
 - Point identity is canonical and shared by driver, FBD and graphics; no duplicate points.
 - Read-only discovery/telemetry must not imply write permission. Every write goes through Rust Command Engine, RBAC, arbitration/interlocks, fencing and audit.
 - No Python runtime/UI/worker path.
+
+## 7. First implementation slice (2026-12-14)
+
+Added `avic-engineering-core::modbus_profile_contract`:
+- Typed profile discriminator: Client, Server, TCP Device, TCP Gateway, TCP Slave, Slave, Async.
+- Client Poll Groups hold stable canonical Point ID references and polling cadence; they do not execute polling.
+- Server Register Ranges validate Unit ID, register space, address bounds, protocol maximum range length and overlap; they do not publish registers.
+- Every profile is revisioned and bound to an exact Driver ID/revision and Modbus manifest.
+- Client point references must resolve to canonical physical Points owned by that Driver. Server references resolve to existing canonical Station Points and do not duplicate them.
+- TCP-specific profiles require an IP Driver binding. Generic Slave transport remains explicit in Driver configuration. Async deliberately does not infer a transport.
+- Unit tests cover canonical Point references, foreign/non-physical Client Point rejection, overlapping Server ranges, Async transport neutrality and TCP Slave transport shape.
+
+Commits:
+- `f5e579294ea45be64dfd9585113359dda3dcfa02` — add typed profile contract and tests.
+- `151a80c885a4952225f4fe716322c81146006318` — register the module in Engineering Core.
+- `473fa6113c354eeb1c1f611d05fa46752242d612` — fix owner semantics and checked range iteration.
+
+**Not yet complete:** the profile document is not yet a resource in `EngineeringConfigurationSnapshot` / `TransactionManifest`; no production API or HTML5 contextual manager consumes it yet; Poll Group scheduler and Server register image are not implemented. Do not mark the Niagara Modbus profile families implemented or increase readiness until durable transaction integration, API/tree projection, editor operations and tests are complete.
