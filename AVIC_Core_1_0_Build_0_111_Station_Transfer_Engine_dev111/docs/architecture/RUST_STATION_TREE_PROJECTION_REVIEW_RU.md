@@ -67,3 +67,13 @@ The embedded registry contains five preserved raw Niagara module descriptors and
 - Current CI for the latest source commit is queued. Formatting, Rust tests/Clippy, HTML5 checks and Architecture Gate remain **PENDING** until their exact-head conclusions are visible.
 
 **Readiness effect:** no percentage increase. The work closes one concrete source-to-Rust-to-HTML metadata integration gap; functional Niagara manager actions, editors and permission-enforced operations remain open work.
+
+
+## 11. Niagara BACnet Point Manager composition (PR #270)
+
+- Для физических Point, принадлежащих Driver с manifest protocol `bacnet`, Station projection назначает точный Niagara component type `bacnet:BacnetPointDeviceExt`.
+- Embedded registry добавляет к Point node оба XML-регистрационных вклада: `BacnetPointManager` из `bacnet-wb` и `BacnetPointUxManager` из `bacnet-ux`.
+- Virtual и FBD-derived points остаются без BACnet component type; они не получают протокольные manager registrations.
+- Regression test проверяет точный component type, оба manager name и происхождение из двух XML descriptor files.
+- Это подключает manager metadata к существующим каноническим physical Point nodes, но не реализует BACnet Object/property schema, typed binding parser, editor semantics, discovery/configuration operations, AVIC RBAC commands или BACnetPointFolder creation. Эти части остаются GAP; XML registration не трактуется как executable action.
+- Проверки exact HEAD `99bfec205806284889aed7e06df7a8c4434ed389` пока отсутствуют; readiness не повышается.
