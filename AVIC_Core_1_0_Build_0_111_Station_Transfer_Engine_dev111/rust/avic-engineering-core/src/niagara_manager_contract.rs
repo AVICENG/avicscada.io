@@ -115,6 +115,7 @@ const KNX_DEVICE_FACETS: &[ManagerFacet] = &[
     ManagerFacet::Model,
     ManagerFacet::Controller,
     ManagerFacet::Learn,
+    ManagerFacet::Discovery,
     ManagerFacet::State,
     ManagerFacet::ComponentEvents,
     ManagerFacet::AsyncLoad,
