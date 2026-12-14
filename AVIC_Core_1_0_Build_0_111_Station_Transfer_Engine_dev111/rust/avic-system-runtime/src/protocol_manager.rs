@@ -679,10 +679,6 @@ mod tests {
 
     #[test]
     fn station_modbus_point_resolves_from_validated_mapping() {
-        let point = physical_point(
-            mapping.encode_source_binding().unwrap(),
-            avic_engineering_core::station_model::ScalarType::F32,
-        );
         let mapping = ModbusPointMapping {
             point_id: "point-1".into(),
             physical: avic_engineering_core::modbus_mapping_contract::PhysicalAddress {
@@ -697,6 +693,10 @@ mod tests {
             offset: 0.0,
             poll_rate: avic_engineering_core::modbus_mapping_contract::PollRate::Normal,
         };
+        let point = physical_point(
+            mapping.encode_source_binding().unwrap(),
+            avic_engineering_core::station_model::ScalarType::F32,
+        );
         let (manager, request) = point_read_request_for_station_point(
             "modbus-tcp",
             &point,
