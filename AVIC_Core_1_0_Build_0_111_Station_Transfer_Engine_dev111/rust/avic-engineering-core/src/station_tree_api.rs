@@ -379,8 +379,9 @@ impl TreeIndex {
             .iter()
             .find(|item| item.id == driver.manifest_id && item.version == driver.manifest_version);
         let protocol = manifest.map(|item| item.protocol.0.as_str()).unwrap_or("");
-        // Niagara's BACnet/SNMP Network is the protocol component itself.
-        // Do not insert a synthetic Network below an already typed Driver node.
+        // The driver manifest determines the visible protocol-network kind.
+        // The generic Network remains transport/configuration metadata and is
+        // intentionally omitted from the Navigator hierarchy.
         let (driver_kind, device_folder_kind, folder_name) = match protocol {
             "bacnet" => (
                 TreeNodeKind::BacnetNetwork,
