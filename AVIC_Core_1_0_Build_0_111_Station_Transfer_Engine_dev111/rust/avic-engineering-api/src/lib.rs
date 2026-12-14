@@ -1394,6 +1394,7 @@ fn current_discovery_batch(
         avic_engineering_core::niagara_manager_contract::driver_manager_target_component_types(
             &manifest.protocol.0,
             modbus_profile.map(|profile| &profile.profile),
+            Some(driver.transport.kind()),
         );
     Ok((
         DiscoveryInboxBatch {
