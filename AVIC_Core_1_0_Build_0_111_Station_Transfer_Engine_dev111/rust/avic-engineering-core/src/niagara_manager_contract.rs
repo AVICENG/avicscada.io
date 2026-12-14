@@ -513,6 +513,55 @@ pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
         columns: SNMP_POINT_COLUMNS,
         operations: NO_OPERATIONS,
     },
+    // SNMP auxiliary managers are registered against distinct Niagara component
+    // types in the archived SNMP module descriptors. These are registration
+    // bindings only: no actions are advertised until their native Rust/C paths
+    // and source-class behavior have been verified end to end.
+    ProtocolManagerDescriptor {
+        avic_manager_id: "avic.snmp.object-manager",
+        protocol_id: "snmp",
+        target_component_types: &["snmp:SnmpObjectDeviceExt"],
+        source_class: "com.tridium.snmp.ui.BSnmpObjectManager",
+        facets: &[],
+        columns: &[],
+        operations: NO_OPERATIONS,
+    },
+    ProtocolManagerDescriptor {
+        avic_manager_id: "avic.snmp.table-manager",
+        protocol_id: "snmp",
+        target_component_types: &["snmp:SnmpTable"],
+        source_class: "com.tridium.snmp.ui.BSnmpTableManager",
+        facets: &[],
+        columns: &[],
+        operations: NO_OPERATIONS,
+    },
+    ProtocolManagerDescriptor {
+        avic_manager_id: "avic.snmp.trap-manager",
+        protocol_id: "snmp",
+        target_component_types: &["snmp:SnmpAlarmDeviceExt"],
+        source_class: "com.tridium.snmp.ui.BSnmpTrapManager",
+        facets: &[],
+        columns: &[],
+        operations: NO_OPERATIONS,
+    },
+    ProtocolManagerDescriptor {
+        avic_manager_id: "avic.snmp.export-manager",
+        protocol_id: "snmp",
+        target_component_types: &["snmp:SnmpExportTable", "snmp:SnmpExportFolder"],
+        source_class: "com.tridium.snmp.ui.BSnmpExportManager",
+        facets: &[],
+        columns: &[],
+        operations: NO_OPERATIONS,
+    },
+    ProtocolManagerDescriptor {
+        avic_manager_id: "avic.snmp.agent-point-manager",
+        protocol_id: "snmp",
+        target_component_types: &["snmp:SnmpAgentPointDeviceExt", "snmp:SnmpAgentPointFolder"],
+        source_class: "com.tridium.snmp.ui.BSnmpAgentPointManager",
+        facets: &[],
+        columns: &[],
+        operations: NO_OPERATIONS,
+    },
     ProtocolManagerDescriptor {
         avic_manager_id: "avic.knx.device-manager",
         protocol_id: "knx",
@@ -881,7 +930,31 @@ mod tests {
             assert_eq!(managers.len(), 1, "{component_type}");
             assert_eq!(managers[0].avic_manager_id, manager_id);
         }
-        assert_eq!(registry.manager_count(), 11);
+        assert_eq!(registry.manager_count(), 16);
+    }
+
+    #[test]
+    fn snmp_auxiliary_manager_registrations_resolve_exact_niagara_targets() {
+        let registry = ProtocolManagerRegistry::embedded().unwrap();
+        let expected = [
+            ("snmp:SnmpObjectDeviceExt", "avic.snmp.object-manager"),
+            ("snmp:SnmpTable", "avic.snmp.table-manager"),
+            ("snmp:SnmpAlarmDeviceExt", "avic.snmp.trap-manager"),
+            ("snmp:SnmpExportTable", "avic.snmp.export-manager"),
+            ("snmp:SnmpExportFolder", "avic.snmp.export-manager"),
+            ("snmp:SnmpAgentPointDeviceExt", "avic.snmp.agent-point-manager"),
+            ("snmp:SnmpAgentPointFolder", "avic.snmp.agent-point-manager"),
+        ];
+        for (target, manager_id) in expected {
+            let managers = registry.managers_for_target(target);
+            assert!(managers.iter().any(|manager| manager.avic_manager_id == manager_id), "{target}");
+            assert!(managers.iter().all(|manager| manager.operations.is_empty()), "{target}");
+        }
+        // SnmpTable participates in both the point manager's include model
+        // and the dedicated table manager; preserve this many-to-many binding.
+        let table = registry.managers_for_target("snmp:SnmpTable");
+        assert!(table.iter().any(|manager| manager.avic_manager_id == "avic.snmp.point-manager"));
+        assert!(table.iter().any(|manager| manager.avic_manager_id == "avic.snmp.table-manager"));
     }
 
     #[test]
