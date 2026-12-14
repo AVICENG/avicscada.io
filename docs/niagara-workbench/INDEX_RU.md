@@ -5,6 +5,7 @@
 ## Канонический источник
 
 - Полный разбор модулей и соответствий Niagara → AVIC: [NIAGARA_REFERENCE_RU.md](./NIAGARA_REFERENCE_RU.md).
+- Сквозной граф прямых и подтверждённых транзитивных зависимостей XML → AVIC: [DEPENDENCY_GRAPH_RU.md](./DEPENDENCY_GRAPH_RU.md).
 - Рабочая HTML5-реализация и браузерные проверки находятся в ветке `work/niagara-workbench-html5`, каталог: `web/engineering-tree/`.
 - Реестр модулей в интерфейсе: 50 карточек, три группы. Карточки — навигация по интеграционным контрактам, а не заявление, что каждый backend/editor уже реализован.
 
@@ -18,6 +19,7 @@
 6. Python не входит в продукт, UI, runtime, тесты, scripts, dependencies или CI.
 7. Не создавать параллельные оболочки драйверов: все модули используют общий Navigator, Workspace, Inspector, Property Sheet, menus, tables, dialogs, jobs и Security Core.
 8. Readiness отмечается только по проверенному коду и тестам. Описанный контракт или карточка каталога не равны реализации.
+9. Любое изменение модуля сверяется с [DEPENDENCY_GRAPH_RU.md](./DEPENDENCY_GRAPH_RU.md): входящие/исходящие и транзитивные связи, Rust owners, HTML5 consumers и тестовые доказательства. Неизвестные XML-ветви помечаются unresolved, не достраиваются догадками.
 
 ## Зарегистрированные разделы Workbench
 
