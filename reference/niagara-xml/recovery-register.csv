@@ -4,7 +4,7 @@ html-wb,module,2026-12-13T06:37:43Z,user-pasted,missing,"Tridium 4.7.110.32; sou
 bajaui-wb,module,2026-12-13T12:53:23Z,user-pasted,archived,"Full XML in modules/bajaui-wb.xml"
 bajaux-rt,module,2026-12-13T12:54:04Z,user-pasted,missing,"Also pasted again at 17:13 UTC; exact text not present in current retrieval"
 bajaux-ux,module,2026-12-13T12:55:02Z,user-pasted,missing,"Also pasted again at 17:16 UTC; exact text not present in current retrieval"
-web-app,web-app descriptor,2026-12-13T12:55:41Z,user-pasted,missing,"bajaux Servlets; WbWebWidgetServlet; /webwidget/*; pasted again at 17:14 UTC"
+"web-app","web-app descriptor","2026-12-13T16:56:04Z","user-pasted-confirmed","missing","BacnetAws Backup Download servlet; com.tridium.bacnetAws.servlets.BacnetAwsServlet; /bacnetAws/*; multipart limits 10MiB/100MiB/200MiB; CSRF GET,POST"
 js-ux,module,2026-12-13T12:58:54Z,user-pasted,missing,"moduleName js"
 bajaScript-ux,module,2026-12-13T13:00:06Z,user-pasted,missing,"moduleName bajaScript; another paste reported 17:10 UTC"
 baseRtsp-rt,module,2026-12-13T17:17:52Z,user-pasted,missing,"Full XML source needs recovery"
@@ -16,11 +16,11 @@ control-wb,module,2026-12-13T12:34:58Z,user-pasted-confirmed,missing,"Full XML p
 kitControl-ux,module,2026-12-13T12:36:23Z,user-pasted-confirmed,missing,"Full XML paste confirmed; dependencies/types/permissions reported; raw body not retrievable"
 kitControl-wb,module,2026-12-13T12:36:55Z,user-pasted-confirmed,missing,"Full XML paste confirmed; dependencies/types/permissions reported; raw body not retrievable"
 template-rt,module,2026-12-13T11:41:55Z,user-pasted-confirmed,missing,"Tridium 4.7.110.32; confirmed full XML was pasted, but raw text is not present in currently retrievable Library captures"
-template-wb,module,2026-12-13T11:44:43Z,user-pasted-confirmed,missing,"Confirmed full XML paste in conversation; raw text not currently retrievable"
+template-wb,module,2026-12-13T11:42:47Z,user-pasted-confirmed,missing,Tridium 4.7.110.32; profile wb; includes TemplateSideBar/NavTree, TemplateManager, editors and dialogs; raw body not retrievable
 wiresheet-wb,module,2026-12-13T11:45:48Z,user-pasted-confirmed,missing,"Confirmed full manifest including dependencies, types, permissions; raw text not currently retrievable"
 themeIQVision-ux,module,2026-12-13T11:39:46Z,user-pasted,missing,"Honeywell.Trend 1.4.2500.000; Baja 4.4"
-gx-rt,module,unknown,mentioned-or-dependency-only,not-verified,"Do not treat as pasted source"
-gx-wb,module,unknown,mentioned-or-dependency-only,not-verified,"Do not treat as pasted source"
+"gx-rt","module","2026-12-13T06:42:26Z","user-pasted-confirmed","missing","Tridium 4.7.110.32; profile rt; types, permissions, moduleParts gx-wb/gx-ux; raw body not retrievable"
+"gx-wb","module","2026-12-13T06:43:03Z","user-pasted-confirmed","missing","Tridium 4.7.110.32; profile wb; includes ImageDecoder; raw body not retrievable"
 kitControl-rt,module,unknown,inferred-dependency-only,not-verified,"Do not create XML from dependency"
 dashboard-ux,module,unknown,mentioned-or-dependency-only,not-verified,"Find source evidence"
 dashboard-wb,module,unknown,mentioned-or-dependency-only,not-verified,"Find source evidence"
@@ -32,22 +32,18 @@ niagaraSystemIndex-rt,module,unknown,mentioned-only,not-verified,"Prior assistan
 systemIndex-rt,module,unknown,mentioned-only,not-verified,"Prior assistant summary only"
 systemDb-rt,module,unknown,mentioned-only,not-verified,"Prior assistant summary only"
 control-rt,module,2026-12-13T12:33:28Z,user-pasted-confirmed,missing,Tridium 4.7.110.32; profile rt; dependency baja; modulePart control-ux/control-wb; raw body not retrievable
-template-wb,module,2026-12-13T11:42:47Z,user-pasted-confirmed,missing,Tridium 4.7.110.32; profile wb; includes TemplateSideBar/NavTree, TemplateManager, editors and dialogs; raw body not retrievable
-snmp-wb,module,2026-12-13T17:37:38Z,user-pasted-confirmed,missing,Tridium 4.7.110.32; profile wb; complete XML paste confirmed
-snmpMigrator-wb,module,2026-12-13T17:38:33Z,user-pasted-confirmed,missing,Tridium 4.7.110.32; profile wb; complete XML paste confirmed
-bacnetAlarmRouter-rt,module,2026-12-13T17:40:32Z,user-pasted-confirmed,missing,Tridium 4.7.5; profile rt; complete XML paste confirmed
-bacnetAlarmRouter-doc,module documentation descriptor,2026-12-13T17:40:32Z,user-pasted-confirmed,missing,Tridium 4.7.1; profile doc; separate documentation descriptor, not runtime duplicate
-web-app,web-app descriptor,2026-12-13T16:56:04Z,user-pasted-confirmed,missing,BacnetAws Backup Download servlet descriptor; complete body confirmed; distinct from bajaux Servlets descriptor
-bacnetAws-ux,module,2026-12-13T16:57:07Z,user-pasted-confirmed,missing,Tridium 4.7.110.32; profile ux; complete XML paste confirmed
-bacnetAws-wb,module,2026-12-13T16:58:03Z,user-pasted-confirmed,missing,Tridium 4.7.110.26; profile wb; complete XML paste confirmed
-bacnetMigrator-wb,module,,user-pasted-confirmed,missing,Tridium 4.7.110.26; profile wb; complete XML paste confirmed; timestamp minute-level from message batch
-bacnetOws-rt,module,,user-pasted-confirmed,missing,Tridium 4.7.110.26; profile rt; complete XML paste confirmed; timestamp minute-level from message batch
-bacnetOws-ux,module,,user-pasted-confirmed,missing,Tridium 4.7.110.32; profile ux; complete XML paste confirmed; timestamp minute-level from message batch
-bacnetOws-wb,module,2026-12-13T17:02:11Z,user-pasted-confirmed,missing,Tridium 4.7.110.26; profile wb; complete XML paste confirmed
-ccn-wb,module,,user-pasted-confirmed,missing,Full XML paste reported in prior conversation retrieval; exact timestamp and raw body not available in current result
-bacnetAws-rt,module,,user-pasted-confirmed,missing,Full XML paste reported in prior conversation retrieval; exact timestamp and raw body not available in current result
-"gx-rt","module","2026-12-13T06:42:26Z","user-pasted-confirmed","missing","Tridium 4.7.110.32; profile rt; types, permissions, moduleParts gx-wb/gx-ux; raw body not retrievable"
-"gx-wb","module","2026-12-13T06:43:03Z","user-pasted-confirmed","missing","Tridium 4.7.110.32; profile wb; includes ImageDecoder; raw body not retrievable"
+"snmp-wb","module","2026-12-13T17:37:38Z","user-pasted-confirmed","missing","Tridium 4.7.110.32; profile wb; raw body not retrievable"
+"snmpMigrator-wb","module","2026-12-13T17:38:33Z","user-pasted-confirmed","missing","Tridium 4.7.110.32; profile wb; raw body not retrievable"
+"bacnetAlarmRouter-rt","module","2026-12-13T17:40:32Z","user-pasted-confirmed","missing","Tridium 4.7.5; profile rt; raw body not retrievable"
+"bacnetAlarmRouter-doc","module documentation descriptor","2026-12-13T17:40:32Z","user-pasted-confirmed","missing","Tridium 4.7.1; profile doc; separate documentation descriptor"
+"bacnetAws-ux","module","2026-12-13T16:57:07Z","user-pasted-confirmed","missing","Tridium 4.7.110.32; profile ux; types BacnetAwsJsBuild and BacnetAwsDeviceUxManager"
+"bacnetAws-wb","module","2026-12-13T16:58:03Z","user-pasted-confirmed","missing","Tridium 4.7.110.26; profile wb; Workbench managers; raw body not retrievable"
+"bacnetMigrator-wb","module","2026-12-13T16:59:04Z","user-pasted-confirmed","missing","Tridium 4.7.110.26; profile wb; three converters; raw body not retrievable"
+"bacnetOws-rt","module","2026-12-13T16:59:53Z","user-pasted-confirmed","missing","Tridium 4.7.110.26; profile rt; full descriptor confirmed in same message batch"
+"bacnetOws-ux","module","2026-12-13T16:59:53Z","user-pasted-confirmed","missing","Full descriptor confirmed in same message batch; version/profile to verify from source"
+"bacnetOws-wb","module","2026-12-13T16:59:53Z","user-pasted-confirmed","missing","Full descriptor confirmed in same message batch; version/profile to verify from source"
+"ccn-wb","module","","user-pasted-confirmed","missing","Full XML reported in conversation search; timestamp/version/raw body unavailable"
+"bacnetAws-rt","module","","user-pasted-confirmed","missing","Full XML reported in conversation search; timestamp/version/raw body unavailable"
 "gx-ux","module","2026-12-13T06:43:54Z","user-pasted-confirmed","missing","Tridium 4.7.110.32; profile ux; includes GxJsBuild; raw body not retrievable"
 "web-rt","module","2026-12-13T06:47:09Z","user-pasted-confirmed","missing","Tridium 4.7.110.32; full XML with types and permissions; raw body not retrievable"
 "workbench-wb","module","2026-12-13T09:50:00Z","user-pasted-confirmed","missing","Tridium 4.7.110.32; confirmed in conversation record; exact seconds not available"
@@ -56,16 +52,3 @@ bacnetAws-rt,module,,user-pasted-confirmed,missing,Full XML paste reported in pr
 "driver-wb","module","2026-12-13T00:00:00Z","mentioned-or-dependency-only","not-verified","Dependency in bacnet descriptors; no direct user-pasted source evidence in retrieved results"
 "bacnetUtil-rt","module","2026-12-13T17:04:51Z","user-pasted-confirmed","missing","Tridium 4.7.110.32; 16 types; dependencies and station/all/workbench permissions; raw body not retrievable"
 "basicDriver-rt","module","2026-12-13T17:09:44Z","user-pasted-confirmed","missing","Tridium 4.7.110.32; deprecated Basic Niagara Driver framework; raw body not retrievable"
-"web-app","web-app descriptor","2026-12-13T16:56:04Z","user-pasted-confirmed","missing","BacnetAws Backup Download servlet; com.tridium.bacnetAws.servlets.BacnetAwsServlet; /bacnetAws/*; multipart limits 10MiB/100MiB/200MiB; CSRF GET,POST"
-"bacnetAws-ux","module","2026-12-13T16:57:07Z","user-pasted-confirmed","missing","Tridium 4.7.110.32; profile ux; types BacnetAwsJsBuild and BacnetAwsDeviceUxManager"
-"bacnetAws-wb","module","2026-12-13T16:58:03Z","user-pasted-confirmed","missing","Tridium 4.7.110.26; profile wb; Workbench managers; raw body not retrievable"
-"bacnetMigrator-wb","module","2026-12-13T16:59:04Z","user-pasted-confirmed","missing","Tridium 4.7.110.26; profile wb; three converters; raw body not retrievable"
-"bacnetOws-rt","module","2026-12-13T16:59:53Z","user-pasted-confirmed","missing","Tridium 4.7.110.26; profile rt; full descriptor confirmed in same message batch"
-"bacnetOws-ux","module","2026-12-13T16:59:53Z","user-pasted-confirmed","missing","Full descriptor confirmed in same message batch; version/profile to verify from source"
-"bacnetOws-wb","module","2026-12-13T16:59:53Z","user-pasted-confirmed","missing","Full descriptor confirmed in same message batch; version/profile to verify from source"
-"snmp-wb","module","2026-12-13T17:37:38Z","user-pasted-confirmed","missing","Tridium 4.7.110.32; profile wb; raw body not retrievable"
-"snmpMigrator-wb","module","2026-12-13T17:38:33Z","user-pasted-confirmed","missing","Tridium 4.7.110.32; profile wb; raw body not retrievable"
-"bacnetAlarmRouter-rt","module","2026-12-13T17:40:32Z","user-pasted-confirmed","missing","Tridium 4.7.5; profile rt; raw body not retrievable"
-"bacnetAlarmRouter-doc","module documentation descriptor","2026-12-13T17:40:32Z","user-pasted-confirmed","missing","Tridium 4.7.1; profile doc; separate documentation descriptor"
-"ccn-wb","module","","user-pasted-confirmed","missing","Full XML reported in conversation search; timestamp/version/raw body unavailable"
-"bacnetAws-rt","module","","user-pasted-confirmed","missing","Full XML reported in conversation search; timestamp/version/raw body unavailable"
