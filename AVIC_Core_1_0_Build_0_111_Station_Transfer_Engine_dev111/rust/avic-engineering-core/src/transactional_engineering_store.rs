@@ -1180,10 +1180,10 @@ fn hex_id(value: &str) -> String {
 mod tests {
     use super::*;
     use crate::modbus_mapping_contract::RegisterSpace;
-    use crate::point_binding_store::FbdPointBinding;
     use crate::modbus_profile_contract::{
         ModbusDriverProfile, ModbusRegisterRange, MODBUS_PROFILE_SCHEMA_VERSION,
     };
+    use crate::point_binding_store::FbdPointBinding;
     use crate::project_model::{Application, ApplicationKind, ExecutionTarget};
     use crate::station_model::{
         Device, DriverInstance, DriverManifest, Network, NetworkKind, Point, PointAccess,
