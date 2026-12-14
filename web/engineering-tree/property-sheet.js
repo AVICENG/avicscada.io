@@ -125,6 +125,7 @@ export function createPropertySheetRenderer({
     if (node.kind === "discovery_observation") renderDiscoveryObservation(node, host);
     if (node.kind === "point") {
       const match = node.node_id.match(/^point\/([^/]+)\/([^/]+)\/(.+)$/);
+      if (match) addMeta(host, [["Rust Point ID", match[3]]]);
       const runtime = match ? state.runtimeByStation.get(`${match[1]}::${match[2]}`) : null;
       const entry = runtime?.points?.find(point => point.point_id === match[3]);
       const note = document.createElement("p");
