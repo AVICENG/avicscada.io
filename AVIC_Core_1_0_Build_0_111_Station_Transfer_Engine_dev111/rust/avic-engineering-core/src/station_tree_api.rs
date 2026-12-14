@@ -5,8 +5,8 @@
 //! belong to typed Engineering commands. Runtime telemetry is not projected.
 
 use crate::modbus_profile_contract::{ModbusDriverProfile, ModbusDriverProfileDocument};
-use crate::snmp_profile_contract::SnmpDriverProfileDocument;
 use crate::project_model::{Application, FbdPage, SystemProject};
+use crate::snmp_profile_contract::SnmpDriverProfileDocument;
 use crate::station_model::{
     validate_station_document, Device, DiscoveryObservation, DriverInstance, Network, Point,
     PointOwner, Station, StationDomainDocument, StationModelError,
@@ -677,7 +677,10 @@ impl TreeIndex {
                     format!("{devices_id}/device/{}", target.id),
                     Some(devices_id.clone()),
                     TreeNodeKind::SnmpDevice,
-                    format!("{} · {}:{} · {:?}", target.name, target.host, target.port, target.version),
+                    format!(
+                        "{} · {}:{} · {:?}",
+                        target.name, target.host, target.port, target.version
+                    ),
                     false,
                     profile.revision,
                     project.revision,
@@ -737,7 +740,12 @@ impl TreeIndex {
                 format!("{profile_id}/trap"),
                 Some(profile_id.clone()),
                 TreeNodeKind::SnmpTrapProfile,
-                if profile.trap.enabled { "Trap Listener · Enabled" } else { "Trap Listener · Disabled" }.into(),
+                if profile.trap.enabled {
+                    "Trap Listener · Enabled"
+                } else {
+                    "Trap Listener · Disabled"
+                }
+                .into(),
                 false,
                 profile.revision,
                 project.revision,
@@ -747,7 +755,12 @@ impl TreeIndex {
                 format!("{profile_id}/export"),
                 Some(profile_id),
                 TreeNodeKind::SnmpExportProfile,
-                if profile.export.enabled { "Export · Enabled" } else { "Export · Disabled" }.into(),
+                if profile.export.enabled {
+                    "Export · Enabled"
+                } else {
+                    "Export · Disabled"
+                }
+                .into(),
                 false,
                 profile.revision,
                 project.revision,
@@ -1072,16 +1085,34 @@ pub fn children_with_station_web_applications_and_protocol_profiles(
         return Err(TreeError::InvalidPageSize);
     }
     let index = build_index_with_web_applications_and_protocol_profiles(
-        project, station_documents, web_applications, modbus_profiles, snmp_profiles,
+        project,
+        station_documents,
+        web_applications,
+        modbus_profiles,
+        snmp_profiles,
     )?;
     if !index.nodes.contains_key(&query.parent_id) {
         return Err(TreeError::UnknownNode(query.parent_id.clone()));
     }
-    let ids = index.children.get(&query.parent_id).cloned().unwrap_or_default();
+    let ids = index
+        .children
+        .get(&query.parent_id)
+        .cloned()
+        .unwrap_or_default();
     let total = ids.len();
-    let nodes = ids.iter().skip(query.offset).take(query.limit)
-        .filter_map(|id| index.nodes.get(id).cloned()).collect();
-    Ok(TreePage { parent_id: query.parent_id.clone(), offset: query.offset, limit: query.limit, total, nodes })
+    let nodes = ids
+        .iter()
+        .skip(query.offset)
+        .take(query.limit)
+        .filter_map(|id| index.nodes.get(id).cloned())
+        .collect();
+    Ok(TreePage {
+        parent_id: query.parent_id.clone(),
+        offset: query.offset,
+        limit: query.limit,
+        total,
+        nodes,
+    })
 }
 
 /// Search Station pages and typed Modbus/SNMP resources.
@@ -1094,16 +1125,26 @@ pub fn search_with_station_web_applications_and_protocol_profiles(
     text: &str,
     limit: usize,
 ) -> Result<Vec<TreeNode>, TreeError> {
-    if limit == 0 || limit > MAX_PAGE_SIZE { return Err(TreeError::InvalidPageSize); }
+    if limit == 0 || limit > MAX_PAGE_SIZE {
+        return Err(TreeError::InvalidPageSize);
+    }
     let needle = text.trim().to_lowercase();
-    if needle.is_empty() { return Ok(vec![]); }
+    if needle.is_empty() {
+        return Ok(vec![]);
+    }
     let index = build_index_with_web_applications_and_protocol_profiles(
         project, station_documents, web_applications, modbus_profiles, snmp_profiles,
     )?;
-    Ok(index.nodes.values().filter(|node| {
-        node.display_name.to_lowercase().contains(&needle)
-            || node.node_id.to_lowercase().contains(&needle)
-    }).take(limit).cloned().collect())
+    Ok(index
+        .nodes
+        .values()
+        .filter(|node| {
+            node.display_name.to_lowercase().contains(&needle)
+                || node.node_id.to_lowercase().contains(&needle)
+        })
+        .take(limit)
+        .cloned()
+        .collect())
 }
 
 /// Return root-first breadcrumbs for Station pages and typed Modbus/SNMP resources.
@@ -1121,7 +1162,9 @@ pub fn breadcrumbs_with_station_web_applications_and_protocol_profiles(
     let mut path = Vec::new();
     let mut current = node_id;
     loop {
-        let item = index.nodes.get(current)
+        let item = index
+            .nodes
+            .get(current)
             .ok_or_else(|| TreeError::UnknownNode(current.into()))?;
         path.push(item.clone());
         match item.parent_id.as_deref() {
