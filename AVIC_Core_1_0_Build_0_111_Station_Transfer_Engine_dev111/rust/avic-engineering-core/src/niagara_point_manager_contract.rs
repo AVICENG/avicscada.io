@@ -48,7 +48,10 @@ impl BacnetPointSourceKey {
         if self.property_identifier.len() > 128 {
             return Err(BacnetPointKeyError::PropertyIdentifierTooLong);
         }
-        if self.array_index.is_some_and(|index| index > i32::MAX as u32) {
+        if self
+            .array_index
+            .is_some_and(|index| index > i32::MAX as u32)
+        {
             return Err(BacnetPointKeyError::ArrayIndexOutOfRange);
         }
         Ok(())
@@ -307,8 +310,8 @@ impl ModbusFlexAddress {
             ModbusAddressFormat::Hex => 16,
             ModbusAddressFormat::Decimal | ModbusAddressFormat::Modbus => 10,
         };
-        let value = u32::from_str_radix(input, radix)
-            .map_err(|_| ModbusAddressError::InvalidDigits)?;
+        let value =
+            u32::from_str_radix(input, radix).map_err(|_| ModbusAddressError::InvalidDigits)?;
         if value > i32::MAX as u32 {
             return Err(ModbusAddressError::OutOfRange);
         }
@@ -377,11 +380,19 @@ impl ModbusFlexAddress {
             | ModbusPointKind::RegisterBitWrite
             | ModbusPointKind::NumericBitsWrite
             | ModbusPointKind::EnumBitsWrite => {
-                if slave_manager { analog_address } else { holding_address }
+                if slave_manager {
+                    analog_address
+                } else {
+                    holding_address
+                }
             }
             ModbusPointKind::BooleanRead => digital_address,
             ModbusPointKind::BooleanWrite => {
-                if slave_manager { digital_address } else { coil_address }
+                if slave_manager {
+                    digital_address
+                } else {
+                    coil_address
+                }
             }
             // Niagara's validAddress leaves other component types unrestricted.
             ModbusPointKind::Other => true,
@@ -421,7 +432,8 @@ mod tests {
             asn_type: BacnetLearnAsnType::RealOrDouble,
             property_is_binary_pv: false,
             array_index: None,
-        }).unwrap();
+        })
+        .unwrap();
         assert!(ai_real.contains(&BacnetLearnPointType::NumericPoint));
         assert!(!ai_real.contains(&BacnetLearnPointType::NumericWritable));
 
@@ -447,7 +459,8 @@ mod tests {
             asn_type: BacnetLearnAsnType::Array,
             property_is_binary_pv: false,
             array_index: Some(0),
-        }).is_none());
+        })
+        .is_none());
     }
 
     #[test]
@@ -517,21 +530,39 @@ mod tests {
         assert_eq!(input.space, ModbusAddressSpace::InputRegister);
         assert_eq!(holding.space, ModbusAddressSpace::HoldingRegister);
         assert_eq!(
-            [coil.protocol_offset, status.protocol_offset, input.protocol_offset, holding.protocol_offset],
+            [
+                coil.protocol_offset,
+                status.protocol_offset,
+                input.protocol_offset,
+                holding.protocol_offset
+            ],
             [0, 0, 0, 0]
         );
         let zero = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "0").unwrap();
         assert_eq!(zero.protocol_offset, -1);
         let ten_thousand = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "10000").unwrap();
-        let twenty_thousand = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "20000").unwrap();
-        let thirty_thousand = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "30000").unwrap();
-        let forty_thousand = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "40000").unwrap();
-        assert_eq!([ten_thousand.protocol_offset, twenty_thousand.protocol_offset, thirty_thousand.protocol_offset, forty_thousand.protocol_offset], [9_999, 19_999, 9_999, 9_999]);
+        let twenty_thousand =
+            ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "20000").unwrap();
+        let thirty_thousand =
+            ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "30000").unwrap();
+        let forty_thousand =
+            ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "40000").unwrap();
+        assert_eq!(
+            [
+                ten_thousand.protocol_offset,
+                twenty_thousand.protocol_offset,
+                thirty_thousand.protocol_offset,
+                forty_thousand.protocol_offset
+            ],
+            [9_999, 19_999, 9_999, 9_999]
+        );
     }
 
     #[test]
     fn modbus_validity_and_point_classification_match_bflex_address() {
-        for address in ["0", "10000", "20000", "25000", "29999", "30000", "40000", "49999"] {
+        for address in [
+            "0", "10000", "20000", "25000", "29999", "30000", "40000", "49999",
+        ] {
             assert!(
                 ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, address).is_ok(),
                 "Niagara BFlexAddress accepts {address}"
@@ -543,12 +574,21 @@ mod tests {
         );
         let digital_other = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "20000").unwrap();
         let analog_other = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "30000").unwrap();
-        let boundary_40000 = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "40000").unwrap();
-        assert!(digital_other.validate_for_point(ModbusPointKind::BooleanRead, false).is_ok());
+        let boundary_40000 =
+            ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "40000").unwrap();
+        assert!(digital_other
+            .validate_for_point(ModbusPointKind::BooleanRead, false)
+            .is_ok());
         assert_eq!(digital_other.space, ModbusAddressSpace::DigitalOther);
-        assert!(digital_other.validate_for_point(ModbusPointKind::BooleanWrite, false).is_err());
-        assert!(analog_other.validate_for_point(ModbusPointKind::NumericRead, false).is_ok());
-        assert!(boundary_40000.validate_for_point(ModbusPointKind::NumericRead, false).is_ok());
+        assert!(digital_other
+            .validate_for_point(ModbusPointKind::BooleanWrite, false)
+            .is_err());
+        assert!(analog_other
+            .validate_for_point(ModbusPointKind::NumericRead, false)
+            .is_ok());
+        assert!(boundary_40000
+            .validate_for_point(ModbusPointKind::NumericRead, false)
+            .is_ok());
     }
 
     #[test]
@@ -557,13 +597,27 @@ mod tests {
         let holding = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "40001").unwrap();
         let coil = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "00001").unwrap();
 
-        assert!(input.validate_for_point(ModbusPointKind::NumericRead, false).is_ok());
-        assert!(input.validate_for_point(ModbusPointKind::NumericWrite, false).is_err());
-        assert!(input.validate_for_point(ModbusPointKind::NumericWrite, true).is_ok());
-        assert!(holding.validate_for_point(ModbusPointKind::NumericWrite, false).is_ok());
-        assert!(coil.validate_for_point(ModbusPointKind::BooleanRead, false).is_ok());
-        assert!(coil.validate_for_point(ModbusPointKind::BooleanWrite, false).is_ok());
-        assert!(holding.validate_for_point(ModbusPointKind::BooleanWrite, false).is_err());
+        assert!(input
+            .validate_for_point(ModbusPointKind::NumericRead, false)
+            .is_ok());
+        assert!(input
+            .validate_for_point(ModbusPointKind::NumericWrite, false)
+            .is_err());
+        assert!(input
+            .validate_for_point(ModbusPointKind::NumericWrite, true)
+            .is_ok());
+        assert!(holding
+            .validate_for_point(ModbusPointKind::NumericWrite, false)
+            .is_ok());
+        assert!(coil
+            .validate_for_point(ModbusPointKind::BooleanRead, false)
+            .is_ok());
+        assert!(coil
+            .validate_for_point(ModbusPointKind::BooleanWrite, false)
+            .is_ok());
+        assert!(holding
+            .validate_for_point(ModbusPointKind::BooleanWrite, false)
+            .is_err());
     }
 
     #[test]
