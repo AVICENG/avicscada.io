@@ -64,7 +64,8 @@ export function renderInspector(host, node, actions = {}) {
       list.append(item);
     }
     section.append(list);
-    if (managerOperations.includes("discover") && typeof actions.onDiscover === "function") {
+    if (node.kind === "driver" && /\/networks\/network\/[^/]+\/driver\/[^/]+$/.test(node.node_id)
+      && managerOperations.includes("discover") && typeof actions.onDiscover === "function") {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "discovery-action";
