@@ -1039,6 +1039,8 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
         network_name: "Modbus TCP Network", network_id: "sim-network",
         network_revision: 1, application_revision: 1, station_revision: 1,
         network_kind: "ip",
+        manager_target_component_types: ["modbusTcp:ModbusTcpNetwork"],
+        manager_operations: ["discover"],
         manifest: { protocol: "modbus", supported_transports: ["ip"] },
         driver: {
           id: "sim-driver", manifest_id: "modbus-tcp", manifest_version: 1, revision: 1,
