@@ -10,6 +10,7 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 const EMBEDDED_CATALOG: &str = include_str!("niagara_agent_bindings.json");
+const ARCHIVE_PROTOCOL_CATALOG: &str = include_str!("niagara_protocol_agent_bindings.json");
 pub const NIAGARA_AGENT_CATALOG_SCHEMA_VERSION: u16 = 1;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -78,8 +79,12 @@ pub struct NiagaraAgentRegistry {
 impl NiagaraAgentRegistry {
     /// Load the source-derived catalog embedded at build time.
     pub fn embedded() -> Result<Self, NiagaraAgentRegistryError> {
-        let catalog: NiagaraAgentCatalog = serde_json::from_str(EMBEDDED_CATALOG)
+        let mut catalog: NiagaraAgentCatalog = serde_json::from_str(EMBEDDED_CATALOG)
             .expect("embedded Niagara agent catalog is valid JSON");
+        let archive_catalog: NiagaraAgentCatalog =
+            serde_json::from_str(ARCHIVE_PROTOCOL_CATALOG)
+                .expect("embedded Niagara protocol archive catalog is valid JSON");
+        catalog.modules.extend(archive_catalog.modules);
         Self::from_catalog(catalog)
     }
 
@@ -232,8 +237,8 @@ mod tests {
 
         assert!(ids.contains("bacnet-wb::BacnetDeviceManager"));
         assert!(ids.contains("bacnet-ux::BacnetDeviceUxManager"));
-        assert_eq!(registry.module_count(), 5);
-        assert_eq!(registry.binding_count(), 120);
+        assert_eq!(registry.module_count(), 11);
+        assert_eq!(registry.binding_count(), 138);
     }
 
     #[test]
@@ -266,6 +271,34 @@ mod tests {
             "SvoSubordinateManager",
         ] {
             assert!(names.contains(expected), "missing {expected}");
+        }
+    }
+
+    #[test]
+    fn archive_snmp_and_modbus_managers_resolve_to_exact_xml_targets() {
+        let registry = NiagaraAgentRegistry::embedded().unwrap();
+        let expected = [
+            ("snmp:SnmpNetwork", "SnmpDeviceManager", "snmp-wb"),
+            ("snmp:SnmpDeviceFolder", "SnmpDeviceManager", "snmp-wb"),
+            ("snmp:SnmpTable", "SnmpTableManager", "snmp-wb"),
+            ("snmp:SnmpAlarmDeviceExt", "SnmpTrapManager", "snmp-wb"),
+            ("modbusTcp:ModbusTcpNetwork", "ModbusTcpDeviceManager", "modbusTcp-wb"),
+            ("modbusTcp:ModbusTcpGateway", "ModbusTcpGatewayDeviceManager", "modbusTcp-wb"),
+            ("modbusTcpSlave:ModbusTcpSlaveNetwork", "ModbusTcpSlaveDeviceManager", "modbusTcpSlave-wb"),
+            ("modbusSlave:ModbusSlaveNetwork", "ModbusSlaveDeviceManager", "modbusSlave-wb"),
+            ("modbusCore:ModbusClientPointFolder", "ModbusClientPointManager", "modbusCore-wb"),
+            ("modbusCore:ModbusServerPointFolder", "ModbusServerPointManager", "modbusCore-wb"),
+            ("modbusAsync:ModbusAsyncNetwork", "ModbusAsyncDeviceManager", "modbusAsync-wb"),
+        ];
+
+        for (target, manager, module) in expected {
+            let candidates = registry.candidates_for_target(target);
+            assert!(
+                candidates.iter().any(|candidate| {
+                    candidate.binding.name == manager && candidate.module_id == module
+                }),
+                "missing {module}::{manager} on {target}"
+            );
         }
     }
 
