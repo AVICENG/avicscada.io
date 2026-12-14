@@ -53,6 +53,7 @@ pub struct DiscoveryReply {
 pub enum ProtocolManagerError {
     UnsupportedManagerRequest,
     InvalidDiscoveryRequest,
+    InvalidPointReadRequest,
     Worker(SupervisorError),
     InvalidWorkerResponse,
 }
@@ -236,7 +237,7 @@ fn build_point_read_payload(
                 "timeout_ms": timeout_ms
             }))
         }
-        _ => Err(ProtocolManagerError::InvalidDiscoveryRequest),
+        _ => Err(ProtocolManagerError::InvalidPointReadRequest),
     }
 }
 
@@ -251,7 +252,7 @@ pub fn read_point(
     timeout: Duration,
 ) -> Result<DiscoveryReply, ProtocolManagerError> {
     if worker_id.trim().is_empty() || worker_id.len() > 128 {
-        return Err(ProtocolManagerError::InvalidDiscoveryRequest);
+        return Err(ProtocolManagerError::InvalidPointReadRequest);
     }
     let payload = build_point_read_payload(manager, &request)?;
     let frame = supervisor
