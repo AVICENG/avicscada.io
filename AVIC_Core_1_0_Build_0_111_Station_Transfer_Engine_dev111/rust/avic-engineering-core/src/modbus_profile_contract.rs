@@ -227,7 +227,10 @@ impl ModbusDriverProfileDocument {
             ModbusDriverProfile::TcpDevice
             | ModbusDriverProfile::TcpGateway
             | ModbusDriverProfile::TcpSlave => {
-                if !matches!(&driver.transport, crate::station_model::TransportBinding::Ip { .. }) {
+                if !matches!(
+                    &driver.transport,
+                    crate::station_model::TransportBinding::Ip { .. }
+                ) {
                     return Err(ModbusProfileError::InvalidProfileShape);
                 }
             }
@@ -259,7 +262,9 @@ fn validate_point_refs(
     let mut ids = BTreeSet::new();
     for point_id in point_ids {
         if !ids.insert(point_id.as_str()) {
-            return Err(ModbusProfileError::DuplicatePointReference(point_id.clone()));
+            return Err(ModbusProfileError::DuplicatePointReference(
+                point_id.clone(),
+            ));
         }
         let point = points
             .iter()
@@ -414,7 +419,9 @@ mod tests {
         });
         assert_eq!(
             profile.validate_against(&station, "station"),
-            Err(ModbusProfileError::PointOwnedByDifferentDriver("point.temp".into()))
+            Err(ModbusProfileError::PointOwnedByDifferentDriver(
+                "point.temp".into(),
+            ))
         );
     }
 
@@ -445,7 +452,9 @@ mod tests {
         });
         assert_eq!(
             profile.validate_against(&station, "station"),
-            Err(ModbusProfileError::OverlappingRegisterRanges("range-b".into()))
+            Err(ModbusProfileError::OverlappingRegisterRanges(
+                "range-b".into(),
+            ))
         );
     }
 
