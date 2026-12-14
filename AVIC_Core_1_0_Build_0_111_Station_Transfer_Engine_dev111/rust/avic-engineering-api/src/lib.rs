@@ -809,7 +809,7 @@ async fn record_discovery_inbox(
     let store = command.store.clone();
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
-        let mut batch = current_discovery_batch(
+        let (mut batch, manager_target_component_types) = current_discovery_batch(
             &store,
             &registry,
             &project_id,
@@ -819,10 +819,11 @@ async fn record_discovery_inbox(
         )?;
         if !ProtocolManagerRegistry::embedded()
             .map_err(|_| ApiError::Unavailable)?
-            .supports_operation(&batch.protocol, ManagerOperation::Discover)
+            .operation_names_for_targets(manager_target_component_types.iter().copied())
+            .contains(&"discover")
         {
             return Err(ApiError::BadRequest(
-                "No native AVIC manager exposes discovery for this protocol",
+                "No native AVIC manager exposes discovery for this configured Niagara component type",
             ));
         }
         let (worker_id, runtime_generation, observations) =
@@ -1341,7 +1342,7 @@ fn current_discovery_batch(
     application_id: &str,
     station_id: &str,
     driver_instance_id: &str,
-) -> Result<DiscoveryInboxBatch, ApiError> {
+) -> Result<(DiscoveryInboxBatch, Vec<&'static str>), ApiError> {
     let (generation, snapshot, _actor) = store
         .load_current(registry)
         .map_err(|_| ApiError::Unavailable)?
@@ -1383,18 +1384,32 @@ fn current_discovery_batch(
             manifest.id == driver.manifest_id && manifest.version == driver.manifest_version
         })
         .ok_or(ApiError::Conflict)?;
-    Ok(DiscoveryInboxBatch {
-        project_id: project_id.to_owned(),
-        application_id: application_id.to_owned(),
-        station_id: station_id.to_owned(),
-        driver_id: driver_instance_id.to_owned(),
-        protocol: manifest.protocol.0.clone(),
-        expected_generation: generation,
-        expected_application_revision: application.revision,
-        expected_document_revision: document.revision,
-        expected_station_revision: station.revision,
-        observations: Vec::new(),
-    })
+    let modbus_profile = snapshot.modbus_profiles.iter().find(|profile| {
+        profile.project_id == project_id
+            && profile.application_id == application_id
+            && profile.station_id == station_id
+            && profile.driver_id == driver_instance_id
+    });
+    let manager_target_component_types =
+        avic_engineering_core::niagara_manager_contract::driver_manager_target_component_types(
+            &manifest.protocol.0,
+            modbus_profile.map(|profile| &profile.profile),
+        );
+    Ok((
+        DiscoveryInboxBatch {
+            project_id: project_id.to_owned(),
+            application_id: application_id.to_owned(),
+            station_id: station_id.to_owned(),
+            driver_id: driver_instance_id.to_owned(),
+            protocol: manifest.protocol.0.clone(),
+            expected_generation: generation,
+            expected_application_revision: application.revision,
+            expected_document_revision: document.revision,
+            expected_station_revision: station.revision,
+            observations: Vec::new(),
+        },
+        manager_target_component_types,
+    ))
 }
 
 struct SupervisorDiscoveryRequest {
