@@ -1878,16 +1878,18 @@ mod tests {
             &[station.clone()],
             &[],
             &TreeQuery {
-                parent_id: driver_id.into(),
+                parent_id: "application/scada-a/station/station-a/networks".into(),
                 offset: 0,
                 limit: 50,
             },
         )
         .unwrap();
-        assert!(children
-            .nodes
-            .iter()
-            .any(|node| node.kind == TreeNodeKind::BacnetNetwork));
+        assert!(children.nodes.iter().any(|node| {
+            node.kind == TreeNodeKind::BacnetNetwork
+                && node.node_id == driver_id
+                && node.parent_id.as_deref()
+                    == Some("application/scada-a/station/station-a/networks")
+        }));
 
         let device_folder = format!("{driver_id}/devices");
         let devices = children_with_station_and_web_applications(
