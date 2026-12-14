@@ -17,6 +17,7 @@ use std::time::Duration;
 pub enum ProtocolManagerId {
     BacnetDevice,
     ModbusTcpDevice,
+    ModbusRtuDevice,
 }
 
 impl ProtocolManagerId {
@@ -24,6 +25,7 @@ impl ProtocolManagerId {
         match self {
             Self::BacnetDevice => "avic.bacnet.device-manager",
             Self::ModbusTcpDevice => "avic.modbus-tcp.device-manager",
+            Self::ModbusRtuDevice => "avic.modbus-rtu.device-manager",
         }
     }
 }
@@ -37,7 +39,13 @@ pub enum DiscoveryRequest {
         max_devices: u16,
     },
     ModbusTcp {
-        unit_id: u8,
+        unit_id: Option<u8>,
+        function: u8,
+        address: u16,
+        count: u16,
+    },
+    ModbusRtu {
+        unit_id: Option<u8>,
         function: u8,
         address: u16,
         count: u16,
@@ -81,9 +89,18 @@ fn build_discovery_payload(
                 address,
                 count,
             },
+        )
+        | (
+            ProtocolManagerId::ModbusRtuDevice,
+            DiscoveryRequest::ModbusRtu {
+                unit_id,
+                function,
+                address,
+                count,
+            },
         ) => {
             let max_count = if *function <= 2 { 2_000 } else { 125 };
-            if *unit_id == 0
+            if unit_id.is_some_and(|unit| !(1..=247).contains(&unit))
                 || !(1..=4).contains(function)
                 || *count == 0
                 || u32::from(*count) > max_count
@@ -91,13 +108,23 @@ fn build_discovery_payload(
             {
                 return Err(ProtocolManagerError::InvalidDiscoveryRequest);
             }
-            Ok(json!({
-                "protocol": "modbus-tcp",
-                "unit_ids": [unit_id],
+            let protocol = match manager {
+                ProtocolManagerId::ModbusTcpDevice => "modbus-tcp",
+                ProtocolManagerId::ModbusRtuDevice => "modbus-rtu",
+                ProtocolManagerId::BacnetDevice => {
+                    return Err(ProtocolManagerError::UnsupportedManagerRequest)
+                }
+            };
+            let mut payload = json!({
+                "protocol": protocol,
                 "function": function,
                 "address": address,
                 "count": count
-            }))
+            });
+            if let Some(unit_id) = unit_id {
+                payload["unit_ids"] = json!([unit_id]);
+            }
+            Ok(payload)
         }
         _ => Err(ProtocolManagerError::UnsupportedManagerRequest),
     }
@@ -413,7 +440,7 @@ mod tests {
         let payload = build_discovery_payload(
             ProtocolManagerId::ModbusTcpDevice,
             &DiscoveryRequest::ModbusTcp {
-                unit_id: 7,
+                unit_id: Some(7),
                 function: 3,
                 address: 100,
                 count: 125,
@@ -425,13 +452,29 @@ mod tests {
         assert!(build_discovery_payload(
             ProtocolManagerId::ModbusTcpDevice,
             &DiscoveryRequest::ModbusTcp {
-                unit_id: 0,
+                unit_id: Some(0),
                 function: 3,
                 address: 100,
                 count: 10,
             },
         )
         .is_err());
+    }
+
+    #[test]
+    fn modbus_rtu_manager_builds_worker_native_probe() {
+        let payload = build_discovery_payload(
+            ProtocolManagerId::ModbusRtuDevice,
+            &DiscoveryRequest::ModbusRtu {
+                unit_id: Some(11),
+                function: 3,
+                address: 0,
+                count: 10,
+            },
+        )
+        .unwrap();
+        assert_eq!(payload["protocol"], "modbus-rtu");
+        assert_eq!(payload["unit_ids"], json!([11]));
     }
 
     #[test]
