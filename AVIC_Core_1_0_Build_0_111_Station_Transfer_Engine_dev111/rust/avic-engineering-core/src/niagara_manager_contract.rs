@@ -69,9 +69,9 @@ const BACNET_POINT_FACETS: &[ManagerFacet] = &[
 
 const MODBUS_DEVICE_FACETS: &[ManagerFacet] = &[ManagerFacet::Model];
 const MODBUS_POINT_FACETS: &[ManagerFacet] = &[ManagerFacet::Model, ManagerFacet::Controller];
-// The C Worker supports bounded TCP and RTU probes. Only the exact Niagara
-// Modbus TCP device profile is bound to this operation. Async serial and
-// gateway/slave manager semantics remain unexposed pending proof.
+// The C Worker supports bounded TCP and RTU probes. Discovery is bound only
+// to the Niagara TCP device and serial Async profiles. Gateway/slave profiles
+// remain unexposed until their manager and worker semantics are verified.
 const MODBUS_TCP_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discover];
 const MODBUS_ASYNC_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discover];
 const SNMP_DEVICE_FACETS: &[ManagerFacet] = &[ManagerFacet::Model, ManagerFacet::Controller];
@@ -571,9 +571,10 @@ mod tests {
         assert!(registry
             .operation_names_for_targets(["modbusSlave:ModbusSlaveNetwork"])
             .is_empty());
-        assert!(registry
-            .operation_names_for_targets(["modbusAsync:ModbusAsyncNetwork"])
-            .is_empty());
+        assert_eq!(
+            registry.operation_names_for_targets(["modbusAsync:ModbusAsyncNetwork"]),
+            vec!["discover"]
+        );
     }
 
     #[test]
