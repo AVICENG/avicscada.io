@@ -43,6 +43,7 @@ pub enum TreeNodeKind {
     NetworksFolder,
     Network,
     BacnetNetwork,
+    ModbusNetwork,
     BacnetDeviceFolder,
     SnmpNetwork,
     SnmpDeviceFolder,
