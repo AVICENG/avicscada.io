@@ -25,6 +25,31 @@ static void test_knxnetip_header(void)
       assert(avic_knxnetip_decode(bad,6,&view)==AVIC_KNX_UNSUPPORTED_SERVICE); }
 }
 
+static void test_core_search_response_decode(void)
+{
+    uint8_t packet[6u + 8u + 54u + 4u] = {
+        0x06,0x10,0x02,0x02,0x00,0x44,
+        0x08,0x01,192,168,10,20,0x0e,0x57,
+        0x36,0x01,0x02,0x00,0x11,0x01,0x00,0x2a,
+        0x01,0x02,0x03,0x04,0x05,0x06,
+        224,0,23,12,0xaa,0xbb,0xcc,0xdd,0xee,0xff,
+        'A','V','I','C',' ','K','N','X',' ','G','a','t','e','w','a','y',
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0
+    };
+    avic_knx_search_response response;
+    assert(avic_knx_search_response_decode(packet, sizeof(packet), &response) == AVIC_KNX_OK);
+    assert(response.control_endpoint.address[0] == 192);
+    assert(response.control_endpoint.address[3] == 20);
+    assert(response.control_endpoint.port == 3671);
+    assert(response.medium == 0x02);
+    assert(response.individual_address == 0x1101);
+    assert(response.project_installation_id == 42);
+    assert(response.mac_address[0] == 0xaa && response.mac_address[5] == 0xff);
+    assert(strcmp(response.friendly_name, "AVIC KNX Gateway") == 0);
+    packet[14] = 0;
+    assert(avic_knx_search_response_decode(packet, sizeof(packet), &response) == AVIC_KNX_LENGTH_MISMATCH);
+}
+
 static void test_tunneling_control_codec(void)
 {
     const uint8_t local_ip[4] = {192, 168, 10, 100};
@@ -154,6 +179,7 @@ static void test_dpt9_and_dpt14(void)
 int main(void)
 {
     test_knxnetip_header();
+    test_core_search_response_decode();
     test_tunneling_control_codec();
     test_group_read_write_cemi_builders();
     test_cemi_group_address();
