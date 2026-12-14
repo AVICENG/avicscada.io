@@ -10,6 +10,12 @@ export function createTreeNodeRow(node, depthContainer, { state, showContextMenu
   row.dataset.nodeId = node.node_id;
   row.setAttribute("aria-expanded", node.has_children ? "false" : "true");
   const twisty = document.createElement("span"); twisty.className = "twisty"; twisty.textContent = node.has_children ? "▸" : "";
+  if (node.has_children) {
+    twisty.setAttribute("role", "button");
+    twisty.tabIndex = 0;
+    twisty.setAttribute("aria-label", `Expand ${node.display_name}`);
+    twisty.setAttribute("aria-expanded", "false");
+  }
   const icon = document.createElement("span"); icon.className = "node-icon"; icon.textContent = iconFor(node.kind);
   const name = document.createElement("span"); name.className = "node-name"; name.textContent = node.display_name;
   const originBadge = node.kind === "device" ? document.createElement("span") : null;
@@ -37,6 +43,13 @@ export function createTreeNodeRow(node, depthContainer, { state, showContextMenu
   twisty.addEventListener("click", async (event) => {
     event.stopPropagation();
     if (node.has_children) await toggleNode(node, wrap, row, twisty);
+  });
+  twisty.addEventListener("keydown", async (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (node.has_children) await toggleNode(node, wrap, row, twisty);
+    }
   });
   wrap.append(row);
   const children = document.createElement("div"); children.className = "tree-children"; children.hidden = true; children.setAttribute("role","group");
