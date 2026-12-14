@@ -1749,6 +1749,17 @@ mod tests {
         snapshot.stations[0].stations[0].networks[0].drivers[0].name = "SNMP".into();
     }
 
+    fn add_knx_device(snapshot: &mut EngineeringConfigurationSnapshot) {
+        add_modbus_device(snapshot);
+        snapshot.stations[0].driver_catalog[0].protocol = ProtocolId("knx".into());
+        snapshot.stations[0].driver_catalog[0].id = "knxnet-ip".into();
+        let driver = &mut snapshot.stations[0].stations[0].networks[0].drivers[0];
+        driver.manifest_id = "knxnet-ip".into();
+        driver.name = "KNXnet/IP".into();
+        driver.devices[0].protocol_address =
+            "192.0.2.10:3671/individual-address/0x1101/mac/aabbccddeeff".into();
+    }
+
     fn modbus_acceptance(generation: &str) -> PhysicalPointAcceptanceBatch {
         PhysicalPointAcceptanceBatch {
             project_id: "p".into(),
@@ -2170,6 +2181,64 @@ mod tests {
                 .len(),
             1
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn knx_acceptance_rejects_existing_device_by_mac_like_niagara_learn() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_knx_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store.commit("generation-1", None, &snapshot, "engineer", &registry).unwrap();
+        let batch = DiscoveryInboxBatch {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            protocol: "knx".into(),
+            expected_generation: "generation-1".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 1,
+            expected_station_revision: 1,
+            observations: vec![DiscoveryObservation {
+                id: "knx-observation-1".into(),
+                source_driver_id: "driver-1".into(),
+                protocol: ProtocolId("knx".into()),
+                protocol_address:
+                    "192.0.2.99:3671/individual-address/0x1102/mac/aabbccddeeff".into(),
+                origin: crate::station_model::DeviceOrigin::Unknown,
+                observed_at_unix_ms: 1_800_000_000_000,
+                confidence_basis_points: 9_000,
+                identity_evidence: vec![crate::station_model::IdentityEvidence {
+                    id: "knx.mac_address".into(),
+                    field: crate::station_model::IdentityField::HardwareAddress,
+                    value: "aabbccddeeff".into(),
+                    source: "knxnetip.device_info_dib".into(),
+                }],
+            }],
+        };
+        store.record_discovery_observations("generation-2", &batch, "engineer", &registry).unwrap();
+        let acceptance = DiscoveredDeviceAcceptance {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            network_id: "network-1".into(),
+            driver_id: "driver-1".into(),
+            observation_id: "knx-observation-1".into(),
+            device_id: "knx-new".into(),
+            device_name: "New KNX Device".into(),
+            expected_generation: "generation-2".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 2,
+            expected_station_revision: 2,
+        };
+        assert!(store.accept_discovered_device(
+            "generation-3", &acceptance, "engineer", &registry
+        ).is_err());
+        let (_, loaded, _) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(loaded.stations[0].discovery_inbox.len(), 1);
+        assert_eq!(loaded.stations[0].stations[0].networks[0].drivers[0].devices.len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
 
