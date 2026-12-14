@@ -1751,8 +1751,8 @@ fn protocol_discovery_request_for_driver(
                 .map_err(|_| "driver_discovery_probe_invalid")?;
             let address = u16::try_from(unsigned("address")?)
                 .map_err(|_| "driver_discovery_probe_invalid")?;
-            let count = u16::try_from(unsigned("count")?)
-                .map_err(|_| "driver_discovery_probe_invalid")?;
+            let count =
+                u16::try_from(unsigned("count")?).map_err(|_| "driver_discovery_probe_invalid")?;
             let unit_id = match probe.get("unit_ids") {
                 Some(value) => {
                     let units = value.as_array().ok_or("driver_discovery_probe_invalid")?;
@@ -1793,7 +1793,6 @@ fn protocol_discovery_request_for_driver(
         _ => Err("driver_discovery_not_supported_by_worker"),
     }
 }
-
 
 impl HostControlRequest {
     /// Parse one JSON body. Unknown envelope/payload fields are rejected so a
@@ -2369,10 +2368,15 @@ mod tests {
             "address": 0,
             "count": 10
         });
-        let (manager, request) =
-            protocol_discovery_request_for_driver("modbus-tcp", &tcp).unwrap();
+        let (manager, request) = protocol_discovery_request_for_driver("modbus-tcp", &tcp).unwrap();
         assert_eq!(manager, ProtocolManagerId::ModbusTcpDevice);
-        assert!(matches!(request, DiscoveryRequest::ModbusTcp { unit_id: Some(7), .. }));
+        assert!(matches!(
+            request,
+            DiscoveryRequest::ModbusTcp {
+                unit_id: Some(7),
+                ..
+            }
+        ));
 
         let rtu = serde_json::json!({
             "protocol": "modbus-rtu",
@@ -2381,10 +2385,15 @@ mod tests {
             "address": 0,
             "count": 10
         });
-        let (manager, request) =
-            protocol_discovery_request_for_driver("modbus-rtu", &rtu).unwrap();
+        let (manager, request) = protocol_discovery_request_for_driver("modbus-rtu", &rtu).unwrap();
         assert_eq!(manager, ProtocolManagerId::ModbusRtuDevice);
-        assert!(matches!(request, DiscoveryRequest::ModbusRtu { unit_id: Some(11), .. }));
+        assert!(matches!(
+            request,
+            DiscoveryRequest::ModbusRtu {
+                unit_id: Some(11),
+                ..
+            }
+        ));
 
         let bacnet = serde_json::json!({
             "low_device_instance": 0,
@@ -2392,14 +2401,16 @@ mod tests {
             "timeout_ms": 1_000,
             "max_devices": 10
         });
-        let (manager, request) =
-            protocol_discovery_request_for_driver("bacnet-ip", &bacnet).unwrap();
+        let (manager, request) = protocol_discovery_request_for_driver("bacnet-ip", &bacnet).unwrap();
         assert_eq!(manager, ProtocolManagerId::BacnetDevice);
-        assert!(matches!(request, DiscoveryRequest::BacnetIp {
-            low_device_instance: 0,
-            high_device_instance: 100,
-            ..
-        }));
+        assert!(matches!(
+            request,
+            DiscoveryRequest::BacnetIp {
+                low_device_instance: 0,
+                high_device_instance: 100,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -5822,9 +5833,7 @@ mod discovery_provenance_tests {
     #[test]
     fn host_stamps_origin_from_trusted_profile_after_worker_contract_validation() {
         let reply = worker_reply(worker_observation());
-        let mut observations = reply
-            .to_station_observations("modbus", "driver-1")
-            .unwrap();
+        let mut observations = reply.to_station_observations("modbus", "driver-1").unwrap();
         stamp_trusted_device_origin(&mut observations, DeviceOrigin::Simulator);
         assert_eq!(observations[0].origin, DeviceOrigin::Simulator);
     }
