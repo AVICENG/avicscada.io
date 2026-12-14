@@ -266,10 +266,14 @@ impl SnmpDriverProfileDocument {
                 }
                 SnmpVersion::V3 => {
                     let Some(user) = &target.v3_user else {
-                        return Err(SnmpProfileError::InvalidCredentialReference(target.id.clone()));
+                        return Err(SnmpProfileError::InvalidCredentialReference(
+                            target.id.clone(),
+                        ));
                     };
                     let Some(level) = target.v3_security_level else {
-                        return Err(SnmpProfileError::InvalidCredentialReference(target.id.clone()));
+                        return Err(SnmpProfileError::InvalidCredentialReference(
+                            target.id.clone(),
+                        ));
                     };
                     if user.trim().is_empty()
                         || user.len() > 128
