@@ -514,7 +514,7 @@ impl TreeIndex {
             };
             self.add(make_node(
                 profile_node_id.clone(),
-                Some(driver_parent),
+                Some(driver_parent.clone()),
                 TreeNodeKind::ModbusProfile,
                 profile_label.into(),
                 profile_has_children,
@@ -528,7 +528,7 @@ impl TreeIndex {
                     let folder_id = format!("{profile_node_id}/poll-groups");
                     self.add(make_node(
                         folder_id.clone(),
-                        Some(driver_parent),
+                        Some(driver_parent.clone()),
                         TreeNodeKind::ModbusPollGroupsFolder,
                         "Poll Groups".into(),
                         !poll_groups.is_empty(),
@@ -553,7 +553,7 @@ impl TreeIndex {
                     let folder_id = format!("{profile_node_id}/register-ranges");
                     self.add(make_node(
                         folder_id.clone(),
-                        Some(driver_parent),
+                        Some(driver_parent.clone()),
                         TreeNodeKind::ModbusRegisterRangesFolder,
                         "Register Ranges".into(),
                         !register_ranges.is_empty(),
