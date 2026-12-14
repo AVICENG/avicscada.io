@@ -96,7 +96,7 @@ avic_knx_status avic_knxnetip_encode(uint16_t service_type,
                                       size_t *written);
 avic_knx_status avic_knx_connect_request_encode(const uint8_t local_ip[4], uint16_t local_port,
                                                 uint8_t *output, size_t capacity, size_t *written);
-avic_knx_status avic_knx_search_request_encode(const uint8_t local_ip[4], uint16_t local_port,
+avic_knx_status avic_knx_search_request_encode(const uint8_t multicast_ip[4], uint16_t local_port,
                                                  uint8_t *output, size_t capacity, size_t *written);
 avic_knx_status avic_knx_search_response_decode(const uint8_t *datagram, size_t length,
                                                  avic_knx_search_response *response);
