@@ -105,6 +105,9 @@ pub struct TreeNode {
     /// Source-declared candidate manager registrations; never authorization grants.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub niagara_extensions: Vec<NiagaraTreeExtension>,
+    /// Native AVIC Rust manager contracts resolved for the exact component types.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub avic_manager_ids: Vec<String>,
     pub node_id: String,
     pub parent_id: Option<String>,
     pub kind: TreeNodeKind,
@@ -369,6 +372,7 @@ fn node(
         niagara_component_type_id: None,
         niagara_component_type_ids: Vec::new(),
         niagara_extensions: Vec::new(),
+        avic_manager_ids: Vec::new(),
         node_id,
         parent_id,
         kind,
