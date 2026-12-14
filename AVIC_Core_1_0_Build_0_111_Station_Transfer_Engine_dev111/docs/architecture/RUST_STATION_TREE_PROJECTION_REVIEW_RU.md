@@ -77,3 +77,15 @@ The embedded registry contains five preserved raw Niagara module descriptors and
 - Regression test проверяет точный component type, оба manager name и происхождение из двух XML descriptor files.
 - Это подключает manager metadata к существующим каноническим physical Point nodes, но не реализует BACnet Object/property schema, typed binding parser, editor semantics, discovery/configuration operations, AVIC RBAC commands или BACnetPointFolder creation. Эти части остаются GAP; XML registration не трактуется как executable action.
 - Проверки exact HEAD `99bfec205806284889aed7e06df7a8c4434ed389` пока отсутствуют; readiness не повышается.
+
+
+## 12. BACnet Device extensions and Point Folder targets corrected against Niagara XML
+
+- Corrected the component target placement: `BacnetPointDeviceExt` and `BacnetConfigDeviceExt` are attached to the physical Device node, not to each AVIC Point.
+- The driver's existing `BacnetDeviceFolder` also carries the separate `BacnetConfigFolder` registration.
+- A structural `PointsFolder` is projected under a physical device when it has points; its Niagara type is `bacnet:BacnetPointFolder`. Physical AVIC Point nodes remain children of that folder and do not falsely claim the device-extension component type.
+- TreeNode now preserves all exact Niagara extension type IDs on one component. This is necessary because one Niagara device may compose multiple extensions; the previous singular field remains as a compatibility/primary-type projection.
+- Registry contributions are accumulated and de-duplicated by stable binding ID instead of overwriting earlier manager registrations when multiple extension types are attached.
+- HTML5 Inspector displays the complete composed type list and manager provenance.
+- Regression assertions cover Device, Config Folder, Point Folder and plain Point boundaries. This is still metadata composition, not yet implementation of Niagara manager operations, editors, BACnet object model, or AVIC RBAC actions.
+- Exact HEAD CI is pending; readiness remains unchanged.
