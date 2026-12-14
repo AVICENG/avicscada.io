@@ -619,6 +619,18 @@ mod tests {
             ),
             vec!["modbusAsync:ModbusAsyncNetwork"]
         );
+        assert!(driver_manager_target_component_types(
+            "modbus",
+            Some(&Profile::Async),
+            Some(crate::station_model::TransportKind::Ip),
+        )
+        .is_empty());
+        assert!(driver_manager_target_component_types(
+            "modbus",
+            Some(&Profile::TcpDevice),
+            Some(crate::station_model::TransportKind::Serial),
+        )
+        .is_empty());
         assert!(driver_manager_target_component_types("modbus", None, None).is_empty());
         assert_eq!(
             driver_manager_target_component_types("bacnet", None, None),
