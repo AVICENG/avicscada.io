@@ -315,6 +315,7 @@ impl FbdExecutionEngine {
                 block.type_id.as_str(),
                 "avic.logic.and"
                     | "avic.logic.or"
+                    | "avic.logic.xor"
                     | "avic.logic.not"
                     | "avic.logic.delay"
                     | "avic.io.bool_input"
@@ -323,8 +324,16 @@ impl FbdExecutionEngine {
                     | "avic.math.subtract"
                     | "avic.math.multiply"
                     | "avic.math.divide"
+                    | "avic.math.minimum"
+                    | "avic.math.maximum"
+                    | "avic.math.average"
+                    | "avic.math.absolute"
+                    | "avic.compare.equal"
+                    | "avic.compare.not_equal"
                     | "avic.compare.greater_than"
+                    | "avic.compare.greater_than_equal"
                     | "avic.compare.less_than"
+                    | "avic.compare.less_than_equal"
             );
             if !supported {
                 return Err(FbdExecutionError::UnsupportedBlockType {
