@@ -982,8 +982,12 @@ fn attach_niagara_extensions(node: &mut TreeNode, component_type_id: &str) {
             source_blob_sha: candidate.source_blob_sha.map(str::to_owned),
         })
         .collect();
-    for extension in additions.drain(..) {
-        if !node.niagara_extensions.iter().any(|existing| existing.stable_id == extension.stable_id) {
+    for extension in additions {
+        if !node
+            .niagara_extensions
+            .iter()
+            .any(|existing| existing.stable_id == extension.stable_id)
+        {
             node.niagara_extensions.push(extension);
         }
     }
@@ -2016,6 +2020,8 @@ mod tests {
         );
         assert!(folder_managers.contains("BacnetDeviceManager"));
         assert!(folder_managers.contains("BacnetDeviceUxManager"));
+        assert!(folder_managers.contains("BacnetConfigManager"));
+        assert!(folder.niagara_component_type_ids.contains(&"bacnet:BacnetConfigFolder".to_owned()));
         assert!(folder.niagara_extensions.iter().all(|extension| {
             matches!(
                 extension.required_permissions.as_deref(),
@@ -2044,7 +2050,9 @@ mod tests {
             .iter()
             .find(|node| node.kind == TreeNodeKind::Device)
             .unwrap();
-        let device_managers: BTreeSet<&str> = device.niagara_extensions.iter()
+        let device_managers: BTreeSet<&str> = device
+            .niagara_extensions
+            .iter()
             .map(|extension| extension.manager_name.as_str())
             .collect();
         assert_eq!(
@@ -2054,6 +2062,7 @@ mod tests {
         assert!(device_managers.contains("BacnetPointManager"));
         assert!(device_managers.contains("BacnetPointUxManager"));
         assert!(device_managers.contains("BacnetConfigManager"));
+        assert!(device.niagara_component_type_ids.contains(&"bacnet:BacnetConfigDeviceExt".to_owned()));
 
         let point_folder_page = children_with_station_and_web_applications(
             &project,
@@ -2073,11 +2082,14 @@ mod tests {
             point_folder.niagara_component_type_id.as_deref(),
             Some("bacnet:BacnetPointFolder")
         );
-        let folder_managers: BTreeSet<&str> = point_folder.niagara_extensions.iter()
+        let folder_managers: BTreeSet<&str> = point_folder
+            .niagara_extensions
+            .iter()
             .map(|extension| extension.manager_name.as_str())
             .collect();
         assert!(folder_managers.contains("BacnetPointManager"));
         assert!(folder_managers.contains("BacnetPointUxManager"));
+        assert!(point_folder.niagara_component_type_ids.contains(&"bacnet:BacnetPointFolder".to_owned()));
 
         let points = children_with_station_and_web_applications(
             &project,
@@ -2090,7 +2102,9 @@ mod tests {
             },
         )
         .unwrap();
-        let point = points.nodes.iter()
+        let point = points
+            .nodes
+            .iter()
             .find(|node| node.kind == TreeNodeKind::Point)
             .unwrap();
         assert!(point.niagara_component_type_id.is_none());
