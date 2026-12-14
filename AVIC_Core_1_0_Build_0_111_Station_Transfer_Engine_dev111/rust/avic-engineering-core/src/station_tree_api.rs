@@ -641,11 +641,14 @@ impl TreeIndex {
                         .filter(|driver| driver.id == profile.driver_id)
                     {
                         for device in &driver.devices {
-                            let device_node_id =
-                                format!(
-                                    "application/{}/station/{}/networks/network/{}/driver/{}/device/{}",
-                                    profile.application_id, station.id, network.id, driver.id, device.id
-                                );
+                            let device_node_id = format!(
+                                "application/{}/station/{}/networks/network/{}/driver/{}/device/{}",
+                                profile.application_id,
+                                station.id,
+                                network.id,
+                                driver.id,
+                                device.id
+                            );
                             if let Some(device_node) = self.nodes.get_mut(&device_node_id) {
                                 attach_niagara_extensions(device_node, device_type);
                             }
@@ -1638,7 +1641,11 @@ pub fn search_with_station_web_applications_protocol_profiles_and_services(
         return Ok(vec![]);
     }
     let index = build_index_with_web_applications_protocol_profiles_and_station_services(
-        project, station_documents, web_applications, modbus_profiles, snmp_profiles,
+        project,
+        station_documents,
+        web_applications,
+        modbus_profiles,
+        snmp_profiles,
         station_services,
     )?;
     Ok(index
@@ -1664,7 +1671,11 @@ pub fn breadcrumbs_with_station_web_applications_protocol_profiles_and_services(
     node_id: &str,
 ) -> Result<Vec<TreeNode>, TreeError> {
     let index = build_index_with_web_applications_protocol_profiles_and_station_services(
-        project, station_documents, web_applications, modbus_profiles, snmp_profiles,
+        project,
+        station_documents,
+        web_applications,
+        modbus_profiles,
+        snmp_profiles,
         station_services,
     )?;
     let mut path = Vec::new();
