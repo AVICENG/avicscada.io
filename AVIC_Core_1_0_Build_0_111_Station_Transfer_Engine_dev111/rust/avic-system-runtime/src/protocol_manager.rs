@@ -139,7 +139,7 @@ fn build_discovery_payload(
             let protocol = match manager {
                 ProtocolManagerId::ModbusTcpDevice => "modbus-tcp",
                 ProtocolManagerId::ModbusRtuDevice => "modbus-rtu",
-                ProtocolManagerId::BacnetDevice => {
+                ProtocolManagerId::BacnetDevice | ProtocolManagerId::KnxDevice => {
                     return Err(ProtocolManagerError::UnsupportedManagerRequest)
                 }
             };
@@ -154,7 +154,8 @@ fn build_discovery_payload(
             }
             Ok(payload)
         }
-        (ProtocolManagerId::BacnetDevice, DiscoveryRequest::BacnetIp { .. }) => {
+        (ProtocolManagerId::BacnetDevice, DiscoveryRequest::BacnetIp { .. })
+        | (ProtocolManagerId::KnxDevice, DiscoveryRequest::KnxNetIp { .. }) => {
             Err(ProtocolManagerError::InvalidDiscoveryRequest)
         }
         _ => Err(ProtocolManagerError::UnsupportedManagerRequest),
@@ -187,7 +188,7 @@ impl DiscoveryReply {
         if self.worker_response_kind != "discover_result"
             || expected_driver_id.trim().is_empty()
             || expected_driver_id.len() > 128
-            || !matches!(expected_protocol, "bacnet" | "modbus")
+            || !matches!(expected_protocol, "bacnet" | "modbus" | "knx")
         {
             return Err(ProtocolManagerError::InvalidWorkerResponse);
         }
