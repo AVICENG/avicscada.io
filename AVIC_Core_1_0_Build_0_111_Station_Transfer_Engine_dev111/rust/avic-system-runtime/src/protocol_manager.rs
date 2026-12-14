@@ -113,6 +113,82 @@ fn build_discovery_payload(
     }
 }
 
+
+/// A C Worker observation is evidence, not an approved Station Device.
+/// Promotion into the canonical model requires a separate engineer-approved
+/// transaction and identity/conflict checks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DiscoveryObservation {
+    pub id: String,
+    pub source_driver_id: String,
+    pub protocol: String,
+    pub protocol_address: String,
+    pub observed_at_unix_ms: u64,
+    pub confidence_basis_points: u16,
+    pub identity_evidence: Vec<Value>,
+}
+
+impl DiscoveryReply {
+    /// Parse and validate the observation inbox payload without creating
+    /// Devices or Points. Both BACnet/IP and Modbus C Workers emit this shape.
+    pub fn validated_observations(
+        &self,
+        expected_protocol: &str,
+        expected_driver_id: &str,
+    ) -> Result<Vec<DiscoveryObservation>, ProtocolManagerError> {
+        if self.worker_response_kind != "discover_result"
+            || expected_driver_id.trim().is_empty()
+            || expected_driver_id.len() > 128
+            || !matches!(expected_protocol, "bacnet" | "modbus")
+        {
+            return Err(ProtocolManagerError::InvalidWorkerResponse);
+        }
+        let values = self.payload.get("observations")
+            .and_then(Value::as_array)
+            .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
+        if values.len() > 128 {
+            return Err(ProtocolManagerError::InvalidWorkerResponse);
+        }
+        let mut observations = Vec::with_capacity(values.len());
+        for value in values {
+            let id = value.get("id").and_then(Value::as_str)
+                .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
+            let source_driver_id = value.get("source_driver_id").and_then(Value::as_str)
+                .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
+            let protocol = value.get("protocol").and_then(Value::as_str)
+                .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
+            let protocol_address = value.get("protocol_address").and_then(Value::as_str)
+                .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
+            let observed_at_unix_ms = value.get("observed_at_unix_ms").and_then(Value::as_u64)
+                .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
+            let confidence = value.get("confidence_basis_points").and_then(Value::as_u64)
+                .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
+            let identity_evidence = value.get("identity_evidence").and_then(Value::as_array)
+                .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
+            if id.is_empty() || id.len() > 64
+                || source_driver_id != expected_driver_id
+                || protocol != expected_protocol
+                || protocol_address.is_empty() || protocol_address.len() > 512
+                || observed_at_unix_ms == 0
+                || confidence > 10_000
+                || identity_evidence.len() > 32
+            {
+                return Err(ProtocolManagerError::InvalidWorkerResponse);
+            }
+            observations.push(DiscoveryObservation {
+                id: id.to_owned(),
+                source_driver_id: source_driver_id.to_owned(),
+                protocol: protocol.to_owned(),
+                protocol_address: protocol_address.to_owned(),
+                observed_at_unix_ms,
+                confidence_basis_points: confidence as u16,
+                identity_evidence: identity_evidence.clone(),
+            });
+        }
+        Ok(observations)
+    }
+}
+
 /// Dispatch one read-only discovery job through the existing Rust Supervisor
 /// to the exact registered C Worker. This method deliberately does not expose
 /// field writes; BACnet and Modbus C Worker v1 report writes as disabled.
@@ -341,6 +417,54 @@ mod tests {
             ),
             Err(ProtocolManagerError::UnsupportedManagerRequest)
         ));
+    }
+
+
+    #[test]
+    fn discovery_observations_are_validated_and_not_promoted_to_devices() {
+        let reply = DiscoveryReply {
+            worker_response_kind: "discover_result".into(),
+            payload: json!({
+                "observations": [{
+                    "id": "obs-1",
+                    "source_driver_id": "driver-1",
+                    "protocol": "bacnet",
+                    "protocol_address": "192.0.2.10:47808/device-instance/42",
+                    "observed_at_unix_ms": 1_800_000_000_000u64,
+                    "confidence_basis_points": 9_000,
+                    "identity_evidence": [{
+                        "id": "bacnet.vendor_id",
+                        "field": "vendor_identifier",
+                        "value": "5",
+                        "source": "bacnet.i_am"
+                    }]
+                }]
+            }),
+        };
+        let observations = reply.validated_observations("bacnet", "driver-1").unwrap();
+        assert_eq!(observations.len(), 1);
+        assert_eq!(observations[0].confidence_basis_points, 9_000);
+        assert!(reply.validated_observations("modbus", "driver-1").is_err());
+        assert!(reply.validated_observations("bacnet", "another-driver").is_err());
+    }
+
+    #[test]
+    fn discovery_observation_rejects_worker_scope_mismatch() {
+        let reply = DiscoveryReply {
+            worker_response_kind: "discover_result".into(),
+            payload: json!({
+                "observations": [{
+                    "id": "obs-1",
+                    "source_driver_id": "unexpected-driver",
+                    "protocol": "modbus",
+                    "protocol_address": "192.0.2.20:502/unit/7",
+                    "observed_at_unix_ms": 1_800_000_000_000u64,
+                    "confidence_basis_points": 5_000,
+                    "identity_evidence": []
+                }]
+            }),
+        };
+        assert!(reply.validated_observations("modbus", "driver-1").is_err());
     }
 
     #[test]
