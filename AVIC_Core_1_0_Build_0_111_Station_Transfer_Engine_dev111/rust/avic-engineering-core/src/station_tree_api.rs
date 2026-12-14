@@ -2511,6 +2511,15 @@ mod tests {
             .nodes
             .iter()
             .any(|node| node.kind == TreeNodeKind::SnmpNetwork));
+        let snmp_network = network_root
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::SnmpNetwork)
+            .unwrap();
+        assert_eq!(
+            snmp_network.avic_manager_ids,
+            vec!["avic.snmp.device-manager"]
+        );
         let network_children = children_with_station_web_applications_and_protocol_profiles(
             &project,
             std::slice::from_ref(&station),
@@ -2528,6 +2537,15 @@ mod tests {
             .nodes
             .iter()
             .any(|node| node.kind == TreeNodeKind::SnmpDeviceFolder));
+        let snmp_folder = network_children
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::SnmpDeviceFolder)
+            .unwrap();
+        assert_eq!(
+            snmp_folder.avic_manager_ids,
+            vec!["avic.snmp.device-manager"]
+        );
         let device_folder_id = format!("{driver_id}/devices");
         let target_nodes = children_with_station_web_applications_and_protocol_profiles(
             &project,
