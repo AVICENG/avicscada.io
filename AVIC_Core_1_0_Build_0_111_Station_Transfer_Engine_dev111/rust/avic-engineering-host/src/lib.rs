@@ -847,7 +847,7 @@ mod tests {
         }
         assert_eq!(
             audit.verify().unwrap().records,
-            2 * (3 + assets.len() as u64)
+            2 * (3 + assets.len())
         );
     }
 
