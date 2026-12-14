@@ -14,6 +14,7 @@ pub mod interface_contracts;
 pub mod modbus_mapping_contract;
 pub mod modbus_profile_contract;
 pub mod niagara_agent_registry;
+pub mod niagara_manager_contract;
 pub mod point_binding_contract;
 pub mod point_binding_store;
 pub mod point_dependency_index;
