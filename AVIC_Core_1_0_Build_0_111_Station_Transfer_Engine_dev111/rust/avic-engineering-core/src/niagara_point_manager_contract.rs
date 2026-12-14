@@ -261,13 +261,13 @@ impl ModbusFlexAddress {
             ModbusAddressFormat::Modbus if value > 40_000 => {
                 (ModbusAddressSpace::HoldingRegister, value as i32 - 40_001)
             }
-            ModbusAddressFormat::Modbus if value > 30_000 => {
+            ModbusAddressFormat::Modbus if value > 30_000 && value < 40_000 => {
                 (ModbusAddressSpace::InputRegister, value as i32 - 30_001)
             }
             ModbusAddressFormat::Modbus if value >= 30_000 => {
                 (ModbusAddressSpace::AnalogOther, value as i32 - 30_001)
             }
-            ModbusAddressFormat::Modbus if value > 20_000 => {
+            ModbusAddressFormat::Modbus if value >= 20_000 => {
                 (ModbusAddressSpace::DigitalOther, value as i32 - 20_001)
             }
             ModbusAddressFormat::Modbus if value > 10_000 => {
@@ -462,6 +462,7 @@ mod tests {
         let analog_other = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "30000").unwrap();
         let boundary_40000 = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "40000").unwrap();
         assert!(digital_other.validate_for_point(ModbusPointKind::BooleanRead, false).is_ok());
+        assert_eq!(digital_other.space, ModbusAddressSpace::DigitalOther);
         assert!(digital_other.validate_for_point(ModbusPointKind::BooleanWrite, false).is_err());
         assert!(analog_other.validate_for_point(ModbusPointKind::NumericRead, false).is_ok());
         assert!(boundary_40000.validate_for_point(ModbusPointKind::NumericRead, false).is_ok());
@@ -485,9 +486,9 @@ mod tests {
     #[test]
     fn non_modbus_address_formats_remain_raw_addresses() {
         let hex = ModbusFlexAddress::parse(ModbusAddressFormat::Hex, "00FF").unwrap();
-        let decimal = ModbusFlexAddress::parse(ModbusAddressFormat::Decimal, "255").unwrap();
+        let decimal = ModbusFlexAddress::parse(ModbusAddressFormat::Decimal, "70000").unwrap();
         assert_eq!(hex.protocol_offset, 255);
-        assert_eq!(decimal.protocol_offset, 255);
+        assert_eq!(decimal.protocol_offset, 70_000);
         assert_eq!(hex.space, ModbusAddressSpace::Raw);
         assert_eq!(decimal.space, ModbusAddressSpace::Raw);
     }
