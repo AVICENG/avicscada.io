@@ -83,7 +83,7 @@ pub struct ModbusFlexAddress {
     pub value: u16,
     pub space: ModbusAddressSpace,
     /// Niagara getDataAddress() normalization, not the displayed address.
-    pub protocol_offset: u16,
+    pub protocol_offset: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,23 +136,23 @@ impl ModbusFlexAddress {
 
         let (space, protocol_offset) = match format {
             ModbusAddressFormat::Modbus if value > 40_000 => {
-                (ModbusAddressSpace::HoldingRegister, value - 40_001)
+                (ModbusAddressSpace::HoldingRegister, value as i32 - 40_001)
             }
             ModbusAddressFormat::Modbus if value > 30_000 => {
-                (ModbusAddressSpace::InputRegister, value - 30_001)
+                (ModbusAddressSpace::InputRegister, value as i32 - 30_001)
             }
             ModbusAddressFormat::Modbus if value > 10_000 => {
-                (ModbusAddressSpace::Status, value - 10_001)
+                (ModbusAddressSpace::Status, value as i32 - 10_001)
             }
-            ModbusAddressFormat::Modbus => (ModbusAddressSpace::Coil, value - 1),
-            _ => (ModbusAddressSpace::Raw, value),
+            ModbusAddressFormat::Modbus => (ModbusAddressSpace::Coil, value as i32 - 1),
+            _ => (ModbusAddressSpace::Raw, value as i32),
         };
 
         Ok(Self {
             format,
             value: value as u16,
             space,
-            protocol_offset: protocol_offset as u16,
+            protocol_offset,
         })
     }
 
@@ -284,6 +284,8 @@ mod tests {
             [coil.protocol_offset, status.protocol_offset, input.protocol_offset, holding.protocol_offset],
             [0, 0, 0, 0]
         );
+        let zero = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "0").unwrap();
+        assert_eq!(zero.protocol_offset, -1);
     }
 
     #[test]
