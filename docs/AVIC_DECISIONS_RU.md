@@ -55,3 +55,14 @@ C workers не владеют station disk/WAL/history/canonical model. Rust Sup
 - Every referenced dependency must exist as a graph node. A node without its own descriptor remains `referenced_only` until its source descriptor is ingested.
 - CI blocks accidental deletion of a registered dependency edge or descriptor. Intentional removal requires an explicit approved removal record with an ADR identifier and reason.
 - Niagara XML edges and AVIC target-architecture relationships are separate graph layers; never infer an XML edge from functional similarity or an AVIC design choice.
+
+
+### ADR-AVIC-012 — XML-driven implementation and mandatory cross-layer verification
+- Niagara source descriptors, station object-graph evidence and PX/UI descriptors are the functional implementation roadmap for AVIC. They are not passive reference material.
+- Every descriptor/profile must map to: (1) Niagara-declared types, dependencies, agents/hooks and permissions; (2) an AVIC Rust-owned domain/service/API contract or an explicit documented non-applicable decision; (3) the shared HTML5 Workbench editor/tree/menu/inspector route; and, where applicable, (4) the separate Published Runtime/operator experience.
+- Implementation order is contract-first: extract source evidence → record provenance/completeness → define Rust model and persistence/API/security ownership → connect the shared HTML UI → add integration and acceptance tests.
+- A UI menu item, icon, module card, mock, simulator-only path, data structure without persistence, or unconnected Rust type is not an implemented Niagara capability.
+- Each change must update the Niagara ↔ AVIC traceability record with exact source descriptor/path and hash, Rust files/API, UI files/routes, tests, exact commit SHA and CI run URLs. Missing links remain GAP / NOT IMPLEMENTED.
+- Rust owns canonical station/project model, services, pages/bindings, FBD, points/signals, operational services and authorization. C workers own protocol I/O only. HTML/JavaScript is the engineering and operator presentation layer. Python remains excluded.
+- Verification must test the whole path where applicable: source object/descriptor → Rust persisted model → typed API/tree projection → shared Workbench editor → Station Runtime or Published Runtime → authorization and acceptance. Separate operator pages from Workbench navigation.
+- Never raise Niagara readiness based on XML inventory or design. Only verified code, integrated behavior and successful tests on the exact commit count. Record PASS / FAIL / NOT RUN and Linux/Windows coverage separately.
