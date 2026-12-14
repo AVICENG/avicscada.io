@@ -1993,7 +1993,7 @@ mod tests {
         let device_folder = format!("{driver_id}/devices");
         let devices = children_with_station_and_web_applications(
             &project,
-            &[station],
+            std::slice::from_ref(&station),
             &[],
             &TreeQuery {
                 parent_id: device_folder,
@@ -2006,10 +2006,14 @@ mod tests {
             .nodes
             .iter()
             .any(|node| node.kind == TreeNodeKind::Device));
-        let device = devices.nodes.iter().find(|node| node.kind == TreeNodeKind::Device).unwrap();
+        let device = devices
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::Device)
+            .unwrap();
         let points = children_with_station_and_web_applications(
             &project,
-            &[station],
+            std::slice::from_ref(&station),
             &[],
             &TreeQuery {
                 parent_id: device.node_id.clone(),
@@ -2018,16 +2022,25 @@ mod tests {
             },
         )
         .unwrap();
-        let point = points.nodes.iter().find(|node| node.kind == TreeNodeKind::Point).unwrap();
+        let point = points
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::Point)
+            .unwrap();
         let point_managers: BTreeSet<&str> = point.niagara_extensions.iter()
             .map(|extension| extension.manager_name.as_str())
             .collect();
-        assert_eq!(point.niagara_component_type_id.as_deref(), Some("bacnet:BacnetPointDeviceExt"));
+        assert_eq!(
+            point.niagara_component_type_id.as_deref(),
+            Some("bacnet:BacnetPointDeviceExt")
+        );
         assert!(point_managers.contains("BacnetPointManager"));
         assert!(point_managers.contains("BacnetPointUxManager"));
         assert!(point.niagara_extensions.iter().all(|extension| {
-            extension.source_path.as_deref() == Some("docs/niagara-workbench/source-descriptors/bacnet-wb.xml")
-                || extension.source_path.as_deref() == Some("docs/niagara-workbench/source-descriptors/bacnet-ux.xml")
+            extension.source_path.as_deref()
+                == Some("docs/niagara-workbench/source-descriptors/bacnet-wb.xml")
+                || extension.source_path.as_deref()
+                    == Some("docs/niagara-workbench/source-descriptors/bacnet-ux.xml")
         }));
     }
 
