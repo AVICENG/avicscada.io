@@ -694,23 +694,22 @@ static json_t *discover_installations(worker_t *worker, unsigned timeout_ms)
         char serial[13];
         (void)inet_ntop(AF_INET, &peer.sin_addr, source_ip, sizeof(source_ip));
         bytes_to_hex(response.serial_number, sizeof(response.serial_number), serial, sizeof(serial));
-        int duplicate = 0;
-        for (size_t i = 0; i < json_array_size(observations); ++i) {
-            json_t *prior = json_array_get(observations, i);
-            const char *prior_serial = strval(prior, "serial_number");
-            if ((prior_serial && strcmp(prior_serial, serial) == 0) ||
-                (json_integer_value(json_object_get(prior, "individual_address")) ==
-                    response.individual_address &&
-                 strcmp(strval(prior, "source_ip") ? strval(prior, "source_ip") : "",
-                        source_ip) == 0)) { duplicate = 1; break; }
-        }
-        if (duplicate) continue;
         char observation_id[37], protocol_address[256];
-        if (!make_uuid(observation_id)) goto failed;
         (void)snprintf(protocol_address, sizeof(protocol_address),
             "%s:%u/individual-address/0x%04x/serial/%s",
             source_ip, DEFAULT_KNX_PORT,
             (unsigned)response.individual_address, serial);
+        int duplicate = 0;
+        for (size_t i = 0; i < json_array_size(observations); ++i) {
+            json_t *prior = json_array_get(observations, i);
+            const char *prior_address = strval(prior, "protocol_address");
+            if (prior_address != NULL && strcmp(prior_address, protocol_address) == 0) {
+                duplicate = 1;
+                break;
+            }
+        }
+        if (duplicate) continue;
+        if (!make_uuid(observation_id)) goto failed;
         json_t *item = json_pack("{s:s,s:s,s:s,s:s,s:I,s:i,s:o}",
             "id", observation_id,
             "source_driver_id", worker->driver_instance_id,
