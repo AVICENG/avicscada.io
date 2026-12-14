@@ -2567,13 +2567,13 @@ impl HostControlRequest {
                                 .and_then(|trusted| trusted.profile(&record.prepared.profile_id))
                                 .map(|profile| profile.device_origin())
                                 .unwrap_or(DeviceOrigin::Unknown);
-                            let Some(expected_protocol) = discovery_observation_protocol_for_driver(
+                            match discovery_observation_protocol_for_driver(
                                 &record.prepared.spec.expected_identity.driver_id,
-                            ) else {
-                                return Err("driver_discovery_not_supported_by_worker");
-                            };
-                            let worker_id = record.prepared.spec.id.clone();
-                            match supervisor.status(&worker_id) {
+                            ) {
+                                None => Err("driver_discovery_not_supported_by_worker"),
+                                Some(expected_protocol) => {
+                                    let worker_id = record.prepared.spec.id.clone();
+                                    match supervisor.status(&worker_id) {
                                 Ok(status) if status.state == crate::WorkerState::Running => {
                                     match supervisor.runtime_binding(&worker_id) {
                                         Ok(binding) => match supervisor.request_worker_command(
@@ -2633,6 +2633,8 @@ impl HostControlRequest {
                                 }
                                 Ok(_) => Err("driver_instance_worker_not_running"),
                                 Err(_) => Err("driver_instance_worker_not_found"),
+                                    }
+                                }
                             }
                         }
                         Some(_) => Err("driver_instance_not_active"),
