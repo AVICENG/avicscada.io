@@ -29,7 +29,6 @@ pub enum BacnetPointKeyError {
     ObjectTypeOutOfRange,
     ObjectInstanceOutOfRange,
     EmptyPropertyIdentifier,
-    PropertyIdentifierTooLong,
     ArrayIndexOutOfRange,
 }
 
@@ -44,9 +43,6 @@ impl BacnetPointSourceKey {
         }
         if self.property_identifier.trim().is_empty() {
             return Err(BacnetPointKeyError::EmptyPropertyIdentifier);
-        }
-        if self.property_identifier.len() > 128 {
-            return Err(BacnetPointKeyError::PropertyIdentifierTooLong);
         }
         if self
             .array_index
@@ -228,34 +224,38 @@ pub fn modbus_point_manager_new_types(slave_manager: bool) -> Vec<ModbusManagerP
 /// Frozen enum values recovered from modbusCore-rt.jar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[repr(u8)]
 pub enum ModbusRegisterType {
-    Holding,
-    Input,
+    Holding = 0,
+    Input = 1,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[repr(u8)]
 pub enum ModbusDataType {
-    IntegerType,
-    LongType,
-    FloatType,
-    SignedInteger,
-    UnsignedLong,
+    IntegerType = 0,
+    LongType = 1,
+    FloatType = 2,
+    SignedInteger = 3,
+    UnsignedLong = 4,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[repr(u8)]
 pub enum ModbusStatusType {
-    Coil,
-    Input,
+    Coil = 0,
+    Input = 1,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[repr(u8)]
 pub enum ModbusAddressFormat {
-    Hex,
-    Decimal,
-    Modbus,
+    Hex = 0,
+    Decimal = 1,
+    Modbus = 2,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -300,7 +300,6 @@ impl ModbusFlexAddress {
     /// Parse the same address classes used by BFlexAddress.setAddressFromString.
     /// Modbus notation is 1-based; the normalized protocol offset is 0-based.
     pub fn parse(format: ModbusAddressFormat, input: &str) -> Result<Self, ModbusAddressError> {
-        let input = input.trim();
         if input.is_empty() {
             return Err(ModbusAddressError::Empty);
         }
@@ -440,7 +439,8 @@ mod tests {
             asn_type: BacnetLearnAsnType::RealOrDouble,
             property_is_binary_pv: false,
             array_index: None,
-        }).unwrap();
+        })
+        .unwrap();
         assert!(ao_real.contains(&BacnetLearnPointType::NumericWritable));
 
         let binary_enum = bacnet_learn_point_types(BacnetLearnEvidence {
@@ -510,10 +510,19 @@ mod tests {
     }
 
     #[test]
-    fn modbus_frozen_enum_values_are_explicit_and_stable() {
-        assert_eq!(ModbusRegisterType::Holding, ModbusRegisterType::Holding);
-        assert_eq!(ModbusDataType::FloatType, ModbusDataType::FloatType);
-        assert_eq!(ModbusStatusType::Input, ModbusStatusType::Input);
+    fn modbus_frozen_enum_ordinals_match_niagara_runtime() {
+        assert_eq!(ModbusRegisterType::Holding as u8, 0);
+        assert_eq!(ModbusRegisterType::Input as u8, 1);
+        assert_eq!(ModbusDataType::IntegerType as u8, 0);
+        assert_eq!(ModbusDataType::LongType as u8, 1);
+        assert_eq!(ModbusDataType::FloatType as u8, 2);
+        assert_eq!(ModbusDataType::SignedInteger as u8, 3);
+        assert_eq!(ModbusDataType::UnsignedLong as u8, 4);
+        assert_eq!(ModbusStatusType::Coil as u8, 0);
+        assert_eq!(ModbusStatusType::Input as u8, 1);
+        assert_eq!(ModbusAddressFormat::Hex as u8, 0);
+        assert_eq!(ModbusAddressFormat::Decimal as u8, 1);
+        assert_eq!(ModbusAddressFormat::Modbus as u8, 2);
     }
 
     #[test]
@@ -538,7 +547,8 @@ mod tests {
         );
         let zero = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "0").unwrap();
         assert_eq!(zero.protocol_offset, -1);
-        let ten_thousand = ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "10000").unwrap();
+        let ten_thousand =
+            ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "10000").unwrap();
         let twenty_thousand =
             ModbusFlexAddress::parse(ModbusAddressFormat::Modbus, "20000").unwrap();
         let thirty_thousand =
