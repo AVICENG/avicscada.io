@@ -289,7 +289,7 @@ impl TreeIndex {
             ConfigState::Structural,
         ));
         for point in virtual_points {
-            self.add_point(project, app, station, point, &virtual_id);
+            self.add_point(project, app, station, point, &virtual_id, None);
         }
 
         let derived_id = format!("{points_id}/derived");
@@ -309,7 +309,7 @@ impl TreeIndex {
             ConfigState::Structural,
         ));
         for point in derived_points {
-            self.add_point(project, app, station, point, &derived_id);
+            self.add_point(project, app, station, point, &derived_id, None);
         }
 
         if !document.discovery_inbox.is_empty() {
@@ -445,6 +445,7 @@ impl TreeIndex {
                 driver,
                 device,
                 &device_parent,
+                (protocol == "bacnet").then_some("bacnet:BacnetPointDeviceExt"),
             );
         }
     }
@@ -461,6 +462,7 @@ impl TreeIndex {
         driver: &DriverInstance,
         device: &Device,
         parent: &str,
+        niagara_point_component_type: Option<&str>,
     ) {
         // Keep canonical device identity independent of its Navigator folder.
         let device_id = format!(
@@ -485,7 +487,7 @@ impl TreeIndex {
         device_node.device_origin = Some(device.origin);
         self.add(device_node);
         for point in points {
-            self.add_point(project, app, station, point, &device_id);
+            self.add_point(project, app, station, point, &device_id, niagara_point_component_type);
         }
     }
 
@@ -496,9 +498,10 @@ impl TreeIndex {
         station: &Station,
         point: &Point,
         parent: &str,
+        niagara_component_type: Option<&str>,
     ) {
         let id = format!("point/{}/{}/{}", app.id, station.id, point.id);
-        self.add(make_node(
+        let mut point_node = make_node(
             id,
             Some(parent.into()),
             TreeNodeKind::Point,
@@ -507,7 +510,11 @@ impl TreeIndex {
             point.revision,
             project.revision,
             ConfigState::Configured,
-        ));
+        );
+        if let Some(component_type) = niagara_component_type {
+            attach_niagara_extensions(&mut point_node, component_type);
+        }
+        self.add(point_node);
     }
 
     fn add_modbus_profiles(
@@ -1999,6 +2006,29 @@ mod tests {
             .nodes
             .iter()
             .any(|node| node.kind == TreeNodeKind::Device));
+        let device = devices.nodes.iter().find(|node| node.kind == TreeNodeKind::Device).unwrap();
+        let points = children_with_station_and_web_applications(
+            &project,
+            &[station],
+            &[],
+            &TreeQuery {
+                parent_id: device.node_id.clone(),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        let point = points.nodes.iter().find(|node| node.kind == TreeNodeKind::Point).unwrap();
+        let point_managers: BTreeSet<&str> = point.niagara_extensions.iter()
+            .map(|extension| extension.manager_name.as_str())
+            .collect();
+        assert_eq!(point.niagara_component_type_id.as_deref(), Some("bacnet:BacnetPointDeviceExt"));
+        assert!(point_managers.contains("BacnetPointManager"));
+        assert!(point_managers.contains("BacnetPointUxManager"));
+        assert!(point.niagara_extensions.iter().all(|extension| {
+            extension.source_path.as_deref() == Some("docs/niagara-workbench/source-descriptors/bacnet-wb.xml")
+                || extension.source_path.as_deref() == Some("docs/niagara-workbench/source-descriptors/bacnet-ux.xml")
+        }));
     }
 
     #[test]
