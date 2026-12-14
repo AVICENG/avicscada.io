@@ -505,19 +505,58 @@ impl TransactionalEngineeringStore {
             if observation.source_driver_id != batch.driver_id
                 || observation.protocol.0 != batch.protocol
                 || !candidate_ids.insert(observation.id.as_str())
-                || document
-                    .discovery_inbox
-                    .iter()
-                    .any(|existing| existing.id == observation.id)
             {
                 return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                     "discovery observation has wrong source/protocol or duplicate identity".into(),
                 ));
             }
+
+            if let Some(existing) = document
+                .discovery_inbox
+                .iter()
+                .find(|existing| existing.id == observation.id)
+            {
+                if existing != observation {
+                    return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                        "discovery observation identity conflicts with existing inbox entry".into(),
+                    ));
+                }
+                continue;
+            }
+
+            if let Some(existing) = document.discovery_inbox.iter_mut().find(|existing| {
+                existing.source_driver_id == observation.source_driver_id
+                    && existing.protocol == observation.protocol
+                    && existing.protocol_address == observation.protocol_address
+            }) {
+                if existing.origin != observation.origin {
+                    return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                        "discovery observation origin conflicts with existing inbox entry".into(),
+                    ));
+                }
+                if observation.observed_at_unix_ms >= existing.observed_at_unix_ms {
+                    existing.observed_at_unix_ms = observation.observed_at_unix_ms;
+                    existing.confidence_basis_points = observation.confidence_basis_points;
+                }
+                for evidence in &observation.identity_evidence {
+                    if let Some(prior) = existing
+                        .identity_evidence
+                        .iter()
+                        .find(|prior| prior.id == evidence.id)
+                    {
+                        if prior != evidence {
+                            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                                "discovery identity evidence conflicts with existing entry".into(),
+                            ));
+                        }
+                    } else {
+                        existing.identity_evidence.push(evidence.clone());
+                    }
+                }
+            } else {
+                document.discovery_inbox.push(observation.clone());
+            }
         }
-        document
-            .discovery_inbox
-            .extend(batch.observations.iter().cloned());
         let expected_station_revision = station.revision;
         station.revision = station.revision.checked_add(1).ok_or_else(|| {
             EngineeringSnapshotStoreError::InvalidSnapshot("station revision overflow".into())
@@ -1808,9 +1847,41 @@ mod tests {
         store
             .record_discovery_observations("generation-2", &batch, "engineer", &registry)
             .unwrap();
+
+        let repeated_observation = DiscoveryObservation {
+            id: "scan-device-2".into(),
+            source_driver_id: "driver-1".into(),
+            protocol: ProtocolId("modbus".into()),
+            protocol_address: "127.0.0.1:5020/unit/1".into(),
+            origin: crate::station_model::DeviceOrigin::Unknown,
+            observed_at_unix_ms: 1_800_000_001_000,
+            confidence_basis_points: 9_500,
+            identity_evidence: vec![],
+        };
+        let repeated_batch = DiscoveryInboxBatch {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            protocol: "modbus".into(),
+            expected_generation: "generation-2".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 2,
+            expected_station_revision: 2,
+            observations: vec![repeated_observation.clone()],
+        };
+        store
+            .record_discovery_observations("generation-3", &repeated_batch, "engineer", &registry)
+            .unwrap();
+
         let (generation, loaded, _) = store.load_current(&registry).unwrap().unwrap();
-        assert_eq!(generation, "generation-2");
+        assert_eq!(generation, "generation-3");
         assert_eq!(loaded.stations[0].discovery_inbox.len(), 1);
+        assert_eq!(loaded.stations[0].discovery_inbox[0].id, "scan-device-1");
+        assert_eq!(
+            loaded.stations[0].discovery_inbox[0].observed_at_unix_ms,
+            repeated_observation.observed_at_unix_ms
+        );
         assert_eq!(
             loaded.stations[0].stations[0].networks[0].drivers[0]
                 .devices
