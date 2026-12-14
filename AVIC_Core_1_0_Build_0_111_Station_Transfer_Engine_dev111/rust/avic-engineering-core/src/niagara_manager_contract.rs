@@ -72,7 +72,7 @@ const MODBUS_POINT_FACETS: &[ManagerFacet] = &[ManagerFacet::Model, ManagerFacet
 // The shared native Modbus C Worker has bounded discovery for configured
 // TCP/RTU transports. Gateway/slave profiles remain unbound until verified.
 const MODBUS_TCP_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discover];
-const MODBUS_ASYNC_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discover];
+const MODBUS_ASYNC_DEVICE_OPERATIONS: &[ManagerOperation] = NO_OPERATIONS;
 const SNMP_DEVICE_FACETS: &[ManagerFacet] = &[ManagerFacet::Model, ManagerFacet::Controller];
 // The BACnet/IP C Worker currently accepts the bounded "discover" command
 // (Who-Is request / I-Am collection). It is read-only; no clock sync, identity
@@ -569,10 +569,9 @@ mod tests {
         assert!(registry
             .operation_names_for_targets(["modbusSlave:ModbusSlaveNetwork"])
             .is_empty());
-        assert_eq!(
-            registry.operation_names_for_targets(["modbusAsync:ModbusAsyncNetwork"]),
-            vec!["discover"]
-        );
+        assert!(registry
+            .operation_names_for_targets(["modbusAsync:ModbusAsyncNetwork"])
+            .is_empty());
     }
 
     #[test]
