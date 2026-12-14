@@ -515,6 +515,82 @@ fn build_point_read_payload(
     }
 }
 
+/// Read-only BACnet configuration-object property request. Unlike a point
+/// read, this path is explicitly marked as configuration traffic and never
+/// enters Point Runtime telemetry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetConfigReadRequest {
+    pub host: String,
+    pub device_instance: u32,
+    pub object_type: u16,
+    pub object_instance: u32,
+    pub property_id: u32,
+    pub array_index: Option<u32>,
+    pub timeout_ms: u32,
+}
+
+fn build_bacnet_config_read_payload(
+    manager: ProtocolManagerId,
+    request: &BacnetConfigReadRequest,
+) -> Result<Value, ProtocolManagerError> {
+    if manager != ProtocolManagerId::BacnetDevice
+        || request.host.trim().is_empty()
+        || request.host.len() > 253
+        || request.device_instance > 4_194_303
+        || request.object_type > 1_023
+        || request.object_instance > 4_194_303
+        || request.property_id > 8_191
+        || !(100..=10_000).contains(&request.timeout_ms)
+    {
+        return Err(ProtocolManagerError::InvalidPointReadRequest);
+    }
+    let mut payload = json!({
+        "host": request.host,
+        "device_instance": request.device_instance,
+        "object_type": request.object_type,
+        "object_instance": request.object_instance,
+        "property_id": request.property_id,
+        "timeout_ms": request.timeout_ms,
+        "purpose": "config"
+    });
+    if let Some(index) = request.array_index {
+        payload["array_index"] = json!(index);
+    }
+    Ok(payload)
+}
+
+/// Dispatch one configuration property read through the existing BACnet C
+/// worker. The response is a typed value only; no Point Runtime publication
+/// or Station mutation occurs here. Caller must authorize and audit the read.
+pub fn read_bacnet_config_property(
+    supervisor: &mut WorkerSupervisor,
+    worker_id: &str,
+    request: BacnetConfigReadRequest,
+    timeout: Duration,
+) -> Result<DiscoveryReply, ProtocolManagerError> {
+    if worker_id.trim().is_empty() || worker_id.len() > 128 {
+        return Err(ProtocolManagerError::InvalidPointReadRequest);
+    }
+    let payload = build_bacnet_config_read_payload(ProtocolManagerId::BacnetDevice, &request)?;
+    let frame = supervisor
+        .request_worker_command(worker_id, "read", payload, timeout)
+        .map_err(ProtocolManagerError::Worker)?;
+    let envelope =
+        IpcEnvelope::parse(&frame).map_err(|_| ProtocolManagerError::InvalidWorkerResponse)?;
+    if envelope.worker_id != worker_id
+        || !matches!(envelope.kind.as_str(), "read_result" | "read_error")
+        || (envelope.kind == "read_result"
+            && envelope.payload.get("telemetry_delivery").and_then(Value::as_str)
+                != Some("not_applicable"))
+    {
+        return Err(ProtocolManagerError::InvalidWorkerResponse);
+    }
+    Ok(DiscoveryReply {
+        worker_response_kind: envelope.kind,
+        payload: envelope.payload,
+    })
+}
+
 /// Resolve a canonical Station Point into a protocol-specific C-worker read
 /// request. No address is accepted from the UI: BACnet reads use the typed
 /// source_binding stored on the Point; Modbus reads use a validated mapping.
@@ -698,6 +774,33 @@ mod tests {
             },
             devices: vec![],
         }
+    }
+
+    #[test]
+    fn bacnet_config_read_is_separate_from_point_telemetry() {
+        let request = BacnetConfigReadRequest {
+            host: "192.0.2.10".into(),
+            device_instance: 1201,
+            object_type: 8,
+            object_instance: 0,
+            property_id: 76,
+            array_index: Some(1),
+            timeout_ms: 1_000,
+        };
+        let payload =
+            build_bacnet_config_read_payload(ProtocolManagerId::BacnetDevice, &request).unwrap();
+        assert_eq!(payload["purpose"], "config");
+        assert_eq!(payload["property_id"], 76);
+        assert_eq!(payload["array_index"], 1);
+        assert!(build_bacnet_config_read_payload(
+            ProtocolManagerId::ModbusTcpDevice,
+            &request
+        )
+        .is_err());
+        let mut invalid = request;
+        invalid.property_id = 9_000;
+        assert!(build_bacnet_config_read_payload(ProtocolManagerId::BacnetDevice, &invalid)
+            .is_err());
     }
 
     #[test]
