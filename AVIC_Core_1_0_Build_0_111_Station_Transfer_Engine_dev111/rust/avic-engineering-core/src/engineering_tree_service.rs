@@ -187,7 +187,12 @@ impl EngineeringTreeReadService {
 
         // Optimistic snapshot fence: if Project or Station changed while the
         // separately stored page document was being read, reject the mixed view.
-        if let EngineeringTreeStore::Transactional(transactional) = &self.store {
+        let transactional = match &self.store {
+            EngineeringTreeStore::Transactional(store) => Some(store),
+            #[cfg(test)]
+            EngineeringTreeStore::Legacy(_) => None,
+        };
+        if let Some(transactional) = transactional {
             let current = transactional
                 .load_current(&self.registry)
                 .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
