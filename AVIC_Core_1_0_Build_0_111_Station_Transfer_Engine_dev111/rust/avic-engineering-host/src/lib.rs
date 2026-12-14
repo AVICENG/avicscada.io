@@ -812,7 +812,7 @@ mod tests {
             "text/javascript; charset=utf-8"
         );
 
-        for asset in [
+        let assets = [
             "/shell.js",
             "/tree-model.js",
             "/tree-api.js",
@@ -824,7 +824,8 @@ mod tests {
             "/workspace.js",
             "/view-manager.js",
             "/fbd-editor.js",
-        ] {
+        ];
+        for asset in assets {
             let response = app
                 .clone()
                 .oneshot(Request::builder().uri(asset).body(Body::empty()).unwrap())
@@ -844,7 +845,7 @@ mod tests {
                 .unwrap();
             assert!(!body.is_empty(), "{asset}");
         }
-        assert_eq!(audit.verify().unwrap().records, 23);
+        assert_eq!(audit.verify().unwrap().records, 2 * (3 + assets.len() as u64));
     }
 
     #[tokio::test]
