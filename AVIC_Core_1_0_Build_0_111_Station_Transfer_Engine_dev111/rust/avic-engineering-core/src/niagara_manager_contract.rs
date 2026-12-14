@@ -86,9 +86,13 @@ const MODBUS_POINT_FACETS: &[ManagerFacet] = &[ManagerFacet::Model, ManagerFacet
 const MODBUS_TCP_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discover];
 const MODBUS_ASYNC_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discover];
 const SNMP_DEVICE_FACETS: &[ManagerFacet] = &[ManagerFacet::Model, ManagerFacet::Controller];
-// The BACnet/IP C Worker currently accepts the bounded "discover" command
-// (Who-Is request / I-Am collection). It is read-only; no clock sync, identity
-// mutation, Who-Has command, or physical write is exposed by that worker.
+// Java evidence: BacnetDeviceController.doDiscover builds
+// BDeviceDiscoveryConfig from router DNETs, allows global/local networks and
+// device-instance bounds, then submits BBacnetDiscoverDevicesJob. The job
+// sends Who-Is and collects I-Am before reading device metadata. The AVIC C
+// Worker implements the bounded Who-Is/I-Am device scan and exposes only that
+// verified Discover action. Java Who-Has, TimeSynch and ChangeId are retained
+// as source semantics, not executable AVIC actions yet.
 const BACNET_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discover];
 // Niagara Java evidence (knxnetIp-wb.jar):
 // BKnxDeviceManager.processDiscoveryRequest(BDiscoveryKnxInstallations, Context)
@@ -96,9 +100,12 @@ const BACNET_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discov
 // BKnxNetwork.getLocalInterfaces().submitDeviceDiscoveryJob(request), then
 // attaches the returned job Ord to MgrLearn.setJob(). This is an asynchronous
 // KNX installation-discovery job, not the generic Modbus-style probe contract.
-// AVIC C Worker now implements Core Search Request/Response collection,
-// bounded asynchronous discovery and validated Station observation output.
-// Rust still owns authorization, generation fencing and inbox admission.
+// AVIC C Worker implements the Core Search Request/Response cycle for the
+// worker's selected local egress interface, including multicast membership,
+// bounded collection and validated Station observations. Niagara's multi-
+// installation selection and per-installation progress/cancellation still
+// require a multi-interface job layer; do not imply that scope is complete.
+// Rust owns authorization, generation fencing and inbox admission.
 const KNX_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discover];
 const NO_OPERATIONS: &[ManagerOperation] = &[];
 
