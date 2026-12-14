@@ -435,19 +435,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bacnet_discovery_fails_closed_until_c_worker_has_who_is_handler() {
-        assert!(matches!(
-            build_discovery_payload(
-                ProtocolManagerId::BacnetDevice,
-                &DiscoveryRequest::BacnetIp {
-                    low_device_instance: 0,
-                    high_device_instance: 4_194_303,
-                    timeout_ms: 1_000,
-                    max_devices: 128,
-                },
-            ),
-            Err(ProtocolManagerError::UnsupportedManagerRequest)
-        ));
+    fn bacnet_manager_builds_bounded_who_is_request_for_dedicated_c_worker() {
+        let payload = build_discovery_payload(
+            ProtocolManagerId::BacnetDevice,
+            &DiscoveryRequest::BacnetIp {
+                low_device_instance: 0,
+                high_device_instance: 4_194_303,
+                timeout_ms: 1_000,
+                max_devices: 128,
+            },
+        )
+        .unwrap();
+        assert_eq!(payload["low_device_instance"], 0);
+        assert_eq!(payload["high_device_instance"], 4_194_303);
+        assert_eq!(payload["timeout_ms"], 1_000);
+        assert_eq!(payload["max_devices"], 128);
     }
 
     #[test]
