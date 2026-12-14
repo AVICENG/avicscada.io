@@ -153,7 +153,10 @@ impl TransactionalEngineeringStore {
     /// Page documents therefore share the station/project lock domain.
     pub fn web_application_store(
         &self,
-    ) -> Result<crate::web_application_store::DurableWebApplicationStore, crate::web_application_store::WebApplicationStoreError> {
+    ) -> Result<
+        crate::web_application_store::DurableWebApplicationStore,
+        crate::web_application_store::WebApplicationStoreError,
+    > {
         crate::web_application_store::DurableWebApplicationStore::open(self.root.clone())
     }
 
