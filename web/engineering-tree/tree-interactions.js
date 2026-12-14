@@ -78,6 +78,16 @@ export function createTreeContextMenu({
         }
       );
     }
+    const avicManagers = Array.isArray(node.avic_manager_ids) ? node.avic_manager_ids : [];
+    if (avicManagers.length > 0) {
+      addAction(
+        english ? `AVIC Rust managers (${avicManagers.length})` : `Менеджеры AVIC на Rust (${avicManagers.length})`,
+        () => {
+          selectNode(node, row);
+          setStatus((english ? "AVIC Rust managers: " : "Менеджеры AVIC на Rust: ") + avicManagers.join(", "));
+        }
+      );
+    }
     if (node.has_children) {
       addAction(
         state.expanded.has(node.node_id)
