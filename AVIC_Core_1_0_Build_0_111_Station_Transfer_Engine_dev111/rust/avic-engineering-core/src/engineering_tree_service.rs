@@ -56,6 +56,10 @@ pub struct StationDriverDetails {
     pub network: Network,
     pub driver: DriverInstance,
     pub manifest: Option<DriverManifest>,
+    /// Exact Niagara component types represented by this configured driver.
+    /// These are resolved from the persisted protocol profile, never inferred
+    /// from a translated tree label or protocol name alone.
+    pub manager_target_component_types: Vec<String>,
     pub points: Vec<Point>,
 }
 
@@ -360,6 +364,42 @@ impl EngineeringTreeReadService {
         let manifest = document.driver_catalog.iter().find(|manifest| {
             manifest.id == driver.manifest_id && manifest.version == driver.manifest_version
         });
+        let mut manager_target_component_types = Vec::new();
+        if let Some(manifest) = manifest {
+            match manifest.protocol.0.as_str() {
+                "bacnet" => manager_target_component_types.push("bacnet:BacnetNetwork".to_owned()),
+                "snmp" => manager_target_component_types.push("snmp:SnmpNetwork".to_owned()),
+                "knx" => manager_target_component_types.push("knxnetIp:KnxNetwork".to_owned()),
+                "modbus" => {
+                    if let Some(profile) = snapshot.modbus_profiles.iter().find(|profile| {
+                        profile.project_id == project_id
+                            && profile.application_id == application_id
+                            && profile.station_id == station_id
+                            && profile.driver_id == driver_id
+                    }) {
+                        let component_type = match profile.profile {
+                            crate::modbus_profile_contract::ModbusDriverProfile::TcpDevice =>
+                                Some("modbusTcp:ModbusTcpNetwork"),
+                            crate::modbus_profile_contract::ModbusDriverProfile::TcpGateway =>
+                                Some("modbusTcp:ModbusTcpGateway"),
+                            crate::modbus_profile_contract::ModbusDriverProfile::TcpSlave =>
+                                Some("modbusTcpSlave:ModbusTcpSlaveNetwork"),
+                            crate::modbus_profile_contract::ModbusDriverProfile::Slave =>
+                                Some("modbusSlave:ModbusSlaveNetwork"),
+                            crate::modbus_profile_contract::ModbusDriverProfile::Async =>
+                                Some("modbusAsync:ModbusAsyncNetwork"),
+                            crate::modbus_profile_contract::ModbusDriverProfile::Client { .. }
+                            | crate::modbus_profile_contract::ModbusDriverProfile::Server { .. } =>
+                                None,
+                        };
+                        if let Some(component_type) = component_type {
+                            manager_target_component_types.push(component_type.to_owned());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         Ok(Some(StationDriverDetails {
             project_id: document.project_id.clone(),
             application_id: document.application_id.clone(),
@@ -369,6 +409,7 @@ impl EngineeringTreeReadService {
             network: network.clone(),
             driver: driver.clone(),
             manifest: manifest.cloned(),
+            manager_target_component_types,
             points: station
                 .points
                 .iter()
