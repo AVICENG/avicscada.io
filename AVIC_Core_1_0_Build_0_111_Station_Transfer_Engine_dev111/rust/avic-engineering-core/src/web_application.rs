@@ -149,10 +149,7 @@ impl WebApplicationDocument {
     /// Validate the complete station-scoped tree and all page references.
     /// The caller must load the context from the same committed engineering
     /// generation as this document and persist with atomic revision CAS.
-    pub fn validate(
-        &self,
-        context: &PageValidationContext,
-    ) -> Result<(), WebApplicationError> {
+    pub fn validate(&self, context: &PageValidationContext) -> Result<(), WebApplicationError> {
         if self.schema_version != WEB_APPLICATION_SCHEMA_VERSION {
             return Err(WebApplicationError::InvalidSchemaVersion);
         }
@@ -219,8 +216,11 @@ impl WebApplicationDocument {
                 "exactly one root Site is required".to_owned(),
             ));
         }
-        let by_id: std::collections::BTreeMap<_, _> =
-            self.nodes.iter().map(|node| (node.id.as_str(), node)).collect();
+        let by_id: std::collections::BTreeMap<_, _> = self
+            .nodes
+            .iter()
+            .map(|node| (node.id.as_str(), node))
+            .collect();
         let mut sibling_slugs = BTreeSet::new();
         for node in &self.nodes {
             if let Some(parent_id) = &node.parent_id {
@@ -256,13 +256,21 @@ fn validate_page(
     if page.elements.len() > MAX_PAGE_ELEMENTS {
         return Err(WebApplicationError::TooManyElements(node.id.clone()));
     }
-    let graphic_ids: BTreeSet<_> = page.graphic_document_ids.iter().map(String::as_str).collect();
+    let graphic_ids: BTreeSet<_> = page
+        .graphic_document_ids
+        .iter()
+        .map(String::as_str)
+        .collect();
     if graphic_ids.len() != page.graphic_document_ids.len() {
-        return Err(WebApplicationError::MissingGraphicReference(node.id.clone()));
+        return Err(WebApplicationError::MissingGraphicReference(
+            node.id.clone(),
+        ));
     }
     for graphic_id in &graphic_ids {
         if !context.graphic_document_ids.contains(*graphic_id) {
-            return Err(WebApplicationError::UnknownGraphic((*graphic_id).to_owned()));
+            return Err(WebApplicationError::UnknownGraphic(
+                (*graphic_id).to_owned(),
+            ));
         }
     }
 
@@ -279,7 +287,9 @@ fn validate_page(
             || element.x.saturating_add(element.width) > 100_000
             || element.y.saturating_add(element.height) > 100_000
         {
-            return Err(WebApplicationError::InvalidElementGeometry(element.id.clone()));
+            return Err(WebApplicationError::InvalidElementGeometry(
+                element.id.clone(),
+            ));
         }
         match element.kind {
             PageElementKind::PointValue => {
@@ -292,10 +302,9 @@ fn validate_page(
                 }
             }
             PageElementKind::Graphic => {
-                let graphic_id = element
-                    .graphic_document_id
-                    .as_deref()
-                    .ok_or_else(|| WebApplicationError::MissingGraphicReference(element.id.clone()))?;
+                let graphic_id = element.graphic_document_id.as_deref().ok_or_else(|| {
+                    WebApplicationError::MissingGraphicReference(element.id.clone())
+                })?;
                 if !graphic_ids.contains(graphic_id) {
                     return Err(WebApplicationError::UnknownGraphic(graphic_id.to_owned()));
                 }
@@ -411,10 +420,15 @@ impl PublishedPageSnapshot {
                 "graphic snapshot digest mismatch".to_owned(),
             ));
         }
-        let expected_graphics: BTreeSet<_> =
-            page.graphic_document_ids.iter().map(String::as_str).collect();
-        let actual_graphics: BTreeSet<_> =
-            graphics.iter().map(|snapshot| snapshot.document_id.as_str()).collect();
+        let expected_graphics: BTreeSet<_> = page
+            .graphic_document_ids
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let actual_graphics: BTreeSet<_> = graphics
+            .iter()
+            .map(|snapshot| snapshot.document_id.as_str())
+            .collect();
         if expected_graphics.len() != page.graphic_document_ids.len()
             || actual_graphics.len() != graphics.len()
             || expected_graphics != actual_graphics
@@ -567,14 +581,7 @@ mod tests {
             graphic_document_ids: vec!["graphic-1".to_owned()],
         };
         assert_eq!(
-            PublishedPageSnapshot::build(
-                "station-1",
-                "page-1",
-                2,
-                1,
-                page,
-                vec![],
-            ),
+            PublishedPageSnapshot::build("station-1", "page-1", 2, 1, page, vec![],),
             Err(WebApplicationError::InvalidSnapshot(
                 "frozen Graphics snapshots do not exactly match page references".to_owned()
             ))
@@ -583,22 +590,12 @@ mod tests {
 
     #[test]
     fn published_snapshot_is_content_addressed_and_detects_tampering() {
-        let graphic = FrozenGraphicSnapshot::new(
-            "graphic-1",
-            4,
-            br#"{"document":"frozen"}"#.to_vec(),
-        )
-        .unwrap();
+        let graphic =
+            FrozenGraphicSnapshot::new("graphic-1", 4, br#"{"document":"frozen"}"#.to_vec())
+                .unwrap();
         let page = valid_document().nodes[1].page.clone().unwrap();
-        let mut published = PublishedPageSnapshot::build(
-            "station-1",
-            "page-1",
-            2,
-            1,
-            page,
-            vec![graphic],
-        )
-        .unwrap();
+        let mut published =
+            PublishedPageSnapshot::build("station-1", "page-1", 2, 1, page, vec![graphic]).unwrap();
         assert_eq!(published.verify(), Ok(true));
         published.page.title = "Tampered".to_owned();
         assert_eq!(published.verify(), Ok(false));
