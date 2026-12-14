@@ -416,6 +416,8 @@ impl TreeIndex {
         self.add(driver_node);
         let device_parent = if let Some(folder_kind) = device_folder_kind {
             let folder = format!("{driver_id}/devices");
+            let is_bacnet_device_folder =
+                matches!(&folder_kind, TreeNodeKind::BacnetDeviceFolder);
             let mut folder_node = make_node(
                 folder.clone(),
                 Some(driver_id.clone()),
@@ -426,7 +428,7 @@ impl TreeIndex {
                 project.revision,
                 ConfigState::Structural,
             );
-            if protocol == "bacnet" && matches!(&folder_kind, TreeNodeKind::BacnetDeviceFolder) {
+            if protocol == "bacnet" && is_bacnet_device_folder {
                 attach_niagara_extensions(&mut folder_node, "bacnet:BacnetDeviceFolder");
             }
             self.add(folder_node);
