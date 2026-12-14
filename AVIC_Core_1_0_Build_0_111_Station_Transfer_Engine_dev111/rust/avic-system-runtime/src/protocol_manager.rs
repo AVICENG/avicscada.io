@@ -63,25 +63,11 @@ fn build_discovery_payload(
     request: &DiscoveryRequest,
 ) -> Result<Value, ProtocolManagerError> {
     match (manager, request) {
-        (
-            ProtocolManagerId::BacnetDevice,
-            DiscoveryRequest::BacnetIp {
-                low_device_instance,
-                high_device_instance,
-                timeout_ms,
-                max_devices,
-            },
-        ) if low_device_instance <= high_device_instance
-            && *high_device_instance <= 4_194_303
-            && (100..=10_000).contains(timeout_ms)
-            && (1..=128).contains(max_devices) =>
-        {
-            Ok(json!({
-                "low_device_instance": low_device_instance,
-                "high_device_instance": high_device_instance,
-                "timeout_ms": timeout_ms,
-                "max_devices": max_devices
-            }))
+        // The current supervised C Worker has no BACnet Who-Is handler.
+        // Fail closed rather than sending a BACnet-shaped payload to the
+        // Modbus-only handle_discover implementation.
+        (ProtocolManagerId::BacnetDevice, DiscoveryRequest::BacnetIp { .. }) => {
+            Err(ProtocolManagerError::UnsupportedManagerRequest)
         }
         (
             ProtocolManagerId::ModbusTcpDevice,
@@ -130,7 +116,8 @@ pub struct DiscoveryObservation {
 
 impl DiscoveryReply {
     /// Parse and validate the observation inbox payload without creating
-    /// Devices or Points. Both BACnet/IP and Modbus C Workers emit this shape.
+    /// Devices or Points. The current C Worker discovery implementation is
+    /// Modbus-only; BACnet observations require a future BACnet Who-Is handler.
     pub fn validated_observations(
         &self,
         expected_protocol: &str,
@@ -139,7 +126,7 @@ impl DiscoveryReply {
         if self.worker_response_kind != "discover_result"
             || expected_driver_id.trim().is_empty()
             || expected_driver_id.len() > 128
-            || !matches!(expected_protocol, "bacnet" | "modbus")
+            || expected_protocol != "modbus"
         {
             return Err(ProtocolManagerError::InvalidWorkerResponse);
         }
@@ -352,29 +339,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bacnet_manager_builds_only_bounded_who_is_discovery_request() {
-        let payload = build_discovery_payload(
-            ProtocolManagerId::BacnetDevice,
-            &DiscoveryRequest::BacnetIp {
-                low_device_instance: 0,
-                high_device_instance: 4_194_303,
-                timeout_ms: 1_000,
-                max_devices: 128,
-            },
-        )
-        .unwrap();
-        assert_eq!(payload["low_device_instance"], 0);
-        assert_eq!(payload["timeout_ms"], 1_000);
-        assert!(build_discovery_payload(
-            ProtocolManagerId::BacnetDevice,
-            &DiscoveryRequest::BacnetIp {
-                low_device_instance: 10,
-                high_device_instance: 9,
-                timeout_ms: 1_000,
-                max_devices: 10,
-            },
-        )
-        .is_err());
+    fn bacnet_discovery_fails_closed_until_c_worker_has_who_is_handler() {
+        assert!(matches!(
+            build_discovery_payload(
+                ProtocolManagerId::BacnetDevice,
+                &DiscoveryRequest::BacnetIp {
+                    low_device_instance: 0,
+                    high_device_instance: 4_194_303,
+                    timeout_ms: 1_000,
+                    max_devices: 128,
+                },
+            ),
+            Err(ProtocolManagerError::UnsupportedManagerRequest)
+        ));
     }
 
     #[test]
@@ -428,7 +405,7 @@ mod tests {
                 "observations": [{
                     "id": "obs-1",
                     "source_driver_id": "driver-1",
-                    "protocol": "bacnet",
+                    "protocol": "modbus",
                     "protocol_address": "192.0.2.10:47808/device-instance/42",
                     "observed_at_unix_ms": 1_800_000_000_000u64,
                     "confidence_basis_points": 9_000,
@@ -441,11 +418,11 @@ mod tests {
                 }]
             }),
         };
-        let observations = reply.validated_observations("bacnet", "driver-1").unwrap();
+        let observations = reply.validated_observations("modbus", "driver-1").unwrap();
         assert_eq!(observations.len(), 1);
         assert_eq!(observations[0].confidence_basis_points, 9_000);
-        assert!(reply.validated_observations("modbus", "driver-1").is_err());
-        assert!(reply.validated_observations("bacnet", "another-driver").is_err());
+        assert!(reply.validated_observations("bacnet", "driver-1").is_err());
+        assert!(reply.validated_observations("modbus", "another-driver").is_err());
     }
 
     #[test]
