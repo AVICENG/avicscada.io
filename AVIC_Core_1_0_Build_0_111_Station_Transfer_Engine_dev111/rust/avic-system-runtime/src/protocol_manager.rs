@@ -6,9 +6,13 @@
 
 use crate::ipc::IpcEnvelope;
 use crate::{SupervisorError, WorkerSupervisor};
+use avic_engineering_core::bacnet_point_binding_contract::BacnetPointBinding;
+use avic_engineering_core::modbus_mapping_contract::{
+    ModbusMappingContract, ModbusPointMapping,
+};
 use avic_engineering_core::station_model::{
-    DeviceOrigin, DiscoveryObservation as StationDiscoveryObservation, IdentityEvidence,
-    IdentityField, ProtocolId,
+    DeviceOrigin, DiscoveryObservation as StationDiscoveryObservation, DriverInstance,
+    IdentityEvidence, IdentityField, Point, PointOwner, ProtocolId, TransportBinding,
 };
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -453,6 +457,100 @@ fn build_point_read_payload(
             }))
         }
         _ => Err(ProtocolManagerError::InvalidPointReadRequest),
+    }
+}
+
+/// Resolve a canonical Station Point into a protocol-specific C-worker read
+/// request. No address is accepted from the UI: BACnet reads use the typed
+/// source_binding stored on the Point; Modbus reads use a validated mapping.
+pub fn point_read_request_for_station_point(
+    protocol: &str,
+    point: &Point,
+    driver: &DriverInstance,
+    modbus_mapping: Option<&ModbusPointMapping>,
+    timeout_ms: u32,
+) -> Result<(ProtocolManagerId, PointReadRequest), ProtocolManagerError> {
+    let (owner_driver_id, source_binding) = match &point.owner {
+        PointOwner::Physical {
+            driver_id,
+            source_binding,
+            ..
+        } => (driver_id, source_binding),
+        _ => return Err(ProtocolManagerError::InvalidPointReadRequest),
+    };
+    if owner_driver_id != &driver.id {
+        return Err(ProtocolManagerError::InvalidPointReadRequest);
+    }
+    let (host, port) = match &driver.transport {
+        TransportBinding::Ip { host, port } if !host.trim().is_empty() && *port > 0 => {
+            (host.clone(), *port)
+        }
+        _ => return Err(ProtocolManagerError::InvalidPointReadRequest),
+    };
+
+    match protocol {
+        "bacnet" | "bacnet-ip" => {
+            let binding = BacnetPointBinding::decode(source_binding)
+                .map_err(|_| ProtocolManagerError::InvalidPointReadRequest)?;
+            binding
+                .validate_for_point(
+                    point,
+                    match &point.owner {
+                        PointOwner::Physical { network_id, .. } => network_id,
+                        _ => return Err(ProtocolManagerError::InvalidPointReadRequest),
+                    },
+                    &driver.id,
+                    match &point.owner {
+                        PointOwner::Physical { device_id, .. } => device_id,
+                        _ => return Err(ProtocolManagerError::InvalidPointReadRequest),
+                    },
+                )
+                .map_err(|_| ProtocolManagerError::InvalidPointReadRequest)?;
+            let _ = port; // BACnet/IP port is configured by the supervised worker profile.
+            Ok((
+                ProtocolManagerId::BacnetDevice,
+                PointReadRequest::BacnetIp {
+                    host,
+                    device_instance: binding.device_instance,
+                    object_type: binding.object_type,
+                    object_instance: binding.object_instance,
+                    property_id: binding.property_id,
+                    array_index: binding.array_index,
+                    timeout_ms,
+                },
+            ))
+        }
+        "modbus" | "modbus-tcp" => {
+            let mapping =
+                modbus_mapping.ok_or(ProtocolManagerError::InvalidPointReadRequest)?;
+            if mapping.point_id != point.id {
+                return Err(ProtocolManagerError::InvalidPointReadRequest);
+            }
+            ModbusMappingContract {
+                schema_version: avic_engineering_core::modbus_mapping_contract::MODBUS_MAPPING_SCHEMA_VERSION,
+                mappings: vec![mapping.clone()],
+            }
+            .validate_against_station(std::slice::from_ref(point), &driver.id)
+            .map_err(|_| ProtocolManagerError::InvalidPointReadRequest)?;
+            let count = if mapping.physical.space.is_bit_space() {
+                1
+            } else {
+                mapping.value_type.register_count()
+            };
+            Ok((
+                ProtocolManagerId::ModbusTcpDevice,
+                PointReadRequest::ModbusTcp {
+                    host,
+                    port,
+                    unit_id: mapping.physical.unit_id,
+                    function: mapping.physical.space.function_code(),
+                    address: mapping.physical.pdu_address,
+                    count,
+                    timeout_ms,
+                },
+            ))
+        }
+        _ => Err(ProtocolManagerError::UnsupportedManagerRequest),
     }
 }
 
