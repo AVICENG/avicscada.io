@@ -118,3 +118,11 @@
 - Дополнительная проверка `point_binding_contract.rs` и `point_binding_store.rs` подтвердила разрыв: валидатор уже понимает `PointBindingConsumer::GraphicElement` и проверяет роль/направление/командуемость точки, но durable `StationBindingDocument.bindings` пока содержит только `FbdPointBinding { block_id, port_id }`. Следовательно, Graphic binding validation существует, а отдельное durable хранение привязок GraphicElement — нет.
 - Следующий безопасный шаг не маскировать это расширением FBD binding под графику: ввести версионированный общий binding resource или отдельный `GraphicBindingDocument` с CAS/revision, canonical Point ID + point revision, graphic document/element/property identity, read/display vs command role, validation against Graphics/Asset catalogues, migration policy and tests. Командные роли обязаны оставаться за Rust Command Manager + RBAC/interlocks/audit; SVG/JS не пишет в Point напрямую.
 - Это уточняет sequencing: сначала durable Graphics/Asset catalogues и Graphic binding persistence; затем evaluation/runtime projection and Published Runtime. Readiness unchanged.
+
+
+## 2026-12-14 — PR #270: второй путь гонки Workbench устранён
+
+- HTML5 CI `49234364311` на HEAD `d7fc1b660ef4fcd7136659bb9da672c01fa8859b` завершился FAIL: browser race test #2 прошёл выбор точки, но после асинхронного Runtime snapshot `refreshRuntimeForPoint()` безусловно вызывал `propertySheet.renderNodeDetails(node)`, заменяя активный Page Editor. Это была реальная регрессия, не ошибка ожидания теста.
+- Исправлено в `tree.js`, commit `c876a8a8419bc60a0f5f82732e323974292b6575`: `selectNode()` передаёт флаг `!selectionHandled` в `refreshRuntimeForPoint()`, а отложенный Property Sheet render выполняется только когда выбор не был обработан активным редактором. Runtime snapshot и обновление статуса/дерева сохраняются.
+- HTML5 CI push run `49234865933` запущен на точном HEAD `c876a8a8419bc60a0f5f82732e323974292b6575`; результат ожидается. Не объявлять исправление подтверждённым до browser regression PASS.
+- На предыдущем HEAD `d7fc1b...` PR checks Architecture Gate, Rust-only Release Guard, KNX, Worker Data Plane SDK, Modbus TCP/RTU, Rust Supervisor и BACnet/IP завершились PASS; эти результаты не подменяют проверку нового HEAD.
