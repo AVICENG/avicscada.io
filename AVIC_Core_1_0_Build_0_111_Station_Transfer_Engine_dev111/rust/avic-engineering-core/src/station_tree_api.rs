@@ -1942,6 +1942,33 @@ mod tests {
             extension.source_path.as_deref() == Some("docs/niagara-workbench/source-descriptors/bacnet-wb.xml")
                 || extension.source_path.as_deref() == Some("docs/niagara-workbench/source-descriptors/bacnet-ux.xml")
         }));
+        let folder_nodes = children_with_station_and_web_applications(
+            &project,
+            &[station.clone()],
+            &[],
+            &TreeQuery {
+                parent_id: format!("{driver_id}/devices"),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        let folder = folder_nodes.nodes.first().unwrap();
+        let folder_managers: BTreeSet<&str> = folder
+            .niagara_extensions
+            .iter()
+            .map(|extension| extension.manager_name.as_str())
+            .collect();
+        assert_eq!(
+            folder.niagara_component_type_id.as_deref(),
+            Some("bacnet:BacnetDeviceFolder")
+        );
+        assert!(folder_managers.contains("BacnetDeviceManager"));
+        assert!(folder_managers.contains("BacnetDeviceUxManager"));
+        assert!(folder.niagara_extensions.iter().all(|extension| {
+            extension.required_permissions.as_deref() == Some("W")
+                || extension.required_permissions.is_none()
+        }));
 
         let device_folder = format!("{driver_id}/devices");
         let devices = children_with_station_and_web_applications(
