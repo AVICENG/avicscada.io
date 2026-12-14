@@ -416,8 +416,7 @@ impl TreeIndex {
         self.add(driver_node);
         let device_parent = if let Some(folder_kind) = device_folder_kind {
             let folder = format!("{driver_id}/devices");
-            let is_bacnet_device_folder =
-                matches!(&folder_kind, TreeNodeKind::BacnetDeviceFolder);
+            let is_bacnet_device_folder = matches!(&folder_kind, TreeNodeKind::BacnetDeviceFolder);
             let mut folder_node = make_node(
                 folder.clone(),
                 Some(driver_id.clone()),
@@ -965,8 +964,13 @@ fn attach_niagara_extensions(node: &mut TreeNode, component_type_id: &str) {
     if node.niagara_component_type_id.is_none() {
         node.niagara_component_type_id = Some(component_type_id.to_owned());
     }
-    if !node.niagara_component_type_ids.iter().any(|id| id == component_type_id) {
-        node.niagara_component_type_ids.push(component_type_id.to_owned());
+    if !node
+        .niagara_component_type_ids
+        .iter()
+        .any(|id| id == component_type_id)
+    {
+        node.niagara_component_type_ids
+            .push(component_type_id.to_owned());
     }
     let additions: Vec<crate::tree_api::NiagaraTreeExtension> = registry
         .candidates_for_target(component_type_id)
