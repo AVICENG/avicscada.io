@@ -864,7 +864,7 @@ static int process(worker_t *worker, json_t *request, int *exit_after)
                 "KNX Core Search requires a configured READY worker and timeout_ms 1000..10000");
         } else {
             reply_payload = discover_installations(worker, (unsigned)timeout);
-            if (reply_payload != NULL) reply_kind = "discovery_result";
+            if (reply_payload != NULL) reply_kind = "discover_result";
             else reply_payload = error_payload("KNX_SEARCH_FAILED",
                 "Unable to select an egress interface or send/collect KNX Core Search traffic");
         }
