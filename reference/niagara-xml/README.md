@@ -70,8 +70,11 @@ The following source items were identified in prior conversation records. They a
 | `control-wb` | module descriptor | Conversation record says user pasted 2026-12-13 12:34 UTC | Full source not yet recovered; source transcript must be rechecked |
 | `kitControl-ux` | module descriptor | Conversation record says user pasted 2026-12-13 12:36 UTC | Full source not yet recovered; source transcript must be rechecked |
 | `kitControl-wb` | module descriptor | Conversation record says user pasted 2026-12-13 12:36 UTC | Full source not yet recovered; source transcript must be rechecked |
-| `template-rt` | module descriptor | Conversation record says user pasted 2026-12-13 11:41 UTC | Full source not yet recovered; source transcript must be rechecked |
+| `template-rt` | module descriptor | User-pasted full XML confirmed 2026-12-13 11:41 UTC | Confirmed pasted; raw text not currently retrievable |
 | `themeIQVision-ux` | module descriptor | User-pasted 2026-12-13 11:39 UTC; Honeywell.Trend 1.4.2500.000 / Baja 4.4 | Full source not yet recovered |
+| `template-wb` | module descriptor | User-pasted full XML confirmed 2026-12-13 11:44 UTC | Confirmed pasted; raw text not currently retrievable |
+| `wiresheet-wb` | module descriptor | User-pasted full manifest confirmed 2026-12-13 11:45 UTC; includes dependencies, types, permissions | Confirmed pasted; raw text not currently retrievable |
+| `pxEditor-wb` | module descriptor | User-pasted full manifest confirmed 2026-12-13 11:46 UTC; includes dependencies, types, permissions | Confirmed pasted; raw text not currently retrievable |
 
 ### Names mentioned in prior analysis but not yet verified as user-pasted source
 
