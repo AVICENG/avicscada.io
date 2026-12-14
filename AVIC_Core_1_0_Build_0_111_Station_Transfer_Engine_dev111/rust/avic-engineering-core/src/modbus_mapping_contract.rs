@@ -138,6 +138,9 @@ pub enum ModbusMappingError {
     UnsupportedSchemaVersion,
     TooManyMappings,
     InvalidPointId,
+    PointNotFound,
+    PointOwnedByDifferentDriver,
+    PointTypeMismatch,
     DuplicatePointId,
     InvalidUnitId,
     BitSliceRequiresRegister,
@@ -199,11 +202,11 @@ impl ModbusMappingContract {
             let point = points
                 .iter()
                 .find(|point| point.id == mapping.point_id)
-                .ok_or(ModbusMappingError::InvalidPointId)?;
+                .ok_or(ModbusMappingError::PointNotFound)?;
             match &point.owner {
                 crate::station_model::PointOwner::Physical { driver_id, .. }
                     if driver_id == expected_driver_id => {}
-                _ => return Err(ModbusMappingError::InvalidPointId),
+                _ => return Err(ModbusMappingError::PointOwnedByDifferentDriver),
             }
             let compatible = matches!(
                 (mapping.value_type, point.value_type.scalar),
@@ -218,7 +221,7 @@ impl ModbusMappingContract {
                     | (ModbusValueType::F64, crate::station_model::ScalarType::F64)
             );
             if !compatible {
-                return Err(ModbusMappingError::InvalidBooleanValue);
+                return Err(ModbusMappingError::PointTypeMismatch);
             }
             if mapping.bit_slice.is_some()
                 && !matches!(
@@ -773,6 +776,20 @@ mod tests {
             }
             .validate(),
             Err(ModbusMappingError::NonFiniteConversion)
+        );
+    }
+
+    #[test]
+    fn versioned_source_binding_round_trips_and_rejects_unknown_prefix() {
+        let mapping = mapping(42, ModbusValueType::F32);
+        let encoded = mapping.encode_source_binding().unwrap();
+        assert_eq!(
+            ModbusPointMapping::decode_source_binding(&encoded).unwrap(),
+            mapping
+        );
+        assert_eq!(
+            ModbusPointMapping::decode_source_binding("raw-address:42"),
+            Err(ModbusMappingError::InvalidPointId)
         );
     }
 
