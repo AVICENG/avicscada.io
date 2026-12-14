@@ -246,8 +246,7 @@ mod tests {
             candidate.binding.name == "BacnetDeviceManager" && candidate.module_id == "bacnet-wb"
         }));
         assert!(folder.iter().any(|candidate| {
-            candidate.binding.name == "BacnetDeviceManager"
-                && candidate.module_id == "bacnet-wb"
+            candidate.binding.name == "BacnetDeviceManager" && candidate.module_id == "bacnet-wb"
         }));
     }
 
