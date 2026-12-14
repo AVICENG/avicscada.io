@@ -47,6 +47,8 @@ pub enum TreeNodeKind {
     BacnetDeviceFolder,
     SnmpNetwork,
     SnmpDeviceFolder,
+    KnxNetwork,
+    KnxDeviceFolder,
     ModbusAsyncNetwork,
     ModbusAsyncDeviceFolder,
     DriverInstance,
