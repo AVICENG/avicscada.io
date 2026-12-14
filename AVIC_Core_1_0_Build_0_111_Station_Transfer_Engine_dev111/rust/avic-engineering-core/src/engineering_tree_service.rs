@@ -377,7 +377,7 @@ impl EngineeringTreeReadService {
                             && profile.station_id == station_id
                             && profile.driver_id == driver_id
                     }) {
-                        let component_type = match profile.profile {
+                        let component_type = match &profile.profile {
                             crate::modbus_profile_contract::ModbusDriverProfile::TcpDevice =>
                                 Some("modbusTcp:ModbusTcpNetwork"),
                             crate::modbus_profile_contract::ModbusDriverProfile::TcpGateway =>
