@@ -5,7 +5,9 @@
 //! belong to typed Engineering commands. Runtime telemetry is not projected.
 
 use crate::project_model::{Application, FbdPage, SystemProject};
-use crate::web_application::{PageValidationContext, WebApplicationDocument, WebPageNodeKind};
+use crate::web_application::{
+    PageValidationContext, WebApplicationDocument, WebPageNodeKind,
+};
 use crate::station_model::{
     validate_station_document, Device, DiscoveryObservation, DriverInstance, Network, Point,
     PointOwner, Station, StationDomainDocument, StationModelError,
@@ -1003,29 +1005,100 @@ mod tests {
     }
 
     fn web_application_fixture() -> (WebApplicationDocument, PageValidationContext) {
-        let context = PageValidationContext { station_id: "station-a".into(), point_ids: BTreeSet::new(), graphic_document_ids: BTreeSet::new(), asset_ids: BTreeSet::new() };
-        let document = WebApplicationDocument { schema_version: crate::web_application::WEB_APPLICATION_SCHEMA_VERSION, station_id: "station-a".into(), revision: 4, nodes: vec![
-            crate::web_application::WebPageNode { id: "operator-site".into(), station_id: "station-a".into(), parent_id: None, kind: WebPageNodeKind::Site, name: "Operator Site".into(), slug: None, revision: 1, page: None },
-            crate::web_application::WebPageNode { id: "ahu-page".into(), station_id: "station-a".into(), parent_id: Some("operator-site".into()), kind: WebPageNodeKind::Page, name: "AHU Overview".into(), slug: Some("ahu-overview".into()), revision: 2, page: Some(crate::web_application::PageDocument { title: "AHU Overview".into(), width: 1280, height: 720, elements: vec![], graphic_document_ids: vec![] }) },
-        ]}; (document, context)
+        let context = PageValidationContext {
+            station_id: "station-a".into(),
+            point_ids: BTreeSet::new(),
+            graphic_document_ids: BTreeSet::new(),
+            asset_ids: BTreeSet::new(),
+        };
+        let document = WebApplicationDocument {
+            schema_version: crate::web_application::WEB_APPLICATION_SCHEMA_VERSION,
+            station_id: "station-a".into(),
+            revision: 4,
+            nodes: vec![
+                crate::web_application::WebPageNode {
+                    id: "operator-site".into(),
+                    station_id: "station-a".into(),
+                    parent_id: None,
+                    kind: WebPageNodeKind::Site,
+                    name: "Operator Site".into(),
+                    slug: None,
+                    revision: 1,
+                    page: None,
+                },
+                crate::web_application::WebPageNode {
+                    id: "ahu-page".into(),
+                    station_id: "station-a".into(),
+                    parent_id: Some("operator-site".into()),
+                    kind: WebPageNodeKind::Page,
+                    name: "AHU Overview".into(),
+                    slug: Some("ahu-overview".into()),
+                    revision: 2,
+                    page: Some(crate::web_application::PageDocument {
+                        title: "AHU Overview".into(),
+                        width: 1280,
+                        height: 720,
+                        elements: vec![],
+                        graphic_document_ids: vec![],
+                    }),
+                },
+            ],
+        };
+        (document, context)
     }
 
     #[test]
     fn persisted_web_pages_are_projected_under_station_graphics() {
-        let project = project_fixture(); let station = station_fixture();
+        let project = project_fixture();
+        let station = station_fixture();
         let (web, context) = web_application_fixture();
         let station_id = "application/scada-a/station/station-a";
-        let children = children_with_station_and_web_applications(&project, &[station], &[(web, context)],
-            &TreeQuery { parent_id: station_id.into(), offset: 0, limit: 50 }).unwrap();
-        assert!(children.nodes.iter().any(|node| node.kind == TreeNodeKind::GraphicsFolder));
+
+        let children = children_with_station_and_web_applications(
+            &project,
+            &[station],
+            &[(web, context)],
+            &TreeQuery {
+                parent_id: station_id.into(),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert!(children
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::GraphicsFolder));
+
         let graphics_id = format!("{station_id}/graphics");
-        let graphics = children_with_station_and_web_applications(&project, &[station_fixture()], &[web_application_fixture()],
-            &TreeQuery { parent_id: graphics_id, offset: 0, limit: 50 }).unwrap();
-        assert_eq!(graphics.nodes.len(), 1); assert_eq!(graphics.nodes[0].kind, TreeNodeKind::WebSite);
+        let graphics = children_with_station_and_web_applications(
+            &project,
+            &[station_fixture()],
+            &[web_application_fixture()],
+            &TreeQuery {
+                parent_id: graphics_id,
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert_eq!(graphics.nodes.len(), 1);
+        assert_eq!(graphics.nodes[0].kind, TreeNodeKind::WebSite);
+
         let site_id = graphics.nodes[0].node_id.clone();
-        let site = children_with_station_and_web_applications(&project, &[station_fixture()], &[web_application_fixture()],
-            &TreeQuery { parent_id: site_id, offset: 0, limit: 50 }).unwrap();
-        assert_eq!(site.nodes.len(), 1); assert_eq!(site.nodes[0].kind, TreeNodeKind::WebPage);
+        let site = children_with_station_and_web_applications(
+            &project,
+            &[station_fixture()],
+            &[web_application_fixture()],
+            &TreeQuery {
+                parent_id: site_id,
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert_eq!(site.nodes.len(), 1);
+        assert_eq!(site.nodes[0].kind, TreeNodeKind::WebPage);
         assert_eq!(site.nodes[0].display_name, "AHU Overview");
     }
 
