@@ -1,0 +1,110 @@
+# Modbus / BACnet XML → AVIC cross-check
+
+Дата проверки: 2026-12-14  
+Проверяемая ветка: `fix/niagara-web-pages-station-tree-validation-v2`  
+Точный HEAD: `b0c14727e03db80eba15bc8c77d77c79b41cc420`  
+База сравнения: пользовательские Niagara 4.7 XML/восстановленные descriptor сведения, `NIAGARA_REFERENCE_RU.md`, `NIAGARA_MODULE_DEPENDENCY_REGISTRY_RU.md`, текущие Rust/C исходники и CI contracts.
+
+## 1. Результат в двух строках
+
+AVIC уже имеет общую каноническую форму Station → Network → Driver → Device → Point, отдельные C executable profiles для Modbus TCP и RTU, BACnet/IP C worker, а также отдельные Rust Modbus/BACnet point-binding contracts. Но это пока не эквивалент Niagara XML-моделям: Station model остаётся protocol-generic, Niagara Client/Server/Gateway/Slave/Async object families и их manager bindings не представлены как полные typed Rust resources + contextual HTML5 managers. BACnet runtime также реализован только частично относительно богатого BACnet RT descriptor.
+
+**Readiness не повышается:** это cross-check источников и кода, не acceptance.
+
+## 2. Источники и достоверность
+
+- Raw BACnet XML в репозитории: `bacnet-rt.xml`, `bacnet-ux.xml`, `bacnet-wb.xml` (Tridium 4.7.110.26/4.7.110.32).
+- Modbus Core/TCP/Slave/Async XML были предоставлены пользователем в прежних сообщениях; их восстановленные типы, зависимости и manager mappings описаны в `NIAGARA_REFERENCE_RU.md` и registry. В `source-descriptors` отдельные полные raw Modbus XML пока не перечислены. Не выдавать summary за raw XML archive.
+- BACnet OWS/AWS профили присутствуют в восстановленном reference, но отдельные raw descriptors OWS/AWS не входят в перечисленные три сохранённых BACnet XML.
+- Текущий код проверен на PR #270 HEAD выше; main и PR branch не смешивать.
+
+## 3. Modbus: XML contract ↔ AVIC
+
+### 3.1 Niagara XML contract
+
+| Niagara profile | Подтверждённая модель / Workbench связь |
+|---|---|
+| `modbusCore-rt` | Общие `ModbusNetwork`, `ModbusDevice`, `ModbusConfig`, `FlexAddress`; enums address/data/register/status; typed Boolean/Numeric/String/EnumBits/RegisterBit proxy extensions. Client: `ModbusClientNetwork/Device/PollGroup`, `DevicePollConfigTable/Entry`, preset coil/register, typed client proxy, `ModbusClientPointDeviceExt/Folder`. Server: `ModbusServerNetwork/Device`, `ModbusRegisterRangeTable/Entry`, server point containers/proxies. ModulePart: `modbusCore-wb`. |
+| `modbusCore-wb` | `FlexAddressFE` → `FlexAddress` (read permission); `ModbusClientPointManager` → Client point containers; `ModbusServerPointManager` → Server point containers (оба read permission); common `ModbusDeviceManager` / `ModbusPointManager` types. |
+| `modbusTcp-rt` | Отдельная TCP family: `ModbusTcpNetwork/Device/DeviceFolder`; Gateway family: `ModbusTcpGateway/GatewayDevice/GatewayDeviceFolder`; `SocketStatusEnum`; modulePart `modbusTcp-wb`. |
+| `modbusTcp-wb` | `ModbusTcpDeviceManager` на TCP Network/DeviceFolder и `ModbusTcpGatewayDeviceManager` на Gateway/GatewayDeviceFolder; `requiredPermissions="r"`. |
+| `modbusTcpSlave-rt/wb` | Отдельные `ModbusTcpSlaveNetwork/Device/DeviceFolder` и `ModbusTcpSlaveDeviceManager` на Network/Folder, read permission. Не сливать с Core Server или обычным TCP profile только по названию. |
+| `modbusSlave-rt/wb` | Отдельные `ModbusSlaveNetwork/Device/DeviceFolder` и `ModbusSlaveDeviceManager` на Network/Folder, read permission. XML не доказывает тождество с Core Server. |
+| `modbusAsync-rt/wb` | Отдельные `ModbusAsyncNetwork/Device/DeviceFolder`, общий Core dependency; `ModbusAsyncDeviceManager` на Network/Folder, read permission. Само имя Async не доказывает TCP или RTU transport. |
+
+Niagara `basicDriver-rt` — dependency/legacy implementation detail; AVIC не переносит его в Rust runtime.
+
+### 3.2 Что реально есть в AVIC на проверенном HEAD
+
+- `station_model.rs`: generic `DriverManifest` (protocol string + supported transports), `Network`, `DriverInstance`, `TransportBinding`, `Device`, canonical `Point`. `PointOwner::Physical` связывает Point с Network/Driver/Device и source binding. Это правильная основа общего дерева, но не полноценные typed Niagara Modbus profiles.
+- `modbus_mapping_contract.rs`: отдельный Rust mapping contract с RegisterSpace (Coil/DiscreteInput/HoldingRegister/InputRegister), Function Code 1–4, Unit ID, canonical zero-based PDU address, Bool/U16/I16/U32/I32/F32/U64/I64/F64, byte/word order, bit slices, scale/offset, poll rate и overlap validation.
+- `native-workers/c-worker/src/main.c` + CMake: отдельные executable `avic-modbus-tcp-c-worker` и `avic-modbus-rtu-c-worker`, один общий C source с compile-time transport fence. TCP и RTU профили проверяют несовпадающий transport/config. RTU serial implementation требует inherited Supervisor-owned handle; не должен самостоятельно открывать COM path.
+- Worker path read-only: чтение coil/discrete/input/holding registers, bounded unit-id allowlist, point-binding telemetry; writes fail closed. Shared mapping contract прямо не исполняет polling и не разрешает physical writes.
+- Есть deterministic Modbus TCP simulator. Simulator и Rust admission-gate test не являются доказательством реального Modbus Worker → Station Runtime read path; admission test прямо использует inert test executable и проверяет fail-closed dispatch.
+
+### 3.3 Modbus gap verdict
+
+1. **Есть база протокола и транспортов**, но XML Client/Server separation ещё не полностью отражена в typed Station model.
+2. **Нет доказанной реализации Client PollGroup / DevicePollConfigTable / preset registers** как persisted Rust resources и scheduler configuration.
+3. **Нет доказанного Core Server register-range publishing** с typed ranges, collision policy, memory image consistency, per-range authorization/audit.
+4. **Нет отдельных typed Navigator families и contextual managers** для TCP Gateway, TCP Slave, Slave, Async и Client/Server point folders, соответствующих XML `agent/on` bindings.
+5. TCP/RTU worker C implementation есть; это не доказывает все Niagara profile semantics. Не классифицировать Async как TCP/RTU без отдельного source contract.
+
+## 4. BACnet: XML contract ↔ AVIC
+
+### 4.1 Niagara XML contract
+
+`bacnet-rt` declares:
+- Stack: `BacnetStack`, Client/Server/Transport/Network layers.
+- Link layers: IP, Ethernet, MS/TP; BDT/FDT, foreign-device registration, router/network-port types.
+- Tree: `BacnetNetwork`, `BacnetDevice`, `BacnetDeviceFolder`, `BacnetObject`.
+- Jobs/config: Who-Is/I-Am discovery, device/point/schedule/Trend Log discovery, Change Device ID, Time Sync, schedule import/export, ReadFile/WriteFile.
+- Object/property/value types: Analog/Binary/Multistate, Calendar, Event Enrollment, File, Group, Loop, Notification Class, Program, Schedule, Trend Log/Trend Log Multiple, property refs/values, priority arrays, event/fault and device status enums.
+- Point integration: `BacnetProxyExt`, typed Boolean/Numeric/Enum/String proxies, point containers, tuning policy.
+- Runtime surfaces: polling/multipoll, worker pool, COV worker, poll order, priority-array detector; history/trend and alarm/event source types.
+- Dependencies include `history-rt`, `schedule-rt`, `alarm-rt`, `serial-rt`, `platSerial-rt`, `platMstp-rt`, `platBacnet-rt` plus shared driver/runtime services; moduleParts `bacnet-wb` and `bacnet-ux`.
+
+`bacnet-ux` declares:
+- `BacnetConfigUxManager` → ConfigDeviceExt/ConfigFolder.
+- `BacnetDeviceUxManager` → BacnetNetwork/DeviceFolder.
+- `BacnetPointUxManager` → BacnetPointDeviceExt/PointFolder.
+
+`bacnet-wb` declares Workbench agents (all `requiredPermissions="W"`): ConfigManager, DeviceManager, PointManager, NiagaraLogExportManager, FileExportManager, ExportManager, SvoSubordinateManager, HistoryImportManager, TrendMultipleView, BDT Manager, FDT Manager, ScheduleExportManager and ScheduleImportManager. It also declares typed field editors for BACnet addresses, Any, binary PV, bit strings, date/time, object IDs, priority values, recipients, scale, time stamps, unsigned values, discovery networks, writable slots, file/history views.
+
+These Niagara permission labels are evidence for the original Workbench agents, not an AVIC role mapping. AVIC must authorize each Rust command by capability and scope.
+
+### 4.2 What really exists in AVIC on this HEAD
+
+- `native-workers/bacnet-c-worker`: BACnet/IP build (BIP enabled; MS/TP disabled in this executable), bounded Who-Is/I-Am discovery, ReadProperty request/response correlation and typed value decoding, strict IPC/config, READY/heartbeat/STOP protocol and Data Plane publisher components. Current C slice is read/discovery-focused; write operations remain fail-closed.
+- `native-workers/bacnet-mstp-c-worker`: separate target has configuration/frame/FSM building blocks and tests, but its `main.c` explicitly exits 78 with “not operational”; operational token/FSM/APDU loop, approved upstream FSM/port, RS-485 HAL and full Supervisor serial lease path are not accepted.
+- Rust Station tree uses generic Station/Network/Driver/Device/Point resources. The current model does not yet encode BACnet Object hierarchy, BACnet point folders/extensions, link-layer configuration, BDT/FDT/router, discovery jobs, COV subscription state, tuning policy, history/alarm/schedule object families as a full typed persisted contract.
+- No verified HTML5 contextual BACnet Config/Device/Point managers or typed BACnet field editors equivalent to `bacnet-ux`/`bacnet-wb` agents have been demonstrated.
+- OWS/AWS remain separate Niagara profile families over common BACnet foundation. Do not silently represent them as the same `BacnetNetwork`; no full OWS/AWS AVIC profile acceptance is established by this cross-check.
+
+### 4.3 BACnet gap verdict
+
+1. BACnet/IP discovery + ReadProperty is a real protocol slice, not full Niagara BACnet runtime parity.
+2. BACnet MS/TP is not operational yet; do not mark it as a working driver.
+3. COV lifecycle, full object/property catalog, write/priority-array command flow, schedules, Trend Logs/history, alarms/events, BDT/FDT, routing, file transfer, time sync and object create/delete remain separate feature gates.
+4. BACnet contextual managers and typed Property Sheet editors must be implemented in the shared HTML5 Workbench and backed by Rust services; do not create a second BACnet UI shell.
+5. OWS and AWS need separate profile/resource contracts; common BACnet stack types are reusable, profile-specific nodes and actions are not to be collapsed.
+
+## 5. Required implementation order
+
+1. Extend Rust driver catalog with explicit versioned protocol profile IDs and typed profile config schemas. Keep common Station/Network/Driver/Device/Point identity canonical.
+2. Modbus Core: persisted Client/Server role, typed FlexAddress, typed proxy mapping, Client PollGroup and poll configuration; separate Server register ranges and publication policy.
+3. Modbus profile resources: standard TCP, Gateway, TCP Slave, Slave, Async; each profile gets exact tree kind, property schema, allowed operations, worker profile mapping and tests. Do not infer Async transport.
+4. BACnet Core: typed link-layer config (IP/Ethernet/MS/TP), Network/Device/Object and point proxy/tuning models; bounded discovery jobs and object/property references.
+5. BACnet runtime slices: COV/poll state, quality mapping, command path via Rust Command Engine, history/trend, alarm/event, schedule, BDT/FDT/router, file/time operations with permissions/audit.
+6. BACnet profile families OWS/AWS with distinct typed resources and manager contexts; preserve their dependencies and do not collapse into generic BACnet.
+7. HTML5 shared Workbench contextual managers + typed Property Sheet field editors, driven from Rust capability/API metadata. No mock-only actions.
+8. Add exact XML-to-code contract tests: every XML type, dependency edge, modulePart, agent `on` mapping and permission declaration must map to a typed owner or an explicit `reference-only / not implemented` state. CI must prevent silent loss.
+
+## 6. Non-negotiable architecture boundaries
+
+- C workers perform protocol I/O only; Rust owns canonical model, validation, scheduling, Point Runtime, commands, history, alarms, deployment and worker lifecycle.
+- All worker starts/stops, identity, serial lease, generation fencing and reap are owned by Rust Supervisor.
+- No direct browser-to-device protocol sockets; HTML5 talks only to versioned Rust APIs.
+- Point identity is canonical and shared by driver, FBD and graphics; no duplicate points.
+- Read-only discovery/telemetry must not imply write permission. Every write goes through Rust Command Engine, RBAC, arbitration/interlocks, fencing and audit.
+- No Python runtime/UI/worker path.
