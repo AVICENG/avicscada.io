@@ -94,6 +94,9 @@ pub struct TreeNode {
     /// Exact Niagara component type, only when established by a source descriptor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub niagara_component_type_id: Option<String>,
+    /// All exact Niagara component/extension types composed on this node.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub niagara_component_type_ids: Vec<String>,
     /// Source-declared candidate manager registrations; never authorization grants.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub niagara_extensions: Vec<NiagaraTreeExtension>,
