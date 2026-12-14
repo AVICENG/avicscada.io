@@ -255,3 +255,15 @@
 - BACnet History Import / Schedule Import-Export manager bindings ещё не подключены к этим service resources.
 
 **Статус:** CONFIGURATION CONTRACT FOUNDATION ONLY / NOT OPERATIONAL. Readiness для BACnet и Rust Station Runtime не повышается. Следующий gate: transactional persistence + tree projection + typed Niagara manager mapping, затем runtime vertical slice и simulator E2E.
+
+
+## Station History / Schedule — транзакционная интеграция (PR #270)
+
+**Подтверждено в коде на текущем PR HEAD:**
+- `EngineeringConfigurationSnapshot` включает Station-scoped `StationServicesDocument` с точной областью Project/Application/Station.
+- `TransactionalEngineeringStore` сериализует сервисный документ как отдельный типизированный manifest resource `station-services.*`; ресурс входит в ту же неизменяемую manifest generation, что Project, Station, Points, FBD bindings и driver profiles.
+- На commit и load повторно выполняется валидация сервисов относительно соответствующего canonical Station document и Point IDs.
+- `save_station_services` использует два CAS уровня: ожидаемое engineering generation и ожидаемую revision service document. Устаревший generation или service revision не может перезаписать более новую конфигурацию.
+- Добавлены тесты на commit/reopen, resource presence, update revision, stale-generation rejection и fail-closed rejection неизвестной History Point reference.
+
+**Ограничение:** это transactional configuration persistence, а не работающий Niagara History/Schedule runtime. Acquisition, WAL/archive/query, retention execution, schedule evaluator, timezone/DST engine, exception calendars, Command Engine dispatch/readback, AVIC RBAC и Navigator/Inspector projection остаются GAP. Readiness протоколов и Station Runtime не повышается без exact-HEAD CI и runtime acceptance.
