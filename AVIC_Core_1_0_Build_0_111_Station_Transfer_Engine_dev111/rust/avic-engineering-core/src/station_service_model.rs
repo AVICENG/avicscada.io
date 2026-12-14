@@ -244,7 +244,9 @@ pub fn validate_station_services(
             }
         }
         if schedule.weekly_periods.len() > MAX_WEEKLY_PERIODS {
-            return Err(StationServicesError::TooManyWeeklyPeriods(schedule.id.clone()));
+            return Err(StationServicesError::TooManyWeeklyPeriods(
+                schedule.id.clone(),
+            ));
         }
         let mut occupied: BTreeSet<(u8, u16)> = BTreeSet::new();
         for period in &schedule.weekly_periods {
