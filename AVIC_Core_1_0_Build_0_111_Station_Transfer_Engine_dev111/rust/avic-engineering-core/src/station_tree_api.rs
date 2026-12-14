@@ -1725,6 +1725,83 @@ mod tests {
     }
 
     #[test]
+    fn persisted_snmp_profile_projects_manager_families_under_profile() {
+        let project = project_fixture();
+        let mut station = station_fixture();
+        station.driver_catalog[0].id = "snmp".into();
+        station.driver_catalog[0].protocol = ProtocolId("snmp".into());
+        station.driver_catalog[0].supported_transports = vec![TransportKind::Ip];
+        station.stations[0].networks[0].drivers[0].manifest_id = "snmp".into();
+        station.discovery_inbox.clear();
+
+        let profile = SnmpDriverProfileDocument {
+            schema_version: crate::snmp_profile_contract::SNMP_PROFILE_SCHEMA_VERSION,
+            project_id: "project-a".into(),
+            application_id: "scada-a".into(),
+            station_id: "station-a".into(),
+            driver_id: "driver-a".into(),
+            driver_revision: 1,
+            revision: 2,
+            targets: vec![],
+            point_bindings: vec![],
+            tables: vec![],
+            trap: crate::snmp_profile_contract::SnmpTrapProfile {
+                enabled: false,
+                listen_address: "0.0.0.0".into(),
+                listen_port: 162,
+                source_device_ids: vec![],
+            },
+            export: crate::snmp_profile_contract::SnmpExportProfile {
+                enabled: false,
+                export_table_ids: vec![],
+            },
+        };
+        let driver_id =
+            "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a";
+        let children = children_with_station_web_applications_and_protocol_profiles(
+            &project,
+            &[station.clone()],
+            &[],
+            &[],
+            &[profile.clone()],
+            &TreeQuery {
+                parent_id: driver_id.into(),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert!(children.nodes.iter().any(|node| {
+            node.kind == TreeNodeKind::SnmpProfile && node.display_name == "SNMP Profile"
+        }));
+
+        let profile_id = format!("{driver_id}/snmp-profile");
+        let profile_children = children_with_station_web_applications_and_protocol_profiles(
+            &project,
+            &[station.clone()],
+            &[],
+            &[],
+            &[profile.clone()],
+            &TreeQuery {
+                parent_id: profile_id,
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        let kinds = profile_children
+            .nodes
+            .iter()
+            .map(|node| node.kind)
+            .collect::<BTreeSet<_>>();
+        assert!(kinds.contains(&TreeNodeKind::SnmpDevicesFolder));
+        assert!(kinds.contains(&TreeNodeKind::SnmpPointsFolder));
+        assert!(kinds.contains(&TreeNodeKind::SnmpTablesFolder));
+        assert!(kinds.contains(&TreeNodeKind::SnmpTrapProfile));
+        assert!(kinds.contains(&TreeNodeKind::SnmpExportProfile));
+    }
+
+    #[test]
     fn persisted_web_pages_are_projected_under_station_graphics() {
         let project = project_fixture();
         let station = station_fixture();
