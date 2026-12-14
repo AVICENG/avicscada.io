@@ -380,73 +380,51 @@ impl TreeIndex {
                 PointOwner::Physical { driver_id: owner_driver, .. } if owner_driver == &driver.id
             )
         });
-        self.add(make_node(
-            driver_id.clone(),
-            Some(parent.into()),
-            TreeNodeKind::DriverInstance,
-            driver.name.clone(),
-            !driver.devices.is_empty() || has_points,
-            driver.revision,
-            project.revision,
-            ConfigState::Configured,
-        ));
         let manifest = document
             .driver_catalog
             .iter()
             .find(|item| item.id == driver.manifest_id && item.version == driver.manifest_version);
         let protocol = manifest.map(|item| item.protocol.0.as_str()).unwrap_or("");
-        let device_parent = match protocol {
-            "bacnet" => {
-                let network_node = format!("{driver_id}/bacnet-network");
-                self.add(make_node(
-                    network_node.clone(),
-                    Some(driver_id.clone()),
-                    TreeNodeKind::BacnetNetwork,
-                    "BACnet Network".into(),
-                    true,
-                    driver.revision,
-                    project.revision,
-                    ConfigState::Configured,
-                ));
-                let folder = format!("{network_node}/devices");
-                self.add(make_node(
-                    folder.clone(),
-                    Some(network_node),
-                    TreeNodeKind::BacnetDeviceFolder,
-                    "Devices".into(),
-                    !driver.devices.is_empty(),
-                    driver.revision,
-                    project.revision,
-                    ConfigState::Structural,
-                ));
-                folder
-            }
-            "snmp" => {
-                let network_node = format!("{driver_id}/snmp-network");
-                self.add(make_node(
-                    network_node.clone(),
-                    Some(driver_id.clone()),
-                    TreeNodeKind::SnmpNetwork,
-                    "SNMP Network".into(),
-                    true,
-                    driver.revision,
-                    project.revision,
-                    ConfigState::Configured,
-                ));
-                let folder = format!("{network_node}/devices");
-                self.add(make_node(
-                    folder.clone(),
-                    Some(network_node),
-                    TreeNodeKind::SnmpDeviceFolder,
-                    "Device Folder".into(),
-                    !driver.devices.is_empty(),
-                    driver.revision,
-                    project.revision,
-                    ConfigState::Structural,
-                ));
-                folder
-            }
-            _ => driver_id.clone(),
+        // Niagara's BACnet/SNMP Network is the protocol component itself.
+        // Do not insert a synthetic Network below an already typed Driver node.
+        let (driver_kind, device_folder_kind, folder_name) = match protocol {
+            "bacnet" => (
+                TreeNodeKind::BacnetNetwork,
+                Some(TreeNodeKind::BacnetDeviceFolder),
+                "Devices",
+            ),
+            "snmp" => (
+                TreeNodeKind::SnmpNetwork,
+                Some(TreeNodeKind::SnmpDeviceFolder),
+                "Device Folder",
+            ),
+            _ => (TreeNodeKind::DriverInstance, None, ""),
+        };
+        self.add(make_node(
+            driver_id.clone(),
+            Some(parent.into()),
+            driver_kind,
+            driver.name.clone(),
+            !driver.devices.is_empty() || has_points || device_folder_kind.is_some(),
+            driver.revision,
+            project.revision,
+            ConfigState::Configured,
+        ));
+        let device_parent = if let Some(folder_kind) = device_folder_kind {
+            let folder = format!("{driver_id}/devices");
+            self.add(make_node(
+                folder.clone(),
+                Some(driver_id.clone()),
+                folder_kind,
+                folder_name.into(),
+                !driver.devices.is_empty(),
+                driver.revision,
+                project.revision,
+                ConfigState::Structural,
+            ));
+            folder
+        } else {
+            driver_id.clone()
         };
         for device in &driver.devices {
             self.add_device(
@@ -748,11 +726,10 @@ impl TreeIndex {
                 }
             }
 
-            let network_id = format!("{driver_parent}/snmp-network");
-            let profile_id = format!("{network_id}/snmp-profile");
+            let profile_id = format!("{driver_parent}/snmp-profile");
             self.add(make_node(
                 profile_id.clone(),
-                Some(network_id),
+                Some(driver_parent.clone()),
                 TreeNodeKind::SnmpProfile,
                 "SNMP Profile".into(),
                 true,
@@ -1907,23 +1884,7 @@ mod tests {
             .iter()
             .any(|node| node.kind == TreeNodeKind::BacnetNetwork));
 
-        let network_children = children_with_station_and_web_applications(
-            &project,
-            &[station.clone()],
-            &[],
-            &TreeQuery {
-                parent_id: format!("{driver_id}/bacnet-network"),
-                offset: 0,
-                limit: 50,
-            },
-        )
-        .unwrap();
-        assert!(network_children
-            .nodes
-            .iter()
-            .any(|node| node.kind == TreeNodeKind::BacnetDeviceFolder));
-
-        let device_folder = format!("{driver_id}/bacnet-network/devices");
+        let device_folder = format!("{driver_id}/devices");
         let devices = children_with_station_and_web_applications(
             &project,
             &[station],
@@ -1988,10 +1949,6 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(children
-            .nodes
-            .iter()
-            .any(|node| node.kind == TreeNodeKind::SnmpNetwork));
         let network_children = children_with_station_web_applications_and_protocol_profiles(
             &project,
             &[station.clone()],
@@ -1999,7 +1956,7 @@ mod tests {
             &[],
             &[profile.clone()],
             &TreeQuery {
-                parent_id: format!("{driver_id}/snmp-network"),
+                parent_id: driver_id.into(),
                 offset: 0,
                 limit: 50,
             },
@@ -2010,7 +1967,7 @@ mod tests {
             .iter()
             .any(|node| node.kind == TreeNodeKind::SnmpDeviceFolder));
 
-        let profile_id = format!("{driver_id}/snmp-network/snmp-profile");
+        let profile_id = format!("{driver_id}/snmp-profile");
         let profile_children = children_with_station_web_applications_and_protocol_profiles(
             &project,
             &[station.clone()],
