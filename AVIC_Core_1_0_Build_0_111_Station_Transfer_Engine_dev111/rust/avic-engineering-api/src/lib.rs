@@ -970,9 +970,9 @@ async fn accept_discovered_device(
     let task = task::spawn_blocking(move || {
         store
             .accept_discovered_device(&transaction_id, &acceptance, &actor, &registry)
-            .map_err(|error| {
+            .map_err(|_error| {
                 #[cfg(test)]
-                eprintln!("discovered-device acceptance rejected: {error:?}");
+                eprintln!("discovered-device acceptance rejected: {_error:?}");
                 ApiError::Conflict
             })
     });
