@@ -320,10 +320,9 @@ impl TransactionalEngineeringStore {
             )
         })?;
         if services.revision != expected_next_revision {
-            return Err(EngineeringSnapshotStoreError::ServiceRevisionConflict {
-                expected: Some(expected_next_revision),
-                actual: Some(services.revision),
-            });
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                "Station services revision must advance to {expected_next_revision}"
+            )));
         }
         match existing_index {
             Some(index) => snapshot.station_services[index] = services,
