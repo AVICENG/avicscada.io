@@ -961,8 +961,13 @@ fn make_node(
 fn attach_niagara_extensions(node: &mut TreeNode, component_type_id: &str) {
     let registry = crate::niagara_agent_registry::NiagaraAgentRegistry::embedded()
         .expect("embedded Niagara agent catalog must validate");
-    node.niagara_component_type_id = Some(component_type_id.to_owned());
-    node.niagara_extensions = registry
+    if node.niagara_component_type_id.is_none() {
+        node.niagara_component_type_id = Some(component_type_id.to_owned());
+    }
+    if !node.niagara_component_type_ids.iter().any(|id| id == component_type_id) {
+        node.niagara_component_type_ids.push(component_type_id.to_owned());
+    }
+    let mut additions: Vec<crate::tree_api::NiagaraTreeExtension> = registry
         .candidates_for_target(component_type_id)
         .into_iter()
         .map(|candidate| crate::tree_api::NiagaraTreeExtension {
@@ -976,6 +981,11 @@ fn attach_niagara_extensions(node: &mut TreeNode, component_type_id: &str) {
             source_blob_sha: candidate.source_blob_sha.map(str::to_owned),
         })
         .collect();
+    for extension in additions.drain(..) {
+        if !node.niagara_extensions.iter().any(|existing| existing.stable_id == extension.stable_id) {
+            node.niagara_extensions.push(extension);
+        }
+    }
 }
 
 fn validate_resources(
