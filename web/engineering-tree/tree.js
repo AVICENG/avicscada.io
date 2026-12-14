@@ -359,7 +359,8 @@ async function loadDriverInterface(node,host,note) {
     const protocol=detail.manifest?.protocol;
     const canDiscover=managerOperations.includes("discover")
       && ((protocol==="bacnet" && transport.kind==="ip")
-        || (protocol==="modbus" && (transport.kind==="ip" || transport.kind==="serial")));
+        || (protocol==="modbus" && (transport.kind==="ip" || transport.kind==="serial"))
+        || (protocol==="knx" && transport.kind==="ip"));
     if(canDiscover) {
       const discoveryButton=document.createElement("button");
       discoveryButton.type="button";
@@ -368,7 +369,7 @@ async function loadDriverInterface(node,host,note) {
       discoveryButton.textContent=t.discoverDevices;
       const discoveryHint=document.createElement("p");
       discoveryHint.className="discovery-hint";
-      discoveryHint.textContent=protocol==="bacnet"?t.discoverBacnetHint:t.discoverModbusHint;
+      discoveryHint.textContent=protocol==="bacnet"?t.discoverBacnetHint:protocol==="knx"?"KNXnet/IP: поиск установок через Core Search.":t.discoverModbusHint;
       discoveryButton.addEventListener("click",async()=>{
         discoveryButton.disabled=true;
         discoveryButton.textContent=t.discoverRunning;
