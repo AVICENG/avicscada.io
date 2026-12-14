@@ -144,7 +144,7 @@ pub struct TransactionalEngineeringStore {
 impl TransactionalEngineeringStore {
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, EngineeringSnapshotStoreError> {
         let root = root.into();
-        let inner = TransactionManifestStore::open(&root)
+        let inner = TransactionManifestStore::open(root.clone())
             .map_err(EngineeringSnapshotStoreError::Transaction)?;
         Ok(Self { inner, root })
     }
