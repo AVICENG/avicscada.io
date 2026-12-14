@@ -1116,7 +1116,7 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     await expand("Modbus TCP Network");
     await expand("Modbus TCP C Worker");
     await expand("AVIC Modbus Simulator");
-    const pointRow = page.locator(".tree-row").filter({ hasText: "Supply Air Temperature" });
+    const pointRow = page.locator(`.tree-row[data-node-id="${pointId}"]`);
     await pointRow.waitFor({ state: "visible" });
     await expectText(pointRow, /21\.5 good/);
     await pointRow.click();
@@ -1171,6 +1171,21 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     await expectText(page.locator("#detail-content"), /Новая страница|New page/);
     await page.locator("#detail-content .presentation-actions button").filter({ hasText: /Значение точки|Point value/ }).click();
     await expectText(page.locator("#detail-content"), /Выберите точку в Navigator|Select a point in Navigator/);
+    // Opening a separate Workbench view must not make a previously loaded
+    // Station branch inaccessible. Reconcile the full path idempotently before
+    // binding the selected point by its canonical node ID.
+    for (const label of [
+      "Applications",
+      "Simulation App",
+      "Modbus Simulator Station",
+      "Networks",
+      "Modbus TCP Network",
+      "Modbus TCP C Worker",
+      "AVIC Modbus Simulator",
+    ]) {
+      await expand(label);
+    }
+    await pointRow.waitFor({ state: "visible" });
     await pointRow.click();
     await expectText(page.locator("#detail-content"), /Supply Air Temperature/);
     await expectText(page.locator("#detail-content"), /point\/sim-app\/sim-station\/modbus\.holding\.40001/);
