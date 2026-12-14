@@ -201,8 +201,14 @@ mod tests {
 
     #[test]
     fn model_includes_control_points_folders_and_tables() {
-        assert_eq!(SNMP_POINT_MANAGER_INCLUDE_TYPES,
-            ["control:BControlPoint", "driver:BPointFolder", "snmp:BSnmpTable"]);
+        assert_eq!(
+            SNMP_POINT_MANAGER_INCLUDE_TYPES,
+            [
+                "control:ControlPoint",
+                "driver:PointFolder",
+                "snmp:SnmpTable"
+            ]
+        );
     }
 
     #[test]
@@ -236,11 +242,17 @@ mod tests {
             variable_type_is_numeric: false,
             enum_ordinals: vec![],
         });
-        assert_eq!(types, [
-            SnmpPointType::BooleanWritable, SnmpPointType::BooleanPoint,
-            SnmpPointType::NumericWritable, SnmpPointType::NumericPoint,
-            SnmpPointType::StringWritable, SnmpPointType::StringPoint,
-        ]);
+        assert_eq!(
+            types,
+            [
+                SnmpPointType::BooleanWritable,
+                SnmpPointType::BooleanPoint,
+                SnmpPointType::NumericWritable,
+                SnmpPointType::NumericPoint,
+                SnmpPointType::StringWritable,
+                SnmpPointType::StringPoint,
+            ]
+        );
     }
 
     #[test]
@@ -252,11 +264,17 @@ mod tests {
             variable_type_is_numeric: true,
             enum_ordinals: vec![1, 2],
         });
-        assert_eq!(types, [
-            SnmpPointType::EnumPoint, SnmpPointType::EnumWritable,
-            SnmpPointType::BooleanPoint, SnmpPointType::BooleanWritable,
-            SnmpPointType::StringPoint, SnmpPointType::StringWritable,
-        ]);
+        assert_eq!(
+            types,
+            [
+                SnmpPointType::EnumPoint,
+                SnmpPointType::EnumWritable,
+                SnmpPointType::BooleanPoint,
+                SnmpPointType::BooleanWritable,
+                SnmpPointType::StringPoint,
+                SnmpPointType::StringWritable,
+            ]
+        );
     }
 
     #[test]
@@ -268,12 +286,19 @@ mod tests {
             variable_type_is_numeric: true,
             enum_ordinals: vec![],
         });
-        assert_eq!(types, [
-            SnmpPointType::NumericWritable, SnmpPointType::NumericPoint,
-            SnmpPointType::StringWritable, SnmpPointType::StringPoint,
-            SnmpPointType::BooleanWritable, SnmpPointType::BooleanPoint,
-            SnmpPointType::EnumWritable, SnmpPointType::EnumPoint,
-        ]);
+        assert_eq!(
+            types,
+            [
+                SnmpPointType::NumericWritable,
+                SnmpPointType::NumericPoint,
+                SnmpPointType::StringWritable,
+                SnmpPointType::StringPoint,
+                SnmpPointType::BooleanWritable,
+                SnmpPointType::BooleanPoint,
+                SnmpPointType::EnumWritable,
+                SnmpPointType::EnumPoint,
+            ]
+        );
     }
 
     #[test]
