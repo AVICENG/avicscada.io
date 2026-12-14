@@ -399,6 +399,11 @@ impl TreeIndex {
                 Some(TreeNodeKind::SnmpDeviceFolder),
                 "Device Folder",
             ),
+            "knx" => (
+                TreeNodeKind::KnxNetwork,
+                Some(TreeNodeKind::KnxDeviceFolder),
+                "Devices",
+            ),
             _ => (TreeNodeKind::DriverInstance, None, ""),
         };
         let mut driver_node = make_node(
@@ -415,6 +420,8 @@ impl TreeIndex {
             attach_niagara_extensions(&mut driver_node, "bacnet:BacnetNetwork");
         } else if protocol == "snmp" {
             attach_niagara_extensions(&mut driver_node, "snmp:SnmpNetwork");
+        } else if protocol == "knx" {
+            attach_niagara_extensions(&mut driver_node, "knxnetIp:KnxNetwork");
         }
         self.add(driver_node);
         let device_parent = if let Some(folder_kind) = device_folder_kind {
@@ -435,6 +442,8 @@ impl TreeIndex {
                 attach_niagara_extensions(&mut folder_node, "bacnet:BacnetConfigFolder");
             } else if protocol == "snmp" {
                 attach_niagara_extensions(&mut folder_node, "snmp:SnmpDeviceFolder");
+            } else if protocol == "knx" {
+                attach_niagara_extensions(&mut folder_node, "knxnetIp:KnxDeviceFolder");
             }
             self.add(folder_node);
             folder
@@ -1110,6 +1119,7 @@ fn make_node(
             | TreeNodeKind::BacnetNetwork
             | TreeNodeKind::ModbusNetwork
             | TreeNodeKind::SnmpNetwork
+            | TreeNodeKind::KnxNetwork
             | TreeNodeKind::ModbusAsyncNetwork
             | TreeNodeKind::DriverInstance
             | TreeNodeKind::Device
