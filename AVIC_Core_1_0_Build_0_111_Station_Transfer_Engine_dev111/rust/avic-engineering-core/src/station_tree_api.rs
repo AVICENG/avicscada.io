@@ -598,6 +598,54 @@ impl TreeIndex {
                     ))
                 })?;
 
+            let driver_component_type = match &profile.profile {
+                ModbusDriverProfile::TcpDevice => Some("modbusTcp:ModbusTcpNetwork"),
+                ModbusDriverProfile::TcpGateway => Some("modbusTcp:ModbusTcpGateway"),
+                ModbusDriverProfile::TcpSlave => {
+                    Some("modbusTcpSlave:ModbusTcpSlaveNetwork")
+                }
+                ModbusDriverProfile::Slave => Some("modbusSlave:ModbusSlaveNetwork"),
+                ModbusDriverProfile::Client { .. }
+                | ModbusDriverProfile::Server { .. }
+                | ModbusDriverProfile::Async => None,
+            };
+            if let Some(component_type) = driver_component_type {
+                if let Some(driver_node) = self.nodes.get_mut(&driver_parent) {
+                    attach_niagara_extensions(driver_node, component_type);
+                }
+            }
+
+            let point_component_types = match &profile.profile {
+                ModbusDriverProfile::Client { .. } => Some((
+                    "modbusCore:ModbusClientPointDeviceExt",
+                    "modbusCore:ModbusClientPointFolder",
+                )),
+                ModbusDriverProfile::Server { .. } => Some((
+                    "modbusCore:ModbusServerPointDeviceExt",
+                    "modbusCore:ModbusServerPointFolder",
+                )),
+                _ => None,
+            };
+            if let Some((device_type, folder_type)) = point_component_types {
+                for network in &station.networks {
+                    for driver in network.drivers.iter().filter(|driver| driver.id == profile.driver_id) {
+                        for device in &driver.devices {
+                            let device_node_id = format!(
+                                "application/{}/station/{}/networks/network/{}/driver/{}/device/{}",
+                                profile.application_id, station.id, network.id, driver.id, device.id
+                            );
+                            if let Some(device_node) = self.nodes.get_mut(&device_node_id) {
+                                attach_niagara_extensions(device_node, device_type);
+                            }
+                            let points_folder_id = format!("{device_node_id}/points");
+                            if let Some(points_folder) = self.nodes.get_mut(&points_folder_id) {
+                                attach_niagara_extensions(points_folder, folder_type);
+                            }
+                        }
+                    }
+                }
+            }
+
             if let Some(driver_node) = self.nodes.get_mut(&driver_parent) {
                 driver_node.has_children = true;
                 if !driver_node.capabilities.contains(&TreeCapability::Expand) {
@@ -685,7 +733,7 @@ impl TreeIndex {
                 }
                 ModbusDriverProfile::Async => {
                     let network_id = format!("{profile_node_id}/network");
-                    self.add(make_node(
+                    let mut network_node = make_node(
                         network_id.clone(),
                         Some(profile_node_id.clone()),
                         TreeNodeKind::ModbusAsyncNetwork,
@@ -694,8 +742,13 @@ impl TreeIndex {
                         profile.revision,
                         project.revision,
                         ConfigState::Configured,
-                    ));
-                    self.add(make_node(
+                    );
+                    attach_niagara_extensions(
+                        &mut network_node,
+                        "modbusAsync:ModbusAsyncNetwork",
+                    );
+                    self.add(network_node);
+                    let mut device_folder = make_node(
                         format!("{network_id}/devices"),
                         Some(network_id),
                         TreeNodeKind::ModbusAsyncDeviceFolder,
@@ -704,7 +757,12 @@ impl TreeIndex {
                         profile.revision,
                         project.revision,
                         ConfigState::Structural,
-                    ));
+                    );
+                    attach_niagara_extensions(
+                        &mut device_folder,
+                        "modbusAsync:ModbusAsyncDeviceFolder",
+                    );
+                    self.add(device_folder);
                 }
                 _ => {}
             }
