@@ -69,8 +69,9 @@ const BACNET_POINT_FACETS: &[ManagerFacet] = &[
 
 const MODBUS_DEVICE_FACETS: &[ManagerFacet] = &[ManagerFacet::Model];
 const MODBUS_POINT_FACETS: &[ManagerFacet] = &[ManagerFacet::Model, ManagerFacet::Controller];
-// The shared native Modbus C Worker has bounded discovery for configured
-// TCP/RTU transports. Gateway/slave profiles remain unbound until verified.
+// The C Worker supports bounded TCP and RTU probes. Only the exact Niagara
+// Modbus TCP device profile is bound to this operation. Async serial and
+// gateway/slave manager semantics remain unexposed pending proof.
 const MODBUS_TCP_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discover];
 const MODBUS_ASYNC_DEVICE_OPERATIONS: &[ManagerOperation] = NO_OPERATIONS;
 const SNMP_DEVICE_FACETS: &[ManagerFacet] = &[ManagerFacet::Model, ManagerFacet::Controller];
@@ -516,7 +517,6 @@ impl ProtocolManagerRegistry {
             })
             .collect()
     }
-}
 
     /// Union of operations for a configured driver's exact Niagara component
     /// types. This intentionally avoids protocol-wide capability leakage:
@@ -531,6 +531,7 @@ impl ProtocolManagerRegistry {
         }
         operations.into_iter().collect()
     }
+}
 
 #[cfg(test)]
 mod tests {
