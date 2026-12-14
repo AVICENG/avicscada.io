@@ -60,3 +60,13 @@
 - No code was merged to `main`; UI branch remains separate. No Niagara 5 compliance readiness percentages were increased on main.
 
 - Follow-up Rust source inspection: `web_application.rs` already provides a typed Site/Folder/Page and PageElement contract plus validation/immutable publication payload creation, but persistence, RBAC, HTTP API and Published Runtime are not implemented in that module. `station_tree_api.rs` does not yet project this WebApplicationDocument; `station_model.rs` still has no Services/History/Alarms/Schedules model. This is the next concrete backend integration slice; keep the HTML5 preview labelled demo until the store/API/runtime chain is connected.
+
+
+## 2026-12-14 — XML-driven Rust and HTML5 conformance audit
+- Confirmed current `main` HEAD from GitHub: `c378ed37dd8ead93d42ca5300e58915bd5cfda5c`.
+- Read the single Niagara 5 compliance matrix, architecture module map, Niagara module dependency registry, Niagara Station/PX reference, decisions and work log.
+- The compliance matrix still carries an older audit date/baseline (`2026-12-08`, HEAD `8eb57f4cdfb8e0074e5a1bb6cbdd23f435eeab01`). Its percentages are not silently refreshed or raised by this documentation audit; a fresh code/CI audit on exact HEAD is required.
+- Existing source-backed gaps are explicitly documented: Station Tree projection lacks Niagara-style Services, Graphics, History, Alarms, Schedules and Users/Roles branches; the existing Page Model is not yet connected to canonical Station Tree, transactional persistence, server-side RBAC, HTTP API and Published Runtime. UI icon mappings and menu cards do not close these gaps.
+- Workbench branch evidence recorded in repository is branch-specific: its browser CI verifies UI contracts and simulator-to-browser behavior, not production C Worker → Rust Station Runtime admission. Published page preview remains demo/sample and Publish disabled pending backend chain.
+- No readiness percentages were changed. No claim is made that code was built or CI was run during this audit.
+- Added ADR-AVIC-012: each Niagara XML/profile must trace through source evidence → Rust model/store/API → shared HTML5 Workbench route → Published Runtime where applicable → tests and exact-SHA CI evidence. Unconnected layers remain GAP.
