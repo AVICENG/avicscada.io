@@ -142,6 +142,7 @@ function selectNode(node,row) {
   $("refresh-runtime").disabled=node.kind!=="station";
   propertySheet.renderNodeDetails(node);
   renderInspector($("inspector-content"),node);
+  if (node.kind === "point") void refreshRuntimeForPoint(node, selectionEpoch, projectId);
   if (node.kind === "station") void refreshRuntime();
   getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/tree/breadcrumbs?node_id=${encodeURIComponent(node.node_id)}`).then(path=>{
     if(state.projectId===projectId && state.selectionEpoch===selectionEpoch && state.selected?.node_id===node.node_id){
@@ -150,6 +151,39 @@ function selectNode(node,row) {
     }
   }).catch(()=>{});
 }
+
+async function refreshRuntimeForPoint(node, selectionEpoch, projectId) {
+  const match = node.node_id.match(/^point\/([^/]+)\/([^/]+)\/(.+)$/);
+  if (!match) return;
+  const [, appId, stationId] = match;
+  const key = `${appId}::${stationId}`;
+  if (state.runtimeByStation.has(key)) return;
+  const epoch = state.viewEpoch;
+  try {
+    const snapshot = await getJson(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/applications/${encodeURIComponent(appId)}/stations/${encodeURIComponent(stationId)}/runtime/points`
+    );
+    if (!isCurrentView(epoch)
+      || state.projectId !== projectId
+      || state.selectionEpoch !== selectionEpoch
+      || state.selected?.node_id !== node.node_id) return;
+    state.runtimeByStation.set(key, snapshot);
+    document.querySelectorAll(".tree-row").forEach(row => {
+      const item = state.nodes.get(row.dataset.nodeId);
+      const live = row.querySelector(".node-live");
+      if (item && live) updateTreeNodeLive(item, live, state);
+    });
+    propertySheet.renderNodeDetails(node);
+    setStatus(`Runtime snapshot получен · Generation ${snapshot.generation ?? "—"}`, true);
+  } catch (error) {
+    if (!isAbortError(error)
+      && isCurrentView(epoch)
+      && state.projectId === projectId
+      && state.selectionEpoch === selectionEpoch
+      && state.selected?.node_id === node.node_id) showError(error);
+  }
+}
+
 function renderDiscoveryObservation(node,host) {
   const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)\/discovery-inbox\/observation\/([^/]+)$/);
   if(!match) return;
