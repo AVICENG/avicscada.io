@@ -739,11 +739,27 @@ impl TransactionalEngineeringStore {
                     })
             })
         });
+        let observed_bacnet_instance = observation
+            .identity_evidence
+            .iter()
+            .find(|evidence| evidence.field == crate::station_model::IdentityField::ObjectIdentifier)
+            .and_then(|evidence| evidence.value.strip_prefix("device:"));
+        let duplicate_bacnet_object_id = observed_bacnet_instance.is_some_and(|instance| {
+            driver.devices.iter().any(|device| {
+                device.protocol_address.rsplit("/device-instance/").next() == Some(instance)
+                    || device.verified_identity.as_ref().is_some_and(|identity| {
+                        identity.evidence.iter().any(|evidence| {
+                            evidence.field == crate::station_model::IdentityField::ObjectIdentifier
+                                && evidence.value.strip_prefix("device:") == Some(instance)
+                        })
+                    })
+            })
+        });
         if driver.devices.iter().any(|item| {
             item.id == request.device_id || item.protocol_address == observation.protocol_address
-        }) || duplicate_hardware_address {
+        }) || duplicate_hardware_address || duplicate_bacnet_object_id {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "device identity, KNX hardware address or protocol address already configured".into(),
+                "device identity, BACnet object identifier, KNX hardware address or protocol address already configured".into(),
             ));
         }
         driver.devices.push(Device {
