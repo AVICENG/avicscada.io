@@ -10,13 +10,15 @@ use crate::host_generation_ledger::HostGenerationLedger;
 use crate::host_instance_table::{HostInstanceState, HostInstanceTable};
 use crate::ipc::WorkerScope;
 use crate::protocol_manager::{
-    discover as dispatch_protocol_discovery, DiscoveryRequest, ProtocolManagerId,
+    discover as dispatch_protocol_discovery, DiscoveryReply, DiscoveryRequest, ProtocolManagerId,
 };
 use crate::session_auth::VerifiedSession;
 use crate::station_control_service::StationMonotonicClock;
 use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding};
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
-use avic_engineering_core::station_model::DeviceOrigin;
+use avic_engineering_core::station_model::{
+    DeviceOrigin, DiscoveryObservation as StationDiscoveryObservation,
+};
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 
@@ -1701,6 +1703,15 @@ fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
     Ok(())
 }
 
+fn stamp_trusted_device_origin(
+    observations: &mut [StationDiscoveryObservation],
+    origin: DeviceOrigin,
+) {
+    for observation in observations {
+        observation.origin = origin.clone();
+    }
+}
+
 fn protocol_discovery_request_for_driver(
     driver_id: &str,
     probe: &Value,
@@ -2682,9 +2693,10 @@ impl HostControlRequest {
                                                             Ok(mut observations) => {
                                                                 // Device origin is trusted Host profile metadata,
                                                                 // never a field asserted by the C Worker.
-                                                                for observation in &mut observations {
-                                                                    observation.origin = device_origin;
-                                                                }
+                                                                stamp_trusted_device_origin(
+                                                                    &mut observations,
+                                                                    device_origin,
+                                                                );
                                                                 Ok(serde_json::json!({
                                                                     "worker_id": worker_id,
                                                                     "runtime_generation": binding.generation,
@@ -5749,45 +5761,78 @@ mod discovery_provenance_tests {
         })
     }
 
+    fn worker_reply(observation: Value) -> DiscoveryReply {
+        DiscoveryReply {
+            worker_response_kind: "discover_result".into(),
+            payload: serde_json::json!({ "observations": [observation] }),
+        }
+    }
+
     #[test]
-    fn discovery_observation_protocol_is_selected_from_trusted_worker_identity() {
+    fn discovery_manager_is_selected_from_trusted_worker_identity() {
+        let tcp = serde_json::json!({
+            "protocol": "modbus-tcp",
+            "function": 3,
+            "address": 0,
+            "count": 2
+        });
         assert_eq!(
-            discovery_observation_protocol_for_driver("modbus-tcp"),
-            Some("modbus")
+            protocol_discovery_request_for_driver("modbus-tcp", &tcp)
+                .unwrap()
+                .0,
+            ProtocolManagerId::ModbusTcpDevice
+        );
+
+        let rtu = serde_json::json!({
+            "protocol": "modbus-rtu",
+            "function": 3,
+            "address": 0,
+            "count": 2
+        });
+        assert_eq!(
+            protocol_discovery_request_for_driver("modbus-rtu", &rtu)
+                .unwrap()
+                .0,
+            ProtocolManagerId::ModbusRtuDevice
+        );
+
+        let bacnet = serde_json::json!({
+            "low_device_instance": 0,
+            "high_device_instance": 100,
+            "timeout_ms": 1_000,
+            "max_devices": 10
+        });
+        assert_eq!(
+            protocol_discovery_request_for_driver("bacnet-ip", &bacnet)
+                .unwrap()
+                .0,
+            ProtocolManagerId::BacnetDevice
         );
         assert_eq!(
-            discovery_observation_protocol_for_driver("modbus-rtu"),
-            Some("modbus")
+            protocol_discovery_request_for_driver("bacnet-mstp", &bacnet),
+            Err("driver_discovery_not_supported_by_worker")
         );
         assert_eq!(
-            discovery_observation_protocol_for_driver("bacnet-ip"),
-            Some("bacnet")
-        );
-        assert_eq!(
-            discovery_observation_protocol_for_driver("bacnet-mstp"),
-            None
-        );
-        assert_eq!(
-            discovery_observation_protocol_for_driver("unknown-driver"),
-            None
+            protocol_discovery_request_for_driver("unknown-driver", &tcp),
+            Err("driver_discovery_not_supported_by_worker")
         );
     }
 
     #[test]
     fn host_stamps_origin_from_trusted_profile_after_worker_contract_validation() {
-        let stamped =
-            stamp_discovery_observation_origin(&[worker_observation()], DeviceOrigin::Simulator)
-                .unwrap();
-        assert_eq!(stamped[0]["origin"], "simulator");
+        let reply = worker_reply(worker_observation());
+        let mut observations = reply
+            .to_station_observations("modbus", "driver-1")
+            .unwrap();
+        stamp_trusted_device_origin(&mut observations, DeviceOrigin::Simulator);
+        assert_eq!(observations[0].origin, DeviceOrigin::Simulator);
     }
 
     #[test]
     fn worker_cannot_claim_or_override_device_origin() {
         let mut forged = worker_observation();
         forged["origin"] = Value::String("real_device".into());
-        assert_eq!(
-            stamp_discovery_observation_origin(&[forged], DeviceOrigin::Simulator),
-            Err("driver_discovery_observation_contract_invalid")
-        );
+        let reply = worker_reply(forged);
+        assert!(reply.validated_observations("modbus", "driver-1").is_err());
     }
 }
