@@ -2382,8 +2382,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(device_points.nodes.len(), 1);
+        let points_folder = &device_points.nodes[0];
+        assert_eq!(points_folder.kind, TreeNodeKind::PointsFolder);
+        assert_eq!(points_folder.node_id, format!("{device_id}/points"));
+
+        let physical_points = children_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            &TreeQuery {
+                parent_id: points_folder.node_id.clone(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        assert_eq!(physical_points.nodes.len(), 1);
         assert_eq!(
-            device_points.nodes[0].node_id,
+            physical_points.nodes[0].node_id,
             "point/scada-a/station-a/physical-temp"
         );
 
