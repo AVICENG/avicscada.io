@@ -1623,6 +1623,7 @@ pub fn children_with_station_web_applications_protocol_profiles_and_services(
 }
 
 /// Search persisted protocol profiles and Station services in the unified tree.
+#[allow(clippy::too_many_arguments)]
 pub fn search_with_station_web_applications_protocol_profiles_and_services(
     project: &SystemProject,
     station_documents: &[StationDomainDocument],
@@ -2316,20 +2317,7 @@ mod tests {
             .iter()
             .any(|node| node.kind == TreeNodeKind::ModbusAsyncNetwork));
 
-        let network_id = format!("{driver_id}/modbus-profile/network");
-        let network_children = children_with_station_web_applications_and_modbus_profiles(
-            &project,
-            &[station],
-            &[],
-            &[profile],
-            &TreeQuery {
-                parent_id: network_id,
-                offset: 0,
-                limit: 50,
-            },
-        )
-        .unwrap();
-        let async_network = network_children
+        let async_network = profile_children
             .nodes
             .iter()
             .find(|node| node.kind == TreeNodeKind::ModbusAsyncNetwork)
@@ -2338,6 +2326,18 @@ mod tests {
             async_network.avic_manager_ids,
             vec!["avic.modbus-async.device-manager"]
         );
+        let network_children = children_with_station_web_applications_and_modbus_profiles(
+            &project,
+            &[station],
+            &[],
+            &[profile],
+            &TreeQuery {
+                parent_id: async_network.node_id.clone(),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
         let async_devices = network_children
             .nodes
             .iter()
@@ -2406,22 +2406,42 @@ mod tests {
         assert!(device
             .avic_manager_ids
             .contains(&"avic.modbus.point-manager".to_owned()));
-        let points = children_with_station_web_applications_and_modbus_profiles(
+        let device_children = children_with_station_web_applications_and_modbus_profiles(
             &project,
             std::slice::from_ref(&station),
             &[],
             std::slice::from_ref(&profile),
             &TreeQuery {
-                parent_id: format!("{}/points", device.node_id),
+                parent_id: device.node_id.clone(),
                 offset: 0,
                 limit: 50,
             },
         )
         .unwrap();
-        let points_folder = points.nodes.first().unwrap();
+        let points_folder = device_children
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::PointsFolder)
+            .unwrap();
         assert!(points_folder
             .avic_manager_ids
             .contains(&"avic.modbus.point-manager".to_owned()));
+        let point_children = children_with_station_web_applications_and_modbus_profiles(
+            &project,
+            std::slice::from_ref(&station),
+            &[],
+            std::slice::from_ref(&profile),
+            &TreeQuery {
+                parent_id: points_folder.node_id.clone(),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert!(point_children
+            .nodes
+            .iter()
+            .any(|node| node.node_id.ends_with("/physical-temp")));
         let profile_node_id = format!("{driver_id}/modbus-profile");
         let profile_children = children_with_station_web_applications_and_modbus_profiles(
             &project,
