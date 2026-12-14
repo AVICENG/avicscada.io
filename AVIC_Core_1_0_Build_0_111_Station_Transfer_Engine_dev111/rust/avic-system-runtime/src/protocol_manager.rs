@@ -21,6 +21,7 @@ pub enum ProtocolManagerId {
     BacnetDevice,
     ModbusTcpDevice,
     ModbusRtuDevice,
+    KnxDevice,
 }
 
 impl ProtocolManagerId {
@@ -29,6 +30,7 @@ impl ProtocolManagerId {
             Self::BacnetDevice => "avic.bacnet.device-manager",
             Self::ModbusTcpDevice => "avic.modbus-tcp.device-manager",
             Self::ModbusRtuDevice => "avic.modbus-async.device-manager",
+            Self::KnxDevice => "avic.knx.device-manager",
         }
     }
 }
@@ -52,6 +54,9 @@ pub enum DiscoveryRequest {
         function: u8,
         address: u16,
         count: u16,
+    },
+    KnxNetIp {
+        timeout_ms: u32,
     },
 }
 
@@ -97,6 +102,12 @@ fn build_discovery_payload(
                 "timeout_ms": timeout_ms,
                 "max_devices": max_devices
             }))
+        }
+        (
+            ProtocolManagerId::KnxDevice,
+            DiscoveryRequest::KnxNetIp { timeout_ms },
+        ) if (1_000..=10_000).contains(timeout_ms) => {
+            Ok(json!({ "timeout_ms": timeout_ms }))
         }
         (
             ProtocolManagerId::ModbusTcpDevice,
