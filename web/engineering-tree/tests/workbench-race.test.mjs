@@ -772,7 +772,11 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
 
     const appRow = page.locator(".tree-row").filter({ hasText: "Beta Application" });
     await appRow.click();
-    await appRow.click();
+    // Row activation selects the object; expansion is a separate Workbench
+    // disclosure action and must not be coupled to selection.
+    if (await appRow.getAttribute("aria-expanded") !== "true") {
+      await appRow.locator(".twisty").click();
+    }
     await page.waitForFunction(() => document.querySelector("#tree-root")?.textContent.includes("Beta Station"));
     assert.equal(requests.betaChildren, 1, "double activation must not issue duplicate child-page requests");
 
@@ -1110,6 +1114,9 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     await expand("Applications");
     await expand("Simulation App");
     await expand("Modbus Simulator Station");
+    // Selecting a Station triggers its Runtime snapshot; opening its branch
+    // alone must not silently change the current selection.
+    await page.locator(".tree-row").filter({ hasText: "Modbus Simulator Station" }).first().click();
     await page.waitForFunction(() => document.querySelector("#status-message")?.textContent.includes("Runtime snapshot получен"));
     assert.equal(runtimeReads, 1, "selecting a Station must load its Runtime snapshot automatically");
     await expand("Networks");
