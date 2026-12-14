@@ -16,6 +16,7 @@ pub mod modbus_mapping_contract;
 pub mod modbus_profile_contract;
 pub mod niagara_agent_registry;
 pub mod niagara_bacnet_point_manager_contract;
+pub mod niagara_bacnet_config_manager_contract;
 pub mod niagara_manager_contract;
 pub mod niagara_point_manager_contract;
 pub mod niagara_snmp_point_manager_contract;
