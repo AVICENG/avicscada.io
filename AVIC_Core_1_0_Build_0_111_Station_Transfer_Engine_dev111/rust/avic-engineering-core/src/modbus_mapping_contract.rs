@@ -210,8 +210,10 @@ impl ModbusMappingContract {
             }
             let compatible = matches!(
                 (mapping.value_type, point.value_type.scalar),
-                (ModbusValueType::Bool, crate::station_model::ScalarType::Bool)
-                    | (ModbusValueType::U16, crate::station_model::ScalarType::U32)
+                (
+                    ModbusValueType::Bool,
+                    crate::station_model::ScalarType::Bool
+                ) | (ModbusValueType::U16, crate::station_model::ScalarType::U32)
                     | (ModbusValueType::I16, crate::station_model::ScalarType::I32)
                     | (ModbusValueType::U32, crate::station_model::ScalarType::U32)
                     | (ModbusValueType::I32, crate::station_model::ScalarType::I32)
