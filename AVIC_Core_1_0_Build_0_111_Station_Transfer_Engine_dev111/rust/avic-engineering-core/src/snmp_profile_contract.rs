@@ -167,7 +167,10 @@ impl SnmpDriverProfileDocument {
         if self.schema_version != SNMP_PROFILE_SCHEMA_VERSION {
             return Err(SnmpProfileError::UnsupportedSchemaVersion);
         }
-        if self.station_id != station_id || self.project_id != station_document.project_id {
+        if self.station_id != station_id
+            || self.project_id != station_document.project_id
+            || self.application_id != station_document.application_id
+        {
             return Err(SnmpProfileError::InvalidIdentity);
         }
         if !valid_id(&self.project_id) || !valid_id(&self.application_id)
