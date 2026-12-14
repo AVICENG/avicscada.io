@@ -4,12 +4,12 @@
 //! existing supervised C Worker. They do not implement BACnet/Modbus wire stacks.
 //! Callers must perform AVIC authorization and audit admission before dispatch.
 
+use crate::ipc::IpcEnvelope;
+use crate::{SupervisorError, WorkerSupervisor};
 use avic_engineering_core::station_model::{
     DeviceOrigin, DiscoveryObservation as StationDiscoveryObservation, IdentityEvidence,
     IdentityField, ProtocolId,
 };
-use crate::ipc::IpcEnvelope;
-use crate::{SupervisorError, WorkerSupervisor};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -144,7 +144,6 @@ fn build_discovery_payload(
     }
 }
 
-
 /// A C Worker observation is evidence, not an approved Station Device.
 /// Promotion into the canonical model requires a separate engineer-approved
 /// transaction and identity/conflict checks.
@@ -175,7 +174,9 @@ impl DiscoveryReply {
         {
             return Err(ProtocolManagerError::InvalidWorkerResponse);
         }
-        let values = self.payload.get("observations")
+        let values = self
+            .payload
+            .get("observations")
             .and_then(Value::as_array)
             .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
         if values.len() > 128 {
@@ -183,7 +184,8 @@ impl DiscoveryReply {
         }
         let mut observations = Vec::with_capacity(values.len());
         for value in values {
-            let object = value.as_object()
+            let object = value
+                .as_object()
                 .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
             let allowed_fields = [
                 "id",
@@ -195,28 +197,42 @@ impl DiscoveryReply {
                 "identity_evidence",
             ];
             if object.len() != allowed_fields.len()
-                || object.keys().any(|key| !allowed_fields.contains(&key.as_str()))
+                || object
+                    .keys()
+                    .any(|key| !allowed_fields.contains(&key.as_str()))
             {
                 return Err(ProtocolManagerError::InvalidWorkerResponse);
             }
-            let id = value.get("id").and_then(Value::as_str)
+            let id = value
+                .get("id")
+                .and_then(Value::as_str)
                 .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
-            let source_driver_id = value.get("source_driver_id").and_then(Value::as_str)
+            let source_driver_id = value
+                .get("source_driver_id")
+                .and_then(Value::as_str)
                 .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
-            let protocol = value.get("protocol").and_then(Value::as_str)
+            let protocol = value
+                .get("protocol")
+                .and_then(Value::as_str)
                 .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
-            let protocol_address = value.get("protocol_address").and_then(Value::as_str)
+            let protocol_address = value
+                .get("protocol_address")
+                .and_then(Value::as_str)
                 .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
-            let observed_at_unix_ms = value.get("observed_at_unix_ms").and_then(Value::as_u64)
+            let observed_at_unix_ms = value
+                .get("observed_at_unix_ms")
+                .and_then(Value::as_u64)
                 .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
             let confidence = value.get("confidence_basis_points").and_then(Value::as_u64)
                 .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
             let identity_evidence = value.get("identity_evidence").and_then(Value::as_array)
                 .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
-            if id.is_empty() || id.len() > 64
+            if id.is_empty()
+                || id.len() > 64
                 || source_driver_id != expected_driver_id
                 || protocol != expected_protocol
-                || protocol_address.is_empty() || protocol_address.len() > 512
+                || protocol_address.is_empty()
+                || protocol_address.len() > 512
                 || observed_at_unix_ms == 0
                 || confidence > 10_000
                 || identity_evidence.len() > 32
@@ -256,7 +272,9 @@ impl DiscoveryReply {
                             .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
                         let allowed_fields = ["id", "field", "value", "source"];
                         if object.len() != allowed_fields.len()
-                            || object.keys().any(|key| !allowed_fields.contains(&key.as_str()))
+                            || object
+                                .keys()
+                                .any(|key| !allowed_fields.contains(&key.as_str()))
                         {
                             return Err(ProtocolManagerError::InvalidWorkerResponse);
                         }
@@ -269,14 +287,20 @@ impl DiscoveryReply {
                             _ => return Err(ProtocolManagerError::InvalidWorkerResponse),
                         };
                         Ok(IdentityEvidence {
-                            id: evidence.get("id").and_then(Value::as_str)
+                            id: evidence
+                                .get("id")
+                                .and_then(Value::as_str)
                                 .ok_or(ProtocolManagerError::InvalidWorkerResponse)?
                                 .to_owned(),
                             field,
-                            value: evidence.get("value").and_then(Value::as_str)
+                            value: evidence
+                                .get("value")
+                                .and_then(Value::as_str)
                                 .ok_or(ProtocolManagerError::InvalidWorkerResponse)?
                                 .to_owned(),
-                            source: evidence.get("source").and_then(Value::as_str)
+                            source: evidence
+                                .get("source")
+                                .and_then(Value::as_str)
                                 .ok_or(ProtocolManagerError::InvalidWorkerResponse)?
                                 .to_owned(),
                         })
@@ -317,10 +341,7 @@ pub fn discover(
     let envelope =
         IpcEnvelope::parse(&frame).map_err(|_| ProtocolManagerError::InvalidWorkerResponse)?;
     if envelope.worker_id != worker_id
-        || !matches!(
-            envelope.kind.as_str(),
-            "discover_result" | "discover_error"
-        )
+        || !matches!(envelope.kind.as_str(), "discover_result" | "discover_error")
     {
         return Err(ProtocolManagerError::InvalidWorkerResponse);
     }
@@ -329,7 +350,6 @@ pub fn discover(
         payload: envelope.payload,
     })
 }
-
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PointReadRequest {
