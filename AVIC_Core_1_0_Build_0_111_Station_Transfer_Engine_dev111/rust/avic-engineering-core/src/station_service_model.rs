@@ -234,7 +234,9 @@ pub fn validate_station_services(
                 return Err(StationServicesError::InvalidWeeklyTime(schedule.id.clone()));
             }
             if !valid_schedule_value(&period.value) {
-                return Err(StationServicesError::InvalidScheduleValue(schedule.id.clone()));
+                return Err(StationServicesError::InvalidScheduleValue(
+                    schedule.id.clone(),
+                ));
             }
             for point_id in &schedule.target_point_ids {
                 let point = points[point_id.as_str()];
@@ -297,7 +299,10 @@ fn schedule_value_matches_point(value: &ScheduleValue, point_type: &PointValueTy
         (value, point_type.scalar),
         (ScheduleValue::Bool(_), ScalarType::Bool)
             | (ScheduleValue::Signed(_), ScalarType::I32 | ScalarType::I64)
-            | (ScheduleValue::Unsigned(_), ScalarType::U32 | ScalarType::U64)
+            | (
+                ScheduleValue::Unsigned(_),
+                ScalarType::U32 | ScalarType::U64
+            )
             | (ScheduleValue::Decimal(_), ScalarType::F32 | ScalarType::F64)
             | (ScheduleValue::Text(_), ScalarType::String)
     )
@@ -307,10 +312,10 @@ fn schedule_value_matches_point(value: &ScheduleValue, point_type: &PointValueTy
 mod tests {
     use super::*;
     use crate::station_model::{
-        validate_station_document, Device, DeviceOrigin, DriverInstance, DriverManifest,
-        Network, NetworkKind, Point, PointDirection, PointOwner, PointValueType,
-        PointAccess, ProtocolId, QualitySemantics, ScalarType, Station, TransportBinding,
-        TransportKind, UnitDimension, STATION_MODEL_SCHEMA_VERSION,
+        validate_station_document, Device, DeviceOrigin, DriverInstance, DriverManifest, Network,
+        NetworkKind, Point, PointAccess, PointDirection, PointOwner, PointValueType, ProtocolId,
+        QualitySemantics, ScalarType, Station, TransportBinding, TransportKind, UnitDimension,
+        STATION_MODEL_SCHEMA_VERSION,
     };
 
     fn fixture() -> (StationDomainDocument, StationServicesDocument) {
@@ -405,7 +410,9 @@ mod tests {
                 revision: 1,
                 source_point_id: "temp".into(),
                 enabled: true,
-                sampling: HistorySampling::Periodic { interval_ms: 60_000 },
+                sampling: HistorySampling::Periodic {
+                    interval_ms: 60_000,
+                },
                 retention: HistoryRetention::MaxAge { seconds: 2_592_000 },
             }],
             schedules: vec![ScheduleConfig {
@@ -449,7 +456,9 @@ mod tests {
         services.schedules[0].target_point_ids = vec!["temp".into()];
         assert_eq!(
             validate_station_services(&station, &services),
-            Err(StationServicesError::ScheduleTargetNotWritable("temp".into()))
+            Err(StationServicesError::ScheduleTargetNotWritable(
+                "temp".into()
+            ))
         );
     }
 
