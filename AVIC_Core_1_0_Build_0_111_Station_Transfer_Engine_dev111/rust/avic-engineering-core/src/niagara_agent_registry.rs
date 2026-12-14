@@ -44,7 +44,7 @@ pub struct NiagaraAgentBinding {
 }
 
 impl NiagaraAgentBinding {
-    pub fn stable_id<'a>(&'a self, module_id: &'a str) -> String {
+    pub fn stable_id(&self, module_id: &str) -> String {
         format!("{module_id}::{}", self.name)
     }
 }
