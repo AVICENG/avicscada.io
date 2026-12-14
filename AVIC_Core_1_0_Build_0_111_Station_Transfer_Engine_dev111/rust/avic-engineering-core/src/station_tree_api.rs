@@ -1105,6 +1105,11 @@ mod tests {
             ProtocolId, QualitySemantics, ScalarType, TransportBinding, TransportKind,
             UnitDimension,
         },
+        modbus_mapping_contract::RegisterSpace,
+        modbus_profile_contract::{
+            ModbusDriverProfile, ModbusDriverProfileDocument, ModbusRegisterRange,
+            MODBUS_PROFILE_SCHEMA_VERSION,
+        },
         tree_api::{TreeQuery, DEFAULT_PAGE_SIZE},
         FbdGraph,
     };
@@ -1283,6 +1288,84 @@ mod tests {
             ],
         };
         (document, context)
+    }
+
+    #[test]
+    fn persisted_modbus_server_ranges_are_projected_under_the_driver() {
+        let project = project_fixture();
+        let mut station = station_fixture();
+        station.driver_catalog[0].id = "modbus".into();
+        station.driver_catalog[0].protocol = ProtocolId("modbus".into());
+        station.driver_catalog[0].supported_transports = vec![TransportKind::Ip];
+        station.stations[0].networks[0].drivers[0].manifest_id = "modbus".into();
+        station.discovery_inbox.clear();
+        let profile = ModbusDriverProfileDocument {
+            schema_version: MODBUS_PROFILE_SCHEMA_VERSION,
+            project_id: "project-a".into(),
+            application_id: "scada-a".into(),
+            station_id: "station-a".into(),
+            driver_id: "driver-a".into(),
+            driver_revision: 1,
+            revision: 5,
+            profile: ModbusDriverProfile::Server {
+                register_ranges: vec![ModbusRegisterRange {
+                    id: "holding-main".into(),
+                    name: "Holding registers".into(),
+                    unit_id: 1,
+                    space: RegisterSpace::HoldingRegister,
+                    start_address: 0,
+                    count: 10,
+                    point_ids: vec!["physical-temp".into()],
+                }],
+            },
+        };
+        let driver_id =
+            "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a";
+
+        let children = children_with_station_web_applications_and_modbus_profiles(
+            &project,
+            &[station.clone()],
+            &[],
+            &[profile.clone()],
+            &TreeQuery {
+                parent_id: driver_id.into(),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert!(children.nodes.iter().any(|node| {
+            node.kind == TreeNodeKind::ModbusRegisterRangesFolder
+                && node.display_name == "Register Ranges"
+        }));
+        let folder_id = format!("{driver_id}/modbus-register-ranges");
+        let ranges = children_with_station_web_applications_and_modbus_profiles(
+            &project,
+            &[station],
+            &[],
+            &[profile.clone()],
+            &TreeQuery {
+                parent_id: folder_id,
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert_eq!(ranges.nodes.len(), 1);
+        assert_eq!(ranges.nodes[0].kind, TreeNodeKind::ModbusRegisterRange);
+        assert!(ranges.nodes[0].display_name.contains("Holding registers"));
+        let breadcrumbs = breadcrumbs_with_station_web_applications_and_modbus_profiles(
+            &project,
+            &[station_fixture_for_modbus()],
+            &[],
+            &[profile],
+            &ranges.nodes[0].node_id,
+        )
+        .unwrap();
+        assert_eq!(
+            breadcrumbs.last().unwrap().kind,
+            TreeNodeKind::ModbusRegisterRange
+        );
     }
 
     #[test]
