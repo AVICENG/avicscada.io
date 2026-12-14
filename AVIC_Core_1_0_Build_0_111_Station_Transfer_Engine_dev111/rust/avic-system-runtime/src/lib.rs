@@ -37,6 +37,7 @@ pub mod host_instance_table;
 pub mod ipc;
 pub mod lifecycle;
 pub mod point_class_registry;
+pub mod protocol_manager;
 pub mod point_freshness;
 pub mod point_quality_policy;
 pub mod point_sequence_tracker;
