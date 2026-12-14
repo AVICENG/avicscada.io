@@ -1724,7 +1724,7 @@ mod tests {
                 "p",
                 &crate::tree_api::TreeQuery {
                     parent_id:
-                        "application/a/station/s/networks/network/network-1/driver/driver-1/device/device-1"
+                        "application/a/station/s/networks/network/network-1/driver/driver-1/device/device-1/points"
                             .into(),
                     offset: 0,
                     limit: crate::tree_api::DEFAULT_PAGE_SIZE,
