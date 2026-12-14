@@ -755,10 +755,8 @@ static json_t *discover_installations(worker_t *worker, unsigned timeout_ms)
             "observed_at_unix_ms", (json_int_t)unix_timestamp_ms(),
             "confidence_basis_points", 9000,
             "identity_evidence", identity_evidence);
-        if (item == NULL || json_array_append_new(observations, item) != 0) {
-            if (item) json_decref(item);
-            goto failed;
-        }
+        if (item == NULL) goto failed;
+        if (json_array_append_new(observations, item) != 0) goto failed;
     }
     result = json_pack("{s:O,s:i,s:i}",
         "observations", observations,
