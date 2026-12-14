@@ -845,10 +845,7 @@ mod tests {
                 .unwrap();
             assert!(!body.is_empty(), "{asset}");
         }
-        assert_eq!(
-            audit.verify().unwrap().records,
-            2 * (3 + assets.len())
-        );
+        assert_eq!(audit.verify().unwrap().records, 2 * (3 + assets.len()));
     }
 
     #[tokio::test]
