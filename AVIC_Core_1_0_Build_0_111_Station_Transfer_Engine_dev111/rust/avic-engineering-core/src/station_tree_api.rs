@@ -2800,11 +2800,28 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(target_nodes.nodes.iter().any(|node| {
-            node.kind == TreeNodeKind::SnmpDevice
-                && node.node_id == format!("{device_folder_id}/target/target-a")
-                && node.parent_id.as_deref() == Some(device_folder_id.as_str())
-        }));
+        let snmp_target = target_nodes
+            .nodes
+            .iter()
+            .find(|node| {
+                node.kind == TreeNodeKind::SnmpDevice
+                    && node.node_id == format!("{device_folder_id}/target/target-a")
+                    && node.parent_id.as_deref() == Some(device_folder_id.as_str())
+            })
+            .unwrap();
+        for expected_manager in [
+            "avic.snmp.point-manager",
+            "avic.snmp.object-manager",
+            "avic.snmp.trap-manager",
+        ] {
+            assert!(
+                snmp_target.avic_manager_ids.iter().any(|id| id == expected_manager),
+                "{expected_manager}"
+            );
+        }
+        assert!(snmp_target
+            .niagara_component_type_ids
+            .contains(&"snmp:SnmpPointDeviceExt".to_owned()));
 
         let profile_id = format!("{driver_id}/snmp-profile");
         let profile_children = children_with_station_web_applications_and_protocol_profiles(
@@ -2820,17 +2837,40 @@ mod tests {
             },
         )
         .unwrap();
-        for expected in [
-            TreeNodeKind::SnmpPointsFolder,
-            TreeNodeKind::SnmpTablesFolder,
-            TreeNodeKind::SnmpTrapProfile,
-            TreeNodeKind::SnmpExportProfile,
-        ] {
-            assert!(profile_children
-                .nodes
-                .iter()
-                .any(|node| node.kind == expected));
-        }
+        let points_folder = profile_children
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::SnmpPointsFolder)
+            .unwrap();
+        assert!(points_folder
+            .avic_manager_ids
+            .contains(&"avic.snmp.point-manager".to_owned()));
+        assert!(points_folder
+            .niagara_component_type_ids
+            .contains(&"snmp:SnmpPointFolder".to_owned()));
+
+        let trap = profile_children
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::SnmpTrapProfile)
+            .unwrap();
+        assert!(trap
+            .avic_manager_ids
+            .contains(&"avic.snmp.trap-manager".to_owned()));
+
+        let export = profile_children
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::SnmpExportProfile)
+            .unwrap();
+        assert!(export
+            .avic_manager_ids
+            .contains(&"avic.snmp.export-manager".to_owned()));
+
+        assert!(profile_children
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::SnmpTablesFolder));
     }
 
     #[test]
