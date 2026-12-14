@@ -483,7 +483,7 @@ mod tests {
             build_discovery_payload(
                 ProtocolManagerId::BacnetDevice,
                 &DiscoveryRequest::ModbusTcp {
-                    unit_id: 1,
+                    unit_id: Some(1),
                     function: 3,
                     address: 0,
                     count: 1,
