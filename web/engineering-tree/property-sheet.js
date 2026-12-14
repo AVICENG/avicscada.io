@@ -1,3 +1,4 @@
+import { getWorkbenchLanguage } from "./shell.js";
 // Property Sheet presentation boundary. Data and asynchronous actions remain owned by tree.js.
 export function createPropertySheetRenderer({
   state,
@@ -90,6 +91,57 @@ export function createPropertySheetRenderer({
       ["Device origin", node.device_origin],
       ["Capabilities", (node.capabilities || []).join(", ")]
     ]);
+
+    // Source-declared Niagara manager candidates are metadata, not executable AVIC commands.
+    const managers = Array.isArray(node.niagara_extensions) ? node.niagara_extensions : [];
+    if (managers.length > 0) {
+      const section = document.createElement("section");
+      section.className = "inspector-section manager-registration-section";
+      section.id = "niagara-manager-registrations";
+      const title = document.createElement("h3");
+      title.className = "section-title";
+      title.textContent = getWorkbenchLanguage() === "en" ? "Niagara Manager Registrations" : "Регистрации менеджеров Niagara";
+      section.append(title);
+      const note = document.createElement("p");
+      note.className = "notice";
+      note.textContent = getWorkbenchLanguage() === "en"
+        ? "Source-declared candidates for this exact component type. Execution requires an AVIC command adapter, RBAC decision and audit record."
+        : "Регистрации для точного типа компонента. Для выполнения нужны адаптер команд AVIC, проверка RBAC и запись аудита.";
+      section.append(note);
+      const table = document.createElement("table");
+      table.className = "runtime-table";
+      const head = document.createElement("thead");
+      const header = document.createElement("tr");
+      const labels = getWorkbenchLanguage() === "en"
+        ? ["Manager", "Module", "Class / source", "Niagara permission"]
+        : ["Менеджер", "Модуль", "Класс / источник", "Право Niagara"];
+      for (const label of labels) {
+        const th = document.createElement("th");
+        th.textContent = label;
+        header.append(th);
+      }
+      head.append(header);
+      table.append(head);
+      const body = document.createElement("tbody");
+      for (const manager of managers) {
+        const row = document.createElement("tr");
+        const values = [
+          manager.manager_name,
+          [manager.module_id, manager.module_version].filter(Boolean).join(" · "),
+          [manager.class_name, manager.source_path].filter(Boolean).join(" · "),
+          manager.required_permissions || "—"
+        ];
+        for (const value of values) {
+          const cell = document.createElement("td");
+          cell.textContent = value || "—";
+          row.append(cell);
+        }
+        body.append(row);
+      }
+      table.append(body);
+      section.append(table);
+      host.append(section);
+    }
     if (node.kind === "station") {
       const key = stationKey(node.node_id);
       const cached = key ? state.runtimeByStation.get(key) : null;
