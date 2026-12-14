@@ -5,6 +5,7 @@
 //! Legacy DurableProjectStore files remain readable during staged migration;
 //! they are not silently mixed with this store's committed generation.
 use crate::point_binding_store::{FbdPointBinding, StationBindingDocument};
+use crate::modbus_profile_contract::ModbusDriverProfileDocument;
 use crate::point_dependency_index::{
     compile_station_application, PointDependencyIndex, PointDependencyIndexError,
     StationFbdCompileError,
@@ -26,6 +27,7 @@ use std::path::PathBuf;
 const SNAPSHOT_SCHEMA_VERSION: u16 = 1;
 const PROJECT_RESOURCE: &str = "project";
 const MAX_BINDINGS: usize = 100_000;
+const MAX_MODBUS_PROFILES: usize = 100_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,6 +41,9 @@ pub struct EngineeringConfigurationSnapshot {
     pub project: SystemProject,
     pub stations: Vec<StationDomainDocument>,
     pub bindings: Vec<StationBindingDocument>,
+    /// Typed Modbus profile resources, committed in the same generation as
+    /// Station/Points and FBD bindings.
+    pub modbus_profiles: Vec<ModbusDriverProfileDocument>,
 }
 
 /// FBD compilation result derived from one immutable committed snapshot.
@@ -972,6 +977,56 @@ fn encode_snapshot(
             .push(binding.clone());
     }
 
+    if snapshot.modbus_profiles.len() > MAX_MODBUS_PROFILES {
+        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+            "too many Modbus driver profiles".into(),
+        ));
+    }
+    let mut modbus_profile_keys = BTreeSet::new();
+    for profile in &snapshot.modbus_profiles {
+        if profile.project_id != snapshot.project.id {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Modbus profile belongs to a different Project".into(),
+            ));
+        }
+        let station_document = station_by_key
+            .get(&station_resource_id(
+                &profile.project_id,
+                &profile.application_id,
+            ))
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Modbus profile has no matching Station document".into(),
+                )
+            })?;
+        profile
+            .validate_against(station_document, &profile.station_id)
+            .map_err(|error| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                    "invalid Modbus profile {}: {error:?}",
+                    profile.driver_id
+                ))
+            })?;
+        let key = modbus_profile_resource_id(
+            &profile.project_id,
+            &profile.application_id,
+            &profile.station_id,
+            &profile.driver_id,
+        );
+        if !modbus_profile_keys.insert(key.clone()) {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "duplicate Modbus profile for Driver".into(),
+            ));
+        }
+        let bytes = serde_json::to_vec(profile)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        resources.push(ResourceSnapshot {
+            resource_id: key,
+            revision: profile.revision,
+            bytes,
+        });
+    }
+
     // Rebuild reverse dependencies from the exact documents that will be
     // committed. This is the gate that prevents publishing stale references.
     for (_application_key, station_document) in station_by_key {
@@ -1024,6 +1079,7 @@ fn decode_snapshot(
 
     let mut stations = Vec::new();
     let mut bindings = Vec::new();
+    let mut modbus_profiles = Vec::new();
     for (key, resource) in &manifest.resources {
         if key.starts_with("station.") {
             let station = decode_station_document(&resource.bytes)
@@ -1054,12 +1110,32 @@ fn decode_snapshot(
                 ));
             }
             bindings.push(binding);
+        } else if key.starts_with("modbus-profile.") {
+            let profile: ModbusDriverProfileDocument =
+                serde_json::from_slice(&resource.bytes).map_err(|error| {
+                    EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                })?;
+            if profile.revision != resource.revision
+                || key
+                    != &modbus_profile_resource_id(
+                        &profile.project_id,
+                        &profile.application_id,
+                        &profile.station_id,
+                        &profile.driver_id,
+                    )
+            {
+                return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                    "Modbus profile resource identity/revision mismatch".into(),
+                ));
+            }
+            modbus_profiles.push(profile);
         }
     }
     let snapshot = EngineeringConfigurationSnapshot {
         project,
         stations,
         bindings,
+        modbus_profiles,
     };
     // Decode is not a trusted fast path: run the same full validation on read.
     encode_snapshot(&snapshot, "store-read-validation", registry)?;
@@ -1075,6 +1151,20 @@ fn binding_resource_id(project_id: &str, application_id: &str, station_id: &str)
         hex_id(project_id),
         hex_id(application_id),
         hex_id(station_id)
+    )
+}
+fn modbus_profile_resource_id(
+    project_id: &str,
+    application_id: &str,
+    station_id: &str,
+    driver_id: &str,
+) -> String {
+    format!(
+        "modbus-profile.{}.{}.{}.{}",
+        hex_id(project_id),
+        hex_id(application_id),
+        hex_id(station_id),
+        hex_id(driver_id)
     )
 }
 fn hex_id(value: &str) -> String {
@@ -1232,6 +1322,7 @@ mod tests {
                 project,
                 stations: vec![station],
                 bindings: vec![binding],
+                modbus_profiles: vec![],
             },
             registry,
         )
