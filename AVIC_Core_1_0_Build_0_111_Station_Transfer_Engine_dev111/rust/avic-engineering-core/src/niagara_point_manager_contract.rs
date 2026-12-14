@@ -95,67 +95,81 @@ pub struct BacnetLearnEvidence {
     pub array_index: Option<i32>,
 }
 
-/// Implements PointLearn.toTypes() choice logic. Order matches Niagara's
-/// addNumericTypes/addBooleanTypes/addEnumTypes/addStringTypes ordering.
+fn append_numeric_types(out: &mut Vec<BacnetLearnPointType>, writable: bool) {
+    if writable {
+        out.push(BacnetLearnPointType::NumericWritable);
+        out.push(BacnetLearnPointType::NumericPoint);
+    } else {
+        out.push(BacnetLearnPointType::NumericPoint);
+        out.push(BacnetLearnPointType::NumericWritable);
+    }
+}
+
+fn append_boolean_types(out: &mut Vec<BacnetLearnPointType>, writable: bool) {
+    if writable {
+        out.push(BacnetLearnPointType::BooleanWritable);
+        out.push(BacnetLearnPointType::BooleanPoint);
+    } else {
+        out.push(BacnetLearnPointType::BooleanPoint);
+        out.push(BacnetLearnPointType::BooleanWritable);
+    }
+}
+
+fn append_enum_types(out: &mut Vec<BacnetLearnPointType>, writable: bool) {
+    if writable {
+        out.push(BacnetLearnPointType::EnumWritable);
+        out.push(BacnetLearnPointType::EnumPoint);
+    } else {
+        out.push(BacnetLearnPointType::EnumPoint);
+        out.push(BacnetLearnPointType::EnumWritable);
+    }
+}
+
+/// Implements PointLearn.toTypes() choice logic. Ordering matches Niagara's
+/// addNumericTypes/addBooleanTypes/addEnumTypes and trailing string choices.
 pub fn bacnet_learn_point_types(e: BacnetLearnEvidence) -> Option<Vec<BacnetLearnPointType>> {
     let writable_object = matches!(e.object_type, 1 | 4 | 14);
     let mut out = Vec::new();
-    let mut add_numeric = |writable: bool| {
-        if writable { out.push(BacnetLearnPointType::NumericWritable); }
-        out.push(BacnetLearnPointType::NumericPoint);
-        if writable { out.push(BacnetLearnPointType::NumericWritable); }
-    };
-    let mut add_boolean = |writable: bool| {
-        if writable { out.push(BacnetLearnPointType::BooleanWritable); }
-        out.push(BacnetLearnPointType::BooleanPoint);
-        if writable { out.push(BacnetLearnPointType::BooleanWritable); }
-    };
-    let mut add_enum = |writable: bool| {
-        if writable { out.push(BacnetLearnPointType::EnumWritable); }
-        out.push(BacnetLearnPointType::EnumPoint);
-        if writable { out.push(BacnetLearnPointType::EnumWritable); }
-    };
-    let array_element = e.asn_type == BacnetLearnAsnType::Array;
-    if array_element {
+    if e.asn_type == BacnetLearnAsnType::Array {
         if !e.array_index.is_some_and(|index| index > 0) {
             return None;
         }
-        let array_writable = matches!(e.object_type, 1 | 2 | 4 | 5 | 14 | 19);
         match e.object_type {
             1 | 2 => {
-                add_numeric(true);
-                add_boolean(true);
-                add_enum(true);
+                append_numeric_types(&mut out, true);
+                append_boolean_types(&mut out, true);
+                append_enum_types(&mut out, true);
             }
             4 | 5 => {
-                add_boolean(true);
-                add_enum(true);
-                add_numeric(true);
+                append_boolean_types(&mut out, true);
+                append_enum_types(&mut out, true);
+                append_numeric_types(&mut out, true);
             }
             14 | 19 => {
-                add_enum(true);
-                add_numeric(true);
-                add_boolean(true);
+                append_enum_types(&mut out, true);
+                append_numeric_types(&mut out, true);
+                append_boolean_types(&mut out, true);
             }
             _ => {
-                add_numeric(false);
-                add_boolean(false);
-                add_enum(false);
+                append_numeric_types(&mut out, false);
+                append_boolean_types(&mut out, false);
+                append_enum_types(&mut out, false);
             }
         }
-        let _ = array_writable;
     } else {
         match e.asn_type {
             BacnetLearnAsnType::Null | BacnetLearnAsnType::DateTimeOrOther => return None,
-            BacnetLearnAsnType::Boolean => add_boolean(writable_object),
+            BacnetLearnAsnType::Boolean => append_boolean_types(&mut out, writable_object),
             BacnetLearnAsnType::UnsignedOrSigned => {
-                add_enum(writable_object);
-                add_boolean(writable_object);
+                append_enum_types(&mut out, writable_object);
+                append_boolean_types(&mut out, writable_object);
             }
-            BacnetLearnAsnType::RealOrDouble => add_numeric(writable_object),
+            BacnetLearnAsnType::RealOrDouble => append_numeric_types(&mut out, writable_object),
             BacnetLearnAsnType::Enumerated => {
-                if e.property_is_binary_pv { add_boolean(writable_object); }
-                add_enum(writable_object);
+                if e.property_is_binary_pv {
+                    append_boolean_types(&mut out, writable_object);
+                }
+                append_enum_types(&mut out, writable_object);
             }
             BacnetLearnAsnType::OctetOrBitString
             | BacnetLearnAsnType::CharacterString
@@ -165,7 +179,6 @@ pub fn bacnet_learn_point_types(e: BacnetLearnEvidence) -> Option<Vec<BacnetLear
     }
     out.push(BacnetLearnPointType::StringPoint);
     out.push(BacnetLearnPointType::StringWritable);
-    out.dedup();
     Some(out)
 }
 
@@ -202,7 +215,7 @@ pub enum ModbusAddressSpace {
 #[serde(deny_unknown_fields)]
 pub struct ModbusFlexAddress {
     pub format: ModbusAddressFormat,
-    pub value: u16,
+    pub value: i32,
     pub space: ModbusAddressSpace,
     /// Niagara getDataAddress() normalization, not the displayed address.
     pub protocol_offset: i32,
@@ -231,6 +244,9 @@ impl ModbusFlexAddress {
         };
         let value = u32::from_str_radix(input, radix)
             .map_err(|_| ModbusAddressError::InvalidDigits)?;
+        if value > i32::MAX as u32 {
+            return Err(ModbusAddressError::OutOfRange);
+        }
 
         match format {
             // Niagara BFlexAddress parses with java.lang.Integer, not u16.
@@ -252,7 +268,7 @@ impl ModbusFlexAddress {
                 (ModbusAddressSpace::AnalogOther, value as i32 - 30_001)
             }
             ModbusAddressFormat::Modbus if value > 20_000 => {
-                (ModbusAddressSpace::AnalogOther, value as i32 - 20_001)
+                (ModbusAddressSpace::DigitalOther, value as i32 - 20_001)
             }
             ModbusAddressFormat::Modbus if value > 10_000 => {
                 (ModbusAddressSpace::Status, value as i32 - 10_001)
@@ -266,7 +282,7 @@ impl ModbusFlexAddress {
 
         Ok(Self {
             format,
-            value: value as u16,
+            value: value as i32,
             space,
             protocol_offset,
         })
