@@ -1213,13 +1213,15 @@ async fn driver_interface(
         network_revision: details.network.revision,
         network_kind: details.network.kind,
         driver: details.driver,
-        manager_operations: details
-            .manifest
-            .as_ref()
-            .and_then(|manifest| {
-                ProtocolManagerRegistry::embedded()
-                    .ok()
-                    .map(|registry| registry.operation_names_for_protocol(&manifest.protocol.0))
+        manager_operations: ProtocolManagerRegistry::embedded()
+            .ok()
+            .map(|registry| {
+                registry.operation_names_for_targets(
+                    details
+                        .manager_target_component_types
+                        .iter()
+                        .map(String::as_str),
+                )
             })
             .unwrap_or_default(),
         manifest: details.manifest,
