@@ -588,6 +588,117 @@ pub fn read_point(
 mod tests {
     use super::*;
 
+    fn physical_point(source_binding: String, scalar: avic_engineering_core::station_model::ScalarType) -> Point {
+        Point {
+            id: "point-1".into(),
+            name: "Point 1".into(),
+            revision: 1,
+            value_type: avic_engineering_core::station_model::PointValueType {
+                scalar,
+                dimension: avic_engineering_core::station_model::UnitDimension::Dimensionless,
+                unit_code: "1".into(),
+            },
+            direction: avic_engineering_core::station_model::PointDirection::Input,
+            access: avic_engineering_core::station_model::PointAccess::ReadOnly,
+            owner: PointOwner::Physical {
+                network_id: "network-1".into(),
+                driver_id: "driver-1".into(),
+                device_id: "device-1".into(),
+                source_binding,
+            },
+            quality_semantics: avic_engineering_core::station_model::QualitySemantics::ReportedBySource,
+        }
+    }
+
+    fn ip_driver() -> DriverInstance {
+        DriverInstance {
+            id: "driver-1".into(),
+            name: "Protocol Driver".into(),
+            revision: 1,
+            manifest_id: "driver-manifest".into(),
+            manifest_version: 1,
+            transport: TransportBinding::Ip {
+                host: "192.0.2.10".into(),
+                port: 47808,
+            },
+            devices: vec![],
+        }
+    }
+
+    #[test]
+    fn station_bacnet_point_resolves_to_typed_worker_read() {
+        let binding = BacnetPointBinding {
+            device_instance: 1201,
+            object_type: 0,
+            object_instance: 7,
+            property_id: 85,
+            array_index: Some(0),
+            data_type: avic_engineering_core::bacnet_point_binding_contract::BacnetDataType::Real,
+        };
+        let point = physical_point(binding.encode().unwrap(), avic_engineering_core::station_model::ScalarType::F32);
+        let (manager, request) = point_read_request_for_station_point(
+            "bacnet-ip",
+            &point,
+            &ip_driver(),
+            None,
+            1_000,
+        )
+        .unwrap();
+        assert_eq!(manager, ProtocolManagerId::BacnetDevice);
+        assert!(matches!(
+            request,
+            PointReadRequest::BacnetIp {
+                device_instance: 1201,
+                object_type: 0,
+                object_instance: 7,
+                property_id: 85,
+                array_index: Some(0),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn station_modbus_point_resolves_from_validated_mapping() {
+        let point = physical_point(
+            "modbus-point:v1".into(),
+            avic_engineering_core::station_model::ScalarType::F32,
+        );
+        let mapping = ModbusPointMapping {
+            point_id: "point-1".into(),
+            physical: avic_engineering_core::modbus_mapping_contract::PhysicalAddress {
+                unit_id: 7,
+                space: avic_engineering_core::modbus_mapping_contract::RegisterSpace::HoldingRegister,
+                pdu_address: 100,
+            },
+            value_type: avic_engineering_core::modbus_mapping_contract::ModbusValueType::F32,
+            byte_word_order: avic_engineering_core::modbus_mapping_contract::ByteWordOrder::BigEndian,
+            bit_slice: None,
+            scale: 1.0,
+            offset: 0.0,
+            poll_rate: avic_engineering_core::modbus_mapping_contract::PollRate::Normal,
+        };
+        let (manager, request) = point_read_request_for_station_point(
+            "modbus-tcp",
+            &point,
+            &ip_driver(),
+            Some(&mapping),
+            1_000,
+        )
+        .unwrap();
+        assert_eq!(manager, ProtocolManagerId::ModbusTcpDevice);
+        assert!(matches!(
+            request,
+            PointReadRequest::ModbusTcp {
+                unit_id: 7,
+                function: 3,
+                address: 100,
+                count: 2,
+                ..
+            }
+        ));
+    }
+
     #[test]
     fn bacnet_manager_builds_bounded_who_is_request_for_dedicated_c_worker() {
         let payload = build_discovery_payload(
