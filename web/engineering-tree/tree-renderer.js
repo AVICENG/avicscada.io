@@ -10,6 +10,12 @@ export function createTreeNodeRow(node, depthContainer, { state, showContextMenu
   row.dataset.nodeId = node.node_id;
   row.setAttribute("aria-expanded", node.has_children ? "false" : "true");
   const twisty = document.createElement("span"); twisty.className = "twisty"; twisty.textContent = node.has_children ? "▸" : "";
+  if (node.has_children) {
+    twisty.setAttribute("role", "button");
+    twisty.tabIndex = 0;
+    twisty.setAttribute("aria-label", `Expand ${node.display_name}`);
+    twisty.setAttribute("aria-expanded", "false");
+  }
   const icon = document.createElement("span"); icon.className = "node-icon"; icon.textContent = iconFor(node.kind);
   const name = document.createElement("span"); name.className = "node-name"; name.textContent = node.display_name;
   const originBadge = node.kind === "device" ? document.createElement("span") : null;
@@ -31,9 +37,19 @@ export function createTreeNodeRow(node, depthContainer, { state, showContextMenu
     else if (event.key === "ArrowLeft" && state.expanded.has(node.node_id)) { event.preventDefault(); await toggleNode(node,wrap,row,twisty); }
     else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); const r=row.getBoundingClientRect(); showContextMenu(node,row,r.left+Math.min(r.width,180),r.bottom); }
   });
-  row.addEventListener("click", async () => {
-    selectNode(node, row);
+  // Match Workbench tree semantics: selecting an object must not collapse
+  // its branch. Expansion is an explicit action on the disclosure control.
+  row.addEventListener("click", () => selectNode(node, row));
+  twisty.addEventListener("click", async (event) => {
+    event.stopPropagation();
     if (node.has_children) await toggleNode(node, wrap, row, twisty);
+  });
+  twisty.addEventListener("keydown", async (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (node.has_children) await toggleNode(node, wrap, row, twisty);
+    }
   });
   wrap.append(row);
   const children = document.createElement("div"); children.className = "tree-children"; children.hidden = true; children.setAttribute("role","group");

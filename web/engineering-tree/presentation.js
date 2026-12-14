@@ -122,7 +122,9 @@ function mount(host){
     item.point_id=pointId;
     item.point_ref=node.node_id;
     item.text=node.display_name||node.node_id;
-    if(mode==="editor"&&host.isConnected)render();
+    // The view manager moves the workspace root out of the mount host when a tab is activated.
+    // The root node remains connected to the active tab content, so host.isConnected is not a valid guard.
+    if(mode==="editor")render();
   });
   render();
 }

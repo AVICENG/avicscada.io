@@ -772,7 +772,11 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
 
     const appRow = page.locator(".tree-row").filter({ hasText: "Beta Application" });
     await appRow.click();
-    await appRow.click();
+    // Row activation selects the object; expansion is a separate Workbench
+    // disclosure action and must not be coupled to selection.
+    if (await appRow.getAttribute("aria-expanded") !== "true") {
+      await appRow.locator(".twisty").click();
+    }
     await page.waitForFunction(() => document.querySelector("#tree-root")?.textContent.includes("Beta Station"));
     assert.equal(requests.betaChildren, 1, "double activation must not issue duplicate child-page requests");
 
@@ -1035,6 +1039,8 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
         network_name: "Modbus TCP Network", network_id: "sim-network",
         network_revision: 1, application_revision: 1, station_revision: 1,
         network_kind: "ip",
+        manager_target_component_types: ["modbusTcp:ModbusTcpNetwork"],
+        manager_operations: ["discover"],
         manifest: { protocol: "modbus", supported_transports: ["ip"] },
         driver: {
           id: "sim-driver", manifest_id: "modbus-tcp", manifest_version: 1, revision: 1,
@@ -1100,18 +1106,26 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     assert.ok(await page.locator("#tree-root .tree-row").count(), `Simulator project root must load; status=${await page.locator("#status-message").innerText()}; errors=${errors.join(" | ")}`);
     const expand = async (label) => {
       const row = page.locator(".tree-row").filter({ hasText: label }).first();
-      await row.click();
+      await row.waitFor({ state: "visible" });
+      // Expansion is idempotent: a refresh may preserve an already-open
+      // branch, so never toggle it closed merely to "re-expand" it.
+      if (await row.getAttribute("aria-expanded") !== "true") {
+        await row.locator(".twisty").click();
+      }
     };
     await expand("Applications");
     await expand("Simulation App");
     await expand("Modbus Simulator Station");
+    // Selecting a Station triggers its Runtime snapshot; opening its branch
+    // alone must not silently change the current selection.
+    await page.locator(".tree-row").filter({ hasText: "Modbus Simulator Station" }).first().click();
     await page.waitForFunction(() => document.querySelector("#status-message")?.textContent.includes("Runtime snapshot получен"));
     assert.equal(runtimeReads, 1, "selecting a Station must load its Runtime snapshot automatically");
     await expand("Networks");
     await expand("Modbus TCP Network");
     await expand("Modbus TCP C Worker");
     await expand("AVIC Modbus Simulator");
-    const pointRow = page.locator(".tree-row").filter({ hasText: "Supply Air Temperature" });
+    const pointRow = page.locator(`.tree-row[data-node-id="${pointId}"]`);
     await pointRow.waitFor({ state: "visible" });
     await expectText(pointRow, /21\.5 good/);
     await pointRow.click();
@@ -1152,6 +1166,14 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     assert.match(acceptancePayload.device_id, /^device-/);
     assert.equal(acceptancePayload.device_name, "modbus · 127.0.0.1:15020/unit/7");
 
+    // Accepting discovery refreshes the Driver branch. Refresh can collapse
+    // the ancestor path, so reopen Network -> Driver -> simulator device before
+    // reusing its Point row in the Page Builder selection flow.
+    await expand("Modbus TCP Network");
+    await expand("Modbus TCP C Worker");
+    await expand("AVIC Modbus Simulator");
+    await pointRow.waitFor({ state: "visible" });
+
     // End-user page presentation is a first-class Workbench view.
     await page.locator('[data-menu="view"]').click();
     await page.locator(".menu-popup:not([hidden]) .menu-command").filter({ hasText: /Редактор и публикация страниц|Page Editor & Presentation Runtime/ }).click();
@@ -1160,10 +1182,25 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     await expectText(page.locator("#detail-content"), /Новая страница|New page/);
     await page.locator("#detail-content .presentation-actions button").filter({ hasText: /Значение точки|Point value/ }).click();
     await expectText(page.locator("#detail-content"), /Выберите точку в Navigator|Select a point in Navigator/);
+    // Opening a separate Workbench view must not make a previously loaded
+    // Station branch inaccessible. Reconcile the full path idempotently before
+    // binding the selected point by its canonical node ID.
+    for (const label of [
+      "Applications",
+      "Simulation App",
+      "Modbus Simulator Station",
+      "Networks",
+      "Modbus TCP Network",
+      "Modbus TCP C Worker",
+      "AVIC Modbus Simulator",
+    ]) {
+      await expand(label);
+    }
+    await pointRow.waitFor({ state: "visible" });
     await pointRow.click();
     await expectText(page.locator("#detail-content"), /Supply Air Temperature/);
     await expectText(page.locator("#detail-content"), /point\/sim-app\/sim-station\/modbus\.holding\.40001/);
-    await expectText(page.locator("#detail-content"), /Rust Point ID: modbus\.holding\.40001|Rust Point ID: modbus\.holding\.40001/);
+    await expectText(page.locator("#detail-content"), /Rust Point ID:\s+modbus\.holding\.40001/);
     await page.locator("#detail-content .presentation-actions button").filter({ hasText: /Просмотр пользователя|End-user view/ }).click();
     await expectText(page.locator("#detail-content"), /Нет опубликованной страницы|No published page is available/);
     assert.equal(await page.locator("#detail-content .presentation-actions button").filter({ hasText: /Опубликовать|Publish/ }).isDisabled(), true,

@@ -13,6 +13,7 @@
 use avic_engineering_core::{
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
+    niagara_manager_contract::ProtocolManagerRegistry,
     station_model::{DiscoveryObservation, DriverInstance, DriverManifest, NetworkKind, Point},
     transactional_engineering_store::{
         DiscoveredDeviceAcceptance, DiscoveryInboxBatch, TransactionalEngineeringStore,
@@ -472,6 +473,7 @@ struct DriverInterfaceDto {
     network_kind: NetworkKind,
     driver: DriverInstance,
     manifest: Option<DriverManifest>,
+    manager_operations: Vec<&'static str>,
     points: Vec<Point>,
 }
 
@@ -807,7 +809,7 @@ async fn record_discovery_inbox(
     let store = command.store.clone();
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
-        let mut batch = current_discovery_batch(
+        let (mut batch, manager_target_component_types) = current_discovery_batch(
             &store,
             &registry,
             &project_id,
@@ -815,6 +817,15 @@ async fn record_discovery_inbox(
             &station_id,
             &driver_id,
         )?;
+        if !ProtocolManagerRegistry::embedded()
+            .map_err(|_| ApiError::Unavailable)?
+            .operation_names_for_targets(manager_target_component_types.iter().copied())
+            .contains(&"discover")
+        {
+            return Err(ApiError::BadRequest(
+                "No native AVIC manager exposes discovery for this configured Niagara component type",
+            ));
+        }
         let (worker_id, runtime_generation, observations) =
             request_supervisor_discovery(SupervisorDiscoveryRequest {
                 client,
@@ -959,7 +970,11 @@ async fn accept_discovered_device(
     let task = task::spawn_blocking(move || {
         store
             .accept_discovered_device(&transaction_id, &acceptance, &actor, &registry)
-            .map_err(|_| ApiError::Conflict)
+            .map_err(|_error| {
+                #[cfg(test)]
+                eprintln!("discovered-device acceptance rejected: {_error:?}");
+                ApiError::Conflict
+            })
     });
     match time::timeout(Duration::from_secs(10), task).await {
         Ok(Ok(Ok(manifest))) => Ok(Json(serde_json::json!({
@@ -1203,6 +1218,17 @@ async fn driver_interface(
         network_revision: details.network.revision,
         network_kind: details.network.kind,
         driver: details.driver,
+        manager_operations: ProtocolManagerRegistry::embedded()
+            .ok()
+            .map(|registry| {
+                registry.operation_names_for_targets(
+                    details
+                        .manager_target_component_types
+                        .iter()
+                        .map(String::as_str),
+                )
+            })
+            .unwrap_or_default(),
         manifest: details.manifest,
         points: details.points,
     }))
@@ -1320,7 +1346,7 @@ fn current_discovery_batch(
     application_id: &str,
     station_id: &str,
     driver_instance_id: &str,
-) -> Result<DiscoveryInboxBatch, ApiError> {
+) -> Result<(DiscoveryInboxBatch, Vec<&'static str>), ApiError> {
     let (generation, snapshot, _actor) = store
         .load_current(registry)
         .map_err(|_| ApiError::Unavailable)?
@@ -1362,18 +1388,33 @@ fn current_discovery_batch(
             manifest.id == driver.manifest_id && manifest.version == driver.manifest_version
         })
         .ok_or(ApiError::Conflict)?;
-    Ok(DiscoveryInboxBatch {
-        project_id: project_id.to_owned(),
-        application_id: application_id.to_owned(),
-        station_id: station_id.to_owned(),
-        driver_id: driver_instance_id.to_owned(),
-        protocol: manifest.protocol.0.clone(),
-        expected_generation: generation,
-        expected_application_revision: application.revision,
-        expected_document_revision: document.revision,
-        expected_station_revision: station.revision,
-        observations: Vec::new(),
-    })
+    let modbus_profile = snapshot.modbus_profiles.iter().find(|profile| {
+        profile.project_id == project_id
+            && profile.application_id == application_id
+            && profile.station_id == station_id
+            && profile.driver_id == driver_instance_id
+    });
+    let manager_target_component_types =
+        avic_engineering_core::niagara_manager_contract::driver_manager_target_component_types(
+            &manifest.protocol.0,
+            modbus_profile.map(|profile| &profile.profile),
+            Some(driver.transport.kind()),
+        );
+    Ok((
+        DiscoveryInboxBatch {
+            project_id: project_id.to_owned(),
+            application_id: application_id.to_owned(),
+            station_id: station_id.to_owned(),
+            driver_id: driver_instance_id.to_owned(),
+            protocol: manifest.protocol.0.clone(),
+            expected_generation: generation,
+            expected_application_revision: application.revision,
+            expected_document_revision: document.revision,
+            expected_station_revision: station.revision,
+            observations: Vec::new(),
+        },
+        manager_target_component_types,
+    ))
 }
 
 struct SupervisorDiscoveryRequest {
@@ -1443,10 +1484,28 @@ fn request_supervisor_discovery(
         .ok_or(ApiError::Unavailable)?;
     let observations: Vec<DiscoveryObservation> =
         serde_json::from_value(observations_value).map_err(|_| ApiError::Unavailable)?;
+    let mut observation_ids = std::collections::BTreeSet::new();
+    let mut protocol_addresses = std::collections::BTreeSet::new();
     if observations.len() > 256
         || observations.iter().any(|observation| {
-            observation.source_driver_id != request.driver_instance_id
+            observation.id.trim().is_empty()
+                || observation.id.len() > 64
+                || observation.source_driver_id != request.driver_instance_id
                 || observation.protocol.0 != request.expected_protocol
+                || observation.protocol_address.trim().is_empty()
+                || observation.protocol_address.len() > 512
+                || observation.observed_at_unix_ms == 0
+                || observation.confidence_basis_points > 10_000
+                || observation.identity_evidence.len() > 32
+                || !observation_ids.insert(observation.id.as_str())
+                || !protocol_addresses.insert(observation.protocol_address.as_str())
+                || observation.identity_evidence.iter().any(|evidence| {
+                    evidence.id.trim().is_empty()
+                        || evidence.id.len() > 128
+                        || evidence.value.len() > 512
+                        || evidence.source.trim().is_empty()
+                        || evidence.source.len() > 128
+                })
         })
     {
         return Err(ApiError::Conflict);
@@ -1824,6 +1883,20 @@ mod tests {
                         discovery_inbox: vec![],
                     }],
                     bindings: vec![],
+                    modbus_profiles: vec![
+                        avic_engineering_core::modbus_profile_contract::ModbusDriverProfileDocument {
+                            schema_version: avic_engineering_core::modbus_profile_contract::MODBUS_PROFILE_SCHEMA_VERSION,
+                            project_id: "site-a".into(),
+                            application_id: "scada-app".into(),
+                            station_id: "station-a".into(),
+                            driver_id: "driver-modbus".into(),
+                            driver_revision: 1,
+                            revision: 1,
+                            profile: avic_engineering_core::modbus_profile_contract::ModbusDriverProfile::TcpDevice,
+                        },
+                    ],
+                    snmp_profiles: vec![],
+                    station_services: vec![],
                 },
                 "test-engineer",
                 &registry,
@@ -2348,12 +2421,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn authenticated_engineer_can_read_persisted_modbus_simulator_point_under_device() {
+    async fn authenticated_engineer_can_read_persisted_modbus_simulator_point_under_device_points_folder(
+    ) {
         let (app, _root) = fixture_router();
         let response = authorized(app)
             .oneshot(
                 HttpRequest::builder()
-                    .uri("/api/v1/projects/site-a/tree/children?parent_id=application%2Fscada-app%2Fstation%2Fstation-a%2Fnetworks%2Fnetwork%2Fnetwork-modbus%2Fdriver%2Fdriver-modbus%2Fdevice%2Fdevice-simulator")
+                    .uri("/api/v1/projects/site-a/tree/children?parent_id=application%2Fscada-app%2Fstation%2Fstation-a%2Fnetworks%2Fnetwork%2Fnetwork-modbus%2Fdriver%2Fdriver-modbus%2Fdevice%2Fdevice-simulator%2Fpoints")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -2553,6 +2627,9 @@ mod tests {
                         discovery_inbox: vec![],
                     }],
                     bindings: vec![],
+                    modbus_profiles: vec![],
+                    snmp_profiles: vec![],
+                    station_services: vec![],
                 },
                 "test-engineer",
                 &registry,

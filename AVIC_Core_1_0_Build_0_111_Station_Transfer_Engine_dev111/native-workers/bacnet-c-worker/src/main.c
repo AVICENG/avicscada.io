@@ -254,7 +254,7 @@ static int valid_bacnet_ip_config_keys(json_t *payload) {
 static int valid_bacnet_read_keys(json_t *payload) {
     static const char *const allowed[] = {
         "host", "device_instance", "object_type", "object_instance",
-        "property_id", "array_index", "timeout_ms"
+        "property_id", "array_index", "timeout_ms", "purpose"
     };
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
@@ -359,19 +359,24 @@ static json_t *make_bacnet_discovery_observation(
     uint64_t observed_at_unix_ms)
 {
     char observation_id[37];
-    char vendor_value[16];
+    char vendor_value[16], object_identifier[24];
     if (!make_uuid(observation_id)) return NULL;
     int vendor_length = snprintf(vendor_value, sizeof(vendor_value), "%u",
         (unsigned)entry->vendor_id);
-    if (vendor_length < 0 || (size_t)vendor_length >= sizeof(vendor_value)) return NULL;
+    int object_length = snprintf(object_identifier, sizeof(object_identifier), "device:%u",
+        (unsigned)entry->device_instance);
+    if (vendor_length < 0 || (size_t)vendor_length >= sizeof(vendor_value) ||
+        object_length < 0 || (size_t)object_length >= sizeof(object_identifier)) return NULL;
 
     json_t *observation = json_object();
     json_t *evidence = json_array();
     json_t *vendor_evidence = json_object();
-    if (!observation || !evidence || !vendor_evidence) {
+    json_t *object_evidence = json_object();
+    if (!observation || !evidence || !vendor_evidence || !object_evidence) {
         if (observation) json_decref(observation);
         if (evidence) json_decref(evidence);
         if (vendor_evidence) json_decref(vendor_evidence);
+        if (object_evidence) json_decref(object_evidence);
         return NULL;
     }
 
@@ -384,6 +389,15 @@ static json_t *make_bacnet_discovery_observation(
             json_string("bacnet.i_am")) == 0;
     if (ok) ok = json_array_append(evidence, vendor_evidence) == 0;
     json_decref(vendor_evidence);
+    int object_ok =
+        json_object_set_new(object_evidence, "id", json_string("bacnet.object_identifier")) == 0
+        && json_object_set_new(object_evidence, "field",
+            json_string("object_identifier")) == 0
+        && json_object_set_new(object_evidence, "value", json_string(object_identifier)) == 0
+        && json_object_set_new(object_evidence, "source",
+            json_string("bacnet.i_am")) == 0;
+    if (ok) ok = object_ok && json_array_append(evidence, object_evidence) == 0;
+    json_decref(object_evidence);
 
     if (ok) {
         ok =
@@ -553,6 +567,12 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
     BACNET_ARRAY_INDEX array_index = BACNET_ARRAY_ALL;
     BACNET_ADDRESS target={0};
     const char *host=strval(p,"host");
+    const char *purpose=strval(p,"purpose");
+    int config_read = purpose && strcmp(purpose, "config") == 0;
+    if (purpose && strcmp(purpose, "config") != 0 && strcmp(purpose, "point") != 0) {
+        *kind="read_error";
+        return error_payload("INVALID_READ_PURPOSE","purpose must be point or config");
+    }
     json_t *array_index_json = json_object_get(p, "array_index");
     if (array_index_json) {
         if (!json_is_integer(array_index_json)) {
@@ -625,19 +645,22 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
             return error_payload("UNSUPPORTED_OR_MALFORMED_APPLICATION_DATA",
                 "ReadProperty ACK did not contain exactly one supported BACnet application value");
         }
-        int delivery = avic_bacnet_telemetry_publish_read(
-            w->telemetry, (uint32_t)obj, (uint32_t)inst, (uint32_t)prop,
-            (uint32_t)array_index, decoded, 0u);
-        if (delivery != 1) {
-            json_decref(decoded);
-            *kind = "read_error";
-            if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) tsm_free_invoke_id(read_invoke_id);
-            read_invoke_id = 0;
-            return delivery == 0
-                ? error_payload("POINT_BINDING_NOT_FOUND",
-                    "No configured BACnet point binding matched the successful ReadProperty result")
-                : error_payload("TELEMETRY_INGRESS_REJECTED",
-                    "BACnet value decoded but trusted Station Runtime did not admit the telemetry batch");
+        int delivery = 2;
+        if (!config_read) {
+            delivery = avic_bacnet_telemetry_publish_read(
+                w->telemetry, (uint32_t)obj, (uint32_t)inst, (uint32_t)prop,
+                (uint32_t)array_index, decoded, 0u);
+            if (delivery != 1) {
+                json_decref(decoded);
+                *kind = "read_error";
+                if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) tsm_free_invoke_id(read_invoke_id);
+                read_invoke_id = 0;
+                return delivery == 0
+                    ? error_payload("POINT_BINDING_NOT_FOUND",
+                        "No configured BACnet point binding matched the successful ReadProperty result")
+                    : error_payload("TELEMETRY_INGRESS_REJECTED",
+                        "BACnet value decoded but trusted Station Runtime did not admit the telemetry batch");
+            }
         }
         json_t *v=json_pack("{s:i,s:i,s:i,s:i,s:i,s:i,s:o,s:s}",
             "device_instance",(int)w->device_instance,"object_type",(int)obj,
@@ -645,7 +668,7 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
             "array_index",(json_int_t)array_index,
             "application_data_length",(int)read_data_length,
             "typed_value",decoded,
-            "telemetry_delivery", delivery == 1 ? "ingress_admitted" : (delivery == 2 ? "disabled" : "unmapped"));
+            "telemetry_delivery", config_read ? "not_applicable" : (delivery == 1 ? "ingress_admitted" : (delivery == 2 ? "disabled" : "unmapped")));
         *kind="read_result";
         if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) tsm_free_invoke_id(read_invoke_id);
         read_invoke_id=0;return v;

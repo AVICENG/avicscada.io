@@ -1,0 +1,1029 @@
+{
+  "schema_version": 1,
+  "source_catalog_path": "docs/niagara-workbench/niagara-module-descriptor-catalog.json",
+  "source_catalog_blob_sha": "684234ee3959607a9896ee9cb4b9760bc1cf8617",
+  "description": "Niagara agent/on bindings extracted from preserved raw module descriptors. These are candidate UI/type extensions only; they are not AVIC RBAC grants or executable actions.",
+  "modules": [
+    {
+      "module_id": "bacnet-rt",
+      "vendor": "Tridium",
+      "vendor_version": "4.7.110.26",
+      "source_path": "docs/niagara-workbench/source-descriptors/bacnet-rt.xml",
+      "source_blob_sha": "ae4123487cbfc10dc99af6fec5dcfde95dd8c8de",
+      "evidence": "raw_xml_extracted",
+      "bindings": [
+        {
+          "name": "BacnetIntegerValueDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetIntegerValueDescriptor",
+          "targets": [
+            "control:NumericPoint"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetIntegerValuePrioritizedDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetIntegerValuePrioritizedDescriptor",
+          "targets": [
+            "control:NumericWritable"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetPositiveIntegerValueDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetPositiveIntegerValueDescriptor",
+          "targets": [
+            "control:NumericPoint"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetPositiveIntegerValuePrioritizedDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetPositiveIntegerValuePrioritizedDescriptor",
+          "targets": [
+            "control:NumericWritable"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetCharacterStringDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetCharacterStringDescriptor",
+          "targets": [
+            "control:StringWritable"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetAnalogInputDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetAnalogInputDescriptor",
+          "targets": [
+            "control:NumericPoint"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetAnalogOutputDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetAnalogOutputDescriptor",
+          "targets": [
+            "control:NumericWritable"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetAnalogValueDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetAnalogValueDescriptor",
+          "targets": [
+            "control:NumericPoint"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetAnalogValuePrioritizedDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetAnalogValuePrioritizedDescriptor",
+          "targets": [
+            "control:NumericWritable"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetLargeAnalogValueDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetLargeAnalogValueDescriptor",
+          "targets": [
+            "control:NumericPoint"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetLargeAnalogValuePrioritizedDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetLargeAnalogValuePrioritizedDescriptor",
+          "targets": [
+            "control:NumericWritable"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetBinaryInputDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetBinaryInputDescriptor",
+          "targets": [
+            "control:BooleanPoint"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetBinaryOutputDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetBinaryOutputDescriptor",
+          "targets": [
+            "control:BooleanWritable"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetBinaryValueDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetBinaryValueDescriptor",
+          "targets": [
+            "control:BooleanPoint"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetBinaryValuePrioritizedDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetBinaryValuePrioritizedDescriptor",
+          "targets": [
+            "control:BooleanWritable"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetLoopDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetLoopDescriptor",
+          "targets": [
+            "kitControl:LoopPoint"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetMultiStateInputDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetMultiStateInputDescriptor",
+          "targets": [
+            "control:EnumPoint"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetMultiStateOutputDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetMultiStateOutputDescriptor",
+          "targets": [
+            "control:EnumWritable"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetMultiStateValueDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetMultiStateValueDescriptor",
+          "targets": [
+            "control:EnumPoint"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetMultiStateValuePrioritizedDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetMultiStateValuePrioritizedDescriptor",
+          "targets": [
+            "control:EnumWritable"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetNotificationClassDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetNotificationClassDescriptor",
+          "targets": [
+            "alarm:AlarmClass"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetFileDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetFileDescriptor",
+          "targets": [
+            "baja:AbstractFile"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetCalendarDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetCalendarDescriptor",
+          "targets": [
+            "schedule:CalendarSchedule"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetBooleanScheduleDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetBooleanScheduleDescriptor",
+          "targets": [
+            "schedule:BooleanSchedule"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetNumericScheduleDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetNumericScheduleDescriptor",
+          "targets": [
+            "schedule:NumericSchedule"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetEnumScheduleDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetEnumScheduleDescriptor",
+          "targets": [
+            "schedule:EnumSchedule"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetStringScheduleDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetStringScheduleDescriptor",
+          "targets": [
+            "schedule:StringSchedule"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetNiagaraHistoryDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetNiagaraHistoryDescriptor",
+          "targets": [
+            "history:IHistory"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetTrendLogDescriptor",
+          "class_name": "javax.baja.bacnet.export.BBacnetTrendLogDescriptor",
+          "targets": [
+            "bacnet:IBacnetTrendLogExt"
+          ],
+          "required_permissions": null
+        }
+      ]
+    },
+    {
+      "module_id": "bacnet-ux",
+      "vendor": "Tridium",
+      "vendor_version": "4.7.110.32",
+      "source_path": "docs/niagara-workbench/source-descriptors/bacnet-ux.xml",
+      "source_blob_sha": "d46bf16a99c3aa0450ca98e647cb731d55e1ff68",
+      "evidence": "raw_xml_extracted",
+      "bindings": [
+        {
+          "name": "BacnetObjectTypeExt",
+          "class_name": "com.tridium.bacnet.baja.BBacnetObjectTypeExt",
+          "targets": [
+            "bacnet:BacnetObject"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetAnalogOutputTypeExt",
+          "class_name": "com.tridium.bacnet.baja.config.BBacnetAnalogOutputTypeExt",
+          "targets": [
+            "bacnet:BacnetAnalogOutput"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetAnalogTypeExt",
+          "class_name": "com.tridium.bacnet.baja.config.BBacnetAnalogTypeExt",
+          "targets": [
+            "bacnet:BacnetAnalog"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetAveragingTypeExt",
+          "class_name": "com.tridium.bacnet.baja.config.BBacnetAveragingTypeExt",
+          "targets": [
+            "bacnet:BacnetAveraging"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetBinaryTypeExt",
+          "class_name": "com.tridium.bacnet.baja.config.BBacnetBinaryTypeExt",
+          "targets": [
+            "bacnet:BacnetBinary"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetBinaryOutputTypeExt",
+          "class_name": "com.tridium.bacnet.baja.config.BBacnetBinaryOutputTypeExt",
+          "targets": [
+            "bacnet:BacnetBinaryOutput"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetMultistateTypeExt",
+          "class_name": "com.tridium.bacnet.baja.config.BBacnetMultistateTypeExt",
+          "targets": [
+            "bacnet:BacnetMultistate"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetScheduleTypeExt",
+          "class_name": "com.tridium.bacnet.baja.config.BBacnetScheduleTypeExt",
+          "targets": [
+            "bacnet:BacnetSchedule"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetAddressTypeExt",
+          "class_name": "com.tridium.bacnet.baja.datatypes.BBacnetAddressTypeExt",
+          "targets": [
+            "bacnet:BacnetAddress"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetBitStringTypeExt",
+          "class_name": "com.tridium.bacnet.baja.datatypes.BBacnetBitStringTypeExt",
+          "targets": [
+            "bacnet:BacnetBitString"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetDateTypeExt",
+          "class_name": "com.tridium.bacnet.baja.datatypes.BBacnetDateTypeExt",
+          "targets": [
+            "bacnet:BacnetDate"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetObjectIdentifierExt",
+          "class_name": "com.tridium.bacnet.baja.datatypes.BBacnetObjectIdentifierExt",
+          "targets": [
+            "bacnet:BacnetObjectIdentifier"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetOctetStringTypeExt",
+          "class_name": "com.tridium.bacnet.baja.datatypes.BBacnetOctetStringTypeExt",
+          "targets": [
+            "bacnet:BacnetOctetString"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetRecipientTypeExt",
+          "class_name": "com.tridium.bacnet.baja.datatypes.BBacnetRecipientTypeExt",
+          "targets": [
+            "bacnet:BacnetRecipient"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetScaleTypeExt",
+          "class_name": "com.tridium.bacnet.baja.datatypes.BBacnetScaleTypeExt",
+          "targets": [
+            "bacnet:BacnetScale"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetTimeTypeExt",
+          "class_name": "com.tridium.bacnet.baja.datatypes.BBacnetTimeTypeExt",
+          "targets": [
+            "bacnet:BacnetTime"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetUnsignedTypeExt",
+          "class_name": "com.tridium.bacnet.baja.datatypes.BBacnetUnsignedTypeExt",
+          "targets": [
+            "bacnet:BacnetUnsigned"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetAnyTypeExt",
+          "class_name": "com.tridium.bacnet.baja.datatypes.BBacnetAnyTypeExt",
+          "targets": [
+            "bacnet:BacnetAny"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "DiscoveryNetworksTypeExt",
+          "class_name": "com.tridium.bacnet.baja.datatypes.BDiscoveryNetworksTypeExt",
+          "targets": [
+            "bacnet:DiscoveryNetworks"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetObjectTypeTypeExt",
+          "class_name": "com.tridium.bacnet.baja.enums.BBacnetObjectTypeTypeExt",
+          "targets": [
+            "bacnet:BacnetObjectType"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetPropertyIdentifierTypeExt",
+          "class_name": "com.tridium.bacnet.baja.enums.BBacnetPropertyIdentifierTypeExt",
+          "targets": [
+            "bacnet:BacnetPropertyIdentifier"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "ExtensibleEnumListTypeExt",
+          "class_name": "com.tridium.bacnet.baja.enums.BExtensibleEnumListTypeExt",
+          "targets": [
+            "bacnet:ExtensibleEnumList"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetAddressEditor",
+          "class_name": "com.tridium.bacnet.fe.BBacnetAddressEditor",
+          "targets": [
+            "bacnet:BacnetAddress"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetAnyEditor",
+          "class_name": "com.tridium.bacnet.fe.BBacnetAnyEditor",
+          "targets": [
+            "bacnet:BacnetAny"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetBitStringEditor",
+          "class_name": "com.tridium.bacnet.fe.BBacnetBitStringEditor",
+          "targets": [
+            "bacnet:BacnetBitString"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetCalendarEntryEditor",
+          "class_name": "com.tridium.bacnet.fe.BBacnetCalendarEntryEditor",
+          "targets": [
+            "bacnet:BacnetCalendarEntry"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetDateEditor",
+          "class_name": "com.tridium.bacnet.fe.BBacnetDateEditor",
+          "targets": [
+            "bacnet:BacnetDate"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetNullEditor",
+          "class_name": "com.tridium.bacnet.fe.BBacnetNullEditor",
+          "targets": [
+            "bacnet:BacnetNull"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetObjectIdEditor",
+          "class_name": "com.tridium.bacnet.fe.BBacnetObjectIdEditor",
+          "targets": [
+            "bacnet:BacnetObjectIdentifier"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetPriorityValueEditor",
+          "class_name": "com.tridium.bacnet.fe.BBacnetPriorityValueEditor",
+          "targets": [
+            "bacnet:BacnetPriorityValue"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetRecipientEditor",
+          "class_name": "com.tridium.bacnet.fe.BBacnetRecipientEditor",
+          "targets": [
+            "bacnet:BacnetRecipient"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetScaleEditor",
+          "class_name": "com.tridium.bacnet.fe.BBacnetScaleEditor",
+          "targets": [
+            "bacnet:BacnetScale"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetTimeEditor",
+          "class_name": "com.tridium.bacnet.fe.BBacnetTimeEditor",
+          "targets": [
+            "bacnet:BacnetTime"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetTimeStampEditor",
+          "class_name": "com.tridium.bacnet.fe.BBacnetTimeStampEditor",
+          "targets": [
+            "bacnet:BacnetTimeStamp"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetTimeValueEditor",
+          "class_name": "com.tridium.bacnet.fe.BBacnetTimeValueEditor",
+          "targets": [
+            "bacnet:BacnetTimeValue"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetUnsignedEditor",
+          "class_name": "com.tridium.bacnet.fe.BBacnetUnsignedEditor",
+          "targets": [
+            "bacnet:BacnetUnsigned"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "DiscoveryNetworksEditor",
+          "class_name": "com.tridium.bacnet.fe.BDiscoveryNetworksEditor",
+          "targets": [
+            "bacnet:DiscoveryNetworks"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetProxyExtTypeExt",
+          "class_name": "com.tridium.bacnet.baja.point.BBacnetProxyExtTypeExt",
+          "targets": [
+            "bacnet:BacnetProxyExt"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "DiscoveryPointTypeExt",
+          "class_name": "com.tridium.bacnet.job.BDiscoveryPointTypeExt",
+          "targets": [
+            "bacnet:DiscoveryPoint"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetConfigUxManager",
+          "class_name": "com.tridium.bacnet.wb.BBacnetConfigUxManager",
+          "targets": [
+            "bacnet:BacnetConfigDeviceExt",
+            "bacnet:BacnetConfigFolder"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetDeviceUxManager",
+          "class_name": "com.tridium.bacnet.wb.BBacnetDeviceUxManager",
+          "targets": [
+            "bacnet:BacnetNetwork",
+            "bacnet:BacnetDeviceFolder"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetPointUxManager",
+          "class_name": "com.tridium.bacnet.wb.BBacnetPointUxManager",
+          "targets": [
+            "bacnet:BacnetPointDeviceExt",
+            "bacnet:BacnetPointFolder"
+          ],
+          "required_permissions": null
+        }
+      ]
+    },
+    {
+      "module_id": "bacnet-wb",
+      "vendor": "Tridium",
+      "vendor_version": "4.7.110.26",
+      "source_path": "docs/niagara-workbench/source-descriptors/bacnet-wb.xml",
+      "source_blob_sha": "4531d2b8b3c8bfdf37310ec162b7731cfdea2df3",
+      "evidence": "raw_xml_extracted",
+      "bindings": [
+        {
+          "name": "BacnetConfigManager",
+          "class_name": "com.tridium.bacnet.ui.config.BBacnetConfigManager",
+          "targets": [
+            "bacnet:BacnetConfigDeviceExt",
+            "bacnet:BacnetConfigFolder"
+          ],
+          "required_permissions": "W"
+        },
+        {
+          "name": "BacnetDeviceManager",
+          "class_name": "com.tridium.bacnet.ui.device.BBacnetDeviceManager",
+          "targets": [
+            "bacnet:BacnetNetwork",
+            "bacnet:BacnetDeviceFolder"
+          ],
+          "required_permissions": "W"
+        },
+        {
+          "name": "BacnetNiagaraLogExportManager",
+          "class_name": "com.tridium.bacnet.ui.export.BBacnetNiagaraLogExportManager",
+          "targets": [
+            "bacnet:BacnetExportTable",
+            "bacnet:BacnetExportFolder"
+          ],
+          "required_permissions": "W"
+        },
+        {
+          "name": "BacnetFileExportManager",
+          "class_name": "com.tridium.bacnet.ui.export.BBacnetFileExportManager",
+          "targets": [
+            "bacnet:BacnetExportTable",
+            "bacnet:BacnetExportFolder"
+          ],
+          "required_permissions": "W"
+        },
+        {
+          "name": "BacnetExportManager",
+          "class_name": "com.tridium.bacnet.ui.export.BBacnetExportManager",
+          "targets": [
+            "bacnet:BacnetExportTable",
+            "bacnet:BacnetExportFolder"
+          ],
+          "required_permissions": "W"
+        },
+        {
+          "name": "SvoSubordinateManager",
+          "class_name": "com.tridium.bacnet.ui.export.BSvoSubordinateManager",
+          "targets": [
+            "bacnet:BacnetExportFolder"
+          ],
+          "required_permissions": "W"
+        },
+        {
+          "name": "BacnetAnyFE",
+          "class_name": "com.tridium.bacnet.ui.fe.BBacnetAnyFE",
+          "targets": [
+            "bacnet:BacnetAny"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetAddressFE",
+          "class_name": "com.tridium.bacnet.ui.fe.BBacnetAddressFE",
+          "targets": [
+            "bacnet:BacnetAddress"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetBinaryPvFE",
+          "class_name": "com.tridium.bacnet.ui.fe.BBacnetBinaryPvFE",
+          "targets": [
+            "bacnet:BacnetBinaryPv"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetBitStringFE",
+          "class_name": "com.tridium.bacnet.ui.fe.BBacnetBitStringFE",
+          "targets": [
+            "bacnet:BacnetBitString"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetCalendarEntryFE",
+          "class_name": "com.tridium.bacnet.ui.fe.BBacnetCalendarEntryFE",
+          "targets": [
+            "bacnet:BacnetCalendarEntry"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetDateFE",
+          "class_name": "com.tridium.bacnet.ui.fe.BBacnetDateFE",
+          "targets": [
+            "bacnet:BacnetDate"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetNullFE",
+          "class_name": "com.tridium.bacnet.ui.fe.BBacnetNullFE",
+          "targets": [
+            "bacnet:BacnetNull"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetObjectIdentifierFE",
+          "class_name": "com.tridium.bacnet.ui.fe.BBacnetObjectIdentifierFE",
+          "targets": [
+            "bacnet:BacnetObjectIdentifier"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetPriorityValueFE",
+          "class_name": "com.tridium.bacnet.ui.fe.BBacnetPriorityValueFE",
+          "targets": [
+            "bacnet:BacnetPriorityValue"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetRecipientFE",
+          "class_name": "com.tridium.bacnet.ui.fe.BBacnetRecipientFE",
+          "targets": [
+            "bacnet:BacnetRecipient"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetScaleFE",
+          "class_name": "com.tridium.bacnet.ui.fe.BBacnetScaleFE",
+          "targets": [
+            "bacnet:BacnetScale"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetTimeFE",
+          "class_name": "com.tridium.bacnet.ui.fe.BBacnetTimeFE",
+          "targets": [
+            "bacnet:BacnetTime"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetTimeStampFE",
+          "class_name": "com.tridium.bacnet.ui.fe.BBacnetTimeStampFE",
+          "targets": [
+            "bacnet:BacnetTimeStamp"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetTimeValueFE",
+          "class_name": "com.tridium.bacnet.ui.fe.BBacnetTimeValueFE",
+          "targets": [
+            "bacnet:BacnetTimeValue"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetUnsignedFE",
+          "class_name": "com.tridium.bacnet.ui.fe.BBacnetUnsignedFE",
+          "targets": [
+            "bacnet:BacnetUnsigned"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "DiscoveryNetworksFE",
+          "class_name": "com.tridium.bacnet.ui.fe.BDiscoveryNetworksFE",
+          "targets": [
+            "bacnet:DiscoveryNetworks"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetHexFileEditor",
+          "class_name": "com.tridium.bacnet.ui.file.BBacnetHexFileEditor",
+          "targets": [
+            "bacnet:BacnetFile"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "BacnetHistoryImportManager",
+          "class_name": "com.tridium.bacnet.ui.history.BBacnetHistoryImportManager",
+          "targets": [
+            "bacnet:BacnetHistoryDeviceExt"
+          ],
+          "required_permissions": "W"
+        },
+        {
+          "name": "BacnetTrendMultipleView",
+          "class_name": "com.tridium.bacnet.ui.history.BBacnetTrendMultipleView",
+          "targets": [
+            "bacnet:BacnetTrendLogMultipleImport"
+          ],
+          "required_permissions": "W"
+        },
+        {
+          "name": "BdtManager",
+          "class_name": "com.tridium.bacnet.ui.ip.BBdtManager",
+          "targets": [
+            "bacnet:BroadcastDistributionTable"
+          ],
+          "required_permissions": "W"
+        },
+        {
+          "name": "FdtManager",
+          "class_name": "com.tridium.bacnet.ui.ip.BFdtManager",
+          "targets": [
+            "bacnet:ForeignDeviceTable"
+          ],
+          "required_permissions": "W"
+        },
+        {
+          "name": "BacnetPointManager",
+          "class_name": "com.tridium.bacnet.ui.point.BBacnetPointManager",
+          "targets": [
+            "bacnet:BacnetPointDeviceExt",
+            "bacnet:BacnetPointFolder"
+          ],
+          "required_permissions": "W"
+        },
+        {
+          "name": "BacnetScheduleExportManager",
+          "class_name": "com.tridium.bacnet.ui.schedule.BBacnetScheduleExportManager",
+          "targets": [
+            "bacnet:BacnetScheduleDeviceExt"
+          ],
+          "required_permissions": "W"
+        },
+        {
+          "name": "BacnetScheduleImportManager",
+          "class_name": "com.tridium.bacnet.ui.schedule.BBacnetScheduleImportManager",
+          "targets": [
+            "bacnet:BacnetScheduleDeviceExt"
+          ],
+          "required_permissions": "W"
+        },
+        {
+          "name": "BacnetVirtualPropertyView",
+          "class_name": "com.tridium.bacnet.ui.virtual.BBacnetVirtualPropertyView",
+          "targets": [
+            "bacnet:BacnetVirtualProperty"
+          ],
+          "required_permissions": null
+        }
+      ]
+    },
+    {
+      "module_id": "baja",
+      "vendor": "Tridium",
+      "vendor_version": "4.7.110.32",
+      "source_path": "docs/niagara-workbench/source-descriptors/baja-rt.xml",
+      "source_blob_sha": "1bf17dc55b8dede8fb027d949d011f696701d7f2",
+      "evidence": "raw_xml_extracted",
+      "bindings": [
+        {
+          "name": "SSOAuthenticationScheme",
+          "class_name": "javax.baja.authn.BSSOAuthenticationScheme",
+          "targets": [
+            "baja:AuthenticationScheme"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "FileSystem",
+          "class_name": "javax.baja.file.BFileSystem",
+          "targets": [
+            "baja:LocalHost"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "Aes256PasswordEncoder",
+          "class_name": "javax.baja.security.BAes256PasswordEncoder",
+          "targets": [
+            "baja:Password"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "HttpFoxCredentials",
+          "class_name": "javax.baja.security.BHttpFoxCredentials",
+          "targets": [
+            "baja:ClientCredentials"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "NullPasswordEncoder",
+          "class_name": "javax.baja.security.BNullPasswordEncoder",
+          "targets": [
+            "baja:Password"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "Pbkdf2HmacSha256PasswordEncoder",
+          "class_name": "javax.baja.security.BPbkdf2HmacSha256PasswordEncoder",
+          "targets": [
+            "baja:Password"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "PlainPasswordEncoder",
+          "class_name": "javax.baja.security.BPlainPasswordEncoder",
+          "targets": [
+            "baja:Password"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "UsernameAndPassword",
+          "class_name": "javax.baja.security.BUsernameAndPassword",
+          "targets": [
+            "baja:ClientCredentials"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "X509CertificateCredential",
+          "class_name": "javax.baja.security.BX509CertificateCredential",
+          "targets": [
+            "baja:ClientCredentials"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "DigestAuthenticationScheme",
+          "class_name": "com.tridium.authn.BDigestAuthenticationScheme",
+          "targets": [
+            "baja:AuthenticationScheme"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "LegacyDigestAuthenticationScheme",
+          "class_name": "com.tridium.authn.BLegacyDigestAuthenticationScheme",
+          "targets": [
+            "baja:AuthenticationScheme"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "LegacyBasicAuthenticationScheme",
+          "class_name": "com.tridium.authn.BLegacyBasicAuthenticationScheme",
+          "targets": [
+            "baja:AuthenticationScheme"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "SessionIdAuthenticationScheme",
+          "class_name": "com.tridium.authn.BSessionIdAuthenticationScheme",
+          "targets": [
+            "baja:AuthenticationScheme"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "HTTPBasicAuthenticationScheme",
+          "class_name": "com.tridium.authn.BHTTPBasicAuthenticationScheme",
+          "targets": [
+            "baja:AuthenticationScheme"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "DataRecoveryComponentRecorder",
+          "class_name": "com.tridium.dataRecovery.BDataRecoveryComponentRecorder",
+          "targets": [
+            "baja:IDataRecoveryService"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "AliasedAes256PasswordEncoder",
+          "class_name": "javax.baja.security.BAliasedAes256PasswordEncoder",
+          "targets": [
+            "baja:Password"
+          ],
+          "required_permissions": null
+        }
+      ]
+    },
+    {
+      "module_id": "bajaui-wb",
+      "vendor": "Tridium",
+      "vendor_version": "4.7.110.32",
+      "source_path": "docs/niagara-workbench/source-descriptors/bajaui-wb.xml",
+      "source_blob_sha": "09850efd47011079bef01e35006cbcd4df39fe90",
+      "evidence": "raw_xml_extracted",
+      "bindings": [
+        {
+          "name": "ValueBinding",
+          "class_name": "javax.baja.ui.BValueBinding",
+          "targets": [
+            "bajaui:Widget",
+            "baja:Value"
+          ],
+          "required_permissions": null
+        },
+        {
+          "name": "TableBinding",
+          "class_name": "javax.baja.ui.table.binding.BTableBinding",
+          "targets": [
+            "bajaui:BoundTable",
+            "baja:ITable"
+          ],
+          "required_permissions": null
+        }
+      ]
+    }
+  ]
+}

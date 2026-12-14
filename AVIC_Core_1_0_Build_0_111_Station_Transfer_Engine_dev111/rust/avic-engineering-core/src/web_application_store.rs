@@ -126,7 +126,8 @@ impl DurableWebApplicationStore {
         output
     }
     fn current_path(&self, station_id: &str) -> PathBuf {
-        self.root.join(format!("{}.webapp.current.json", Self::key(station_id)))
+        self.root
+            .join(format!("{}.webapp.current.json", Self::key(station_id)))
     }
     fn revision_path(&self, station_id: &str, revision: u64) -> PathBuf {
         self.root.join(format!(
@@ -141,12 +142,7 @@ impl DurableWebApplicationStore {
             Self::key(page_id)
         ))
     }
-    fn publication_revision_path(
-        &self,
-        station_id: &str,
-        page_id: &str,
-        revision: u64,
-    ) -> PathBuf {
+    fn publication_revision_path(&self, station_id: &str, page_id: &str, revision: u64) -> PathBuf {
         self.root.join(format!(
             "{}.{}.published.rev-{revision}.json",
             Self::key(station_id),
@@ -228,9 +224,10 @@ impl DurableWebApplicationStore {
                 actual: current.revision,
             });
         }
-        let next = current.revision.checked_add(1).ok_or_else(|| {
-            WebApplicationStoreError::CorruptStore("revision exhausted".into())
-        })?;
+        let next = current
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| WebApplicationStoreError::CorruptStore("revision exhausted".into()))?;
         if document.revision != next {
             return Err(WebApplicationStoreError::Conflict {
                 expected: next,
@@ -266,8 +263,7 @@ impl DurableWebApplicationStore {
         expected_publication_revision: u64,
         actor: &str,
     ) -> Result<PublicationPointer, WebApplicationStoreError> {
-        let pointer_path =
-            self.publication_pointer_path(&snapshot.station_id, &snapshot.page_id);
+        let pointer_path = self.publication_pointer_path(&snapshot.station_id, &snapshot.page_id);
         let actual_revision = if pointer_path.exists() {
             self.read_publication_pointer(&snapshot.station_id, &snapshot.page_id)?
                 .publication_revision
@@ -289,16 +285,16 @@ impl DurableWebApplicationStore {
         {
             return Err(WebApplicationStoreError::InvalidIdentity);
         }
-        if !snapshot.verify().map_err(WebApplicationStoreError::InvalidDocument)? {
+        if !snapshot
+            .verify()
+            .map_err(WebApplicationStoreError::InvalidDocument)?
+        {
             return Err(WebApplicationStoreError::CorruptStore(
                 "published snapshot digest verification failed".into(),
             ));
         }
-        let revision_path = self.publication_revision_path(
-            &snapshot.station_id,
-            &snapshot.page_id,
-            next_revision,
-        );
+        let revision_path =
+            self.publication_revision_path(&snapshot.station_id, &snapshot.page_id, next_revision);
         if revision_path.exists() {
             return Err(WebApplicationStoreError::AlreadyExists(
                 revision_path.display().to_string(),
@@ -358,7 +354,10 @@ impl DurableWebApplicationStore {
         };
         let bytes = serde_json::to_vec(&tombstone)
             .map_err(|error| WebApplicationStoreError::CorruptStore(error.to_string()))?;
-        atomic_replace(&self.publication_tombstone_path(station_id, page_id), &bytes)?;
+        atomic_replace(
+            &self.publication_tombstone_path(station_id, page_id),
+            &bytes,
+        )?;
         Ok(pointer)
     }
 
@@ -392,11 +391,8 @@ impl DurableWebApplicationStore {
                 )));
             }
         }
-        let path = self.publication_revision_path(
-            station_id,
-            page_id,
-            pointer.publication_revision,
-        );
+        let path =
+            self.publication_revision_path(station_id, page_id, pointer.publication_revision);
         let bytes = read_limited(&path, MAX_DOCUMENT_BYTES + 8 * 1024 * 1024)?;
         let envelope: PublicationEnvelope = serde_json::from_slice(&bytes)
             .map_err(|error| WebApplicationStoreError::CorruptStore(error.to_string()))?;
@@ -407,7 +403,9 @@ impl DurableWebApplicationStore {
             || snapshot.page_id != page_id
             || snapshot.publication_revision != pointer.publication_revision
             || snapshot.sha256 != pointer.snapshot_sha256
-            || !snapshot.verify().map_err(WebApplicationStoreError::InvalidDocument)?
+            || !snapshot
+                .verify()
+                .map_err(WebApplicationStoreError::InvalidDocument)?
         {
             return Err(WebApplicationStoreError::CorruptStore(
                 "published snapshot identity or digest mismatch".into(),
@@ -447,7 +445,10 @@ impl DurableWebApplicationStore {
             || target.snapshot.station_id != station_id
             || target.snapshot.page_id != page_id
             || target.snapshot.publication_revision != target_revision
-            || !target.snapshot.verify().map_err(WebApplicationStoreError::InvalidDocument)?
+            || !target
+                .snapshot
+                .verify()
+                .map_err(WebApplicationStoreError::InvalidDocument)?
         {
             return Err(WebApplicationStoreError::CorruptStore(
                 "rollback target snapshot is invalid".into(),
@@ -628,27 +629,39 @@ fn replace_file(source: &Path, target: &Path) -> Result<(), WebApplicationStoreE
             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
         )
     };
-    if ok == 0 { Err(io_error(std::io::Error::last_os_error())) } else { Ok(()) }
+    if ok == 0 {
+        Err(io_error(std::io::Error::last_os_error()))
+    } else {
+        Ok(())
+    }
 }
 #[cfg(not(any(unix, windows)))]
 fn replace_file(_source: &Path, _target: &Path) -> Result<(), WebApplicationStoreError> {
-    Err(WebApplicationStoreError::Io("atomic replace unsupported".into()))
+    Err(WebApplicationStoreError::Io(
+        "atomic replace unsupported".into(),
+    ))
 }
 #[cfg(unix)]
 fn sync_directory(path: &Path) -> Result<(), WebApplicationStoreError> {
-    File::open(path).and_then(|directory| directory.sync_all()).map_err(io_error)
+    File::open(path)
+        .and_then(|directory| directory.sync_all())
+        .map_err(io_error)
 }
 #[cfg(windows)]
-fn sync_directory(_path: &Path) -> Result<(), WebApplicationStoreError> { Ok(()) }
+fn sync_directory(_path: &Path) -> Result<(), WebApplicationStoreError> {
+    Ok(())
+}
 #[cfg(not(any(unix, windows)))]
-fn sync_directory(_path: &Path) -> Result<(), WebApplicationStoreError> { Ok(()) }
+fn sync_directory(_path: &Path) -> Result<(), WebApplicationStoreError> {
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::web_application::{
-        PageElement, PageElementKind, PageValidationContext, WebApplicationDocument,
-        WebPageNode, WebPageNodeKind, WEB_APPLICATION_SCHEMA_VERSION,
+        PageElement, PageElementKind, PageValidationContext, WebApplicationDocument, WebPageNode,
+        WebPageNodeKind, WEB_APPLICATION_SCHEMA_VERSION,
     };
     use std::collections::BTreeSet;
 
@@ -712,12 +725,22 @@ mod tests {
     fn creates_loads_and_advances_immutable_revision_history() {
         let temp = tempfile::tempdir().unwrap();
         let store = DurableWebApplicationStore::open(temp.path()).unwrap();
-        let created = store.create(document(1, "Overview"), "engineer-1", &context()).unwrap();
+        let created = store
+            .create(document(1, "Overview"), "engineer-1", &context())
+            .unwrap();
         assert_eq!(created.revision, 1);
-        assert_eq!(store.load("station-1", &context()).unwrap(), document(1, "Overview"));
-        let saved = store.save(document(2, "Updated"), 1, "engineer-1", &context()).unwrap();
+        assert_eq!(
+            store.load("station-1", &context()).unwrap(),
+            document(1, "Overview")
+        );
+        let saved = store
+            .save(document(2, "Updated"), 1, "engineer-1", &context())
+            .unwrap();
         assert_eq!(saved.parent_revision, Some(1));
-        assert_eq!(store.load("station-1", &context()).unwrap(), document(2, "Updated"));
+        assert_eq!(
+            store.load("station-1", &context()).unwrap(),
+            document(2, "Updated")
+        );
         assert!(store.revision_path("station-1", 1).exists());
         assert!(store.revision_path("station-1", 2).exists());
     }
@@ -726,10 +749,15 @@ mod tests {
     fn compare_and_swap_rejects_stale_editor() {
         let temp = tempfile::tempdir().unwrap();
         let store = DurableWebApplicationStore::open(temp.path()).unwrap();
-        store.create(document(1, "Overview"), "engineer-1", &context()).unwrap();
+        store
+            .create(document(1, "Overview"), "engineer-1", &context())
+            .unwrap();
         assert_eq!(
             store.save(document(2, "Lost update"), 0, "engineer-2", &context()),
-            Err(WebApplicationStoreError::Conflict { expected: 0, actual: 1 })
+            Err(WebApplicationStoreError::Conflict {
+                expected: 0,
+                actual: 1
+            })
         );
     }
 
@@ -750,15 +778,12 @@ mod tests {
     fn publishes_immutable_snapshot_and_resolves_current_revision() {
         let temp = tempfile::tempdir().unwrap();
         let store = DurableWebApplicationStore::open(temp.path()).unwrap();
-        let page = document(1, "Operator Overview").nodes[1].page.clone().unwrap();
-        let snapshot = PublishedPageSnapshot::build(
-            "station-1",
-            "page-1",
-            1,
-            1,
-            page,
-            vec![],
-        ).unwrap();
+        let page = document(1, "Operator Overview").nodes[1]
+            .page
+            .clone()
+            .unwrap();
+        let snapshot =
+            PublishedPageSnapshot::build("station-1", "page-1", 1, 1, page, vec![]).unwrap();
         let pointer = store.publish(snapshot, 0, "engineer-1").unwrap();
         assert_eq!(pointer.publication_revision, 1);
         let resolved = store.resolve_published("station-1", "page-1").unwrap();
@@ -777,16 +802,21 @@ mod tests {
             1,
             document(1, "First").nodes[1].page.clone().unwrap(),
             vec![],
-        ).unwrap();
+        )
+        .unwrap();
         store.publish(first, 0, "engineer-1").unwrap();
 
-        let disabled = store.unpublish("station-1", "page-1", 1, "engineer-1").unwrap();
+        let disabled = store
+            .unpublish("station-1", "page-1", 1, "engineer-1")
+            .unwrap();
         assert_eq!(disabled.publication_revision, 1);
         assert!(matches!(
             store.resolve_published("station-1", "page-1"),
             Err(WebApplicationStoreError::NotFound(_))
         ));
-        assert!(store.publication_revision_path("station-1", "page-1", 1).exists());
+        assert!(store
+            .publication_revision_path("station-1", "page-1", 1)
+            .exists());
 
         let second = PublishedPageSnapshot::build(
             "station-1",
@@ -795,10 +825,15 @@ mod tests {
             1,
             document(1, "Republished").nodes[1].page.clone().unwrap(),
             vec![],
-        ).unwrap();
+        )
+        .unwrap();
         store.publish(second, 1, "engineer-2").unwrap();
         assert_eq!(
-            store.resolve_published("station-1", "page-1").unwrap().page.title,
+            store
+                .resolve_published("station-1", "page-1")
+                .unwrap()
+                .page
+                .title,
             "Republished"
         );
     }
@@ -814,14 +849,22 @@ mod tests {
             1,
             document(1, "First").nodes[1].page.clone().unwrap(),
             vec![],
-        ).unwrap();
+        )
+        .unwrap();
         store.publish(first, 0, "engineer-1").unwrap();
         assert_eq!(
             store.unpublish("station-1", "page-1", 0, "engineer-2"),
-            Err(WebApplicationStoreError::Conflict { expected: 0, actual: 1 })
+            Err(WebApplicationStoreError::Conflict {
+                expected: 0,
+                actual: 1
+            })
         );
         assert_eq!(
-            store.resolve_published("station-1", "page-1").unwrap().page.title,
+            store
+                .resolve_published("station-1", "page-1")
+                .unwrap()
+                .page
+                .title,
             "First"
         );
     }
@@ -837,7 +880,8 @@ mod tests {
             1,
             document(1, "First").nodes[1].page.clone().unwrap(),
             vec![],
-        ).unwrap();
+        )
+        .unwrap();
         store.publish(first, 0, "engineer-1").unwrap();
         let second = PublishedPageSnapshot::build(
             "station-1",
@@ -846,23 +890,25 @@ mod tests {
             2,
             document(2, "Second").nodes[1].page.clone().unwrap(),
             vec![],
-        ).unwrap();
+        )
+        .unwrap();
         store.publish(second, 1, "engineer-1").unwrap();
 
-        let rollback = store.rollback_publication(
-            "station-1",
-            "page-1",
-            1,
-            2,
-            "engineer-2",
-        ).unwrap();
+        let rollback = store
+            .rollback_publication("station-1", "page-1", 1, 2, "engineer-2")
+            .unwrap();
         assert_eq!(rollback.publication_revision, 3);
         let resolved = store.resolve_published("station-1", "page-1").unwrap();
         assert_eq!(resolved.publication_revision, 3);
         assert_eq!(resolved.page.title, "First");
-        assert!(store.publication_revision_path("station-1", "page-1", 1).exists());
-        assert!(store.publication_revision_path("station-1", "page-1", 2).exists());
-        assert!(store.publication_revision_path("station-1", "page-1", 3).exists());
+        assert!(store
+            .publication_revision_path("station-1", "page-1", 1)
+            .exists());
+        assert!(store
+            .publication_revision_path("station-1", "page-1", 2)
+            .exists());
+        assert!(store
+            .publication_revision_path("station-1", "page-1", 3)
+            .exists());
     }
-
 }

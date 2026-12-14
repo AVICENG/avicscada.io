@@ -44,6 +44,19 @@ typedef struct {
     uint16_t individual_address;
 } avic_knx_connect_response;
 
+/* KNXnet/IP Core Search Response fields used by Niagara's Learn table. */
+typedef struct {
+    avic_knx_hpai control_endpoint;
+    uint8_t medium;
+    uint8_t status;
+    uint16_t individual_address;
+    uint16_t project_installation_id;
+    uint8_t serial_number[6];
+    uint8_t routing_multicast_address[4];
+    uint8_t mac_address[6];
+    char friendly_name[31];
+} avic_knx_search_response;
+
 typedef struct {
     uint8_t channel_id;
     uint8_t sequence;
@@ -83,6 +96,10 @@ avic_knx_status avic_knxnetip_encode(uint16_t service_type,
                                       size_t *written);
 avic_knx_status avic_knx_connect_request_encode(const uint8_t local_ip[4], uint16_t local_port,
                                                 uint8_t *output, size_t capacity, size_t *written);
+avic_knx_status avic_knx_search_request_encode(const uint8_t multicast_ip[4], uint16_t local_port,
+                                                 uint8_t *output, size_t capacity, size_t *written);
+avic_knx_status avic_knx_search_response_decode(const uint8_t *datagram, size_t length,
+                                                 avic_knx_search_response *response);
 avic_knx_status avic_knx_connect_response_decode(const uint8_t *datagram, size_t length,
                                                   avic_knx_connect_response *response);
 avic_knx_status avic_knx_tunneling_decode(const uint8_t *datagram, size_t length,

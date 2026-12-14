@@ -8,18 +8,26 @@
 
 #[cfg(test)]
 use crate::durable_project_store::DurableProjectStore;
-use crate::durable_project_store::{DurableProjectStoreError, ProjectStationSnapshot};
+use crate::durable_project_store::DurableProjectStoreError;
+use crate::modbus_profile_contract::ModbusDriverProfileDocument;
+use crate::snmp_profile_contract::SnmpDriverProfileDocument;
+use crate::station_tree_api::{
+    breadcrumbs_with_station_web_applications_protocol_profiles_and_services,
+    children_with_station_web_applications_protocol_profiles_and_services,
+    search_with_station_web_applications_protocol_profiles_and_services,
+};
 use crate::transactional_engineering_store::{
     EngineeringSnapshotStoreError, TransactionalEngineeringStore,
 };
-use crate::tree_api::{
-    breadcrumbs_with_station_resources, children_with_station_resources,
-    search_with_station_resources, TreeError, TreeNode, TreePage, TreeQuery,
-};
+use crate::tree_api::{TreeError, TreeNode, TreePage, TreeQuery};
 use crate::{
+    project_model::SystemProject,
     station_model::{DriverInstance, DriverManifest, Network, Point, PointOwner},
+    web_application::{PageValidationContext, WebApplicationDocument},
+    web_application_store::WebApplicationStoreError,
     BlockTypeRegistry,
 };
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineeringTreeReadError {
@@ -48,7 +56,20 @@ pub struct StationDriverDetails {
     pub network: Network,
     pub driver: DriverInstance,
     pub manifest: Option<DriverManifest>,
+    /// Exact Niagara component types represented by this configured driver.
+    /// These are resolved from the persisted protocol profile, never inferred
+    /// from a translated tree label or protocol name alone.
+    pub manager_target_component_types: Vec<String>,
     pub points: Vec<Point>,
+}
+
+#[derive(Clone, Debug)]
+struct LoadedEngineeringTreeSnapshot {
+    project: SystemProject,
+    station_documents: Vec<crate::station_model::StationDomainDocument>,
+    modbus_profiles: Vec<ModbusDriverProfileDocument>,
+    snmp_profiles: Vec<SnmpDriverProfileDocument>,
+    station_services: Vec<crate::station_service_model::StationServicesDocument>,
 }
 
 #[derive(Clone, Debug)]
@@ -90,12 +111,21 @@ impl EngineeringTreeReadService {
     fn load_snapshot(
         &self,
         project_id: &str,
-    ) -> Result<ProjectStationSnapshot, EngineeringTreeReadError> {
+    ) -> Result<LoadedEngineeringTreeSnapshot, EngineeringTreeReadError> {
         match &self.store {
             #[cfg(test)]
-            EngineeringTreeStore::Legacy(store) => store
-                .load_project_station_snapshot(project_id, &self.registry)
-                .map_err(EngineeringTreeReadError::Store),
+            EngineeringTreeStore::Legacy(store) => {
+                let snapshot = store
+                    .load_project_station_snapshot(project_id, &self.registry)
+                    .map_err(EngineeringTreeReadError::Store)?;
+                Ok(LoadedEngineeringTreeSnapshot {
+                    project: snapshot.project,
+                    station_documents: snapshot.station_documents,
+                    modbus_profiles: vec![],
+                    snmp_profiles: vec![],
+                    station_services: vec![],
+                })
+            }
             EngineeringTreeStore::Transactional(store) => {
                 let current = store.load_current(&self.registry).map_err(
                     |error: EngineeringSnapshotStoreError| {
@@ -112,12 +142,102 @@ impl EngineeringTreeReadService {
                         DurableProjectStoreError::NotFound(project_id.to_owned()),
                     ));
                 }
-                Ok(ProjectStationSnapshot {
+                Ok(LoadedEngineeringTreeSnapshot {
                     project: snapshot.project,
                     station_documents: snapshot.stations,
+                    modbus_profiles: snapshot.modbus_profiles,
+                    snmp_profiles: snapshot.snmp_profiles,
+                    station_services: snapshot.station_services,
                 })
             }
         }
+    }
+
+    /// Load station-scoped Web Application documents under the same project lock.
+    /// Point references are validated against the committed Station snapshot.
+    /// Graphic/asset references remain unavailable until their canonical stores are connected.
+    fn load_web_applications(
+        &self,
+        snapshot: &LoadedEngineeringTreeSnapshot,
+    ) -> Result<Vec<(WebApplicationDocument, PageValidationContext)>, EngineeringTreeReadError>
+    {
+        let store = match &self.store {
+            EngineeringTreeStore::Transactional(store) => store
+                .web_application_store()
+                .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?,
+            #[cfg(test)]
+            EngineeringTreeStore::Legacy(_) => return Ok(vec![]),
+        };
+
+        let mut counts = BTreeMap::<&str, usize>::new();
+        for document in &snapshot.station_documents {
+            for station in &document.stations {
+                *counts.entry(station.id.as_str()).or_default() += 1;
+            }
+        }
+
+        let mut loaded = Vec::new();
+        let mut visited = BTreeSet::new();
+        for document in &snapshot.station_documents {
+            for station in &document.stations {
+                if !visited.insert(station.id.as_str()) {
+                    continue;
+                }
+                let context = PageValidationContext {
+                    station_id: station.id.clone(),
+                    point_ids: station
+                        .points
+                        .iter()
+                        .map(|point| point.id.clone())
+                        .collect(),
+                    graphic_document_ids: BTreeSet::new(),
+                    asset_ids: BTreeSet::new(),
+                };
+                match store.load(&station.id, &context) {
+                    Ok(web_document) => {
+                        if counts.get(station.id.as_str()).copied().unwrap_or_default() != 1 {
+                            return Err(EngineeringTreeReadError::Transactional(format!(
+                                "Web Application station id is ambiguous: {}",
+                                station.id
+                            )));
+                        }
+                        loaded.push((web_document, context));
+                    }
+                    Err(WebApplicationStoreError::NotFound(_)) => {}
+                    Err(error) => {
+                        return Err(EngineeringTreeReadError::Transactional(format!(
+                            "{error:?}"
+                        )));
+                    }
+                }
+            }
+        }
+
+        // Optimistic snapshot fence: if Project or Station changed while the
+        // separately stored page document was being read, reject the mixed view.
+        let transactional = match &self.store {
+            EngineeringTreeStore::Transactional(store) => Some(store),
+            #[cfg(test)]
+            EngineeringTreeStore::Legacy(_) => None,
+        };
+        if let Some(transactional) = transactional {
+            let current = transactional
+                .load_current(&self.registry)
+                .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?;
+            let Some((_generation, current, _actor)) = current else {
+                return Err(EngineeringTreeReadError::Transactional(
+                    "engineering snapshot disappeared while loading Web Applications".into(),
+                ));
+            };
+            if current.project != snapshot.project || current.stations != snapshot.station_documents
+            {
+                return Err(EngineeringTreeReadError::Transactional(
+                    "Project/Station snapshot changed while loading Web Applications".into(),
+                ));
+            }
+        }
+
+        Ok(loaded)
     }
 
     /// Return a bounded page of direct children from one persisted snapshot.
@@ -127,8 +247,17 @@ impl EngineeringTreeReadService {
         query: &TreeQuery,
     ) -> Result<TreePage, EngineeringTreeReadError> {
         let snapshot = self.load_snapshot(project_id)?;
-        children_with_station_resources(&snapshot.project, &snapshot.station_documents, query)
-            .map_err(EngineeringTreeReadError::Projection)
+        let web_applications = self.load_web_applications(&snapshot)?;
+        children_with_station_web_applications_protocol_profiles_and_services(
+            &snapshot.project,
+            &snapshot.station_documents,
+            &web_applications,
+            &snapshot.modbus_profiles,
+            &snapshot.snmp_profiles,
+            &snapshot.station_services,
+            query,
+        )
+        .map_err(EngineeringTreeReadError::Projection)
     }
 
     /// Search canonical Project and Station configuration from one snapshot.
@@ -139,8 +268,18 @@ impl EngineeringTreeReadService {
         limit: usize,
     ) -> Result<Vec<TreeNode>, EngineeringTreeReadError> {
         let snapshot = self.load_snapshot(project_id)?;
-        search_with_station_resources(&snapshot.project, &snapshot.station_documents, text, limit)
-            .map_err(EngineeringTreeReadError::Projection)
+        let web_applications = self.load_web_applications(&snapshot)?;
+        search_with_station_web_applications_protocol_profiles_and_services(
+            &snapshot.project,
+            &snapshot.station_documents,
+            &web_applications,
+            &snapshot.modbus_profiles,
+            &snapshot.snmp_profiles,
+            &snapshot.station_services,
+            text,
+            limit,
+        )
+        .map_err(EngineeringTreeReadError::Projection)
     }
 
     /// Resolve the canonical configured Point catalog for one Station.
@@ -225,6 +364,24 @@ impl EngineeringTreeReadService {
         let manifest = document.driver_catalog.iter().find(|manifest| {
             manifest.id == driver.manifest_id && manifest.version == driver.manifest_version
         });
+        let modbus_profile = snapshot.modbus_profiles.iter().find(|profile| {
+            profile.project_id == project_id
+                && profile.application_id == application_id
+                && profile.station_id == station_id
+                && profile.driver_id == driver_id
+        });
+        let manager_target_component_types = manifest
+            .map(|manifest| {
+                crate::niagara_manager_contract::driver_manager_target_component_types(
+                    &manifest.protocol.0,
+                    modbus_profile.map(|profile| &profile.profile),
+                    Some(driver.transport.kind()),
+                )
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+            })
+            .unwrap_or_default();
         Ok(Some(StationDriverDetails {
             project_id: document.project_id.clone(),
             application_id: document.application_id.clone(),
@@ -234,6 +391,7 @@ impl EngineeringTreeReadService {
             network: network.clone(),
             driver: driver.clone(),
             manifest: manifest.cloned(),
+            manager_target_component_types,
             points: station
                 .points
                 .iter()
@@ -259,8 +417,17 @@ impl EngineeringTreeReadService {
         node_id: &str,
     ) -> Result<Vec<TreeNode>, EngineeringTreeReadError> {
         let snapshot = self.load_snapshot(project_id)?;
-        breadcrumbs_with_station_resources(&snapshot.project, &snapshot.station_documents, node_id)
-            .map_err(EngineeringTreeReadError::Projection)
+        let web_applications = self.load_web_applications(&snapshot)?;
+        breadcrumbs_with_station_web_applications_protocol_profiles_and_services(
+            &snapshot.project,
+            &snapshot.station_documents,
+            &web_applications,
+            &snapshot.modbus_profiles,
+            &snapshot.snmp_profiles,
+            &snapshot.station_services,
+            node_id,
+        )
+        .map_err(EngineeringTreeReadError::Projection)
     }
 }
 
@@ -279,6 +446,11 @@ mod tests {
         },
         transactional_engineering_store::EngineeringConfigurationSnapshot,
         tree_api::{TreeNodeKind, DEFAULT_PAGE_SIZE},
+        web_application::{
+            PageDocument, PageElement, PageElementKind, PageValidationContext,
+            WebApplicationDocument, WebPageNode, WebPageNodeKind, WEB_APPLICATION_SCHEMA_VERSION,
+        },
+        web_application_store::DurableWebApplicationStore,
         FbdGraph,
     };
     use std::path::PathBuf;
@@ -363,6 +535,9 @@ mod tests {
                     project,
                     stations: vec![station_fixture()],
                     bindings: vec![],
+                    modbus_profiles: vec![],
+                    snmp_profiles: vec![],
+                    station_services: vec![],
                 },
                 "engineer-a",
                 &registry,
@@ -396,6 +571,138 @@ mod tests {
                 .point_ids,
             vec!["space.temp"]
         );
+        drop(service);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn read_service_projects_persisted_web_pages_under_station_graphics() {
+        let (registry, project, root) = fixture();
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit(
+                "transaction-web-pages",
+                None,
+                &EngineeringConfigurationSnapshot {
+                    project,
+                    stations: vec![station_fixture()],
+                    bindings: vec![],
+                    modbus_profiles: vec![],
+                    snmp_profiles: vec![],
+                    station_services: vec![],
+                },
+                "engineer-a",
+                &registry,
+            )
+            .unwrap();
+
+        let web_store = DurableWebApplicationStore::open(&root).unwrap();
+        let context = PageValidationContext {
+            station_id: "station-a".into(),
+            point_ids: ["space.temp".to_owned()].into_iter().collect(),
+            graphic_document_ids: BTreeSet::new(),
+            asset_ids: BTreeSet::new(),
+        };
+        let document = WebApplicationDocument {
+            schema_version: WEB_APPLICATION_SCHEMA_VERSION,
+            station_id: "station-a".into(),
+            revision: 1,
+            nodes: vec![
+                WebPageNode {
+                    id: "operator-site".into(),
+                    station_id: "station-a".into(),
+                    parent_id: None,
+                    kind: WebPageNodeKind::Site,
+                    name: "Operator Site".into(),
+                    slug: None,
+                    revision: 1,
+                    page: None,
+                },
+                WebPageNode {
+                    id: "ahu-overview".into(),
+                    station_id: "station-a".into(),
+                    parent_id: Some("operator-site".into()),
+                    kind: WebPageNodeKind::Page,
+                    name: "AHU Overview".into(),
+                    slug: Some("ahu-overview".into()),
+                    revision: 1,
+                    page: Some(PageDocument {
+                        title: "AHU Overview".into(),
+                        width: 1280,
+                        height: 720,
+                        elements: vec![PageElement {
+                            id: "space-temperature".into(),
+                            kind: PageElementKind::PointValue,
+                            x: 16,
+                            y: 16,
+                            width: 180,
+                            height: 40,
+                            text: None,
+                            point_id: Some("space.temp".into()),
+                            graphic_document_id: None,
+                            asset_id: None,
+                            href: None,
+                        }],
+                        graphic_document_ids: vec![],
+                    }),
+                },
+            ],
+        };
+        web_store.create(document, "engineer-a", &context).unwrap();
+
+        let service = EngineeringTreeReadService::new_transactional(store, registry);
+        let station_id = "application/scada-app/station/station-a";
+        let graphics = service
+            .children(
+                "site-a",
+                &TreeQuery {
+                    parent_id: station_id.into(),
+                    offset: 0,
+                    limit: DEFAULT_PAGE_SIZE,
+                },
+            )
+            .unwrap();
+        assert!(graphics
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::GraphicsFolder));
+
+        let graphics_id = format!("{station_id}/graphics");
+        let site = service
+            .children(
+                "site-a",
+                &TreeQuery {
+                    parent_id: graphics_id,
+                    offset: 0,
+                    limit: DEFAULT_PAGE_SIZE,
+                },
+            )
+            .unwrap();
+        assert_eq!(site.nodes.len(), 1);
+        assert_eq!(site.nodes[0].kind, TreeNodeKind::WebSite);
+
+        let page = service
+            .children(
+                "site-a",
+                &TreeQuery {
+                    parent_id: site.nodes[0].node_id.clone(),
+                    offset: 0,
+                    limit: DEFAULT_PAGE_SIZE,
+                },
+            )
+            .unwrap();
+        assert_eq!(page.nodes.len(), 1);
+        assert_eq!(page.nodes[0].kind, TreeNodeKind::WebPage);
+        assert_eq!(page.nodes[0].display_name, "AHU Overview");
+        assert_eq!(
+            service.search("site-a", "AHU Overview", 20).unwrap()[0].kind,
+            TreeNodeKind::WebPage
+        );
+        let breadcrumbs = service
+            .breadcrumbs("site-a", &page.nodes[0].node_id)
+            .unwrap();
+        assert_eq!(breadcrumbs.last().unwrap().kind, TreeNodeKind::WebPage);
+
         drop(service);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -576,6 +883,10 @@ mod tests {
             }
         );
         assert_eq!(details.driver.devices[0].protocol_address, "device:1001");
+        assert_eq!(
+            details.manager_target_component_types,
+            vec!["bacnet:BacnetNetwork"]
+        );
         assert_eq!(details.points.len(), 1);
         assert_eq!(
             details.points[0].owner,

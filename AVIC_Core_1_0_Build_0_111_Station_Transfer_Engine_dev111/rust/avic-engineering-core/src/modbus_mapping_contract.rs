@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const MODBUS_MAPPING_SCHEMA_VERSION: u16 = 1;
 pub const MAX_MODBUS_MAPPINGS: usize = 100_000;
 pub const MAX_MODBUS_PDU_ADDRESS: u16 = 65_535;
+pub const MODBUS_POINT_MAPPING_PREFIX: &str = "modbus-point:v1:";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -137,6 +138,9 @@ pub enum ModbusMappingError {
     UnsupportedSchemaVersion,
     TooManyMappings,
     InvalidPointId,
+    PointNotFound,
+    PointOwnedByDifferentDriver,
+    PointTypeMismatch,
     DuplicatePointId,
     InvalidUnitId,
     BitSliceRequiresRegister,
@@ -153,7 +157,85 @@ pub enum ModbusMappingError {
     NonFiniteDecodedValue,
 }
 
+impl ModbusPointMapping {
+    /// Persist the complete typed physical mapping inside the canonical
+    /// Station Point source_binding field using an explicit version prefix.
+    pub fn encode_source_binding(&self) -> Result<String, ModbusMappingError> {
+        ModbusMappingContract {
+            schema_version: MODBUS_MAPPING_SCHEMA_VERSION,
+            mappings: vec![self.clone()],
+        }
+        .validate()?;
+        let json = serde_json::to_string(self).map_err(|_| ModbusMappingError::InvalidPointId)?;
+        Ok(format!("{MODBUS_POINT_MAPPING_PREFIX}{json}"))
+    }
+
+    pub fn decode_source_binding(value: &str) -> Result<Self, ModbusMappingError> {
+        let json = value
+            .strip_prefix(MODBUS_POINT_MAPPING_PREFIX)
+            .ok_or(ModbusMappingError::InvalidPointId)?;
+        let mapping: Self =
+            serde_json::from_str(json).map_err(|_| ModbusMappingError::InvalidPointId)?;
+        ModbusMappingContract {
+            schema_version: MODBUS_MAPPING_SCHEMA_VERSION,
+            mappings: vec![mapping.clone()],
+        }
+        .validate()?;
+        Ok(mapping)
+    }
+}
+
 impl ModbusMappingContract {
+    /// Validate every physical mapping against the canonical Station Point set.
+    /// The caller must pass the driver that owns this mapping resource; mappings
+    /// cannot bind points belonging to another protocol driver.
+    pub fn validate_against_station(
+        &self,
+        points: &[crate::station_model::Point],
+        expected_driver_id: &str,
+    ) -> Result<(), ModbusMappingError> {
+        self.validate()?;
+        if expected_driver_id.trim().is_empty() || expected_driver_id.len() > 128 {
+            return Err(ModbusMappingError::InvalidPointId);
+        }
+        for mapping in &self.mappings {
+            let point = points
+                .iter()
+                .find(|point| point.id == mapping.point_id)
+                .ok_or(ModbusMappingError::PointNotFound)?;
+            match &point.owner {
+                crate::station_model::PointOwner::Physical { driver_id, .. }
+                    if driver_id == expected_driver_id => {}
+                _ => return Err(ModbusMappingError::PointOwnedByDifferentDriver),
+            }
+            let compatible = matches!(
+                (mapping.value_type, point.value_type.scalar),
+                (
+                    ModbusValueType::Bool,
+                    crate::station_model::ScalarType::Bool
+                ) | (ModbusValueType::U16, crate::station_model::ScalarType::U32)
+                    | (ModbusValueType::I16, crate::station_model::ScalarType::I32)
+                    | (ModbusValueType::U32, crate::station_model::ScalarType::U32)
+                    | (ModbusValueType::I32, crate::station_model::ScalarType::I32)
+                    | (ModbusValueType::F32, crate::station_model::ScalarType::F32)
+                    | (ModbusValueType::U64, crate::station_model::ScalarType::U64)
+                    | (ModbusValueType::I64, crate::station_model::ScalarType::I64)
+                    | (ModbusValueType::F64, crate::station_model::ScalarType::F64)
+            );
+            if !compatible {
+                return Err(ModbusMappingError::PointTypeMismatch);
+            }
+            if mapping.bit_slice.is_some()
+                && !matches!(
+                    mapping.value_type,
+                    ModbusValueType::Bool | ModbusValueType::U16 | ModbusValueType::I16
+                )
+            {
+                return Err(ModbusMappingError::InvalidBitSlice);
+            }
+        }
+        Ok(())
+    }
     pub fn validate(&self) -> Result<(), ModbusMappingError> {
         if self.schema_version != MODBUS_MAPPING_SCHEMA_VERSION {
             return Err(ModbusMappingError::UnsupportedSchemaVersion);
@@ -696,6 +778,20 @@ mod tests {
             }
             .validate(),
             Err(ModbusMappingError::NonFiniteConversion)
+        );
+    }
+
+    #[test]
+    fn versioned_source_binding_round_trips_and_rejects_unknown_prefix() {
+        let mapping = mapping(42, ModbusValueType::F32);
+        let encoded = mapping.encode_source_binding().unwrap();
+        assert_eq!(
+            ModbusPointMapping::decode_source_binding(&encoded).unwrap(),
+            mapping
+        );
+        assert_eq!(
+            ModbusPointMapping::decode_source_binding("raw-address:42"),
+            Err(ModbusMappingError::InvalidPointId)
         );
     }
 

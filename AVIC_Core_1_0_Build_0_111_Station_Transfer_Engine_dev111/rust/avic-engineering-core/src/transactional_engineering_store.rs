@@ -4,17 +4,24 @@
 //! aggregate is validated before commit and published as one manifest pointer.
 //! Legacy DurableProjectStore files remain readable during staged migration;
 //! they are not silently mixed with this store's committed generation.
+use crate::bacnet_point_binding_contract::BacnetPointBinding;
+use crate::modbus_mapping_contract::{
+    ModbusMappingContract, ModbusPointMapping, MODBUS_MAPPING_SCHEMA_VERSION,
+};
+use crate::modbus_profile_contract::ModbusDriverProfileDocument;
 use crate::point_binding_store::{FbdPointBinding, StationBindingDocument};
 use crate::point_dependency_index::{
     compile_station_application, PointDependencyIndex, PointDependencyIndexError,
     StationFbdCompileError,
 };
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
+use crate::snmp_profile_contract::SnmpDriverProfileDocument;
 use crate::station_model::{
     decode_station_document, encode_station_document, validate_station_write, Device,
     DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner, PointValueType,
     QualitySemantics, StationDomainDocument, StationWritePrecondition,
 };
+use crate::station_service_model::{validate_station_services, StationServicesDocument};
 use crate::transaction_manifest::{
     ResourceSnapshot, TransactionManifest, TransactionManifestStore, TransactionStoreError,
 };
@@ -26,6 +33,9 @@ use std::path::PathBuf;
 const SNAPSHOT_SCHEMA_VERSION: u16 = 1;
 const PROJECT_RESOURCE: &str = "project";
 const MAX_BINDINGS: usize = 100_000;
+const MAX_MODBUS_PROFILES: usize = 100_000;
+const MAX_SNMP_PROFILES: usize = 100_000;
+const MAX_STATION_SERVICES: usize = 100_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,6 +49,26 @@ pub struct EngineeringConfigurationSnapshot {
     pub project: SystemProject,
     pub stations: Vec<StationDomainDocument>,
     pub bindings: Vec<StationBindingDocument>,
+    /// Typed Modbus profile resources, committed in the same generation as
+    /// Station/Points and FBD bindings.
+    pub modbus_profiles: Vec<ModbusDriverProfileDocument>,
+    /// Typed SNMP profiles, atomically committed with their Station and Driver.
+    pub snmp_profiles: Vec<SnmpDriverProfileDocument>,
+    /// Station-scoped History and Schedule configuration resources, committed
+    /// atomically with the Station and its other engineering resources.
+    pub station_services: Vec<StationServicesDocument>,
+}
+
+/// Revision-fenced Station History/Schedule update request.
+#[derive(Clone, Debug)]
+pub struct StationServicesWrite {
+    pub transaction_id: String,
+    pub expected_generation: String,
+    pub project_id: String,
+    pub application_id: String,
+    pub expected_service_revision: Option<u64>,
+    pub services: StationServicesDocument,
+    pub actor: String,
 }
 
 /// FBD compilation result derived from one immutable committed snapshot.
@@ -70,6 +100,10 @@ pub enum EngineeringSnapshotStoreError {
     Transaction(TransactionStoreError),
     MissingResource(String),
     CorruptSnapshot(String),
+    ServiceRevisionConflict {
+        expected: Option<u64>,
+        actual: Option<u64>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -138,13 +172,26 @@ pub struct DiscoveryInboxBatch {
 #[derive(Clone, Debug)]
 pub struct TransactionalEngineeringStore {
     inner: TransactionManifestStore,
+    root: PathBuf,
 }
 
 impl TransactionalEngineeringStore {
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, EngineeringSnapshotStoreError> {
-        let inner = TransactionManifestStore::open(root)
+        let root = root.into();
+        let inner = TransactionManifestStore::open(root.clone())
             .map_err(EngineeringSnapshotStoreError::Transaction)?;
-        Ok(Self { inner })
+        Ok(Self { inner, root })
+    }
+
+    /// Open the Web Application store under the same root and project lock.
+    /// Page documents therefore share the station/project lock domain.
+    pub fn web_application_store(
+        &self,
+    ) -> Result<
+        crate::web_application_store::DurableWebApplicationStore,
+        crate::web_application_store::WebApplicationStoreError,
+    > {
+        crate::web_application_store::DurableWebApplicationStore::open(self.root.clone())
     }
 
     /// Validate and publish the complete engineering configuration as one
@@ -224,6 +271,85 @@ impl TransactionalEngineeringStore {
             ));
         }
         Ok(Some((manifest.transaction_id, snapshot, meta.actor)))
+    }
+
+    /// Create or update one Station's History/Schedule configuration inside
+    /// the authoritative Project/Station transaction generation. The expected
+    /// generation and service revision form a two-level compare-and-swap.
+    pub fn save_station_services(
+        &self,
+        write: StationServicesWrite,
+        registry: &BlockTypeRegistry,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        if write.actor.trim().is_empty() {
+            return Err(EngineeringSnapshotStoreError::InvalidActor);
+        }
+        let (generation, mut snapshot, _) = self.load_current(registry)?.ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "cannot save Station services before the first engineering generation".into(),
+            )
+        })?;
+        if generation != write.expected_generation
+            || snapshot.project.id != write.project_id
+            || write.services.project_id != write.project_id
+            || write.services.application_id != write.application_id
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station services generation or Project/Application scope conflict".into(),
+            ));
+        }
+        let station_document = snapshot
+            .stations
+            .iter()
+            .find(|document| {
+                document.project_id == write.project_id
+                    && document.application_id == write.application_id
+            })
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station services have no matching Station document".into(),
+                )
+            })?;
+        validate_station_services(station_document, &write.services).map_err(|error| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                "invalid Station History/Schedule configuration: {error:?}"
+            ))
+        })?;
+
+        let existing_index = snapshot.station_services.iter().position(|existing| {
+            existing.project_id == write.project_id
+                && existing.application_id == write.application_id
+                && existing.station_id == write.services.station_id
+        });
+        let actual_revision = existing_index.map(|index| snapshot.station_services[index].revision);
+        if actual_revision != write.expected_service_revision {
+            return Err(EngineeringSnapshotStoreError::ServiceRevisionConflict {
+                expected: write.expected_service_revision,
+                actual: actual_revision,
+            });
+        }
+        let expected_next_revision =
+            actual_revision.unwrap_or(0).checked_add(1).ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station services revision exhausted".into(),
+                )
+            })?;
+        if write.services.revision != expected_next_revision {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                "Station services revision must advance to {expected_next_revision}"
+            )));
+        }
+        match existing_index {
+            Some(index) => snapshot.station_services[index] = write.services,
+            None => snapshot.station_services.push(write.services),
+        }
+        self.commit(
+            &write.transaction_id,
+            Some(&generation),
+            &snapshot,
+            &write.actor,
+            registry,
+        )
     }
 
     /// Compile every Station execution context from exactly one committed
@@ -383,19 +509,58 @@ impl TransactionalEngineeringStore {
             if observation.source_driver_id != batch.driver_id
                 || observation.protocol.0 != batch.protocol
                 || !candidate_ids.insert(observation.id.as_str())
-                || document
-                    .discovery_inbox
-                    .iter()
-                    .any(|existing| existing.id == observation.id)
             {
                 return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                     "discovery observation has wrong source/protocol or duplicate identity".into(),
                 ));
             }
+
+            if let Some(existing) = document
+                .discovery_inbox
+                .iter()
+                .find(|existing| existing.id == observation.id)
+            {
+                if existing != observation {
+                    return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                        "discovery observation identity conflicts with existing inbox entry".into(),
+                    ));
+                }
+                continue;
+            }
+
+            if let Some(existing) = document.discovery_inbox.iter_mut().find(|existing| {
+                existing.source_driver_id == observation.source_driver_id
+                    && existing.protocol == observation.protocol
+                    && existing.protocol_address == observation.protocol_address
+            }) {
+                if existing.origin != observation.origin {
+                    return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                        "discovery observation origin conflicts with existing inbox entry".into(),
+                    ));
+                }
+                if observation.observed_at_unix_ms >= existing.observed_at_unix_ms {
+                    existing.observed_at_unix_ms = observation.observed_at_unix_ms;
+                    existing.confidence_basis_points = observation.confidence_basis_points;
+                }
+                for evidence in &observation.identity_evidence {
+                    if let Some(prior) = existing
+                        .identity_evidence
+                        .iter()
+                        .find(|prior| prior.id == evidence.id)
+                    {
+                        if prior != evidence {
+                            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                                "discovery identity evidence conflicts with existing entry".into(),
+                            ));
+                        }
+                    } else {
+                        existing.identity_evidence.push(evidence.clone());
+                    }
+                }
+            } else {
+                document.discovery_inbox.push(observation.clone());
+            }
         }
-        document
-            .discovery_inbox
-            .extend(batch.observations.iter().cloned());
         let expected_station_revision = station.revision;
         station.revision = station.revision.checked_add(1).ok_or_else(|| {
             EngineeringSnapshotStoreError::InvalidSnapshot("station revision overflow".into())
@@ -558,11 +723,47 @@ impl TransactionalEngineeringStore {
                 "observation protocol does not match selected driver manifest".into(),
             ));
         }
+        let observed_hardware_address = observation
+            .identity_evidence
+            .iter()
+            .find(|evidence| evidence.field == crate::station_model::IdentityField::HardwareAddress)
+            .map(|evidence| evidence.value.as_str());
+        let duplicate_hardware_address = observed_hardware_address.is_some_and(|address| {
+            driver.devices.iter().any(|device| {
+                device.protocol_address.rsplit("/mac/").next() == Some(address)
+                    || device.verified_identity.as_ref().is_some_and(|identity| {
+                        identity.evidence.iter().any(|evidence| {
+                            evidence.field == crate::station_model::IdentityField::HardwareAddress
+                                && evidence.value == address
+                        })
+                    })
+            })
+        });
+        let observed_bacnet_instance = observation
+            .identity_evidence
+            .iter()
+            .find(|evidence| {
+                evidence.field == crate::station_model::IdentityField::ObjectIdentifier
+            })
+            .and_then(|evidence| evidence.value.strip_prefix("device:"));
+        let duplicate_bacnet_object_id = observed_bacnet_instance.is_some_and(|instance| {
+            driver.devices.iter().any(|device| {
+                device.protocol_address.rsplit("/device-instance/").next() == Some(instance)
+                    || device.verified_identity.as_ref().is_some_and(|identity| {
+                        identity.evidence.iter().any(|evidence| {
+                            evidence.field == crate::station_model::IdentityField::ObjectIdentifier
+                                && evidence.value.strip_prefix("device:") == Some(instance)
+                        })
+                    })
+            })
+        });
         if driver.devices.iter().any(|item| {
             item.id == request.device_id || item.protocol_address == observation.protocol_address
-        }) {
+        }) || duplicate_hardware_address
+            || duplicate_bacnet_object_id
+        {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "device identity or protocol address already configured".into(),
+                "device identity, BACnet object identifier, KNX hardware address or protocol address already configured".into(),
             ));
         }
         driver.devices.push(Device {
@@ -576,6 +777,7 @@ impl TransactionalEngineeringStore {
         driver.revision = driver.revision.checked_add(1).ok_or_else(|| {
             EngineeringSnapshotStoreError::InvalidSnapshot("driver revision overflow".into())
         })?;
+        let committed_driver_revision = driver.revision;
         network.revision = network.revision.checked_add(1).ok_or_else(|| {
             EngineeringSnapshotStoreError::InvalidSnapshot("network revision overflow".into())
         })?;
@@ -619,6 +821,32 @@ impl TransactionalEngineeringStore {
             },
         )
         .map_err(|error| EngineeringSnapshotStoreError::Station(format!("{error:?}")))?;
+        for profile in snapshot.modbus_profiles.iter_mut().filter(|profile| {
+            profile.project_id == request.project_id
+                && profile.application_id == request.application_id
+                && profile.station_id == request.station_id
+                && profile.driver_id == request.driver_id
+        }) {
+            profile.driver_revision = committed_driver_revision;
+            profile.revision = profile.revision.checked_add(1).ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Modbus profile revision overflow".into(),
+                )
+            })?;
+        }
+        for profile in snapshot.snmp_profiles.iter_mut().filter(|profile| {
+            profile.project_id == request.project_id
+                && profile.application_id == request.application_id
+                && profile.station_id == request.station_id
+                && profile.driver_id == request.driver_id
+        }) {
+            profile.driver_revision = committed_driver_revision;
+            profile.revision = profile.revision.checked_add(1).ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "SNMP profile revision overflow".into(),
+                )
+            })?;
+        }
         self.commit(
             transaction_id,
             Some(&generation),
@@ -765,7 +993,7 @@ impl TransactionalEngineeringStore {
             }
         }
         for candidate in &batch.points {
-            station.points.push(Point {
+            let point = Point {
                 id: candidate.id.clone(),
                 name: candidate.name.clone(),
                 revision: 1,
@@ -779,7 +1007,50 @@ impl TransactionalEngineeringStore {
                     source_binding: candidate.source_binding.clone(),
                 },
                 quality_semantics: candidate.quality_semantics,
-            });
+            };
+            if batch.protocol.eq_ignore_ascii_case("bacnet") {
+                let binding =
+                    BacnetPointBinding::decode(&candidate.source_binding).map_err(|error| {
+                        EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                            "invalid BACnet point binding: {error:?}"
+                        ))
+                    })?;
+                binding
+                    .validate_for_point(
+                        &point,
+                        &batch.network_id,
+                        &batch.driver_id,
+                        &batch.device_id,
+                    )
+                    .map_err(|error| {
+                        EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                            "BACnet point binding does not match Station Point: {error:?}"
+                        ))
+                    })?;
+            } else if batch.protocol.eq_ignore_ascii_case("modbus") {
+                let mapping = ModbusPointMapping::decode_source_binding(&candidate.source_binding)
+                    .map_err(|error| {
+                        EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                            "invalid Modbus point mapping: {error:?}"
+                        ))
+                    })?;
+                if mapping.point_id != point.id {
+                    return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                        "Modbus mapping point id does not match candidate Point".into(),
+                    ));
+                }
+                ModbusMappingContract {
+                    schema_version: MODBUS_MAPPING_SCHEMA_VERSION,
+                    mappings: vec![mapping],
+                }
+                .validate_against_station(std::slice::from_ref(&point), &batch.driver_id)
+                .map_err(|error| {
+                    EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                        "Modbus mapping does not match Station Point: {error:?}"
+                    ))
+                })?;
+            }
+            station.points.push(point);
         }
         let expected_station_revision = station.revision;
         station.revision = station.revision.checked_add(1).ok_or_else(|| {
@@ -959,6 +1230,143 @@ fn encode_snapshot(
             .push(binding.clone());
     }
 
+    if snapshot.modbus_profiles.len() > MAX_MODBUS_PROFILES {
+        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+            "too many Modbus driver profiles".into(),
+        ));
+    }
+    let mut modbus_profile_keys = BTreeSet::new();
+    for profile in &snapshot.modbus_profiles {
+        if profile.project_id != snapshot.project.id {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Modbus profile belongs to a different Project".into(),
+            ));
+        }
+        let station_document = station_by_key
+            .get(&station_resource_id(
+                &profile.project_id,
+                &profile.application_id,
+            ))
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Modbus profile has no matching Station document".into(),
+                )
+            })?;
+        profile
+            .validate_against(station_document, &profile.station_id)
+            .map_err(|error| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                    "invalid Modbus profile {}: {error:?}",
+                    profile.driver_id
+                ))
+            })?;
+        let key = modbus_profile_resource_id(
+            &profile.project_id,
+            &profile.application_id,
+            &profile.station_id,
+            &profile.driver_id,
+        );
+        if !modbus_profile_keys.insert(key.clone()) {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "duplicate Modbus profile for Driver".into(),
+            ));
+        }
+        let bytes = serde_json::to_vec(profile)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        resources.push(ResourceSnapshot {
+            resource_id: key,
+            revision: profile.revision,
+            bytes,
+        });
+    }
+
+    if snapshot.station_services.len() > MAX_STATION_SERVICES {
+        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+            "too many Station History/Schedule service documents".into(),
+        ));
+    }
+    let mut station_service_keys = BTreeSet::new();
+    for services in &snapshot.station_services {
+        let station_key = station_resource_id(&services.project_id, &services.application_id);
+        let station_document = station_by_key.get(&station_key).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station services have no matching Station document".into(),
+            )
+        })?;
+        validate_station_services(station_document, services).map_err(|error| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                "invalid Station History/Schedule configuration: {error:?}"
+            ))
+        })?;
+        let key = station_services_resource_id(
+            &services.project_id,
+            &services.application_id,
+            &services.station_id,
+        );
+        if !station_service_keys.insert(key.clone()) {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "duplicate Station services resource".into(),
+            ));
+        }
+        let bytes = serde_json::to_vec(services)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        resources.push(ResourceSnapshot {
+            resource_id: key,
+            revision: services.revision,
+            bytes,
+        });
+    }
+
+    if snapshot.snmp_profiles.len() > MAX_SNMP_PROFILES {
+        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+            "too many SNMP driver profiles".into(),
+        ));
+    }
+    let mut snmp_profile_keys = BTreeSet::new();
+    for profile in &snapshot.snmp_profiles {
+        if profile.project_id != snapshot.project.id {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "SNMP profile belongs to a different Project".into(),
+            ));
+        }
+        let station_document = station_by_key
+            .get(&station_resource_id(
+                &profile.project_id,
+                &profile.application_id,
+            ))
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "SNMP profile has no matching Station document".into(),
+                )
+            })?;
+        profile
+            .validate_against(station_document, &profile.station_id)
+            .map_err(|error| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                    "invalid SNMP profile {}: {error:?}",
+                    profile.driver_id
+                ))
+            })?;
+        let key = snmp_profile_resource_id(
+            &profile.project_id,
+            &profile.application_id,
+            &profile.station_id,
+            &profile.driver_id,
+        );
+        if !snmp_profile_keys.insert(key.clone()) {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "duplicate SNMP profile for Driver".into(),
+            ));
+        }
+        let bytes = serde_json::to_vec(profile)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        resources.push(ResourceSnapshot {
+            resource_id: key,
+            revision: profile.revision,
+            bytes,
+        });
+    }
+
     // Rebuild reverse dependencies from the exact documents that will be
     // committed. This is the gate that prevents publishing stale references.
     for (_application_key, station_document) in station_by_key {
@@ -1011,6 +1419,9 @@ fn decode_snapshot(
 
     let mut stations = Vec::new();
     let mut bindings = Vec::new();
+    let mut modbus_profiles = Vec::new();
+    let mut snmp_profiles = Vec::new();
+    let mut station_services = Vec::new();
     for (key, resource) in &manifest.resources {
         if key.starts_with("station.") {
             let station = decode_station_document(&resource.bytes)
@@ -1041,12 +1452,71 @@ fn decode_snapshot(
                 ));
             }
             bindings.push(binding);
+        } else if key.starts_with("modbus-profile.") {
+            let profile: ModbusDriverProfileDocument = serde_json::from_slice(&resource.bytes)
+                .map_err(|error| {
+                    EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                })?;
+            if profile.revision != resource.revision
+                || key
+                    != &modbus_profile_resource_id(
+                        &profile.project_id,
+                        &profile.application_id,
+                        &profile.station_id,
+                        &profile.driver_id,
+                    )
+            {
+                return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                    "Modbus profile resource identity/revision mismatch".into(),
+                ));
+            }
+            modbus_profiles.push(profile);
+        } else if key.starts_with("station-services.") {
+            let services: StationServicesDocument = serde_json::from_slice(&resource.bytes)
+                .map_err(|error| {
+                    EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                })?;
+            if services.revision != resource.revision
+                || key
+                    != &station_services_resource_id(
+                        &services.project_id,
+                        &services.application_id,
+                        &services.station_id,
+                    )
+            {
+                return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                    "Station services resource identity/revision mismatch".into(),
+                ));
+            }
+            station_services.push(services);
+        } else if key.starts_with("snmp-profile.") {
+            let profile: SnmpDriverProfileDocument = serde_json::from_slice(&resource.bytes)
+                .map_err(|error| {
+                    EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                })?;
+            if profile.revision != resource.revision
+                || key
+                    != &snmp_profile_resource_id(
+                        &profile.project_id,
+                        &profile.application_id,
+                        &profile.station_id,
+                        &profile.driver_id,
+                    )
+            {
+                return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                    "SNMP profile resource identity/revision mismatch".into(),
+                ));
+            }
+            snmp_profiles.push(profile);
         }
     }
     let snapshot = EngineeringConfigurationSnapshot {
         project,
         stations,
         bindings,
+        modbus_profiles,
+        snmp_profiles,
+        station_services,
     };
     // Decode is not a trusted fast path: run the same full validation on read.
     encode_snapshot(&snapshot, "store-read-validation", registry)?;
@@ -1064,6 +1534,46 @@ fn binding_resource_id(project_id: &str, application_id: &str, station_id: &str)
         hex_id(station_id)
     )
 }
+fn station_services_resource_id(
+    project_id: &str,
+    application_id: &str,
+    station_id: &str,
+) -> String {
+    format!(
+        "station-services.{}.{}.{}",
+        hex_id(project_id),
+        hex_id(application_id),
+        hex_id(station_id)
+    )
+}
+fn modbus_profile_resource_id(
+    project_id: &str,
+    application_id: &str,
+    station_id: &str,
+    driver_id: &str,
+) -> String {
+    format!(
+        "modbus-profile.{}.{}.{}.{}",
+        hex_id(project_id),
+        hex_id(application_id),
+        hex_id(station_id),
+        hex_id(driver_id)
+    )
+}
+fn snmp_profile_resource_id(
+    project_id: &str,
+    application_id: &str,
+    station_id: &str,
+    driver_id: &str,
+) -> String {
+    format!(
+        "snmp-profile.{}.{}.{}.{}",
+        hex_id(project_id),
+        hex_id(application_id),
+        hex_id(station_id),
+        hex_id(driver_id)
+    )
+}
 fn hex_id(value: &str) -> String {
     let mut result = String::with_capacity(value.len() * 2);
     for byte in value.as_bytes() {
@@ -1076,6 +1586,11 @@ fn hex_id(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modbus_mapping_contract::RegisterSpace;
+    use crate::modbus_profile_contract::{
+        ModbusDriverProfile, ModbusDriverProfileDocument, ModbusRegisterRange,
+        MODBUS_PROFILE_SCHEMA_VERSION,
+    };
     use crate::point_binding_store::FbdPointBinding;
     use crate::project_model::{Application, ApplicationKind, ExecutionTarget};
     use crate::station_model::{
@@ -1219,6 +1734,9 @@ mod tests {
                 project,
                 stations: vec![station],
                 bindings: vec![binding],
+                modbus_profiles: vec![],
+                snmp_profiles: vec![],
+                station_services: vec![],
             },
             registry,
         )
@@ -1271,6 +1789,35 @@ mod tests {
         });
     }
 
+    fn add_snmp_device(snapshot: &mut EngineeringConfigurationSnapshot) {
+        add_modbus_device(snapshot);
+        snapshot.stations[0].driver_catalog[0].protocol = ProtocolId("snmp".into());
+        snapshot.stations[0].driver_catalog[0].id = "snmp-agent".into();
+        snapshot.stations[0].stations[0].networks[0].drivers[0].manifest_id = "snmp-agent".into();
+        snapshot.stations[0].stations[0].networks[0].drivers[0].name = "SNMP".into();
+    }
+
+    fn add_knx_device(snapshot: &mut EngineeringConfigurationSnapshot) {
+        add_modbus_device(snapshot);
+        snapshot.stations[0].driver_catalog[0].protocol = ProtocolId("knx".into());
+        snapshot.stations[0].driver_catalog[0].id = "knxnet-ip".into();
+        let driver = &mut snapshot.stations[0].stations[0].networks[0].drivers[0];
+        driver.manifest_id = "knxnet-ip".into();
+        driver.name = "KNXnet/IP".into();
+        driver.devices[0].protocol_address =
+            "192.0.2.10:3671/individual-address/0x1101/mac/aabbccddeeff".into();
+    }
+
+    fn add_bacnet_device(snapshot: &mut EngineeringConfigurationSnapshot) {
+        add_modbus_device(snapshot);
+        snapshot.stations[0].driver_catalog[0].protocol = ProtocolId("bacnet".into());
+        snapshot.stations[0].driver_catalog[0].id = "bacnet-ip".into();
+        let driver = &mut snapshot.stations[0].stations[0].networks[0].drivers[0];
+        driver.manifest_id = "bacnet-ip".into();
+        driver.name = "BACnet/IP".into();
+        driver.devices[0].protocol_address = "192.0.2.10:47808/device-instance/1234".into();
+    }
+
     fn modbus_acceptance(generation: &str) -> PhysicalPointAcceptanceBatch {
         PhysicalPointAcceptanceBatch {
             project_id: "p".into(),
@@ -1293,7 +1840,22 @@ mod tests {
                     dimension: UnitDimension::Temperature,
                     unit_code: "degC".into(),
                 },
-                source_binding: "holding_register:40001".into(),
+                source_binding: ModbusPointMapping {
+                    point_id: "modbus.holding.40001".into(),
+                    physical: crate::modbus_mapping_contract::PhysicalAddress {
+                        unit_id: 1,
+                        space: crate::modbus_mapping_contract::RegisterSpace::HoldingRegister,
+                        pdu_address: 0,
+                    },
+                    value_type: crate::modbus_mapping_contract::ModbusValueType::F64,
+                    byte_word_order: crate::modbus_mapping_contract::ByteWordOrder::BigEndian,
+                    bit_slice: None,
+                    scale: 1.0,
+                    offset: 0.0,
+                    poll_rate: crate::modbus_mapping_contract::PollRate::Normal,
+                }
+                .encode_source_binding()
+                .unwrap(),
                 quality_semantics: QualitySemantics::ReportedBySource,
             }],
         }
@@ -1336,15 +1898,21 @@ mod tests {
             .unwrap();
         assert_eq!(point.direction, PointDirection::Input);
         assert_eq!(point.access, PointAccess::ReadOnly);
-        assert_eq!(
-            point.owner,
-            PointOwner::Physical {
-                network_id: "network-1".into(),
-                driver_id: "driver-1".into(),
-                device_id: "device-1".into(),
-                source_binding: "holding_register:40001".into(),
-            }
-        );
+        let PointOwner::Physical {
+            network_id,
+            driver_id,
+            device_id,
+            source_binding,
+        } = &point.owner
+        else {
+            panic!("accepted Modbus point must retain a physical owner");
+        };
+        assert_eq!(network_id, "network-1");
+        assert_eq!(driver_id, "driver-1");
+        assert_eq!(device_id, "device-1");
+        let mapping = ModbusPointMapping::decode_source_binding(source_binding).unwrap();
+        assert_eq!(mapping.point_id, point.id);
+        assert_eq!(mapping.physical.pdu_address, 0);
 
         let tree = crate::engineering_tree_service::EngineeringTreeReadService::new_transactional(
             store.clone(),
@@ -1355,7 +1923,7 @@ mod tests {
                 "p",
                 &crate::tree_api::TreeQuery {
                     parent_id:
-                        "application/a/station/s/networks/network/network-1/driver/driver-1/device/device-1"
+                        "application/a/station/s/networks/network/network-1/driver/driver-1/device/device-1/points"
                             .into(),
                     offset: 0,
                     limit: crate::tree_api::DEFAULT_PAGE_SIZE,
@@ -1432,9 +2000,41 @@ mod tests {
         store
             .record_discovery_observations("generation-2", &batch, "engineer", &registry)
             .unwrap();
+
+        let repeated_observation = DiscoveryObservation {
+            id: "scan-device-2".into(),
+            source_driver_id: "driver-1".into(),
+            protocol: ProtocolId("modbus".into()),
+            protocol_address: "127.0.0.1:5020/unit/1".into(),
+            origin: crate::station_model::DeviceOrigin::Unknown,
+            observed_at_unix_ms: 1_800_000_001_000,
+            confidence_basis_points: 9_500,
+            identity_evidence: vec![],
+        };
+        let repeated_batch = DiscoveryInboxBatch {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            protocol: "modbus".into(),
+            expected_generation: "generation-2".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 2,
+            expected_station_revision: 2,
+            observations: vec![repeated_observation.clone()],
+        };
+        store
+            .record_discovery_observations("generation-3", &repeated_batch, "engineer", &registry)
+            .unwrap();
+
         let (generation, loaded, _) = store.load_current(&registry).unwrap().unwrap();
-        assert_eq!(generation, "generation-2");
+        assert_eq!(generation, "generation-3");
         assert_eq!(loaded.stations[0].discovery_inbox.len(), 1);
+        assert_eq!(loaded.stations[0].discovery_inbox[0].id, "scan-device-1");
+        assert_eq!(
+            loaded.stations[0].discovery_inbox[0].observed_at_unix_ms,
+            repeated_observation.observed_at_unix_ms
+        );
         assert_eq!(
             loaded.stations[0].stations[0].networks[0].drivers[0]
                 .devices
@@ -1468,6 +2068,16 @@ mod tests {
         let root = root();
         let (mut snapshot, registry) = fixture();
         add_modbus_device(&mut snapshot);
+        snapshot.modbus_profiles.push(ModbusDriverProfileDocument {
+            schema_version: MODBUS_PROFILE_SCHEMA_VERSION,
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            driver_revision: 1,
+            revision: 1,
+            profile: ModbusDriverProfile::TcpDevice,
+        });
         let store = TransactionalEngineeringStore::open(&root).unwrap();
         store
             .commit("generation-1", None, &snapshot, "engineer", &registry)
@@ -1532,6 +2142,9 @@ mod tests {
         assert_eq!(device.verified_identity, None);
         assert_eq!(station.networks[0].revision, 2);
         assert_eq!(station.networks[0].drivers[0].revision, 2);
+        assert_eq!(loaded.modbus_profiles.len(), 1);
+        assert_eq!(loaded.modbus_profiles[0].driver_revision, 2);
+        assert_eq!(loaded.modbus_profiles[0].revision, 2);
 
         let tree = crate::engineering_tree_service::EngineeringTreeReadService::new_transactional(
             store.clone(),
@@ -1643,6 +2256,139 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_acceptance_rejects_existing_device_by_object_id_like_niagara_learn() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_bacnet_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
+        let batch = DiscoveryInboxBatch {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            protocol: "bacnet".into(),
+            expected_generation: "generation-1".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 1,
+            expected_station_revision: 1,
+            observations: vec![DiscoveryObservation {
+                id: "bacnet-observation-1".into(),
+                source_driver_id: "driver-1".into(),
+                protocol: ProtocolId("bacnet".into()),
+                protocol_address: "192.0.2.99:47808/device-instance/1234".into(),
+                origin: crate::station_model::DeviceOrigin::Unknown,
+                observed_at_unix_ms: 1_800_000_000_000,
+                confidence_basis_points: 9_000,
+                identity_evidence: vec![crate::station_model::IdentityEvidence {
+                    id: "bacnet.object_identifier".into(),
+                    field: crate::station_model::IdentityField::ObjectIdentifier,
+                    value: "device:1234".into(),
+                    source: "bacnet.i_am".into(),
+                }],
+            }],
+        };
+        store
+            .record_discovery_observations("generation-2", &batch, "engineer", &registry)
+            .unwrap();
+        let acceptance = DiscoveredDeviceAcceptance {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            network_id: "network-1".into(),
+            driver_id: "driver-1".into(),
+            observation_id: "bacnet-observation-1".into(),
+            device_id: "bacnet-new".into(),
+            device_name: "New BACnet Device".into(),
+            expected_generation: "generation-2".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 2,
+            expected_station_revision: 2,
+        };
+        assert!(store
+            .accept_discovered_device("generation-3", &acceptance, "engineer", &registry)
+            .is_err());
+        let (_, loaded, _) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(loaded.stations[0].discovery_inbox.len(), 1);
+        assert_eq!(
+            loaded.stations[0].stations[0].networks[0].drivers[0]
+                .devices
+                .len(),
+            1
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn knx_acceptance_rejects_existing_device_by_mac_like_niagara_learn() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_knx_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
+        let batch = DiscoveryInboxBatch {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            protocol: "knx".into(),
+            expected_generation: "generation-1".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 1,
+            expected_station_revision: 1,
+            observations: vec![DiscoveryObservation {
+                id: "knx-observation-1".into(),
+                source_driver_id: "driver-1".into(),
+                protocol: ProtocolId("knx".into()),
+                protocol_address: "192.0.2.99:3671/individual-address/0x1102/mac/aabbccddeeff"
+                    .into(),
+                origin: crate::station_model::DeviceOrigin::Unknown,
+                observed_at_unix_ms: 1_800_000_000_000,
+                confidence_basis_points: 9_000,
+                identity_evidence: vec![crate::station_model::IdentityEvidence {
+                    id: "knx.mac_address".into(),
+                    field: crate::station_model::IdentityField::HardwareAddress,
+                    value: "aabbccddeeff".into(),
+                    source: "knxnetip.device_info_dib".into(),
+                }],
+            }],
+        };
+        store
+            .record_discovery_observations("generation-2", &batch, "engineer", &registry)
+            .unwrap();
+        let acceptance = DiscoveredDeviceAcceptance {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            network_id: "network-1".into(),
+            driver_id: "driver-1".into(),
+            observation_id: "knx-observation-1".into(),
+            device_id: "knx-new".into(),
+            device_name: "New KNX Device".into(),
+            expected_generation: "generation-2".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 2,
+            expected_station_revision: 2,
+        };
+        assert!(store
+            .accept_discovered_device("generation-3", &acceptance, "engineer", &registry)
+            .is_err());
+        let (_, loaded, _) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(loaded.stations[0].discovery_inbox.len(), 1);
+        assert_eq!(
+            loaded.stations[0].stations[0].networks[0].drivers[0]
+                .devices
+                .len(),
+            1
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn discovery_inbox_rejects_wrong_driver_protocol_and_stale_generation() {
         let root = root();
         let (mut snapshot, registry) = fixture();
@@ -1701,6 +2447,165 @@ mod tests {
             store.load_current(&registry).unwrap().unwrap().0,
             "generation-1"
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn commits_and_reopens_modbus_driver_profile_in_same_transaction_generation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_modbus_device(&mut snapshot);
+        snapshot.modbus_profiles.push(ModbusDriverProfileDocument {
+            schema_version: MODBUS_PROFILE_SCHEMA_VERSION,
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            driver_revision: 1,
+            revision: 1,
+            profile: ModbusDriverProfile::Server {
+                register_ranges: vec![ModbusRegisterRange {
+                    id: "holding-main".into(),
+                    name: "Holding registers".into(),
+                    unit_id: 1,
+                    space: RegisterSpace::HoldingRegister,
+                    start_address: 0,
+                    count: 10,
+                    point_ids: vec!["space.temp".into()],
+                }],
+            },
+        });
+
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        let committed = store
+            .commit("generation-1", None, &snapshot, "test-engineer", &registry)
+            .unwrap();
+        assert_eq!(committed.transaction_id, "generation-1");
+
+        let reopened = TransactionalEngineeringStore::open(&root).unwrap();
+        let (generation, loaded, _) = reopened.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-1");
+        assert_eq!(loaded.modbus_profiles.len(), 1);
+        assert_eq!(loaded.modbus_profiles[0], snapshot.modbus_profiles[0]);
+        assert!(committed
+            .resources
+            .keys()
+            .any(|key| key.starts_with("modbus-profile.")));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_modbus_profile_blocks_entire_transaction_generation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_modbus_device(&mut snapshot);
+        snapshot.modbus_profiles.push(ModbusDriverProfileDocument {
+            schema_version: MODBUS_PROFILE_SCHEMA_VERSION,
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            driver_revision: 99,
+            revision: 1,
+            profile: ModbusDriverProfile::Server {
+                register_ranges: vec![ModbusRegisterRange {
+                    id: "holding-main".into(),
+                    name: "Holding registers".into(),
+                    unit_id: 1,
+                    space: RegisterSpace::HoldingRegister,
+                    start_address: 0,
+                    count: 10,
+                    point_ids: vec!["space.temp".into()],
+                }],
+            },
+        });
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        assert!(matches!(
+            store.commit("generation-1", None, &snapshot, "test-engineer", &registry),
+            Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
+        ));
+        assert!(store.load_current(&registry).unwrap().is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn commits_and_reopens_snmp_driver_profile_in_same_transaction_generation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_snmp_device(&mut snapshot);
+        snapshot.snmp_profiles.push(SnmpDriverProfileDocument {
+            schema_version: crate::snmp_profile_contract::SNMP_PROFILE_SCHEMA_VERSION,
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            driver_revision: 1,
+            revision: 1,
+            targets: vec![],
+            point_bindings: vec![],
+            tables: vec![],
+            trap: crate::snmp_profile_contract::SnmpTrapProfile {
+                enabled: false,
+                listen_address: "0.0.0.0".into(),
+                listen_port: 162,
+                source_device_ids: vec![],
+            },
+            export: crate::snmp_profile_contract::SnmpExportProfile {
+                enabled: false,
+                export_table_ids: vec![],
+            },
+        });
+
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        let committed = store
+            .commit("generation-1", None, &snapshot, "test-engineer", &registry)
+            .unwrap();
+        assert_eq!(committed.transaction_id, "generation-1");
+
+        let reopened = TransactionalEngineeringStore::open(&root).unwrap();
+        let (generation, loaded, _) = reopened.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-1");
+        assert_eq!(loaded.snmp_profiles, snapshot.snmp_profiles);
+        assert!(committed
+            .resources
+            .keys()
+            .any(|key| key.starts_with("snmp-profile.")));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_snmp_profile_blocks_entire_transaction_generation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_snmp_device(&mut snapshot);
+        snapshot.snmp_profiles.push(SnmpDriverProfileDocument {
+            schema_version: crate::snmp_profile_contract::SNMP_PROFILE_SCHEMA_VERSION,
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            driver_revision: 99,
+            revision: 1,
+            targets: vec![],
+            point_bindings: vec![],
+            tables: vec![],
+            trap: crate::snmp_profile_contract::SnmpTrapProfile {
+                enabled: false,
+                listen_address: "0.0.0.0".into(),
+                listen_port: 162,
+                source_device_ids: vec![],
+            },
+            export: crate::snmp_profile_contract::SnmpExportProfile {
+                enabled: false,
+                export_table_ids: vec![],
+            },
+        });
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        assert!(matches!(
+            store.commit("generation-1", None, &snapshot, "test-engineer", &registry),
+            Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
+        ));
+        assert!(store.load_current(&registry).unwrap().is_none());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1886,6 +2791,170 @@ mod tests {
             Err(EngineeringSnapshotStoreError::Transaction(
                 TransactionStoreError::Conflict { .. }
             ))
+        ));
+        assert_eq!(
+            store.load_current(&registry).unwrap().unwrap().0,
+            "generation-1"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+    fn sample_station_services(revision: u64) -> StationServicesDocument {
+        StationServicesDocument {
+            schema_version: crate::station_service_model::STATION_SERVICES_SCHEMA_VERSION,
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            revision,
+            histories: vec![crate::station_service_model::HistoryConfig {
+                id: "history-space-temp".into(),
+                name: "Space Temperature History".into(),
+                revision: 1,
+                source_point_id: "space.temp".into(),
+                enabled: true,
+                sampling: crate::station_service_model::HistorySampling::Periodic {
+                    interval_ms: 60_000,
+                },
+                retention: crate::station_service_model::HistoryRetention::MaxAge {
+                    seconds: 2_592_000,
+                },
+            }],
+            schedules: vec![crate::station_service_model::ScheduleConfig {
+                id: "schedule-occupied".into(),
+                name: "Occupancy Schedule".into(),
+                revision: 1,
+                timezone: "Europe/Amsterdam".into(),
+                enabled: true,
+                target_point_ids: vec!["occupied".into()],
+                weekly_periods: vec![crate::station_service_model::WeeklyPeriod {
+                    days: vec![0, 1, 2, 3, 4],
+                    start_minute: 480,
+                    end_minute: 1080,
+                    value: crate::station_service_model::ScheduleValue::Bool(true),
+                }],
+            }],
+        }
+    }
+
+    fn add_schedule_target(snapshot: &mut EngineeringConfigurationSnapshot) {
+        snapshot.stations[0].stations[0].points.push(Point {
+            id: "occupied".into(),
+            name: "Occupied".into(),
+            revision: 1,
+            value_type: PointValueType {
+                scalar: StationScalar::Bool,
+                dimension: UnitDimension::Dimensionless,
+                unit_code: "none".into(),
+            },
+            direction: PointDirection::Bidirectional,
+            access: PointAccess::ReadWrite,
+            owner: PointOwner::Virtual,
+            quality_semantics: QualitySemantics::NotProvidedBySource,
+        });
+    }
+
+    #[test]
+    fn station_history_schedule_commit_reopen_and_revision_cas_share_station_generation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_schedule_target(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        let initial = store
+            .commit("generation-1", None, &snapshot, "test-engineer", &registry)
+            .unwrap();
+        assert_eq!(initial.transaction_id, "generation-1");
+
+        let first = sample_station_services(1);
+        let committed = store
+            .save_station_services(
+                StationServicesWrite {
+                    transaction_id: "generation-2".into(),
+                    expected_generation: "generation-1".into(),
+                    project_id: "p".into(),
+                    application_id: "a".into(),
+                    expected_service_revision: None,
+                    services: first.clone(),
+                    actor: "test-engineer".into(),
+                },
+                &registry,
+            )
+            .unwrap();
+        assert_eq!(committed.transaction_id, "generation-2");
+        assert!(committed
+            .resources
+            .contains_key(&station_services_resource_id("p", "a", "s")));
+
+        let reopened = TransactionalEngineeringStore::open(&root).unwrap();
+        let (generation, loaded, _) = reopened.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-2");
+        assert_eq!(loaded.station_services, vec![first]);
+
+        let mut second = sample_station_services(2);
+        second.histories[0].enabled = false;
+        reopened
+            .save_station_services(
+                StationServicesWrite {
+                    transaction_id: "generation-3".into(),
+                    expected_generation: "generation-2".into(),
+                    project_id: "p".into(),
+                    application_id: "a".into(),
+                    expected_service_revision: Some(1),
+                    services: second.clone(),
+                    actor: "test-engineer".into(),
+                },
+                &registry,
+            )
+            .unwrap();
+        let (generation, loaded, _) = reopened.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-3");
+        assert_eq!(loaded.station_services, vec![second]);
+
+        assert!(matches!(
+            reopened.save_station_services(
+                StationServicesWrite {
+                    transaction_id: "generation-4".into(),
+                    expected_generation: "generation-2".into(),
+                    project_id: "p".into(),
+                    application_id: "a".into(),
+                    expected_service_revision: Some(1),
+                    services: sample_station_services(2),
+                    actor: "test-engineer".into(),
+                },
+                &registry,
+            ),
+            Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
+        ));
+        assert_eq!(
+            reopened.load_current(&registry).unwrap().unwrap().0,
+            "generation-3"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_station_history_reference_blocks_entire_manifest_generation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_schedule_target(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "test-engineer", &registry)
+            .unwrap();
+        let mut invalid = sample_station_services(1);
+        invalid.histories[0].source_point_id = "point-from-another-station".into();
+        assert!(matches!(
+            store.save_station_services(
+                StationServicesWrite {
+                    transaction_id: "generation-2".into(),
+                    expected_generation: "generation-1".into(),
+                    project_id: "p".into(),
+                    application_id: "a".into(),
+                    expected_service_revision: None,
+                    services: invalid,
+                    actor: "test-engineer".into(),
+                },
+                &registry,
+            ),
+            Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
         ));
         assert_eq!(
             store.load_current(&registry).unwrap().unwrap().0,

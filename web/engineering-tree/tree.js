@@ -35,7 +35,8 @@ const treeContextMenu = createTreeContextMenu({
   nodePath,
   selectNode,
   toggleNode,
-  setStatus
+  setStatus,
+  discoverDriver
 });
 const { hideContextMenu, showContextMenu } = treeContextMenu;
 function beginViewTransition() {
@@ -83,7 +84,15 @@ async function loadChildren(parentId, container) {
 async function toggleNode(node, wrap, row, twisty) {
   const epoch = state.viewEpoch;
   const children = wrap.querySelector(":scope > .tree-children");
-  if (!children.hidden) { children.hidden=true; row.setAttribute("aria-expanded","false"); twisty.textContent="▸"; state.expanded.delete(node.node_id); return; }
+  if (!children.hidden) {
+    children.hidden = true;
+    row.setAttribute("aria-expanded", "false");
+    twisty.setAttribute("aria-expanded", "false");
+    twisty.setAttribute("aria-label", `Expand ${node.display_name}`);
+    twisty.textContent = "▸";
+    state.expanded.delete(node.node_id);
+    return;
+  }
   if (!children.dataset.loaded) {
     if (state.loadingNodes.get(node.node_id) === epoch) return;
     state.loadingNodes.set(node.node_id,epoch);
@@ -95,7 +104,12 @@ async function toggleNode(node, wrap, row, twisty) {
     finally { if (state.loadingNodes.get(node.node_id) === epoch) state.loadingNodes.delete(node.node_id); }
   }
   if (!isCurrentView(epoch)) return;
-  children.hidden=false; row.setAttribute("aria-expanded","true"); twisty.textContent="▾"; state.expanded.add(node.node_id);
+  children.hidden = false;
+  row.setAttribute("aria-expanded", "true");
+  twisty.setAttribute("aria-expanded", "true");
+  twisty.setAttribute("aria-label", `Collapse ${node.display_name}`);
+  twisty.textContent = "▾";
+  state.expanded.add(node.node_id);
 }
 async function expandTreeNode(nodeId) {
   const node=state.nodes.get(nodeId);
@@ -127,8 +141,18 @@ function selectNode(node,row) {
   $("detail-subtitle").textContent=labelFor(node.kind);
   $("current-path").textContent=nodePath(node,state.nodes);
   $("refresh-runtime").disabled=node.kind!=="station";
-  propertySheet.renderNodeDetails(node);
-  renderInspector($("inspector-content"),node);
+  if (!selectionHandled) propertySheet.renderNodeDetails(node);
+  renderInspector($("inspector-content"),node,{
+    onDiscover: async () => {
+      try {
+        await discoverDriver(node);
+      } catch (error) {
+        setStatus("Ошибка Discovery: " + error.message);
+        throw error;
+      }
+    }
+  });
+  if (node.kind === "point") void refreshRuntimeForPoint(node, selectionEpoch, projectId, !selectionHandled);
   if (node.kind === "station") void refreshRuntime();
   getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/tree/breadcrumbs?node_id=${encodeURIComponent(node.node_id)}`).then(path=>{
     if(state.projectId===projectId && state.selectionEpoch===selectionEpoch && state.selected?.node_id===node.node_id){
@@ -137,6 +161,39 @@ function selectNode(node,row) {
     }
   }).catch(()=>{});
 }
+
+async function refreshRuntimeForPoint(node, selectionEpoch, projectId, renderPropertySheet) {
+  const match = node.node_id.match(/^point\/([^/]+)\/([^/]+)\/(.+)$/);
+  if (!match) return;
+  const [, appId, stationId] = match;
+  const key = `${appId}::${stationId}`;
+  if (state.runtimeByStation.has(key)) return;
+  const epoch = state.viewEpoch;
+  try {
+    const snapshot = await getJson(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/applications/${encodeURIComponent(appId)}/stations/${encodeURIComponent(stationId)}/runtime/points`
+    );
+    if (!isCurrentView(epoch)
+      || state.projectId !== projectId
+      || state.selectionEpoch !== selectionEpoch
+      || state.selected?.node_id !== node.node_id) return;
+    state.runtimeByStation.set(key, snapshot);
+    document.querySelectorAll(".tree-row").forEach(row => {
+      const item = state.nodes.get(row.dataset.nodeId);
+      const live = row.querySelector(".node-live");
+      if (item && live) updateTreeNodeLive(item, live, state);
+    });
+    if (renderPropertySheet) propertySheet.renderNodeDetails(node);
+    setStatus(`Runtime snapshot получен · Generation ${snapshot.generation ?? "—"}`, true);
+  } catch (error) {
+    if (!isAbortError(error)
+      && isCurrentView(epoch)
+      && state.projectId === projectId
+      && state.selectionEpoch === selectionEpoch
+      && state.selected?.node_id === node.node_id) showError(error);
+  }
+}
+
 function renderDiscoveryObservation(node,host) {
   const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)\/discovery-inbox\/observation\/([^/]+)$/);
   if(!match) return;
@@ -204,6 +261,53 @@ function renderDiscoveryObservation(node,host) {
   });
   host.append(button);
 }
+async function discoverDriver(node) {
+  const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/);
+  if(!match) throw new Error("Не удалось определить Network/Driver для Discovery.");
+  const [,appId,stationId,networkId,driverId]=match;
+  const projectId=state.projectId;
+  const base="/api/v1/projects/"+encodeURIComponent(projectId)
+    +"/applications/"+encodeURIComponent(appId)
+    +"/stations/"+encodeURIComponent(stationId);
+  const detail=await getJson(base+"/networks/"+encodeURIComponent(networkId)
+    +"/drivers/"+encodeURIComponent(driverId));
+  if(!Array.isArray(detail.manager_operations) || !detail.manager_operations.includes("discover")) {
+    throw new Error("Rust Manager Registry не разрешает Discovery для этого драйвера.");
+  }
+  const protocol=detail.manifest?.protocol;
+  const transport=detail.driver?.transport||{};
+  const canDiscover=(protocol==="bacnet" && transport.kind==="ip")
+    || (protocol==="modbus" && (transport.kind==="ip" || transport.kind==="serial"))
+    || (protocol==="knx" && transport.kind==="ip");
+  if(!canDiscover) throw new Error("Для этого профиля нет проверенного C-worker Discovery.");
+  const probe=protocol==="bacnet"
+    ?{low_device_instance:0,high_device_instance:4194303,timeout_ms:10000,max_devices:128}
+    :protocol==="knx"
+      ?{timeout_ms:10000}
+      :{protocol:transport.kind==="serial"?"modbus-rtu":"modbus-tcp",function:3,address:0,count:2};
+  const transactionId=globalThis.crypto?.randomUUID
+    ?globalThis.crypto.randomUUID()
+    :("discovery-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2));
+  const result=await postJson(base+"/drivers/"+encodeURIComponent(driverId)+"/discovery/inbox",
+    {transaction_id:transactionId,probe});
+  if(result.accepted>0) {
+    for(const observationId of result.observation_ids||[]) {
+      state.discoveryContexts.set(observationId,{
+        projectId,appId,stationId,networkId,driverId,
+        generation:result.generation,
+        applicationRevision:result.application_revision,
+        documentRevision:result.document_revision,
+        stationRevision:result.station_revision
+      });
+    }
+    await openProject(projectId);
+    await revealDiscoveryInbox(projectId,appId,stationId);
+    setStatus("Discovery завершён: "+result.accepted+" наблюдений помещено во входящие.",true);
+  } else {
+    setStatus("Discovery завершён: новых устройств не найдено.",true);
+  }
+}
+
 async function revealDriverDevice(projectId,appId,stationId,networkId,driverId) {
   const applicationNode="application/"+appId;
   const stationNode=applicationNode+"/station/"+stationId;
@@ -247,11 +351,16 @@ async function loadDriverInterface(node,host,note) {
     if(transport.kind==="ip") addRow("Endpoint",transport.host+":"+transport.port);
     else if(transport.kind==="serial") {addRow("Serial port",transport.port_name);addRow("Baud rate",transport.baud_rate);}
     addRow("Supported transports",(detail.manifest?.supported_transports||[]).join(", "));
+    const managerOperations=Array.isArray(detail.manager_operations)
+      ?detail.manager_operations:[];
+    addRow("Rust manager operations",managerOperations.join(", ")||"—");
     table.append(body);host.append(table);
 
     const protocol=detail.manifest?.protocol;
-    const canDiscover=(protocol==="bacnet" && transport.kind==="ip")
-      || (protocol==="modbus" && (transport.kind==="ip" || transport.kind==="serial"));
+    const canDiscover=managerOperations.includes("discover")
+      && ((protocol==="bacnet" && transport.kind==="ip")
+        || (protocol==="modbus" && (transport.kind==="ip" || transport.kind==="serial"))
+        || (protocol==="knx" && transport.kind==="ip"));
     if(canDiscover) {
       const discoveryButton=document.createElement("button");
       discoveryButton.type="button";
@@ -260,14 +369,16 @@ async function loadDriverInterface(node,host,note) {
       discoveryButton.textContent=t.discoverDevices;
       const discoveryHint=document.createElement("p");
       discoveryHint.className="discovery-hint";
-      discoveryHint.textContent=protocol==="bacnet"?t.discoverBacnetHint:t.discoverModbusHint;
+      discoveryHint.textContent=protocol==="bacnet"?t.discoverBacnetHint:protocol==="knx"?"KNXnet/IP: поиск установок через Core Search.":t.discoverModbusHint;
       discoveryButton.addEventListener("click",async()=>{
         discoveryButton.disabled=true;
         discoveryButton.textContent=t.discoverRunning;
         try {
           const probe=protocol==="bacnet"
             ?{low_device_instance:0,high_device_instance:4194303,timeout_ms:10000,max_devices:128}
-            :{protocol:transport.kind==="serial"?"modbus-rtu":"modbus-tcp",function:3,address:0,count:2};
+            :protocol==="knx"
+              ?{timeout_ms:10000}
+              :{protocol:transport.kind==="serial"?"modbus-rtu":"modbus-tcp",function:3,address:0,count:2};
           const transactionId=globalThis.crypto?.randomUUID
             ?globalThis.crypto.randomUUID()
             :("discovery-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2));

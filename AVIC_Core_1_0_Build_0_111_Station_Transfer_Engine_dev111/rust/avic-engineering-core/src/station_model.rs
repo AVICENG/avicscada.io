@@ -289,6 +289,10 @@ pub enum IdentityField {
     Firmware,
     VendorIdentifier,
     ProductIdentifier,
+    HardwareAddress,
+    SerialNumber,
+    DeviceName,
+    ObjectIdentifier,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

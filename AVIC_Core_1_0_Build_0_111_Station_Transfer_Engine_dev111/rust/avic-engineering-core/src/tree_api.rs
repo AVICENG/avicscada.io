@@ -1,15 +1,22 @@
 //! Read-only, deterministic Engineering Tree projection over canonical project data.
 //!
-//! This first slice intentionally exposes only entities that exist in the
-//! persisted model today. It does not synthesize Station/Network/Device/Point
-//! nodes; those become visible only after their canonical domain model lands.
+//! Project/FBD entities are projected here; persisted Station resources and
+//! Web Application pages are joined by station_tree_api. No runtime telemetry
+//! or synthetic engineering entities are introduced.
 use crate::project_model::{Application, FbdPage, SystemProject};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub use crate::station_tree_api::{
-    breadcrumbs_with_station_resources, children_with_station_resources,
-    search_with_station_resources,
+    breadcrumbs_with_station_and_web_applications, breadcrumbs_with_station_resources,
+    breadcrumbs_with_station_web_applications_and_modbus_profiles,
+    breadcrumbs_with_station_web_applications_and_protocol_profiles,
+    children_with_station_and_web_applications, children_with_station_resources,
+    children_with_station_web_applications_and_modbus_profiles,
+    children_with_station_web_applications_and_protocol_profiles,
+    search_with_station_and_web_applications, search_with_station_resources,
+    search_with_station_web_applications_and_modbus_profiles,
+    search_with_station_web_applications_and_protocol_profiles,
 };
 
 pub const DEFAULT_PAGE_SIZE: usize = 100;
@@ -29,9 +36,35 @@ pub enum TreeNodeKind {
     ConnectionsFolder,
     Connection,
     Station,
+    GraphicsFolder,
+    WebSite,
+    WebFolder,
+    WebPage,
     NetworksFolder,
     Network,
+    BacnetNetwork,
+    ModbusNetwork,
+    BacnetDeviceFolder,
+    SnmpNetwork,
+    SnmpDeviceFolder,
+    KnxNetwork,
+    KnxDeviceFolder,
+    ModbusAsyncNetwork,
+    ModbusAsyncDeviceFolder,
     DriverInstance,
+    ModbusProfile,
+    ModbusPollGroupsFolder,
+    ModbusPollGroup,
+    ModbusRegisterRangesFolder,
+    ModbusRegisterRange,
+    SnmpProfile,
+    SnmpDevice,
+    SnmpPointsFolder,
+    SnmpPointBinding,
+    SnmpTablesFolder,
+    SnmpTable,
+    SnmpTrapProfile,
+    SnmpExportProfile,
     Device,
     PointsFolder,
     VirtualPointsFolder,
@@ -39,6 +72,11 @@ pub enum TreeNodeKind {
     Point,
     DiscoveryInboxFolder,
     DiscoveryObservation,
+    StationServicesFolder,
+    HistoryServicesFolder,
+    HistoryConfig,
+    ScheduleServicesFolder,
+    ScheduleConfig,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +98,21 @@ pub enum ConfigState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TreeNode {
+    /// Exact Niagara component type, only when established by a source descriptor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub niagara_component_type_id: Option<String>,
+    /// All exact Niagara component/extension types composed on this node.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub niagara_component_type_ids: Vec<String>,
+    /// Source-declared candidate manager registrations; never authorization grants.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub niagara_extensions: Vec<NiagaraTreeExtension>,
+    /// Native AVIC Rust manager contracts resolved for the exact component types.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub avic_manager_ids: Vec<String>,
+    /// Operations exposed by the resolved native managers; not authorization grants.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub avic_manager_operations: Vec<String>,
     pub node_id: String,
     pub parent_id: Option<String>,
     pub kind: TreeNodeKind,
@@ -72,6 +125,21 @@ pub struct TreeNode {
     pub project_revision: u64,
     pub config_state: ConfigState,
     pub capabilities: Vec<TreeCapability>,
+}
+
+/// A Niagara agent/on registration projected as read-only source evidence.
+/// It is not an executable AVIC command and grants no AVIC permission.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NiagaraTreeExtension {
+    pub stable_id: String,
+    pub module_id: String,
+    pub module_version: Option<String>,
+    pub manager_name: String,
+    pub class_name: Option<String>,
+    pub required_permissions: Option<String>,
+    pub source_path: Option<String>,
+    pub source_blob_sha: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +161,9 @@ pub enum TreeError {
     UnknownApplication(String),
     DuplicateStationResource(String),
     StaleApplicationRevision { expected: u64, actual: u64 },
+    InvalidWebApplication(String),
+    UnknownWebApplicationStation(String),
+    DuplicateWebApplication(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -303,6 +374,11 @@ fn node(
         capabilities.push(TreeCapability::Open);
     }
     TreeNode {
+        niagara_component_type_id: None,
+        niagara_component_type_ids: Vec::new(),
+        niagara_extensions: Vec::new(),
+        avic_manager_ids: Vec::new(),
+        avic_manager_operations: Vec::new(),
         node_id,
         parent_id,
         kind,

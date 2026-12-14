@@ -9,11 +9,16 @@ use crate::driver_instance::DriverInstanceDescriptor;
 use crate::host_generation_ledger::HostGenerationLedger;
 use crate::host_instance_table::{HostInstanceState, HostInstanceTable};
 use crate::ipc::WorkerScope;
+use crate::protocol_manager::{
+    discover as dispatch_protocol_discovery, DiscoveryRequest, ProtocolManagerId,
+};
 use crate::session_auth::VerifiedSession;
 use crate::station_control_service::StationMonotonicClock;
 use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding};
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
-use avic_engineering_core::station_model::DeviceOrigin;
+use avic_engineering_core::station_model::{
+    DeviceOrigin, DiscoveryObservation as StationDiscoveryObservation,
+};
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 
@@ -1630,6 +1635,14 @@ fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
             .and_then(Value::as_u64)
             .ok_or(HostControlError::InvalidPayload)
     };
+    if object.len() == 1 && object.contains_key("timeout_ms") {
+        let timeout = unsigned("timeout_ms")?;
+        if !(1_000..=10_000).contains(&timeout) {
+            return Err(HostControlError::InvalidPayload);
+        }
+        return Ok(());
+    }
+
     if let Some(protocol) = object.get("protocol").and_then(Value::as_str) {
         if !matches!(protocol, "modbus-tcp" | "modbus-rtu")
             || object.keys().any(|key| {
@@ -1698,38 +1711,103 @@ fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
     Ok(())
 }
 
-fn discovery_observation_protocol_for_driver(driver_id: &str) -> Option<&'static str> {
-    match driver_id {
-        "modbus-tcp" | "modbus-rtu" => Some("modbus"),
-        "bacnet-ip" => Some("bacnet"),
-        _ => None,
+fn stamp_trusted_device_origin(
+    observations: &mut [StationDiscoveryObservation],
+    origin: DeviceOrigin,
+) {
+    for observation in observations {
+        observation.origin = origin;
     }
 }
 
-fn stamp_discovery_observation_origin(
-    observations: &[Value],
-    origin: DeviceOrigin,
-) -> Result<Vec<Value>, &'static str> {
-    let origin = match origin {
-        DeviceOrigin::Unknown => "unknown",
-        DeviceOrigin::Simulator => "simulator",
-        DeviceOrigin::RealDevice => "real_device",
+fn protocol_discovery_request_for_driver(
+    driver_id: &str,
+    probe: &Value,
+) -> Result<(ProtocolManagerId, DiscoveryRequest), &'static str> {
+    let unsigned = |key: &str| {
+        probe
+            .get(key)
+            .and_then(Value::as_u64)
+            .ok_or("driver_discovery_probe_invalid")
     };
-    let mut stamped = Vec::with_capacity(observations.len());
-    for observation in observations {
-        let mut observation = observation.clone();
-        let object = observation
-            .as_object_mut()
-            .ok_or("driver_discovery_observation_contract_invalid")?;
-        // The native Worker contract has exactly seven fields. In particular,
-        // it cannot assert or override trusted provenance.
-        if object.len() != 7 || object.contains_key("origin") {
-            return Err("driver_discovery_observation_contract_invalid");
+    match driver_id {
+        "knxnet-ip" => {
+            let timeout_ms = u32::try_from(unsigned("timeout_ms")?)
+                .map_err(|_| "driver_discovery_probe_invalid")?;
+            Ok((
+                ProtocolManagerId::KnxDevice,
+                DiscoveryRequest::KnxNetIp { timeout_ms },
+            ))
         }
-        object.insert("origin".to_owned(), Value::String(origin.to_owned()));
-        stamped.push(observation);
+        "bacnet-ip" => {
+            let low_device_instance = u32::try_from(unsigned("low_device_instance")?)
+                .map_err(|_| "driver_discovery_probe_invalid")?;
+            let high_device_instance = u32::try_from(unsigned("high_device_instance")?)
+                .map_err(|_| "driver_discovery_probe_invalid")?;
+            let timeout_ms = u32::try_from(unsigned("timeout_ms")?)
+                .map_err(|_| "driver_discovery_probe_invalid")?;
+            let max_devices = u16::try_from(unsigned("max_devices")?)
+                .map_err(|_| "driver_discovery_probe_invalid")?;
+            Ok((
+                ProtocolManagerId::BacnetDevice,
+                DiscoveryRequest::BacnetIp {
+                    low_device_instance,
+                    high_device_instance,
+                    timeout_ms,
+                    max_devices,
+                },
+            ))
+        }
+        "modbus-tcp" | "modbus-rtu" => {
+            let protocol = probe
+                .get("protocol")
+                .and_then(Value::as_str)
+                .ok_or("driver_discovery_probe_invalid")?;
+            let function = u8::try_from(unsigned("function")?)
+                .map_err(|_| "driver_discovery_probe_invalid")?;
+            let address = u16::try_from(unsigned("address")?)
+                .map_err(|_| "driver_discovery_probe_invalid")?;
+            let count =
+                u16::try_from(unsigned("count")?).map_err(|_| "driver_discovery_probe_invalid")?;
+            let unit_id = match probe.get("unit_ids") {
+                Some(value) => {
+                    let units = value.as_array().ok_or("driver_discovery_probe_invalid")?;
+                    if units.len() != 1 {
+                        return Err("driver_discovery_probe_invalid");
+                    }
+                    Some(
+                        units[0]
+                            .as_u64()
+                            .and_then(|value| u8::try_from(value).ok())
+                            .ok_or("driver_discovery_probe_invalid")?,
+                    )
+                }
+                None => None,
+            };
+            match (driver_id, protocol) {
+                ("modbus-tcp", "modbus-tcp") => Ok((
+                    ProtocolManagerId::ModbusTcpDevice,
+                    DiscoveryRequest::ModbusTcp {
+                        unit_id,
+                        function,
+                        address,
+                        count,
+                    },
+                )),
+                ("modbus-rtu", "modbus-rtu") => Ok((
+                    ProtocolManagerId::ModbusRtuDevice,
+                    DiscoveryRequest::ModbusRtu {
+                        unit_id,
+                        function,
+                        address,
+                        count,
+                    },
+                )),
+                _ => Err("driver_discovery_probe_protocol_mismatch"),
+            }
+        }
+        _ => Err("driver_discovery_not_supported_by_worker"),
     }
-    Ok(stamped)
 }
 
 impl HostControlRequest {
@@ -2298,6 +2376,71 @@ mod tests {
     }
 
     #[test]
+    fn protocol_discovery_manager_matches_the_configured_c_worker() {
+        let tcp = serde_json::json!({
+            "protocol": "modbus-tcp",
+            "unit_ids": [7],
+            "function": 3,
+            "address": 0,
+            "count": 10
+        });
+        let (manager, request) = protocol_discovery_request_for_driver("modbus-tcp", &tcp).unwrap();
+        assert_eq!(manager, ProtocolManagerId::ModbusTcpDevice);
+        assert!(matches!(
+            request,
+            DiscoveryRequest::ModbusTcp {
+                unit_id: Some(7),
+                ..
+            }
+        ));
+
+        let rtu = serde_json::json!({
+            "protocol": "modbus-rtu",
+            "unit_ids": [11],
+            "function": 3,
+            "address": 0,
+            "count": 10
+        });
+        let (manager, request) = protocol_discovery_request_for_driver("modbus-rtu", &rtu).unwrap();
+        assert_eq!(manager, ProtocolManagerId::ModbusRtuDevice);
+        assert!(matches!(
+            request,
+            DiscoveryRequest::ModbusRtu {
+                unit_id: Some(11),
+                ..
+            }
+        ));
+
+        let bacnet = serde_json::json!({
+            "low_device_instance": 0,
+            "high_device_instance": 100,
+            "timeout_ms": 1_000,
+            "max_devices": 10
+        });
+        let (manager, request) =
+            protocol_discovery_request_for_driver("bacnet-ip", &bacnet).unwrap();
+        assert_eq!(manager, ProtocolManagerId::BacnetDevice);
+        assert!(matches!(
+            request,
+            DiscoveryRequest::BacnetIp {
+                low_device_instance: 0,
+                high_device_instance: 100,
+                ..
+            }
+        ));
+
+        let knx = serde_json::json!({ "timeout_ms": 8_000 });
+        validate_discovery_probe(&knx).unwrap();
+        let (manager, request) = protocol_discovery_request_for_driver("knxnet-ip", &knx).unwrap();
+        assert_eq!(manager, ProtocolManagerId::KnxDevice);
+        assert!(matches!(
+            request,
+            DiscoveryRequest::KnxNetIp { timeout_ms: 8_000 }
+        ));
+        assert!(validate_discovery_probe(&serde_json::json!({ "timeout_ms": 50_000 })).is_err());
+    }
+
+    #[test]
     fn v2_discovery_accepts_only_bounded_protocol_probe_payloads() {
         let valid = serde_json::json!({
             "contract": HOST_CONTROL_CONTRACT,
@@ -2558,72 +2701,60 @@ impl HostControlRequest {
                                 .and_then(|trusted| trusted.profile(&record.prepared.profile_id))
                                 .map(|profile| profile.device_origin())
                                 .unwrap_or(DeviceOrigin::Unknown);
-                            let expected_protocol = discovery_observation_protocol_for_driver(
+                            match protocol_discovery_request_for_driver(
                                 &record.prepared.spec.expected_identity.driver_id,
-                            );
-                            let worker_id = record.prepared.spec.id.clone();
-                            match supervisor.status(&worker_id) {
-                                Ok(status) if status.state == crate::WorkerState::Running => {
-                                    match supervisor.runtime_binding(&worker_id) {
-                                        Ok(binding) => match supervisor.request_worker_command(
-                                            &worker_id,
-                                            "discover",
-                                            probe.clone(),
-                                            Duration::from_secs(15),
-                                        ) {
-                                            Ok(frame) => {
-                                                let response = crate::ipc::IpcEnvelope::parse(&frame)
-                                                    .map_err(|_| "driver_discovery_response_invalid");
-                                                match response {
-                                                    Ok(response) if response.kind == "discover_result" => {
-                                                        let observations = response.payload
-                                                            .get("observations")
-                                                            .and_then(Value::as_array)
-                                                            .ok_or("driver_discovery_observations_missing");
-                                                        match observations {
-                                                            Ok(observations) if observations.len() <= 256 => {
-                                                                let valid = expected_protocol.is_some_and(|expected_protocol| {
-                                                                    observations.iter().all(|observation| {
-                                                                        observation.as_object().is_some_and(|object| {
-                                                                            object.len() == 7
-                                                                                && object.get("id").and_then(Value::as_str).is_some_and(|value| !value.is_empty())
-                                                                                && object.get("source_driver_id").and_then(Value::as_str) == Some(driver_instance_id.as_str())
-                                                                                && object.get("protocol").and_then(Value::as_str) == Some(expected_protocol)
-                                                                                && object.get("protocol_address").and_then(Value::as_str).is_some_and(|value| !value.is_empty())
-                                                                                && object.get("observed_at_unix_ms").and_then(Value::as_u64).is_some_and(|value| value > 0)
-                                                                                && object.get("confidence_basis_points").and_then(Value::as_u64).is_some_and(|value| value <= 10_000)
-                                                                                && object.get("identity_evidence").and_then(Value::as_array).is_some()
-                                                                        })
-                                                                    })
-                                                                });
-                                                                if valid {
-                                                                    match stamp_discovery_observation_origin(observations, device_origin) {
-                                                                        Ok(trusted_observations) => Ok(serde_json::json!({
-                                                                            "worker_id": worker_id,
-                                                                            "runtime_generation": binding.generation,
-                                                                            "observations": trusted_observations
-                                                                        })),
-                                                                        Err(error) => Err(error),
-                                                                    }
-                                                                } else {
-                                                                    Err("driver_discovery_observation_contract_invalid")
-                                                                }
+                                &probe,
+                            ) {
+                                Err(error) => Err(error),
+                                Ok((manager, discovery_request)) => {
+                                    let worker_id = record.prepared.spec.id.clone();
+                                    match supervisor.status(&worker_id) {
+                                        Ok(status) if status.state == crate::WorkerState::Running => {
+                                            match supervisor.runtime_binding(&worker_id) {
+                                                Ok(binding) => match dispatch_protocol_discovery(
+                                                    supervisor,
+                                                    manager,
+                                                    &worker_id,
+                                                    discovery_request,
+                                                    Duration::from_secs(15),
+                                                ) {
+                                                    Ok(reply) if reply.worker_response_kind == "discover_result" => {
+                                                        let expected_protocol = match manager {
+                                                            ProtocolManagerId::BacnetDevice => "bacnet",
+                                                            ProtocolManagerId::ModbusTcpDevice
+                                                            | ProtocolManagerId::ModbusRtuDevice => "modbus",
+                                                            ProtocolManagerId::KnxDevice => "knx",
+                                                        };
+                                                        match reply.to_station_observations(
+                                                            expected_protocol,
+                                                            &driver_instance_id,
+                                                        ) {
+                                                            Ok(mut observations) => {
+                                                                // Device origin is trusted Host profile metadata,
+                                                                // never a field asserted by the C Worker.
+                                                                stamp_trusted_device_origin(
+                                                                    &mut observations,
+                                                                    device_origin,
+                                                                );
+                                                                Ok(serde_json::json!({
+                                                                    "worker_id": worker_id,
+                                                                    "runtime_generation": binding.generation,
+                                                                    "observations": observations
+                                                                }))
                                                             }
-                                                            Ok(_) => Err("driver_discovery_result_limit_exceeded"),
-                                                            Err(error) => Err(error),
+                                                            Err(_) => Err("driver_discovery_observation_contract_invalid"),
                                                         }
                                                     }
                                                     Ok(_) => Err("driver_discovery_worker_rejected"),
-                                                    Err(error) => Err(error),
-                                                }
+                                                    Err(_) => Err("driver_discovery_command_failed"),
+                                                },
+                                                Err(_) => Err("driver_discovery_runtime_binding_unavailable"),
                                             }
-                                            Err(_) => Err("driver_discovery_command_failed"),
-                                        },
-                                        Err(_) => Err("driver_discovery_runtime_binding_unavailable"),
+                                        }
+                                        Ok(_) => Err("driver_instance_worker_not_running"),
+                                        Err(_) => Err("driver_instance_worker_not_found"),
                                     }
                                 }
-                                Ok(_) => Err("driver_instance_worker_not_running"),
-                                Err(_) => Err("driver_instance_worker_not_found"),
                             }
                         }
                         Some(_) => Err("driver_instance_not_active"),
@@ -5656,6 +5787,7 @@ mod measured_worker_binary_identity_tests {
 #[cfg(test)]
 mod discovery_provenance_tests {
     use super::*;
+    use crate::protocol_manager::DiscoveryReply;
 
     fn worker_observation() -> Value {
         serde_json::json!({
@@ -5669,45 +5801,76 @@ mod discovery_provenance_tests {
         })
     }
 
+    fn worker_reply(observation: Value) -> DiscoveryReply {
+        DiscoveryReply {
+            worker_response_kind: "discover_result".into(),
+            payload: serde_json::json!({ "observations": [observation] }),
+        }
+    }
+
     #[test]
-    fn discovery_observation_protocol_is_selected_from_trusted_worker_identity() {
+    fn discovery_manager_is_selected_from_trusted_worker_identity() {
+        let tcp = serde_json::json!({
+            "protocol": "modbus-tcp",
+            "function": 3,
+            "address": 0,
+            "count": 2
+        });
         assert_eq!(
-            discovery_observation_protocol_for_driver("modbus-tcp"),
-            Some("modbus")
+            protocol_discovery_request_for_driver("modbus-tcp", &tcp)
+                .unwrap()
+                .0,
+            ProtocolManagerId::ModbusTcpDevice
+        );
+
+        let rtu = serde_json::json!({
+            "protocol": "modbus-rtu",
+            "function": 3,
+            "address": 0,
+            "count": 2
+        });
+        assert_eq!(
+            protocol_discovery_request_for_driver("modbus-rtu", &rtu)
+                .unwrap()
+                .0,
+            ProtocolManagerId::ModbusRtuDevice
+        );
+
+        let bacnet = serde_json::json!({
+            "low_device_instance": 0,
+            "high_device_instance": 100,
+            "timeout_ms": 1_000,
+            "max_devices": 10
+        });
+        assert_eq!(
+            protocol_discovery_request_for_driver("bacnet-ip", &bacnet)
+                .unwrap()
+                .0,
+            ProtocolManagerId::BacnetDevice
         );
         assert_eq!(
-            discovery_observation_protocol_for_driver("modbus-rtu"),
-            Some("modbus")
+            protocol_discovery_request_for_driver("bacnet-mstp", &bacnet),
+            Err("driver_discovery_not_supported_by_worker")
         );
         assert_eq!(
-            discovery_observation_protocol_for_driver("bacnet-ip"),
-            Some("bacnet")
-        );
-        assert_eq!(
-            discovery_observation_protocol_for_driver("bacnet-mstp"),
-            None
-        );
-        assert_eq!(
-            discovery_observation_protocol_for_driver("unknown-driver"),
-            None
+            protocol_discovery_request_for_driver("unknown-driver", &tcp),
+            Err("driver_discovery_not_supported_by_worker")
         );
     }
 
     #[test]
     fn host_stamps_origin_from_trusted_profile_after_worker_contract_validation() {
-        let stamped =
-            stamp_discovery_observation_origin(&[worker_observation()], DeviceOrigin::Simulator)
-                .unwrap();
-        assert_eq!(stamped[0]["origin"], "simulator");
+        let reply = worker_reply(worker_observation());
+        let mut observations = reply.to_station_observations("modbus", "driver-1").unwrap();
+        stamp_trusted_device_origin(&mut observations, DeviceOrigin::Simulator);
+        assert_eq!(observations[0].origin, DeviceOrigin::Simulator);
     }
 
     #[test]
     fn worker_cannot_claim_or_override_device_origin() {
         let mut forged = worker_observation();
         forged["origin"] = Value::String("real_device".into());
-        assert_eq!(
-            stamp_discovery_observation_origin(&[forged], DeviceOrigin::Simulator),
-            Err("driver_discovery_observation_contract_invalid")
-        );
+        let reply = worker_reply(forged);
+        assert!(reply.validated_observations("modbus", "driver-1").is_err());
     }
 }
