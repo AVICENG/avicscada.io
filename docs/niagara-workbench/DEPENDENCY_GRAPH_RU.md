@@ -168,30 +168,51 @@ Workbench UI не должен напрямую обращаться к C worker
 Пять XML — проверенная начальная выборка, не полный Niagara corpus и не полный AVIC dependency graph. Реестр расширяется по мере получения остальных XML и подтверждения AVIC source/test evidence.
 
 
-## 7. Дополнительные XML, присланные пользователем в переписке
+## 7. Реестр XML, присланных пользователем
 
-**Важно:** первоначальная таблица выше отражала только пять XML-файлов, найденных в каталоге репозитория. Это не полный перечень Niagara XML, которые пользователь предоставлял в сообщениях. Следующие записи добавлены в инвентаризацию, чтобы они не потерялись. Пока исходные сообщения не восстановлены в corpus как отдельные файлы, не приписывать им незафиксированные dependency edges.
+**Исправление полноты:** предыдущая версия ошибочно свела пользовательский XML-корпус к пяти дескрипторам BACnet/Baja, найденным в Git-репозитории. Пользователь действительно присылал и другие полные module descriptors, а также отдельные web XML-фрагменты. Ниже разделяем подтверждённые файлы Library и сообщения, содержание которых восстановлено из истории. Не подменять отсутствие файла в Git отсутствием исходного сообщения.
 
-### 7.1 Полные XML-дескрипторы, подтверждённые в переписке
+### 7.1 Полные module descriptors, сохранённые в Library
 
-| Module | Profile / version | Подтверждённые сведения | Статус включения в dependency graph |
-|---|---|---|---|
-| `control-rt` | rt / 4.7.110.32 | Dependency: `baja` (4.7); moduleParts: `control-ux` (ux), `control-wb` (wb) | Полный XML был прислан; точный полный список зависимостей нужно восстановить из исходного сообщения |
-| `kitControl-ux` | ux / 4.7.110.32 | Dependency `kitControl-rt` (4.7); в полном XML также присутствуют зависимости `control-rt`, `history-rt`, `web-rt`, `alarm-rt`, `gx-rt`, `fox-rt` и другие | Полный XML был прислан; полный список не восстанавливать по сокращённому пересказу |
-| `gx-rt` | rt / 4.7.110.32 | Dependency `baja` (4.7); moduleParts: `gx-wb` (wb), `gx-ux` (ux) | Полный XML был прислан; остальные поля/связи требуют точного corpus capture |
-| `gx-ux` | ux / 4.7.110.32 | Dependencies: `js-ux`, `web-rt`, `net-rt`, `baja`, `file-rt` (Tridium 4.7); type `GxJsBuild` | Полный XML был прислан; зафиксированы подтверждённые рёбра |
-| `svgBatik-wb` | wb | Полный XML; объявлены `SvgDecoder` и связь с `file:SvgFile`; зависимости включают `gx-rt`, `baja`, `file-rt`, `gx-wb` | Полный XML был прислан; версия/точные атрибуты следует восстановить из сообщения |
-| `program-rt` | rt | Полный XML; типы Program, Code, ProgramAction, ProgramService, BatchRoutine; `program-wb` упомянут как modulePart | Полный XML был прислан; точный dependency list не восстановлен |
+| XML module | Profile | Version | Source file in Library | Verification |
+|---|---|---|---|---|
+| `bacnet-rt` | rt | 4.7.110.26 | `Вставленный текст(4).txt` | Полный XML, 496 lines; 21 direct dependency |
+| `bacnet-ux` | ux | 4.7.110.32 | `Вставленный текст(5).txt` | Полный XML, 276 lines; 30 direct dependencies |
+| `bacnet-wb` | wb | 4.7.110.26 | `Вставленный текст(6).txt` | Полный XML, 255 lines; 52 direct dependencies |
+| `baja` | rt | 4.7.110.32 | `Вставленный текст(7).txt` | Полный XML, 471 lines; NRE dependency находится в `installation/dependencies`, не в обычном `<dependency>` списке |
+| `bajaui-wb` | wb | 4.7.110.32 | `Вставленный текст(8).txt` | Полный XML, 220 lines; 7 direct dependencies |
 
-### 7.2 Другие упоминавшиеся модули — статус требует проверки первоисточника
+Эти пять XML подтверждены чтением полных Library-файлов, а не только поисковыми сниппетами. Те же дескрипторы присутствуют в Git corpus; это дубликаты источника, не пять дополнительных модулей.
 
-В прошлых разборах также фигурировали `bajaux-rt`, `bajaux-ux`, `kitControl-rt`, `history-wb`, `dashboard-wb`, `nsh-wb`, `niagaraDriver-wb`, `driver-rt`, `driver-ux`, `driver-wb`, `niagaraSystemIndex-rt`, `systemIndex-rt`, `systemDb-rt`, `search-ux`, а также servlet-конфигурация bajaux Web UI. Для каждого нужно отдельно установить, был ли прислан полный module descriptor, только фрагмент XML/servlet mapping или одно название. До такой проверки они не считаются подтверждёнными полными XML-дескрипторами.
+### 7.2 Полные XML, подтверждённые в сообщениях пользователя
 
-### 7.3 Обязательное исправление полноты корпуса
+| Module | Confirmed contents | What must be extracted into corpus |
+|---|---|---|
+| `bajaScript-ux` | Пользователь прислал полный XML Tridium 4.7.110.32; объявлены dependencies, `IBajaScriptTypeExt` и `BajaScriptTypeExt`, permissions | Сохранить исходное сообщение целиком; извлечь точные dependencies/types/permissions |
+| `bajaux-rt` | Пользователь прислал полный XML; объявлены dependencies, `WbOrdTargetResolver`, permissions и `modulePart bajaux-ux` | Сохранить исходное сообщение целиком; извлечь точные dependencies/types/permissions/moduleParts |
 
-- Не ограничивать Niagara reference только BACnet.
-- Перенести каждый полный XML из пользовательских сообщений в `reference/niagara-xml/modules/` с исходным именем, без переименования.
-- Для каждого capture сохранить исходный текст, vendor/version/profile, direct dependencies, moduleParts, types, agents/on, permissions и source provenance.
-- После добавления пересчитать граф и разрешить транзитивные рёбра по всем имеющимся XML.
-- XML-фрагменты (например, servlet mappings) хранить отдельно от module descriptors; не выдавать их за полный XML модуля.
-- Пять XML из §1 — только первая проверенная выборка репозитория, не весь объём работы пользователя.
+Эти два дескриптора **не должны оставаться просто названиями в переписке**. Их нужно восстановить из соответствующих сообщений и записать как исходные XML-файлы в `reference/niagara-xml/modules/`. Пока текст не перенесён, exact dependency list здесь не реконструировать по памяти.
+
+### 7.3 XML-фрагмент веб-приложения — не module descriptor
+
+Пользователь также прислал фрагмент `web-app`:
+
+- servlet name: `webwidget`;
+- servlet class: `com.tridium.ux.WbWebWidgetServlet`;
+- servlet mapping: `/webwidget/*`.
+
+Это реальная точка интеграции Niagara Workbench Web View, но фрагмент нельзя записывать как полный module descriptor `web-app`. Хранить отдельно, например в `reference/niagara-xml/fragments/web-app-webwidget-servlet.xml`, с происхождением из сообщения пользователя. В этом присланном фрагменте `bajaui-wb` не объявлен.
+
+### 7.4 Не выдавать неподтверждённые названия за присланные полные XML
+
+Ранее в ответах перечислялись `control-rt`, `gx-rt`, `gx-ux`, `svgBatik-wb`, `program-rt`, `kitControl-ux` и другие. Пока исходный пользовательский XML не восстановлен и не проверен, эти названия не считать подтверждёнными полными descriptors. Наличие названия в dependency list BACnet также не означает, что пользователь прислал XML этого модуля.
+
+### 7.5 Обязательное продолжение восстановления
+
+1. Найти все Library-файлы и сообщения, содержащие XML, а не только Git-каталог.
+2. Сопоставить каждый XML по `module name`, версии, profile и build metadata, чтобы устранить дубликаты.
+3. Перенести полные descriptors без изменения содержимого в corpus; отдельно хранить web-app/servlet и иные XML-фрагменты.
+4. Для каждого полного XML извлечь прямые dependencies, moduleParts, types, agents/on, facets и permissions.
+5. Построить транзитивные связи только по доступным XML; отсутствующие модули обозначать unresolved.
+6. Привязать XML к Rust owners, HTML5 consumers, API contracts и тестам. Не приписывать AVIC готовность по одному XML.
+
