@@ -1929,22 +1929,31 @@ mod tests {
                 && node.parent_id.as_deref()
                     == Some("application/scada-a/station/station-a/networks")
         }));
-        let network = children.nodes.iter().find(|node| node.node_id == driver_id).unwrap();
+        let network = children
+            .nodes
+            .iter()
+            .find(|node| node.node_id == driver_id)
+            .unwrap();
         let network_managers: BTreeSet<&str> = network
             .niagara_extensions
             .iter()
             .map(|extension| extension.manager_name.as_str())
             .collect();
-        assert_eq!(network.niagara_component_type_id.as_deref(), Some("bacnet:BacnetNetwork"));
+        assert_eq!(
+            network.niagara_component_type_id.as_deref(),
+            Some("bacnet:BacnetNetwork")
+        );
         assert!(network_managers.contains("BacnetDeviceManager"));
         assert!(network_managers.contains("BacnetDeviceUxManager"));
         assert!(network.niagara_extensions.iter().all(|extension| {
-            extension.source_path.as_deref() == Some("docs/niagara-workbench/source-descriptors/bacnet-wb.xml")
-                || extension.source_path.as_deref() == Some("docs/niagara-workbench/source-descriptors/bacnet-ux.xml")
+            extension.source_path.as_deref()
+                == Some("docs/niagara-workbench/source-descriptors/bacnet-wb.xml")
+                || extension.source_path.as_deref()
+                    == Some("docs/niagara-workbench/source-descriptors/bacnet-ux.xml")
         }));
         let folder_nodes = children_with_station_and_web_applications(
             &project,
-            &[station.clone()],
+            std::slice::from_ref(&station),
             &[],
             &TreeQuery {
                 parent_id: driver_id.into(),
@@ -1966,8 +1975,10 @@ mod tests {
         assert!(folder_managers.contains("BacnetDeviceManager"));
         assert!(folder_managers.contains("BacnetDeviceUxManager"));
         assert!(folder.niagara_extensions.iter().all(|extension| {
-            extension.required_permissions.as_deref() == Some("W")
-                || extension.required_permissions.is_none()
+            matches!(
+                extension.required_permissions.as_deref(),
+                Some("W") | None
+            )
         }));
 
         let device_folder = format!("{driver_id}/devices");
