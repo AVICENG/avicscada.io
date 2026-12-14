@@ -593,7 +593,21 @@ mod tests {
         let graphic =
             FrozenGraphicSnapshot::new("graphic-1", 4, br#"{"document":"frozen"}"#.to_vec())
                 .unwrap();
-        let page = valid_document().nodes[1].page.clone().unwrap();
+        let mut page = valid_document().nodes[1].page.clone().unwrap();
+        page.graphic_document_ids.push("graphic-1".into());
+        page.elements.push(PageElement {
+            id: "graphic-reference-1".into(),
+            kind: PageElementKind::Graphic,
+            x: 200,
+            y: 10,
+            width: 240,
+            height: 180,
+            text: None,
+            point_id: None,
+            graphic_document_id: Some("graphic-1".into()),
+            asset_id: None,
+            href: None,
+        });
         let mut published =
             PublishedPageSnapshot::build("station-1", "page-1", 2, 1, page, vec![graphic]).unwrap();
         assert_eq!(published.verify(), Ok(true));
