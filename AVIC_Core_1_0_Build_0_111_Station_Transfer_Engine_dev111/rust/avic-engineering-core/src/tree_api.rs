@@ -378,6 +378,7 @@ fn node(
         niagara_component_type_ids: Vec::new(),
         niagara_extensions: Vec::new(),
         avic_manager_ids: Vec::new(),
+        avic_manager_operations: Vec::new(),
         node_id,
         parent_id,
         kind,
