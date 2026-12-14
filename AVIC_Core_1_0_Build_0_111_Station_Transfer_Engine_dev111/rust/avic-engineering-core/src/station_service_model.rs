@@ -25,6 +25,8 @@ fn valid_id(value: &str) -> bool {
 #[serde(deny_unknown_fields)]
 pub struct StationServicesDocument {
     pub schema_version: u16,
+    pub project_id: String,
+    pub application_id: String,
     pub station_id: String,
     pub revision: u64,
     pub histories: Vec<HistoryConfig>,
@@ -137,7 +139,15 @@ pub fn validate_station_services(
     if services.schema_version != STATION_SERVICES_SCHEMA_VERSION {
         return Err(StationServicesError::UnsupportedSchema(services.schema_version));
     }
-    if !valid_id(&services.station_id) {
+    if !valid_id(&services.project_id)
+        || !valid_id(&services.application_id)
+        || !valid_id(&services.station_id)
+    {
+        return Err(StationServicesError::InvalidStationId);
+    }
+    if station_document.project_id != services.project_id
+        || station_document.application_id != services.application_id
+    {
         return Err(StationServicesError::InvalidStationId);
     }
     if services.revision == 0 {
@@ -384,6 +394,8 @@ mod tests {
         };
         let services = StationServicesDocument {
             schema_version: STATION_SERVICES_SCHEMA_VERSION,
+            project_id: "project-a".into(),
+            application_id: "app-a".into(),
             station_id: "station-a".into(),
             revision: 1,
             histories: vec![HistoryConfig {
