@@ -498,6 +498,13 @@ impl TreeIndex {
                     ))
                 })?;
 
+            if let Some(driver_node) = self.nodes.get_mut(&driver_parent) {
+                driver_node.has_children = true;
+                if !driver_node.capabilities.contains(&TreeCapability::Expand) {
+                    driver_node.capabilities.push(TreeCapability::Expand);
+                }
+            }
+
             match &profile.profile {
                 ModbusDriverProfile::Client { poll_groups } => {
                     let folder_id = format!("{driver_parent}/modbus-poll-groups");
@@ -996,6 +1003,71 @@ pub fn search_with_station_resources(
         .take(limit)
         .cloned()
         .collect())
+}
+
+/// Search Project, Station, Web Application and typed Modbus profile resources.
+pub fn search_with_station_web_applications_and_modbus_profiles(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    web_applications: &[(WebApplicationDocument, PageValidationContext)],
+    modbus_profiles: &[ModbusDriverProfileDocument],
+    text: &str,
+    limit: usize,
+) -> Result<Vec<TreeNode>, TreeError> {
+    if limit == 0 || limit > MAX_PAGE_SIZE {
+        return Err(TreeError::InvalidPageSize);
+    }
+    let needle = text.trim().to_lowercase();
+    if needle.is_empty() {
+        return Ok(vec![]);
+    }
+    let index = build_index_with_web_applications_and_modbus_profiles(
+        project,
+        station_documents,
+        web_applications,
+        modbus_profiles,
+    )?;
+    Ok(index
+        .nodes
+        .values()
+        .filter(|node| {
+            node.display_name.to_lowercase().contains(&needle)
+                || node.node_id.to_lowercase().contains(&needle)
+        })
+        .take(limit)
+        .cloned()
+        .collect())
+}
+
+/// Return root-first breadcrumbs including typed Modbus profile resources.
+pub fn breadcrumbs_with_station_web_applications_and_modbus_profiles(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    web_applications: &[(WebApplicationDocument, PageValidationContext)],
+    modbus_profiles: &[ModbusDriverProfileDocument],
+    node_id: &str,
+) -> Result<Vec<TreeNode>, TreeError> {
+    let index = build_index_with_web_applications_and_modbus_profiles(
+        project,
+        station_documents,
+        web_applications,
+        modbus_profiles,
+    )?;
+    let mut path = Vec::new();
+    let mut current = node_id;
+    loop {
+        let item = index
+            .nodes
+            .get(current)
+            .ok_or_else(|| TreeError::UnknownNode(current.into()))?;
+        path.push(item.clone());
+        match item.parent_id.as_deref() {
+            Some(parent) => current = parent,
+            None => break,
+        }
+    }
+    path.reverse();
+    Ok(path)
 }
 
 /// Return root-first breadcrumbs for a Project or Station node.
