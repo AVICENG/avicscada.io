@@ -13,34 +13,61 @@ pub const SNMP_POINT_MANAGER_INCLUDE_TYPES: &[&str] = &[
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum SnmpAccess { ReadOnly, ReadWrite, WriteOnly, NotAccessible }
+pub enum SnmpAccess {
+    ReadOnly,
+    ReadWrite,
+    WriteOnly,
+    NotAccessible,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum SnmpObjectSyntax { TruthValue, Integer, Other }
+pub enum SnmpObjectSyntax {
+    TruthValue,
+    Integer,
+    Other,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SnmpPointType {
-    BooleanPoint, BooleanWritable, NumericPoint, NumericWritable,
-    StringPoint, StringWritable, EnumPoint, EnumWritable,
+    BooleanPoint,
+    BooleanWritable,
+    NumericPoint,
+    NumericWritable,
+    StringPoint,
+    StringWritable,
+    EnumPoint,
+    EnumWritable,
 }
 
 fn append_boolean(out: &mut Vec<SnmpPointType>, writable: bool) {
-    if writable { out.extend([SnmpPointType::BooleanWritable, SnmpPointType::BooleanPoint]); }
-    else { out.extend([SnmpPointType::BooleanPoint, SnmpPointType::BooleanWritable]); }
+    if writable {
+        out.extend([SnmpPointType::BooleanWritable, SnmpPointType::BooleanPoint]);
+    } else {
+        out.extend([SnmpPointType::BooleanPoint, SnmpPointType::BooleanWritable]);
+    }
 }
 fn append_numeric(out: &mut Vec<SnmpPointType>, writable: bool) {
-    if writable { out.extend([SnmpPointType::NumericWritable, SnmpPointType::NumericPoint]); }
-    else { out.extend([SnmpPointType::NumericPoint, SnmpPointType::NumericWritable]); }
+    if writable {
+        out.extend([SnmpPointType::NumericWritable, SnmpPointType::NumericPoint]);
+    } else {
+        out.extend([SnmpPointType::NumericPoint, SnmpPointType::NumericWritable]);
+    }
 }
 fn append_string(out: &mut Vec<SnmpPointType>, writable: bool) {
-    if writable { out.extend([SnmpPointType::StringWritable, SnmpPointType::StringPoint]); }
-    else { out.extend([SnmpPointType::StringPoint, SnmpPointType::StringWritable]); }
+    if writable {
+        out.extend([SnmpPointType::StringWritable, SnmpPointType::StringPoint]);
+    } else {
+        out.extend([SnmpPointType::StringPoint, SnmpPointType::StringWritable]);
+    }
 }
 fn append_enum(out: &mut Vec<SnmpPointType>, writable: bool) {
-    if writable { out.extend([SnmpPointType::EnumWritable, SnmpPointType::EnumPoint]); }
-    else { out.extend([SnmpPointType::EnumPoint, SnmpPointType::EnumWritable]); }
+    if writable {
+        out.extend([SnmpPointType::EnumWritable, SnmpPointType::EnumPoint]);
+    } else {
+        out.extend([SnmpPointType::EnumPoint, SnmpPointType::EnumWritable]);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,7 +95,9 @@ pub struct SnmpLearnEvidence {
 
 /// Candidate order follows SnmpPointLearn.toTypes() and Niagara PointModel helpers.
 pub fn snmp_learn_point_types(e: &SnmpLearnEvidence) -> Vec<SnmpPointType> {
-    if !e.mib_element_is_accessible_value { return Vec::new(); }
+    if !e.mib_element_is_accessible_value {
+        return Vec::new();
+    }
     let writable = e.access != SnmpAccess::ReadOnly;
     let mut out = Vec::new();
     match e.object_syntax {
@@ -79,7 +108,9 @@ pub fn snmp_learn_point_types(e: &SnmpLearnEvidence) -> Vec<SnmpPointType> {
         }
         SnmpObjectSyntax::Integer if !e.enum_ordinals.is_empty() => {
             append_enum(&mut out, writable);
-            if e.enum_ordinals.len() == 2 { append_boolean(&mut out, writable); }
+            if e.enum_ordinals.len() == 2 {
+                append_boolean(&mut out, writable);
+            }
             append_string(&mut out, writable);
         }
         SnmpObjectSyntax::Integer | SnmpObjectSyntax::Other if e.variable_type_is_numeric => {
@@ -112,16 +143,18 @@ pub fn snmp_point_manager_new_types() -> Vec<SnmpPointType> {
 /// SnmpPointLearn.isExisting() compares the complete MIB OID string.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SnmpPointSourceKey { pub object_identifier: String }
+pub struct SnmpPointSourceKey {
+    pub object_identifier: String,
+}
 
 impl SnmpPointSourceKey {
     pub fn validate(&self) -> bool {
         !self.object_identifier.trim().is_empty()
             && self.object_identifier.len() <= 512
             && self.object_identifier.starts_with('.')
-            && self.object_identifier[1..].split('.').all(|part| {
-                !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
-            })
+            && self.object_identifier[1..]
+                .split('.')
+                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
     }
     pub fn matches_existing(&self, existing_oid: &str) -> bool {
         self.object_identifier == existing_oid
@@ -143,11 +176,17 @@ pub struct SnmpLearnFacetPlan {
     pub copy_constraints: bool,
     pub adjust_facets_is_identity: bool,
 }
-pub fn snmp_learn_facet_plan(e: &SnmpLearnFacetEvidence, selected_boolean_type: bool) -> SnmpLearnFacetPlan {
+pub fn snmp_learn_facet_plan(
+    e: &SnmpLearnFacetEvidence,
+    selected_boolean_type: bool,
+) -> SnmpLearnFacetPlan {
     let has_enum = !e.enum_ordinals.is_empty();
-    let boolean_tags = if selected_boolean_type && e.enum_ordinals.len() == 2 && e.enum_tags.len() == 2 {
-        Some((e.enum_tags[0].clone(), e.enum_tags[1].clone()))
-    } else { None };
+    let boolean_tags =
+        if selected_boolean_type && e.enum_ordinals.len() == 2 && e.enum_tags.len() == 2 {
+            Some((e.enum_tags[0].clone(), e.enum_tags[1].clone()))
+        } else {
+            None
+        };
     SnmpLearnFacetPlan {
         copy_enum_range: has_enum,
         boolean_tags,
@@ -169,24 +208,32 @@ mod tests {
     #[test]
     fn matchability_requires_accessible_value_and_respects_read_only() {
         assert!(!snmp_learn_is_matchable(SnmpMatchEvidence {
-            target_is_control_point: false, target_is_writable: false,
-            mib_element_is_accessible_value: true, access: SnmpAccess::ReadWrite,
+            target_is_control_point: false,
+            target_is_writable: false,
+            mib_element_is_accessible_value: true,
+            access: SnmpAccess::ReadWrite,
         }));
         assert!(!snmp_learn_is_matchable(SnmpMatchEvidence {
-            target_is_control_point: true, target_is_writable: true,
-            mib_element_is_accessible_value: true, access: SnmpAccess::ReadOnly,
+            target_is_control_point: true,
+            target_is_writable: true,
+            mib_element_is_accessible_value: true,
+            access: SnmpAccess::ReadOnly,
         }));
         assert!(snmp_learn_is_matchable(SnmpMatchEvidence {
-            target_is_control_point: true, target_is_writable: false,
-            mib_element_is_accessible_value: true, access: SnmpAccess::ReadOnly,
+            target_is_control_point: true,
+            target_is_writable: false,
+            mib_element_is_accessible_value: true,
+            access: SnmpAccess::ReadOnly,
         }));
     }
 
     #[test]
     fn truth_value_learn_order_matches_niagara_helpers() {
         let types = snmp_learn_point_types(&SnmpLearnEvidence {
-            mib_element_is_accessible_value: true, access: SnmpAccess::ReadWrite,
-            object_syntax: SnmpObjectSyntax::TruthValue, variable_type_is_numeric: false,
+            mib_element_is_accessible_value: true,
+            access: SnmpAccess::ReadWrite,
+            object_syntax: SnmpObjectSyntax::TruthValue,
+            variable_type_is_numeric: false,
             enum_ordinals: vec![],
         });
         assert_eq!(types, [
@@ -199,8 +246,10 @@ mod tests {
     #[test]
     fn integer_enum_with_two_ordinals_also_offers_boolean() {
         let types = snmp_learn_point_types(&SnmpLearnEvidence {
-            mib_element_is_accessible_value: true, access: SnmpAccess::ReadOnly,
-            object_syntax: SnmpObjectSyntax::Integer, variable_type_is_numeric: true,
+            mib_element_is_accessible_value: true,
+            access: SnmpAccess::ReadOnly,
+            object_syntax: SnmpObjectSyntax::Integer,
+            variable_type_is_numeric: true,
             enum_ordinals: vec![1, 2],
         });
         assert_eq!(types, [
@@ -213,8 +262,10 @@ mod tests {
     #[test]
     fn numeric_and_other_syntax_follow_niagara_candidate_order() {
         let types = snmp_learn_point_types(&SnmpLearnEvidence {
-            mib_element_is_accessible_value: true, access: SnmpAccess::WriteOnly,
-            object_syntax: SnmpObjectSyntax::Other, variable_type_is_numeric: true,
+            mib_element_is_accessible_value: true,
+            access: SnmpAccess::WriteOnly,
+            object_syntax: SnmpObjectSyntax::Other,
+            variable_type_is_numeric: true,
             enum_ordinals: vec![],
         });
         assert_eq!(types, [
@@ -228,11 +279,16 @@ mod tests {
     #[test]
     fn inaccessible_entries_offer_no_types_and_oid_is_exact_identity() {
         assert!(snmp_learn_point_types(&SnmpLearnEvidence {
-            mib_element_is_accessible_value: false, access: SnmpAccess::ReadWrite,
-            object_syntax: SnmpObjectSyntax::TruthValue, variable_type_is_numeric: false,
+            mib_element_is_accessible_value: false,
+            access: SnmpAccess::ReadWrite,
+            object_syntax: SnmpObjectSyntax::TruthValue,
+            variable_type_is_numeric: false,
             enum_ordinals: vec![],
-        }).is_empty());
-        let key = SnmpPointSourceKey { object_identifier: ".1.3.6.1.2.1.1.5.0".into() };
+        })
+        .is_empty());
+        let key = SnmpPointSourceKey {
+            object_identifier: ".1.3.6.1.2.1.1.5.0".into(),
+        };
         assert!(key.validate());
         assert!(key.matches_existing(".1.3.6.1.2.1.1.5.0"));
         assert!(!key.matches_existing(".1.3.6.1.2.1.1.6.0"));
@@ -240,15 +296,24 @@ mod tests {
 
     #[test]
     fn learn_facets_preserve_enum_boolean_tags_and_numeric_constraints() {
-        let plan = snmp_learn_facet_plan(&SnmpLearnFacetEvidence {
-            enum_ordinals: vec![1, 2], enum_tags: vec!["off".into(), "on".into()],
-            constraint_has_min: false,
-        }, true);
+        let plan = snmp_learn_facet_plan(
+            &SnmpLearnFacetEvidence {
+                enum_ordinals: vec![1, 2],
+                enum_tags: vec!["off".into(), "on".into()],
+                constraint_has_min: false,
+            },
+            true,
+        );
         assert_eq!(plan.boolean_tags, Some(("off".into(), "on".into())));
         assert!(plan.copy_enum_range && plan.adjust_facets_is_identity);
-        let numeric = snmp_learn_facet_plan(&SnmpLearnFacetEvidence {
-            enum_ordinals: vec![], enum_tags: vec![], constraint_has_min: true,
-        }, false);
+        let numeric = snmp_learn_facet_plan(
+            &SnmpLearnFacetEvidence {
+                enum_ordinals: vec![],
+                enum_tags: vec![],
+                constraint_has_min: true,
+            },
+            false,
+        );
         assert!(numeric.copy_constraints);
     }
 }
