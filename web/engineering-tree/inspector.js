@@ -25,6 +25,29 @@ export function renderInspector(host, node) {
   }
   host.append(dl);
 
+  if (Array.isArray(node.avic_manager_ids) && node.avic_manager_ids.length > 0) {
+    const english = getWorkbenchLanguage() === "en";
+    const section = document.createElement("section");
+    section.className = "inspector-section";
+    const heading = document.createElement("h3");
+    heading.textContent = english ? "AVIC Rust managers" : "Менеджеры AVIC на Rust";
+    section.append(heading);
+    const note = document.createElement("p");
+    note.className = "inspector-note";
+    note.textContent = english
+      ? "Native AVIC manager contracts resolved for this component type; this registry does not imply that every operation is implemented."
+      : "Собственные Rust-контракты менеджеров AVIC для данного типа объекта; регистрация не означает, что все операции уже реализованы.";
+    section.append(note);
+    const list = document.createElement("ul");
+    for (const managerId of node.avic_manager_ids) {
+      const item = document.createElement("li");
+      item.textContent = managerId;
+      list.append(item);
+    }
+    section.append(list);
+    host.append(section);
+  }
+
   if (Array.isArray(node.niagara_extensions) && node.niagara_extensions.length > 0) {
     const english = getWorkbenchLanguage() === "en";
     const section = document.createElement("section");
