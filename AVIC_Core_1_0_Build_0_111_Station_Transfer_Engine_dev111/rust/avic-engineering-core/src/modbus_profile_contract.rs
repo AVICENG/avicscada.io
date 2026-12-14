@@ -180,7 +180,7 @@ impl ModbusDriverProfileDocument {
                         &group.point_ids,
                         &mut references,
                         station.points.as_slice(),
-                        &self.driver_id,
+                        Some(&self.driver_id),
                     )?;
                 }
             }
@@ -207,7 +207,8 @@ impl ModbusDriverProfileDocument {
                     {
                         return Err(ModbusProfileError::InvalidRegisterRange(range.id.clone()));
                     }
-                    for address in range.start_address..range.start_address + range.count {
+                    let last_address = range.start_address + range.count - 1;
+                    for address in range.start_address..=last_address {
                         if !occupied.insert((range.unit_id, range.space, address)) {
                             return Err(ModbusProfileError::OverlappingRegisterRanges(
                                 range.id.clone(),
@@ -219,22 +220,20 @@ impl ModbusDriverProfileDocument {
                         &range.point_ids,
                         &mut references,
                         station.points.as_slice(),
-                        &self.driver_id,
+                        None,
                     )?;
                 }
             }
             ModbusDriverProfile::TcpDevice
             | ModbusDriverProfile::TcpGateway
             | ModbusDriverProfile::TcpSlave => {
-                if !matches!(driver.transport, crate::station_model::TransportBinding::Ip { .. }) {
+                if !matches!(&driver.transport, crate::station_model::TransportBinding::Ip { .. }) {
                     return Err(ModbusProfileError::InvalidProfileShape);
                 }
             }
-            ModbusDriverProfile::Slave => {
-                if !matches!(driver.transport, crate::station_model::TransportBinding::Serial { .. }) {
-                    return Err(ModbusProfileError::InvalidProfileShape);
-                }
-            }
+            // Generic Niagara Slave remains distinct from TcpSlave; the
+            // transport is explicit in the Driver binding, not inferred here.
+            ModbusDriverProfile::Slave => {}
             // Async transport remains explicit in Driver.transport and is not
             // inferred from the Niagara module/profile identifier.
             ModbusDriverProfile::Async => {}
@@ -248,7 +247,7 @@ fn validate_point_refs(
     point_ids: &[String],
     total: &mut usize,
     points: &[crate::station_model::Point],
-    driver_id: &str,
+    expected_driver_id: Option<&str>,
 ) -> Result<(), ModbusProfileError> {
     if point_ids.is_empty() {
         return Err(ModbusProfileError::EmptyPointSet(owner_id.to_owned()));
@@ -266,12 +265,15 @@ fn validate_point_refs(
             .iter()
             .find(|point| point.id == *point_id)
             .ok_or_else(|| ModbusProfileError::UnknownPoint(point_id.clone()))?;
-        match &point.owner {
-            PointOwner::Physical { driver_id: owner, .. } if owner == driver_id => {}
-            _ => {
-                return Err(ModbusProfileError::PointOwnedByDifferentDriver(
-                    point_id.clone(),
-                ))
+        if let Some(expected_driver_id) = expected_driver_id {
+            match &point.owner {
+                PointOwner::Physical { driver_id: owner, .. }
+                    if owner == expected_driver_id => {}
+                _ => {
+                    return Err(ModbusProfileError::PointOwnedByDifferentDriver(
+                        point_id.clone(),
+                    ))
+                }
             }
         }
     }
