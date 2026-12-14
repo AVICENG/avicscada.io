@@ -31,8 +31,11 @@ export function createTreeNodeRow(node, depthContainer, { state, showContextMenu
     else if (event.key === "ArrowLeft" && state.expanded.has(node.node_id)) { event.preventDefault(); await toggleNode(node,wrap,row,twisty); }
     else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); const r=row.getBoundingClientRect(); showContextMenu(node,row,r.left+Math.min(r.width,180),r.bottom); }
   });
-  row.addEventListener("click", async () => {
-    selectNode(node, row);
+  // Match Workbench tree semantics: selecting an object must not collapse
+  // its branch. Expansion is an explicit action on the disclosure control.
+  row.addEventListener("click", () => selectNode(node, row));
+  twisty.addEventListener("click", async (event) => {
+    event.stopPropagation();
     if (node.has_children) await toggleNode(node, wrap, row, twisty);
   });
   wrap.append(row);
