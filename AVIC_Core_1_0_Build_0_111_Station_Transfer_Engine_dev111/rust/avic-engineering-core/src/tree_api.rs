@@ -110,6 +110,9 @@ pub struct TreeNode {
     /// Native AVIC Rust manager contracts resolved for the exact component types.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub avic_manager_ids: Vec<String>,
+    /// Operations exposed by the resolved native managers; not authorization grants.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub avic_manager_operations: Vec<String>,
     pub node_id: String,
     pub parent_id: Option<String>,
     pub kind: TreeNodeKind,
