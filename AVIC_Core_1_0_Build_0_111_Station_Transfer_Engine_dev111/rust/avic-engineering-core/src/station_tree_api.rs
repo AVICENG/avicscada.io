@@ -859,7 +859,7 @@ impl TreeIndex {
             // belong in the Network's Device Folder, not under its profile.
             let devices_id = format!("{driver_parent}/devices");
             for target in &profile.targets {
-                self.add(make_node(
+                let mut device_node = make_node(
                     format!("{devices_id}/target/{}", target.id),
                     Some(devices_id.clone()),
                     TreeNodeKind::SnmpDevice,
@@ -871,11 +871,17 @@ impl TreeIndex {
                     profile.revision,
                     project.revision,
                     ConfigState::Configured,
-                ));
+                );
+                // Niagara device extensions are attached to the physical target,
+                // while point folders/tables remain separate child components.
+                attach_niagara_extensions(&mut device_node, "snmp:SnmpPointDeviceExt");
+                attach_niagara_extensions(&mut device_node, "snmp:SnmpObjectDeviceExt");
+                attach_niagara_extensions(&mut device_node, "snmp:SnmpAlarmDeviceExt");
+                self.add(device_node);
             }
 
             let points_id = format!("{profile_id}/point-bindings");
-            self.add(make_node(
+            let mut points_folder_node = make_node(
                 points_id.clone(),
                 Some(profile_id.clone()),
                 TreeNodeKind::SnmpPointsFolder,
@@ -884,7 +890,9 @@ impl TreeIndex {
                 profile.revision,
                 project.revision,
                 ConfigState::Structural,
-            ));
+            );
+            attach_niagara_extensions(&mut points_folder_node, "snmp:SnmpPointFolder");
+            self.add(points_folder_node);
             for binding in &profile.point_bindings {
                 self.add(make_node(
                     format!("{points_id}/point/{}", binding.id),
@@ -910,7 +918,7 @@ impl TreeIndex {
                 ConfigState::Structural,
             ));
             for table in &profile.tables {
-                self.add(make_node(
+                let mut table_node = make_node(
                     format!("{tables_id}/table/{}", table.id),
                     Some(tables_id.clone()),
                     TreeNodeKind::SnmpTable,
@@ -919,10 +927,12 @@ impl TreeIndex {
                     profile.revision,
                     project.revision,
                     ConfigState::Configured,
-                ));
+                );
+                attach_niagara_extensions(&mut table_node, "snmp:SnmpTable");
+                self.add(table_node);
             }
 
-            self.add(make_node(
+            let mut trap_node = make_node(
                 format!("{profile_id}/trap"),
                 Some(profile_id.clone()),
                 TreeNodeKind::SnmpTrapProfile,
@@ -936,8 +946,10 @@ impl TreeIndex {
                 profile.revision,
                 project.revision,
                 ConfigState::Configured,
-            ));
-            self.add(make_node(
+            );
+            attach_niagara_extensions(&mut trap_node, "snmp:SnmpAlarmDeviceExt");
+            self.add(trap_node);
+            let mut export_node = make_node(
                 format!("{profile_id}/export"),
                 Some(profile_id),
                 TreeNodeKind::SnmpExportProfile,
@@ -951,7 +963,9 @@ impl TreeIndex {
                 profile.revision,
                 project.revision,
                 ConfigState::Configured,
-            ));
+            );
+            attach_niagara_extensions(&mut export_node, "snmp:SnmpExportFolder");
+            self.add(export_node);
         }
         Ok(())
     }
