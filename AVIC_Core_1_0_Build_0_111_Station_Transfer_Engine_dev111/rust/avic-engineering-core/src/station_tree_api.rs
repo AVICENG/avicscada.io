@@ -504,10 +504,34 @@ impl TreeIndex {
                     driver_node.capabilities.push(TreeCapability::Expand);
                 }
             }
+            let profile_node_id = format!("{driver_parent}/modbus-profile");
+            let (profile_label, profile_has_children) = match &profile.profile {
+                ModbusDriverProfile::Client { poll_groups } => {
+                    ("Modbus Client", !poll_groups.is_empty() || true)
+                }
+                ModbusDriverProfile::Server { register_ranges } => {
+                    ("Modbus Server", !register_ranges.is_empty() || true)
+                }
+                ModbusDriverProfile::TcpDevice => ("Modbus TCP Device", false),
+                ModbusDriverProfile::TcpGateway => ("Modbus TCP Gateway", false),
+                ModbusDriverProfile::TcpSlave => ("Modbus TCP Slave", false),
+                ModbusDriverProfile::Slave => ("Modbus Slave", false),
+                ModbusDriverProfile::Async => ("Modbus Async", false),
+            };
+            self.add(make_node(
+                profile_node_id.clone(),
+                Some(driver_parent),
+                TreeNodeKind::ModbusProfile,
+                profile_label.into(),
+                profile_has_children,
+                profile.revision,
+                project.revision,
+                ConfigState::Configured,
+            ));
 
             match &profile.profile {
                 ModbusDriverProfile::Client { poll_groups } => {
-                    let folder_id = format!("{driver_parent}/modbus-poll-groups");
+                    let folder_id = format!("{profile_node_id}/poll-groups");
                     self.add(make_node(
                         folder_id.clone(),
                         Some(driver_parent),
@@ -532,7 +556,7 @@ impl TreeIndex {
                     }
                 }
                 ModbusDriverProfile::Server { register_ranges } => {
-                    let folder_id = format!("{driver_parent}/modbus-register-ranges");
+                    let folder_id = format!("{profile_node_id}/register-ranges");
                     self.add(make_node(
                         folder_id.clone(),
                         Some(driver_parent),
