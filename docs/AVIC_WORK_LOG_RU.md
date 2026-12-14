@@ -70,3 +70,13 @@
 - Workbench branch evidence recorded in repository is branch-specific: its browser CI verifies UI contracts and simulator-to-browser behavior, not production C Worker → Rust Station Runtime admission. Published page preview remains demo/sample and Publish disabled pending backend chain.
 - No readiness percentages were changed. No claim is made that code was built or CI was run during this audit.
 - Added ADR-AVIC-012: each Niagara XML/profile must trace through source evidence → Rust model/store/API → shared HTML5 Workbench route → Published Runtime where applicable → tests and exact-SHA CI evidence. Unconnected layers remain GAP.
+
+## 2026-12-14 — единый протокол продолжения и защиты контекста
+
+- Причина: ранее была допущена путаница между `main`, документационной веткой и XML corpus; уже существовавшая работа была ошибочно представлена как незавершённый перенос.
+- Создан обязательный протокол `docs/AVIC_SESSION_CONTROL_RU.md`: приоритеты источников истины, стартовый аудит Git/веток/PR/CI, проверка Niagara XML и прямых/транзитивных зависимостей, правила веток, доказательность readiness, checkpoint каждого сеанса.
+- Протокол подключён из `docs/AVIC_PROJECT_STATE_RU.md` и `docs/niagara-workbench/INDEX_RU.md`; это единая стартовая точка, параллельный реестр не создаётся.
+- Commits: protocol `8c31282136c77a802fdd3d95f9879c167e817c9d`; passport link `53f3fc03a2f7742bfc53fcc86d35f66542165080`; Niagara index link `18b4d57ac522dafa8ab00564ba843f35b49d33c4`.
+- Проверка main HEAD после документальных изменений: `18b4d57ac522dafa8ab00564ba843f35b49d33c4`.
+- Границы проверки: это документальная защита процесса, не CI/кодовая реализация; branch heads профильных веток и состояние всех PR/CI в рамках этого изменения не пересчитывались. Не повышать readiness.
+- Следующий обязательный шаг перед кодовой задачей: выполнить checkpoint по `AVIC_SESSION_CONTROL_RU.md` для выбранной профильной ветки и актуального PR/CI.
