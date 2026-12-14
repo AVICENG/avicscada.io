@@ -798,6 +798,7 @@ mod tests {
         );
 
         let js = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .uri("/tree.js")
