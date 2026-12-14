@@ -396,7 +396,7 @@ static json_t *make_bacnet_discovery_observation(
         && json_object_set_new(object_evidence, "value", json_string(object_identifier)) == 0
         && json_object_set_new(object_evidence, "source",
             json_string("bacnet.i_am")) == 0;
-    if (ok && object_ok) ok = json_array_append(evidence, object_evidence) == 0;
+    if (ok) ok = object_ok && json_array_append(evidence, object_evidence) == 0;
     json_decref(object_evidence);
 
     if (ok) {
