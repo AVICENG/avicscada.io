@@ -92,3 +92,13 @@
 - CI на exact HEAD `d44f24c54ef4c752276c4055e4ca10f8a2d5fbd6`: Architecture Gate run `49233307447` PASS; HTML5 Engineering Tree runs `49233303432` (push) и `49233307493` (pull_request) ещё выполняются; Rust-only Release Guard, Modbus TCP/RTU и BACnet/IP workflows также выполняются. Это не является полным CI PASS.
 - Readiness не повышалась. Отдельно: browser fixture проверяет UI/runtime API contract и native simulator response; не доказывает production C Worker → Rust Station Runtime admission.
 - Next: дождаться HTML5 CI на exact HEAD, разобрать результат; затем проверить оставшиеся Rust/worker gates и обновить PR summary. Не вливать PR до полного требуемого набора PASS.
+
+
+## 2026-12-14 — PR #270: Property Sheet regression fix and Station Graphics projection audit
+
+- На HEAD PR #270 `d44f24c54ef4c752276c4055e4ca10f8a2d5fbd6` browser CI run `49233307493` выявил, что UI показывает `Rust Point ID` и его значение отдельными ячейками Property Sheet, тогда как тест ошибочно ожидал одну строку с двоеточием. Реализация интерфейса была корректной; исправлено только ожидание теста.
+- Commit: `8af489215b887461ebed13ece9a1f6966a93b2e1`; assertion теперь проверяет последовательность label/value с пробельным разделителем. Push CI run `49234032190` на этом exact SHA запущен; на момент checkpoint job ещё выполнялся. PASS пока не заявляется.
+- Повторная проверка исходников ветки уточнила прежнюю формулировку gap: Rust station_tree_api.rs уже строит persisted `Station → Graphics → Site → Folder → Page` projection из `WebApplicationDocument`; `TreeNodeKind` включает `GraphicsFolder`, `WebSite`, `WebFolder`, `WebPage`. Для этого есть Rust regression test `persisted_web_pages_are_projected_under_station_graphics`. Это реальная backend projection, а не только UI icons.
+- При этом engineering_tree_service.rs пока формирует `PageValidationContext` с пустыми `graphic_document_ids` и `asset_ids`; комментарий к loader явно фиксирует, что canonical Graphics/Asset stores ещё не подключены. Поэтому полноценные graphics bindings/resources и Published Runtime не считаются завершёнными.
+- station_model.rs на этой ветке содержит Station/Network/Driver/Device/Point и Discovery, но не typed Services/History/Alarms/Schedules/Users/Roles resources. Не добавлять пустые папки/иконки вместо моделей и persistence. Следующий backend slice — определить владельцев и durable contracts этих ресурсов, затем typed tree/API/RBAC и acceptance tests.
+- Документы NIAGARA_STATION_AND_PX_REFERENCE_RU.md и compliance matrix содержат более ранний снимок backend gaps; это уточнение branch-specific и не повышает main readiness. Не переносить PR-ветку в main и не менять readiness без merge + exact-HEAD CI.
