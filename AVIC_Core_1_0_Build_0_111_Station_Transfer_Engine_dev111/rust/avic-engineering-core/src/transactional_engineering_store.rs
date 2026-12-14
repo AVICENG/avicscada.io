@@ -12,12 +12,12 @@ use crate::point_dependency_index::{
 };
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
 use crate::snmp_profile_contract::SnmpDriverProfileDocument;
-use crate::station_service_model::{validate_station_services, StationServicesDocument};
 use crate::station_model::{
     decode_station_document, encode_station_document, validate_station_write, Device,
     DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner, PointValueType,
     QualitySemantics, StationDomainDocument, StationWritePrecondition,
 };
+use crate::station_service_model::{validate_station_services, StationServicesDocument};
 use crate::transaction_manifest::{
     ResourceSnapshot, TransactionManifest, TransactionManifestStore, TransactionStoreError,
 };
@@ -84,7 +84,10 @@ pub enum EngineeringSnapshotStoreError {
     Transaction(TransactionStoreError),
     MissingResource(String),
     CorruptSnapshot(String),
-    ServiceRevisionConflict { expected: Option<u64>, actual: Option<u64> },
+    ServiceRevisionConflict {
+        expected: Option<u64>,
+        actual: Option<u64>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -314,11 +317,12 @@ impl TransactionalEngineeringStore {
                 actual: actual_revision,
             });
         }
-        let expected_next_revision = actual_revision.unwrap_or(0).checked_add(1).ok_or_else(|| {
-            EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Station services revision exhausted".into(),
-            )
-        })?;
+        let expected_next_revision =
+            actual_revision.unwrap_or(0).checked_add(1).ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station services revision exhausted".into(),
+                )
+            })?;
         if services.revision != expected_next_revision {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(format!(
                 "Station services revision must advance to {expected_next_revision}"
@@ -2478,13 +2482,7 @@ mod tests {
         add_schedule_target(&mut snapshot);
         let store = TransactionalEngineeringStore::open(&root).unwrap();
         let initial = store
-            .commit(
-                "generation-1",
-                None,
-                &snapshot,
-                "test-engineer",
-                &registry,
-            )
+            .commit("generation-1", None, &snapshot, "test-engineer", &registry)
             .unwrap();
         assert_eq!(initial.transaction_id, "generation-1");
 
@@ -2556,13 +2554,7 @@ mod tests {
         add_schedule_target(&mut snapshot);
         let store = TransactionalEngineeringStore::open(&root).unwrap();
         store
-            .commit(
-                "generation-1",
-                None,
-                &snapshot,
-                "test-engineer",
-                &registry,
-            )
+            .commit("generation-1", None, &snapshot, "test-engineer", &registry)
             .unwrap();
         let mut invalid = sample_station_services(1);
         invalid.histories[0].source_point_id = "point-from-another-station".into();
@@ -2585,5 +2577,4 @@ mod tests {
         );
         fs::remove_dir_all(root).unwrap();
     }
-
 }
