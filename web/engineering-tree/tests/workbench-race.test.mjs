@@ -1198,7 +1198,7 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     await pointRow.click();
     await expectText(page.locator("#detail-content"), /Supply Air Temperature/);
     await expectText(page.locator("#detail-content"), /point\/sim-app\/sim-station\/modbus\.holding\.40001/);
-    await expectText(page.locator("#detail-content"), /Rust Point ID\s+modbus\.holding\.40001/);
+    await expectText(page.locator("#detail-content"), /Rust Point ID:\s+modbus\.holding\.40001/);
     await page.locator("#detail-content .presentation-actions button").filter({ hasText: /Просмотр пользователя|End-user view/ }).click();
     await expectText(page.locator("#detail-content"), /Нет опубликованной страницы|No published page is available/);
     assert.equal(await page.locator("#detail-content .presentation-actions button").filter({ hasText: /Опубликовать|Publish/ }).isDisabled(), true,
