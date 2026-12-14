@@ -947,14 +947,26 @@ mod tests {
         ];
         for (target, manager_id) in expected {
             let managers = registry.managers_for_target(target);
-            assert!(managers.iter().any(|manager| manager.avic_manager_id == manager_id), "{target}");
-            assert!(managers.iter().all(|manager| manager.operations.is_empty()), "{target}");
+            assert!(
+                managers
+                    .iter()
+                    .any(|manager| manager.avic_manager_id == manager_id),
+                "{target}"
+            );
+            assert!(
+                managers.iter().all(|manager| manager.operations.is_empty()),
+                "{target}"
+            );
         }
         // SnmpTable participates in both the point manager's include model
         // and the dedicated table manager; preserve this many-to-many binding.
         let table = registry.managers_for_target("snmp:SnmpTable");
-        assert!(table.iter().any(|manager| manager.avic_manager_id == "avic.snmp.point-manager"));
-        assert!(table.iter().any(|manager| manager.avic_manager_id == "avic.snmp.table-manager"));
+        assert!(table
+            .iter()
+            .any(|manager| manager.avic_manager_id == "avic.snmp.point-manager"));
+        assert!(table
+            .iter()
+            .any(|manager| manager.avic_manager_id == "avic.snmp.table-manager"));
     }
 
     #[test]
