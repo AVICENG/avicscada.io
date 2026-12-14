@@ -35,7 +35,8 @@ const treeContextMenu = createTreeContextMenu({
   nodePath,
   selectNode,
   toggleNode,
-  setStatus
+  setStatus,
+  discoverDriver
 });
 const { hideContextMenu, showContextMenu } = treeContextMenu;
 function beginViewTransition() {
@@ -251,6 +252,50 @@ function renderDiscoveryObservation(node,host) {
   });
   host.append(button);
 }
+async function discoverDriver(node) {
+  const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/);
+  if(!match) throw new Error("Не удалось определить Network/Driver для Discovery.");
+  const [,appId,stationId,networkId,driverId]=match;
+  const projectId=state.projectId;
+  const base="/api/v1/projects/"+encodeURIComponent(projectId)
+    +"/applications/"+encodeURIComponent(appId)
+    +"/stations/"+encodeURIComponent(stationId);
+  const detail=await getJson(base+"/networks/"+encodeURIComponent(networkId)
+    +"/drivers/"+encodeURIComponent(driverId));
+  if(!Array.isArray(detail.manager_operations) || !detail.manager_operations.includes("discover")) {
+    throw new Error("Rust Manager Registry не разрешает Discovery для этого драйвера.");
+  }
+  const protocol=detail.manifest?.protocol;
+  const transport=detail.driver?.transport||{};
+  const canDiscover=(protocol==="bacnet" && transport.kind==="ip")
+    || (protocol==="modbus" && (transport.kind==="ip" || transport.kind==="serial"));
+  if(!canDiscover) throw new Error("Для этого профиля нет проверенного C-worker Discovery.");
+  const probe=protocol==="bacnet"
+    ?{low_device_instance:0,high_device_instance:4194303,timeout_ms:10000,max_devices:128}
+    :{protocol:transport.kind==="serial"?"modbus-rtu":"modbus-tcp",function:3,address:0,count:2};
+  const transactionId=globalThis.crypto?.randomUUID
+    ?globalThis.crypto.randomUUID()
+    :("discovery-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2));
+  const result=await postJson(base+"/drivers/"+encodeURIComponent(driverId)+"/discovery/inbox",
+    {transaction_id:transactionId,probe});
+  if(result.accepted>0) {
+    for(const observationId of result.observation_ids||[]) {
+      state.discoveryContexts.set(observationId,{
+        projectId,appId,stationId,networkId,driverId,
+        generation:result.generation,
+        applicationRevision:result.application_revision,
+        documentRevision:result.document_revision,
+        stationRevision:result.station_revision
+      });
+    }
+    await openProject(projectId);
+    await revealDiscoveryInbox(projectId,appId,stationId);
+    setStatus("Discovery завершён: "+result.accepted+" наблюдений помещено во входящие.",true);
+  } else {
+    setStatus("Discovery завершён: новых устройств не найдено.",true);
+  }
+}
+
 async function revealDriverDevice(projectId,appId,stationId,networkId,driverId) {
   const applicationNode="application/"+appId;
   const stationNode=applicationNode+"/station/"+stationId;
