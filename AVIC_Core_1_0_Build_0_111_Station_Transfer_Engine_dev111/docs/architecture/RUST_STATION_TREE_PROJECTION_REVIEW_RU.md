@@ -29,3 +29,14 @@ OWN/Authority/Lease, Artifact Generation, process fencing, IPC framing, telemetr
 - На момент создания этой записи локальные `cargo fmt`, `cargo test` и `cargo clippy` не запускались.
 - Exact-head Architecture Gate ранее завершился failure из-за отсутствующих обязательных секций и checklist в PR body. Это исправляется в описании PR; failure не является Rust compile/test result.
 - Windows/Linux Engineering Core CI должен выполнить fmt, all-target tests и Clippy. До успешного exact-head результата статус TESTED не повышается.
+
+## 9. Уточнение протокольной иерархии Navigator (PR #270)
+
+В Station Navigator общий ресурс `Network` используется как внутренняя транспортная/конфигурационная группировка и не добавляется дополнительным уровнем между `Station → Networks` и протокольной сетью. Стабильные идентификаторы продолжают включать network ID, поэтому изменение видимого родителя не меняет каноническую идентичность Driver и Device.
+
+Текущая проверенная проекция:
+- BACnet manifest → `BacnetNetwork` непосредственно под `Station/Networks` → `BacnetDeviceFolder` → физические Device; канонический Device ID не зависит от folder path.
+- Modbus manifest → `ModbusNetwork` непосредственно под `Station/Networks`; сохранённый Modbus profile содержит Client Poll Groups, Server Register Ranges либо Async Network → Devices.
+- SNMP manifest → `SnmpNetwork` непосредственно под `Station/Networks` → `SnmpDeviceFolder` → profile target devices; SNMP Profile является отдельным дочерним конфигурационным объектом сети с Point Bindings, Tables, Trap и Export.
+
+Это частичная типизированная проекция, а не полная Niagara parity. В частности, BACnet Object hierarchy/typed object properties, точные Workbench Manager actions/editors, полный net-rt network-port/link-layer model, SNMP manager permission matrix и все Modbus manager/editor flows ещё не реализованы. До появления этих моделей и проверок нельзя повышать readiness до ACCEPTED.
