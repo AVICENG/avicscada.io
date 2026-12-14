@@ -1180,6 +1180,10 @@ fn hex_id(value: &str) -> String {
 mod tests {
     use super::*;
     use crate::point_binding_store::FbdPointBinding;
+    use crate::modbus_mapping_contract::RegisterSpace;
+    use crate::modbus_profile_contract::{
+        ModbusDriverProfile, ModbusRegisterRange, MODBUS_PROFILE_SCHEMA_VERSION,
+    };
     use crate::project_model::{Application, ApplicationKind, ExecutionTarget};
     use crate::station_model::{
         Device, DriverInstance, DriverManifest, Network, NetworkKind, Point, PointAccess,
@@ -1805,6 +1809,81 @@ mod tests {
             store.load_current(&registry).unwrap().unwrap().0,
             "generation-1"
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn commits_and_reopens_modbus_driver_profile_in_same_transaction_generation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_modbus_device(&mut snapshot);
+        snapshot.modbus_profiles.push(ModbusDriverProfileDocument {
+            schema_version: MODBUS_PROFILE_SCHEMA_VERSION,
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            driver_revision: 1,
+            revision: 1,
+            profile: ModbusDriverProfile::Server {
+                register_ranges: vec![ModbusRegisterRange {
+                    id: "holding-main".into(),
+                    name: "Holding registers".into(),
+                    unit_id: 1,
+                    space: RegisterSpace::HoldingRegister,
+                    start_address: 0,
+                    count: 10,
+                    point_ids: vec!["space.temp".into()],
+                }],
+            },
+        });
+
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        let committed = store
+            .commit("generation-1", None, &snapshot, "test-engineer", &registry)
+            .unwrap();
+        assert_eq!(committed.transaction_id, "generation-1");
+
+        let reopened = TransactionalEngineeringStore::open(&root).unwrap();
+        let (generation, loaded, _) = reopened.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-1");
+        assert_eq!(loaded.modbus_profiles.len(), 1);
+        assert_eq!(loaded.modbus_profiles[0], snapshot.modbus_profiles[0]);
+        assert!(committed.resources.keys().any(|key| key.starts_with("modbus-profile.")));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_modbus_profile_blocks_entire_transaction_generation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_modbus_device(&mut snapshot);
+        snapshot.modbus_profiles.push(ModbusDriverProfileDocument {
+            schema_version: MODBUS_PROFILE_SCHEMA_VERSION,
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "driver-1".into(),
+            driver_revision: 99,
+            revision: 1,
+            profile: ModbusDriverProfile::Server {
+                register_ranges: vec![ModbusRegisterRange {
+                    id: "holding-main".into(),
+                    name: "Holding registers".into(),
+                    unit_id: 1,
+                    space: RegisterSpace::HoldingRegister,
+                    start_address: 0,
+                    count: 10,
+                    point_ids: vec!["space.temp".into()],
+                }],
+            },
+        });
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        assert!(matches!(
+            store.commit("generation-1", None, &snapshot, "test-engineer", &registry),
+            Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
+        ));
+        assert!(store.load_current(&registry).unwrap().is_none());
         fs::remove_dir_all(root).unwrap();
     }
 
