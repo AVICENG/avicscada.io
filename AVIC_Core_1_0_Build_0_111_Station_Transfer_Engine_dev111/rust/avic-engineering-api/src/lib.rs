@@ -13,6 +13,7 @@
 use avic_engineering_core::{
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
+    niagara_manager_contract::{ManagerOperation, ProtocolManagerRegistry},
     station_model::{DiscoveryObservation, DriverInstance, DriverManifest, NetworkKind, Point},
     transactional_engineering_store::{
         DiscoveredDeviceAcceptance, DiscoveryInboxBatch, TransactionalEngineeringStore,
@@ -472,6 +473,7 @@ struct DriverInterfaceDto {
     network_kind: NetworkKind,
     driver: DriverInstance,
     manifest: Option<DriverManifest>,
+    manager_operations: Vec<&'static str>,
     points: Vec<Point>,
 }
 
@@ -815,6 +817,14 @@ async fn record_discovery_inbox(
             &station_id,
             &driver_id,
         )?;
+        if !ProtocolManagerRegistry::embedded()
+            .map_err(|_| ApiError::Unavailable)?
+            .supports_operation(&batch.protocol, ManagerOperation::Discover)
+        {
+            return Err(ApiError::BadRequest(
+                "No native AVIC manager exposes discovery for this protocol",
+            ));
+        }
         let (worker_id, runtime_generation, observations) =
             request_supervisor_discovery(SupervisorDiscoveryRequest {
                 client,
@@ -1203,6 +1213,13 @@ async fn driver_interface(
         network_revision: details.network.revision,
         network_kind: details.network.kind,
         driver: details.driver,
+        manager_operations: details
+            .manifest
+            .as_ref()
+            .and_then(|manifest| ProtocolManagerRegistry::embedded().ok().map(|registry| {
+                registry.operation_names_for_protocol(&manifest.protocol.0)
+            }))
+            .unwrap_or_default(),
         manifest: details.manifest,
         points: details.points,
     }))
