@@ -126,3 +126,10 @@
 - Исправлено в `tree.js`, commit `c876a8a8419bc60a0f5f82732e323974292b6575`: `selectNode()` передаёт флаг `!selectionHandled` в `refreshRuntimeForPoint()`, а отложенный Property Sheet render выполняется только когда выбор не был обработан активным редактором. Runtime snapshot и обновление статуса/дерева сохраняются.
 - HTML5 CI push run `49234865933` запущен на точном HEAD `c876a8a8419bc60a0f5f82732e323974292b6575`; результат ожидается. Не объявлять исправление подтверждённым до browser regression PASS.
 - На предыдущем HEAD `d7fc1b...` PR checks Architecture Gate, Rust-only Release Guard, KNX, Worker Data Plane SDK, Modbus TCP/RTU, Rust Supervisor и BACnet/IP завершились PASS; эти результаты не подменяют проверку нового HEAD.
+
+
+## 2026-12-14 — PR #270: Navigator → Page Editor selection contract
+
+- На HEAD `c876a8a...` второй browser regression показал, что событие выбора Point предотвращалось Page Editor, но binding UI не обновлялся. Причина: `view-manager.js` переносит содержимое `view.content` в активный `#detail-content`; mount-host после активации закономерно disconnected. Обработчик `presentation.js` ошибочно проверял `host.isConnected` и пропускал `render()`, хотя сам root остаётся подключённым в активной вкладке.
+- Исправлено в `b0c14727e03db80eba15bc8c77d77c79b41cc420`: Page Editor обновляет собственный root при выборе Point без проверки disconnected mount-host. Сохранены две защиты: асинхронный Runtime snapshot не перерисовывает Property Sheet, если выбор обработан редактором; binding event обновляет именно активный editor root.
+- HTML5 push CI run `49235045830` на новом HEAD выполняется. PASS не заявлять до завершения browser race regression и последующих frontend contract checks.
