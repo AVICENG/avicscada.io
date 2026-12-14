@@ -309,6 +309,7 @@ impl DiscoveryReply {
                             Some("hardware_address") => IdentityField::HardwareAddress,
                             Some("serial_number") => IdentityField::SerialNumber,
                             Some("device_name") => IdentityField::DeviceName,
+                            Some("object_identifier") => IdentityField::ObjectIdentifier,
                             _ => return Err(ProtocolManagerError::InvalidWorkerResponse),
                         };
                         Ok(IdentityEvidence {
