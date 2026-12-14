@@ -691,11 +691,9 @@ static json_t *discover_installations(worker_t *worker, unsigned timeout_ms)
         if (avic_knx_search_response_decode(datagram, (size_t)received, &response) != AVIC_KNX_OK)
             continue;
         char source_ip[INET_ADDRSTRLEN] = {0};
-        char serial[13], mac[13], control_ip[INET_ADDRSTRLEN] = {0};
+        char serial[13];
         (void)inet_ntop(AF_INET, &peer.sin_addr, source_ip, sizeof(source_ip));
-        (void)inet_ntop(AF_INET, response.control_endpoint.address, control_ip, sizeof(control_ip));
         bytes_to_hex(response.serial_number, sizeof(response.serial_number), serial, sizeof(serial));
-        bytes_to_hex(response.mac_address, sizeof(response.mac_address), mac, sizeof(mac));
         int duplicate = 0;
         for (size_t i = 0; i < json_array_size(observations); ++i) {
             json_t *prior = json_array_get(observations, i);
