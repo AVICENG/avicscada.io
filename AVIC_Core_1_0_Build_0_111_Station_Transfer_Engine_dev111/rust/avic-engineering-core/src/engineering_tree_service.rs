@@ -14,14 +14,11 @@ use crate::snmp_profile_contract::SnmpDriverProfileDocument;
 use crate::transactional_engineering_store::{
     EngineeringSnapshotStoreError, TransactionalEngineeringStore,
 };
-use crate::tree_api::{
-    breadcrumbs_with_station_and_web_applications, breadcrumbs_with_station_resources,
-    breadcrumbs_with_station_web_applications_and_protocol_profiles,
-    children_with_station_and_web_applications, children_with_station_resources,
-    children_with_station_web_applications_and_protocol_profiles,
-    search_with_station_and_web_applications, search_with_station_resources,
-    search_with_station_web_applications_and_protocol_profiles, TreeError, TreeNode, TreePage,
-    TreeQuery,
+use crate::tree_api::{TreeError, TreeNode, TreePage, TreeQuery};
+use crate::station_tree_api::{
+    breadcrumbs_with_station_web_applications_protocol_profiles_and_services,
+    children_with_station_web_applications_protocol_profiles_and_services,
+    search_with_station_web_applications_protocol_profiles_and_services,
 };
 use crate::{
     project_model::SystemProject,
@@ -68,6 +65,7 @@ struct LoadedEngineeringTreeSnapshot {
     station_documents: Vec<crate::station_model::StationDomainDocument>,
     modbus_profiles: Vec<ModbusDriverProfileDocument>,
     snmp_profiles: Vec<SnmpDriverProfileDocument>,
+    station_services: Vec<crate::station_service_model::StationServicesDocument>,
 }
 
 #[derive(Clone, Debug)]
@@ -121,6 +119,7 @@ impl EngineeringTreeReadService {
                     station_documents: snapshot.station_documents,
                     modbus_profiles: vec![],
                     snmp_profiles: vec![],
+                    station_services: vec![],
                 })
             }
             EngineeringTreeStore::Transactional(store) => {
@@ -144,6 +143,7 @@ impl EngineeringTreeReadService {
                     station_documents: snapshot.stations,
                     modbus_profiles: snapshot.modbus_profiles,
                     snmp_profiles: snapshot.snmp_profiles,
+                    station_services: snapshot.station_services,
                 })
             }
         }
@@ -244,25 +244,15 @@ impl EngineeringTreeReadService {
     ) -> Result<TreePage, EngineeringTreeReadError> {
         let snapshot = self.load_snapshot(project_id)?;
         let web_applications = self.load_web_applications(&snapshot)?;
-        if !snapshot.modbus_profiles.is_empty() || !snapshot.snmp_profiles.is_empty() {
-            children_with_station_web_applications_and_protocol_profiles(
-                &snapshot.project,
-                &snapshot.station_documents,
-                &web_applications,
-                &snapshot.modbus_profiles,
-                &snapshot.snmp_profiles,
-                query,
-            )
-        } else if web_applications.is_empty() {
-            children_with_station_resources(&snapshot.project, &snapshot.station_documents, query)
-        } else {
-            children_with_station_and_web_applications(
-                &snapshot.project,
-                &snapshot.station_documents,
-                &web_applications,
-                query,
-            )
-        }
+        children_with_station_web_applications_protocol_profiles_and_services(
+            &snapshot.project,
+            &snapshot.station_documents,
+            &web_applications,
+            &snapshot.modbus_profiles,
+            &snapshot.snmp_profiles,
+            &snapshot.station_services,
+            query,
+        )
         .map_err(EngineeringTreeReadError::Projection)
     }
 
@@ -275,32 +265,16 @@ impl EngineeringTreeReadService {
     ) -> Result<Vec<TreeNode>, EngineeringTreeReadError> {
         let snapshot = self.load_snapshot(project_id)?;
         let web_applications = self.load_web_applications(&snapshot)?;
-        if !snapshot.modbus_profiles.is_empty() || !snapshot.snmp_profiles.is_empty() {
-            search_with_station_web_applications_and_protocol_profiles(
-                &snapshot.project,
-                &snapshot.station_documents,
-                &web_applications,
-                &snapshot.modbus_profiles,
-                &snapshot.snmp_profiles,
-                text,
-                limit,
-            )
-        } else if web_applications.is_empty() {
-            search_with_station_resources(
-                &snapshot.project,
-                &snapshot.station_documents,
-                text,
-                limit,
-            )
-        } else {
-            search_with_station_and_web_applications(
-                &snapshot.project,
-                &snapshot.station_documents,
-                &web_applications,
-                text,
-                limit,
-            )
-        }
+        search_with_station_web_applications_protocol_profiles_and_services(
+            &snapshot.project,
+            &snapshot.station_documents,
+            &web_applications,
+            &snapshot.modbus_profiles,
+            &snapshot.snmp_profiles,
+            &snapshot.station_services,
+            text,
+            limit,
+        )
         .map_err(EngineeringTreeReadError::Projection)
     }
 
@@ -421,29 +395,15 @@ impl EngineeringTreeReadService {
     ) -> Result<Vec<TreeNode>, EngineeringTreeReadError> {
         let snapshot = self.load_snapshot(project_id)?;
         let web_applications = self.load_web_applications(&snapshot)?;
-        if !snapshot.modbus_profiles.is_empty() || !snapshot.snmp_profiles.is_empty() {
-            breadcrumbs_with_station_web_applications_and_protocol_profiles(
-                &snapshot.project,
-                &snapshot.station_documents,
-                &web_applications,
-                &snapshot.modbus_profiles,
-                &snapshot.snmp_profiles,
-                node_id,
-            )
-        } else if web_applications.is_empty() {
-            breadcrumbs_with_station_resources(
-                &snapshot.project,
-                &snapshot.station_documents,
-                node_id,
-            )
-        } else {
-            breadcrumbs_with_station_and_web_applications(
-                &snapshot.project,
-                &snapshot.station_documents,
-                &web_applications,
-                node_id,
-            )
-        }
+        breadcrumbs_with_station_web_applications_protocol_profiles_and_services(
+            &snapshot.project,
+            &snapshot.station_documents,
+            &web_applications,
+            &snapshot.modbus_profiles,
+            &snapshot.snmp_profiles,
+            &snapshot.station_services,
+            node_id,
+        )
         .map_err(EngineeringTreeReadError::Projection)
     }
 }
