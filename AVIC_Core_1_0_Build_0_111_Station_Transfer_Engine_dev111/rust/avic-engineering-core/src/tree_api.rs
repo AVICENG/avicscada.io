@@ -56,7 +56,6 @@ pub enum TreeNodeKind {
     ModbusRegisterRangesFolder,
     ModbusRegisterRange,
     SnmpProfile,
-    SnmpDevicesFolder,
     SnmpDevice,
     SnmpPointsFolder,
     SnmpPointBinding,
