@@ -467,7 +467,6 @@ pub fn point_read_request_for_station_point(
     protocol: &str,
     point: &Point,
     driver: &DriverInstance,
-    modbus_mapping: Option<&ModbusPointMapping>,
     timeout_ms: u32,
 ) -> Result<(ProtocolManagerId, PointReadRequest), ProtocolManagerError> {
     let (owner_driver_id, source_binding) = match &point.owner {
@@ -521,13 +520,14 @@ pub fn point_read_request_for_station_point(
             ))
         }
         "modbus" | "modbus-tcp" => {
-            let mapping =
-                modbus_mapping.ok_or(ProtocolManagerError::InvalidPointReadRequest)?;
+            let mapping = ModbusPointMapping::decode_source_binding(source_binding)
+                .map_err(|_| ProtocolManagerError::InvalidPointReadRequest)?;
             if mapping.point_id != point.id {
                 return Err(ProtocolManagerError::InvalidPointReadRequest);
             }
             ModbusMappingContract {
-                schema_version: avic_engineering_core::modbus_mapping_contract::MODBUS_MAPPING_SCHEMA_VERSION,
+                schema_version:
+                    avic_engineering_core::modbus_mapping_contract::MODBUS_MAPPING_SCHEMA_VERSION,
                 mappings: vec![mapping.clone()],
             }
             .validate_against_station(std::slice::from_ref(point), &driver.id)
@@ -592,14 +592,12 @@ pub fn read_station_point(
     protocol: &str,
     point: &Point,
     driver: &DriverInstance,
-    modbus_mapping: Option<&ModbusPointMapping>,
     timeout_ms: u32,
 ) -> Result<DiscoveryReply, ProtocolManagerError> {
     let (manager, request) = point_read_request_for_station_point(
         protocol,
         point,
         driver,
-        modbus_mapping,
         timeout_ms,
     )?;
     let timeout = Duration::from_millis(u64::from(timeout_ms));
@@ -662,7 +660,6 @@ mod tests {
             "bacnet-ip",
             &point,
             &ip_driver(),
-            None,
             1_000,
         )
         .unwrap();
@@ -683,7 +680,7 @@ mod tests {
     #[test]
     fn station_modbus_point_resolves_from_validated_mapping() {
         let point = physical_point(
-            "modbus-point:v1".into(),
+            mapping.encode_source_binding().unwrap(),
             avic_engineering_core::station_model::ScalarType::F32,
         );
         let mapping = ModbusPointMapping {
@@ -704,7 +701,6 @@ mod tests {
             "modbus-tcp",
             &point,
             &ip_driver(),
-            Some(&mapping),
             1_000,
         )
         .unwrap();
