@@ -1443,10 +1443,28 @@ fn request_supervisor_discovery(
         .ok_or(ApiError::Unavailable)?;
     let observations: Vec<DiscoveryObservation> =
         serde_json::from_value(observations_value).map_err(|_| ApiError::Unavailable)?;
+    let mut observation_ids = std::collections::BTreeSet::new();
+    let mut protocol_addresses = std::collections::BTreeSet::new();
     if observations.len() > 256
         || observations.iter().any(|observation| {
-            observation.source_driver_id != request.driver_instance_id
+            observation.id.trim().is_empty()
+                || observation.id.len() > 64
+                || observation.source_driver_id != request.driver_instance_id
                 || observation.protocol.0 != request.expected_protocol
+                || observation.protocol_address.trim().is_empty()
+                || observation.protocol_address.len() > 512
+                || observation.observed_at_unix_ms == 0
+                || observation.confidence_basis_points > 10_000
+                || observation.identity_evidence.len() > 32
+                || !observation_ids.insert(observation.id.as_str())
+                || !protocol_addresses.insert(observation.protocol_address.as_str())
+                || observation.identity_evidence.iter().any(|evidence| {
+                    evidence.id.trim().is_empty()
+                        || evidence.id.len() > 128
+                        || evidence.value.len() > 512
+                        || evidence.source.trim().is_empty()
+                        || evidence.source.len() > 128
+                    })
         })
     {
         return Err(ApiError::Conflict);
