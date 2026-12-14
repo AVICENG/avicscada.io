@@ -262,16 +262,25 @@ impl SnmpDriverProfileDocument {
             if !valid_id(&table.id) || !table_ids.insert(table.id.as_str()) {
                 return Err(SnmpProfileError::InvalidTable(table.id.clone()));
             }
-            if table.name.trim().is_empty() || table.name.len() > 256
-                || !valid_oid(&table.root_oid) || !valid_oid(&table.index_oid)
-                || table.column_oids.is_empty() || table.column_oids.iter().any(|oid| !valid_oid(oid))
-            { return Err(SnmpProfileError::InvalidTable(table.id.clone())); }
+            if table.name.trim().is_empty()
+                || table.name.len() > 256
+                || !valid_oid(&table.root_oid)
+                || !valid_oid(&table.index_oid)
+                || table.column_oids.is_empty()
+                || table.column_oids.iter().any(|oid| !valid_oid(oid))
+            {
+                return Err(SnmpProfileError::InvalidTable(table.id.clone()));
+            }
         }
         for id in &self.trap.source_device_ids {
-            if !target_ids.contains(id.as_str()) { return Err(SnmpProfileError::UnknownTrapDevice(id.clone())); }
+            if !target_ids.contains(id.as_str()) {
+                return Err(SnmpProfileError::UnknownTrapDevice(id.clone()));
+            }
         }
         for id in &self.export.export_table_ids {
-            if !table_ids.contains(id.as_str()) { return Err(SnmpProfileError::UnknownExportTable(id.clone())); }
+            if !table_ids.contains(id.as_str()) {
+                return Err(SnmpProfileError::UnknownExportTable(id.clone()));
+            }
         }
         if self.trap.enabled && self.trap.listen_port == 0 {
             return Err(SnmpProfileError::InvalidTarget("trap listener".into()));
@@ -296,7 +305,9 @@ mod tests {
 
     #[test]
     fn credential_references_are_opaque_and_never_secret_values() {
-        let reference = SnmpCredentialReference { secret_ref: "vault.snmp.siteA".into() };
+        let reference = SnmpCredentialReference {
+            secret_ref: "vault.snmp.siteA".into(),
+        };
         assert_eq!(reference.secret_ref, "vault.snmp.siteA");
     }
 }
