@@ -423,7 +423,7 @@ mod tests {
                     timeout_ms: 1_000,
                 }
             ),
-            Err(ProtocolManagerError::InvalidDiscoveryRequest)
+            Err(ProtocolManagerError::InvalidPointReadRequest)
         ));
     }
 
