@@ -2540,6 +2540,7 @@ mod tests {
         );
         assert!(network_managers.contains("BacnetDeviceManager"));
         assert_eq!(network.avic_manager_ids, vec!["avic.bacnet.device-manager"]);
+        assert_eq!(network.avic_manager_operations, vec!["discover"]);
         assert!(network_managers.contains("BacnetDeviceUxManager"));
         assert!(network.niagara_extensions.iter().all(|extension| {
             extension.source_path.as_deref()
