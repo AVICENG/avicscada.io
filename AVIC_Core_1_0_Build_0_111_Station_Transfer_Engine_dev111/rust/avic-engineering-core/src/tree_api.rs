@@ -37,6 +37,7 @@ pub enum TreeNodeKind {
     NetworksFolder,
     Network,
     DriverInstance,
+    ModbusProfile,
     ModbusPollGroupsFolder,
     ModbusPollGroup,
     ModbusRegisterRangesFolder,
