@@ -96,10 +96,10 @@ const BACNET_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discov
 // BKnxNetwork.getLocalInterfaces().submitDeviceDiscoveryJob(request), then
 // attaches the returned job Ord to MgrLearn.setJob(). This is an asynchronous
 // KNX installation-discovery job, not the generic Modbus-style probe contract.
-// Keep the Rust Discovery/AsyncLoad facets visible as source semantics, but do
-// not expose an executable Discover operation until the C worker implements
-// the same installation-discovery request/result and job lifecycle.
-const KNX_DEVICE_OPERATIONS: &[ManagerOperation] = &[];
+// AVIC C Worker now implements Core Search Request/Response collection,
+// bounded asynchronous discovery and validated Station observation output.
+// Rust still owns authorization, generation fencing and inbox admission.
+const KNX_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discover];
 const NO_OPERATIONS: &[ManagerOperation] = &[];
 
 const KNX_DEVICE_FACETS: &[ManagerFacet] = &[
