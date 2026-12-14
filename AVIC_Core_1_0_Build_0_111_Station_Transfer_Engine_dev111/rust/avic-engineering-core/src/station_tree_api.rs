@@ -947,7 +947,6 @@ impl TreeIndex {
                 project.revision,
                 ConfigState::Configured,
             );
-            attach_niagara_extensions(&mut trap_node, "snmp:SnmpAlarmDeviceExt");
             self.add(trap_node);
             let mut export_node = make_node(
                 format!("{profile_id}/export"),
@@ -2851,15 +2850,6 @@ mod tests {
         assert!(points_folder
             .niagara_component_type_ids
             .contains(&"snmp:SnmpPointFolder".to_owned()));
-
-        let trap = profile_children
-            .nodes
-            .iter()
-            .find(|node| node.kind == TreeNodeKind::SnmpTrapProfile)
-            .unwrap();
-        assert!(trap
-            .avic_manager_ids
-            .contains(&"avic.snmp.trap-manager".to_owned()));
 
         let export = profile_children
             .nodes
