@@ -86,6 +86,17 @@ avic_knx_status avic_knx_connect_request_encode(const uint8_t local_ip[4], uint1
     return avic_knxnetip_encode(0x0205u, body, sizeof(body), output, capacity, written);
 }
 
+avic_knx_status avic_knx_search_request_encode(const uint8_t local_ip[4], uint16_t local_port,
+                                                 uint8_t *output, size_t capacity, size_t *written)
+{
+    uint8_t body[8];
+    avic_knx_status status;
+    if (output == NULL || written == NULL) return AVIC_KNX_INVALID_ARGUMENT;
+    status = encode_hpai(local_ip, local_port, body);
+    if (status != AVIC_KNX_OK) return status;
+    return avic_knxnetip_encode(0x0201u, body, sizeof(body), output, capacity, written);
+}
+
 avic_knx_status avic_knx_search_response_decode(const uint8_t *datagram, size_t length,
                                                  avic_knx_search_response *response)
 {
