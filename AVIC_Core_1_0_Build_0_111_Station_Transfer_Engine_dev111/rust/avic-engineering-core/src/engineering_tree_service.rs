@@ -131,16 +131,12 @@ impl EngineeringTreeReadService {
     fn load_web_applications(
         &self,
         snapshot: &ProjectStationSnapshot,
-    ) -> Result<
-        Vec<(WebApplicationDocument, PageValidationContext)>,
-        EngineeringTreeReadError,
-    > {
+    ) -> Result<Vec<(WebApplicationDocument, PageValidationContext)>, EngineeringTreeReadError>
+    {
         let store = match &self.store {
             EngineeringTreeStore::Transactional(store) => store
                 .web_application_store()
-                .map_err(|error| {
-                    EngineeringTreeReadError::Transactional(format!("{error:?}"))
-                })?,
+                .map_err(|error| EngineeringTreeReadError::Transactional(format!("{error:?}")))?,
             #[cfg(test)]
             EngineeringTreeStore::Legacy(_) => return Ok(vec![]),
         };
@@ -161,7 +157,11 @@ impl EngineeringTreeReadService {
                 }
                 let context = PageValidationContext {
                     station_id: station.id.clone(),
-                    point_ids: station.points.iter().map(|point| point.id.clone()).collect(),
+                    point_ids: station
+                        .points
+                        .iter()
+                        .map(|point| point.id.clone())
+                        .collect(),
                     graphic_document_ids: BTreeSet::new(),
                     asset_ids: BTreeSet::new(),
                 };
@@ -177,7 +177,9 @@ impl EngineeringTreeReadService {
                     }
                     Err(WebApplicationStoreError::NotFound(_)) => {}
                     Err(error) => {
-                        return Err(EngineeringTreeReadError::Transactional(format!("{error:?}")));
+                        return Err(EngineeringTreeReadError::Transactional(format!(
+                            "{error:?}"
+                        )));
                     }
                 }
             }
@@ -237,7 +239,12 @@ impl EngineeringTreeReadService {
         let snapshot = self.load_snapshot(project_id)?;
         let web_applications = self.load_web_applications(&snapshot)?;
         if web_applications.is_empty() {
-            search_with_station_resources(&snapshot.project, &snapshot.station_documents, text, limit)
+            search_with_station_resources(
+                &snapshot.project,
+                &snapshot.station_documents,
+                text,
+                limit,
+            )
         } else {
             search_with_station_and_web_applications(
                 &snapshot.project,
@@ -368,7 +375,11 @@ impl EngineeringTreeReadService {
         let snapshot = self.load_snapshot(project_id)?;
         let web_applications = self.load_web_applications(&snapshot)?;
         if web_applications.is_empty() {
-            breadcrumbs_with_station_resources(&snapshot.project, &snapshot.station_documents, node_id)
+            breadcrumbs_with_station_resources(
+                &snapshot.project,
+                &snapshot.station_documents,
+                node_id,
+            )
         } else {
             breadcrumbs_with_station_and_web_applications(
                 &snapshot.project,
@@ -397,8 +408,8 @@ mod tests {
         transactional_engineering_store::EngineeringConfigurationSnapshot,
         tree_api::{TreeNodeKind, DEFAULT_PAGE_SIZE},
         web_application::{
-            PageDocument, PageElement, PageElementKind, PageValidationContext, WebApplicationDocument,
-            WebPageNode, WebPageNodeKind, WEB_APPLICATION_SCHEMA_VERSION,
+            PageDocument, PageElement, PageElementKind, PageValidationContext,
+            WebApplicationDocument, WebPageNode, WebPageNodeKind, WEB_APPLICATION_SCHEMA_VERSION,
         },
         web_application_store::DurableWebApplicationStore,
         FbdGraph,
