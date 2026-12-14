@@ -1728,9 +1728,9 @@ mod tests {
             "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a";
         let network_nodes = children_with_station_web_applications_and_modbus_profiles(
             &project,
-            &[station.clone()],
+            std::slice::from_ref(&station),
             &[],
-            &[profile.clone()],
+            std::slice::from_ref(&profile),
             &TreeQuery {
                 parent_id: "application/scada-a/station/station-a/networks".into(),
                 offset: 0,
@@ -1746,9 +1746,9 @@ mod tests {
         let profile_id = format!("{driver_id}/modbus-profile");
         let profile_children = children_with_station_web_applications_and_modbus_profiles(
             &project,
-            &[station.clone()],
+            std::slice::from_ref(&station),
             &[],
-            &[profile.clone()],
+            std::slice::from_ref(&profile),
             &TreeQuery {
                 parent_id: profile_id,
                 offset: 0,
@@ -1814,9 +1814,9 @@ mod tests {
 
         let children = children_with_station_web_applications_and_modbus_profiles(
             &project,
-            &[station.clone()],
+            std::slice::from_ref(&station),
             &[],
-            &[profile.clone()],
+            std::slice::from_ref(&profile),
             &TreeQuery {
                 parent_id: driver_id.into(),
                 offset: 0,
@@ -1832,9 +1832,9 @@ mod tests {
         let profile_node_id = format!("{driver_id}/modbus-profile");
         let profile_children = children_with_station_web_applications_and_modbus_profiles(
             &project,
-            &[station.clone()],
+            std::slice::from_ref(&station),
             &[],
-            &[profile.clone()],
+            std::slice::from_ref(&profile),
             &TreeQuery {
                 parent_id: profile_node_id.clone(),
                 offset: 0,
@@ -1849,9 +1849,9 @@ mod tests {
         let folder_id = format!("{profile_node_id}/register-ranges");
         let ranges = children_with_station_web_applications_and_modbus_profiles(
             &project,
-            &[station.clone()],
+            std::slice::from_ref(&station),
             &[],
-            &[profile.clone()],
+            std::slice::from_ref(&profile),
             &TreeQuery {
                 parent_id: folder_id,
                 offset: 0,
@@ -1884,7 +1884,7 @@ mod tests {
             "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a";
         let children = children_with_station_and_web_applications(
             &project,
-            &[station.clone()],
+            std::slice::from_ref(&station),
             &[],
             &TreeQuery {
                 parent_id: "application/scada-a/station/station-a/networks".into(),
@@ -1969,10 +1969,10 @@ mod tests {
             "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a";
         let network_root = children_with_station_web_applications_and_protocol_profiles(
             &project,
-            &[station.clone()],
+            std::slice::from_ref(&station),
             &[],
             &[],
-            &[profile.clone()],
+            std::slice::from_ref(&profile),
             &TreeQuery {
                 parent_id: "application/scada-a/station/station-a/networks".into(),
                 offset: 0,
@@ -1986,10 +1986,10 @@ mod tests {
             .any(|node| node.kind == TreeNodeKind::SnmpNetwork));
         let network_children = children_with_station_web_applications_and_protocol_profiles(
             &project,
-            &[station.clone()],
+            std::slice::from_ref(&station),
             &[],
             &[],
-            &[profile.clone()],
+            std::slice::from_ref(&profile),
             &TreeQuery {
                 parent_id: driver_id.into(),
                 offset: 0,
@@ -2004,10 +2004,10 @@ mod tests {
         let device_folder_id = format!("{driver_id}/devices");
         let target_nodes = children_with_station_web_applications_and_protocol_profiles(
             &project,
-            &[station.clone()],
+            std::slice::from_ref(&station),
             &[],
             &[],
-            &[profile.clone()],
+            std::slice::from_ref(&profile),
             &TreeQuery {
                 parent_id: device_folder_id.clone(),
                 offset: 0,
@@ -2024,10 +2024,10 @@ mod tests {
         let profile_id = format!("{driver_id}/snmp-profile");
         let profile_children = children_with_station_web_applications_and_protocol_profiles(
             &project,
-            &[station.clone()],
+            std::slice::from_ref(&station),
             &[],
             &[],
-            &[profile.clone()],
+            std::slice::from_ref(&profile),
             &TreeQuery {
                 parent_id: profile_id,
                 offset: 0,
