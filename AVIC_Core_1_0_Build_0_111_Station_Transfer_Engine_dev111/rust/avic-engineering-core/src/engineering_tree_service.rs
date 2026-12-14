@@ -120,7 +120,7 @@ impl EngineeringTreeReadService {
                     station_documents: snapshot.station_documents,
                     modbus_profiles: vec![],
                 })
-            },
+            }
             EngineeringTreeStore::Transactional(store) => {
                 let current = store.load_current(&self.registry).map_err(
                     |error: EngineeringSnapshotStoreError| {
