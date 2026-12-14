@@ -80,7 +80,7 @@ avic_knx_status avic_knx_connect_request_encode(const uint8_t local_ip[4], uint1
     avic_knx_status status;
     if (output == NULL || written == NULL) return AVIC_KNX_INVALID_ARGUMENT;
     if (capacity < 18u) return AVIC_KNX_TRUNCATED;
-    status = encode_hpai(multicast_ip, local_port, body);
+    status = encode_hpai(local_ip, local_port, body);
     if (status != AVIC_KNX_OK) return status;
     body[8] = 4u; body[9] = 4u; body[10] = 2u; body[11] = 0u;
     return avic_knxnetip_encode(0x0205u, body, sizeof(body), output, capacity, written);
@@ -92,7 +92,7 @@ avic_knx_status avic_knx_search_request_encode(const uint8_t multicast_ip[4], ui
     uint8_t body[8];
     avic_knx_status status;
     if (output == NULL || written == NULL) return AVIC_KNX_INVALID_ARGUMENT;
-    status = encode_hpai(local_ip, local_port, body);
+    status = encode_hpai(multicast_ip, local_port, body);
     if (status != AVIC_KNX_OK) return status;
     return avic_knxnetip_encode(0x0201u, body, sizeof(body), output, capacity, written);
 }
