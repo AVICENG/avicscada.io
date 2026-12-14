@@ -742,7 +742,9 @@ impl TransactionalEngineeringStore {
         let observed_bacnet_instance = observation
             .identity_evidence
             .iter()
-            .find(|evidence| evidence.field == crate::station_model::IdentityField::ObjectIdentifier)
+            .find(|evidence| {
+                evidence.field == crate::station_model::IdentityField::ObjectIdentifier
+            })
             .and_then(|evidence| evidence.value.strip_prefix("device:"));
         let duplicate_bacnet_object_id = observed_bacnet_instance.is_some_and(|instance| {
             driver.devices.iter().any(|device| {
@@ -757,7 +759,9 @@ impl TransactionalEngineeringStore {
         });
         if driver.devices.iter().any(|item| {
             item.id == request.device_id || item.protocol_address == observation.protocol_address
-        }) || duplicate_hardware_address || duplicate_bacnet_object_id {
+        }) || duplicate_hardware_address
+            || duplicate_bacnet_object_id
+        {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "device identity, BACnet object identifier, KNX hardware address or protocol address already configured".into(),
             ));
@@ -1783,8 +1787,7 @@ mod tests {
         let driver = &mut snapshot.stations[0].stations[0].networks[0].drivers[0];
         driver.manifest_id = "bacnet-ip".into();
         driver.name = "BACnet/IP".into();
-        driver.devices[0].protocol_address =
-            "192.0.2.10:47808/device-instance/1234".into();
+        driver.devices[0].protocol_address = "192.0.2.10:47808/device-instance/1234".into();
     }
 
     fn modbus_acceptance(generation: &str) -> PhysicalPointAcceptanceBatch {
@@ -2217,7 +2220,9 @@ mod tests {
         let (mut snapshot, registry) = fixture();
         add_bacnet_device(&mut snapshot);
         let store = TransactionalEngineeringStore::open(&root).unwrap();
-        store.commit("generation-1", None, &snapshot, "engineer", &registry).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
         let batch = DiscoveryInboxBatch {
             project_id: "p".into(),
             application_id: "a".into(),
@@ -2244,7 +2249,9 @@ mod tests {
                 }],
             }],
         };
-        store.record_discovery_observations("generation-2", &batch, "engineer", &registry).unwrap();
+        store
+            .record_discovery_observations("generation-2", &batch, "engineer", &registry)
+            .unwrap();
         let acceptance = DiscoveredDeviceAcceptance {
             project_id: "p".into(),
             application_id: "a".into(),
@@ -2259,12 +2266,17 @@ mod tests {
             expected_document_revision: 2,
             expected_station_revision: 2,
         };
-        assert!(store.accept_discovered_device(
-            "generation-3", &acceptance, "engineer", &registry
-        ).is_err());
+        assert!(store
+            .accept_discovered_device("generation-3", &acceptance, "engineer", &registry)
+            .is_err());
         let (_, loaded, _) = store.load_current(&registry).unwrap().unwrap();
         assert_eq!(loaded.stations[0].discovery_inbox.len(), 1);
-        assert_eq!(loaded.stations[0].stations[0].networks[0].drivers[0].devices.len(), 1);
+        assert_eq!(
+            loaded.stations[0].stations[0].networks[0].drivers[0]
+                .devices
+                .len(),
+            1
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -2289,8 +2301,8 @@ mod tests {
                 id: "knx-observation-1".into(),
                 source_driver_id: "driver-1".into(),
                 protocol: ProtocolId("knx".into()),
-                protocol_address:
-                    "192.0.2.99:3671/individual-address/0x1102/mac/aabbccddeeff".into(),
+                protocol_address: "192.0.2.99:3671/individual-address/0x1102/mac/aabbccddeeff"
+                    .into(),
                 origin: crate::station_model::DeviceOrigin::Unknown,
                 observed_at_unix_ms: 1_800_000_000_000,
                 confidence_basis_points: 9_000,
