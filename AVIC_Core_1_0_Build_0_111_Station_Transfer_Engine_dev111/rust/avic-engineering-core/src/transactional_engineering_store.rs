@@ -1818,7 +1818,8 @@ mod tests {
             driver_id,
             device_id,
             source_binding,
-        } = &point.owner else {
+        } = &point.owner
+        else {
             panic!("accepted Modbus point must retain a physical owner");
         };
         assert_eq!(network_id, "network-1");
