@@ -968,7 +968,7 @@ fn attach_niagara_extensions(node: &mut TreeNode, component_type_id: &str) {
     if !node.niagara_component_type_ids.iter().any(|id| id == component_type_id) {
         node.niagara_component_type_ids.push(component_type_id.to_owned());
     }
-    let mut additions: Vec<crate::tree_api::NiagaraTreeExtension> = registry
+    let additions: Vec<crate::tree_api::NiagaraTreeExtension> = registry
         .candidates_for_target(component_type_id)
         .into_iter()
         .map(|candidate| crate::tree_api::NiagaraTreeExtension {
