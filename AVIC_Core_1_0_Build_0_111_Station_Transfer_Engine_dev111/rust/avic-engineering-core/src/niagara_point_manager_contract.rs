@@ -77,11 +77,31 @@ pub enum BacnetLearnAsnType {
     CharacterString,
     Enumerated,
     DateTimeOrOther,
+    NoLearnTypes,
     Array,
     Unsupported,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+impl BacnetLearnAsnType {
+    /// Maps the numeric ASN tags used by PointLearn.toTypes() switch.
+    pub fn from_niagara_tag(tag: i32) -> Self {
+        match tag {
+            0 => Self::Null,
+            1 => Self::Boolean,
+            2 | 3 => Self::UnsignedOrSigned,
+            4 | 5 => Self::RealOrDouble,
+            6 | 8 => Self::OctetOrBitString,
+            7 => Self::CharacterString,
+            9 => Self::Enumerated,
+            10..=12 => Self::DateTimeOrOther,
+            -2 => Self::Array,
+            -1 | -3 => Self::NoLearnTypes,
+            _ => Self::Unsupported,
+        }
+    }
+}
+
 pub struct BacnetLearnEvidence {
     pub object_type: u16,
     /// BACnet ASN.1 tag category resolved from Device.getPropertyInfo(),
@@ -155,7 +175,7 @@ pub fn bacnet_learn_point_types(e: BacnetLearnEvidence) -> Option<Vec<BacnetLear
         }
     } else {
         match e.asn_type {
-            BacnetLearnAsnType::Null | BacnetLearnAsnType::DateTimeOrOther => return None,
+            BacnetLearnAsnType::Null | BacnetLearnAsnType::NoLearnTypes => return None,
             BacnetLearnAsnType::Boolean => append_boolean_types(&mut out, writable_object),
             BacnetLearnAsnType::UnsignedOrSigned => {
                 append_enum_types(&mut out, writable_object);
@@ -170,8 +190,10 @@ pub fn bacnet_learn_point_types(e: BacnetLearnEvidence) -> Option<Vec<BacnetLear
             }
             BacnetLearnAsnType::OctetOrBitString
             | BacnetLearnAsnType::CharacterString
+            | BacnetLearnAsnType::DateTimeOrOther
             | BacnetLearnAsnType::Unsupported
-            | BacnetLearnAsnType::Array => {}
+            | BacnetLearnAsnType::Array
+            | BacnetLearnAsnType::NoLearnTypes => {}
         }
     }
     out.push(BacnetLearnPointType::StringPoint);
@@ -424,6 +446,24 @@ pub enum ModbusPointKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bacnet_asn_tags_match_pointlearn_switch_cases() {
+        assert_eq!(BacnetLearnAsnType::from_niagara_tag(0), BacnetLearnAsnType::Null);
+        assert_eq!(BacnetLearnAsnType::from_niagara_tag(1), BacnetLearnAsnType::Boolean);
+        assert_eq!(
+            BacnetLearnAsnType::from_niagara_tag(2),
+            BacnetLearnAsnType::UnsignedOrSigned
+        );
+        assert_eq!(
+            BacnetLearnAsnType::from_niagara_tag(4),
+            BacnetLearnAsnType::RealOrDouble
+        );
+        assert_eq!(BacnetLearnAsnType::from_niagara_tag(9), BacnetLearnAsnType::Enumerated);
+        assert_eq!(BacnetLearnAsnType::from_niagara_tag(11), BacnetLearnAsnType::DateTimeOrOther);
+        assert_eq!(BacnetLearnAsnType::from_niagara_tag(-2), BacnetLearnAsnType::Array);
+        assert_eq!(BacnetLearnAsnType::from_niagara_tag(-3), BacnetLearnAsnType::NoLearnTypes);
+    }
 
     #[test]
     fn bacnet_learn_types_follow_pointlearn_asn_and_object_type_rules() {
