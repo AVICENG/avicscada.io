@@ -406,7 +406,11 @@ fn build_point_read_payload(
             && (1..=247).contains(unit_id)
             && (1..=4).contains(function)
             && *count > 0
-            && (if *function <= 2 { *count <= 2_000 } else { *count <= 125 })
+            && (if *function <= 2 {
+                *count <= 2_000
+            } else {
+                *count <= 125
+            })
             && u32::from(*address) + u32::from(*count) <= 65_536
             && (50..=30_000).contains(timeout_ms) =>
         {
@@ -580,7 +584,9 @@ mod tests {
         assert_eq!(observations.len(), 1);
         assert_eq!(observations[0].confidence_basis_points, 9_000);
         assert!(reply.validated_observations("bacnet", "driver-1").is_err());
-        assert!(reply.validated_observations("modbus", "another-driver").is_err());
+        assert!(reply
+            .validated_observations("modbus", "another-driver")
+            .is_err());
     }
 
     #[test]
@@ -604,10 +610,15 @@ mod tests {
                 }]
             }),
         };
-        let canonical = reply.to_station_observations("bacnet", "driver-bacnet").unwrap();
+        let canonical = reply
+            .to_station_observations("bacnet", "driver-bacnet")
+            .unwrap();
         assert_eq!(canonical.len(), 1);
         assert_eq!(canonical[0].protocol.0, "bacnet");
-        assert_eq!(canonical[0].identity_evidence[0].field, IdentityField::VendorIdentifier);
+        assert_eq!(
+            canonical[0].identity_evidence[0].field,
+            IdentityField::VendorIdentifier
+        );
         assert_eq!(canonical[0].identity_evidence[0].value, "5");
     }
 
@@ -783,6 +794,4 @@ mod tests {
             Err(ProtocolManagerError::InvalidPointReadRequest)
         ));
     }
-
-
 }
