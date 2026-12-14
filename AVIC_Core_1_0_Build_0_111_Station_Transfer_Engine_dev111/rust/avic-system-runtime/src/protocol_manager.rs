@@ -183,6 +183,22 @@ impl DiscoveryReply {
         }
         let mut observations = Vec::with_capacity(values.len());
         for value in values {
+            let object = value.as_object()
+                .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
+            let allowed_fields = [
+                "id",
+                "source_driver_id",
+                "protocol",
+                "protocol_address",
+                "observed_at_unix_ms",
+                "confidence_basis_points",
+                "identity_evidence",
+            ];
+            if object.len() != allowed_fields.len()
+                || object.keys().any(|key| !allowed_fields.contains(&key.as_str()))
+            {
+                return Err(ProtocolManagerError::InvalidWorkerResponse);
+            }
             let id = value.get("id").and_then(Value::as_str)
                 .ok_or(ProtocolManagerError::InvalidWorkerResponse)?;
             let source_driver_id = value.get("source_driver_id").and_then(Value::as_str)
@@ -583,6 +599,26 @@ mod tests {
         assert_eq!(canonical[0].protocol.0, "modbus");
         assert_eq!(canonical[0].source_driver_id, "driver-1");
         assert!(canonical[0].identity_evidence.is_empty());
+    }
+
+    #[test]
+    fn discovery_observation_rejects_extra_worker_fields() {
+        let reply = DiscoveryReply {
+            worker_response_kind: "discover_result".into(),
+            payload: json!({
+                "observations": [{
+                    "id": "obs-1",
+                    "source_driver_id": "driver-1",
+                    "protocol": "modbus",
+                    "protocol_address": "192.0.2.10:502/unit/7",
+                    "observed_at_unix_ms": 1_800_000_000_000u64,
+                    "confidence_basis_points": 5_000,
+                    "identity_evidence": [],
+                    "origin": "real_device"
+                }]
+            }),
+        };
+        assert!(reply.validated_observations("modbus", "driver-1").is_err());
     }
 
     #[test]
