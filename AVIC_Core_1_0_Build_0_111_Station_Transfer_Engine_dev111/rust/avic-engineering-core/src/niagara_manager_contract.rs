@@ -22,6 +22,14 @@ pub enum ManagerFacet {
     AsyncLoad,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ManagerOperation {
+    Discover,
+    WhoHas,
+    SynchronizeDeviceClock,
+    ChangeDeviceIdentity,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ManagerColumnSpec {
     /// Stable AVIC field key; never a translated display label.
@@ -39,6 +47,8 @@ pub struct ProtocolManagerDescriptor {
     pub source_class: &'static str,
     pub facets: &'static [ManagerFacet],
     pub columns: &'static [ManagerColumnSpec],
+    /// Source-observed operations to implement behind AVIC's own command/RBAC boundary.
+    pub operations: &'static [ManagerOperation],
 }
 
 const BACNET_DEVICE_FACETS: &[ManagerFacet] = &[
@@ -62,6 +72,15 @@ const MODBUS_POINT_FACETS: &[ManagerFacet] =
     &[ManagerFacet::Model, ManagerFacet::Controller];
 const SNMP_DEVICE_FACETS: &[ManagerFacet] =
     &[ManagerFacet::Model, ManagerFacet::Controller];
+const BACNET_DEVICE_OPERATIONS: &[ManagerOperation] = &[
+    ManagerOperation::Discover,
+    ManagerOperation::WhoHas,
+    ManagerOperation::SynchronizeDeviceClock,
+    ManagerOperation::ChangeDeviceIdentity,
+];
+const KNX_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discover];
+const NO_OPERATIONS: &[ManagerOperation] = &[];
+
 const KNX_DEVICE_FACETS: &[ManagerFacet] = &[
     ManagerFacet::Model,
     ManagerFacet::Controller,
@@ -151,6 +170,7 @@ pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
         source_class: "com.tridium.bacnet.ui.device.BBacnetDeviceManager",
         facets: BACNET_DEVICE_FACETS,
         columns: BACNET_DEVICE_COLUMNS,
+        operations: BACNET_DEVICE_OPERATIONS,
     },
     ProtocolManagerDescriptor {
         avic_manager_id: "avic.bacnet.point-manager",
@@ -162,6 +182,7 @@ pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
         source_class: "com.tridium.bacnet.ui.point.BBacnetPointManager",
         facets: BACNET_POINT_FACETS,
         columns: BACNET_POINT_COLUMNS,
+        operations: NO_OPERATIONS,
     },
     ProtocolManagerDescriptor {
         avic_manager_id: "avic.modbus-tcp.device-manager",
@@ -173,6 +194,7 @@ pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
         source_class: "com.tridium.modbusTcp.ui.BModbusTcpDeviceManager",
         facets: MODBUS_DEVICE_FACETS,
         columns: &[],
+        operations: NO_OPERATIONS,
     },
     ProtocolManagerDescriptor {
         avic_manager_id: "avic.modbus-tcp.gateway-device-manager",
@@ -184,6 +206,7 @@ pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
         source_class: "com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager",
         facets: MODBUS_DEVICE_FACETS,
         columns: &[],
+        operations: NO_OPERATIONS,
     },
     ProtocolManagerDescriptor {
         avic_manager_id: "avic.modbus-tcp-slave.device-manager",
@@ -195,6 +218,7 @@ pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
         source_class: "com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager",
         facets: MODBUS_DEVICE_FACETS,
         columns: &[],
+        operations: NO_OPERATIONS,
     },
     ProtocolManagerDescriptor {
         avic_manager_id: "avic.modbus-async.device-manager",
@@ -206,6 +230,7 @@ pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
         source_class: "com.tridium.modbusAsync.ui.BModbusAsyncDeviceManager",
         facets: MODBUS_DEVICE_FACETS,
         columns: &[],
+        operations: NO_OPERATIONS,
     },
     ProtocolManagerDescriptor {
         avic_manager_id: "avic.modbus-slave.device-manager",
@@ -217,6 +242,7 @@ pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
         source_class: "com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager",
         facets: MODBUS_DEVICE_FACETS,
         columns: &[],
+        operations: NO_OPERATIONS,
     },
     ProtocolManagerDescriptor {
         avic_manager_id: "avic.modbus.point-manager",
@@ -230,6 +256,7 @@ pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
         source_class: "com.tridium.modbusCore.ui.BModbusPointManager",
         facets: MODBUS_POINT_FACETS,
         columns: MODBUS_POINT_COLUMNS,
+        operations: NO_OPERATIONS,
     },
     ProtocolManagerDescriptor {
         avic_manager_id: "avic.snmp.device-manager",
@@ -238,6 +265,7 @@ pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
         source_class: "com.tridium.snmp.ui.BSnmpDeviceManager",
         facets: SNMP_DEVICE_FACETS,
         columns: SNMP_DEVICE_COLUMNS,
+        operations: NO_OPERATIONS,
     },
     ProtocolManagerDescriptor {
         avic_manager_id: "avic.knx.device-manager",
@@ -246,6 +274,7 @@ pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
         source_class: "com.tridiumX.knxnetIp.ui.BKnxDeviceManager",
         facets: KNX_DEVICE_FACETS,
         columns: KNX_DEVICE_COLUMNS,
+        operations: KNX_DEVICE_OPERATIONS,
     },
 ];
 
@@ -407,6 +436,29 @@ mod tests {
         assert!(knx[0].facets.contains(&ManagerFacet::Discovery));
         assert!(knx[0].facets.contains(&ManagerFacet::AsyncLoad));
         assert!(knx[0].facets.contains(&ManagerFacet::Learn));
+    }
+
+    #[test]
+    fn source_class_methods_become_non_executable_avic_operation_contracts() {
+        let registry = ProtocolManagerRegistry::embedded().unwrap();
+        let bacnet = registry
+            .managers_for_target("bacnet:BacnetNetwork")
+            .pop()
+            .unwrap();
+        assert!(bacnet.operations.contains(&ManagerOperation::Discover));
+        assert!(bacnet.operations.contains(&ManagerOperation::WhoHas));
+        assert!(bacnet
+            .operations
+            .contains(&ManagerOperation::SynchronizeDeviceClock));
+        assert!(bacnet
+            .operations
+            .contains(&ManagerOperation::ChangeDeviceIdentity));
+
+        let knx = registry
+            .managers_for_target("knxnetIp:KnxNetwork")
+            .pop()
+            .unwrap();
+        assert_eq!(knx.operations, &[ManagerOperation::Discover]);
     }
 
     #[test]
