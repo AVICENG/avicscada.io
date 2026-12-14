@@ -5,6 +5,7 @@
 //! belong to typed Engineering commands. Runtime telemetry is not projected.
 
 use crate::modbus_profile_contract::{ModbusDriverProfile, ModbusDriverProfileDocument};
+use crate::snmp_profile_contract::SnmpDriverProfileDocument;
 use crate::project_model::{Application, FbdPage, SystemProject};
 use crate::station_model::{
     validate_station_document, Device, DiscoveryObservation, DriverInstance, Network, Point,
@@ -587,6 +588,175 @@ impl TreeIndex {
         Ok(())
     }
 
+    fn add_snmp_profiles(
+        &mut self,
+        project: &SystemProject,
+        documents: &[StationDomainDocument],
+        profiles: &[SnmpDriverProfileDocument],
+    ) -> Result<(), TreeError> {
+        for profile in profiles {
+            let document = documents
+                .iter()
+                .find(|document| {
+                    document.project_id == profile.project_id
+                        && document.application_id == profile.application_id
+                })
+                .ok_or_else(|| {
+                    TreeError::InvalidStationDocument(StationModelError::InvalidId(
+                        "SNMP profile Station document is missing".into(),
+                    ))
+                })?;
+            profile
+                .validate_against(document, &profile.station_id)
+                .map_err(|error| {
+                    TreeError::InvalidStationDocument(StationModelError::InvalidId(format!(
+                        "invalid SNMP profile: {error:?}"
+                    )))
+                })?;
+            let station = document
+                .stations
+                .iter()
+                .find(|station| station.id == profile.station_id)
+                .ok_or_else(|| {
+                    TreeError::InvalidStationDocument(StationModelError::InvalidId(
+                        profile.station_id.clone(),
+                    ))
+                })?;
+            let driver_parent = station
+                .networks
+                .iter()
+                .find_map(|network| {
+                    network
+                        .drivers
+                        .iter()
+                        .find(|driver| driver.id == profile.driver_id)
+                        .map(|_| {
+                            format!(
+                                "application/{}/station/{}/networks/network/{}/driver/{}",
+                                profile.application_id, station.id, network.id, profile.driver_id
+                            )
+                        })
+                })
+                .ok_or_else(|| {
+                    TreeError::InvalidStationDocument(StationModelError::InvalidId(
+                        profile.driver_id.clone(),
+                    ))
+                })?;
+            if let Some(driver_node) = self.nodes.get_mut(&driver_parent) {
+                driver_node.has_children = true;
+                if !driver_node.capabilities.contains(&TreeCapability::Expand) {
+                    driver_node.capabilities.push(TreeCapability::Expand);
+                }
+            }
+
+            let profile_id = format!("{driver_parent}/snmp-profile");
+            self.add(make_node(
+                profile_id.clone(),
+                Some(driver_parent.clone()),
+                TreeNodeKind::SnmpProfile,
+                "SNMP Profile".into(),
+                true,
+                profile.revision,
+                project.revision,
+                ConfigState::Configured,
+            ));
+
+            let devices_id = format!("{profile_id}/devices");
+            self.add(make_node(
+                devices_id.clone(),
+                Some(profile_id.clone()),
+                TreeNodeKind::SnmpDevicesFolder,
+                "Devices".into(),
+                !profile.targets.is_empty(),
+                profile.revision,
+                project.revision,
+                ConfigState::Structural,
+            ));
+            for target in &profile.targets {
+                self.add(make_node(
+                    format!("{devices_id}/device/{}", target.id),
+                    Some(devices_id.clone()),
+                    TreeNodeKind::SnmpDevice,
+                    format!("{} · {}:{} · {:?}", target.name, target.host, target.port, target.version),
+                    false,
+                    profile.revision,
+                    project.revision,
+                    ConfigState::Configured,
+                ));
+            }
+
+            let points_id = format!("{profile_id}/point-bindings");
+            self.add(make_node(
+                points_id.clone(),
+                Some(profile_id.clone()),
+                TreeNodeKind::SnmpPointsFolder,
+                "Point Bindings".into(),
+                !profile.point_bindings.is_empty(),
+                profile.revision,
+                project.revision,
+                ConfigState::Structural,
+            ));
+            for binding in &profile.point_bindings {
+                self.add(make_node(
+                    format!("{points_id}/point/{}", binding.id),
+                    Some(points_id.clone()),
+                    TreeNodeKind::SnmpPointBinding,
+                    format!("{} · {}", binding.point_id, binding.oid),
+                    false,
+                    profile.revision,
+                    project.revision,
+                    ConfigState::Configured,
+                ));
+            }
+
+            let tables_id = format!("{profile_id}/tables");
+            self.add(make_node(
+                tables_id.clone(),
+                Some(profile_id.clone()),
+                TreeNodeKind::SnmpTablesFolder,
+                "Tables".into(),
+                !profile.tables.is_empty(),
+                profile.revision,
+                project.revision,
+                ConfigState::Structural,
+            ));
+            for table in &profile.tables {
+                self.add(make_node(
+                    format!("{tables_id}/table/{}", table.id),
+                    Some(tables_id.clone()),
+                    TreeNodeKind::SnmpTable,
+                    table.name.clone(),
+                    false,
+                    profile.revision,
+                    project.revision,
+                    ConfigState::Configured,
+                ));
+            }
+
+            self.add(make_node(
+                format!("{profile_id}/trap"),
+                Some(profile_id.clone()),
+                TreeNodeKind::SnmpTrapProfile,
+                if profile.trap.enabled { "Trap Listener · Enabled" } else { "Trap Listener · Disabled" }.into(),
+                false,
+                profile.revision,
+                project.revision,
+                ConfigState::Configured,
+            ));
+            self.add(make_node(
+                format!("{profile_id}/export"),
+                Some(profile_id),
+                TreeNodeKind::SnmpExportProfile,
+                if profile.export.enabled { "Export · Enabled" } else { "Export · Disabled" }.into(),
+                false,
+                profile.revision,
+                project.revision,
+                ConfigState::Configured,
+            ));
+        }
+        Ok(())
+    }
+
     fn add_observation(
         &mut self,
         project: &SystemProject,
@@ -734,6 +904,21 @@ fn build_index_with_web_applications_and_modbus_profiles(
     Ok(index)
 }
 
+fn build_index_with_web_applications_and_protocol_profiles(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    web_applications: &[(WebApplicationDocument, PageValidationContext)],
+    modbus_profiles: &[ModbusDriverProfileDocument],
+    snmp_profiles: &[SnmpDriverProfileDocument],
+) -> Result<TreeIndex, TreeError> {
+    let mut index =
+        build_index_with_web_applications(project, station_documents, web_applications)?;
+    index.add_modbus_profiles(project, station_documents, modbus_profiles)?;
+    index.add_snmp_profiles(project, station_documents, snmp_profiles)?;
+    index.finish();
+    Ok(index)
+}
+
 fn build_index_with_web_applications(
     project: &SystemProject,
     station_documents: &[StationDomainDocument],
@@ -872,6 +1057,80 @@ pub fn children_with_station_web_applications_and_modbus_profiles(
         total,
         nodes,
     })
+}
+
+/// Return paged children including Station pages and typed Modbus/SNMP resources.
+pub fn children_with_station_web_applications_and_protocol_profiles(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    web_applications: &[(WebApplicationDocument, PageValidationContext)],
+    modbus_profiles: &[ModbusDriverProfileDocument],
+    snmp_profiles: &[SnmpDriverProfileDocument],
+    query: &TreeQuery,
+) -> Result<TreePage, TreeError> {
+    if query.limit == 0 || query.limit > MAX_PAGE_SIZE {
+        return Err(TreeError::InvalidPageSize);
+    }
+    let index = build_index_with_web_applications_and_protocol_profiles(
+        project, station_documents, web_applications, modbus_profiles, snmp_profiles,
+    )?;
+    if !index.nodes.contains_key(&query.parent_id) {
+        return Err(TreeError::UnknownNode(query.parent_id.clone()));
+    }
+    let ids = index.children.get(&query.parent_id).cloned().unwrap_or_default();
+    let total = ids.len();
+    let nodes = ids.iter().skip(query.offset).take(query.limit)
+        .filter_map(|id| index.nodes.get(id).cloned()).collect();
+    Ok(TreePage { parent_id: query.parent_id.clone(), offset: query.offset, limit: query.limit, total, nodes })
+}
+
+/// Search Station pages and typed Modbus/SNMP resources.
+pub fn search_with_station_web_applications_and_protocol_profiles(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    web_applications: &[(WebApplicationDocument, PageValidationContext)],
+    modbus_profiles: &[ModbusDriverProfileDocument],
+    snmp_profiles: &[SnmpDriverProfileDocument],
+    text: &str,
+    limit: usize,
+) -> Result<Vec<TreeNode>, TreeError> {
+    if limit == 0 || limit > MAX_PAGE_SIZE { return Err(TreeError::InvalidPageSize); }
+    let needle = text.trim().to_lowercase();
+    if needle.is_empty() { return Ok(vec![]); }
+    let index = build_index_with_web_applications_and_protocol_profiles(
+        project, station_documents, web_applications, modbus_profiles, snmp_profiles,
+    )?;
+    Ok(index.nodes.values().filter(|node| {
+        node.display_name.to_lowercase().contains(&needle)
+            || node.node_id.to_lowercase().contains(&needle)
+    }).take(limit).cloned().collect())
+}
+
+/// Return root-first breadcrumbs for Station pages and typed Modbus/SNMP resources.
+pub fn breadcrumbs_with_station_web_applications_and_protocol_profiles(
+    project: &SystemProject,
+    station_documents: &[StationDomainDocument],
+    web_applications: &[(WebApplicationDocument, PageValidationContext)],
+    modbus_profiles: &[ModbusDriverProfileDocument],
+    snmp_profiles: &[SnmpDriverProfileDocument],
+    node_id: &str,
+) -> Result<Vec<TreeNode>, TreeError> {
+    let index = build_index_with_web_applications_and_protocol_profiles(
+        project, station_documents, web_applications, modbus_profiles, snmp_profiles,
+    )?;
+    let mut path = Vec::new();
+    let mut current = node_id;
+    loop {
+        let item = index.nodes.get(current)
+            .ok_or_else(|| TreeError::UnknownNode(current.into()))?;
+        path.push(item.clone());
+        match item.parent_id.as_deref() {
+            Some(parent) => current = parent,
+            None => break,
+        }
+    }
+    path.reverse();
+    Ok(path)
 }
 
 /// Return paged children including persisted Graphics/Site/Folder/Page resources.
