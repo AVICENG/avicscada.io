@@ -47,3 +47,41 @@ Before changing a Workbench, editor, driver, runtime, security, history, alarm, 
 ## Provenance
 
 Imported from the user's ChatGPT Library on 2026-12-14. Original library filenames were `Вставленный текст(4).txt` through `Вставленный текст(8).txt`.
+
+## Recovery register — known additional XML from conversation history
+
+The following source items were identified in prior conversation records. They are intentionally listed separately from imported files: **a name in this register does not mean the complete original XML has been recovered or archived**. No synthetic XML placeholders are created.
+
+| Item | Kind | Evidence / provenance | Archive status |
+|---|---|---|---|
+| `hx-wb` | module descriptor | User-pasted 2026-12-13 06:34 UTC; Tridium 4.7.110.32 | Full source not yet recovered into this branch |
+| `html-wb` | module descriptor | User-pasted 2026-12-13 06:37 UTC; Tridium 4.7.110.32 | Full source not yet recovered |
+| `bajaui-wb` | module descriptor | User-pasted 2026-12-13 12:53 UTC; full source is in imported `modules/bajaui-wb.xml` |
+| `bajaux-rt` | module descriptor | User-pasted 2026-12-13 12:54 UTC and again 17:13 UTC | Full source not yet recovered |
+| `bajaux-ux` | module descriptor | User-pasted 2026-12-13 12:55 UTC and again 17:16 UTC | Full source not yet recovered |
+| `web-app` (bajaux Servlets) | web application descriptor, not a module | User-pasted 2026-12-13 12:55 UTC; again 17:14 UTC. Includes `WbWebWidgetServlet` and `/webwidget/*` | Full source not yet recovered |
+| `js-ux` | module descriptor | User-pasted 2026-12-13 12:58 UTC | Full source not yet recovered |
+| `bajaScript-ux` | module descriptor | User-pasted 2026-12-13 13:00 UTC; another paste reported 17:10 UTC | Full source not yet recovered |
+| `baseRtsp-rt` | module descriptor | User-pasted 2026-12-13 17:17 UTC | Full source not yet recovered |
+| `query-rt` | module descriptor | User-pasted 2026-12-13 16:04 UTC | Full source not yet recovered |
+| `queryTable-wb` | module descriptor | User-pasted 2026-12-13 16:07 UTC | Full source not yet recovered |
+| `raster-wb` | module descriptor | User-pasted 2026-12-13 16:10 UTC | Full source not yet recovered |
+| `control-ux` | module descriptor | Conversation record says user pasted 2026-12-13 12:34 UTC | Full source not yet recovered; source transcript must be rechecked |
+| `control-wb` | module descriptor | Conversation record says user pasted 2026-12-13 12:34 UTC | Full source not yet recovered; source transcript must be rechecked |
+| `kitControl-ux` | module descriptor | Conversation record says user pasted 2026-12-13 12:36 UTC | Full source not yet recovered; source transcript must be rechecked |
+| `kitControl-wb` | module descriptor | Conversation record says user pasted 2026-12-13 12:36 UTC | Full source not yet recovered; source transcript must be rechecked |
+| `template-rt` | module descriptor | Conversation record says user pasted 2026-12-13 11:41 UTC | Full source not yet recovered; source transcript must be rechecked |
+| `themeIQVision-ux` | module descriptor | User-pasted 2026-12-13 11:39 UTC; Honeywell.Trend 1.4.2500.000 / Baja 4.4 | Full source not yet recovered |
+
+### Names mentioned in prior analysis but not yet verified as user-pasted source
+
+These must not be silently promoted to source documents: `gx-rt`, `gx-wb`, `kitControl-rt`, `dashboard-ux`, `dashboard-wb`, `search-rt`, `nsh-wb`, `webEditors-ux`, `pxEditor-wb`, `niagaraDriver-wb`, `niagaraSystemIndex-rt`, `systemIndex-rt`, and `systemDb-rt`. Some appear as dependency names or prior assistant summaries only. Verify against original user messages/files before classifying them as pasted XML.
+
+### Recovery policy
+
+1. Preserve every complete user-provided source byte-for-byte where possible; keep the browser's introductory wrapper separately from the extracted XML document.
+2. Keep module descriptors, `web-app` descriptors, CSS, screenshots, and other reference materials in separate categories.
+3. Record exact source filename/message timestamp and a SHA-256 digest for every recovered source.
+4. Extract dependencies, types, agents, permissions, servlet mappings, and module metadata into machine-readable indexes.
+5. Never infer a missing XML document from a dependency name or generate a fake descriptor.
+6. Mark an item `recovered` only after the complete source has been fetched and committed to this branch.
