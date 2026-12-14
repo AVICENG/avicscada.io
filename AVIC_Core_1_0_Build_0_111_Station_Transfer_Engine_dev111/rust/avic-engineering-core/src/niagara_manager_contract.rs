@@ -175,6 +175,50 @@ pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
         columns: &[],
     },
     ProtocolManagerDescriptor {
+        avic_manager_id: "avic.modbus-tcp.gateway-device-manager",
+        protocol_id: "modbus",
+        target_component_types: &[
+            "modbusTcp:ModbusTcpGateway",
+            "modbusTcp:ModbusTcpGatewayDeviceFolder",
+        ],
+        source_class: "com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager",
+        facets: MODBUS_DEVICE_FACETS,
+        columns: &[],
+    },
+    ProtocolManagerDescriptor {
+        avic_manager_id: "avic.modbus-tcp-slave.device-manager",
+        protocol_id: "modbus",
+        target_component_types: &[
+            "modbusTcpSlave:ModbusTcpSlaveNetwork",
+            "modbusTcpSlave:ModbusTcpSlaveDeviceFolder",
+        ],
+        source_class: "com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager",
+        facets: MODBUS_DEVICE_FACETS,
+        columns: &[],
+    },
+    ProtocolManagerDescriptor {
+        avic_manager_id: "avic.modbus-async.device-manager",
+        protocol_id: "modbus",
+        target_component_types: &[
+            "modbusAsync:ModbusAsyncNetwork",
+            "modbusAsync:ModbusAsyncDeviceFolder",
+        ],
+        source_class: "com.tridium.modbusAsync.ui.BModbusAsyncDeviceManager",
+        facets: MODBUS_DEVICE_FACETS,
+        columns: &[],
+    },
+    ProtocolManagerDescriptor {
+        avic_manager_id: "avic.modbus-slave.device-manager",
+        protocol_id: "modbus",
+        target_component_types: &[
+            "modbusSlave:ModbusSlaveNetwork",
+            "modbusSlave:ModbusSlaveDeviceFolder",
+        ],
+        source_class: "com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager",
+        facets: MODBUS_DEVICE_FACETS,
+        columns: &[],
+    },
+    ProtocolManagerDescriptor {
         avic_manager_id: "avic.modbus.point-manager",
         protocol_id: "modbus",
         target_component_types: &[
