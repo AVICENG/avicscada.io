@@ -243,6 +243,41 @@ const KNX_DEVICE_COLUMNS: &[ManagerColumnSpec] = &[
 
 /// Initial source-verified manager surface catalog. This intentionally starts
 /// with the manager families whose JAR class signatures were inspected.
+/// Resolve the exact Niagara network component type for one configured
+/// protocol driver. Modbus profiles remain distinct; a missing/unsupported
+/// profile intentionally yields no manager target and therefore no actions.
+pub fn driver_manager_target_component_types(
+    protocol_id: &str,
+    modbus_profile: Option<&crate::modbus_profile_contract::ModbusDriverProfile>,
+) -> Vec<&'static str> {
+    match protocol_id {
+        "bacnet" => vec!["bacnet:BacnetNetwork"],
+        "snmp" => vec!["snmp:SnmpNetwork"],
+        "knx" => vec!["knxnetIp:KnxNetwork"],
+        "modbus" => match modbus_profile {
+            Some(crate::modbus_profile_contract::ModbusDriverProfile::TcpDevice) => {
+                vec!["modbusTcp:ModbusTcpNetwork"]
+            }
+            Some(crate::modbus_profile_contract::ModbusDriverProfile::TcpGateway) => {
+                vec!["modbusTcp:ModbusTcpGateway"]
+            }
+            Some(crate::modbus_profile_contract::ModbusDriverProfile::TcpSlave) => {
+                vec!["modbusTcpSlave:ModbusTcpSlaveNetwork"]
+            }
+            Some(crate::modbus_profile_contract::ModbusDriverProfile::Slave) => {
+                vec!["modbusSlave:ModbusSlaveNetwork"]
+            }
+            Some(crate::modbus_profile_contract::ModbusDriverProfile::Async) => {
+                vec!["modbusAsync:ModbusAsyncNetwork"]
+            }
+            Some(crate::modbus_profile_contract::ModbusDriverProfile::Client { .. })
+            | Some(crate::modbus_profile_contract::ModbusDriverProfile::Server { .. })
+            | None => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
+}
+
 pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
     ProtocolManagerDescriptor {
         avic_manager_id: "avic.bacnet.device-manager",
@@ -573,6 +608,36 @@ mod tests {
         assert!(registry
             .operation_names_for_targets(["modbusAsync:ModbusAsyncNetwork"])
             .is_empty());
+    }
+
+    #[test]
+    fn driver_profiles_resolve_distinct_niagara_network_targets() {
+        use crate::modbus_profile_contract::ModbusDriverProfile as Profile;
+        assert_eq!(
+            driver_manager_target_component_types("modbus", Some(&Profile::TcpDevice)),
+            vec!["modbusTcp:ModbusTcpNetwork"]
+        );
+        assert_eq!(
+            driver_manager_target_component_types("modbus", Some(&Profile::TcpGateway)),
+            vec!["modbusTcp:ModbusTcpGateway"]
+        );
+        assert_eq!(
+            driver_manager_target_component_types("modbus", Some(&Profile::TcpSlave)),
+            vec!["modbusTcpSlave:ModbusTcpSlaveNetwork"]
+        );
+        assert_eq!(
+            driver_manager_target_component_types("modbus", Some(&Profile::Slave)),
+            vec!["modbusSlave:ModbusSlaveNetwork"]
+        );
+        assert_eq!(
+            driver_manager_target_component_types("modbus", Some(&Profile::Async)),
+            vec!["modbusAsync:ModbusAsyncNetwork"]
+        );
+        assert!(driver_manager_target_component_types("modbus", None).is_empty());
+        assert_eq!(
+            driver_manager_target_component_types("bacnet", None),
+            vec!["bacnet:BacnetNetwork"]
+        );
     }
 
     #[test]
