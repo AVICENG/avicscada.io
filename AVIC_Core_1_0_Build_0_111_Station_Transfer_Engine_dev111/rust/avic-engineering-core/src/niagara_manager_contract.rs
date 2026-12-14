@@ -510,20 +510,19 @@ mod tests {
             .managers_for_target("bacnet:BacnetNetwork")
             .pop()
             .unwrap();
-        assert!(bacnet.operations.contains(&ManagerOperation::Discover));
-        assert!(bacnet.operations.contains(&ManagerOperation::WhoHas));
-        assert!(bacnet
-            .operations
-            .contains(&ManagerOperation::SynchronizeDeviceClock));
-        assert!(bacnet
-            .operations
-            .contains(&ManagerOperation::ChangeDeviceIdentity));
+        assert_eq!(bacnet.operations, &[ManagerOperation::Discover]);
+
+        let modbus_tcp = registry
+            .managers_for_target("modbusTcp:ModbusTcpNetwork")
+            .pop()
+            .unwrap();
+        assert_eq!(modbus_tcp.operations, &[ManagerOperation::Discover]);
 
         let knx = registry
             .managers_for_target("knxnetIp:KnxNetwork")
             .pop()
             .unwrap();
-        assert_eq!(knx.operations, &[ManagerOperation::Discover]);
+        assert!(knx.operations.is_empty());
     }
 
     #[test]
