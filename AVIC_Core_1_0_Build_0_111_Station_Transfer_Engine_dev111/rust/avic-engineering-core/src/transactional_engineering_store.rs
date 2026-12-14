@@ -777,6 +777,7 @@ impl TransactionalEngineeringStore {
         driver.revision = driver.revision.checked_add(1).ok_or_else(|| {
             EngineeringSnapshotStoreError::InvalidSnapshot("driver revision overflow".into())
         })?;
+        let committed_driver_revision = driver.revision;
         network.revision = network.revision.checked_add(1).ok_or_else(|| {
             EngineeringSnapshotStoreError::InvalidSnapshot("network revision overflow".into())
         })?;
@@ -820,6 +821,32 @@ impl TransactionalEngineeringStore {
             },
         )
         .map_err(|error| EngineeringSnapshotStoreError::Station(format!("{error:?}")))?;
+        for profile in snapshot.modbus_profiles.iter_mut().filter(|profile| {
+            profile.project_id == request.project_id
+                && profile.application_id == request.application_id
+                && profile.station_id == request.station_id
+                && profile.driver_id == request.driver_id
+        }) {
+            profile.driver_revision = committed_driver_revision;
+            profile.revision = profile.revision.checked_add(1).ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Modbus profile revision overflow".into(),
+                )
+            })?;
+        }
+        for profile in snapshot.snmp_profiles.iter_mut().filter(|profile| {
+            profile.project_id == request.project_id
+                && profile.application_id == request.application_id
+                && profile.station_id == request.station_id
+                && profile.driver_id == request.driver_id
+        }) {
+            profile.driver_revision = committed_driver_revision;
+            profile.revision = profile.revision.checked_add(1).ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "SNMP profile revision overflow".into(),
+                )
+            })?;
+        }
         self.commit(
             transaction_id,
             Some(&generation),
