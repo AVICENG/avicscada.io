@@ -51,6 +51,11 @@ pub struct ProtocolManagerDescriptor {
     pub operations: &'static [ManagerOperation],
 }
 
+// JAR evidence: BBacnetDeviceManager.makeModel/makeController/makeLearn/
+// makeState. BacnetDeviceLearn supplies match/existing checks, typed learned
+// rows and jobComplete; BacnetDeviceController exposes Discover, WhoHas,
+// TimeSynch and ChangeId. Only Discover is currently admitted by the C-worker
+// command contract. The other Java commands remain non-executable references.
 const BACNET_DEVICE_FACETS: &[ManagerFacet] = &[
     ManagerFacet::Model,
     ManagerFacet::Controller,
@@ -67,6 +72,12 @@ const BACNET_POINT_FACETS: &[ManagerFacet] = &[
     ManagerFacet::ComponentEvents,
 ];
 
+// JAR evidence: BModbusDeviceManager creates Model + Controller only;
+// ModbusController.promptForNew() constructs the profile-specific device
+// editor. Unlike BACnet's manager, this class has no MgrLearn implementation.
+// BModbusPointManager creates Model + Controller; its controller validates
+// BFlexAddress and builds typed point-add edits. These are engineering UI
+// contracts, not C protocol commands.
 const MODBUS_DEVICE_FACETS: &[ManagerFacet] = &[ManagerFacet::Model, ManagerFacet::Controller];
 const MODBUS_POINT_FACETS: &[ManagerFacet] = &[ManagerFacet::Model, ManagerFacet::Controller];
 // The C Worker supports bounded TCP and RTU probes. Discovery is bound only
