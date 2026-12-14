@@ -25,7 +25,7 @@ impl ProtocolManagerId {
         match self {
             Self::BacnetDevice => "avic.bacnet.device-manager",
             Self::ModbusTcpDevice => "avic.modbus-tcp.device-manager",
-            Self::ModbusRtuDevice => "avic.modbus-rtu.device-manager",
+            Self::ModbusRtuDevice => "avic.modbus-async.device-manager",
         }
     }
 }
@@ -508,6 +508,14 @@ mod tests {
             },
         )
         .is_err());
+    }
+
+    #[test]
+    fn modbus_rtu_manager_uses_the_niagara_async_manager_identity() {
+        assert_eq!(
+            ProtocolManagerId::ModbusRtuDevice.stable_id(),
+            "avic.modbus-async.device-manager"
+        );
     }
 
     #[test]
