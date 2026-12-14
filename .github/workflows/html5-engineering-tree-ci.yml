@@ -22,6 +22,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build native Modbus TCP simulator for browser smoke test
         run: |
+          # GitHub-hosted images may include a Microsoft package feed that returns
+          # 403 in this runner region. This job only needs Ubuntu packages, so
+          # remove that unrelated feed before apt update (also used by Playwright).
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -iname '*microsoft*' -delete
           sudo apt-get update
           sudo apt-get install -y build-essential cmake pkg-config libmodbus-dev libjansson-dev uuid-dev
           cmake -S AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker -B build/modbus-simulator -DCMAKE_BUILD_TYPE=Release
