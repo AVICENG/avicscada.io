@@ -518,6 +518,20 @@ impl ProtocolManagerRegistry {
     }
 }
 
+    /// Union of operations for a configured driver's exact Niagara component
+    /// types. This intentionally avoids protocol-wide capability leakage:
+    /// Modbus TCP, gateway, slave and async profiles resolve independently.
+    pub fn operation_names_for_targets<'a>(
+        &self,
+        component_type_ids: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<&'static str> {
+        let mut operations = BTreeSet::new();
+        for component_type_id in component_type_ids {
+            operations.extend(self.operation_names_for_target(component_type_id));
+        }
+        operations.into_iter().collect()
+    }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -539,6 +553,26 @@ mod tests {
         assert!(registry
             .operation_names_for_target("bacnet:BacnetPointDeviceExt")
             .is_empty());
+        assert_eq!(
+            registry.operation_names_for_targets([
+                "modbusTcp:ModbusTcpNetwork",
+                "modbusTcp:ModbusTcpDeviceFolder"
+            ]),
+            vec!["discover"]
+        );
+        assert!(registry
+            .operation_names_for_targets(["modbusTcp:ModbusTcpGateway"])
+            .is_empty());
+        assert!(registry
+            .operation_names_for_targets(["modbusTcpSlave:ModbusTcpSlaveNetwork"])
+            .is_empty());
+        assert!(registry
+            .operation_names_for_targets(["modbusSlave:ModbusSlaveNetwork"])
+            .is_empty());
+        assert_eq!(
+            registry.operation_names_for_targets(["modbusAsync:ModbusAsyncNetwork"]),
+            vec!["discover"]
+        );
     }
 
     #[test]
