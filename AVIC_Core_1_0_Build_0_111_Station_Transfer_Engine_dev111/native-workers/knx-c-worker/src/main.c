@@ -614,32 +614,52 @@ static void bytes_to_hex(const uint8_t *bytes, size_t length, char *out, size_t 
  * collect and validate Core Search Responses until the bounded deadline. */
 static json_t *discover_installations(worker_t *worker, unsigned timeout_ms)
 {
-    socket_t fd = INVALID_SOCKET;
-    struct sockaddr_in multicast_endpoint, local_endpoint;
+    socket_t fd = INVALID_SOCKET, route_fd = INVALID_SOCKET;
+    struct sockaddr_in multicast_endpoint, local_endpoint, bind_endpoint;
     uint8_t request[64], datagram[AVIC_KNXNETIP_MAX_DATAGRAM], local_ip[4];
     size_t request_length = 0;
+#ifdef _WIN32
+    int local_length = (int)sizeof(local_endpoint);
+#else
     socklen_t local_length = (socklen_t)sizeof(local_endpoint);
+#endif
     json_t *observations = json_array();
     json_t *result = NULL;
     uint64_t deadline;
     if (observations == NULL) return NULL;
     fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (fd == INVALID_SOCKET) goto failed;
+    route_fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (fd == INVALID_SOCKET || route_fd == INVALID_SOCKET) goto failed;
     memset(&multicast_endpoint, 0, sizeof(multicast_endpoint));
     multicast_endpoint.sin_family = AF_INET;
     multicast_endpoint.sin_port = htons(DEFAULT_KNX_PORT);
     if (inet_pton(AF_INET, worker->multicast[0] ? worker->multicast : DEFAULT_MULTICAST,
                   &multicast_endpoint.sin_addr) != 1 ||
         !IN_MULTICAST(ntohl(multicast_endpoint.sin_addr.s_addr))) goto failed;
-    /* UDP connect selects the egress interface and assigns an ephemeral
-     * source port without sending an application datagram. */
-    if (connect(fd, (struct sockaddr *)&multicast_endpoint,
+    /* A short-lived connected UDP socket asks the OS which local interface
+     * would route to the KNX multicast group. The receive socket stays
+     * unconnected so unicast Core Search Responses are not peer-filtered. */
+    if (connect(route_fd, (struct sockaddr *)&multicast_endpoint,
                 (int)sizeof(multicast_endpoint)) == SOCKET_ERROR) goto failed;
     memset(&local_endpoint, 0, sizeof(local_endpoint));
-    if (getsockname(fd, (struct sockaddr *)&local_endpoint, &local_length) == SOCKET_ERROR ||
-        local_endpoint.sin_port == 0u ||
+    if (getsockname(route_fd, (struct sockaddr *)&local_endpoint, &local_length) == SOCKET_ERROR ||
         local_endpoint.sin_addr.s_addr == htonl(INADDR_ANY)) goto failed;
     memcpy(local_ip, &local_endpoint.sin_addr, sizeof(local_ip));
+    CLOSE_SOCKET(route_fd);
+    route_fd = INVALID_SOCKET;
+    memset(&bind_endpoint, 0, sizeof(bind_endpoint));
+    bind_endpoint.sin_family = AF_INET;
+    memcpy(&bind_endpoint.sin_addr, local_ip, sizeof(local_ip));
+    bind_endpoint.sin_port = 0u;
+    if (bind(fd, (struct sockaddr *)&bind_endpoint, (int)sizeof(bind_endpoint)) == SOCKET_ERROR)
+        goto failed;
+#ifdef _WIN32
+    local_length = (int)sizeof(local_endpoint);
+#else
+    local_length = (socklen_t)sizeof(local_endpoint);
+#endif
+    if (getsockname(fd, (struct sockaddr *)&local_endpoint, &local_length) == SOCKET_ERROR ||
+        local_endpoint.sin_port == 0u) goto failed;
     if (avic_knx_search_request_encode(local_ip, ntohs(local_endpoint.sin_port),
             request, sizeof(request), &request_length) != AVIC_KNX_OK) goto failed;
     if (sendto(fd, (const char *)request, (int)request_length, 0,
@@ -714,6 +734,7 @@ failed:
     if (observations) json_decref(observations);
     observations = NULL;
 done:
+    if (route_fd != INVALID_SOCKET) CLOSE_SOCKET(route_fd);
     if (fd != INVALID_SOCKET) CLOSE_SOCKET(fd);
     return result;
 }
