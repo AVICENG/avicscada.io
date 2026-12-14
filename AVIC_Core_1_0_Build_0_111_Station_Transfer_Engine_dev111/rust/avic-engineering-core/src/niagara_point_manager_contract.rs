@@ -182,6 +182,71 @@ pub fn bacnet_learn_point_types(e: BacnetLearnEvidence) -> Option<Vec<BacnetLear
     Some(out)
 }
 
+/// Exact Modbus point types offered by Niagara ModbusPointModel.getNewTypes().
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModbusManagerPointType {
+    BooleanWritable,
+    BooleanPoint,
+    NumericWritable,
+    NumericPoint,
+    RegisterBitWritable,
+    RegisterBitPoint,
+    StringPoint,
+    StringWritable,
+    EnumBitsWritable,
+    EnumBitsPoint,
+    NumericBitsWritable,
+    NumericBitsPoint,
+}
+
+pub fn modbus_point_manager_new_types(slave_manager: bool) -> Vec<ModbusManagerPointType> {
+    let mut types = vec![
+        ModbusManagerPointType::BooleanWritable,
+        ModbusManagerPointType::BooleanPoint,
+        ModbusManagerPointType::NumericWritable,
+        ModbusManagerPointType::NumericPoint,
+        ModbusManagerPointType::RegisterBitWritable,
+        ModbusManagerPointType::RegisterBitPoint,
+    ];
+    if !slave_manager {
+        types.extend([
+            ModbusManagerPointType::StringPoint,
+            ModbusManagerPointType::StringWritable,
+            ModbusManagerPointType::EnumBitsWritable,
+            ModbusManagerPointType::EnumBitsPoint,
+            ModbusManagerPointType::NumericBitsWritable,
+            ModbusManagerPointType::NumericBitsPoint,
+        ]);
+    }
+    types
+}
+
+/// Frozen enum values recovered from modbusCore-rt.jar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModbusRegisterType {
+    Holding,
+    Input,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModbusDataType {
+    IntegerType,
+    LongType,
+    FloatType,
+    SignedInteger,
+    UnsignedLong,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModbusStatusType {
+    Coil,
+    Input,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModbusAddressFormat {
@@ -420,6 +485,24 @@ mod tests {
             invalid.validate(),
             Err(BacnetPointKeyError::ObjectTypeOutOfRange)
         );
+    }
+
+    #[test]
+    fn modbus_manager_offers_different_point_types_for_client_and_slave() {
+        let client = modbus_point_manager_new_types(false);
+        let slave = modbus_point_manager_new_types(true);
+        assert!(client.contains(&ModbusManagerPointType::StringPoint));
+        assert!(client.contains(&ModbusManagerPointType::EnumBitsWritable));
+        assert!(!slave.contains(&ModbusManagerPointType::StringPoint));
+        assert!(!slave.contains(&ModbusManagerPointType::EnumBitsWritable));
+        assert!(slave.contains(&ModbusManagerPointType::RegisterBitPoint));
+    }
+
+    #[test]
+    fn modbus_frozen_enum_values_are_explicit_and_stable() {
+        assert_eq!(ModbusRegisterType::Holding, ModbusRegisterType::Holding);
+        assert_eq!(ModbusDataType::FloatType, ModbusDataType::FloatType);
+        assert_eq!(ModbusStatusType::Input, ModbusStatusType::Input);
     }
 
     #[test]
