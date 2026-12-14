@@ -849,7 +849,8 @@ mod tests {
             1,
             document(1, "First").nodes[1].page.clone().unwrap(),
             vec![],
-        ).unwrap();
+        )
+        .unwrap();
         store.publish(first, 0, "engineer-1").unwrap();
         assert_eq!(
             store.unpublish("station-1", "page-1", 0, "engineer-2"),
@@ -859,7 +860,11 @@ mod tests {
             })
         );
         assert_eq!(
-            store.resolve_published("station-1", "page-1").unwrap().page.title,
+            store
+                .resolve_published("station-1", "page-1")
+                .unwrap()
+                .page
+                .title,
             "First"
         );
     }
@@ -875,7 +880,8 @@ mod tests {
             1,
             document(1, "First").nodes[1].page.clone().unwrap(),
             vec![],
-        ).unwrap();
+        )
+        .unwrap();
         store.publish(first, 0, "engineer-1").unwrap();
         let second = PublishedPageSnapshot::build(
             "station-1",
@@ -905,5 +911,4 @@ mod tests {
             .publication_revision_path("station-1", "page-1", 3)
             .exists());
     }
-
 }
