@@ -182,6 +182,27 @@ impl EngineeringTreeReadService {
                 }
             }
         }
+
+        // Optimistic snapshot fence: if Project or Station changed while the
+        // separately stored page document was being read, reject the mixed view.
+        if let EngineeringTreeStore::Transactional(transactional) = &self.store {
+            let current = transactional
+                .load_current(&self.registry)
+                .map_err(|error| {
+                    EngineeringTreeReadError::Transactional(format!("{error:?}"))
+                })?;
+            let Some((_generation, current, _actor)) = current else {
+                return Err(EngineeringTreeReadError::Transactional(
+                    "engineering snapshot disappeared while loading Web Applications".into(),
+                ));
+            };
+            if current.project != snapshot.project || current.stations != snapshot.station_documents {
+                return Err(EngineeringTreeReadError::Transactional(
+                    "Project/Station snapshot changed while loading Web Applications".into(),
+                ));
+            }
+        }
+
         Ok(loaded)
     }
 
