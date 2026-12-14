@@ -30,6 +30,9 @@ pub enum ModbusProfileKind {
 #[serde(deny_unknown_fields)]
 pub struct ModbusDriverProfileDocument {
     pub schema_version: u16,
+    pub project_id: String,
+    pub application_id: String,
+    pub station_id: String,
     pub driver_id: String,
     pub driver_revision: u64,
     pub revision: u64,
@@ -130,7 +133,12 @@ impl ModbusDriverProfileDocument {
         if self.schema_version != MODBUS_PROFILE_SCHEMA_VERSION {
             return Err(ModbusProfileError::UnsupportedSchemaVersion);
         }
-        if self.driver_id.trim().is_empty() || self.driver_id.len() > 128 {
+        if self.project_id.trim().is_empty()
+            || self.application_id.trim().is_empty()
+            || self.station_id.trim().is_empty()
+            || self.driver_id.trim().is_empty()
+            || self.driver_id.len() > 128
+        {
             return Err(ModbusProfileError::InvalidDriverIdentity);
         }
         if self.driver_revision == 0 || self.revision == 0 {
@@ -382,6 +390,9 @@ mod tests {
     fn document(profile: ModbusDriverProfile) -> ModbusDriverProfileDocument {
         ModbusDriverProfileDocument {
             schema_version: MODBUS_PROFILE_SCHEMA_VERSION,
+            project_id: "project".into(),
+            application_id: "app".into(),
+            station_id: "station".into(),
             driver_id: "driver".into(),
             driver_revision: 3,
             revision: 1,
