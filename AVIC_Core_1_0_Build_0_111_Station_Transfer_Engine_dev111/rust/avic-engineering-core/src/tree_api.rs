@@ -1,8 +1,8 @@
 //! Read-only, deterministic Engineering Tree projection over canonical project data.
 //!
-//! This first slice intentionally exposes only entities that exist in the
-//! persisted model today. It does not synthesize Station/Network/Device/Point
-//! nodes; those become visible only after their canonical domain model lands.
+//! Project/FBD entities are projected here; persisted Station resources and
+//! Web Application pages are joined by station_tree_api. No runtime telemetry
+//! or synthetic engineering entities are introduced.
 use crate::project_model::{Application, FbdPage, SystemProject};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
