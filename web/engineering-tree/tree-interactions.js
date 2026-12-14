@@ -48,6 +48,18 @@ export function createTreeContextMenu({
     };
 
     addAction(english ? "Open Property Sheet" : "Открыть Property Sheet", () => selectNode(node, row));
+    const managerCount = Array.isArray(node.niagara_extensions) ? node.niagara_extensions.length : 0;
+    if (managerCount > 0) {
+      addAction(
+        english ? `Niagara manager registrations (${managerCount})` : `Менеджеры Niagara (${managerCount})`,
+        () => {
+          selectNode(node, row);
+          requestAnimationFrame(() => {
+            document.getElementById("niagara-manager-registrations")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+          });
+        }
+      );
+    }
     if (node.has_children) {
       addAction(
         state.expanded.has(node.node_id)
