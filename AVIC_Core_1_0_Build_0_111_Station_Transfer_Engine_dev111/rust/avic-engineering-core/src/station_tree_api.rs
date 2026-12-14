@@ -1290,6 +1290,11 @@ mod tests {
         (document, context)
     }
 
+    fn modbus_station_fixture() -> StationDomainDocument {
+        let station = modbus_station_fixture();
+        station
+    }
+
     #[test]
     fn persisted_modbus_server_ranges_are_projected_under_the_driver() {
         let project = project_fixture();
@@ -1341,7 +1346,7 @@ mod tests {
         let folder_id = format!("{driver_id}/modbus-register-ranges");
         let ranges = children_with_station_web_applications_and_modbus_profiles(
             &project,
-            &[station],
+            &[station.clone()],
             &[],
             &[profile.clone()],
             &TreeQuery {
@@ -1356,7 +1361,7 @@ mod tests {
         assert!(ranges.nodes[0].display_name.contains("Holding registers"));
         let breadcrumbs = breadcrumbs_with_station_web_applications_and_modbus_profiles(
             &project,
-            &[station_fixture_for_modbus()],
+            &[modbus_station_fixture()],
             &[],
             &[profile],
             &ranges.nodes[0].node_id,
