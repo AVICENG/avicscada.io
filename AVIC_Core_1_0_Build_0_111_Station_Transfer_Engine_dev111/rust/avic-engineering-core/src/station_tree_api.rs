@@ -744,8 +744,7 @@ pub fn breadcrumbs_with_station_and_web_applications(
     web_applications: &[(WebApplicationDocument, PageValidationContext)],
     node_id: &str,
 ) -> Result<Vec<TreeNode>, TreeError> {
-    let index =
-        build_index_with_web_applications(project, station_documents, web_applications)?;
+    let index = build_index_with_web_applications(project, station_documents, web_applications)?;
     let mut path = Vec::new();
     let mut current = node_id;
 
