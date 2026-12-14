@@ -1705,64 +1705,84 @@ fn protocol_discovery_request_for_driver(
     driver_id: &str,
     probe: &Value,
 ) -> Result<(ProtocolManagerId, DiscoveryRequest), &'static str> {
-    let protocol = probe
-        .get("protocol")
-        .and_then(Value::as_str)
-        .ok_or("driver_discovery_probe_invalid")?;
-    let function = probe
-        .get("function")
-        .and_then(Value::as_u64)
-        .and_then(|value| u8::try_from(value).ok())
-        .ok_or("driver_discovery_probe_invalid")?;
-    let address = probe
-        .get("address")
-        .and_then(Value::as_u64)
-        .and_then(|value| u16::try_from(value).ok())
-        .ok_or("driver_discovery_probe_invalid")?;
-    let count = probe
-        .get("count")
-        .and_then(Value::as_u64)
-        .and_then(|value| u16::try_from(value).ok())
-        .ok_or("driver_discovery_probe_invalid")?;
-    let unit_id = match probe.get("unit_ids") {
-        Some(value) => {
-            let units = value.as_array().ok_or("driver_discovery_probe_invalid")?;
-            if units.len() != 1 {
-                return Err("driver_discovery_probe_invalid");
-            }
-            Some(
-                units[0]
-                    .as_u64()
-                    .and_then(|value| u8::try_from(value).ok())
-                    .ok_or("driver_discovery_probe_invalid")?,
-            )
-        }
-        None => None,
+    let unsigned = |key: &str| {
+        probe
+            .get(key)
+            .and_then(Value::as_u64)
+            .ok_or("driver_discovery_probe_invalid")
     };
-
-    match (driver_id, protocol) {
-        ("modbus-tcp", "modbus-tcp") => Ok((
-            ProtocolManagerId::ModbusTcpDevice,
-            DiscoveryRequest::ModbusTcp {
-                unit_id,
-                function,
-                address,
-                count,
-            },
-        )),
-        ("modbus-rtu", "modbus-rtu") => Ok((
-            ProtocolManagerId::ModbusRtuDevice,
-            DiscoveryRequest::ModbusRtu {
-                unit_id,
-                function,
-                address,
-                count,
-            },
-        )),
-        ("bacnet-ip", _) => Err("driver_discovery_not_supported_by_worker"),
-        _ => Err("driver_discovery_probe_protocol_mismatch"),
+    match driver_id {
+        "bacnet-ip" => {
+            let low_device_instance = u32::try_from(unsigned("low_device_instance")?)
+                .map_err(|_| "driver_discovery_probe_invalid")?;
+            let high_device_instance = u32::try_from(unsigned("high_device_instance")?)
+                .map_err(|_| "driver_discovery_probe_invalid")?;
+            let timeout_ms = u32::try_from(unsigned("timeout_ms")?)
+                .map_err(|_| "driver_discovery_probe_invalid")?;
+            let max_devices = u16::try_from(unsigned("max_devices")?)
+                .map_err(|_| "driver_discovery_probe_invalid")?;
+            Ok((
+                ProtocolManagerId::BacnetDevice,
+                DiscoveryRequest::BacnetIp {
+                    low_device_instance,
+                    high_device_instance,
+                    timeout_ms,
+                    max_devices,
+                },
+            ))
+        }
+        "modbus-tcp" | "modbus-rtu" => {
+            let protocol = probe
+                .get("protocol")
+                .and_then(Value::as_str)
+                .ok_or("driver_discovery_probe_invalid")?;
+            let function = u8::try_from(unsigned("function")?)
+                .map_err(|_| "driver_discovery_probe_invalid")?;
+            let address = u16::try_from(unsigned("address")?)
+                .map_err(|_| "driver_discovery_probe_invalid")?;
+            let count = u16::try_from(unsigned("count")?)
+                .map_err(|_| "driver_discovery_probe_invalid")?;
+            let unit_id = match probe.get("unit_ids") {
+                Some(value) => {
+                    let units = value.as_array().ok_or("driver_discovery_probe_invalid")?;
+                    if units.len() != 1 {
+                        return Err("driver_discovery_probe_invalid");
+                    }
+                    Some(
+                        units[0]
+                            .as_u64()
+                            .and_then(|value| u8::try_from(value).ok())
+                            .ok_or("driver_discovery_probe_invalid")?,
+                    )
+                }
+                None => None,
+            };
+            match (driver_id, protocol) {
+                ("modbus-tcp", "modbus-tcp") => Ok((
+                    ProtocolManagerId::ModbusTcpDevice,
+                    DiscoveryRequest::ModbusTcp {
+                        unit_id,
+                        function,
+                        address,
+                        count,
+                    },
+                )),
+                ("modbus-rtu", "modbus-rtu") => Ok((
+                    ProtocolManagerId::ModbusRtuDevice,
+                    DiscoveryRequest::ModbusRtu {
+                        unit_id,
+                        function,
+                        address,
+                        count,
+                    },
+                )),
+                _ => Err("driver_discovery_probe_protocol_mismatch"),
+            }
+        }
+        _ => Err("driver_discovery_not_supported_by_worker"),
     }
 }
+
 
 impl HostControlRequest {
     /// Parse one JSON body. Unknown envelope/payload fields are rejected so a
@@ -2361,10 +2381,14 @@ mod tests {
             "timeout_ms": 1_000,
             "max_devices": 10
         });
-        assert_eq!(
-            protocol_discovery_request_for_driver("bacnet-ip", &bacnet),
-            Err("driver_discovery_not_supported_by_worker")
-        );
+        let (manager, request) =
+            protocol_discovery_request_for_driver("bacnet-ip", &bacnet).unwrap();
+        assert_eq!(manager, ProtocolManagerId::BacnetDevice);
+        assert!(matches!(request, DiscoveryRequest::BacnetIp {
+            low_device_instance: 0,
+            high_device_instance: 100,
+            ..
+        }));
     }
 
     #[test]
@@ -2646,7 +2670,15 @@ impl HostControlRequest {
                                                     Duration::from_secs(15),
                                                 ) {
                                                     Ok(reply) if reply.worker_response_kind == "discover_result" => {
-                                                        match reply.to_station_observations(&driver_instance_id) {
+                                                        let expected_protocol = match manager {
+                                                            ProtocolManagerId::BacnetDevice => "bacnet",
+                                                            ProtocolManagerId::ModbusTcpDevice
+                                                            | ProtocolManagerId::ModbusRtuDevice => "modbus",
+                                                        };
+                                                        match reply.to_station_observations(
+                                                            expected_protocol,
+                                                            &driver_instance_id,
+                                                        ) {
                                                             Ok(mut observations) => {
                                                                 // Device origin is trusted Host profile metadata,
                                                                 // never a field asserted by the C Worker.
