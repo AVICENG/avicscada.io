@@ -711,20 +711,16 @@ static json_t *discover_installations(worker_t *worker, unsigned timeout_ms)
         if (!make_uuid(observation_id)) goto failed;
         (void)snprintf(protocol_address, sizeof(protocol_address),
             "%s:%u/individual-address/0x%04x/serial/%s",
-            source_ip, (unsigned)ntohs(peer.sin_port),
+            source_ip, DEFAULT_KNX_PORT,
             (unsigned)response.individual_address, serial);
-        json_t *item = json_pack("{s:s,s:s,s:s,s:s,s:I,s:i,s:i,s:i,s:s,s:s,s:s}",
+        json_t *item = json_pack("{s:s,s:s,s:s,s:s,s:I,s:i,s:o}",
             "id", observation_id,
             "source_driver_id", worker->driver_instance_id,
             "protocol", "knx",
             "protocol_address", protocol_address,
             "observed_at_unix_ms", (json_int_t)unix_timestamp_ms(),
             "confidence_basis_points", 9000,
-            "identity_evidence", json_array(),
-            "source_ip", source_ip,
-            "control_ip", control_ip,
-            "serial_number", serial,
-            "mac_address", mac);
+            "identity_evidence", json_array());
         if (item == NULL || json_array_append_new(observations, item) != 0) {
             if (item) json_decref(item);
             goto failed;
