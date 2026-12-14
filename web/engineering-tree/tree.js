@@ -294,11 +294,15 @@ async function loadDriverInterface(node,host,note) {
     if(transport.kind==="ip") addRow("Endpoint",transport.host+":"+transport.port);
     else if(transport.kind==="serial") {addRow("Serial port",transport.port_name);addRow("Baud rate",transport.baud_rate);}
     addRow("Supported transports",(detail.manifest?.supported_transports||[]).join(", "));
+    addRow("Rust manager operations",managerOperations.join(", ")||"—");
     table.append(body);host.append(table);
 
     const protocol=detail.manifest?.protocol;
-    const canDiscover=(protocol==="bacnet" && transport.kind==="ip")
-      || (protocol==="modbus" && (transport.kind==="ip" || transport.kind==="serial"));
+    const managerOperations=Array.isArray(detail.manager_operations)
+      ?detail.manager_operations:[];
+    const canDiscover=managerOperations.includes("discover")
+      && ((protocol==="bacnet" && transport.kind==="ip")
+        || (protocol==="modbus" && (transport.kind==="ip" || transport.kind==="serial")));
     if(canDiscover) {
       const discoveryButton=document.createElement("button");
       discoveryButton.type="button";
