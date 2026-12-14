@@ -400,7 +400,7 @@ impl TreeIndex {
             ),
             _ => (TreeNodeKind::DriverInstance, None, ""),
         };
-        self.add(make_node(
+        let mut driver_node = make_node(
             driver_id.clone(),
             Some(parent.into()),
             driver_kind,
@@ -409,10 +409,14 @@ impl TreeIndex {
             driver.revision,
             project.revision,
             ConfigState::Configured,
-        ));
+        );
+        if protocol == "bacnet" {
+            attach_niagara_extensions(&mut driver_node, "bacnet:BacnetNetwork");
+        }
+        self.add(driver_node);
         let device_parent = if let Some(folder_kind) = device_folder_kind {
             let folder = format!("{driver_id}/devices");
-            self.add(make_node(
+            let mut folder_node = make_node(
                 folder.clone(),
                 Some(driver_id.clone()),
                 folder_kind,
@@ -421,7 +425,11 @@ impl TreeIndex {
                 driver.revision,
                 project.revision,
                 ConfigState::Structural,
-            ));
+            );
+            if protocol == "bacnet" && matches!(&folder_kind, TreeNodeKind::BacnetDeviceFolder) {
+                attach_niagara_extensions(&mut folder_node, "bacnet:BacnetDeviceFolder");
+            }
+            self.add(folder_node);
             folder
         } else {
             driver_id.clone()
@@ -904,6 +912,8 @@ fn make_node(
         capabilities.push(TreeCapability::Open);
     }
     TreeNode {
+        niagara_component_type_id: None,
+        niagara_extensions: Vec::new(),
         node_id,
         parent_id,
         kind,
@@ -915,6 +925,26 @@ fn make_node(
         config_state,
         capabilities,
     }
+}
+
+fn attach_niagara_extensions(node: &mut TreeNode, component_type_id: &str) {
+    let registry = crate::niagara_agent_registry::NiagaraAgentRegistry::embedded()
+        .expect("embedded Niagara agent catalog must validate");
+    node.niagara_component_type_id = Some(component_type_id.to_owned());
+    node.niagara_extensions = registry
+        .candidates_for_target(component_type_id)
+        .into_iter()
+        .map(|candidate| crate::tree_api::NiagaraTreeExtension {
+            stable_id: candidate.binding.stable_id(candidate.module_id),
+            module_id: candidate.module_id.to_owned(),
+            module_version: candidate.module_version.map(str::to_owned),
+            manager_name: candidate.binding.name.clone(),
+            class_name: candidate.binding.class_name.clone(),
+            required_permissions: candidate.binding.required_permissions.clone(),
+            source_path: candidate.source_path.map(str::to_owned),
+            source_blob_sha: candidate.source_blob_sha.map(str::to_owned),
+        })
+        .collect();
 }
 
 fn validate_resources(
@@ -1898,6 +1928,19 @@ mod tests {
                 && node.node_id == driver_id
                 && node.parent_id.as_deref()
                     == Some("application/scada-a/station/station-a/networks")
+        }));
+        let network = children.nodes.iter().find(|node| node.node_id == driver_id).unwrap();
+        let network_managers: BTreeSet<&str> = network
+            .niagara_extensions
+            .iter()
+            .map(|extension| extension.manager_name.as_str())
+            .collect();
+        assert_eq!(network.niagara_component_type_id.as_deref(), Some("bacnet:BacnetNetwork"));
+        assert!(network_managers.contains("BacnetDeviceManager"));
+        assert!(network_managers.contains("BacnetDeviceUxManager"));
+        assert!(network.niagara_extensions.iter().all(|extension| {
+            extension.source_path.as_deref() == Some("docs/niagara-workbench/source-descriptors/bacnet-wb.xml")
+                || extension.source_path.as_deref() == Some("docs/niagara-workbench/source-descriptors/bacnet-ux.xml")
         }));
 
         let device_folder = format!("{driver_id}/devices");
