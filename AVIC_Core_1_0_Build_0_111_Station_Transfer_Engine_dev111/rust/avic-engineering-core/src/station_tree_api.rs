@@ -339,17 +339,9 @@ impl TreeIndex {
         network: &Network,
         parent: &str,
     ) {
+        // The generic Network resource is transport/configuration metadata.
+        // Navigator exposes the protocol network directly under Station/Networks.
         let network_id = format!("{parent}/network/{}", network.id);
-        self.add(make_node(
-            network_id.clone(),
-            Some(parent.into()),
-            TreeNodeKind::Network,
-            network.name.clone(),
-            !network.drivers.is_empty(),
-            network.revision,
-            project.revision,
-            ConfigState::Configured,
-        ));
         for driver in &network.drivers {
             self.add_driver(
                 project,
@@ -358,6 +350,7 @@ impl TreeIndex {
                 station,
                 network,
                 driver,
+                parent,
                 &network_id,
             );
         }
@@ -372,8 +365,9 @@ impl TreeIndex {
         network: &Network,
         driver: &DriverInstance,
         parent: &str,
+        identity_parent: &str,
     ) {
-        let driver_id = format!("{parent}/driver/{}", driver.id);
+        let driver_id = format!("{identity_parent}/driver/{}", driver.id);
         let has_points = station.points.iter().any(|point| {
             matches!(
                 &point.owner,
@@ -1935,7 +1929,7 @@ mod tests {
             &[],
             &[profile.clone()],
             &TreeQuery {
-                parent_id: "application/scada-a/station/station-a/networks/network/network-a".into(),
+                parent_id: "application/scada-a/station/station-a/networks".into(),
                 offset: 0,
                 limit: 50,
             },
