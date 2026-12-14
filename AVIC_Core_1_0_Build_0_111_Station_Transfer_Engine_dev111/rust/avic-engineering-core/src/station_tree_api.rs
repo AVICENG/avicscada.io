@@ -1947,7 +1947,7 @@ mod tests {
             &[station.clone()],
             &[],
             &TreeQuery {
-                parent_id: format!("{driver_id}/devices"),
+                parent_id: driver_id.into(),
                 offset: 0,
                 limit: 50,
             },
