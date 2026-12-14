@@ -2286,7 +2286,9 @@ mod tests {
         let (mut snapshot, registry) = fixture();
         add_knx_device(&mut snapshot);
         let store = TransactionalEngineeringStore::open(&root).unwrap();
-        store.commit("generation-1", None, &snapshot, "engineer", &registry).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
         let batch = DiscoveryInboxBatch {
             project_id: "p".into(),
             application_id: "a".into(),
@@ -2314,7 +2316,9 @@ mod tests {
                 }],
             }],
         };
-        store.record_discovery_observations("generation-2", &batch, "engineer", &registry).unwrap();
+        store
+            .record_discovery_observations("generation-2", &batch, "engineer", &registry)
+            .unwrap();
         let acceptance = DiscoveredDeviceAcceptance {
             project_id: "p".into(),
             application_id: "a".into(),
@@ -2329,12 +2333,17 @@ mod tests {
             expected_document_revision: 2,
             expected_station_revision: 2,
         };
-        assert!(store.accept_discovered_device(
-            "generation-3", &acceptance, "engineer", &registry
-        ).is_err());
+        assert!(store
+            .accept_discovered_device("generation-3", &acceptance, "engineer", &registry)
+            .is_err());
         let (_, loaded, _) = store.load_current(&registry).unwrap().unwrap();
         assert_eq!(loaded.stations[0].discovery_inbox.len(), 1);
-        assert_eq!(loaded.stations[0].stations[0].networks[0].drivers[0].devices.len(), 1);
+        assert_eq!(
+            loaded.stations[0].stations[0].networks[0].drivers[0]
+                .devices
+                .len(),
+            1
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
