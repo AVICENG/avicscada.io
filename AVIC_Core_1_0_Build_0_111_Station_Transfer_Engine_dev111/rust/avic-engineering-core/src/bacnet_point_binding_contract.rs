@@ -72,8 +72,8 @@ impl BacnetPointBinding {
 
     pub fn encode(&self) -> Result<String, BacnetPointBindingError> {
         self.validate()?;
-        let json = serde_json::to_string(self)
-            .map_err(|_| BacnetPointBindingError::InvalidEncoding)?;
+        let json =
+            serde_json::to_string(self).map_err(|_| BacnetPointBindingError::InvalidEncoding)?;
         Ok(format!("{BACNET_POINT_BINDING_PREFIX}{json}"))
     }
 
@@ -173,12 +173,7 @@ mod tests {
         let encoded = binding.encode().unwrap();
         assert_eq!(BacnetPointBinding::decode(&encoded).unwrap(), binding);
         binding
-            .validate_for_point(
-                &point(encoded),
-                "bacnet-net",
-                "bacnet-ip",
-                "ahu-1",
-            )
+            .validate_for_point(&point(encoded), "bacnet-net", "bacnet-ip", "ahu-1")
             .unwrap();
     }
 
