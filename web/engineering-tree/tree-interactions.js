@@ -6,7 +6,8 @@ export function createTreeContextMenu({
   nodePath,
   selectNode,
   toggleNode,
-  setStatus
+  setStatus,
+  discoverDriver
 }) {
   function hideContextMenu() {
     const menu = getElement("tree-context-menu");
@@ -48,6 +49,23 @@ export function createTreeContextMenu({
     };
 
     addAction(english ? "Open Property Sheet" : "Открыть Property Sheet", () => selectNode(node, row));
+    const managerOperations = Array.isArray(node.avic_manager_operations)
+      ? node.avic_manager_operations : [];
+    if (managerOperations.includes("discover")
+      && /\/networks\/network\/[^/]+\/driver\/[^/]+$/.test(node.node_id)) {
+      addAction(
+        english ? "Discover Devices" : "Обнаружить устройства",
+        async () => {
+          selectNode(node, row);
+          try {
+            setStatus(english ? "Discovery running through Rust Manager → Supervisor → C Worker…" : "Discovery: Rust Manager → Supervisor → C Worker…");
+            await discoverDriver(node);
+          } catch (error) {
+            setStatus((english ? "Discovery failed: " : "Ошибка Discovery: ") + error.message);
+          }
+        }
+      );
+    }
     const managerCount = Array.isArray(node.niagara_extensions) ? node.niagara_extensions.length : 0;
     if (managerCount > 0) {
       addAction(
