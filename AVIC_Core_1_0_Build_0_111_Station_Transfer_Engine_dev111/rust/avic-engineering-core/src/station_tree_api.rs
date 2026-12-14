@@ -2312,6 +2312,7 @@ mod tests {
             Some("bacnet:BacnetNetwork")
         );
         assert!(network_managers.contains("BacnetDeviceManager"));
+        assert_eq!(network.avic_manager_ids, vec!["avic.bacnet.device-manager"]);
         assert!(network_managers.contains("BacnetDeviceUxManager"));
         assert!(network.niagara_extensions.iter().all(|extension| {
             extension.source_path.as_deref()
@@ -2381,6 +2382,7 @@ mod tests {
             Some("bacnet:BacnetPointDeviceExt")
         );
         assert!(device_managers.contains("BacnetPointManager"));
+        assert!(device.avic_manager_ids.contains(&"avic.bacnet.point-manager".to_owned()));
         assert!(device_managers.contains("BacnetPointUxManager"));
         assert!(device_managers.contains("BacnetConfigManager"));
         assert!(device
@@ -2413,6 +2415,7 @@ mod tests {
             .map(|extension| extension.manager_name.as_str())
             .collect();
         assert!(folder_managers.contains("BacnetPointManager"));
+        assert!(point_folder.avic_manager_ids.contains(&"avic.bacnet.point-manager".to_owned()));
         assert!(folder_managers.contains("BacnetPointUxManager"));
         assert!(point_folder
             .niagara_component_type_ids
