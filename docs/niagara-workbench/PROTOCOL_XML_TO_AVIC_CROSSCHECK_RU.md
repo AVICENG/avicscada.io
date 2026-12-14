@@ -2,7 +2,7 @@
 
 Дата проверки: 2026-12-14  
 Проверяемая ветка: `fix/niagara-web-pages-station-tree-validation-v2`  
-Точный HEAD: `b0c14727e03db80eba15bc8c77d77c79b41cc420`  
+Точный HEAD исходной сверки: `b0c14727e03db80eba15bc8c77d77c79b41cc420` (см. актуальный checkpoint в разделе 8)  
 База сравнения: пользовательские Niagara 4.7 XML/восстановленные descriptor сведения, `NIAGARA_REFERENCE_RU.md`, `NIAGARA_MODULE_DEPENDENCY_REGISTRY_RU.md`, текущие Rust/C исходники и CI contracts.
 
 ## 1. Результат в двух строках
@@ -126,3 +126,33 @@ Commits:
 - `473fa6113c354eeb1c1f611d05fa46752242d612` — fix owner semantics and checked range iteration.
 
 **Not yet complete:** the profile document is not yet a resource in `EngineeringConfigurationSnapshot` / `TransactionManifest`; no production API or HTML5 contextual manager consumes it yet; Poll Group scheduler and Server register image are not implemented. Do not mark the Niagara Modbus profile families implemented or increase readiness until durable transaction integration, API/tree projection, editor operations and tests are complete.
+
+
+## 8. Актуальный checkpoint реализации (2026-12-14)
+
+Проверяемая ветка остаётся `fix/niagara-web-pages-station-tree-validation-v2`. Последний зафиксированный кодовый HEAD на момент записи: `cd420bdb8c632b8f771893da36c4329b7317fcc3`.
+
+### Modbus — следующий слой после исходного contract
+
+В дополнение к первому slice выше в код добавлено:
+- `ModbusDriverProfileDocument` включён в `EngineeringConfigurationSnapshot` и транзакционный resource manifest; документ проходит проверку Station/Driver/revision/profile перед записью.
+- Decode/encode восстанавливают profile resources из durable snapshot; добавлены round-trip и revision rejection tests.
+- Station Navigator строит persisted hierarchy под соответствующим Driver: Modbus Profile → Poll Groups → Poll Group для Client и Modbus Profile → Register Ranges → Register Range для Server.
+- Search и breadcrumbs учитывают эти узлы; HTML5 Navigator получил отдельные kind/icon mappings.
+- Это пока **не** означает, что Poll Groups исполняются Rust Scheduler, что Server публикует register image, или что физические Modbus writes разрешены. Контекстный HTML5 редактор, versioned mutation API/CAS flow и worker-to-Station Runtime polling path ещё не подтверждены как завершённые.
+
+### BACnet — отдельная обязательная ветка, не заменяется Modbus
+
+По текущему исходному контракту остаются обязательными:
+- typed BACnet link layer: IP / Ethernet / MS/TP, с раздельной конфигурацией и проверкой транспорта;
+- Station resources: BacnetNetwork → BacnetDevice/DeviceFolder → BacnetObject, typed object/property refs, proxy extensions и tuning;
+- discovery jobs Who-Is/I-Am и device/point discovery как Rust-owned durable jobs, а не только C worker scan;
+- BACnet/IP, MS/TP, OWS и AWS остаются отдельными runtime/profile gates; OWS/AWS нельзя свести к одному generic BACnet profile;
+- COV, polling, quality, priority arrays и writes должны пройти через Rust Point Runtime / Command Engine / RBAC / arbitration / audit; history, alarms/events, schedules, BDT/FDT, router, file и time operations — отдельные проверяемые контракты;
+- HTML5 Config/Device/Point managers и typed field editors должны работать через те же versioned Rust APIs и общий Workbench Property Sheet.
+
+### Проверка CI на checkpoint
+
+На предыдущем HEAD `e3f454317895c9ad706bbc912204a990f70c3a42` CI выявил синтаксическую ошибку в границе тестового модуля `station_tree_api.rs` (пропущено объявление функции projection). Она исправлена в `b2a38dbed76c4195a9bd3dbe8fb7b72f6ca44148`. Следующая проверка выявила rustfmt diffs в tree service/API/store; исправления внесены последовательными коммитами, последний из которых на момент checkpoint — `cd420bdb8c632b8f771893da36c4329b7317fcc3`.
+
+CI на последнем HEAD повторно запущен для BACnet/IP, Modbus TCP/RTU, Rust Supervisor, HTML5 Tree и архитектурного gate. На момент записи результаты ещё выполняются; поэтому этот checkpoint **не объявляет PASS** и не повышает readiness. BACnet/IP workflow включает Linux/Windows build, Rust Supervisor verification и discovery against pinned BACnet simulator. MS/TP остаётся отдельным неоперационным gap, пока не будет полного serial lease + worker lifecycle acceptance.
