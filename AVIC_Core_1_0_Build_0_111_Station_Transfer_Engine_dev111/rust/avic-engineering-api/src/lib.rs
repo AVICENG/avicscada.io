@@ -13,7 +13,7 @@
 use avic_engineering_core::{
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
-    niagara_manager_contract::{ManagerOperation, ProtocolManagerRegistry},
+    niagara_manager_contract::ProtocolManagerRegistry,
     station_model::{DiscoveryObservation, DriverInstance, DriverManifest, NetworkKind, Point},
     transactional_engineering_store::{
         DiscoveredDeviceAcceptance, DiscoveryInboxBatch, TransactionalEngineeringStore,
