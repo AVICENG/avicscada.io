@@ -299,16 +299,36 @@ const SNMP_POINT_COLUMNS: &[ManagerColumnSpec] = &[
     ManagerColumnSpec { field_key: "name" },
     ManagerColumnSpec { field_key: "type" },
     ManagerColumnSpec { field_key: "value" },
-    ManagerColumnSpec { field_key: "object_identifier" },
-    ManagerColumnSpec { field_key: "variable_type" },
-    ManagerColumnSpec { field_key: "enabled" },
-    ManagerColumnSpec { field_key: "device_facets" },
-    ManagerColumnSpec { field_key: "facets" },
-    ManagerColumnSpec { field_key: "conversion" },
-    ManagerColumnSpec { field_key: "device_value" },
-    ManagerColumnSpec { field_key: "execution_result" },
-    ManagerColumnSpec { field_key: "tuning" },
-    ManagerColumnSpec { field_key: "fault_cause" },
+    ManagerColumnSpec {
+        field_key: "object_identifier",
+    },
+    ManagerColumnSpec {
+        field_key: "variable_type",
+    },
+    ManagerColumnSpec {
+        field_key: "enabled",
+    },
+    ManagerColumnSpec {
+        field_key: "device_facets",
+    },
+    ManagerColumnSpec {
+        field_key: "facets",
+    },
+    ManagerColumnSpec {
+        field_key: "conversion",
+    },
+    ManagerColumnSpec {
+        field_key: "device_value",
+    },
+    ManagerColumnSpec {
+        field_key: "execution_result",
+    },
+    ManagerColumnSpec {
+        field_key: "tuning",
+    },
+    ManagerColumnSpec {
+        field_key: "fault_cause",
+    },
 ];
 
 const KNX_DEVICE_COLUMNS: &[ManagerColumnSpec] = &[
