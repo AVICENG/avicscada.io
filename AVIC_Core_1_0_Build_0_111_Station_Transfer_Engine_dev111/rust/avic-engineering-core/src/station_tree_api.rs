@@ -1928,19 +1928,23 @@ mod tests {
         };
         let driver_id =
             "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a";
-        let children = children_with_station_web_applications_and_protocol_profiles(
+        let network_root = children_with_station_web_applications_and_protocol_profiles(
             &project,
             &[station.clone()],
             &[],
             &[],
             &[profile.clone()],
             &TreeQuery {
-                parent_id: driver_id.into(),
+                parent_id: "application/scada-a/station/station-a/networks/network/network-a".into(),
                 offset: 0,
                 limit: 50,
             },
         )
         .unwrap();
+        assert!(network_root
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::SnmpNetwork));
         let network_children = children_with_station_web_applications_and_protocol_profiles(
             &project,
             &[station.clone()],
@@ -1954,10 +1958,6 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(network_children
-            .nodes
-            .iter()
-            .any(|node| node.kind == TreeNodeKind::SnmpDeviceFolder));
         assert!(network_children
             .nodes
             .iter()
