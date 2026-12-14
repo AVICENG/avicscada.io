@@ -1940,11 +1940,9 @@ mod tests {
                 version: crate::snmp_profile_contract::SnmpVersion::V2c,
                 timeout_ms: 1_000,
                 retries: 1,
-                community_secret: Some(
-                    crate::snmp_profile_contract::SnmpCredentialReference {
-                        secret_ref: "secret-community".into(),
-                    },
-                ),
+                community_secret: Some(crate::snmp_profile_contract::SnmpCredentialReference {
+                    secret_ref: "secret-community".into(),
+                }),
                 v3_user: None,
                 v3_security_level: None,
                 v3_auth_secret: None,
