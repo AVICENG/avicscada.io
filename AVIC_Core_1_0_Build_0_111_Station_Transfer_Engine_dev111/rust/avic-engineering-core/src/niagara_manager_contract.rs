@@ -109,7 +109,6 @@ const BACNET_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discov
 // installation selection and per-installation progress/cancellation still
 // require a multi-interface job layer; do not imply that scope is complete.
 // Rust owns authorization, generation fencing and inbox admission.
-const KNX_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discover];
 const NO_OPERATIONS: &[ManagerOperation] = &[];
 
 const KNX_DEVICE_FACETS: &[ManagerFacet] = &[
@@ -117,7 +116,6 @@ const KNX_DEVICE_FACETS: &[ManagerFacet] = &[
     ManagerFacet::Controller,
     ManagerFacet::Learn,
     ManagerFacet::State,
-    ManagerFacet::Discovery,
     ManagerFacet::ComponentEvents,
     ManagerFacet::AsyncLoad,
 ];
@@ -469,7 +467,7 @@ pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
         source_class: "com.tridiumX.knxnetIp.ui.BKnxDeviceManager",
         facets: KNX_DEVICE_FACETS,
         columns: KNX_DEVICE_COLUMNS,
-        operations: KNX_DEVICE_OPERATIONS,
+        operations: NO_OPERATIONS,
     },
 ];
 
