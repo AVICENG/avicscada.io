@@ -25,6 +25,21 @@ static void test_knxnetip_header(void)
       assert(avic_knxnetip_decode(bad,6,&view)==AVIC_KNX_UNSUPPORTED_SERVICE); }
 }
 
+static void test_core_search_request_encode(void)
+{
+    const uint8_t local_ip[4] = {192,168,1,20};
+    uint8_t packet[32] = {0};
+    size_t written = 0;
+    avic_knxnetip_view view;
+    assert(avic_knx_search_request_encode(local_ip, 49152, packet, sizeof(packet), &written) == AVIC_KNX_OK);
+    assert(written == 14u);
+    assert(avic_knxnetip_decode(packet, written, &view) == AVIC_KNX_OK);
+    assert(view.service_type == 0x0201u && view.body_length == 8u);
+    assert(view.body[0] == 8u && view.body[1] == 1u);
+    assert(view.body[2] == 192u && view.body[5] == 20u);
+    assert(view.body[6] == 0xC0u && view.body[7] == 0x00u);
+}
+
 static void test_core_search_response_decode(void)
 {
     uint8_t packet[6u + 8u + 54u + 4u] = {
@@ -179,6 +194,7 @@ static void test_dpt9_and_dpt14(void)
 int main(void)
 {
     test_knxnetip_header();
+    test_core_search_request_encode();
     test_core_search_response_decode();
     test_tunneling_control_codec();
     test_group_read_write_cemi_builders();
