@@ -866,6 +866,39 @@ mod tests {
     }
 
     #[test]
+    fn knx_core_search_request_and_results_use_station_discovery_contract() {
+        let payload = build_discovery_payload(
+            ProtocolManagerId::KnxDevice,
+            &DiscoveryRequest::KnxNetIp { timeout_ms: 10_000 },
+        )
+        .unwrap();
+        assert_eq!(payload["timeout_ms"], 10_000);
+        assert!(build_discovery_payload(
+            ProtocolManagerId::KnxDevice,
+            &DiscoveryRequest::KnxNetIp { timeout_ms: 20_000 },
+        ).is_err());
+
+        let reply = DiscoveryReply {
+            worker_response_kind: "discover_result".into(),
+            payload: json!({
+                "observations": [{
+                    "id": "knx-observation-1",
+                    "source_driver_id": "driver-knx",
+                    "protocol": "knx",
+                    "protocol_address": "192.0.2.20:3671/individual-address/0x1101/serial/010203040506",
+                    "observed_at_unix_ms": 1_800_000_000_000u64,
+                    "confidence_basis_points": 9_000,
+                    "identity_evidence": []
+                }]
+            }),
+        };
+        let observations = reply.to_station_observations("knx", "driver-knx").unwrap();
+        assert_eq!(observations.len(), 1);
+        assert_eq!(observations[0].protocol.0, "knx");
+        assert!(reply.to_station_observations("knx", "another-driver").is_err());
+    }
+
+    #[test]
     fn discovery_observations_are_validated_and_not_promoted_to_devices() {
         let reply = DiscoveryReply {
             worker_response_kind: "discover_result".into(),
