@@ -55,6 +55,18 @@ pub struct EngineeringConfigurationSnapshot {
     pub station_services: Vec<StationServicesDocument>,
 }
 
+/// Revision-fenced Station History/Schedule update request.
+#[derive(Clone, Debug)]
+pub struct StationServicesWrite {
+    pub transaction_id: String,
+    pub expected_generation: String,
+    pub project_id: String,
+    pub application_id: String,
+    pub expected_service_revision: Option<u64>,
+    pub services: StationServicesDocument,
+    pub actor: String,
+}
+
 /// FBD compilation result derived from one immutable committed snapshot.
 /// The generation and revisions travel with the IR so a future Artifact builder
 /// can reject stale/mixed Station outputs before Stage/Activate.
@@ -262,16 +274,10 @@ impl TransactionalEngineeringStore {
     /// generation and service revision form a two-level compare-and-swap.
     pub fn save_station_services(
         &self,
-        transaction_id: &str,
-        expected_generation: &str,
-        project_id: &str,
-        application_id: &str,
-        expected_service_revision: Option<u64>,
-        services: StationServicesDocument,
-        actor: &str,
+        write: StationServicesWrite,
         registry: &BlockTypeRegistry,
     ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
-        if actor.trim().is_empty() {
+        if write.actor.trim().is_empty() {
             return Err(EngineeringSnapshotStoreError::InvalidActor);
         }
         let (generation, mut snapshot, _) = self.load_current(registry)?.ok_or_else(|| {
@@ -279,10 +285,10 @@ impl TransactionalEngineeringStore {
                 "cannot save Station services before the first engineering generation".into(),
             )
         })?;
-        if generation != expected_generation
-            || snapshot.project.id != project_id
-            || services.project_id != project_id
-            || services.application_id != application_id
+        if generation != write.expected_generation
+            || snapshot.project.id != write.project_id
+            || write.services.project_id != write.project_id
+            || write.services.application_id != write.application_id
         {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "Station services generation or Project/Application scope conflict".into(),
@@ -292,28 +298,30 @@ impl TransactionalEngineeringStore {
             .stations
             .iter()
             .find(|document| {
-                document.project_id == project_id && document.application_id == application_id
+                document.project_id == write.project_id
+                    && document.application_id == write.application_id
             })
             .ok_or_else(|| {
                 EngineeringSnapshotStoreError::InvalidSnapshot(
                     "Station services have no matching Station document".into(),
                 )
             })?;
-        validate_station_services(station_document, &services).map_err(|error| {
+        validate_station_services(station_document, &write.services).map_err(|error| {
             EngineeringSnapshotStoreError::InvalidSnapshot(format!(
                 "invalid Station History/Schedule configuration: {error:?}"
             ))
         })?;
 
         let existing_index = snapshot.station_services.iter().position(|existing| {
-            existing.project_id == project_id
-                && existing.application_id == application_id
-                && existing.station_id == services.station_id
+            existing.project_id == write.project_id
+                && existing.application_id == write.application_id
+                && existing.station_id == write.services.station_id
         });
-        let actual_revision = existing_index.map(|index| snapshot.station_services[index].revision);
-        if actual_revision != expected_service_revision {
+        let actual_revision =
+            existing_index.map(|index| snapshot.station_services[index].revision);
+        if actual_revision != write.expected_service_revision {
             return Err(EngineeringSnapshotStoreError::ServiceRevisionConflict {
-                expected: expected_service_revision,
+                expected: write.expected_service_revision,
                 actual: actual_revision,
             });
         }
@@ -323,20 +331,20 @@ impl TransactionalEngineeringStore {
                     "Station services revision exhausted".into(),
                 )
             })?;
-        if services.revision != expected_next_revision {
+        if write.services.revision != expected_next_revision {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(format!(
                 "Station services revision must advance to {expected_next_revision}"
             )));
         }
         match existing_index {
-            Some(index) => snapshot.station_services[index] = services,
-            None => snapshot.station_services.push(services),
+            Some(index) => snapshot.station_services[index] = write.services,
+            None => snapshot.station_services.push(write.services),
         }
         self.commit(
-            transaction_id,
+            &write.transaction_id,
             Some(&generation),
             &snapshot,
-            actor,
+            &write.actor,
             registry,
         )
     }
@@ -2487,15 +2495,16 @@ mod tests {
         assert_eq!(initial.transaction_id, "generation-1");
 
         let first = sample_station_services(1);
-        let committed = store
-            .save_station_services(
-                "generation-2",
-                "generation-1",
-                "p",
-                "a",
-                None,
-                first.clone(),
-                "test-engineer",
+        let committed = store.save_station_services(
+                StationServicesWrite {
+                    transaction_id: "generation-2".into(),
+                    expected_generation: "generation-1".into(),
+                    project_id: "p".into(),
+                    application_id: "a".into(),
+                    expected_service_revision: None,
+                    services: first.clone(),
+                    actor: "test-engineer".into(),
+                },
                 &registry,
             )
             .unwrap();
@@ -2511,15 +2520,16 @@ mod tests {
 
         let mut second = sample_station_services(2);
         second.histories[0].enabled = false;
-        reopened
-            .save_station_services(
-                "generation-3",
-                "generation-2",
-                "p",
-                "a",
-                Some(1),
-                second.clone(),
-                "test-engineer",
+        reopened.save_station_services(
+                StationServicesWrite {
+                    transaction_id: "generation-3".into(),
+                    expected_generation: "generation-2".into(),
+                    project_id: "p".into(),
+                    application_id: "a".into(),
+                    expected_service_revision: Some(1),
+                    services: second.clone(),
+                    actor: "test-engineer".into(),
+                },
                 &registry,
             )
             .unwrap();
@@ -2529,13 +2539,15 @@ mod tests {
 
         assert!(matches!(
             reopened.save_station_services(
-                "generation-4",
-                "generation-2",
-                "p",
-                "a",
-                Some(1),
-                sample_station_services(2),
-                "test-engineer",
+                StationServicesWrite {
+                    transaction_id: "generation-4".into(),
+                    expected_generation: "generation-2".into(),
+                    project_id: "p".into(),
+                    application_id: "a".into(),
+                    expected_service_revision: Some(1),
+                    services: sample_station_services(2),
+                    actor: "test-engineer".into(),
+                },
                 &registry,
             ),
             Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
@@ -2560,13 +2572,15 @@ mod tests {
         invalid.histories[0].source_point_id = "point-from-another-station".into();
         assert!(matches!(
             store.save_station_services(
-                "generation-2",
-                "generation-1",
-                "p",
-                "a",
-                None,
-                invalid,
-                "test-engineer",
+                StationServicesWrite {
+                    transaction_id: "generation-2".into(),
+                    expected_generation: "generation-1".into(),
+                    project_id: "p".into(),
+                    application_id: "a".into(),
+                    expected_service_revision: None,
+                    services: invalid,
+                    actor: "test-engineer".into(),
+                },
                 &registry,
             ),
             Err(EngineeringSnapshotStoreError::InvalidSnapshot(_))
