@@ -70,6 +70,11 @@ pub enum TreeNodeKind {
     Point,
     DiscoveryInboxFolder,
     DiscoveryObservation,
+    StationServicesFolder,
+    HistoryServicesFolder,
+    HistoryConfig,
+    ScheduleServicesFolder,
+    ScheduleConfig,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
