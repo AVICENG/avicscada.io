@@ -1216,9 +1216,11 @@ async fn driver_interface(
         manager_operations: details
             .manifest
             .as_ref()
-            .and_then(|manifest| ProtocolManagerRegistry::embedded().ok().map(|registry| {
-                registry.operation_names_for_protocol(&manifest.protocol.0)
-            }))
+            .and_then(|manifest| {
+                ProtocolManagerRegistry::embedded()
+                    .ok()
+                    .map(|registry| registry.operation_names_for_protocol(&manifest.protocol.0))
+            })
             .unwrap_or_default(),
         manifest: details.manifest,
         points: details.points,
@@ -1481,7 +1483,7 @@ fn request_supervisor_discovery(
                         || evidence.value.len() > 512
                         || evidence.source.trim().is_empty()
                         || evidence.source.len() > 128
-                    })
+                })
         })
     {
         return Err(ApiError::Conflict);
