@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "source_catalog_path": "user-upload:niagara.zip (SNMP and Modbus WB descriptors)",
+  "source_catalog_blob_sha": "1cc3fca89d89e893ff6705dffac66921306e7d2a2a2e2e5fa5d8c7973d76dc49",
+  "description": "SNMP and Modbus Workbench agent/on registrations extracted directly from the user-provided Niagara archive. Source registrations only; no AVIC commands or RBAC grants are implied.",
+  "modules": [
+    {"module_id":"snmp-wb","vendor":"Tridium","vendor_version":"4.7.110.32","source_path":"niagara.zip!/snmp-wb.jar!/META-INF/module.xml","source_blob_sha":"9753ea0114af5a794d215f2f14a5970cbc164f2f8691601e52e096ebde394c5d","evidence":"raw_xml_extracted_from_user_archive","bindings":[
+      {"name":"SnmpAgentDefaultValuePlugin","class_name":"com.tridium.snmp.plugins.BSnmpAgentDefaultValuePlugin","targets":["snmp:SnmpAgentDefaultValue"],"required_permissions":null},
+      {"name":"NetworkManagerConfigurationPlugin","class_name":"com.tridium.snmp.plugins.BNetworkManagerConfigurationPlugin","targets":["snmp:NetworkManagerConfiguration"],"required_permissions":null},
+      {"name":"SnmpPointManager","class_name":"com.tridium.snmp.ui.BSnmpPointManager","targets":["snmp:SnmpPointDeviceExt","snmp:SnmpPointFolder"],"required_permissions":"r"},
+      {"name":"SnmpObjectManager","class_name":"com.tridium.snmp.ui.BSnmpObjectManager","targets":["snmp:SnmpObjectDeviceExt"],"required_permissions":"r"},
+      {"name":"SnmpTableManager","class_name":"com.tridium.snmp.ui.BSnmpTableManager","targets":["snmp:SnmpTable"],"required_permissions":"r"},
+      {"name":"SnmpAgentPointManager","class_name":"com.tridium.snmp.ui.BSnmpAgentPointManager","targets":["snmp:SnmpAgentPointDeviceExt","snmp:SnmpAgentPointFolder"],"required_permissions":"r"},
+      {"name":"SnmpTrapManager","class_name":"com.tridium.snmp.ui.BSnmpTrapManager","targets":["snmp:SnmpAlarmDeviceExt"],"required_permissions":"r"},
+      {"name":"SnmpDeviceManager","class_name":"com.tridium.snmp.ui.BSnmpDeviceManager","targets":["snmp:SnmpNetwork","snmp:SnmpDeviceFolder"],"required_permissions":"r"},
+      {"name":"SnmpLocalDeviceMenuAgent","class_name":"com.tridium.snmp.ui.BSnmpLocalDeviceMenuAgent","targets":["snmp:SnmpAgent"],"required_permissions":"r"},
+      {"name":"SnmpExportManager","class_name":"com.tridium.snmp.ui.BSnmpExportManager","targets":["snmp:SnmpExportTable","snmp:SnmpExportFolder"],"required_permissions":"r"}
+    ]},
+    {"module_id":"modbusTcp-wb","vendor":"Tridium","vendor_version":"4.7.110.32","source_path":"niagara.zip!/modbusTcp-wb.jar!/META-INF/module.xml","source_blob_sha":"5ed1f4e0b52fcdef73f7b26fcfa9c499c290bc9e7f090fd1ad2328b761910e68","evidence":"raw_xml_extracted_from_user_archive","bindings":[
+      {"name":"ModbusTcpDeviceManager","class_name":"com.tridium.modbusTcp.ui.BModbusTcpDeviceManager","targets":["modbusTcp:ModbusTcpNetwork","modbusTcp:ModbusTcpDeviceFolder"],"required_permissions":"r"},
+      {"name":"ModbusTcpGatewayDeviceManager","class_name":"com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager","targets":["modbusTcp:ModbusTcpGateway","modbusTcp:ModbusTcpGatewayDeviceFolder"],"required_permissions":"r"}
+    ]},
+    {"module_id":"modbusTcpSlave-wb","vendor":"Tridium","vendor_version":"4.7.110.32","source_path":"niagara.zip!/modbusTcpSlave-wb.jar!/META-INF/module.xml","source_blob_sha":"54b0cb059e864ae38a7b746eebba3f7451efff7ced7c0751ca31476e7e327043","evidence":"raw_xml_extracted_from_user_archive","bindings":[
+      {"name":"ModbusTcpSlaveDeviceManager","class_name":"com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager","targets":["modbusTcpSlave:ModbusTcpSlaveNetwork","modbusTcpSlave:ModbusTcpSlaveDeviceFolder"],"required_permissions":"r"}
+    ]},
+    {"module_id":"modbusSlave-wb","vendor":"Tridium","vendor_version":"4.7.110.32","source_path":"niagara.zip!/modbusSlave-wb.jar!/META-INF/module.xml","source_blob_sha":"32bcfef8008a7f96aff62bd9f254d0e216ec7a3cc47683df0cfa25b366168c87","evidence":"raw_xml_extracted_from_user_archive","bindings":[
+      {"name":"ModbusSlaveDeviceManager","class_name":"com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager","targets":["modbusSlave:ModbusSlaveNetwork","modbusSlave:ModbusSlaveDeviceFolder"],"required_permissions":"r"}
+    ]},
+    {"module_id":"modbusCore-wb","vendor":"Tridium","vendor_version":"4.7.110.32","source_path":"niagara.zip!/modbusCore-wb.jar!/META-INF/module.xml","source_blob_sha":"fdd86ede7cdd474b948ee089cd55177da5f94c8619b3daef12168acb11047ad9","evidence":"raw_xml_extracted_from_user_archive","bindings":[
+      {"name":"FlexAddressFE","class_name":"com.tridium.modbusCore.ui.BFlexAddressFE","targets":["modbusCore:FlexAddress"],"required_permissions":"r"},
+      {"name":"ModbusClientPointManager","class_name":"com.tridium.modbusCore.client.ui.BModbusClientPointManager","targets":["modbusCore:ModbusClientPointDeviceExt","modbusCore:ModbusClientPointFolder"],"required_permissions":"r"},
+      {"name":"ModbusServerPointManager","class_name":"com.tridium.modbusCore.server.ui.BModbusServerPointManager","targets":["modbusCore:ModbusServerPointDeviceExt","modbusCore:ModbusServerPointFolder"],"required_permissions":"r"}
+    ]},
+    {"module_id":"modbusAsync-wb","vendor":"Tridium","vendor_version":"4.7.110.32","source_path":"niagara.zip!/modbusAsync-wb.jar!/META-INF/module.xml","source_blob_sha":"7266008a383de9775f28373961dc64407a61828e6aa1821b0d24c121f87229c6","evidence":"raw_xml_extracted_from_user_archive","bindings":[
+      {"name":"ModbusAsyncDeviceManager","class_name":"com.tridium.modbusAsync.ui.BModbusAsyncDeviceManager","targets":["modbusAsync:ModbusAsyncNetwork","modbusAsync:ModbusAsyncDeviceFolder"],"required_permissions":"r"}
+    ]}
+  ]
+}
