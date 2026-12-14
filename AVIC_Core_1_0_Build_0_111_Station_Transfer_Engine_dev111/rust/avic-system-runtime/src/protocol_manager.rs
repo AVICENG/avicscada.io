@@ -207,7 +207,7 @@ mod tests {
             build_discovery_payload(
                 ProtocolManagerId::BacnetDevice,
                 &DiscoveryRequest::ModbusTcp {
-                    unit_ids: vec![1],
+                    unit_id: 1,
                     function: 3,
                     address: 0,
                     count: 1,
