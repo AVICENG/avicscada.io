@@ -891,13 +891,21 @@ mod tests {
                     "protocol_address": "192.0.2.20:3671/individual-address/0x1101/serial/010203040506",
                     "observed_at_unix_ms": 1_800_000_000_000u64,
                     "confidence_basis_points": 9_000,
-                    "identity_evidence": []
+                    "identity_evidence": [
+                        {"id":"knx.mac_address","field":"hardware_address","value":"aabbccddeeff","source":"knxnetip.device_info_dib"},
+                        {"id":"knx.serial_number","field":"serial_number","value":"010203040506","source":"knxnetip.device_info_dib"},
+                        {"id":"knx.friendly_name","field":"device_name","value":"AHU Controller","source":"knxnetip.device_info_dib"}
+                    ]
                 }]
             }),
         };
         let observations = reply.to_station_observations("knx", "driver-knx").unwrap();
         assert_eq!(observations.len(), 1);
         assert_eq!(observations[0].protocol.0, "knx");
+        assert_eq!(observations[0].identity_evidence.len(), 3);
+        assert_eq!(observations[0].identity_evidence[0].field, IdentityField::HardwareAddress);
+        assert_eq!(observations[0].identity_evidence[1].field, IdentityField::SerialNumber);
+        assert_eq!(observations[0].identity_evidence[2].field, IdentityField::DeviceName);
         assert!(reply.to_station_observations("knx", "another-driver").is_err());
     }
 
