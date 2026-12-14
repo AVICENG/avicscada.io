@@ -5,13 +5,13 @@
 //! Legacy DurableProjectStore files remain readable during staged migration;
 //! they are not silently mixed with this store's committed generation.
 use crate::modbus_profile_contract::ModbusDriverProfileDocument;
-use crate::snmp_profile_contract::SnmpDriverProfileDocument;
 use crate::point_binding_store::{FbdPointBinding, StationBindingDocument};
 use crate::point_dependency_index::{
     compile_station_application, PointDependencyIndex, PointDependencyIndexError,
     StationFbdCompileError,
 };
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
+use crate::snmp_profile_contract::SnmpDriverProfileDocument;
 use crate::station_model::{
     decode_station_document, encode_station_document, validate_station_write, Device,
     DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner, PointValueType,
