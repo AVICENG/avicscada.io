@@ -12,6 +12,7 @@ use avic_engineering_core::station_model::{
     DeviceOrigin, DiscoveryObservation as StationDiscoveryObservation, DriverInstance,
     IdentityEvidence, IdentityField, Point, PointOwner, ProtocolId, TransportBinding,
 };
+use avic_engineering_core::transactional_engineering_store::DiscoveryInboxBatch;
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -328,6 +329,39 @@ impl DiscoveryReply {
             })
             .collect()
     }
+}
+
+/// Build the exact revision-fenced inbox transaction from a validated C-worker
+/// discovery reply. Persistence remains an explicit Station-store transaction;
+/// this helper never mutates the canonical model or tree itself.
+pub fn discovery_inbox_batch(
+    reply: &DiscoveryReply,
+    expected_protocol: &str,
+    expected_driver_id: &str,
+    project_id: String,
+    application_id: String,
+    station_id: String,
+    expected_generation: String,
+    expected_application_revision: u64,
+    expected_document_revision: u64,
+    expected_station_revision: u64,
+) -> Result<DiscoveryInboxBatch, ProtocolManagerError> {
+    let observations = reply.to_station_observations(expected_protocol, expected_driver_id)?;
+    if observations.is_empty() {
+        return Err(ProtocolManagerError::InvalidWorkerResponse);
+    }
+    Ok(DiscoveryInboxBatch {
+        project_id,
+        application_id,
+        station_id,
+        driver_id: expected_driver_id.to_owned(),
+        protocol: expected_protocol.to_owned(),
+        expected_generation,
+        expected_application_revision,
+        expected_document_revision,
+        expected_station_revision,
+        observations,
+    })
 }
 
 /// Dispatch one read-only discovery job through the existing Rust Supervisor
