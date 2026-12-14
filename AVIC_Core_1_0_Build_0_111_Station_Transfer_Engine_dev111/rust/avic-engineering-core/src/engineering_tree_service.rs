@@ -901,6 +901,10 @@ mod tests {
             }
         );
         assert_eq!(details.driver.devices[0].protocol_address, "device:1001");
+        assert_eq!(
+            details.manager_target_component_types,
+            vec!["bacnet:BacnetNetwork"]
+        );
         assert_eq!(details.points.len(), 1);
         assert_eq!(
             details.points[0].owner,
