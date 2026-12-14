@@ -694,14 +694,15 @@ static json_t *discover_installations(worker_t *worker, unsigned timeout_ms)
         avic_knx_search_response response;
         if (avic_knx_search_response_decode(datagram, (size_t)received, &response) != AVIC_KNX_OK)
             continue;
-        char source_ip[INET_ADDRSTRLEN] = {0};
+        char control_ip[INET_ADDRSTRLEN] = {0};
         char serial[13];
-        (void)inet_ntop(AF_INET, &peer.sin_addr, source_ip, sizeof(source_ip));
+        (void)inet_ntop(AF_INET, response.control_endpoint.address,
+                        control_ip, sizeof(control_ip));
         bytes_to_hex(response.serial_number, sizeof(response.serial_number), serial, sizeof(serial));
         char observation_id[37], protocol_address[256];
         (void)snprintf(protocol_address, sizeof(protocol_address),
             "%s:%u/individual-address/0x%04x/serial/%s",
-            source_ip, DEFAULT_KNX_PORT,
+            control_ip, (unsigned)response.control_endpoint.port,
             (unsigned)response.individual_address, serial);
         int duplicate = 0;
         for (size_t i = 0; i < json_array_size(observations); ++i) {
