@@ -439,6 +439,47 @@ mod tests {
     }
 
     #[test]
+    fn all_modbus_network_profiles_resolve_their_own_native_device_manager() {
+        let registry = ProtocolManagerRegistry::embedded().unwrap();
+        let expected = [
+            (
+                "modbusTcp:ModbusTcpNetwork",
+                "avic.modbus-tcp.device-manager",
+            ),
+            (
+                "modbusTcp:ModbusTcpGateway",
+                "avic.modbus-tcp.gateway-device-manager",
+            ),
+            (
+                "modbusTcpSlave:ModbusTcpSlaveNetwork",
+                "avic.modbus-tcp-slave.device-manager",
+            ),
+            (
+                "modbusAsync:ModbusAsyncNetwork",
+                "avic.modbus-async.device-manager",
+            ),
+            (
+                "modbusSlave:ModbusSlaveNetwork",
+                "avic.modbus-slave.device-manager",
+            ),
+            (
+                "modbusCore:ModbusClientPointFolder",
+                "avic.modbus.point-manager",
+            ),
+            (
+                "modbusCore:ModbusServerPointFolder",
+                "avic.modbus.point-manager",
+            ),
+        ];
+        for (component_type, manager_id) in expected {
+            let managers = registry.managers_for_target(component_type);
+            assert_eq!(managers.len(), 1, "{component_type}");
+            assert_eq!(managers[0].avic_manager_id, manager_id);
+        }
+        assert_eq!(registry.manager_count(), 10);
+    }
+
+    #[test]
     fn source_class_methods_become_non_executable_avic_operation_contracts() {
         let registry = ProtocolManagerRegistry::embedded().unwrap();
         let bacnet = registry
