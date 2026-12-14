@@ -220,3 +220,45 @@ SNMP добавить в ту же canonical line:
 - проверка Driver manifest protocol, driver revision, Station/Project identity и ограничений размеров.
 
 Это **только типизированный contract + unit tests**, не persisted transaction resource, не Station Tree projection и не работающий SNMP runtime. Следующий шаг — включить документ в transactional snapshot/CAS и вывести его в Navigator; после этого сделать HTML5 managers. До прохождения Rust CI этот код не получает readiness credit.
+
+
+## 10. Niagara agent/on bindings: source registry and Rust resolver
+
+Проверка каталога descriptor extraction выявила важную связь, которую прежняя модель дерева не представляла: Niagara UI extensions привязаны к **типам компонентов**, а не к заранее выбранному TreeNodeKind. Одна привязка может обслуживать несколько типов, и один тип может получать несколько менеджеров из разных модулей.
+
+### 10.1 Данные источника
+
+На основе docs/niagara-workbench/niagara-module-descriptor-catalog.json создан встроенный Rust catalog:
+- 5 модулей с raw XML provenance: baja, bajaui-wb, bacnet-rt, bacnet-ux, bacnet-wb;
+- 120 извлечённых agent/on bindings;
+- для каждого binding сохранены module/profile version, XML path/blob SHA, class name, все target component types и исходный requiredPermissions;
+- источник и SHA каталога зафиксированы внутри embedded JSON.
+
+Каталог намеренно не расширяет raw coverage: SNMP и Modbus mappings, восстановленные из пользовательских XML в прежних сообщениях, не выдаются за raw XML и не добавлены в этот embedded raw catalog. Для них требуется отдельный evidence class и явная provenance.
+
+### 10.2 Реализация
+
+Добавлен avic-engineering-core/src/niagara_agent_registry.rs:
+- индексирует agent/on bindings по qualified component type ID;
+- поддерживает many-to-many: один manager → несколько типов; один тип → несколько managers из нескольких модулей;
+- сохраняет исходные Niagara permissions только как provenance;
+- authorized_for_target требует отдельное решение AVIC authorization для каждого кандидата; Niagara W не трактуется как AVIC RBAC grant;
+- неизвестный component type возвращает пустой набор, synthetic manager не создаётся.
+
+Добавлены тесты:
+- BACnet Network получает оба bindings: bacnet-wb::BacnetDeviceManager и bacnet-ux::BacnetDeviceUxManager;
+- BacnetDeviceManager доступен на обоих XML target types: BacnetNetwork и BacnetDeviceFolder;
+- BACnet Export Folder агрегирует все четыре manager contributions;
+- отсутствие AVIC authorization закрывает выдачу кандидатов;
+- неизвестный тип не получает выдуманные extensions.
+
+### 10.3 Точная граница текущего шага
+
+Это первый source-driven registry/resolver slice, а не завершённая интеграция дерева:
+- TreeNode пока не несёт canonical qualified component type ID;
+- Station Tree projection пока не вызывает resolver;
+- HTML5 context menu / Property Sheet ещё не строятся из resolved bindings;
+- classification в runnable commands, views и field editors, AVIC command schemas, RBAC scopes и audit actions остаётся следующим слоем;
+- SNMP/Modbus manager mappings должны быть подключены только с соответствующей provenance (raw XML либо recovered user-provided descriptor data).
+
+Текущий code checkpoint: resolver implementation commit f7da2037157c71c709b22c0c48074fec76c59587; полный CI для последующего HEAD должен быть проверен отдельно. Readiness не повышается по факту наличия каталога или resolver tests.
