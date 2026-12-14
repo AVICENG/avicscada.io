@@ -2815,7 +2815,10 @@ mod tests {
             "avic.snmp.trap-manager",
         ] {
             assert!(
-                snmp_target.avic_manager_ids.iter().any(|id| id == expected_manager),
+                snmp_target
+                    .avic_manager_ids
+                    .iter()
+                    .any(|id| id == expected_manager),
                 "{expected_manager}"
             );
         }
