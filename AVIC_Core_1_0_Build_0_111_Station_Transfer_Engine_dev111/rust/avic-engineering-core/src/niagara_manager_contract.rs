@@ -72,13 +72,13 @@ const MODBUS_POINT_FACETS: &[ManagerFacet] =
     &[ManagerFacet::Model, ManagerFacet::Controller];
 const SNMP_DEVICE_FACETS: &[ManagerFacet] =
     &[ManagerFacet::Model, ManagerFacet::Controller];
-const BACNET_DEVICE_OPERATIONS: &[ManagerOperation] = &[
-    ManagerOperation::Discover,
-    ManagerOperation::WhoHas,
-    ManagerOperation::SynchronizeDeviceClock,
-    ManagerOperation::ChangeDeviceIdentity,
-];
-const KNX_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discover];
+// The BACnet/IP C Worker currently accepts the bounded "discover" command
+// (Who-Is request / I-Am collection). It is read-only; no clock sync, identity
+// mutation, Who-Has command, or physical write is exposed by that worker.
+const BACNET_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discover];
+// KNX manager metadata is registered, but this branch has no verified KNX
+// C-worker discovery command wired to the manager boundary yet.
+const KNX_DEVICE_OPERATIONS: &[ManagerOperation] = &[];
 const NO_OPERATIONS: &[ManagerOperation] = &[];
 
 const KNX_DEVICE_FACETS: &[ManagerFacet] = &[
@@ -436,6 +436,18 @@ mod tests {
         assert!(knx[0].facets.contains(&ManagerFacet::Discovery));
         assert!(knx[0].facets.contains(&ManagerFacet::AsyncLoad));
         assert!(knx[0].facets.contains(&ManagerFacet::Learn));
+    }
+
+    #[test]
+    fn operation_catalog_never_claims_unimplemented_protocol_worker_commands() {
+        let registry = ProtocolManagerRegistry::embedded().unwrap();
+        let bacnet = registry.managers_for_target("bacnet:BacnetNetwork");
+        assert_eq!(bacnet.len(), 1);
+        assert_eq!(bacnet[0].operations, &[ManagerOperation::Discover]);
+
+        let knx = registry.managers_for_target("knxnetIp:KnxNetwork");
+        assert_eq!(knx.len(), 1);
+        assert!(knx[0].operations.is_empty());
     }
 
     #[test]
