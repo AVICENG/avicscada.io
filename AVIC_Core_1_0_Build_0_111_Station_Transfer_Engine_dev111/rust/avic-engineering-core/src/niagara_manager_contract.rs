@@ -68,14 +68,12 @@ const BACNET_POINT_FACETS: &[ManagerFacet] = &[
 ];
 
 const MODBUS_DEVICE_FACETS: &[ManagerFacet] = &[ManagerFacet::Model];
-const MODBUS_POINT_FACETS: &[ManagerFacet] =
-    &[ManagerFacet::Model, ManagerFacet::Controller];
+const MODBUS_POINT_FACETS: &[ManagerFacet] = &[ManagerFacet::Model, ManagerFacet::Controller];
 // The shared native Modbus C Worker has a bounded "discover" command for
 // configured TCP/RTU transports. Only the Modbus TCP network manager is bound
 // here; gateway/slave/async profiles need their own verified worker contract.
 const MODBUS_TCP_DEVICE_OPERATIONS: &[ManagerOperation] = &[ManagerOperation::Discover];
-const SNMP_DEVICE_FACETS: &[ManagerFacet] =
-    &[ManagerFacet::Model, ManagerFacet::Controller];
+const SNMP_DEVICE_FACETS: &[ManagerFacet] = &[ManagerFacet::Model, ManagerFacet::Controller];
 // The BACnet/IP C Worker currently accepts the bounded "discover" command
 // (Who-Is request / I-Am collection). It is read-only; no clock sync, identity
 // mutation, Who-Has command, or physical write is exposed by that worker.
@@ -98,10 +96,18 @@ const KNX_DEVICE_FACETS: &[ManagerFacet] = &[
 const BACNET_DEVICE_COLUMNS: &[ManagerColumnSpec] = &[
     ManagerColumnSpec { field_key: "name" },
     ManagerColumnSpec { field_key: "type" },
-    ManagerColumnSpec { field_key: "status" },
-    ManagerColumnSpec { field_key: "enabled" },
-    ManagerColumnSpec { field_key: "health" },
-    ManagerColumnSpec { field_key: "address" },
+    ManagerColumnSpec {
+        field_key: "status",
+    },
+    ManagerColumnSpec {
+        field_key: "enabled",
+    },
+    ManagerColumnSpec {
+        field_key: "health",
+    },
+    ManagerColumnSpec {
+        field_key: "address",
+    },
 ];
 
 const BACNET_POINT_COLUMNS: &[ManagerColumnSpec] = &[
@@ -109,16 +115,34 @@ const BACNET_POINT_COLUMNS: &[ManagerColumnSpec] = &[
     ManagerColumnSpec { field_key: "name" },
     ManagerColumnSpec { field_key: "type" },
     ManagerColumnSpec { field_key: "value" },
-    ManagerColumnSpec { field_key: "object_id" },
-    ManagerColumnSpec { field_key: "property" },
+    ManagerColumnSpec {
+        field_key: "object_id",
+    },
+    ManagerColumnSpec {
+        field_key: "property",
+    },
     ManagerColumnSpec { field_key: "index" },
-    ManagerColumnSpec { field_key: "tuning_policy" },
-    ManagerColumnSpec { field_key: "read_status" },
-    ManagerColumnSpec { field_key: "write_status" },
-    ManagerColumnSpec { field_key: "enabled" },
-    ManagerColumnSpec { field_key: "read_value" },
-    ManagerColumnSpec { field_key: "write_value" },
-    ManagerColumnSpec { field_key: "fault_cause" },
+    ManagerColumnSpec {
+        field_key: "tuning_policy",
+    },
+    ManagerColumnSpec {
+        field_key: "read_status",
+    },
+    ManagerColumnSpec {
+        field_key: "write_status",
+    },
+    ManagerColumnSpec {
+        field_key: "enabled",
+    },
+    ManagerColumnSpec {
+        field_key: "read_value",
+    },
+    ManagerColumnSpec {
+        field_key: "write_value",
+    },
+    ManagerColumnSpec {
+        field_key: "fault_cause",
+    },
 ];
 
 const MODBUS_POINT_COLUMNS: &[ManagerColumnSpec] = &[
@@ -126,42 +150,94 @@ const MODBUS_POINT_COLUMNS: &[ManagerColumnSpec] = &[
     ManagerColumnSpec { field_key: "name" },
     ManagerColumnSpec { field_key: "type" },
     ManagerColumnSpec { field_key: "value" },
-    ManagerColumnSpec { field_key: "poll_frequency" },
-    ManagerColumnSpec { field_key: "data_address" },
-    ManagerColumnSpec { field_key: "register_type" },
-    ManagerColumnSpec { field_key: "data_type" },
-    ManagerColumnSpec { field_key: "status_type" },
-    ManagerColumnSpec { field_key: "bit_number" },
-    ManagerColumnSpec { field_key: "beginning_bit" },
-    ManagerColumnSpec { field_key: "fault_cause" },
+    ManagerColumnSpec {
+        field_key: "poll_frequency",
+    },
+    ManagerColumnSpec {
+        field_key: "data_address",
+    },
+    ManagerColumnSpec {
+        field_key: "register_type",
+    },
+    ManagerColumnSpec {
+        field_key: "data_type",
+    },
+    ManagerColumnSpec {
+        field_key: "status_type",
+    },
+    ManagerColumnSpec {
+        field_key: "bit_number",
+    },
+    ManagerColumnSpec {
+        field_key: "beginning_bit",
+    },
+    ManagerColumnSpec {
+        field_key: "fault_cause",
+    },
 ];
 
 const SNMP_DEVICE_COLUMNS: &[ManagerColumnSpec] = &[
     ManagerColumnSpec { field_key: "name" },
     ManagerColumnSpec { field_key: "type" },
-    ManagerColumnSpec { field_key: "device_extensions" },
-    ManagerColumnSpec { field_key: "status" },
-    ManagerColumnSpec { field_key: "enabled" },
-    ManagerColumnSpec { field_key: "health" },
-    ManagerColumnSpec { field_key: "poll_frequency" },
-    ManagerColumnSpec { field_key: "version" },
-    ManagerColumnSpec { field_key: "address" },
+    ManagerColumnSpec {
+        field_key: "device_extensions",
+    },
+    ManagerColumnSpec {
+        field_key: "status",
+    },
+    ManagerColumnSpec {
+        field_key: "enabled",
+    },
+    ManagerColumnSpec {
+        field_key: "health",
+    },
+    ManagerColumnSpec {
+        field_key: "poll_frequency",
+    },
+    ManagerColumnSpec {
+        field_key: "version",
+    },
+    ManagerColumnSpec {
+        field_key: "address",
+    },
     ManagerColumnSpec { field_key: "port" },
-    ManagerColumnSpec { field_key: "community_secret_ref" },
-    ManagerColumnSpec { field_key: "max_var_binds" },
-    ManagerColumnSpec { field_key: "retries" },
-    ManagerColumnSpec { field_key: "timeout" },
+    ManagerColumnSpec {
+        field_key: "community_secret_ref",
+    },
+    ManagerColumnSpec {
+        field_key: "max_var_binds",
+    },
+    ManagerColumnSpec {
+        field_key: "retries",
+    },
+    ManagerColumnSpec {
+        field_key: "timeout",
+    },
 ];
 
 const KNX_DEVICE_COLUMNS: &[ManagerColumnSpec] = &[
-    ManagerColumnSpec { field_key: "installation" },
-    ManagerColumnSpec { field_key: "ip_address" },
+    ManagerColumnSpec {
+        field_key: "installation",
+    },
+    ManagerColumnSpec {
+        field_key: "ip_address",
+    },
     ManagerColumnSpec { field_key: "port" },
-    ManagerColumnSpec { field_key: "individual_device_address" },
-    ManagerColumnSpec { field_key: "connection_method" },
-    ManagerColumnSpec { field_key: "proxy_device" },
-    ManagerColumnSpec { field_key: "friendly_name" },
-    ManagerColumnSpec { field_key: "mac_address" },
+    ManagerColumnSpec {
+        field_key: "individual_device_address",
+    },
+    ManagerColumnSpec {
+        field_key: "connection_method",
+    },
+    ManagerColumnSpec {
+        field_key: "proxy_device",
+    },
+    ManagerColumnSpec {
+        field_key: "friendly_name",
+    },
+    ManagerColumnSpec {
+        field_key: "mac_address",
+    },
 ];
 
 /// Initial source-verified manager surface catalog. This intentionally starts
@@ -179,10 +255,7 @@ pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
     ProtocolManagerDescriptor {
         avic_manager_id: "avic.bacnet.point-manager",
         protocol_id: "bacnet",
-        target_component_types: &[
-            "bacnet:BacnetPointDeviceExt",
-            "bacnet:BacnetPointFolder",
-        ],
+        target_component_types: &["bacnet:BacnetPointDeviceExt", "bacnet:BacnetPointFolder"],
         source_class: "com.tridium.bacnet.ui.point.BBacnetPointManager",
         facets: BACNET_POINT_FACETS,
         columns: BACNET_POINT_COLUMNS,
@@ -404,10 +477,12 @@ mod tests {
         let registry = ProtocolManagerRegistry::embedded().unwrap();
         let bacnet_network = registry.managers_for_target("bacnet:BacnetNetwork");
         assert_eq!(bacnet_network.len(), 1);
-        assert_eq!(bacnet_network[0].avic_manager_id, "avic.bacnet.device-manager");
+        assert_eq!(
+            bacnet_network[0].avic_manager_id,
+            "avic.bacnet.device-manager"
+        );
 
-        let bacnet_device_extension =
-            registry.managers_for_target("bacnet:BacnetPointDeviceExt");
+        let bacnet_device_extension = registry.managers_for_target("bacnet:BacnetPointDeviceExt");
         assert_eq!(bacnet_device_extension.len(), 1);
         assert_eq!(
             bacnet_device_extension[0].avic_manager_id,
@@ -532,14 +607,26 @@ mod tests {
             .managers_for_target("bacnet:BacnetPointFolder")
             .pop()
             .unwrap();
-        assert!(bacnet.columns.iter().any(|column| column.field_key == "object_id"));
-        assert!(bacnet.columns.iter().any(|column| column.field_key == "read_status"));
+        assert!(bacnet
+            .columns
+            .iter()
+            .any(|column| column.field_key == "object_id"));
+        assert!(bacnet
+            .columns
+            .iter()
+            .any(|column| column.field_key == "read_status"));
 
         let modbus = registry
             .managers_for_target("modbusCore:ModbusClientPointFolder")
             .pop()
             .unwrap();
-        assert!(modbus.columns.iter().any(|column| column.field_key == "data_address"));
-        assert!(modbus.columns.iter().any(|column| column.field_key == "register_type"));
+        assert!(modbus
+            .columns
+            .iter()
+            .any(|column| column.field_key == "data_address"));
+        assert!(modbus
+            .columns
+            .iter()
+            .any(|column| column.field_key == "register_type"));
     }
 }
