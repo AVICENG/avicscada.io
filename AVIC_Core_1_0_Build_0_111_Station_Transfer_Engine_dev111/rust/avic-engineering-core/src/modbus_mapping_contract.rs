@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const MODBUS_MAPPING_SCHEMA_VERSION: u16 = 1;
 pub const MAX_MODBUS_MAPPINGS: usize = 100_000;
 pub const MAX_MODBUS_PDU_ADDRESS: u16 = 65_535;
+pub const MODBUS_POINT_MAPPING_PREFIX: &str = "modbus-point:v1:";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -151,6 +152,34 @@ pub enum ModbusMappingError {
     InvalidBooleanValue,
     IntegerPrecisionLoss,
     NonFiniteDecodedValue,
+}
+
+impl ModbusPointMapping {
+    /// Persist the complete typed physical mapping inside the canonical
+    /// Station Point source_binding field using an explicit version prefix.
+    pub fn encode_source_binding(&self) -> Result<String, ModbusMappingError> {
+        ModbusMappingContract {
+            schema_version: MODBUS_MAPPING_SCHEMA_VERSION,
+            mappings: vec![self.clone()],
+        }
+        .validate()?;
+        let json = serde_json::to_string(self).map_err(|_| ModbusMappingError::InvalidPointId)?;
+        Ok(format!("{MODBUS_POINT_MAPPING_PREFIX}{json}"))
+    }
+
+    pub fn decode_source_binding(value: &str) -> Result<Self, ModbusMappingError> {
+        let json = value
+            .strip_prefix(MODBUS_POINT_MAPPING_PREFIX)
+            .ok_or(ModbusMappingError::InvalidPointId)?;
+        let mapping: Self =
+            serde_json::from_str(json).map_err(|_| ModbusMappingError::InvalidPointId)?;
+        ModbusMappingContract {
+            schema_version: MODBUS_MAPPING_SCHEMA_VERSION,
+            mappings: vec![mapping.clone()],
+        }
+        .validate()?;
+        Ok(mapping)
+    }
 }
 
 impl ModbusMappingContract {
