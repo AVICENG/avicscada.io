@@ -110,3 +110,15 @@ Added Rust module `station_service_model.rs` and exported it from the Engineerin
 - The document is a separate Station-scoped configuration resource to avoid silently breaking the existing Station schema. It is not yet attached to the durable Station aggregate/store or exposed in Navigator.
 - No history sampler, WAL/archive, schedule evaluator, timezone database resolution, exception calendar, command authorization, AVIC RBAC or physical write has been implemented by this contract.
 - This is a Rust configuration/validation foundation only; no runtime readiness increase until persistence, tree projection, runtime integration and CI are verified.
+
+
+## 14. Транзакционное хранение Station History / Schedule
+
+History/Schedule конфигурация подключена к существующему `TransactionalEngineeringStore`, а не вынесена в параллельную базу:
+- `EngineeringConfigurationSnapshot.station_services` содержит Station-scoped документы с явными Project/Application/Station IDs.
+- Каждый документ хранится отдельным manifest resource `station-services.<project>.<application>.<station>` и коммитится тем же immutable generation pointer, что Project, Station, Points, FBD bindings и protocol profiles.
+- Encode и Decode повторно валидируют ресурс относительно канонического Station document; неизвестная точка или несоответствие scope блокирует commit/load.
+- `save_station_services` выполняет generation CAS + service revision CAS и не изменяет structural Station revision: это отдельный Station-owned config resource, а не изменение списка Devices/Points.
+- Тестовый сценарий покрывает commit → reopen → revision update и отказ stale generation; отдельный сценарий подтверждает, что неизвестная History Point reference блокирует всю новую generation.
+
+**Ограничение:** отдельные ресурсы пока не проецируются в Navigator/Inspector и не имеют runtime acquisition/archive, schedule evaluator, calendar/DST, command execution или AVIC RBAC flow. Это persisted configuration foundation, не готовые Niagara History/Schedule функции.
