@@ -140,7 +140,7 @@ function selectNode(node,row) {
   $("detail-subtitle").textContent=labelFor(node.kind);
   $("current-path").textContent=nodePath(node,state.nodes);
   $("refresh-runtime").disabled=node.kind!=="station";
-  propertySheet.renderNodeDetails(node);
+  if (!selectionHandled) propertySheet.renderNodeDetails(node);
   renderInspector($("inspector-content"),node);
   if (node.kind === "point") void refreshRuntimeForPoint(node, selectionEpoch, projectId);
   if (node.kind === "station") void refreshRuntime();
