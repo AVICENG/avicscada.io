@@ -413,6 +413,8 @@ impl TreeIndex {
         );
         if protocol == "bacnet" {
             attach_niagara_extensions(&mut driver_node, "bacnet:BacnetNetwork");
+        } else if protocol == "snmp" {
+            attach_niagara_extensions(&mut driver_node, "snmp:SnmpNetwork");
         }
         self.add(driver_node);
         let device_parent = if let Some(folder_kind) = device_folder_kind {
@@ -431,6 +433,8 @@ impl TreeIndex {
             if protocol == "bacnet" && is_bacnet_device_folder {
                 attach_niagara_extensions(&mut folder_node, "bacnet:BacnetDeviceFolder");
                 attach_niagara_extensions(&mut folder_node, "bacnet:BacnetConfigFolder");
+            } else if protocol == "snmp" {
+                attach_niagara_extensions(&mut folder_node, "snmp:SnmpDeviceFolder");
             }
             self.add(folder_node);
             folder
