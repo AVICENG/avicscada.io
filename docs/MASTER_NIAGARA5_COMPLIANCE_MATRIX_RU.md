@@ -238,3 +238,20 @@
 - Существующие menu actions и загрузка Project → Station → Network → Protocol Channel → Device → Point из `/api/engineering/tree` сохранены.
 
 **Граница проверки:** выполнены статические проверки наличия новых элементов и обработчиков в содержимом файла. Для этого commit GitHub Actions push workflow runs не вернул; браузерная проверка, accessibility audit и end-to-end test не подтверждены. Поэтому readiness Workbench не повышается и процент не назначается. Следующий gate — browser smoke tests на Linux/Windows viewport, tree filtering/restore, pointer resize/persistence, keyboard-only menu flow, menu action routing и regression по загрузке дерева.
+
+
+## Station History / Schedule — новый отдельный compliance GAP (PR #270)
+
+**Добавлено в Engineering Core, но ещё не готово для эксплуатационной оценки:**
+- Rust configuration contracts `StationServicesDocument`, `HistoryConfig`, `ScheduleConfig`.
+- История ссылается на канонический Point ID; задаёт OnChange/Periodic sampling и Forever/MaxRecords/MaxAge retention.
+- Расписание ссылается на writable Point IDs, задаёт IANA timezone и weekly periods; валидатор проверяет weekday/time boundaries, overlap и совместимость scalar-типа значения с каждым target Point.
+- Decimal значения представлены coefficient/scale без binary floating-point.
+
+**Не засчитывается как реализованная Niagara History/Schedule функция:**
+- Отдельный service document пока не интегрирован в Station durable aggregate/store и не появляется в Navigator/Inspector.
+- Нет History acquisition engine, WAL/archive/index/query/export, sampling runtime, retention executor и recovery tests.
+- Нет Schedule evaluator, timezone database resolution, exception/calendar model, DST tests, runtime command dispatch/readback и fail-closed AVIC RBAC.
+- BACnet History Import / Schedule Import-Export manager bindings ещё не подключены к этим service resources.
+
+**Статус:** CONFIGURATION CONTRACT FOUNDATION ONLY / NOT OPERATIONAL. Readiness для BACnet и Rust Station Runtime не повышается. Следующий gate: transactional persistence + tree projection + typed Niagara manager mapping, затем runtime vertical slice и simulator E2E.
