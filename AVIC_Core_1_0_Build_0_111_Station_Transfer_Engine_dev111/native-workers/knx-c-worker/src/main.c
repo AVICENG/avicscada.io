@@ -672,7 +672,11 @@ static json_t *discover_installations(worker_t *worker, unsigned timeout_ms)
         uint64_t remaining = deadline - monotonic_milliseconds();
         int ready;
         struct sockaddr_in peer;
+#ifdef _WIN32
+        int peer_length = (int)sizeof(peer);
+#else
         socklen_t peer_length = (socklen_t)sizeof(peer);
+#endif
         FD_ZERO(&read_set);
         FD_SET(fd, &read_set);
         wait.tv_sec = (long)(remaining / 1000u);
