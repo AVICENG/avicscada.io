@@ -1708,7 +1708,7 @@ fn stamp_trusted_device_origin(
     origin: DeviceOrigin,
 ) {
     for observation in observations {
-        observation.origin = origin.clone();
+        observation.origin = origin;
     }
 }
 
