@@ -167,6 +167,9 @@ impl SnmpDriverProfileDocument {
         if self.schema_version != SNMP_PROFILE_SCHEMA_VERSION {
             return Err(SnmpProfileError::UnsupportedSchemaVersion);
         }
+        if self.station_id != station_id || self.project_id != station_document.project_id {
+            return Err(SnmpProfileError::InvalidIdentity);
+        }
         if !valid_id(&self.project_id) || !valid_id(&self.application_id)
             || !valid_id(&self.station_id) || !valid_id(&self.driver_id)
         {
@@ -193,10 +196,10 @@ impl SnmpDriverProfileDocument {
         if self.targets.len() > MAX_SNMP_DEVICES { return Err(SnmpProfileError::TooManyDevices); }
         if self.point_bindings.len() > MAX_SNMP_POINTS { return Err(SnmpProfileError::TooManyPoints); }
 
-        let mut ids = BTreeSet::new();
+        let mut target_ids = BTreeSet::new();
         for target in &self.targets {
             if !valid_id(&target.id) { return Err(SnmpProfileError::InvalidId(target.id.clone())); }
-            if !ids.insert(target.id.as_str()) { return Err(SnmpProfileError::DuplicateId(target.id.clone())); }
+            if !target_ids.insert(target.id.as_str()) { return Err(SnmpProfileError::DuplicateId(target.id.clone())); }
             if target.name.trim().is_empty() || target.name.len() > 256 {
                 return Err(SnmpProfileError::InvalidName(target.id.clone()));
             }
@@ -234,10 +237,11 @@ impl SnmpDriverProfileDocument {
             }
         }
 
+        let mut binding_ids = BTreeSet::new();
         let mut point_ids = BTreeSet::new();
         for binding in &self.point_bindings {
             if !valid_id(&binding.id) { return Err(SnmpProfileError::InvalidId(binding.id.clone())); }
-            if !ids.insert(binding.id.as_str()) { return Err(SnmpProfileError::DuplicateId(binding.id.clone())); }
+            if !binding_ids.insert(binding.id.as_str()) { return Err(SnmpProfileError::DuplicateId(binding.id.clone())); }
             if !valid_oid(&binding.oid) { return Err(SnmpProfileError::InvalidOid(binding.id.clone())); }
             if binding.poll_interval_ms == 0 || binding.poll_interval_ms > 86_400_000 {
                 return Err(SnmpProfileError::InvalidPollInterval(binding.id.clone()));
@@ -264,7 +268,7 @@ impl SnmpDriverProfileDocument {
             { return Err(SnmpProfileError::InvalidTable(table.id.clone())); }
         }
         for id in &self.trap.source_device_ids {
-            if !ids.contains(id.as_str()) { return Err(SnmpProfileError::UnknownTrapDevice(id.clone())); }
+            if !target_ids.contains(id.as_str()) { return Err(SnmpProfileError::UnknownTrapDevice(id.clone())); }
         }
         for id in &self.export.export_table_ids {
             if !table_ids.contains(id.as_str()) { return Err(SnmpProfileError::UnknownExportTable(id.clone())); }
