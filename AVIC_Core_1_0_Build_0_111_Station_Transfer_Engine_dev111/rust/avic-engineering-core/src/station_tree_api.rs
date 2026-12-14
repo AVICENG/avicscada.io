@@ -738,17 +738,9 @@ impl TreeIndex {
                 ConfigState::Configured,
             ));
 
-            let devices_id = format!("{profile_id}/devices");
-            self.add(make_node(
-                devices_id.clone(),
-                Some(profile_id.clone()),
-                TreeNodeKind::SnmpDevicesFolder,
-                "Devices".into(),
-                !profile.targets.is_empty(),
-                profile.revision,
-                project.revision,
-                ConfigState::Structural,
-            ));
+            // SNMP targets are devices managed by SnmpDeviceManager and
+            // belong in the Network's Device Folder, not under its profile.
+            let devices_id = format!("{driver_parent}/devices");
             for target in &profile.targets {
                 self.add(make_node(
                     format!("{devices_id}/device/{}", target.id),
@@ -1966,6 +1958,10 @@ mod tests {
             .nodes
             .iter()
             .any(|node| node.kind == TreeNodeKind::SnmpDeviceFolder));
+        assert!(network_children
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::SnmpDeviceFolder));
 
         let profile_id = format!("{driver_id}/snmp-profile");
         let profile_children = children_with_station_web_applications_and_protocol_profiles(
@@ -1982,7 +1978,6 @@ mod tests {
         )
         .unwrap();
         for expected in [
-            TreeNodeKind::SnmpDevicesFolder,
             TreeNodeKind::SnmpPointsFolder,
             TreeNodeKind::SnmpTablesFolder,
             TreeNodeKind::SnmpTrapProfile,
