@@ -8,16 +8,19 @@
 
 #[cfg(test)]
 use crate::durable_project_store::DurableProjectStore;
-use crate::durable_project_store::{DurableProjectStoreError, ProjectStationSnapshot};
+use crate::durable_project_store::DurableProjectStoreError;
 use crate::transactional_engineering_store::{
     EngineeringSnapshotStoreError, TransactionalEngineeringStore,
 };
 use crate::modbus_profile_contract::ModbusDriverProfileDocument;
 use crate::tree_api::{
-    breadcrumbs_with_station_and_web_applications, breadcrumbs_with_station_resources,
+    breadcrumbs_with_station_and_web_applications,
+    breadcrumbs_with_station_web_applications_and_modbus_profiles, breadcrumbs_with_station_resources,
     children_with_station_and_web_applications,
     children_with_station_web_applications_and_modbus_profiles, children_with_station_resources,
-    search_with_station_and_web_applications, search_with_station_resources, TreeError, TreeNode,
+    search_with_station_and_web_applications,
+    search_with_station_web_applications_and_modbus_profiles, search_with_station_resources,
+    TreeError, TreeNode,
     TreePage, TreeQuery,
 };
 use crate::{
@@ -268,7 +271,16 @@ impl EngineeringTreeReadService {
     ) -> Result<Vec<TreeNode>, EngineeringTreeReadError> {
         let snapshot = self.load_snapshot(project_id)?;
         let web_applications = self.load_web_applications(&snapshot)?;
-        if web_applications.is_empty() {
+        if !snapshot.modbus_profiles.is_empty() {
+            search_with_station_web_applications_and_modbus_profiles(
+                &snapshot.project,
+                &snapshot.station_documents,
+                &web_applications,
+                &snapshot.modbus_profiles,
+                text,
+                limit,
+            )
+        } else if web_applications.is_empty() {
             search_with_station_resources(
                 &snapshot.project,
                 &snapshot.station_documents,
@@ -404,7 +416,15 @@ impl EngineeringTreeReadService {
     ) -> Result<Vec<TreeNode>, EngineeringTreeReadError> {
         let snapshot = self.load_snapshot(project_id)?;
         let web_applications = self.load_web_applications(&snapshot)?;
-        if web_applications.is_empty() {
+        if !snapshot.modbus_profiles.is_empty() {
+            breadcrumbs_with_station_web_applications_and_modbus_profiles(
+                &snapshot.project,
+                &snapshot.station_documents,
+                &web_applications,
+                &snapshot.modbus_profiles,
+                node_id,
+            )
+        } else if web_applications.is_empty() {
             breadcrumbs_with_station_resources(
                 &snapshot.project,
                 &snapshot.station_documents,
