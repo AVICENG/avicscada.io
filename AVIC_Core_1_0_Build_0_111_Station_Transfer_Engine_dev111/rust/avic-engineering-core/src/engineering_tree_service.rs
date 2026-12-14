@@ -364,42 +364,23 @@ impl EngineeringTreeReadService {
         let manifest = document.driver_catalog.iter().find(|manifest| {
             manifest.id == driver.manifest_id && manifest.version == driver.manifest_version
         });
-        let mut manager_target_component_types = Vec::new();
-        if let Some(manifest) = manifest {
-            match manifest.protocol.0.as_str() {
-                "bacnet" => manager_target_component_types.push("bacnet:BacnetNetwork".to_owned()),
-                "snmp" => manager_target_component_types.push("snmp:SnmpNetwork".to_owned()),
-                "knx" => manager_target_component_types.push("knxnetIp:KnxNetwork".to_owned()),
-                "modbus" => {
-                    if let Some(profile) = snapshot.modbus_profiles.iter().find(|profile| {
-                        profile.project_id == project_id
-                            && profile.application_id == application_id
-                            && profile.station_id == station_id
-                            && profile.driver_id == driver_id
-                    }) {
-                        let component_type = match &profile.profile {
-                            crate::modbus_profile_contract::ModbusDriverProfile::TcpDevice =>
-                                Some("modbusTcp:ModbusTcpNetwork"),
-                            crate::modbus_profile_contract::ModbusDriverProfile::TcpGateway =>
-                                Some("modbusTcp:ModbusTcpGateway"),
-                            crate::modbus_profile_contract::ModbusDriverProfile::TcpSlave =>
-                                Some("modbusTcpSlave:ModbusTcpSlaveNetwork"),
-                            crate::modbus_profile_contract::ModbusDriverProfile::Slave =>
-                                Some("modbusSlave:ModbusSlaveNetwork"),
-                            crate::modbus_profile_contract::ModbusDriverProfile::Async =>
-                                Some("modbusAsync:ModbusAsyncNetwork"),
-                            crate::modbus_profile_contract::ModbusDriverProfile::Client { .. }
-                            | crate::modbus_profile_contract::ModbusDriverProfile::Server { .. } =>
-                                None,
-                        };
-                        if let Some(component_type) = component_type {
-                            manager_target_component_types.push(component_type.to_owned());
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
+        let modbus_profile = snapshot.modbus_profiles.iter().find(|profile| {
+            profile.project_id == project_id
+                && profile.application_id == application_id
+                && profile.station_id == station_id
+                && profile.driver_id == driver_id
+        });
+        let manager_target_component_types = manifest
+            .map(|manifest| {
+                crate::niagara_manager_contract::driver_manager_target_component_types(
+                    &manifest.protocol.0,
+                    modbus_profile.map(|profile| &profile.profile),
+                )
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+            })
+            .unwrap_or_default();
         Ok(Some(StationDriverDetails {
             project_id: document.project_id.clone(),
             application_id: document.application_id.clone(),
