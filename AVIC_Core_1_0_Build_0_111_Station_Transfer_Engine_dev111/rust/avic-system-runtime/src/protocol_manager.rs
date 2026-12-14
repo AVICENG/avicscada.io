@@ -7,9 +7,7 @@
 use crate::ipc::IpcEnvelope;
 use crate::{SupervisorError, WorkerSupervisor};
 use avic_engineering_core::bacnet_point_binding_contract::BacnetPointBinding;
-use avic_engineering_core::modbus_mapping_contract::{
-    ModbusMappingContract, ModbusPointMapping,
-};
+use avic_engineering_core::modbus_mapping_contract::{ModbusMappingContract, ModbusPointMapping};
 use avic_engineering_core::station_model::{
     DeviceOrigin, DiscoveryObservation as StationDiscoveryObservation, DriverInstance,
     IdentityEvidence, IdentityField, Point, PointOwner, ProtocolId, TransportBinding,
@@ -594,12 +592,8 @@ pub fn read_station_point(
     driver: &DriverInstance,
     timeout_ms: u32,
 ) -> Result<DiscoveryReply, ProtocolManagerError> {
-    let (manager, request) = point_read_request_for_station_point(
-        protocol,
-        point,
-        driver,
-        timeout_ms,
-    )?;
+    let (manager, request) =
+        point_read_request_for_station_point(protocol, point, driver, timeout_ms)?;
     let timeout = Duration::from_millis(u64::from(timeout_ms));
     read_point(supervisor, manager, worker_id, request, timeout)
 }
@@ -608,7 +602,10 @@ pub fn read_station_point(
 mod tests {
     use super::*;
 
-    fn physical_point(source_binding: String, scalar: avic_engineering_core::station_model::ScalarType) -> Point {
+    fn physical_point(
+        source_binding: String,
+        scalar: avic_engineering_core::station_model::ScalarType,
+    ) -> Point {
         Point {
             id: "point-1".into(),
             name: "Point 1".into(),
@@ -626,7 +623,8 @@ mod tests {
                 device_id: "device-1".into(),
                 source_binding,
             },
-            quality_semantics: avic_engineering_core::station_model::QualitySemantics::ReportedBySource,
+            quality_semantics:
+                avic_engineering_core::station_model::QualitySemantics::ReportedBySource,
         }
     }
 
@@ -655,14 +653,12 @@ mod tests {
             array_index: Some(0),
             data_type: avic_engineering_core::bacnet_point_binding_contract::BacnetDataType::Real,
         };
-        let point = physical_point(binding.encode().unwrap(), avic_engineering_core::station_model::ScalarType::F32);
-        let (manager, request) = point_read_request_for_station_point(
-            "bacnet-ip",
-            &point,
-            &ip_driver(),
-            1_000,
-        )
-        .unwrap();
+        let point = physical_point(
+            binding.encode().unwrap(),
+            avic_engineering_core::station_model::ScalarType::F32,
+        );
+        let (manager, request) =
+            point_read_request_for_station_point("bacnet-ip", &point, &ip_driver(), 1_000).unwrap();
         assert_eq!(manager, ProtocolManagerId::BacnetDevice);
         assert!(matches!(
             request,
@@ -683,11 +679,13 @@ mod tests {
             point_id: "point-1".into(),
             physical: avic_engineering_core::modbus_mapping_contract::PhysicalAddress {
                 unit_id: 7,
-                space: avic_engineering_core::modbus_mapping_contract::RegisterSpace::HoldingRegister,
+                space:
+                    avic_engineering_core::modbus_mapping_contract::RegisterSpace::HoldingRegister,
                 pdu_address: 100,
             },
             value_type: avic_engineering_core::modbus_mapping_contract::ModbusValueType::F32,
-            byte_word_order: avic_engineering_core::modbus_mapping_contract::ByteWordOrder::BigEndian,
+            byte_word_order:
+                avic_engineering_core::modbus_mapping_contract::ByteWordOrder::BigEndian,
             bit_slice: None,
             scale: 1.0,
             offset: 0.0,
@@ -697,13 +695,9 @@ mod tests {
             mapping.encode_source_binding().unwrap(),
             avic_engineering_core::station_model::ScalarType::F32,
         );
-        let (manager, request) = point_read_request_for_station_point(
-            "modbus-tcp",
-            &point,
-            &ip_driver(),
-            1_000,
-        )
-        .unwrap();
+        let (manager, request) =
+            point_read_request_for_station_point("modbus-tcp", &point, &ip_driver(), 1_000)
+                .unwrap();
         assert_eq!(manager, ProtocolManagerId::ModbusTcpDevice);
         assert!(matches!(
             request,
