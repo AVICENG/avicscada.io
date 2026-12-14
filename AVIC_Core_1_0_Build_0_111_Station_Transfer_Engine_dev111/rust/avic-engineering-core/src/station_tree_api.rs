@@ -4,9 +4,7 @@
 //! canonical Project model. It is read-only: mutation, authorization and audit
 //! belong to typed Engineering commands. Runtime telemetry is not projected.
 
-use crate::modbus_profile_contract::{
-    ModbusDriverProfile, ModbusDriverProfileDocument,
-};
+use crate::modbus_profile_contract::{ModbusDriverProfile, ModbusDriverProfileDocument};
 use crate::project_model::{Application, FbdPage, SystemProject};
 use crate::station_model::{
     validate_station_document, Device, DiscoveryObservation, DriverInstance, Network, Point,
@@ -729,7 +727,8 @@ fn build_index_with_web_applications_and_modbus_profiles(
     web_applications: &[(WebApplicationDocument, PageValidationContext)],
     modbus_profiles: &[ModbusDriverProfileDocument],
 ) -> Result<TreeIndex, TreeError> {
-    let mut index = build_index_with_web_applications(project, station_documents, web_applications)?;
+    let mut index =
+        build_index_with_web_applications(project, station_documents, web_applications)?;
     index.add_modbus_profiles(project, station_documents, modbus_profiles)?;
     index.finish();
     Ok(index)
@@ -854,7 +853,11 @@ pub fn children_with_station_web_applications_and_modbus_profiles(
     if !index.nodes.contains_key(&query.parent_id) {
         return Err(TreeError::UnknownNode(query.parent_id.clone()));
     }
-    let ids = index.children.get(&query.parent_id).cloned().unwrap_or_default();
+    let ids = index
+        .children
+        .get(&query.parent_id)
+        .cloned()
+        .unwrap_or_default();
     let total = ids.len();
     let nodes = ids
         .iter()
@@ -1118,17 +1121,17 @@ pub fn breadcrumbs_with_station_resources(
 mod tests {
     use super::*;
     use crate::{
+        modbus_mapping_contract::RegisterSpace,
+        modbus_profile_contract::{
+            ModbusDriverProfile, ModbusDriverProfileDocument, ModbusRegisterRange,
+            MODBUS_PROFILE_SCHEMA_VERSION,
+        },
         project_model::{ApplicationKind, ExecutionTarget},
         station_model::{
             Device, DiscoveryObservation, DriverInstance, DriverManifest, IdentityEvidence,
             Network, NetworkKind, Point, PointAccess, PointDirection, PointOwner, PointValueType,
             ProtocolId, QualitySemantics, ScalarType, TransportBinding, TransportKind,
             UnitDimension,
-        },
-        modbus_mapping_contract::RegisterSpace,
-        modbus_profile_contract::{
-            ModbusDriverProfile, ModbusDriverProfileDocument, ModbusRegisterRange,
-            MODBUS_PROFILE_SCHEMA_VERSION,
         },
         tree_api::{TreeQuery, DEFAULT_PAGE_SIZE},
         FbdGraph,
