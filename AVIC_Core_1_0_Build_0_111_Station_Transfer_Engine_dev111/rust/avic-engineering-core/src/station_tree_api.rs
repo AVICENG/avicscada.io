@@ -1810,7 +1810,19 @@ mod tests {
         )
         .unwrap();
         assert!(children.nodes.iter().any(|node| node.kind == TreeNodeKind::BacnetNetwork));
-        assert!(children.nodes.iter().any(|node| node.kind == TreeNodeKind::BacnetDeviceFolder));
+
+        let network_children = children_with_station_and_web_applications(
+            &project,
+            &[station.clone()],
+            &[],
+            &TreeQuery {
+                parent_id: format!("{driver_id}/bacnet-network"),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert!(network_children.nodes.iter().any(|node| node.kind == TreeNodeKind::BacnetDeviceFolder));
 
         let device_folder = format!("{driver_id}/bacnet-network/devices");
         let devices = children_with_station_and_web_applications(
@@ -1875,10 +1887,20 @@ mod tests {
         )
         .unwrap();
         assert!(children.nodes.iter().any(|node| node.kind == TreeNodeKind::SnmpNetwork));
-        assert!(children.nodes.iter().any(|node| node.kind == TreeNodeKind::SnmpDeviceFolder));
-        assert!(children.nodes.iter().any(|node| {
-            node.kind == TreeNodeKind::SnmpProfile && node.display_name == "SNMP Profile"
-        }));
+        let network_children = children_with_station_web_applications_and_protocol_profiles(
+            &project,
+            &[station.clone()],
+            &[],
+            &[],
+            &[profile.clone()],
+            &TreeQuery {
+                parent_id: format!("{driver_id}/snmp-network"),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert!(network_children.nodes.iter().any(|node| node.kind == TreeNodeKind::SnmpDeviceFolder));
 
         let profile_id = format!("{driver_id}/snmp-network/snmp-profile");
         let profile_children = children_with_station_web_applications_and_protocol_profiles(
