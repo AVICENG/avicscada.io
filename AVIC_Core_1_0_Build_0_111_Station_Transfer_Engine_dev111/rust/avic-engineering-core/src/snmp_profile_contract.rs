@@ -139,7 +139,9 @@ fn valid_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
         && value.is_ascii()
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-/".contains(&b))
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-/".contains(&b))
 }
 
 fn valid_oid(value: &str) -> bool {
@@ -148,11 +150,21 @@ fn valid_oid(value: &str) -> bool {
     }
     let body = value.strip_prefix('.').unwrap_or(value);
     let mut parts = body.split('.');
-    let Some(first) = parts.next() else { return false };
-    let Some(second) = parts.next() else { return false };
-    let Ok(a) = first.parse::<u32>() else { return false };
-    let Ok(b) = second.parse::<u32>() else { return false };
-    if a > 2 || (a < 2 && b > 39) { return false; }
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    let Some(second) = parts.next() else {
+        return false;
+    };
+    let Ok(a) = first.parse::<u32>() else {
+        return false;
+    };
+    let Ok(b) = second.parse::<u32>() else {
+        return false;
+    };
+    if a > 2 || (a < 2 && b > 39) {
+        return false;
+    }
     parts.all(|part| !part.is_empty() && part.parse::<u32>().is_ok())
 }
 
@@ -173,51 +185,84 @@ impl SnmpDriverProfileDocument {
         {
             return Err(SnmpProfileError::InvalidIdentity);
         }
-        if !valid_id(&self.project_id) || !valid_id(&self.application_id)
-            || !valid_id(&self.station_id) || !valid_id(&self.driver_id)
+        if !valid_id(&self.project_id)
+            || !valid_id(&self.application_id)
+            || !valid_id(&self.station_id)
+            || !valid_id(&self.driver_id)
         {
             return Err(SnmpProfileError::InvalidIdentity);
         }
         if self.driver_revision == 0 || self.revision == 0 {
             return Err(SnmpProfileError::InvalidRevision);
         }
-        let station = station_document.stations.iter()
+        let station = station_document
+            .stations
+            .iter()
             .find(|station| station.id == station_id)
             .ok_or(SnmpProfileError::DriverNotFound)?;
-        let driver = station.networks.iter().flat_map(|network| network.drivers.iter())
+        let driver = station
+            .networks
+            .iter()
+            .flat_map(|network| network.drivers.iter())
             .find(|driver| driver.id == self.driver_id)
             .ok_or(SnmpProfileError::DriverNotFound)?;
         if driver.revision != self.driver_revision {
             return Err(SnmpProfileError::DriverRevisionMismatch);
         }
-        let manifest = station_document.driver_catalog.iter().find(|manifest| {
-            manifest.id == driver.manifest_id && manifest.version == driver.manifest_version
-        }).ok_or(SnmpProfileError::WrongProtocol)?;
+        let manifest = station_document
+            .driver_catalog
+            .iter()
+            .find(|manifest| {
+                manifest.id == driver.manifest_id && manifest.version == driver.manifest_version
+            })
+            .ok_or(SnmpProfileError::WrongProtocol)?;
         if !manifest.protocol.0.eq_ignore_ascii_case("snmp") {
             return Err(SnmpProfileError::WrongProtocol);
         }
-        if self.targets.len() > MAX_SNMP_DEVICES { return Err(SnmpProfileError::TooManyDevices); }
-        if self.point_bindings.len() > MAX_SNMP_POINTS { return Err(SnmpProfileError::TooManyPoints); }
+        if self.targets.len() > MAX_SNMP_DEVICES {
+            return Err(SnmpProfileError::TooManyDevices);
+        }
+        if self.point_bindings.len() > MAX_SNMP_POINTS {
+            return Err(SnmpProfileError::TooManyPoints);
+        }
 
         let mut target_ids = BTreeSet::new();
         for target in &self.targets {
-            if !valid_id(&target.id) { return Err(SnmpProfileError::InvalidId(target.id.clone())); }
-            if !target_ids.insert(target.id.as_str()) { return Err(SnmpProfileError::DuplicateId(target.id.clone())); }
+            if !valid_id(&target.id) {
+                return Err(SnmpProfileError::InvalidId(target.id.clone()));
+            }
+            if !target_ids.insert(target.id.as_str()) {
+                return Err(SnmpProfileError::DuplicateId(target.id.clone()));
+            }
             if target.name.trim().is_empty() || target.name.len() > 256 {
                 return Err(SnmpProfileError::InvalidName(target.id.clone()));
             }
-            if target.host.trim().is_empty() || target.host.len() > 253 || target.port == 0
-                || target.timeout_ms == 0 || target.timeout_ms > 120_000 || target.retries > 10
-            { return Err(SnmpProfileError::InvalidTarget(target.id.clone())); }
+            if target.host.trim().is_empty()
+                || target.host.len() > 253
+                || target.port == 0
+                || target.timeout_ms == 0
+                || target.timeout_ms > 120_000
+                || target.retries > 10
+            {
+                return Err(SnmpProfileError::InvalidTarget(target.id.clone()));
+            }
             match target.version {
                 SnmpVersion::V1 | SnmpVersion::V2c => {
                     let Some(secret) = &target.community_secret else {
-                        return Err(SnmpProfileError::InvalidCredentialReference(target.id.clone()));
+                        return Err(SnmpProfileError::InvalidCredentialReference(
+                            target.id.clone(),
+                        ));
                     };
-                    if !valid_id(&secret.secret_ref) || target.v3_user.is_some()
-                        || target.v3_security_level.is_some() || target.v3_auth_secret.is_some()
+                    if !valid_id(&secret.secret_ref)
+                        || target.v3_user.is_some()
+                        || target.v3_security_level.is_some()
+                        || target.v3_auth_secret.is_some()
                         || target.v3_priv_secret.is_some()
-                    { return Err(SnmpProfileError::InvalidCredentialReference(target.id.clone())); }
+                    {
+                        return Err(SnmpProfileError::InvalidCredentialReference(
+                            target.id.clone(),
+                        ));
+                    }
                 }
                 SnmpVersion::V3 => {
                     let Some(user) = &target.v3_user else {
@@ -226,16 +271,31 @@ impl SnmpDriverProfileDocument {
                     let Some(level) = target.v3_security_level else {
                         return Err(SnmpProfileError::InvalidCredentialReference(target.id.clone()));
                     };
-                    if user.trim().is_empty() || user.len() > 128 || target.community_secret.is_some() {
-                        return Err(SnmpProfileError::InvalidCredentialReference(target.id.clone()));
+                    if user.trim().is_empty()
+                        || user.len() > 128
+                        || target.community_secret.is_some()
+                    {
+                        return Err(SnmpProfileError::InvalidCredentialReference(
+                            target.id.clone(),
+                        ));
                     }
                     let auth_required = !matches!(level, SnmpSecurityLevel::NoAuthNoPriv);
                     let priv_required = matches!(level, SnmpSecurityLevel::AuthPriv);
                     if auth_required != target.v3_auth_secret.is_some()
                         || priv_required != target.v3_priv_secret.is_some()
-                        || target.v3_auth_secret.as_ref().is_some_and(|x| !valid_id(&x.secret_ref))
-                        || target.v3_priv_secret.as_ref().is_some_and(|x| !valid_id(&x.secret_ref))
-                    { return Err(SnmpProfileError::InvalidCredentialReference(target.id.clone())); }
+                        || target
+                            .v3_auth_secret
+                            .as_ref()
+                            .is_some_and(|x| !valid_id(&x.secret_ref))
+                        || target
+                            .v3_priv_secret
+                            .as_ref()
+                            .is_some_and(|x| !valid_id(&x.secret_ref))
+                    {
+                        return Err(SnmpProfileError::InvalidCredentialReference(
+                            target.id.clone(),
+                        ));
+                    }
                 }
             }
         }
@@ -243,20 +303,33 @@ impl SnmpDriverProfileDocument {
         let mut binding_ids = BTreeSet::new();
         let mut point_ids = BTreeSet::new();
         for binding in &self.point_bindings {
-            if !valid_id(&binding.id) { return Err(SnmpProfileError::InvalidId(binding.id.clone())); }
-            if !binding_ids.insert(binding.id.as_str()) { return Err(SnmpProfileError::DuplicateId(binding.id.clone())); }
-            if !valid_oid(&binding.oid) { return Err(SnmpProfileError::InvalidOid(binding.id.clone())); }
+            if !valid_id(&binding.id) {
+                return Err(SnmpProfileError::InvalidId(binding.id.clone()));
+            }
+            if !binding_ids.insert(binding.id.as_str()) {
+                return Err(SnmpProfileError::DuplicateId(binding.id.clone()));
+            }
+            if !valid_oid(&binding.oid) {
+                return Err(SnmpProfileError::InvalidOid(binding.id.clone()));
+            }
             if binding.poll_interval_ms == 0 || binding.poll_interval_ms > 86_400_000 {
                 return Err(SnmpProfileError::InvalidPollInterval(binding.id.clone()));
             }
             if !point_ids.insert(binding.point_id.as_str()) {
                 return Err(SnmpProfileError::DuplicatePoint(binding.point_id.clone()));
             }
-            let point = station.points.iter().find(|point| point.id == binding.point_id)
+            let point = station
+                .points
+                .iter()
+                .find(|point| point.id == binding.point_id)
                 .ok_or_else(|| SnmpProfileError::UnknownPoint(binding.point_id.clone()))?;
             match &point.owner {
                 PointOwner::Physical { driver_id, .. } if driver_id == &self.driver_id => {}
-                _ => return Err(SnmpProfileError::PointOwnedByDifferentDriver(binding.point_id.clone())),
+                _ => {
+                    return Err(SnmpProfileError::PointOwnedByDifferentDriver(
+                        binding.point_id.clone(),
+                    ))
+                }
             }
         }
 
