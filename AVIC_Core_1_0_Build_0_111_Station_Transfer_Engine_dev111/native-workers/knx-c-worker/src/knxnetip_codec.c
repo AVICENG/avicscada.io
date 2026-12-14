@@ -86,6 +86,45 @@ avic_knx_status avic_knx_connect_request_encode(const uint8_t local_ip[4], uint1
     return avic_knxnetip_encode(0x0205u, body, sizeof(body), output, capacity, written);
 }
 
+avic_knx_status avic_knx_search_response_decode(const uint8_t *datagram, size_t length,
+                                                 avic_knx_search_response *response)
+{
+    avic_knxnetip_view packet;
+    avic_knx_status status;
+    const uint8_t *body;
+    size_t dib_offset;
+    uint8_t dib_length;
+    if (response == NULL) return AVIC_KNX_INVALID_ARGUMENT;
+    status = avic_knxnetip_decode(datagram, length, &packet);
+    if (status != AVIC_KNX_OK) return status;
+    if (packet.service_type != 0x0202u) return AVIC_KNX_UNSUPPORTED_SERVICE;
+    /* HPAI (8 bytes) followed by the mandatory Device Information DIB. */
+    if (packet.body_length < 62u) return AVIC_KNX_LENGTH_MISMATCH;
+    body = packet.body;
+    if (body[0] != 8u || (body[1] != 1u && body[1] != 2u))
+        return AVIC_KNX_BAD_HEADER_LENGTH;
+    dib_offset = 8u;
+    dib_length = body[dib_offset];
+    if (dib_length < 54u || body[dib_offset + 1u] != 1u ||
+        packet.body_length < dib_offset + dib_length)
+        return AVIC_KNX_LENGTH_MISMATCH;
+    response->control_endpoint.host_protocol = body[1];
+    memcpy(response->control_endpoint.address, body + 2u, 4u);
+    response->control_endpoint.port = (uint16_t)(((uint16_t)body[6] << 8) | body[7]);
+    response->medium = body[dib_offset + 2u];
+    response->status = body[dib_offset + 3u];
+    response->individual_address = (uint16_t)(((uint16_t)body[dib_offset + 4u] << 8)
+        | body[dib_offset + 5u]);
+    response->project_installation_id = (uint16_t)(((uint16_t)body[dib_offset + 6u] << 8)
+        | body[dib_offset + 7u]);
+    memcpy(response->serial_number, body + dib_offset + 8u, 6u);
+    memcpy(response->routing_multicast_address, body + dib_offset + 14u, 4u);
+    memcpy(response->mac_address, body + dib_offset + 18u, 6u);
+    memcpy(response->friendly_name, body + dib_offset + 24u, 30u);
+    response->friendly_name[30] = '\0';
+    return AVIC_KNX_OK;
+}
+
 avic_knx_status avic_knx_connect_response_decode(const uint8_t *datagram, size_t length,
                                                   avic_knx_connect_response *response)
 {
