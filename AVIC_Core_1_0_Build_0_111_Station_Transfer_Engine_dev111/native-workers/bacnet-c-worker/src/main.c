@@ -359,19 +359,24 @@ static json_t *make_bacnet_discovery_observation(
     uint64_t observed_at_unix_ms)
 {
     char observation_id[37];
-    char vendor_value[16];
+    char vendor_value[16], object_identifier[24];
     if (!make_uuid(observation_id)) return NULL;
     int vendor_length = snprintf(vendor_value, sizeof(vendor_value), "%u",
         (unsigned)entry->vendor_id);
-    if (vendor_length < 0 || (size_t)vendor_length >= sizeof(vendor_value)) return NULL;
+    int object_length = snprintf(object_identifier, sizeof(object_identifier), "device:%u",
+        (unsigned)entry->device_instance);
+    if (vendor_length < 0 || (size_t)vendor_length >= sizeof(vendor_value) ||
+        object_length < 0 || (size_t)object_length >= sizeof(object_identifier)) return NULL;
 
     json_t *observation = json_object();
     json_t *evidence = json_array();
     json_t *vendor_evidence = json_object();
-    if (!observation || !evidence || !vendor_evidence) {
+    json_t *object_evidence = json_object();
+    if (!observation || !evidence || !vendor_evidence || !object_evidence) {
         if (observation) json_decref(observation);
         if (evidence) json_decref(evidence);
         if (vendor_evidence) json_decref(vendor_evidence);
+        if (object_evidence) json_decref(object_evidence);
         return NULL;
     }
 
@@ -384,6 +389,15 @@ static json_t *make_bacnet_discovery_observation(
             json_string("bacnet.i_am")) == 0;
     if (ok) ok = json_array_append(evidence, vendor_evidence) == 0;
     json_decref(vendor_evidence);
+    int object_ok =
+        json_object_set_new(object_evidence, "id", json_string("bacnet.object_identifier")) == 0
+        && json_object_set_new(object_evidence, "field",
+            json_string("object_identifier")) == 0
+        && json_object_set_new(object_evidence, "value", json_string(object_identifier)) == 0
+        && json_object_set_new(object_evidence, "source",
+            json_string("bacnet.i_am")) == 0;
+    if (ok && object_ok) ok = json_array_append(evidence, object_evidence) == 0;
+    json_decref(object_evidence);
 
     if (ok) {
         ok =
