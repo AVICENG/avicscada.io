@@ -140,27 +140,17 @@ const BACNET_DEVICE_COLUMNS: &[ManagerColumnSpec] = &[
 ];
 
 const BACNET_POINT_COLUMNS: &[ManagerColumnSpec] = &[
-    ManagerColumnSpec {
-        field_key: "path",
-    },
-    ManagerColumnSpec {
-        field_key: "name",
-    },
-    ManagerColumnSpec {
-        field_key: "type",
-    },
-    ManagerColumnSpec {
-        field_key: "value",
-    },
+    ManagerColumnSpec { field_key: "path" },
+    ManagerColumnSpec { field_key: "name" },
+    ManagerColumnSpec { field_key: "type" },
+    ManagerColumnSpec { field_key: "value" },
     ManagerColumnSpec {
         field_key: "object_id",
     },
     ManagerColumnSpec {
         field_key: "property",
     },
-    ManagerColumnSpec {
-        field_key: "index",
-    },
+    ManagerColumnSpec { field_key: "index" },
     ManagerColumnSpec {
         field_key: "tuning_policy",
     },
@@ -197,18 +187,10 @@ const BACNET_POINT_COLUMNS: &[ManagerColumnSpec] = &[
 ];
 
 const MODBUS_POINT_COLUMNS: &[ManagerColumnSpec] = &[
-    ManagerColumnSpec {
-        field_key: "path",
-    },
-    ManagerColumnSpec {
-        field_key: "name",
-    },
-    ManagerColumnSpec {
-        field_key: "type",
-    },
-    ManagerColumnSpec {
-        field_key: "value",
-    },
+    ManagerColumnSpec { field_key: "path" },
+    ManagerColumnSpec { field_key: "name" },
+    ManagerColumnSpec { field_key: "type" },
+    ManagerColumnSpec { field_key: "value" },
     ManagerColumnSpec {
         field_key: "poll_frequency",
     },
