@@ -1189,13 +1189,7 @@ fn attach_niagara_extensions(node: &mut TreeNode, component_type_id: &str) {
                 .push(manager.avic_manager_id.to_owned());
         }
     }
-    for operation in avic_registry.operation_names_for_protocol(
-        avic_registry
-            .managers_for_target(component_type_id)
-            .first()
-            .map(|manager| manager.protocol_id)
-            .unwrap_or_default(),
-    ) {
+    for operation in avic_registry.operation_names_for_target(component_type_id) {
         if !node.avic_manager_operations.iter().any(|existing| existing == operation) {
             node.avic_manager_operations.push(operation.to_owned());
         }
