@@ -293,6 +293,7 @@ pub enum IdentityField {
     ObjectListCount,
     ProtocolServicesSupported,
     ApplicationSoftwareVersion,
+    CharacterSet,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
