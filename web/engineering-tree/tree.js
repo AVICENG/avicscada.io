@@ -531,7 +531,7 @@ async function importBacnetHistoryFromManager(managerNode,form,notice) {
     "/api/v1/projects/"+encodeURIComponent(context.projectId)
       +"/applications/"+encodeURIComponent(context.appId)
       +"/stations/"+encodeURIComponent(context.stationId)
-      +"/drivers/"+encodeURIComponent(context.driverId)+"/history/import",
+      +"/drivers/"+encodeURIComponent(context.driverId)+"/history/read-range",
     {device_instance:context.deviceInstance,object_type:objectType,
       object_instance:objectInstance,first_sequence:firstSequence,count}
   );
@@ -610,7 +610,7 @@ function addBacnetManagerDetails(node,host) {
     const learned=state.bacnetPointLearnResults.get(node.node_id);
     if(learned) addBacnetPointLearnTable(node,host,learned);
   } else if(node.node_id.endsWith("/manager/bacnet-history-import")) {
-    note.textContent="Trend Log Import читает BACnet Log_Buffer через ReadRange по sequence number. Запрос ограничен 512 записями за страницу; результат пока показывается как импортируемая выборка.";
+    note.textContent="ReadRange читает BACnet Log_Buffer по sequence number. Результат показывается как проверочная выборка; запись в долговременный Station History Archive пока не подключена.";
     const form=document.createElement("form");form.className="manager-command-form";
     const fields=[
       ["object_type","BACnet Object Type","select"],
@@ -634,12 +634,12 @@ function addBacnetManagerDetails(node,host) {
       }
       wrap.append(control);form.append(wrap);
     }
-    const button=document.createElement("button");button.type="submit";button.className="discovery-action";button.textContent="Import Trend Log page";
+    const button=document.createElement("button");button.type="submit";button.className="discovery-action";button.textContent="Read Trend Log page";
     form.append(button);host.append(note,form);
     form.addEventListener("submit",async event=>{
       event.preventDefault();button.disabled=true;button.textContent="ReadRange…";
       try { await importBacnetHistoryFromManager(node,form,note); }
-      catch(error) { if(!isAbortError(error)) {note.textContent="History Import failed: "+error.message;setStatus("BACnet History: "+error.message);} }
+      catch(error) { if(!isAbortError(error)) {note.textContent="History ReadRange failed: "+error.message;setStatus("BACnet History: "+error.message);} }
       finally {button.disabled=false;button.textContent="Import Trend Log page";}
     });
     const cached=state.bacnetHistoryResults.get(node.node_id);
@@ -661,7 +661,7 @@ function showContextMenu(node,row,x,y) {
     addAction("Обнаружить BACnet устройства",()=>discoverBacnetFromManager(node).catch(error=>setStatus("BACnet Discovery: "+error.message)));
   }
   if(node.kind==="bacnet_manager" && node.node_id.endsWith("/manager/bacnet-history-import")) {
-    addAction("Import BACnet Trend Log",()=>{
+    addAction("Read BACnet Trend Log",()=>{
       const form=$("detail-content").querySelector("form.manager-command-form");
       const note=$("detail-content").querySelector(".notice");
       return form&&note?importBacnetHistoryFromManager(node,form,note):Promise.reject(new Error("History form unavailable"));
