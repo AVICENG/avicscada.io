@@ -1978,7 +1978,7 @@ static json_t *do_discover_point_properties(
             avic_bacnet_property_metadata_find((uint32_t)type_value,
                 (uint32_t)property_id);
         if (!property_metadata) continue;
-        json_t *metadata_row = json_pack("{s:s,s:i,s:s,s:b,s:b,s:b,s:s,s:i,s:b}",
+        json_t *metadata_row = json_pack("{s:s,s:i,s:s,s:b,s:b,s:b,s:s,s:i,s:b,s:s,s:i}",
             "name", property_metadata->name,
             "asn_type", property_metadata->asn_type,
             "niagara_type", property_metadata->type,
@@ -1987,7 +1987,9 @@ static json_t *do_discover_point_properties(
             "facet", property_metadata->facet != 0u,
             "facet_control", property_metadata->facet_control,
             "array_size", property_metadata->array_size,
-            "is_array", property_metadata->asn_type == -2);
+            "is_array", property_metadata->asn_type == -2,
+            "bit_string_name", property_metadata->bit_string_name,
+            "priority", property_metadata->priority);
         if (!metadata_row ||
             json_object_set_new(record, "property_metadata", metadata_row) != 0) {
             if (metadata_row) json_decref(metadata_row);
