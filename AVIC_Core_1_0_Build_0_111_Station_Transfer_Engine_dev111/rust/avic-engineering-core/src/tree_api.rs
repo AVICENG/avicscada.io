@@ -311,6 +311,7 @@ fn node(
         parent_id,
         kind,
         device_origin: None,
+        protocol_address: None,
         display_name,
         has_children,
         object_revision,
