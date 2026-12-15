@@ -167,9 +167,16 @@ static int read_frame(json_t **out) {
 }
 static int write_frame(json_t *value) {
     char *body = json_dumps(value, JSON_COMPACT | JSON_ENSURE_ASCII);
-    if (!body) return 0;
+    if (!body) {
+        fprintf(stderr, "BACnet C Worker: unable to serialize IPC response JSON\\n");
+        return 0;
+    }
     size_t n = strlen(body);
-    if (!n || n > MAX_FRAME) { free(body); return 0; }
+    if (!n || n > MAX_FRAME) {
+        fprintf(stderr, "BACnet C Worker: IPC response frame size %zu is invalid\\n", n);
+        free(body);
+        return 0;
+    }
     uint8_t h[4] = {(uint8_t)(n >> 24), (uint8_t)(n >> 16), (uint8_t)(n >> 8), (uint8_t)n};
     int ok = write_exact(stdout, h, 4) && write_exact(stdout, (const uint8_t *)body, n);
     free(body);
@@ -1100,10 +1107,21 @@ static int process(worker_t *w,json_t *r) {
     else if(!strcmp(kind,"shutdown"))out=error_payload("STOP_ACK_REQUIRED","Legacy uncorrelated shutdown is forbidden; use STOP v1");
     else if(!strcmp(kind,"write")||!strcmp(kind,"write_point"))out=error_payload("WRITE_DISABLED","BACnet C Worker v1 is read-only");
     else out=error_payload("UNKNOWN_COMMAND","Unsupported IPC command");
-    if (!out) return 0;
+    if (!out) {
+        fprintf(stderr, "BACnet C Worker: command %s produced no response payload\\n", kind);
+        return 0;
+    }
     json_t *reply = response(w, r, out_kind, out);
-    if (!reply) return 0;
-    int ok=write_frame(reply);json_decref(reply);return ok;
+    if (!reply) {
+        fprintf(stderr, "BACnet C Worker: command %s could not construct correlated response\\n", kind);
+        return 0;
+    }
+    int ok = write_frame(reply);
+    json_decref(reply);
+    if (!ok) {
+        fprintf(stderr, "BACnet C Worker: command %s could not write correlated response\\n", kind);
+    }
+    return ok;
 }
 int main(int argc,char **argv) {
     (void)argv;if(argc!=1)return 64;
