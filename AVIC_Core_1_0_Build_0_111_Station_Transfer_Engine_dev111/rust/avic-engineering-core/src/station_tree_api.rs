@@ -15,6 +15,8 @@ use crate::tree_api::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+// Keep the canonical projection inputs together so driver nodes are built
+// from one consistent Station/Network context.
 struct DriverTreeContext<'a> {
     project: &'a SystemProject,
     app: &'a Application,
