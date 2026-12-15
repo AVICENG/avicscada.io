@@ -2280,10 +2280,14 @@ impl HostControlRequest {
                     .all(|key| payload.contains_key(*key)) =>
             {
                 let identifier = |key: &str| {
-                    payload.get(key).and_then(Value::as_str)
-                        .filter(|value| !value.trim().is_empty()
-                            && value.len() <= 128
-                            && value.bytes().all(|byte| byte.is_ascii_graphic()))
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
                         .map(str::to_owned)
                         .ok_or(HostControlError::InvalidPayload)
                 };
