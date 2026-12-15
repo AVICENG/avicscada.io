@@ -1886,6 +1886,91 @@ mod tests {
         }
     }
 
+    struct FakeBacnetDiscoveryHostClient;
+
+    impl HostControlRequestClient for FakeBacnetDiscoveryHostClient {
+        fn request(&self, body: Vec<u8>, _timeout: Duration) -> io::Result<Vec<u8>> {
+            let request: serde_json::Value = serde_json::from_slice(&body)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            let probe = request
+                .pointer("/payload/probe")
+                .and_then(serde_json::Value::as_object);
+            let valid_probe = probe.is_some_and(|probe| {
+                probe.len() == 4
+                    && probe.get("low_device_instance").and_then(serde_json::Value::as_u64)
+                        == Some(0)
+                    && probe.get("high_device_instance").and_then(serde_json::Value::as_u64)
+                        == Some(4_194_303)
+                    && probe.get("timeout_ms").and_then(serde_json::Value::as_u64)
+                        == Some(1_000)
+                    && probe.get("max_devices").and_then(serde_json::Value::as_u64)
+                        == Some(32)
+            });
+            if request.get("operation").and_then(serde_json::Value::as_str)
+                != Some("discover_driver_instance")
+                || !valid_probe
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unexpected BACnet Supervisor discovery request",
+                ));
+            }
+            let request_id = request
+                .get("request_id")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing request_id"))?;
+            serde_json::to_vec(&serde_json::json!({
+                "contract": HOST_CONTROL_CONTRACT,
+                "version": HOST_CONTROL_MUTATION_VERSION,
+                "request_id": request_id,
+                "ok": true,
+                "result": {
+                    "worker_id": "bacnet-worker-0001",
+                    "runtime_generation": 12,
+                    "observations": [{
+                        "id": "bacnet-observation-1",
+                        "source_driver_id": "driver-bacnet",
+                        "protocol": "bacnet",
+                        "protocol_address": "192.0.2.10/device/1234",
+                        "origin": "unknown",
+                        "observed_at_unix_ms": 1800000000000u64,
+                        "confidence_basis_points": 5000,
+                        "identity_evidence": []
+                    }]
+                }
+            }))
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+        }
+    }
+
+    #[test]
+    fn bacnet_device_manager_discovery_uses_existing_supervisor_and_c_worker_path() {
+        let (worker_id, generation, observations) = request_supervisor_discovery(
+            SupervisorDiscoveryRequest {
+                client: Arc::new(FakeBacnetDiscoveryHostClient),
+                installation_id: "install-a".into(),
+                project_id: "site-a".into(),
+                station_id: "station-a".into(),
+                driver_instance_id: "driver-bacnet".into(),
+                probe: serde_json::json!({
+                    "low_device_instance": 0,
+                    "high_device_instance": 4_194_303,
+                    "timeout_ms": 1_000,
+                    "max_devices": 32
+                }),
+                request_id: "bacnet-manager-discover-001".into(),
+                expected_protocol: "bacnet".into(),
+            },
+        )
+        .expect("BACnet discovery result from the existing Supervisor path");
+
+        assert_eq!(worker_id, "bacnet-worker-0001");
+        assert_eq!(generation, 12);
+        assert_eq!(observations.len(), 1);
+        assert_eq!(observations[0].protocol.0, "bacnet");
+        assert_eq!(observations[0].source_driver_id, "driver-bacnet");
+    }
+
     fn authorized(router: Router) -> Router {
         let principal = EngineeringPrincipal::new(
             "test-engineer",
