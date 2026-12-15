@@ -905,7 +905,7 @@ mod tests {
         let driver = children
             .nodes
             .iter()
-            .find(|node| node.kind == TreeNodeKind::Driver)
+            .find(|node| node.kind == TreeNodeKind::DriverInstance)
             .expect("BACnet network must expose its canonical Driver node");
         let driver_children = children_with_station_resources(
             &project,
