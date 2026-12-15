@@ -294,6 +294,7 @@ pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDisc
 pub const BACNET_PROPERTY_DESCRIPTION: u32 = 28;
 pub const BACNET_PROPERTY_PRESENT_VALUE: u32 = 85;
 pub const BACNET_PROPERTY_EXCEPTION_SCHEDULE: u32 = 38;
+pub const BACNET_PROPERTY_LIST_OF_OBJECT_PROPERTY_REFERENCES: u32 = 54;
 pub const BACNET_PROPERTY_WEEKLY_SCHEDULE: u32 = 123;
 pub const BACNET_PROPERTY_LOG_BUFFER: u32 = 131;
 pub const BACNET_OBJECT_TYPE_TREND_LOG: u32 = 20;
@@ -308,14 +309,13 @@ pub fn schedule_discovery_property_ids(object_type: u32, protocol_revision: u32)
     const DESCRIPTION_ONLY: &[u32] = &[BACNET_PROPERTY_DESCRIPTION];
     const SCHEDULE_PRE_V4: &[u32] = &[
         BACNET_PROPERTY_PRESENT_VALUE,
-        BACNET_PROPERTY_WEEKLY_SCHEDULE,
-        BACNET_PROPERTY_EXCEPTION_SCHEDULE,
+        BACNET_PROPERTY_LIST_OF_OBJECT_PROPERTY_REFERENCES,
         BACNET_PROPERTY_DESCRIPTION,
     ];
     const SCHEDULE_V4_PLUS: &[u32] = &[
         BACNET_PROPERTY_SCHEDULE_DEFAULT,
         BACNET_PROPERTY_PRESENT_VALUE,
-        BACNET_PROPERTY_WEEKLY_SCHEDULE,
+        BACNET_PROPERTY_LIST_OF_OBJECT_PROPERTY_REFERENCES,
         BACNET_PROPERTY_DESCRIPTION,
     ];
 
@@ -469,8 +469,7 @@ impl BacnetPropertyInfo {
 pub fn schedule_type_probe_property_ids(protocol_revision: u32) -> &'static [u32] {
     const PRE_V4: &[u32] = &[
         BACNET_PROPERTY_PRESENT_VALUE,
-        BACNET_PROPERTY_WEEKLY_SCHEDULE,
-        BACNET_PROPERTY_EXCEPTION_SCHEDULE,
+        BACNET_PROPERTY_LIST_OF_OBJECT_PROPERTY_REFERENCES,
     ];
     const V4_PLUS: &[u32] = &[
         BACNET_PROPERTY_SCHEDULE_DEFAULT,
@@ -481,6 +480,29 @@ pub fn schedule_type_probe_property_ids(protocol_revision: u32) -> &'static [u32
         V4_PLUS
     } else {
         PRE_V4
+    }
+}
+
+/// Niagara's schedule type inference reads Weekly_Schedule indices 1..7,
+/// then Exception_Schedule index 0 for its element count and indices 1..N.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScheduleDetailReadPlan {
+    pub weekly_schedule_property_id: u32,
+    pub weekly_schedule_first_index: u32,
+    pub weekly_schedule_last_index: u32,
+    pub exception_schedule_property_id: u32,
+    pub exception_schedule_count_index: u32,
+    pub exception_schedule_first_index: u32,
+}
+
+pub const fn schedule_detail_read_plan() -> ScheduleDetailReadPlan {
+    ScheduleDetailReadPlan {
+        weekly_schedule_property_id: BACNET_PROPERTY_WEEKLY_SCHEDULE,
+        weekly_schedule_first_index: 1,
+        weekly_schedule_last_index: 7,
+        exception_schedule_property_id: BACNET_PROPERTY_EXCEPTION_SCHEDULE,
+        exception_schedule_count_index: 0,
+        exception_schedule_first_index: 1,
     }
 }
 
@@ -819,11 +841,11 @@ mod tests {
     fn schedule_import_property_selection_matches_niagara_revision_rules() {
         assert_eq!(
             schedule_discovery_property_ids(BACNET_OBJECT_TYPE_SCHEDULE, 3),
-            &[85, 123, 38, 28]
+            &[85, 54, 28]
         );
         assert_eq!(
             schedule_discovery_property_ids(BACNET_OBJECT_TYPE_SCHEDULE, 4),
-            &[174, 85, 123, 38, 28]
+            &[174, 85, 54, 28]
         );
         assert_eq!(
             schedule_discovery_property_ids(BACNET_OBJECT_TYPE_CALENDAR, 4),
@@ -834,8 +856,8 @@ mod tests {
 
     #[test]
     fn schedule_type_probe_order_matches_niagara_import_job() {
-        assert_eq!(schedule_type_probe_property_ids(3), &[85, 123, 38]);
-        assert_eq!(schedule_type_probe_property_ids(4), &[174, 85, 123, 38]);
+        assert_eq!(schedule_type_probe_property_ids(3), &[85, 54]);
+        assert_eq!(schedule_type_probe_property_ids(4), &[174, 85, 54]);
     }
 
     #[test]
