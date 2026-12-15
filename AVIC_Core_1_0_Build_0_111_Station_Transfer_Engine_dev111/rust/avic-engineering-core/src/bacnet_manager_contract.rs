@@ -373,41 +373,43 @@ pub struct BacnetPropertyInfo {
     pub priority: u8,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetPropertyInfoFields {
+    pub property_id: u32,
+    pub name: String,
+    pub asn_type: i32,
+    pub required: bool,
+    pub extensible: bool,
+    pub facet: bool,
+    pub declared_type: Option<String>,
+    pub bit_string_name: Option<String>,
+    pub fixed_array_size: Option<u32>,
+    pub facet_control: Option<String>,
+    pub priority: Option<u8>,
+}
+
 impl BacnetPropertyInfo {
     /// Mirrors PropertyInfo(XElem, defaultPriority): c defaults to "no",
     /// enum ASN (9) forces facet-control to "enum", and priority inherits
     /// the containing object's default (8 when absent).
-    pub fn from_niagara_fields(
-        property_id: u32,
-        name: impl Into<String>,
-        asn_type: i32,
-        required: bool,
-        extensible: bool,
-        facet: bool,
-        declared_type: Option<String>,
-        bit_string_name: Option<String>,
-        fixed_array_size: Option<u32>,
-        facet_control: Option<String>,
-        priority: Option<u8>,
-        default_priority: u8,
-    ) -> Self {
-        let control = if asn_type == 9 {
+    pub fn from_niagara_fields(fields: BacnetPropertyInfoFields, default_priority: u8) -> Self {
+        let control = if fields.asn_type == 9 {
             "enum".to_owned()
         } else {
-            facet_control.unwrap_or_else(|| "no".to_owned())
+            fields.facet_control.unwrap_or_else(|| "no".to_owned())
         };
         Self {
-            property_id,
-            name: name.into(),
-            asn_type,
-            required,
-            extensible,
-            facet,
-            declared_type,
-            bit_string_name,
-            fixed_array_size,
+            property_id: fields.property_id,
+            name: fields.name,
+            asn_type: fields.asn_type,
+            required: fields.required,
+            extensible: fields.extensible,
+            facet: fields.facet,
+            declared_type: fields.declared_type,
+            bit_string_name: fields.bit_string_name,
+            fixed_array_size: fields.fixed_array_size,
             facet_control: control,
-            priority: priority.unwrap_or(default_priority),
+            priority: fields.priority.unwrap_or(default_priority),
         }
     }
 
@@ -586,17 +588,19 @@ mod tests {
     #[test]
     fn property_info_defaults_and_enum_control_match_niagara_constructor() {
         let enum_property = BacnetPropertyInfo::from_niagara_fields(
-            117,
-            "units",
-            9,
-            true,
-            true,
-            true,
-            Some("bacnet:BacnetEngineeringUnits".into()),
-            None,
-            None,
-            Some("no".into()),
-            None,
+            BacnetPropertyInfoFields {
+                property_id: 117,
+                name: "units".into(),
+                asn_type: 9,
+                required: true,
+                extensible: true,
+                facet: true,
+                declared_type: Some("bacnet:BacnetEngineeringUnits".into()),
+                bit_string_name: None,
+                fixed_array_size: None,
+                facet_control: Some("no".into()),
+                priority: None,
+            },
             8,
         );
         assert_eq!(enum_property.facet_control, "enum");
@@ -604,17 +608,19 @@ mod tests {
         assert!(enum_property.is_facet_discoverable());
 
         let scalar = BacnetPropertyInfo::from_niagara_fields(
-            85,
-            "presentValue",
-            4,
-            true,
-            false,
-            false,
-            None,
-            None,
-            None,
-            None,
-            None,
+            BacnetPropertyInfoFields {
+                property_id: 85,
+                name: "presentValue".into(),
+                asn_type: 4,
+                required: true,
+                extensible: false,
+                facet: false,
+                declared_type: None,
+                bit_string_name: None,
+                fixed_array_size: None,
+                facet_control: None,
+                priority: None,
+            },
             8,
         );
         assert_eq!(scalar.facet_control, "no");
@@ -698,17 +704,19 @@ mod tests {
         ];
         for (asn, value_type, shape) in cases {
             let property = BacnetPropertyInfo::from_niagara_fields(
-                87,
-                "priorityArray",
-                asn,
-                false,
-                false,
-                false,
-                Some("bacnet:BacnetPriorityValue".into()),
-                None,
-                (asn == -2).then_some(16),
-                None,
-                Some(4),
+                BacnetPropertyInfoFields {
+                    property_id: 87,
+                    name: "priorityArray".into(),
+                    asn_type: asn,
+                    required: false,
+                    extensible: false,
+                    facet: false,
+                    declared_type: Some("bacnet:BacnetPriorityValue".into()),
+                    bit_string_name: None,
+                    fixed_array_size: (asn == -2).then_some(16),
+                    facet_control: None,
+                    priority: Some(4),
+                },
                 8,
             );
             assert_eq!(property.value_type(), value_type, "ASN {asn}");
