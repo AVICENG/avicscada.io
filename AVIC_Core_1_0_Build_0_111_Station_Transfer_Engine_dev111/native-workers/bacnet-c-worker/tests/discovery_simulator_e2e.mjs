@@ -163,10 +163,31 @@ try {
     throw new Error("Pinned simulator I-Am did not become a BACnet Discovery observation");
   }
 
+  const expectedObjectCount = discovered.properties.object_list_count?.value;
+  if (!Number.isInteger(expectedObjectCount) || expectedObjectCount < 1) {
+    throw new Error("Device Manager did not preserve the Object_List array count");
+  }
+  response = await request("enumerate_point_objects", {
+    device_instance: 123,
+    timeout_ms: 10000
+  }, 5, 12000);
+  if (response.kind !== "point_object_enumeration_result") {
+    throw new Error("Niagara Object_List enumeration stage failed: " + JSON.stringify(response.payload));
+  }
+  const pointObjects = response.payload?.objects;
+  if (response.payload?.stage !== "object_list"
+      || response.payload?.complete !== true
+      || response.payload?.object_count !== expectedObjectCount
+      || !Array.isArray(pointObjects)
+      || pointObjects.length !== expectedObjectCount
+      || !pointObjects.some((item) => item.object_type === 8 && item.object_instance === 123)) {
+    throw new Error("Object_List enumeration did not return the complete indexed object inventory");
+  }
+
   response = await request("stop", {
     stop_version: 1,
     lifecycle_attempt_id: randomUUID()
-  }, 5);
+  }, 6);
   if (response.kind !== "stop_ack") throw new Error("Worker STOP acknowledgement failed");
   workerStopped = true;
   worker.stdin.end();
@@ -174,6 +195,7 @@ try {
   if (exitCode !== 0) throw new Error("Worker exited non-zero after STOP: " + exitCode);
 
   console.log("BACnet simulator discovery IPC: PASS (Who-Is/I-Am -> C Worker -> DiscoveryObservation)");
+  console.log("Niagara Object_List enumeration IPC: PASS (" + pointObjects.length + " indexed objects)");
   console.log("Discovered:", candidate.protocol_address);
 } finally {
   if (!workerStopped && worker.exitCode === null) worker.kill("SIGTERM");
