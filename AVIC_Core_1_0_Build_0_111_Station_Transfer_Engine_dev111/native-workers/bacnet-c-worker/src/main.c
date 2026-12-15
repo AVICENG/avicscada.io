@@ -2153,6 +2153,14 @@ static json_t *do_discover_point_array_elements(
         return error;
     }
 
+    const avic_bacnet_property_metadata *array_metadata =
+        avic_bacnet_property_metadata_find(object_type, (uint32_t)property_value);
+    if (!array_metadata || array_metadata->asn_type != -2) {
+        *kind = "point_array_elements_error";
+        return error_payload("PROPERTY_NOT_ARRAY",
+            "Niagara PropertyInfo does not classify the selected property as an array");
+    }
+
     json_t *length_value = read_object_property(entry, object_type,
         object_instance, (uint32_t)property_value, 0u, timeout_ms);
     json_t *length_json = length_value ? json_object_get(length_value, "value") : NULL;
@@ -2166,6 +2174,12 @@ static json_t *do_discover_point_array_elements(
     }
     json_int_t count = json_integer_value(length_json);
     json_decref(length_value);
+    if (array_metadata->array_size >= 0 &&
+        count != (json_int_t)array_metadata->array_size) {
+        *kind = "point_array_elements_error";
+        return error_payload("ARRAY_LENGTH_METADATA_MISMATCH",
+            "BACnet array length does not match the fixed Niagara PropertyInfo size");
+    }
 
     json_t *elements = json_array();
     if (!elements) {
