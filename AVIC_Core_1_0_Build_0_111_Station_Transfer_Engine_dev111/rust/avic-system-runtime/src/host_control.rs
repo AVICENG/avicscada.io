@@ -1878,6 +1878,34 @@ fn run_bacnet_point_worker_command(
                 return Err("bacnet_priority_array_result_invalid");
             }
         }
+        "history_read_result" => {
+            let records = payload.get("records").and_then(Value::as_array);
+            let (object_type, object_instance) =
+                expected_object.ok_or("bacnet_history_target_missing")?;
+            let item_count = payload.get("item_count").and_then(Value::as_u64);
+            if payload.get("object_type").and_then(Value::as_u64) != Some(object_type)
+                || payload.get("object_instance").and_then(Value::as_u64) != Some(object_instance)
+                || payload.get("first_sequence").and_then(Value::as_u64).is_none()
+                || item_count.is_none_or(|count| count > 512)
+                || payload.get("more_items").and_then(Value::as_bool).is_none()
+                || payload.get("includes_last_item").and_then(Value::as_bool).is_none()
+                || payload.get("first_sequence_fallback").and_then(Value::as_bool).is_none()
+                || records.is_none_or(|items| {
+                    Some(items.len() as u64) != item_count
+                        || items.len() > 512
+                        || !items.iter().all(|record| {
+                            record.get("sequence").and_then(Value::as_u64).is_some()
+                                && record.get("datum_tag").and_then(Value::as_u64)
+                                    .is_some_and(|tag| tag <= 10)
+                                && record.get("status_flags").and_then(Value::as_u64).is_some()
+                                && record.get("timestamp").is_some_and(Value::is_object)
+                                && record.get("value").is_some()
+                        })
+                })
+            {
+                return Err("bacnet_history_read_result_invalid");
+            }
+        }
         "point_property_discovery_result" => {
             let properties = payload.get("properties").and_then(Value::as_array);
             let (object_type, object_instance) =
