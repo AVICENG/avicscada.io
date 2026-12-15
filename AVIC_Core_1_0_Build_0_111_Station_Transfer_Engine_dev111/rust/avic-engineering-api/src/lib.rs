@@ -1466,16 +1466,13 @@ async fn import_bacnet_history(
                 value: item.get("value").cloned().ok_or(ApiError::Unavailable)?,
             });
         }
-        let archive_root = store.root_dir().join("station-history");
-        let archive_path = archive_root
-            .join(format!("{}.jsonl", history_archive_component(&project_id)))
-            .with_file_name(format!(
-                "{}-{}-{}-{}.jsonl",
-                history_archive_component(&project_id),
-                history_archive_component(&application_id),
-                history_archive_component(&station_id),
-                history_archive_component(&driver_id)
-            ));
+        let archive_path = store.root_dir().join("station-history").join(format!(
+            "{}-{}-{}-{}.jsonl",
+            history_archive_component(&project_id),
+            history_archive_component(&application_id),
+            history_archive_component(&station_id),
+            history_archive_component(&driver_id)
+        ));
         let (mut archive, _) = HistoryArchiveFileStore::open(
             archive_path,
             &project_id,
