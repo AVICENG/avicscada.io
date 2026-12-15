@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
+const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
@@ -231,6 +231,139 @@ async function discoverBacnetFromManager(node) {
     setStatus("BACnet Discovery завершён · найдено: "+String(result.accepted),true);
   } else setStatus("BACnet Discovery завершён · устройства не обнаружены",true);
 }
+
+async function resolveBacnetDeviceContext(managerNode) {
+  const deviceNode=state.nodes.get(managerNode.parent_id||"");
+  if(!deviceNode || deviceNode.kind!=="device" || !deviceNode.protocol_address) {
+    throw new Error("У Device отсутствует канонический BACnet protocol_address.");
+  }
+  const deviceMatch=deviceNode.protocol_address.match(/\/device-instance\/(\\d+)$/);
+  const driverMatch=(deviceNode.parent_id||"").match(
+    /^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/
+  );
+  if(!deviceMatch || !driverMatch) {
+    throw new Error("Не удалось определить BACnet Device Instance и Driver из Station-дерева.");
+  }
+  const [,appId,stationId,networkId,driverId]=driverMatch;
+  const detail=await getJson(
+    "/api/v1/projects/"+encodeURIComponent(state.projectId)
+      +"/applications/"+encodeURIComponent(appId)
+      +"/stations/"+encodeURIComponent(stationId)
+      +"/networks/"+encodeURIComponent(networkId)
+      +"/drivers/"+encodeURIComponent(driverId)
+  );
+  if(detail.manifest?.protocol!=="bacnet" || detail.driver?.transport?.kind!=="ip") {
+    throw new Error("Point Manager разрешён только для канонического BACnet/IP Driver.");
+  }
+  return {
+    projectId:state.projectId, appId, stationId, networkId, driverId,
+    deviceInstance:Number(deviceMatch[1]), deviceNodeId:deviceNode.node_id
+  };
+}
+function bacnetResultValue(record) {
+  if(!record) return "—";
+  if(record.status!=="success") return "— ("+String(record.status||"error")+")";
+  const value=record.typed_value?.value;
+  if(value===null || value===undefined) return JSON.stringify(record.typed_value??"");
+  return typeof value==="string" ? value : JSON.stringify(value);
+}
+async function discoverBacnetPointFromManager(managerNode,context,object) {
+  const result=await postJson(
+    "/api/v1/projects/"+encodeURIComponent(context.projectId)
+      +"/applications/"+encodeURIComponent(context.appId)
+      +"/stations/"+encodeURIComponent(context.stationId)
+      +"/drivers/"+encodeURIComponent(context.driverId)+"/points/discover",
+    {
+      device_instance:context.deviceInstance,
+      object_type:object.object_type,
+      object_instance:object.object_instance
+    }
+  );
+  if(state.projectId!==context.projectId) return;
+  state.bacnetPointDiscoverResults.set(managerNode.node_id,{context,object,result});
+  if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+  setStatus("BACnet Point Discover завершён · свойств: "
+    +String(result.worker?.result?.properties?.length||0),true);
+}
+async function learnBacnetPointsFromManager(managerNode) {
+  const context=await resolveBacnetDeviceContext(managerNode);
+  const result=await postJson(
+    "/api/v1/projects/"+encodeURIComponent(context.projectId)
+      +"/applications/"+encodeURIComponent(context.appId)
+      +"/stations/"+encodeURIComponent(context.stationId)
+      +"/drivers/"+encodeURIComponent(context.driverId)+"/points/learn",
+    {device_instance:context.deviceInstance}
+  );
+  if(state.projectId!==context.projectId) return;
+  state.bacnetPointLearnResults.set(managerNode.node_id,{context,result});
+  state.bacnetPointDiscoverResults.delete(managerNode.node_id);
+  if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+  const payload=result.worker?.result;
+  setStatus("BACnet Point Manager Learn завершён · объектов: "
+    +String(payload?.objects?.length||0),true);
+}
+function addBacnetPointLearnTable(managerNode,host,entry) {
+  const payload=entry.result.worker?.result;
+  const objects=payload?.objects||[];
+  const names=payload?.object_names||[];
+  const properties=payload?.object_properties||[];
+  const title=document.createElement("h3"); title.className="section-title";
+  title.textContent="Learned BACnet Objects"; host.append(title);
+  const table=document.createElement("table"); table.className="driver-detail-table";
+  const thead=document.createElement("thead"), head=document.createElement("tr");
+  for(const label of ["Object Type","Instance","Object Name","Present Value","Description","Action"]) {
+    const th=document.createElement("th"); th.textContent=label; head.append(th);
+  }
+  thead.append(head); table.append(thead);
+  const tbody=document.createElement("tbody");
+  for(const object of objects) {
+    const objectType=object.object_type, objectInstance=object.object_instance;
+    const matches=(rows,propertyId)=>rows.find(item=>
+      item.object?.object_type===objectType
+      && item.object?.object_instance===objectInstance
+      && item.property_id===propertyId);
+    const name=matches(names,77), present=matches(properties,85), description=matches(properties,28);
+    const tr=document.createElement("tr");
+    for(const value of [String(objectType),String(objectInstance),
+      bacnetResultValue(name),bacnetResultValue(present),bacnetResultValue(description)]) {
+      const td=document.createElement("td"); td.textContent=value; tr.append(td);
+    }
+    const action=document.createElement("td");
+    const button=document.createElement("button"); button.type="button";
+    button.className="secondary-button"; button.textContent="Discover";
+    button.addEventListener("click",async()=>{
+      button.disabled=true; button.textContent="Discover…";
+      try { await discoverBacnetPointFromManager(managerNode,entry.context,object); }
+      catch(error) { if(!isAbortError(error)) setStatus("BACnet Point Discover: "+error.message); }
+      finally { button.disabled=false; button.textContent="Discover"; }
+    });
+    action.append(button); tr.append(action); tbody.append(tr);
+  }
+  table.append(tbody); host.append(table);
+  const detail=state.bacnetPointDiscoverResults.get(managerNode.node_id);
+  if(detail) {
+    const heading=document.createElement("h3"); heading.className="section-title";
+    heading.textContent="Selected Point Properties · "
+      +detail.object.object_type+"/"+detail.object.object_instance;
+    host.append(heading);
+    const resultRows=detail.result.worker?.result?.properties||[];
+    const resultTable=document.createElement("table"); resultTable.className="driver-detail-table";
+    const resultHead=document.createElement("tr");
+    for(const label of ["Property ID","Value","Status"]) {
+      const th=document.createElement("th"); th.textContent=label; resultHead.append(th);
+    }
+    const resultThead=document.createElement("thead"); resultThead.append(resultHead); resultTable.append(resultThead);
+    const resultBody=document.createElement("tbody");
+    for(const row of resultRows) {
+      const tr=document.createElement("tr");
+      for(const value of [String(row.property_id),bacnetResultValue(row),String(row.status||"—")]) {
+        const td=document.createElement("td"); td.textContent=value; tr.append(td);
+      }
+      resultBody.append(tr);
+    }
+    resultTable.append(resultBody); host.append(resultTable);
+  }
+}
 function addBacnetManagerDetails(node,host) {
   const title=document.createElement("h3"); title.className="section-title"; title.textContent="Niagara BACnet Manager"; host.append(title);
   const note=document.createElement("p"); note.className="notice";
@@ -245,8 +378,21 @@ function addBacnetManagerDetails(node,host) {
       finally { button.disabled=false; button.textContent="Повторить BACnet Discovery"; }
     });
     host.append(note,button);
+  } else if(node.node_id.endsWith("/manager/bacnet-point")) {
+    note.textContent="Point Manager использует Rust Host Control → BACnet C Worker. Learn показывает Object_List, Object_Name и свойства Niagara; Discover выбранной точки использует RPM ALL с metadata fallback.";
+    const button=document.createElement("button"); button.type="button";
+    button.className="discovery-action"; button.textContent="Learn BACnet points";
+    button.addEventListener("click",async()=>{
+      button.disabled=true; button.textContent="Learn…";
+      try { await learnBacnetPointsFromManager(node); }
+      catch(error) { if(!isAbortError(error)) { note.textContent="Learn не выполнен: "+error.message; setStatus("BACnet Point Learn: "+error.message); } }
+      finally { button.disabled=false; button.textContent="Learn BACnet points"; }
+    });
+    host.append(note,button);
+    const learned=state.bacnetPointLearnResults.get(node.node_id);
+    if(learned) addBacnetPointLearnTable(node,host,learned);
   } else {
-    note.textContent="Менеджер отображён по Niagara XML, но соответствующая операция C Worker IPC ещё не реализована. Команды отключены.";
+    note.textContent="Менеджер отображён по Niagara XML; соответствующая операция пока не подключена.";
     host.append(note);
   }
 }
@@ -260,6 +406,9 @@ function showContextMenu(node,row,x,y) {
   if(node.has_children) addAction(state.expanded.has(node.node_id)?"Свернуть":"Раскрыть",()=>toggleNode(node,row.parentElement,row,row.querySelector(".twisty")));
   if(node.kind==="bacnet_manager" && node.node_id.endsWith("/manager/bacnet-device-manager")) {
     addAction("Обнаружить BACnet устройства",()=>discoverBacnetFromManager(node).catch(error=>setStatus("BACnet Discovery: "+error.message)));
+  }
+  if(node.kind==="bacnet_manager" && node.node_id.endsWith("/manager/bacnet-point")) {
+    addAction("Learn BACnet points",()=>learnBacnetPointsFromManager(node).catch(error=>setStatus("BACnet Point Learn: "+error.message)));
   }
   const separator=document.createElement("div"); separator.className="menu-separator"; menu.append(separator);
   addAction("Копировать Node ID",()=>copyText(node.node_id));
