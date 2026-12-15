@@ -113,6 +113,19 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME bacnet-value-codec COMMAND avic-bacnet-value-codec-tests)
 
+  add_executable(avic-bacnet-object-type-metadata-tests
+    tests/test_object_type_metadata.c)
+  target_include_directories(avic-bacnet-object-type-metadata-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  if(MSVC)
+    target_compile_options(avic-bacnet-object-type-metadata-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-object-type-metadata-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME bacnet-object-type-metadata
+    COMMAND avic-bacnet-object-type-metadata-tests)
+
   add_executable(avic-bacnet-telemetry-batch-tests
     tests/test_telemetry_batch.c
     src/telemetry_batch.c)
