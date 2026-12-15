@@ -455,7 +455,7 @@ static int add_discovery_evidence(
         serialized = json_dumps(value, JSON_COMPACT | JSON_ENSURE_ASCII);
         text_value = serialized;
     }
-    if (!text_value || !*text_value) {
+    if (!value || json_is_null(value) || !text_value || !*text_value) {
         free(serialized);
         return 1; /* A successful read with an empty value is not identity evidence. */
     }
@@ -497,7 +497,6 @@ static json_t *discover_device_properties(
             entry, requested[i].property_id, requested[i].array_index, timeout_ms);
         if (value) {
             if (json_object_set_new(properties, requested[i].key, value) != 0) {
-                json_decref(value);
                 json_decref(properties);
                 return NULL;
             }
@@ -677,8 +676,15 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
             "source_mac_length", (int)entry->source.mac_len,
             "source_address_hex", adr_hex,
             "address_conflict", entry->address_conflict != 0);
-        if (device && properties) {
-            json_object_set(device, "properties", properties);
+        if (device && properties &&
+            json_object_set(device, "properties", properties) != 0) {
+            json_decref(device);
+            json_decref(properties);
+            json_decref(devices);
+            json_decref(observations);
+            *kind = "discover_error";
+            return error_payload("OUT_OF_MEMORY",
+                "Unable to attach Niagara-compatible Device properties");
         }
         if (properties) json_decref(properties);
         if (!device || json_array_append_new(devices, device) != 0) {
