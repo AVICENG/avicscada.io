@@ -2172,6 +2172,7 @@ static json_t *do_discover_point_array_elements(
                 0u, (unsigned)count, timeout_ms, 3);
     }
     if (rpm_objects) json_decref(rpm_objects);
+    int used_rpm = rpm_rows != NULL;
 
     for (json_int_t index = 1; index <= count; ++index) {
         json_t *value = NULL;
@@ -2209,7 +2210,7 @@ static json_t *do_discover_point_array_elements(
         json_decref(row);
     }
     if (rpm_rows) json_decref(rpm_rows);
-    const char *strategy = rpm_rows ? "read_property_multiple" :
+    const char *strategy = used_rpm ? "read_property_multiple" :
         (rpm_supported ? "read_property_fallback" : "read_property_per_element");
     json_t *result = json_pack("{s:i,s:I,s:i,s:I,s:o,s:s}",
         "object_type", (int)object_type,
