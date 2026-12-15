@@ -614,6 +614,17 @@ mod tests {
     }
 
     #[test]
+    fn archive_preserves_bacnet_wildcard_timestamp_components() {
+        let mut sample = record(3, 44);
+        sample.timestamp["month"] = serde_json::json!(255);
+        sample.timestamp["day"] = serde_json::json!(255);
+        sample.timestamp["hour"] = serde_json::json!(255);
+        assert!(sample.validate().is_ok());
+        sample.timestamp["month"] = serde_json::json!(13);
+        assert_eq!(sample.validate(), Err(HistoryArchiveError::InvalidTimestamp));
+    }
+
+    #[test]
     fn archive_truncates_only_an_incomplete_final_line() {
         let path = path("tail");
         let (mut store, _) = HistoryArchiveFileStore::open(
