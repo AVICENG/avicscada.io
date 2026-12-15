@@ -1897,14 +1897,16 @@ mod tests {
                 .and_then(serde_json::Value::as_object);
             let valid_probe = probe.is_some_and(|probe| {
                 probe.len() == 4
-                    && probe.get("low_device_instance").and_then(serde_json::Value::as_u64)
+                    && probe
+                        .get("low_device_instance")
+                        .and_then(serde_json::Value::as_u64)
                         == Some(0)
-                    && probe.get("high_device_instance").and_then(serde_json::Value::as_u64)
+                    && probe
+                        .get("high_device_instance")
+                        .and_then(serde_json::Value::as_u64)
                         == Some(4_194_303)
-                    && probe.get("timeout_ms").and_then(serde_json::Value::as_u64)
-                        == Some(1_000)
-                    && probe.get("max_devices").and_then(serde_json::Value::as_u64)
-                        == Some(32)
+                    && probe.get("timeout_ms").and_then(serde_json::Value::as_u64) == Some(1_000)
+                    && probe.get("max_devices").and_then(serde_json::Value::as_u64) == Some(32)
             });
             if request.get("operation").and_then(serde_json::Value::as_str)
                 != Some("discover_driver_instance")
@@ -1951,8 +1953,8 @@ mod tests {
             ),
             Some("discover")
         );
-        let (worker_id, generation, observations) = request_supervisor_discovery(
-            SupervisorDiscoveryRequest {
+        let (worker_id, generation, observations) =
+            request_supervisor_discovery(SupervisorDiscoveryRequest {
                 client: Arc::new(FakeBacnetDiscoveryHostClient),
                 installation_id: "install-a".into(),
                 project_id: "site-a".into(),
@@ -1966,9 +1968,8 @@ mod tests {
                 }),
                 request_id: "bacnet-manager-discover-001".into(),
                 expected_protocol: "bacnet".into(),
-            },
-        )
-        .expect("BACnet discovery result from the existing Supervisor path");
+            })
+            .expect("BACnet discovery result from the existing Supervisor path");
 
         assert_eq!(worker_id, "bacnet-worker-0001");
         assert_eq!(generation, 12);
