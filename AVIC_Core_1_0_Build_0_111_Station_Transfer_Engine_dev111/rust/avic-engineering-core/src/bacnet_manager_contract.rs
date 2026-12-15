@@ -291,6 +291,7 @@ pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDisc
 ///
 /// The class-file implementation uses protocol revision 4 as the boundary
 /// for Schedule_Default (174). Calendar objects are description-only.
+pub const BACNET_PROPERTY_DATE_LIST: u32 = 23;
 pub const BACNET_PROPERTY_DESCRIPTION: u32 = 28;
 pub const BACNET_PROPERTY_PRESENT_VALUE: u32 = 85;
 pub const BACNET_PROPERTY_EXCEPTION_SCHEDULE: u32 = 38;
@@ -572,13 +573,14 @@ impl HistoryReadRangeRequest {
 /// Schedule Export is restricted to BACnet Schedule properties. The Schedule
 /// object is not commandable, so a write priority is not accepted.
 pub fn is_supported_schedule_export_target(object_type: u32, property_id: u32) -> bool {
-    object_type == BACNET_OBJECT_TYPE_SCHEDULE
-        && matches!(
-            property_id,
-            BACNET_PROPERTY_EXCEPTION_SCHEDULE
-                | BACNET_PROPERTY_WEEKLY_SCHEDULE
-                | BACNET_PROPERTY_SCHEDULE_DEFAULT
-        )
+    (object_type == BACNET_OBJECT_TYPE_CALENDAR && property_id == BACNET_PROPERTY_DATE_LIST)
+        || (object_type == BACNET_OBJECT_TYPE_SCHEDULE
+            && matches!(
+                property_id,
+                BACNET_PROPERTY_EXCEPTION_SCHEDULE
+                    | BACNET_PROPERTY_WEEKLY_SCHEDULE
+                    | BACNET_PROPERTY_SCHEDULE_DEFAULT
+            ))
 }
 
 /// Niagara history type resolution is evidence ordered: an explicit
@@ -888,6 +890,8 @@ mod tests {
         assert!(is_supported_schedule_export_target(17, 38));
         assert!(is_supported_schedule_export_target(17, 174));
         assert!(!is_supported_schedule_export_target(17, 54));
+        assert!(is_supported_schedule_export_target(6, 23));
+        assert!(!is_supported_schedule_export_target(6, 38));
         assert!(!is_supported_schedule_export_target(2, 123));
     }
 
