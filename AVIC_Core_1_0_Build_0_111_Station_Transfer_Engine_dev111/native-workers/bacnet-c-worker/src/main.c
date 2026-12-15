@@ -2048,6 +2048,17 @@ static int resolve_point_target(
     return 1;
 }
 
+static int probe_priority_array(
+    const discovery_entry_t *entry, uint32_t object_type,
+    uint32_t object_instance, unsigned timeout_ms)
+{
+    uint8_t raw[MAX_VALUE_BYTES];
+    size_t raw_length = 0u;
+    return read_object_property_raw(entry, object_type, object_instance,
+        87u, BACNET_ARRAY_ALL, timeout_ms,
+        raw, sizeof(raw), &raw_length);
+}
+
 /* Mirrors BacnetDiscoveryUtil.getFacetProps/addFacet in bacnet-wb.jar.
  * Engineering units stay as the native enumerated ID until the Niagara
  * engineering-unit catalogue is ported; no guessed unit labels are emitted. */
@@ -2097,6 +2108,23 @@ static json_t *do_discover_point_facets(
         if (value) json_decref(value);
     }
 
+    int has_priority_facet =
+        object_type == 2u || object_type == 5u || object_type == 19u;
+    if (has_priority_facet) {
+        int priority_supported = probe_priority_array(
+            entry, object_type, object_instance, timeout_ms);
+        json_t *priority = json_pack("{s:s,s:i,s:s,s:b,s:b}",
+            "name", "priPV", "property_id", 87,
+            "status", "success", "value", priority_supported,
+            "read_succeeded", priority_supported);
+        if (!priority || json_array_append_new(facets, priority) != 0) {
+            if (priority) json_decref(priority);
+            json_decref(facets);
+            *kind = "point_facets_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append Priority_Array facet");
+        }
+    }
+
     if (resolution_value) {
         json_t *raw = json_object_get(resolution_value, "value");
         if (json_is_number(raw)) {
@@ -2123,7 +2151,7 @@ static json_t *do_discover_point_facets(
         "object_type", (int)object_type,
         "object_instance", (json_int_t)object_instance,
         "facets", facets,
-        "facet_property_count", (int)facet_count);
+        "facet_property_count", (int)(facet_count + (has_priority_facet ? 1u : 0u)));
     if (!result) {
         json_decref(facets);
         *kind = "point_facets_error";
@@ -2144,11 +2172,8 @@ static json_t *do_check_point_priority_array(
     json_t *error = NULL;
     if (!resolve_point_target(w, payload, kind, &entry,
             &object_type, &object_instance, &timeout_ms, &error)) return error;
-    uint8_t raw[MAX_VALUE_BYTES];
-    size_t raw_length = 0u;
-    int supported = read_object_property_raw(entry, object_type,
-        object_instance, 87u, BACNET_ARRAY_ALL, timeout_ms,
-        raw, sizeof(raw), &raw_length);
+    int supported = probe_priority_array(
+        entry, object_type, object_instance, timeout_ms);
     json_t *result = json_pack("{s:i,s:I,s:i,s:b,s:s}",
         "object_type", (int)object_type,
         "object_instance", (json_int_t)object_instance,
