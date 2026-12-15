@@ -1638,6 +1638,18 @@ pub enum HostControlOperation {
         object_instance: u64,
         timeout_ms: u64,
     },
+    ReadBacnetHistory {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        device_instance: u64,
+        object_type: u64,
+        object_instance: u64,
+        first_sequence: u64,
+        count: u64,
+        timeout_ms: u64,
+    },
     StartDriverInstance {
         installation_id: String,
         project_id: String,
@@ -2320,6 +2332,74 @@ impl HostControlRequest {
                     object_type,
                     object_instance,
                     property_id,
+                    timeout_ms,
+                }
+            }
+            "read_bacnet_history"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 10
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "device_instance",
+                        "object_type",
+                        "object_instance",
+                        "first_sequence",
+                        "count",
+                        "timeout_ms",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let number = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_u64)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let device_instance = number("device_instance")?;
+                let object_type = number("object_type")?;
+                let object_instance = number("object_instance")?;
+                let first_sequence = number("first_sequence")?;
+                let count = number("count")?;
+                let timeout_ms = number("timeout_ms")?;
+                validate_bacnet_point_probe(
+                    device_instance,
+                    timeout_ms,
+                    Some(object_type),
+                    Some(object_instance),
+                )?;
+                if !matches!(object_type, 20 | 27)
+                    || object_instance > 4_194_302
+                    || first_sequence > u32::MAX as u64
+                    || !(1..=512).contains(&count)
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                HostControlOperation::ReadBacnetHistory {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    device_instance,
+                    object_type,
+                    object_instance,
+                    first_sequence,
+                    count,
                     timeout_ms,
                 }
             }
@@ -3430,6 +3510,31 @@ impl HostControlRequest {
                             "device_instance": device_instance,
                             "object_type": object_type,
                             "object_instance": object_instance,
+                            "timeout_ms": timeout_ms
+                        }),
+                        Some((object_type, object_instance)),
+                    )
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
+            HostControlOperation::ReadBacnetHistory {
+                installation_id, project_id, station_id, driver_instance_id,
+                device_instance, object_type, object_instance, first_sequence, count, timeout_ms,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, _)) = instance_state.as_ref() {
+                    run_bacnet_point_worker_command(
+                        supervisor, table, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, "read_history",
+                        "history_read_result",
+                        serde_json::json!({
+                            "device_instance": device_instance,
+                            "object_type": object_type,
+                            "object_instance": object_instance,
+                            "first_sequence": first_sequence,
+                            "count": count,
                             "timeout_ms": timeout_ms
                         }),
                         Some((object_type, object_instance)),
