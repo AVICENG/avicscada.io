@@ -85,7 +85,7 @@ static uint8_t rpm_invoke_id;
 static int rpm_state;
 static uint32_t rpm_device_instance;
 static rpm_expected_result_t rpm_expected[BACNET_RPM_MAX_SPECS];
-static unsigned rpm_expected_count, rpm_result_count;
+static unsigned rpm_expected_count, rpm_result_count, rpm_next_expected_index;
 static unsigned rpm_error_class, rpm_error_code, rpm_abort_reason, rpm_reject_reason;
 
 #define BACNET_DISCOVERY_MAX 128u
@@ -345,18 +345,16 @@ static void rpm_property_callback(uint32_t device_id, BACNET_READ_PROPERTY_DATA 
         rpm_state = -1;
         return;
     }
-    rpm_expected_result_t *match = NULL;
-    for (unsigned i = 0; i < rpm_expected_count; ++i) {
-        rpm_expected_result_t *candidate = &rpm_expected[i];
-        if (candidate->object_type == (uint32_t)data->object_type &&
-            candidate->object_instance == data->object_instance &&
-            candidate->property_id == (uint32_t)data->object_property &&
-            candidate->array_index == (uint32_t)data->array_index) {
-            match = candidate;
-            break;
-        }
+    if (rpm_next_expected_index >= rpm_expected_count) {
+        rpm_state = -1;
+        return;
     }
-    if (!match || match->seen) {
+    rpm_expected_result_t *match = &rpm_expected[rpm_next_expected_index];
+    if (match->object_type != (uint32_t)data->object_type ||
+        match->object_instance != data->object_instance ||
+        match->property_id != (uint32_t)data->object_property ||
+        match->array_index != (uint32_t)data->array_index || match->seen) {
+        /* Niagara rejects any object/property result that is out of spec order. */
         rpm_state = -1;
         return;
     }
@@ -391,6 +389,7 @@ static void rpm_property_callback(uint32_t device_id, BACNET_READ_PROPERTY_DATA 
     match->record = record;
     match->seen = 1;
     rpm_result_count++;
+    rpm_next_expected_index++;
 }
 
 static void rpm_ack_handler(uint8_t *bytes, uint16_t len, BACNET_ADDRESS *src,
@@ -609,6 +608,7 @@ static json_t *read_object_name_rpm_group(
     }
     rpm_expected_count = count;
     rpm_result_count = 0;
+    rpm_next_expected_index = 0;
     rpm_state = 0;
     rpm_invoke_id = 0;
     rpm_device_instance = entry->device_instance;
