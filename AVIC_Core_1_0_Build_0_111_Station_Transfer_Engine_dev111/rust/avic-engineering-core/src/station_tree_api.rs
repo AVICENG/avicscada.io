@@ -255,7 +255,7 @@ impl TreeIndex {
             ConfigState::Structural,
         ));
         for network in &station.networks {
-            self.add_network(project, app, station, network, &networks_id);
+            self.add_network(project, app, document, station, network, &networks_id);
         }
 
         let points_id = format!("{station_id}/points");
@@ -331,6 +331,7 @@ impl TreeIndex {
         &mut self,
         project: &SystemProject,
         app: &Application,
+        document: &StationDomainDocument,
         station: &Station,
         network: &Network,
         parent: &str,
@@ -346,6 +347,26 @@ impl TreeIndex {
             project.revision,
             ConfigState::Configured,
         ));
+        let is_bacnet_network = network.drivers.iter().any(|driver| {
+            document.driver_catalog.iter().any(|manifest| {
+                manifest.id == driver.manifest_id
+                    && manifest.version == driver.manifest_version
+                    && manifest.protocol.0 == "bacnet"
+            })
+        });
+        if is_bacnet_network {
+            let manager_id = format!("{network_id}/manager/bacnet-device-manager");
+            self.add(make_node(
+                manager_id,
+                Some(network_id.clone()),
+                TreeNodeKind::BacnetManager,
+                "Device Manager".into(),
+                false,
+                network.revision,
+                project.revision,
+                ConfigState::Structural,
+            ));
+        }
         for driver in &network.drivers {
             self.add_driver(project, app, station, network, driver, &network_id);
         }
