@@ -984,8 +984,13 @@ async fn learn_bacnet_points(
             ));
         }
         let result = request_supervisor_bacnet_point_command(
-            client, installation_id, project_id.clone(), station_id.clone(),
-            driver_id.clone(), request_id, "learn_bacnet_points",
+            client,
+            installation_id,
+            project_id.clone(),
+            station_id.clone(),
+            driver_id.clone(),
+            request_id,
+            "learn_bacnet_points",
             serde_json::json!({
                 "device_instance": request.device_instance,
                 "timeout_ms": 10000
@@ -1070,8 +1075,13 @@ async fn discover_bacnet_point(
             ));
         }
         let result = request_supervisor_bacnet_point_command(
-            client, installation_id, project_id.clone(), station_id.clone(),
-            driver_id.clone(), request_id, "discover_bacnet_point",
+            client,
+            installation_id,
+            project_id.clone(),
+            station_id.clone(),
+            driver_id.clone(),
+            request_id,
+            "discover_bacnet_point",
             serde_json::json!({
                 "device_instance": request.device_instance,
                 "object_type": request.object_type,
@@ -1158,8 +1168,13 @@ async fn discover_bacnet_point_facets(
             ));
         }
         let result = request_supervisor_bacnet_point_command(
-            client, installation_id, project_id.clone(), station_id.clone(),
-            driver_id.clone(), request_id, "discover_bacnet_point_facets",
+            client,
+            installation_id,
+            project_id.clone(),
+            station_id.clone(),
+            driver_id.clone(),
+            request_id,
+            "discover_bacnet_point_facets",
             serde_json::json!({
                 "device_instance": request.device_instance,
                 "object_type": request.object_type,
@@ -1246,8 +1261,13 @@ async fn check_bacnet_priority_array(
             ));
         }
         let result = request_supervisor_bacnet_point_command(
-            client, installation_id, project_id.clone(), station_id.clone(),
-            driver_id.clone(), request_id, "check_bacnet_priority_array",
+            client,
+            installation_id,
+            project_id.clone(),
+            station_id.clone(),
+            driver_id.clone(),
+            request_id,
+            "check_bacnet_priority_array",
             serde_json::json!({
                 "device_instance": request.device_instance,
                 "object_type": request.object_type,
@@ -1829,11 +1849,16 @@ fn request_supervisor_bacnet_point_command(
         .and_then(serde_json::Value::as_str)
         .filter(|value| !value.is_empty() && value.len() <= 64)
         .ok_or(ApiError::Unavailable)?;
-    let runtime_generation = result.get("runtime_generation")
-        .and_then(serde_json::Value::as_u64).filter(|value| *value > 0)
+    let runtime_generation = result
+        .get("runtime_generation")
+        .and_then(serde_json::Value::as_u64)
+        .filter(|value| *value > 0)
         .ok_or(ApiError::Unavailable)?;
-    let worker_result = result.get("result").filter(|value| value.is_object())
-        .cloned().ok_or(ApiError::Unavailable)?;
+    let worker_result = result
+        .get("result")
+        .filter(|value| value.is_object())
+        .cloned()
+        .ok_or(ApiError::Unavailable)?;
     Ok(serde_json::json!({
         "worker_id": worker_id,
         "runtime_generation": runtime_generation,
