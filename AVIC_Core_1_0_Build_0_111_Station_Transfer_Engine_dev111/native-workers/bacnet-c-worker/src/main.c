@@ -26,6 +26,8 @@
 #include "telemetry_publisher.h"
 #include "bacnet/rp.h"
 #include "bacnet/rpm.h"
+#include "bacnet/readrange.h"
+#include "bacnet/baclog.h"
 #include "bacnet/apdu.h"
 #include "bacnet/basic/binding/address.h"
 #include "bacnet/basic/object/device.h"
@@ -34,6 +36,7 @@
 #include "bacnet/basic/service/h_apdu.h"
 #include "bacnet/basic/service/s_rp.h"
 #include "bacnet/basic/service/s_rpm.h"
+#include "bacnet/basic/service/s_readrange.h"
 #include "bacnet/basic/tsm/tsm.h"
 #include "bacnet/basic/sys/mstimer.h"
 #include "bacnet/basic/npdu/h_npdu.h"
@@ -74,6 +77,15 @@ static uint8_t read_data[MAX_VALUE_BYTES];
 static unsigned read_data_length;
 static unsigned read_error_class, read_error_code, read_abort_reason, read_reject_reason;
 static uint32_t expected_object_type, expected_object_instance, expected_property_id, expected_array_index;
+#define MAX_HISTORY_BYTES 65536u
+static BACNET_ADDRESS history_target;
+static uint8_t history_invoke_id;
+static int history_state;
+static uint8_t history_data[MAX_HISTORY_BYTES];
+static unsigned history_data_length;
+static BACNET_BIT_STRING history_result_flags;
+static uint32_t history_first_sequence, history_item_count;
+static unsigned history_error_class, history_error_code, history_abort_reason, history_reject_reason;
 
 #define BACNET_RPM_MAX_SPECS 4096u
 #define BACNET_RPM_MAX_VALUES 8192u
@@ -359,6 +371,33 @@ static void ack_handler(uint8_t *bytes,uint16_t len,BACNET_ADDRESS *src,BACNET_C
     read_data_length=(unsigned)d.application_data_len;read_state=1;
 }
 
+static void history_ack_handler(
+    uint8_t *bytes, uint16_t len, BACNET_ADDRESS *src,
+    BACNET_CONFIRMED_SERVICE_ACK_DATA *meta)
+{
+    if (!meta || !src || !address_match(&history_target, src) ||
+        meta->invoke_id != history_invoke_id || history_state != 0) return;
+    BACNET_READ_RANGE_DATA decoded = { 0 };
+    int consumed = rr_ack_decode_service_request(bytes, len, &decoded);
+    if (consumed <= 0 || decoded.object_type < 0 ||
+        decoded.object_instance > BACNET_MAX_INSTANCE ||
+        decoded.object_property != PROP_LOG_BUFFER ||
+        decoded.application_data_len < 0 ||
+        (unsigned)decoded.application_data_len > sizeof(history_data) ||
+        decoded.ItemCount > 512u ||
+        (decoded.application_data_len > 0 && !decoded.application_data)) {
+        history_state = -1;
+        return;
+    }
+    history_data_length = (unsigned)decoded.application_data_len;
+    if (history_data_length > 0u)
+        memcpy(history_data, decoded.application_data, history_data_length);
+    history_result_flags = decoded.ResultFlags;
+    history_first_sequence = decoded.FirstSequence;
+    history_item_count = decoded.ItemCount;
+    history_state = 1;
+}
+
 static void rpm_property_callback(uint32_t device_id, BACNET_READ_PROPERTY_DATA *data)
 {
     if (!data || device_id != rpm_device_instance || rpm_state != 0) {
@@ -533,9 +572,9 @@ static int start_stack(worker_t *w) {
     Device_Set_Object_Instance_Number(BACNET_MAX_INSTANCE); Device_Init(NULL); address_init();
     apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_I_AM,discovery_i_am_handler);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROPERTY,ack_handler);
-    apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,rpm_ack_handler);
+    apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,rpm_ack_handler);\n    apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_RANGE, history_ack_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROPERTY,error_handler);
-    apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,error_handler);
+    apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,error_handler);\n    apdu_set_error_handler(SERVICE_CONFIRMED_READ_RANGE, error_handler);
     apdu_set_abort_handler(abort_handler); apdu_set_reject_handler(reject_handler);
     dlenv_init();
     BACNET_ADDRESS local_address = {0};
@@ -547,7 +586,7 @@ static int start_stack(worker_t *w) {
     return 1;
 }
 static void stop_stack(worker_t *w) {
-    (void)w; datalink_cleanup(); read_invoke_id=0; read_state=0; rpm_invoke_id=0; rpm_state=0;
+    (void)w; datalink_cleanup(); read_invoke_id=0; read_state=0; rpm_invoke_id=0; rpm_state=0; history_invoke_id=0; history_state=0;
 }
 static int valid_bacnet_discover_keys(json_t *payload) {
     static const char *const allowed[] = {
@@ -2098,6 +2137,271 @@ static int resolve_point_target(
     return 1;
 }
 
+static json_t *history_record_json(const BACNET_LOG_RECORD *record,
+                                    uint32_t sequence)
+{
+    if (!record) return NULL;
+    json_t *datum = NULL;
+    switch (record->tag) {
+        case 0: datum = json_integer(record->log_datum.log_status); break;
+        case 1: datum = json_boolean(record->log_datum.boolean_value != 0u); break;
+        case 2:
+            if (isfinite(record->log_datum.real_value))
+                datum = json_real(record->log_datum.real_value);
+            break;
+        case 3: datum = json_integer((json_int_t)record->log_datum.enumerated_value); break;
+        case 4: datum = json_integer((json_int_t)record->log_datum.unsigned_value); break;
+        case 5: datum = json_integer((json_int_t)record->log_datum.integer_value); break;
+        case 6: {
+            datum = json_array();
+            if (datum) {
+                for (uint8_t bit = 0; bit < record->log_datum.bitstring_value.bits_used; ++bit) {
+                    unsigned byte_index = bit / 8u;
+                    unsigned bit_index = bit % 8u;
+                    int set = byte_index < BACNET_LOG_DATUM_BITSTRING_BYTES_MAX &&
+                        (record->log_datum.bitstring_value.value[byte_index] &
+                            (uint8_t)(0x80u >> bit_index)) != 0u;
+                    if (json_array_append_new(datum, json_boolean(set)) != 0) {
+                        json_decref(datum);
+                        datum = NULL;
+                        break;
+                    }
+                }
+            }
+            break;
+        }
+        case 7: datum = json_null(); break;
+        case 8:
+            datum = json_pack("{s:i,s:i}",
+                "error_class", (int)record->log_datum.failure.error_class,
+                "error_code", (int)record->log_datum.failure.error_code);
+            break;
+        case 9:
+            if (isfinite(record->log_datum.time_change))
+                datum = json_real(record->log_datum.time_change);
+            break;
+        default: break;
+    }
+    if (!datum) return NULL;
+    json_t *timestamp = json_pack("{s:i,s:i,s:i,s:i,s:i,s:i,s:i,s:i}",
+        "year", (int)record->timestamp.date.year,
+        "month", (int)record->timestamp.date.month,
+        "day", (int)record->timestamp.date.day,
+        "weekday", (int)record->timestamp.date.wday,
+        "hour", (int)record->timestamp.time.hour,
+        "minute", (int)record->timestamp.time.min,
+        "second", (int)record->timestamp.time.sec,
+        "hundredths", (int)record->timestamp.time.hundredths);
+    json_t *result = json_pack("{s:I,s:i,s:i,s:o,s:o}",
+        "sequence", (json_int_t)sequence,
+        "datum_tag", (int)record->tag,
+        "status_flags", (int)record->status_flags,
+        "timestamp", timestamp,
+        "value", datum);
+    if (!result) {
+        if (timestamp) json_decref(timestamp);
+        if (datum) json_decref(datum);
+    }
+    return result;
+}
+
+static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
+{
+    const discovery_entry_t *entry = NULL;
+    uint32_t object_type = 0u, object_instance = 0u;
+    unsigned timeout_ms = 0u;
+    json_int_t device_value, type_value, instance_value, first_value, count_value, timeout_value;
+    static const char *const allowed[] = {
+        "device_instance", "object_type", "object_instance",
+        "first_sequence", "count", "timeout_ms"
+    };
+    json_t *error = NULL;
+    if (!object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0])) ||
+        !intval(payload, "device_instance", &device_value) ||
+        !intval(payload, "object_type", &type_value) ||
+        !intval(payload, "object_instance", &instance_value) ||
+        !intval(payload, "first_sequence", &first_value) ||
+        !intval(payload, "count", &count_value) ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        (type_value != 20 && type_value != 27) ||
+        instance_value < 0 || instance_value > BACNET_MAX_INSTANCE ||
+        first_value < 0 || (uint64_t)first_value > UINT32_MAX ||
+        count_value < 1 || count_value > 512 ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value != w->timeout_ms) {
+        *kind = "history_read_error";
+        return error_payload("INVALID_HISTORY_RANGE",
+            "ReadRange requires a TrendLog/TrendLogMultiple, sequence cursor, 1..512 records and configured timeout");
+    }
+
+    json_t *target_payload = json_pack("{s:I,s:i,s:I,s:i}",
+        "device_instance", device_value,
+        "object_type", (int)type_value,
+        "object_instance", instance_value,
+        "timeout_ms", timeout_value);
+    if (!target_payload) {
+        *kind = "history_read_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate history target scope");
+    }
+    int target_ok = resolve_point_target(w, target_payload, kind, &entry,
+        &object_type, &object_instance, &timeout_ms, &error);
+    json_decref(target_payload);
+    if (!target_ok) {
+        *kind = "history_read_error";
+        return error;
+    }
+
+    history_target = entry->source;
+    history_invoke_id = 0;
+    history_state = 0;
+    history_data_length = 0u;
+    history_first_sequence = 0u;
+    history_item_count = 0u;
+    history_error_class = history_error_code = 0u;
+    history_abort_reason = history_reject_reason = 0u;
+    address_add(entry->device_instance,
+        entry->max_apdu ? entry->max_apdu : MAX_APDU, &entry->source);
+    address_set_device_TTL(entry->device_instance, 0u, true);
+
+    BACNET_READ_RANGE_DATA request = { 0 };
+    request.object_type = (BACNET_OBJECT_TYPE)object_type;
+    request.object_instance = object_instance;
+    request.object_property = PROP_LOG_BUFFER;
+    request.array_index = BACNET_ARRAY_ALL;
+    request.RequestType = RR_BY_SEQUENCE;
+    request.Range.RefSeqNum = (uint32_t)first_value;
+    request.Count = (int32_t)count_value;
+    history_invoke_id = Send_ReadRange_Request(entry->device_instance, &request);
+    if (!history_invoke_id) {
+        *kind = "history_read_error";
+        return error_payload("READ_RANGE_SEND_FAILED",
+            "BACnet stack could not allocate or send ReadRange");
+    }
+
+    uint64_t start_ms = 0, previous_ms = 0, now_ms = 0, maintenance_ms = 0;
+    if (!monotonic_milliseconds(&start_ms)) {
+        history_state = -6;
+    } else {
+        previous_ms = start_ms;
+        while (history_state == 0) {
+            if (!monotonic_milliseconds(&now_ms) ||
+                now_ms < start_ms || now_ms < previous_ms) {
+                history_state = -6;
+                break;
+            }
+            uint64_t elapsed = now_ms - start_ms;
+            if (elapsed >= (uint64_t)timeout_ms) break;
+            uint64_t remaining = (uint64_t)timeout_ms - elapsed;
+            uint16_t receive_timeout = (uint16_t)(remaining < 100u ? remaining : 100u);
+            BACNET_ADDRESS source = { 0 };
+            uint8_t rx[MAX_MPDU] = { 0 };
+            uint16_t received = datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+            if (received > 0) npdu_handler(&source, rx, received);
+            if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
+                history_state = -6;
+                break;
+            }
+            uint64_t delta_ms = now_ms - previous_ms;
+            tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+            maintenance_ms += delta_ms;
+            while (maintenance_ms >= 1000u) {
+                datalink_maintenance_timer(1u);
+                maintenance_ms -= 1000u;
+            }
+            previous_ms = now_ms;
+            if (tsm_invoke_id_failed(history_invoke_id) && history_state == 0)
+                history_state = -5;
+        }
+    }
+
+    if (history_state != 1) {
+        if (history_invoke_id && !tsm_invoke_id_free(history_invoke_id))
+            tsm_free_invoke_id(history_invoke_id);
+        history_invoke_id = 0;
+        *kind = "history_read_error";
+        if (history_state == -2)
+            return json_pack("{s:s,s:i,s:i}", "code", "BACNET_ERROR",
+                "error_class", (int)history_error_class,
+                "error_code", (int)history_error_code);
+        if (history_state == -3)
+            return json_pack("{s:s,s:i}", "code", "BACNET_ABORT",
+                "abort_reason", (int)history_abort_reason);
+        if (history_state == -4)
+            return json_pack("{s:s,s:i}", "code", "BACNET_REJECT",
+                "reject_reason", (int)history_reject_reason);
+        if (history_state == -6)
+            return error_payload("MONOTONIC_CLOCK_FAILED", "Unable to maintain ReadRange deadline");
+        if (history_state == -5)
+            return error_payload("BACNET_TSM_TIMEOUT", "ReadRange transaction timed out in TSM");
+        return error_payload("BACNET_TIMEOUT_OR_MALFORMED_ACK",
+            "No valid ReadRange ACK before configured deadline");
+    }
+
+    json_t *records = json_array();
+    if (!records) {
+        if (history_invoke_id && !tsm_invoke_id_free(history_invoke_id))
+            tsm_free_invoke_id(history_invoke_id);
+        history_invoke_id = 0;
+        *kind = "history_read_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate history records");
+    }
+    size_t offset = 0u;
+    uint32_t decoded_count = 0u;
+    while (offset < history_data_length) {
+        BACNET_LOG_RECORD record = { 0 };
+        int consumed = bacnet_log_record_decode(
+            history_data + offset, history_data_length - offset, &record);
+        if (consumed <= 0 || (size_t)consumed > history_data_length - offset ||
+            decoded_count >= history_item_count) {
+            json_decref(records);
+            if (history_invoke_id && !tsm_invoke_id_free(history_invoke_id))
+                tsm_free_invoke_id(history_invoke_id);
+            history_invoke_id = 0;
+            *kind = "history_read_error";
+            return error_payload("LOG_RECORD_DECODE_FAILED",
+                "ReadRange returned malformed BACnetLogRecord sequence");
+        }
+        json_t *row = history_record_json(&record,
+            history_first_sequence + decoded_count);
+        if (!row || json_array_append_new(records, row) != 0) {
+            if (row) json_decref(row);
+            json_decref(records);
+            if (history_invoke_id && !tsm_invoke_id_free(history_invoke_id))
+                tsm_free_invoke_id(history_invoke_id);
+            history_invoke_id = 0;
+            *kind = "history_read_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append decoded history record");
+        }
+        offset += (size_t)consumed;
+        decoded_count++;
+    }
+    if (history_invoke_id && !tsm_invoke_id_free(history_invoke_id))
+        tsm_free_invoke_id(history_invoke_id);
+    history_invoke_id = 0;
+    if (decoded_count != history_item_count) {
+        json_decref(records);
+        *kind = "history_read_error";
+        return error_payload("LOG_RECORD_COUNT_MISMATCH",
+            "Decoded LogRecord count does not match ReadRange ItemCount");
+    }
+    int more_items = bitstring_bit(&history_result_flags, 2);
+    json_t *result = json_pack("{s:i,s:I,s:I,s:i,s:b,s:o}",
+        "object_type", (int)object_type,
+        "object_instance", (json_int_t)object_instance,
+        "first_sequence", (json_int_t)history_first_sequence,
+        "item_count", (int)history_item_count,
+        "more_items", more_items != 0,
+        "records", records);
+    if (!result) {
+        json_decref(records);
+        *kind = "history_read_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build ReadRange result");
+    }
+    *kind = "history_read_result";
+    return result;
+}
+
 static int probe_priority_array(
     const discovery_entry_t *entry, uint32_t object_type,
     uint32_t object_instance, unsigned timeout_ms)
@@ -2504,7 +2808,7 @@ static int process(worker_t *w,json_t *r) {
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_discover_point_properties(w,p,&out_kind);
-    } else if(!strcmp(kind,"discover_point_array_elements")){
+    } else if(!strcmp(kind,"read_history")){\n        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");\n        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");\n        else out=do_read_history(w,p,&out_kind);\n    } else if(!strcmp(kind,"discover_point_array_elements")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_discover_point_array_elements(w,p,&out_kind);
