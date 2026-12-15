@@ -3068,6 +3068,58 @@ mod tests {
     }
 
     #[test]
+    fn v2_bacnet_history_import_accepts_only_bounded_trend_log_ranges() {
+        let request = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "bacnet-history-read-01",
+            "operation": "read_bacnet_history",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-ip-main",
+                "device_instance": 123,
+                "object_type": 20,
+                "object_instance": 7,
+                "first_sequence": 100,
+                "count": 128,
+                "timeout_ms": 10000
+            }
+        });
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&request).unwrap())
+            .expect("bounded Trend Log ReadRange command");
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::ReadBacnetHistory {
+                device_instance: 123,
+                object_type: 20,
+                object_instance: 7,
+                first_sequence: 100,
+                count: 128,
+                timeout_ms: 10000,
+                ..
+            }
+        ));
+
+        for (field, value) in [
+            ("object_type", Value::from(2u64)),
+            ("object_instance", Value::from(4_194_303u64)),
+            ("first_sequence", Value::from(u64::from(u32::MAX) + 1)),
+            ("count", Value::from(513u64)),
+            ("timeout_ms", Value::from(99u64)),
+        ] {
+            let mut invalid = request.clone();
+            invalid["payload"][field] = value;
+            assert_eq!(
+                HostControlRequest::parse(&serde_json::to_vec(&invalid).unwrap()),
+                Err(HostControlError::InvalidPayload),
+                "History Import must reject invalid {field}"
+            );
+        }
+    }
+
+    #[test]
     fn v2_bacnet_discovery_accepts_only_bounded_instance_range_probe() {
         let valid = serde_json::json!({
             "contract": HOST_CONTROL_CONTRACT,
