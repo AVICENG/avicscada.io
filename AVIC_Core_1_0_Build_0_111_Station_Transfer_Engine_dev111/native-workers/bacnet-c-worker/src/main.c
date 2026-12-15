@@ -976,6 +976,7 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
             "object_instance", (int)json_integer_value(instance_value),
             "array_index", (json_int_t)index,
             "typed_value", object_value);
+        json_decref(object_value);
         if (!item || json_array_append_new(objects, item) != 0) {
             if (item) json_decref(item);
             json_decref(objects);
@@ -985,9 +986,10 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
     }
 
     *kind = "point_object_enumeration_result";
-    return json_pack("{s:s,s:I,s:o,s:b}",
+    return json_pack("{s:s,s:I,s:I,s:o,s:b}",
         "stage", "object_list",
         "device_instance", device_value,
+        "object_count", object_count_value,
         "objects", objects,
         "complete", 1);
 }
