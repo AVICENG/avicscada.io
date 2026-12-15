@@ -293,7 +293,11 @@ pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDisc
 /// for Schedule_Default (174). Calendar objects are description-only.
 pub const BACNET_PROPERTY_DESCRIPTION: u32 = 28;
 pub const BACNET_PROPERTY_PRESENT_VALUE: u32 = 85;
-pub const BACNET_PROPERTY_WEEKLY_SCHEDULE: u32 = 54;
+pub const BACNET_PROPERTY_EXCEPTION_SCHEDULE: u32 = 38;
+pub const BACNET_PROPERTY_WEEKLY_SCHEDULE: u32 = 123;
+pub const BACNET_PROPERTY_LOG_BUFFER: u32 = 131;
+pub const BACNET_OBJECT_TYPE_TREND_LOG: u32 = 20;
+pub const BACNET_OBJECT_TYPE_TREND_LOG_MULTIPLE: u32 = 27;
 pub const BACNET_PROPERTY_SCHEDULE_DEFAULT: u32 = 174;
 pub const BACNET_OBJECT_TYPE_CALENDAR: u32 = 6;
 pub const BACNET_OBJECT_TYPE_SCHEDULE: u32 = 17;
@@ -305,6 +309,7 @@ pub fn schedule_discovery_property_ids(object_type: u32, protocol_revision: u32)
     const SCHEDULE_PRE_V4: &[u32] = &[
         BACNET_PROPERTY_PRESENT_VALUE,
         BACNET_PROPERTY_WEEKLY_SCHEDULE,
+        BACNET_PROPERTY_EXCEPTION_SCHEDULE,
         BACNET_PROPERTY_DESCRIPTION,
     ];
     const SCHEDULE_V4_PLUS: &[u32] = &[
@@ -465,6 +470,7 @@ pub fn schedule_type_probe_property_ids(protocol_revision: u32) -> &'static [u32
     const PRE_V4: &[u32] = &[
         BACNET_PROPERTY_PRESENT_VALUE,
         BACNET_PROPERTY_WEEKLY_SCHEDULE,
+        BACNET_PROPERTY_EXCEPTION_SCHEDULE,
     ];
     const V4_PLUS: &[u32] = &[
         BACNET_PROPERTY_SCHEDULE_DEFAULT,
@@ -476,6 +482,73 @@ pub fn schedule_type_probe_property_ids(protocol_revision: u32) -> &'static [u32
     } else {
         PRE_V4
     }
+}
+
+/// A bounded BACnet ReadRange-by-sequence request for a Trend Log buffer.
+/// The C Worker performs transport and decodes BACnetLogRecord; Rust owns
+/// page bounds, cursor progression and durable history ingestion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HistoryReadRangeRequest {
+    pub object_type: u32,
+    pub object_instance: u32,
+    pub first_sequence: u32,
+    pub count: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HistoryReadRangePage {
+    pub first_sequence: u32,
+    pub item_count: u32,
+    pub more_items: bool,
+}
+
+impl HistoryReadRangeRequest {
+    pub const MAX_PAGE_ITEMS: u16 = 512;
+
+    pub fn new(
+        object_type: u32,
+        object_instance: u32,
+        first_sequence: u32,
+        count: u16,
+    ) -> Option<Self> {
+        if !matches!(
+            object_type,
+            BACNET_OBJECT_TYPE_TREND_LOG | BACNET_OBJECT_TYPE_TREND_LOG_MULTIPLE
+        ) || object_instance > 4_194_302
+            || count == 0
+            || count > Self::MAX_PAGE_ITEMS
+        {
+            return None;
+        }
+        Some(Self { object_type, object_instance, first_sequence, count })
+    }
+
+    /// BACnet ReadRange uses Log_Buffer (131) and RR_BY_SEQUENCE.
+    pub fn property_id(self) -> u32 {
+        BACNET_PROPERTY_LOG_BUFFER
+    }
+
+    pub fn next_page(self, page: HistoryReadRangePage) -> Option<Self> {
+        if page.item_count == 0 || page.item_count > u32::from(self.count)
+            || page.first_sequence != self.first_sequence || !page.more_items
+        {
+            return None;
+        }
+        let next = self.first_sequence.checked_add(page.item_count)?;
+        Self::new(self.object_type, self.object_instance, next, self.count)
+    }
+}
+
+/// Schedule Export is restricted to BACnet Schedule properties. The Schedule
+/// object is not commandable, so a write priority is not accepted.
+pub fn is_supported_schedule_export_target(object_type: u32, property_id: u32) -> bool {
+    object_type == BACNET_OBJECT_TYPE_SCHEDULE
+        && matches!(
+            property_id,
+            BACNET_PROPERTY_EXCEPTION_SCHEDULE
+                | BACNET_PROPERTY_WEEKLY_SCHEDULE
+                | BACNET_PROPERTY_SCHEDULE_DEFAULT
+        )
 }
 
 /// Niagara history type resolution is evidence ordered: an explicit
@@ -746,11 +819,11 @@ mod tests {
     fn schedule_import_property_selection_matches_niagara_revision_rules() {
         assert_eq!(
             schedule_discovery_property_ids(BACNET_OBJECT_TYPE_SCHEDULE, 3),
-            &[85, 54, 28]
+            &[85, 123, 38, 28]
         );
         assert_eq!(
             schedule_discovery_property_ids(BACNET_OBJECT_TYPE_SCHEDULE, 4),
-            &[174, 85, 54, 28]
+            &[174, 85, 123, 38, 28]
         );
         assert_eq!(
             schedule_discovery_property_ids(BACNET_OBJECT_TYPE_CALENDAR, 4),
@@ -761,8 +834,61 @@ mod tests {
 
     #[test]
     fn schedule_type_probe_order_matches_niagara_import_job() {
-        assert_eq!(schedule_type_probe_property_ids(3), &[85, 54]);
-        assert_eq!(schedule_type_probe_property_ids(4), &[174, 85, 54]);
+        assert_eq!(schedule_type_probe_property_ids(3), &[85, 123, 38]);
+        assert_eq!(schedule_type_probe_property_ids(4), &[174, 85, 123, 38]);
+    }
+
+    #[test]
+    fn schedule_properties_use_standard_bacnet_property_identifiers() {
+        assert_eq!(BACNET_PROPERTY_WEEKLY_SCHEDULE, 123);
+        assert_eq!(BACNET_PROPERTY_EXCEPTION_SCHEDULE, 38);
+        assert_ne!(BACNET_PROPERTY_WEEKLY_SCHEDULE, 54);
+        assert!(is_supported_schedule_export_target(17, 123));
+        assert!(is_supported_schedule_export_target(17, 38));
+        assert!(is_supported_schedule_export_target(17, 174));
+        assert!(!is_supported_schedule_export_target(17, 54));
+        assert!(!is_supported_schedule_export_target(2, 123));
+    }
+
+    #[test]
+    fn history_read_range_pages_are_bounded_and_sequence_contiguous() {
+        let request = HistoryReadRangeRequest::new(20, 7, 100, 50).unwrap();
+        assert_eq!(request.property_id(), 131);
+        assert_eq!(
+            request.next_page(HistoryReadRangePage {
+                first_sequence: 100,
+                item_count: 50,
+                more_items: true,
+            }),
+            Some(HistoryReadRangeRequest {
+                object_type: 20,
+                object_instance: 7,
+                first_sequence: 150,
+                count: 50,
+            })
+        );
+        assert_eq!(
+            request.next_page(HistoryReadRangePage {
+                first_sequence: 100,
+                item_count: 20,
+                more_items: false,
+            }),
+            None
+        );
+        assert!(HistoryReadRangeRequest::new(0, 7, 100, 50).is_none());
+        assert!(HistoryReadRangeRequest::new(20, 7, 100, 0).is_none());
+        assert!(HistoryReadRangeRequest::new(20, 7, 100, 513).is_none());
+        assert!(request.next_page(HistoryReadRangePage {
+            first_sequence: 99,
+            item_count: 50,
+            more_items: true,
+        }).is_none());
+        let overflow = HistoryReadRangeRequest::new(20, 7, u32::MAX, 1).unwrap();
+        assert!(overflow.next_page(HistoryReadRangePage {
+            first_sequence: u32::MAX,
+            item_count: 1,
+            more_items: true,
+        }).is_none());
     }
 
     #[test]
