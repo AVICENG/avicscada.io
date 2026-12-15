@@ -697,6 +697,7 @@ static json_t *read_object_values_rpm_group(
 {
     size_t object_count = json_array_size(objects);
     if (!entry || !json_is_array(objects) || count == 0u ||
+        (property_mode == 2 && count != 1u) ||
         count > BACNET_RPM_MAX_SPECS || first > object_count ||
         count > object_count - first || entry->max_apdu == 0u ||
         entry->max_apdu > UINT16_MAX) return NULL;
@@ -823,6 +824,12 @@ static json_t *read_object_values_rpm_group(
     free(property_counts);
     if (!rpm_invoke_id) {
         rpm_expected_count = 0u;
+        rpm_all_mode = 0;
+        rpm_all_saw_all = 0;
+        if (rpm_all_results) {
+            json_decref(rpm_all_results);
+            rpm_all_results = NULL;
+        }
         return NULL;
     }
 
