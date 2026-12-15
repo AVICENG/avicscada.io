@@ -578,9 +578,11 @@ static int start_stack(worker_t *w) {
     Device_Set_Object_Instance_Number(BACNET_MAX_INSTANCE); Device_Init(NULL); address_init();
     apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_I_AM,discovery_i_am_handler);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROPERTY,ack_handler);
-    apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,rpm_ack_handler);\n    apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_RANGE, history_ack_handler);
+    apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,rpm_ack_handler);
+    apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_RANGE, history_ack_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROPERTY,error_handler);
-    apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,error_handler);\n    apdu_set_error_handler(SERVICE_CONFIRMED_READ_RANGE, error_handler);
+    apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,error_handler);
+    apdu_set_error_handler(SERVICE_CONFIRMED_READ_RANGE, error_handler);
     apdu_set_abort_handler(abort_handler); apdu_set_reject_handler(reject_handler);
     dlenv_init();
     BACNET_ADDRESS local_address = {0};
@@ -2822,7 +2824,11 @@ static int process(worker_t *w,json_t *r) {
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_discover_point_properties(w,p,&out_kind);
-    } else if(!strcmp(kind,"read_history")){\n        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");\n        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");\n        else out=do_read_history(w,p,&out_kind);\n    } else if(!strcmp(kind,"discover_point_array_elements")){
+    } else if(!strcmp(kind,"read_history")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_read_history(w,p,&out_kind);
+    } else if(!strcmp(kind,"discover_point_array_elements")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_discover_point_array_elements(w,p,&out_kind);
