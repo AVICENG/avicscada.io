@@ -368,7 +368,7 @@ impl TreeIndex {
             ));
         }
         for driver in &network.drivers {
-            self.add_driver(project, app, station, network, driver, &network_id);
+            self.add_driver(project, app, document, station, network, driver, &network_id);
         }
     }
 
@@ -376,6 +376,7 @@ impl TreeIndex {
         &mut self,
         project: &SystemProject,
         app: &Application,
+        document: &StationDomainDocument,
         station: &Station,
         network: &Network,
         driver: &DriverInstance,
@@ -399,7 +400,21 @@ impl TreeIndex {
             ConfigState::Configured,
         ));
         for device in &driver.devices {
-            self.add_device(project, app, station, network, driver, device, &driver_id);
+            let is_bacnet_driver = document.driver_catalog.iter().any(|manifest| {
+                manifest.id == driver.manifest_id
+                    && manifest.version == driver.manifest_version
+                    && manifest.protocol.0 == "bacnet"
+            });
+            self.add_device(
+                project,
+                app,
+                station,
+                network,
+                driver,
+                device,
+                is_bacnet_driver,
+                &driver_id,
+            );
         }
     }
 
@@ -414,6 +429,7 @@ impl TreeIndex {
         network: &Network,
         driver: &DriverInstance,
         device: &Device,
+        is_bacnet_driver: bool,
         parent: &str,
     ) {
         let device_id = format!("{parent}/device/{}", device.id);
@@ -427,13 +443,37 @@ impl TreeIndex {
             Some(parent.into()),
             TreeNodeKind::Device,
             device.name.clone(),
-            !points.is_empty(),
+            !points.is_empty() || is_bacnet_driver,
             device.revision,
             project.revision,
             ConfigState::Configured,
         );
         device_node.device_origin = Some(device.origin);
         self.add(device_node);
+
+        // Niagara exposes these managers on BACnet device extensions. AVIC's
+        // canonical Device currently aggregates those extensions, so project
+        // their manager entries under the device without inventing Java objects.
+        if is_bacnet_driver {
+            for (manager_id, label) in [
+                ("point", "Point Manager"),
+                ("config", "Config Manager"),
+                ("schedule-import", "Schedule Import Manager"),
+                ("schedule-export", "Schedule Export Manager"),
+                ("history-import", "History Import Manager"),
+            ] {
+                self.add(make_node(
+                    format!("{device_id}/manager/bacnet-{manager_id}"),
+                    Some(device_id.clone()),
+                    TreeNodeKind::BacnetManager,
+                    label.into(),
+                    false,
+                    device.revision,
+                    project.revision,
+                    ConfigState::Structural,
+                ));
+            }
+        }
         for point in points {
             self.add_point(project, app, station, point, &device_id);
         }
@@ -847,6 +887,61 @@ mod tests {
         );
         assert_eq!(manager.display_name, "Device Manager");
         assert!(!manager.capabilities.contains(&TreeCapability::Open));
+    }
+
+    #[test]
+    fn bacnet_device_projects_only_its_extension_managers() {
+        let project = project_fixture();
+        let station = station_fixture();
+        let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/device/device-a";
+        let children = children_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            &TreeQuery {
+                parent_id: device_id.into(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        let manager_names: Vec<&str> = children
+            .nodes
+            .iter()
+            .filter(|node| node.kind == TreeNodeKind::BacnetManager)
+            .map(|node| node.display_name.as_str())
+            .collect();
+        assert_eq!(
+            manager_names,
+            vec![
+                "Point Manager",
+                "Config Manager",
+                "Schedule Import Manager",
+                "Schedule Export Manager",
+                "History Import Manager",
+            ]
+        );
+    }
+
+    #[test]
+    fn non_bacnet_device_does_not_expose_bacnet_managers() {
+        let project = project_fixture();
+        let mut station = station_fixture();
+        station.driver_catalog[0].protocol = crate::station_model::ProtocolId("modbus".into());
+        let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/device/device-a";
+        let children = children_with_station_resources(
+            &project,
+            &[station],
+            &TreeQuery {
+                parent_id: device_id.into(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        assert!(!children
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::BacnetManager));
     }
 
     #[test]
