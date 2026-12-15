@@ -329,28 +329,55 @@ impl HistoryArchiveFileStore {
         if records.is_empty() {
             return Ok(0);
         }
-        let mut pending = Vec::new();
+        let mut pending = BTreeMap::new();
         for record in records {
             record.validate()?;
-            if (record.project_id.as_str(), record.application_id.as_str(), record.station_id.as_str(), record.driver_id.as_str())
-                != (self.identity.0.as_str(), self.identity.1.as_str(), self.identity.2.as_str(), self.identity.3.as_str())
-            {
+            if (
+                record.project_id.as_str(),
+                record.application_id.as_str(),
+                record.station_id.as_str(),
+                record.driver_id.as_str(),
+            ) != (
+                self.identity.0.as_str(),
+                self.identity.1.as_str(),
+                self.identity.2.as_str(),
+                self.identity.3.as_str(),
+            ) {
                 return Err(HistoryArchiveError::ArchiveIdentityMismatch);
             }
-            match self.records.get(&record.key()) {
+            let key = record.key();
+            match self.records.get(&key) {
                 Some(existing) if existing == record => continue,
-                Some(_) => return Err(HistoryArchiveError::ConflictingDuplicate { sequence: record.sequence }),
-                None => pending.push(record),
+                Some(_) => {
+                    return Err(HistoryArchiveError::ConflictingDuplicate {
+                        sequence: record.sequence,
+                    });
+                }
+                None => {}
+            }
+            match pending.get(&key) {
+                Some(existing) if *existing == record => continue,
+                Some(_) => {
+                    return Err(HistoryArchiveError::ConflictingDuplicate {
+                        sequence: record.sequence,
+                    });
+                }
+                None => {
+                    pending.insert(key, record);
+                }
             }
         }
         if self.records.len().saturating_add(pending.len()) > HISTORY_ARCHIVE_MAX_RECORDS {
             return Err(HistoryArchiveError::RecordLimitExceeded);
         }
         let mut encoded = Vec::new();
-        for record in &pending {
+        for record in pending.values() {
             encoded.extend_from_slice(&encode_line(record)?);
         }
-        let next_len = self.file_bytes.checked_add(encoded.len() as u64).ok_or(HistoryArchiveError::FileTooLarge)?;
+        let next_len = self
+            .file_bytes
+            .checked_add(encoded.len() as u64)
+            .ok_or(HistoryArchiveError::FileTooLarge)?;
         if next_len > HISTORY_ARCHIVE_MAX_FILE_BYTES {
             return Err(HistoryArchiveError::FileTooLarge);
         }
@@ -361,8 +388,8 @@ impl HistoryArchiveFileStore {
                 return Err(HistoryArchiveError::Io(error.to_string()));
             }
             self.file_bytes = next_len;
-            for record in pending {
-                self.records.insert(record.key(), (*record).clone());
+            for (key, record) in pending {
+                self.records.insert(key, record.clone());
             }
         }
         Ok(appended_count)
