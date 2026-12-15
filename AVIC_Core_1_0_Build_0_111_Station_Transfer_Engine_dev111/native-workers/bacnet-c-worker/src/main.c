@@ -2086,8 +2086,29 @@ static json_t *do_discover_point_array_elements(
         return error_payload("INVALID_POINT_ARRAY_DISCOVERY",
             "Expected a bounded BACnet property_id for ARRAY expansion");
     }
-    if (!resolve_point_target(w, payload, kind, &entry,
-            &object_type, &object_instance, &timeout_ms, &error)) return error;
+    /* Keep the shared point-target validator strict: its schema intentionally
+     * excludes property_id. Build the exact selected-point scope for it. */
+    json_t *target_payload = json_object();
+    if (!target_payload ||
+        json_object_set(target_payload, "device_instance",
+            json_object_get(payload, "device_instance")) != 0 ||
+        json_object_set(target_payload, "object_type",
+            json_object_get(payload, "object_type")) != 0 ||
+        json_object_set(target_payload, "object_instance",
+            json_object_get(payload, "object_instance")) != 0 ||
+        json_object_set(target_payload, "timeout_ms",
+            json_object_get(payload, "timeout_ms")) != 0) {
+        if (target_payload) json_decref(target_payload);
+        *kind = "point_array_elements_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build BACnet array target scope");
+    }
+    int target_ok = resolve_point_target(w, target_payload, kind, &entry,
+        &object_type, &object_instance, &timeout_ms, &error);
+    json_decref(target_payload);
+    if (!target_ok) {
+        *kind = "point_array_elements_error";
+        return error;
+    }
 
     json_t *length_value = read_object_property(entry, object_type,
         object_instance, (uint32_t)property_value, 0u, timeout_ms);
