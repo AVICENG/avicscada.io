@@ -358,11 +358,14 @@ static void rpm_property_callback(uint32_t device_id, BACNET_READ_PROPERTY_DATA 
         rpm_state = -1;
         return;
     }
-    json_t *record = json_pack("{s:i,s:I,s:i,s:I}",
+    json_t *record = json_pack("{s:i,s:I,s:i,s:I,s:o}",
         "object_type", (int)match->object_type,
         "object_instance", (json_int_t)match->object_instance,
         "property_id", (int)match->property_id,
-        "array_index", (json_int_t)match->array_index);
+        "array_index", (json_int_t)match->array_index,
+        "object", json_pack("{s:i,s:I}",
+            "object_type", (int)match->object_type,
+            "object_instance", (json_int_t)match->object_instance));
     if (!record) {
         rpm_state = -1;
         return;
@@ -738,8 +741,11 @@ static int append_object_name_read_property(
         (uint32_t)json_integer_value(type),
         (uint32_t)json_integer_value(instance),
         PROP_OBJECT_NAME, BACNET_ARRAY_ALL, timeout_ms);
-    json_t *record = json_pack("{s:O,s:s}",
-        "object", (json_t *)object, "status", value ? "success" : "read_error");
+    json_t *record = json_pack("{s:O,s:i,s:I,s:s}",
+        "object", (json_t *)object,
+        "property_id", (int)PROP_OBJECT_NAME,
+        "array_index", (json_int_t)BACNET_ARRAY_ALL,
+        "status", value ? "success" : "read_error");
     if (record && value) {
         if (json_object_set_new(record, "typed_value", value) != 0) {
             json_decref(record);
