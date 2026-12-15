@@ -46,6 +46,30 @@ int main(void)
     CHECK(msv_state_text != NULL && msv_state_text->asn_type == -2);
     CHECK(msv_state_text->array_size == -1);
 
+    CHECK(sizeof(avic_bacnet_property_catalog) /
+          sizeof(avic_bacnet_property_catalog[0]) == 303u);
+    const avic_bacnet_property_metadata *ai_present =
+        avic_bacnet_property_metadata_find(0u, 85u);
+    CHECK(ai_present != NULL && ai_present->asn_type == 4);
+    CHECK(strcmp(ai_present->type, "baja:Float") == 0);
+    CHECK(strcmp(ai_present->facet_control, "all") == 0);
+    CHECK(ai_present->priority == 8u);
+    const avic_bacnet_property_metadata *bi_present =
+        avic_bacnet_property_metadata_find(3u, 85u);
+    CHECK(bi_present != NULL && bi_present->asn_type == 9);
+    CHECK(strcmp(bi_present->type, "bacnet:BacnetBinaryPv") == 0);
+    CHECK(strcmp(bi_present->facet_control, "enum") == 0);
+    const avic_bacnet_property_metadata *ai_status =
+        avic_bacnet_property_metadata_find(0u, 111u);
+    CHECK(ai_status != NULL);
+    CHECK(strcmp(ai_status->bit_string_name, "BacnetStatusFlags") == 0);
+    const avic_bacnet_property_metadata *msi_alarm =
+        avic_bacnet_property_metadata_find(13u, 7u);
+    CHECK(msi_alarm != NULL && msi_alarm->asn_type == -3);
+    const avic_bacnet_property_metadata *ai_event_ref =
+        avic_bacnet_property_metadata_find(0u, 355u);
+    CHECK(ai_event_ref != NULL && ai_event_ref->asn_type == -1);
+
     const avic_bacnet_object_type_metadata *device =
         avic_bacnet_object_type_metadata_find(8u);
     CHECK(device != NULL && contains(device, 97u) && contains(device, 76u));
