@@ -267,9 +267,8 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
         BacnetDiscoveryJob::PointFacets => Some("discover_point_facets"),
         BacnetDiscoveryJob::PointArrayElements => Some("discover_point_array_elements"),
         BacnetDiscoveryJob::PriorityArray => Some("check_point_priority_array"),
-        BacnetDiscoveryJob::Configuration
-        | BacnetDiscoveryJob::Schedules
-        => None,
+        BacnetDiscoveryJob::TrendLogs => Some("read_history"),
+        BacnetDiscoveryJob::Configuration | BacnetDiscoveryJob::Schedules => None,
     }
 }
 
@@ -282,7 +281,8 @@ pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDisc
         BacnetManagerOperation::DiscoverPointArrayElements => {
             Some(BacnetDiscoveryJob::PointArrayElements)
         }
-        BacnetManagerOperation::CheckPriorityArray => Some(BacnetDiscoveryJob::PriorityArray),\n        BacnetManagerOperation::ImportHistory => Some(BacnetDiscoveryJob::TrendLogs),
+        BacnetManagerOperation::CheckPriorityArray => Some(BacnetDiscoveryJob::PriorityArray),
+        BacnetManagerOperation::ImportHistory => Some(BacnetDiscoveryJob::TrendLogs),
         _ => None,
     }
 }
