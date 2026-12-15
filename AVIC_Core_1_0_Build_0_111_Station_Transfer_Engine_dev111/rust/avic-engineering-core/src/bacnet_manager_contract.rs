@@ -507,6 +507,73 @@ pub const fn schedule_detail_read_plan() -> ScheduleDetailReadPlan {
     }
 }
 
+/// Ordered WriteProperty targets used by Niagara's Schedule Export manager.
+/// This is a planning contract only: the Supervisor must attach a valid
+/// LEASE/ARB/VALID authority before any C Worker write command is enabled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScheduleExportWrite {
+    pub property_id: u32,
+    pub array_index: Option<u32>,
+}
+
+pub fn schedule_export_write_plan(
+    object_type: u32,
+    protocol_revision: u32,
+    include_schedule_default: bool,
+    write_weekly_as_one_array: bool,
+    write_exception_as_one_array: bool,
+    exception_count: u32,
+) -> Option<Vec<ScheduleExportWrite>> {
+    let mut writes = Vec::new();
+    if object_type == BACNET_OBJECT_TYPE_CALENDAR {
+        writes.push(ScheduleExportWrite {
+            property_id: BACNET_PROPERTY_DATE_LIST,
+            array_index: None,
+        });
+        return Some(writes);
+    }
+    if object_type != BACNET_OBJECT_TYPE_SCHEDULE {
+        return None;
+    }
+    if protocol_revision >= 4 && include_schedule_default {
+        writes.push(ScheduleExportWrite {
+            property_id: BACNET_PROPERTY_SCHEDULE_DEFAULT,
+            array_index: None,
+        });
+    }
+    if write_weekly_as_one_array {
+        writes.push(ScheduleExportWrite {
+            property_id: BACNET_PROPERTY_WEEKLY_SCHEDULE,
+            array_index: None,
+        });
+    } else {
+        for index in 1..=7 {
+            writes.push(ScheduleExportWrite {
+                property_id: BACNET_PROPERTY_WEEKLY_SCHEDULE,
+                array_index: Some(index),
+            });
+        }
+    }
+    if write_exception_as_one_array {
+        writes.push(ScheduleExportWrite {
+            property_id: BACNET_PROPERTY_EXCEPTION_SCHEDULE,
+            array_index: None,
+        });
+    } else {
+        writes.push(ScheduleExportWrite {
+            property_id: BACNET_PROPERTY_EXCEPTION_SCHEDULE,
+            array_index: Some(0),
+        });
+        for index in 1..=exception_count {
+            writes.push(ScheduleExportWrite {
+                property_id: BACNET_PROPERTY_EXCEPTION_SCHEDULE,
+                array_index: Some(index),
+            });
+        }
+    }
+    Some(writes)
+}
+
 /// A bounded BACnet ReadRange-by-sequence request for a Trend Log buffer.
 /// The C Worker performs transport and decodes BACnetLogRecord; Rust owns
 /// page bounds, cursor progression and durable history ingestion.
@@ -868,6 +935,46 @@ mod tests {
     fn schedule_type_probe_order_matches_niagara_import_job() {
         assert_eq!(schedule_type_probe_property_ids(3), &[85, 54]);
         assert_eq!(schedule_type_probe_property_ids(4), &[174, 85, 54]);
+    }
+
+    #[test]
+    fn schedule_export_write_plan_matches_niagara_property_and_array_order() {
+        let weekly = schedule_export_write_plan(17, 4, true, false, false, 2).unwrap();
+        assert_eq!(weekly[0], ScheduleExportWrite {
+            property_id: 174,
+            array_index: None,
+        });
+        assert_eq!(
+            weekly[1..8],
+            [
+                ScheduleExportWrite { property_id: 123, array_index: Some(1) },
+                ScheduleExportWrite { property_id: 123, array_index: Some(2) },
+                ScheduleExportWrite { property_id: 123, array_index: Some(3) },
+                ScheduleExportWrite { property_id: 123, array_index: Some(4) },
+                ScheduleExportWrite { property_id: 123, array_index: Some(5) },
+                ScheduleExportWrite { property_id: 123, array_index: Some(6) },
+                ScheduleExportWrite { property_id: 123, array_index: Some(7) },
+            ]
+        );
+        assert_eq!(weekly[8], ScheduleExportWrite {
+            property_id: 38,
+            array_index: Some(0),
+        });
+        assert_eq!(weekly[9], ScheduleExportWrite {
+            property_id: 38,
+            array_index: Some(1),
+        });
+        assert_eq!(weekly[10], ScheduleExportWrite {
+            property_id: 38,
+            array_index: Some(2),
+        });
+
+        let calendar = schedule_export_write_plan(6, 4, false, true, true, 0).unwrap();
+        assert_eq!(calendar, vec![ScheduleExportWrite {
+            property_id: 23,
+            array_index: None,
+        }]);
+        assert!(schedule_export_write_plan(2, 4, true, true, true, 0).is_none());
     }
 
     #[test]
