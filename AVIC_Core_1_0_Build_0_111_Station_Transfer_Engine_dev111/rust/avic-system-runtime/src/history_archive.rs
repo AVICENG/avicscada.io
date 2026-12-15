@@ -323,7 +323,7 @@ impl HistoryArchiveFileStore {
             let mut file = options.open(&path)?;
             #[cfg(unix)]
             {
-                use std::os::unix::fs::PermissionsExt;
+                use std::os::unix::fs::{MetadataExt, PermissionsExt};
                 if file.metadata()?.file_type().is_symlink() {
                     return Err(HistoryArchiveError::Security(
                         "archive must not be a symlink",
