@@ -334,7 +334,11 @@ pub fn schedule_discovery_property_ids(
 /// evidence of a reference, not a concrete object instance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HistoryTypeEvidence {
-    LogDeviceObjectProperty { object_type: u32, object_instance: u32 },
+    LogDeviceObjectProperty {
+        object_type: u32,
+        object_instance: u32,
+        referenced_property_asn: Option<i32>,
+    },
     RecordValueAsn { asn_type: i32 },
     ReferencedPropertyAsn { asn_type: i32 },
 }
@@ -387,6 +391,25 @@ pub fn resolve_history_value_type(
 ) -> Option<HistoryValueType> {
     const WILDCARD_INSTANCE: u32 = 4_194_303;
 
+    // First resolve Log_DeviceObjectProperty against object/property metadata.
+    // A wildcard instance is not a concrete target.
+    for item in evidence {
+        if let HistoryTypeEvidence::LogDeviceObjectProperty {
+            object_type: _,
+            object_instance,
+            referenced_property_asn: Some(asn_type),
+        } = item
+        {
+            if *object_instance != WILDCARD_INSTANCE {
+                let value_type = HistoryValueType::from_bacnet_asn(*asn_type);
+                if value_type != HistoryValueType::Unknown {
+                    return Some(value_type);
+                }
+            }
+        }
+    }
+
+    // Fall back to decoded history records, then referenced-property metadata.
     for item in evidence {
         if let HistoryTypeEvidence::RecordValueAsn { asn_type } = item {
             let value_type = HistoryValueType::from_bacnet_asn(*asn_type);
@@ -403,21 +426,9 @@ pub fn resolve_history_value_type(
             }
         }
     }
-    for item in evidence {
-        if let HistoryTypeEvidence::LogDeviceObjectProperty {
-            object_type,
-            object_instance,
-        } = item
-        {
-            if *object_instance != WILDCARD_INSTANCE {
-                // Object type evidence alone does not determine the logged
-                // property's value encoding; caller must resolve metadata.
-                let _ = object_type;
-            }
-        }
-    }
     None
 }
+
 
 #[cfg(test)]
 mod tests {
@@ -457,11 +468,28 @@ mod tests {
     }
 
     #[test]
+    fn history_reference_metadata_precedes_record_inference_when_concrete() {
+        let evidence = [
+            HistoryTypeEvidence::LogDeviceObjectProperty {
+                object_type: 2,
+                object_instance: 17,
+                referenced_property_asn: Some(9),
+            },
+            HistoryTypeEvidence::RecordValueAsn { asn_type: 4 },
+        ];
+        assert_eq!(
+            resolve_history_value_type(&evidence),
+            Some(HistoryValueType::Enumerated)
+        );
+    }
+
+    #[test]
     fn history_type_resolution_ignores_unknown_and_wildcard_reference_as_identity() {
         let evidence = [
             HistoryTypeEvidence::LogDeviceObjectProperty {
                 object_type: 2,
                 object_instance: 4_194_303,
+                referenced_property_asn: Some(4),
             },
             HistoryTypeEvidence::RecordValueAsn { asn_type: 999 },
             HistoryTypeEvidence::ReferencedPropertyAsn { asn_type: 2 },
