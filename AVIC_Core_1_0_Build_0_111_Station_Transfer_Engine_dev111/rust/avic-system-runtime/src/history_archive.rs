@@ -345,6 +345,7 @@ impl HistoryArchiveFileStore {
         if next_len > HISTORY_ARCHIVE_MAX_FILE_BYTES {
             return Err(HistoryArchiveError::FileTooLarge);
         }
+        let appended_count = pending.len();
         if !encoded.is_empty() {
             self.file.write_all(&encoded)?;
             self.file.sync_all()?;
@@ -353,7 +354,7 @@ impl HistoryArchiveFileStore {
                 self.records.insert(record.key(), record.clone());
             }
         }
-        Ok(records.len().saturating_sub(self.records.len().saturating_sub(pending.len())))
+        Ok(appended_count)
     }
 
     pub fn record_count(&self) -> usize {
