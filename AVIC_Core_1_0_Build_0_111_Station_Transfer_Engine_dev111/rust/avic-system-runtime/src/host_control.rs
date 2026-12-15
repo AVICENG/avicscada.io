@@ -2563,6 +2563,87 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn v2_bacnet_point_manager_commands_accept_only_bounded_targets() {
+        let learn = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "bacnet-point-learn-01",
+            "operation": "learn_bacnet_points",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-ip-main",
+                "device_instance": 123,
+                "timeout_ms": 10000
+            }
+        });
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&learn).unwrap())
+            .expect("bounded BACnet Point Manager Learn request");
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::LearnBacnetPoints {
+                device_instance: 123,
+                timeout_ms: 10000,
+                ..
+            }
+        ));
+
+        let discover = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "bacnet-point-discover-01",
+            "operation": "discover_bacnet_point",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-ip-main",
+                "device_instance": 123,
+                "object_type": 0,
+                "object_instance": 7,
+                "timeout_ms": 10000
+            }
+        });
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&discover).unwrap())
+            .expect("bounded BACnet selected-point Discover request");
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::DiscoverBacnetPoint {
+                device_instance: 123,
+                object_type: 0,
+                object_instance: 7,
+                timeout_ms: 10000,
+                ..
+            }
+        ));
+
+        for (field, value) in [
+            ("device_instance", Value::from(4_194_304u64)),
+            ("object_type", Value::from(64u64)),
+            ("object_instance", Value::from(4_194_304u64)),
+            ("timeout_ms", Value::from(99u64)),
+        ] {
+            let mut invalid = discover.clone();
+            invalid["payload"][field] = value;
+            assert_eq!(
+                HostControlRequest::parse(&serde_json::to_vec(&invalid).unwrap()),
+                Err(HostControlError::InvalidPayload),
+                "BACnet selected-point Discover must reject invalid {field}"
+            );
+        }
+
+        let mut extra = learn;
+        extra["payload"]["write_value"] = Value::from(1);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&extra).unwrap()),
+            Err(HostControlError::InvalidPayload),
+            "Point Manager read commands must reject write payloads"
+        );
+    }
+
     #[test]
     fn v2_bacnet_discovery_accepts_only_bounded_instance_range_probe() {
         let valid = serde_json::json!({
