@@ -193,6 +193,9 @@ fn decode_line(
     line: &[u8],
     line_number: usize,
 ) -> Result<HistoryArchiveRecord, HistoryArchiveError> {
+    if line.len() > HISTORY_ARCHIVE_MAX_RECORD_BYTES {
+        return Err(HistoryArchiveError::RecordTooLarge);
+    }
     let envelope: ArchiveEnvelope = serde_json::from_slice(line)
         .map_err(|_| HistoryArchiveError::CorruptRecord { line: line_number })?;
     envelope.record.validate()?;
