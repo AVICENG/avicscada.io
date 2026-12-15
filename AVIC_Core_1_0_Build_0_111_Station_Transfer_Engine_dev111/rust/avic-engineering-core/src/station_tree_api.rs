@@ -902,6 +902,12 @@ mod tests {
             .iter()
             .find(|node| node.kind == TreeNodeKind::BacnetManager)
             .expect("BACnet network must expose its Niagara Device Manager");
+        let device = children
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::Device)
+            .expect("BACnet network must expose its canonical Device node");
+        assert_eq!(device.protocol_address.as_deref(), Some("device:1001"));
         assert_eq!(
             manager.node_id,
             format!("{network_id}/manager/bacnet-device-manager")
