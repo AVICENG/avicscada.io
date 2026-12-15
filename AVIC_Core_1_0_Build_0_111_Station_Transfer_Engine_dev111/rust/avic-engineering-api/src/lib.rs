@@ -1785,7 +1785,6 @@ struct SupervisorDiscoveryRequest {
     expected_protocol: String,
 }
 
-
 fn request_supervisor_bacnet_point_command(
     client: Arc<dyn HostControlRequestClient>,
     installation_id: String,
