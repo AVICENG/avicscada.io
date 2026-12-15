@@ -7,8 +7,12 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::fs::File;
+#[cfg(not(windows))]
+use std::fs::{self, OpenOptions};
+use std::io;
+#[cfg(not(windows))]
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 pub const HISTORY_ARCHIVE_MAX_RECORD_BYTES: usize = 256 * 1024;
