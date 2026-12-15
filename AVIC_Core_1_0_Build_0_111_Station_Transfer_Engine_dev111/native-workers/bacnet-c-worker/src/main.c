@@ -757,8 +757,9 @@ static int append_object_name_read_property(
 static json_t *read_object_names(
     const discovery_entry_t *entry, const json_t *objects,
     int rpm_supported, int segmentation_transmit_supported,
-    unsigned local_max_apdu, unsigned timeout_ms)
+    unsigned local_max_apdu, unsigned timeout_ms, const char **strategy)
 {
+    if (strategy) *strategy = "unavailable";
     size_t object_count = json_array_size(objects);
     if (!entry || !json_is_array(objects) || object_count == 0u ||
         object_count > BACNET_RPM_MAX_SPECS) return NULL;
@@ -766,6 +767,7 @@ static json_t *read_object_names(
     if (!names) return NULL;
 
     if (!rpm_supported) {
+        if (strategy) *strategy = "individual_read_property";
         for (size_t i = 0; i < object_count; ++i) {
             if (!append_object_name_read_property(
                     names, entry, json_array_get((json_t *)objects, i), timeout_ms)) {
@@ -782,11 +784,13 @@ static json_t *read_object_names(
         json_t *single = read_object_name_rpm_group(
             entry, objects, 0u, (unsigned)object_count, timeout_ms);
         if (single) {
+            if (strategy) *strategy = "rpm_single_unsegmented";
             json_decref(names);
             return single;
         }
     }
 
+    if (strategy) *strategy = "rpm_apdu_groups";
     unsigned negotiated = local_max_apdu < entry->max_apdu
         ? local_max_apdu : entry->max_apdu;
     unsigned group_size = negotiated / 50u;
@@ -806,6 +810,7 @@ static json_t *read_object_names(
                 if (current == 0u) current = 1u;
                 continue;
             }
+            if (strategy) *strategy = "rpm_groups_with_individual_fallback";
             for (unsigned i = 0; i < current; ++i) {
                 if (!append_object_name_read_property(names, entry,
                         json_array_get((json_t *)objects, offset + i), timeout_ms)) {
@@ -1404,6 +1409,17 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
             ? "individual_read_property"
             : (rpm_plan.mode == AVIC_BACNET_RPM_SEGMENTED_SINGLE_THEN_GROUPED
                 ? "segmented_single_then_grouped" : "grouped");
+    const char *object_name_strategy = "unavailable";
+    json_t *object_names = read_object_names(entry, objects,
+        rpm_supported, segmentation_transmit_supported, MAX_APDU,
+        (unsigned)timeout_value, &object_name_strategy);
+    if (!object_names) {
+        json_decref(objects);
+        if (result) json_decref(result);
+        *kind = "point_object_enumeration_error";
+        return error_payload("OBJECT_NAME_DISCOVERY_FAILED",
+            "Niagara Object_Name phase could not produce a complete result set");
+    }
     if (!result ||
         json_object_set_new(result, "stage", json_string("object_list")) != 0 ||
         json_object_set_new(result, "device_instance", json_integer(device_value)) != 0 ||
@@ -1422,6 +1438,9 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
         json_object_set_new(result, "rpm_initial_group_size",
             json_integer(rpm_plan.initial_group_size)) != 0 ||
         json_object_set_new(result, "rpm_mode", json_string(rpm_mode)) != 0 ||
+        json_object_set_new(result, "object_name_strategy",
+            json_string(object_name_strategy)) != 0 ||
+        json_object_set_new(result, "object_names", object_names) != 0 ||
         json_object_set_new(result, "complete", json_true()) != 0) {
         if (result) json_decref(result);
         else json_decref(objects);
