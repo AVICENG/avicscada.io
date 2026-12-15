@@ -259,6 +259,11 @@ static int valid_bacnet_read_keys(json_t *payload) {
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
 
+static int valid_point_object_enumeration_keys(json_t *payload) {
+    static const char *const allowed[] = { "device_instance", "timeout_ms" };
+    return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
 static int same_scope(worker_t *w,json_t *r) {
     json_int_t g;
     return copystr(w->installation_id,sizeof(w->installation_id),r,"installation_id") &&
@@ -355,8 +360,10 @@ static int valid_bacnet_discover_keys(json_t *payload) {
 /* Niagara Device Manager enriches each I-Am with individual Device-object
  * ReadProperty requests. Keep these reads inside the one C protocol worker;
  * failed optional properties do not discard an otherwise valid I-Am result. */
-static json_t *read_discovery_property(
+static json_t *read_object_property(
     const discovery_entry_t *entry,
+    uint32_t object_type,
+    uint32_t object_instance,
     uint32_t property_id,
     BACNET_ARRAY_INDEX array_index,
     unsigned timeout_ms)
@@ -370,8 +377,8 @@ static json_t *read_discovery_property(
     read_state = 0;
     read_data_length = 0;
     read_invoke_id = 0;
-    expected_object_type = OBJECT_DEVICE;
-    expected_object_instance = entry->device_instance;
+    expected_object_type = object_type;
+    expected_object_instance = object_instance;
     expected_property_id = property_id;
     expected_array_index = (uint32_t)array_index;
     read_error_class = read_error_code = read_abort_reason = read_reject_reason = 0;
@@ -380,7 +387,7 @@ static json_t *read_discovery_property(
         entry->max_apdu ? entry->max_apdu : MAX_APDU, &entry->source);
     address_set_device_TTL(entry->device_instance, 0u, true);
     read_invoke_id = Send_Read_Property_Request(
-        entry->device_instance, OBJECT_DEVICE, entry->device_instance,
+        entry->device_instance, (BACNET_OBJECT_TYPE)object_type, object_instance,
         (BACNET_PROPERTY_ID)property_id, array_index);
     if (!read_invoke_id) return NULL;
 
@@ -434,6 +441,18 @@ static json_t *read_discovery_property(
     read_invoke_id = 0;
     read_state = 0;
     return decoded;
+}
+
+/* Niagara Device Manager reads properties from the remote Device object. */
+static json_t *read_discovery_property(
+    const discovery_entry_t *entry,
+    uint32_t property_id,
+    BACNET_ARRAY_INDEX array_index,
+    unsigned timeout_ms)
+{
+    if (!entry) return NULL;
+    return read_object_property(entry, OBJECT_DEVICE, entry->device_instance,
+        property_id, array_index, timeout_ms);
 }
 
 static int add_discovery_evidence(
@@ -871,6 +890,107 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
     if(read_state==-5)return error_payload("BACNET_TSM_TIMEOUT","BACnet transaction timed out in TSM");
     return error_payload("BACNET_TIMEOUT_OR_MALFORMED_ACK","No valid ReadProperty ACK before deadline");
 }
+
+/* Stage 1 of Niagara Point Manager discovery: enumerate Device.Object_List.
+ * Niagara treats an unreadable Object_List as a failed discovery job; never
+ * publish a partial object inventory as a successful result. */
+static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
+                                          const char **kind)
+{
+    json_int_t device_value, timeout_value;
+    if (!valid_point_object_enumeration_keys(payload) ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value != w->timeout_ms) {
+        *kind = "point_object_enumeration_error";
+        return error_payload("INVALID_POINT_DISCOVERY",
+            "Expected a discovered device_instance and the configured timeout_ms");
+    }
+
+    const discovery_entry_t *entry = NULL;
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry) {
+                *kind = "point_object_enumeration_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "The discovered Device Instance has conflicting BACnet source addresses");
+            }
+            entry = &discovery_entries[i];
+        }
+    }
+    if (!entry || entry->address_conflict) {
+        *kind = "point_object_enumeration_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "Point discovery requires one unambiguous I-Am source address for the Device Instance");
+    }
+
+    json_t *count_value = read_object_property(entry, OBJECT_DEVICE,
+        entry->device_instance, PROP_OBJECT_LIST, 0u, (unsigned)timeout_value);
+    json_t *count_json = count_value ? json_object_get(count_value, "value") : NULL;
+    if (!count_value || !json_is_integer(count_json)) {
+        if (count_value) json_decref(count_value);
+        *kind = "point_object_enumeration_error";
+        return error_payload("OBJECT_LIST_COUNT_READ_FAILED",
+            "Niagara Point Manager requires a valid Device Object_List array count");
+    }
+    json_int_t object_count_value = json_integer_value(count_json);
+    json_decref(count_value);
+    if (object_count_value < 1 || object_count_value > 4096) {
+        *kind = "point_object_enumeration_error";
+        return error_payload("OBJECT_LIST_COUNT_OUT_OF_RANGE",
+            "Device Object_List count must be between 1 and the bounded 4096-object worker limit");
+    }
+
+    json_t *objects = json_array();
+    if (!objects) {
+        *kind = "point_object_enumeration_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate BACnet Object_List result");
+    }
+    for (json_int_t index = 1; index <= object_count_value; ++index) {
+        json_t *object_value = read_object_property(entry, OBJECT_DEVICE,
+            entry->device_instance, PROP_OBJECT_LIST,
+            (BACNET_ARRAY_INDEX)index, (unsigned)timeout_value);
+        json_t *identifier = object_value ? json_object_get(object_value, "value") : NULL;
+        json_t *type_value = json_is_object(identifier)
+            ? json_object_get(identifier, "object_type") : NULL;
+        json_t *instance_value = json_is_object(identifier)
+            ? json_object_get(identifier, "instance") : NULL;
+        if (!object_value || !json_is_integer(type_value) ||
+            !json_is_integer(instance_value) ||
+            json_integer_value(type_value) < 0 ||
+            json_integer_value(type_value) >= MAX_BACNET_OBJECT_TYPE ||
+            json_integer_value(instance_value) < 0 ||
+            json_integer_value(instance_value) > BACNET_MAX_INSTANCE) {
+            if (object_value) json_decref(object_value);
+            json_decref(objects);
+            *kind = "point_object_enumeration_error";
+            return json_pack("{s:s,s:I,s:I}",
+                "code", "OBJECT_LIST_ELEMENT_READ_FAILED",
+                "array_index", (json_int_t)index,
+                "object_count", object_count_value);
+        }
+        json_t *item = json_pack("{s:i,s:i,s:I,s:o}",
+            "object_type", (int)json_integer_value(type_value),
+            "object_instance", (int)json_integer_value(instance_value),
+            "array_index", (json_int_t)index,
+            "typed_value", object_value);
+        if (!item || json_array_append_new(objects, item) != 0) {
+            if (item) json_decref(item);
+            json_decref(objects);
+            *kind = "point_object_enumeration_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append BACnet Object_List element");
+        }
+    }
+
+    *kind = "point_object_enumeration_result";
+    return json_pack("{s:s,s:I,s:o,s:b}",
+        "stage", "object_list",
+        "device_instance", device_value,
+        "objects", objects,
+        "complete", 1);
+}
 static int valid_heartbeat_nonce(json_t *nonce) {
     if (!json_is_string(nonce)) return 0;
     const char *value=json_string_value(nonce);
@@ -956,6 +1076,10 @@ static int process(worker_t *w,json_t *r) {
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read(w,p,&out_kind);
+    } else if(!strcmp(kind,"enumerate_point_objects")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_enumerate_point_objects(w,p,&out_kind);
     } else if(!strcmp(kind,"stop")){
         json_t *stop_version=json_object_get(p,"stop_version");
         const char *attempt_id=strval(p,"lifecycle_attempt_id");
