@@ -81,12 +81,20 @@ impl HistoryArchiveRecord {
                 return Err(HistoryArchiveError::InvalidTimestamp);
             }
         }
-        if timestamp["month"].as_u64().unwrap_or(0) > 12
-            || timestamp["day"].as_u64().unwrap_or(0) > 31
-            || timestamp["hour"].as_u64().unwrap_or(99) > 23
-            || timestamp["minute"].as_u64().unwrap_or(99) > 59
-            || timestamp["second"].as_u64().unwrap_or(99) > 59
-            || timestamp["hundredths"].as_u64().unwrap_or(99) > 99
+        let within_or_wildcard = |key: &str, minimum: u64, maximum: u64| {
+            timestamp
+                .get(key)
+                .and_then(serde_json::Value::as_u64)
+                .is_some_and(|value| value == 255 || (minimum..=maximum).contains(&value))
+        };
+        if !within_or_wildcard("year", 1900, 2155)
+            || !within_or_wildcard("month", 1, 12)
+            || !within_or_wildcard("day", 1, 31)
+            || !within_or_wildcard("weekday", 1, 7)
+            || !within_or_wildcard("hour", 0, 23)
+            || !within_or_wildcard("minute", 0, 59)
+            || !within_or_wildcard("second", 0, 59)
+            || !within_or_wildcard("hundredths", 0, 99)
         {
             return Err(HistoryArchiveError::InvalidTimestamp);
         }
