@@ -24,6 +24,7 @@
 #include "bacnet_rpm_plan.h"
 #include "telemetry_publisher.h"
 #include "bacnet/rp.h"
+#include "bacnet/rpm.h"
 #include "bacnet/apdu.h"
 #include "bacnet/basic/binding/address.h"
 #include "bacnet/basic/object/device.h"
@@ -31,6 +32,7 @@
 #include "bacnet/basic/service/s_whois.h"
 #include "bacnet/basic/service/h_apdu.h"
 #include "bacnet/basic/service/s_rp.h"
+#include "bacnet/basic/service/s_rpm.h"
 #include "bacnet/basic/tsm/tsm.h"
 #include "bacnet/basic/sys/mstimer.h"
 #include "bacnet/basic/npdu/h_npdu.h"
@@ -71,6 +73,20 @@ static uint8_t read_data[MAX_VALUE_BYTES];
 static unsigned read_data_length;
 static unsigned read_error_class, read_error_code, read_abort_reason, read_reject_reason;
 static uint32_t expected_object_type, expected_object_instance, expected_property_id, expected_array_index;
+
+#define BACNET_RPM_MAX_SPECS 4096u
+typedef struct {
+    uint32_t object_type, object_instance, property_id, array_index;
+    int seen;
+    json_t *record;
+} rpm_expected_result_t;
+static BACNET_ADDRESS rpm_target;
+static uint8_t rpm_invoke_id;
+static int rpm_state;
+static uint32_t rpm_device_instance;
+static rpm_expected_result_t rpm_expected[BACNET_RPM_MAX_SPECS];
+static unsigned rpm_expected_count, rpm_result_count;
+static unsigned rpm_error_class, rpm_error_code, rpm_abort_reason, rpm_reject_reason;
 
 #define BACNET_DISCOVERY_MAX 128u
 typedef struct {
@@ -322,14 +338,112 @@ static void ack_handler(uint8_t *bytes,uint16_t len,BACNET_ADDRESS *src,BACNET_C
     memcpy(read_data,d.application_data,(size_t)d.application_data_len);
     read_data_length=(unsigned)d.application_data_len;read_state=1;
 }
-static void error_handler(BACNET_ADDRESS *src,uint8_t invoke,BACNET_ERROR_CLASS c,BACNET_ERROR_CODE e) {
-    if(src && address_match(&read_target,src)&&invoke==read_invoke_id){read_error_class=(unsigned)c;read_error_code=(unsigned)e;read_state=-2;}
+
+static void rpm_property_callback(uint32_t device_id, BACNET_READ_PROPERTY_DATA *data)
+{
+    if (!data || device_id != rpm_device_instance || rpm_state != 0) {
+        rpm_state = -1;
+        return;
+    }
+    rpm_expected_result_t *match = NULL;
+    for (unsigned i = 0; i < rpm_expected_count; ++i) {
+        rpm_expected_result_t *candidate = &rpm_expected[i];
+        if (candidate->object_type == (uint32_t)data->object_type &&
+            candidate->object_instance == data->object_instance &&
+            candidate->property_id == (uint32_t)data->object_property &&
+            candidate->array_index == (uint32_t)data->array_index) {
+            match = candidate;
+            break;
+        }
+    }
+    if (!match || match->seen) {
+        rpm_state = -1;
+        return;
+    }
+    json_t *record = json_pack("{s:i,s:I,s:i,s:I}",
+        "object_type", (int)match->object_type,
+        "object_instance", (json_int_t)match->object_instance,
+        "property_id", (int)match->property_id,
+        "array_index", (json_int_t)match->array_index);
+    if (!record) {
+        rpm_state = -1;
+        return;
+    }
+    if (data->error_class == ERROR_CLASS_PROPERTY &&
+        data->error_code == ERROR_CODE_SUCCESS &&
+        data->application_data && data->application_data_len > 0) {
+        json_t *value = avic_bacnet_decode_application_value(
+            data->application_data, (size_t)data->application_data_len);
+        if (!value || json_object_set_new(record, "typed_value", value) != 0) {
+            if (value) json_decref(value);
+            json_decref(record);
+            rpm_state = -1;
+            return;
+        }
+        json_object_set_new(record, "status", json_string("success"));
+    } else {
+        json_object_set_new(record, "status", json_string("property_error"));
+        json_object_set_new(record, "error_class",
+            json_integer((json_int_t)data->error_class));
+        json_object_set_new(record, "error_code",
+            json_integer((json_int_t)data->error_code));
+    }
+    match->record = record;
+    match->seen = 1;
+    rpm_result_count++;
 }
-static void abort_handler(BACNET_ADDRESS *src,uint8_t invoke,uint8_t reason,bool server) {
-    (void)server;if(src && address_match(&read_target,src)&&invoke==read_invoke_id){read_abort_reason=reason;read_state=-3;}
+
+static void rpm_ack_handler(uint8_t *bytes, uint16_t len, BACNET_ADDRESS *src,
+                            BACNET_CONFIRMED_SERVICE_ACK_DATA *meta)
+{
+    if (!meta || !src || !address_match(&rpm_target, src) ||
+        meta->invoke_id != rpm_invoke_id || rpm_state != 0) return;
+    BACNET_READ_PROPERTY_DATA decoded = { 0 };
+    rpm_ack_object_property_process(bytes, len, rpm_device_instance,
+        &decoded, rpm_property_callback);
+    if (rpm_state == 0)
+        rpm_state = rpm_result_count == rpm_expected_count ? 1 : -1;
 }
-static void reject_handler(BACNET_ADDRESS *src,uint8_t invoke,uint8_t reason) {
-    if(src && address_match(&read_target,src)&&invoke==read_invoke_id){read_reject_reason=reason;read_state=-4;}
+
+static void error_handler(BACNET_ADDRESS *src, uint8_t invoke,
+                          BACNET_ERROR_CLASS c, BACNET_ERROR_CODE e)
+{
+    if (src && address_match(&read_target, src) && invoke == read_invoke_id) {
+        read_error_class = (unsigned)c;
+        read_error_code = (unsigned)e;
+        read_state = -2;
+    }
+    if (src && address_match(&rpm_target, src) && invoke == rpm_invoke_id) {
+        rpm_error_class = (unsigned)c;
+        rpm_error_code = (unsigned)e;
+        rpm_state = -2;
+    }
+}
+
+static void abort_handler(BACNET_ADDRESS *src, uint8_t invoke,
+                          uint8_t reason, bool server)
+{
+    (void)server;
+    if (src && address_match(&read_target, src) && invoke == read_invoke_id) {
+        read_abort_reason = reason;
+        read_state = -3;
+    }
+    if (src && address_match(&rpm_target, src) && invoke == rpm_invoke_id) {
+        rpm_abort_reason = reason;
+        rpm_state = -3;
+    }
+}
+
+static void reject_handler(BACNET_ADDRESS *src, uint8_t invoke, uint8_t reason)
+{
+    if (src && address_match(&read_target, src) && invoke == read_invoke_id) {
+        read_reject_reason = reason;
+        read_state = -4;
+    }
+    if (src && address_match(&rpm_target, src) && invoke == rpm_invoke_id) {
+        rpm_reject_reason = reason;
+        rpm_state = -4;
+    }
 }
 static int start_stack(worker_t *w) {
     char local_port[16], broadcast_port[16];
@@ -345,6 +459,7 @@ static int start_stack(worker_t *w) {
     Device_Set_Object_Instance_Number(BACNET_MAX_INSTANCE); Device_Init(NULL); address_init();
     apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_I_AM,discovery_i_am_handler);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROPERTY,ack_handler);
+    apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,rpm_ack_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROPERTY,error_handler);
     apdu_set_abort_handler(abort_handler); apdu_set_reject_handler(reject_handler);
     dlenv_init();
@@ -357,7 +472,7 @@ static int start_stack(worker_t *w) {
     return 1;
 }
 static void stop_stack(worker_t *w) {
-    (void)w; datalink_cleanup(); read_invoke_id=0; read_state=0;
+    (void)w; datalink_cleanup(); read_invoke_id=0; read_state=0; rpm_invoke_id=0; rpm_state=0;
 }
 static int valid_bacnet_discover_keys(json_t *payload) {
     static const char *const allowed[] = {
@@ -463,6 +578,258 @@ static json_t *read_discovery_property(
     return read_object_property(entry, OBJECT_DEVICE, entry->device_instance,
         property_id, array_index, timeout_ms);
 }
+
+/* RPM helper from the pinned BACnet Stack emits confirmed unsegmented
+ * requests. Niagara first tries one segmented RPM; this worker currently
+ * attempts one unsegmented request if it fits, then uses Niagara-sized groups.
+ * Outgoing segmented-client transport remains an explicit parity gap. */
+static json_t *read_object_name_rpm_group(
+    const discovery_entry_t *entry, const json_t *objects,
+    unsigned first, unsigned count, unsigned timeout_ms)
+{
+    size_t object_count = json_array_size(objects);
+    if (!entry || !json_is_array(objects) || count == 0u ||
+        count > BACNET_RPM_MAX_SPECS || first > object_count ||
+        count > object_count - first || entry->max_apdu == 0u ||
+        entry->max_apdu > UINT16_MAX) return NULL;
+
+    BACNET_READ_ACCESS_DATA *access =
+        (BACNET_READ_ACCESS_DATA *)calloc(count, sizeof(*access));
+    BACNET_PROPERTY_REFERENCE *properties =
+        (BACNET_PROPERTY_REFERENCE *)calloc(count, sizeof(*properties));
+    if (!access || !properties) {
+        free(access);
+        free(properties);
+        return NULL;
+    }
+    for (unsigned i = 0; i < rpm_expected_count; ++i) {
+        if (rpm_expected[i].record) json_decref(rpm_expected[i].record);
+        memset(&rpm_expected[i], 0, sizeof(rpm_expected[i]));
+    }
+    rpm_expected_count = count;
+    rpm_result_count = 0;
+    rpm_state = 0;
+    rpm_invoke_id = 0;
+    rpm_device_instance = entry->device_instance;
+    rpm_target = entry->source;
+    rpm_error_class = rpm_error_code = rpm_abort_reason = rpm_reject_reason = 0;
+
+    int valid = 1;
+    for (unsigned i = 0; i < count; ++i) {
+        json_t *object = json_array_get((json_t *)objects, first + i);
+        json_t *type = object ? json_object_get(object, "object_type") : NULL;
+        json_t *instance = object ? json_object_get(object, "object_instance") : NULL;
+        if (!json_is_integer(type) || !json_is_integer(instance) ||
+            json_integer_value(type) < 0 ||
+            json_integer_value(type) >= MAX_BACNET_OBJECT_TYPE ||
+            json_integer_value(instance) < 0 ||
+            json_integer_value(instance) > BACNET_MAX_INSTANCE) {
+            valid = 0;
+            break;
+        }
+        uint32_t object_type = (uint32_t)json_integer_value(type);
+        uint32_t object_instance = (uint32_t)json_integer_value(instance);
+        properties[i].propertyIdentifier = PROP_OBJECT_NAME;
+        properties[i].propertyArrayIndex = BACNET_ARRAY_ALL;
+        properties[i].value = NULL;
+        properties[i].next = NULL;
+        access[i].object_type = (BACNET_OBJECT_TYPE)object_type;
+        access[i].object_instance = object_instance;
+        access[i].listOfProperties = &properties[i];
+        access[i].next = i + 1u < count ? &access[i + 1u] : NULL;
+        rpm_expected[i].object_type = object_type;
+        rpm_expected[i].object_instance = object_instance;
+        rpm_expected[i].property_id = PROP_OBJECT_NAME;
+        rpm_expected[i].array_index = BACNET_ARRAY_ALL;
+    }
+    if (!valid) {
+        rpm_expected_count = 0;
+        free(properties);
+        free(access);
+        return NULL;
+    }
+
+    uint8_t pdu[MAX_PDU] = { 0 };
+    rpm_invoke_id = Send_Read_Property_Multiple_Request_Address(
+        &rpm_target, (uint16_t)entry->max_apdu, pdu, sizeof(pdu), access);
+    free(properties);
+    free(access);
+    if (!rpm_invoke_id) {
+        rpm_expected_count = 0;
+        return NULL;
+    }
+
+    uint64_t start_ms = 0, previous_ms = 0, now_ms = 0;
+    uint64_t maintenance_ms = 0;
+    if (!monotonic_milliseconds(&start_ms)) {
+        rpm_state = -6;
+    } else {
+        previous_ms = start_ms;
+        while (rpm_state == 0) {
+            if (!monotonic_milliseconds(&now_ms) ||
+                now_ms < start_ms || now_ms < previous_ms) {
+                rpm_state = -6;
+                break;
+            }
+            uint64_t elapsed = now_ms - start_ms;
+            if (elapsed >= (uint64_t)timeout_ms) break;
+            uint64_t remaining = (uint64_t)timeout_ms - elapsed;
+            uint16_t receive_timeout =
+                (uint16_t)(remaining < 100u ? remaining : 100u);
+            BACNET_ADDRESS source = { 0 };
+            uint8_t rx[MAX_MPDU] = { 0 };
+            uint16_t received =
+                datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+            if (received > 0) npdu_handler(&source, rx, received);
+            if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
+                rpm_state = -6;
+                break;
+            }
+            uint64_t delta_ms = now_ms - previous_ms;
+            tsm_timer_milliseconds(
+                (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+            maintenance_ms += delta_ms;
+            while (maintenance_ms >= 1000u) {
+                datalink_maintenance_timer(1u);
+                maintenance_ms -= 1000u;
+            }
+            previous_ms = now_ms;
+            if (tsm_invoke_id_failed(rpm_invoke_id) && rpm_state == 0)
+                rpm_state = -5;
+        }
+    }
+
+    json_t *result = NULL;
+    if (rpm_state == 1 && rpm_result_count == rpm_expected_count) {
+        result = json_array();
+        if (result) {
+            for (unsigned i = 0; i < rpm_expected_count; ++i) {
+                if (!rpm_expected[i].seen || !rpm_expected[i].record ||
+                    json_array_append(result, rpm_expected[i].record) != 0) {
+                    json_decref(result);
+                    result = NULL;
+                    break;
+                }
+            }
+        }
+    }
+    if (rpm_invoke_id && !tsm_invoke_id_free(rpm_invoke_id))
+        tsm_free_invoke_id(rpm_invoke_id);
+    rpm_invoke_id = 0;
+    rpm_state = 0;
+    for (unsigned i = 0; i < rpm_expected_count; ++i) {
+        if (rpm_expected[i].record) json_decref(rpm_expected[i].record);
+        memset(&rpm_expected[i], 0, sizeof(rpm_expected[i]));
+    }
+    rpm_expected_count = 0;
+    rpm_result_count = 0;
+    return result;
+}
+
+static int append_object_name_read_property(
+    json_t *names, const discovery_entry_t *entry, const json_t *object,
+    unsigned timeout_ms)
+{
+    json_t *type = json_object_get((json_t *)object, "object_type");
+    json_t *instance = json_object_get((json_t *)object, "object_instance");
+    if (!json_is_integer(type) || !json_is_integer(instance)) return 0;
+    json_t *value = read_object_property(entry,
+        (uint32_t)json_integer_value(type),
+        (uint32_t)json_integer_value(instance),
+        PROP_OBJECT_NAME, BACNET_ARRAY_ALL, timeout_ms);
+    json_t *record = json_pack("{s:O,s:s}",
+        "object", (json_t *)object, "status", value ? "success" : "read_error");
+    if (record && value) {
+        if (json_object_set_new(record, "typed_value", value) != 0) {
+            json_decref(record);
+            return 0;
+        }
+    } else if (value) {
+        json_decref(value);
+    }
+    if (!record || json_array_append_new(names, record) != 0) {
+        if (record) json_decref(record);
+        return 0;
+    }
+    return 1;
+}
+
+static json_t *read_object_names(
+    const discovery_entry_t *entry, const json_t *objects,
+    int rpm_supported, int segmentation_transmit_supported,
+    unsigned local_max_apdu, unsigned timeout_ms)
+{
+    size_t object_count = json_array_size(objects);
+    if (!entry || !json_is_array(objects) || object_count == 0u ||
+        object_count > BACNET_RPM_MAX_SPECS) return NULL;
+    json_t *names = json_array();
+    if (!names) return NULL;
+
+    if (!rpm_supported) {
+        for (size_t i = 0; i < object_count; ++i) {
+            if (!append_object_name_read_property(
+                    names, entry, json_array_get((json_t *)objects, i), timeout_ms)) {
+                json_decref(names);
+                return NULL;
+            }
+        }
+        return names;
+    }
+
+    /* The Niagara first-shot is segmented. The pinned upstream client helper
+     * only offers unsegmented transmission; attempt one request if it fits. */
+    if (segmentation_transmit_supported) {
+        json_t *single = read_object_name_rpm_group(
+            entry, objects, 0u, (unsigned)object_count, timeout_ms);
+        if (single) {
+            json_decref(names);
+            return single;
+        }
+    }
+
+    unsigned negotiated = local_max_apdu < entry->max_apdu
+        ? local_max_apdu : entry->max_apdu;
+    unsigned group_size = negotiated / 50u;
+    if (group_size == 0u) group_size = 1u;
+    unsigned offset = 0u;
+    while (offset < object_count) {
+        unsigned current = group_size;
+        if (current > object_count - offset)
+            current = (unsigned)object_count - offset;
+        json_t *group = NULL;
+        for (;;) {
+            group = read_object_name_rpm_group(
+                entry, objects, offset, current, timeout_ms);
+            if (group) break;
+            if (current > 4u) {
+                current /= 2u;
+                if (current == 0u) current = 1u;
+                continue;
+            }
+            for (unsigned i = 0; i < current; ++i) {
+                if (!append_object_name_read_property(names, entry,
+                        json_array_get((json_t *)objects, offset + i), timeout_ms)) {
+                    json_decref(names);
+                    return NULL;
+                }
+            }
+            break;
+        }
+        if (group) {
+            for (size_t i = 0; i < json_array_size(group); ++i) {
+                if (json_array_append(names, json_array_get(group, i)) != 0) {
+                    json_decref(group);
+                    json_decref(names);
+                    return NULL;
+                }
+            }
+            json_decref(group);
+        }
+        offset += current;
+    }
+    return names;
+}
+
 
 static int add_discovery_evidence(
     json_t *evidence,
