@@ -215,7 +215,7 @@ async function discoverBacnetFromManager(node) {
   const result=await postJson(
     "/api/v1/projects/"+encodeURIComponent(projectId)+"/applications/"+encodeURIComponent(appId)
       +"/stations/"+encodeURIComponent(stationId)+"/drivers/"+encodeURIComponent(driverId)+"/discovery/inbox",
-    {transaction_id:transactionId,probe:{low_device_instance:0,high_device_instance:4194303,timeout_ms:10000,max_devices:128}}
+    {transaction_id:transactionId,probe:{low_device_instance:0,high_device_instance:4194302,timeout_ms:10000,max_devices:128}}
   );
   if(state.projectId!==projectId) return;
   if(result.accepted>0) {
