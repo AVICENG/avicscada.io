@@ -2340,6 +2340,48 @@ mod tests {
     }
 
     #[test]
+    fn v2_bacnet_discovery_accepts_only_bounded_instance_range_probe() {
+        let valid = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "bacnet-discover-01",
+            "operation": "discover_driver_instance",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-main",
+                "probe": {
+                    "low_device_instance": 0,
+                    "high_device_instance": 4194303,
+                    "timeout_ms": 1000,
+                    "max_devices": 128
+                }
+            }
+        });
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&valid).unwrap())
+            .expect("bounded BACnet discovery probe");
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::DiscoverDriverInstance { .. }
+        ));
+
+        for (field, value) in [
+            ("high_device_instance", Value::from(4_194_304u64)),
+            ("timeout_ms", Value::from(99u64)),
+            ("max_devices", Value::from(129u64)),
+        ] {
+            let mut invalid = valid.clone();
+            invalid["payload"]["probe"][field] = value;
+            assert_eq!(
+                HostControlRequest::parse(&serde_json::to_vec(&invalid).unwrap()),
+                Err(HostControlError::InvalidPayload),
+                "BACnet discovery must reject invalid {field}"
+            );
+        }
+    }
+
+    #[test]
     fn rejects_unknown_operations_and_extra_payload_fields() {
         assert_eq!(
             HostControlRequest::parse(&envelope("start_worker", serde_json::json!({}))),
