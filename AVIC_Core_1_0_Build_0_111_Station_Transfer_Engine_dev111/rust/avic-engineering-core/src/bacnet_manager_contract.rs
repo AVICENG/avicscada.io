@@ -55,6 +55,7 @@ pub enum BacnetManagerOperation {
     LearnPoints,
     DiscoverPoints,
     DiscoverPointFacets,
+    DiscoverPointArrayElements,
     CheckPriorityArray,
     ImportPoints,
     DiscoverConfiguration,
@@ -83,6 +84,7 @@ pub enum BacnetDiscoveryJob {
     PointLearn,
     PointDiscover,
     PointFacets,
+    PointArrayElements,
     PriorityArray,
     Configuration,
     Schedules,
@@ -135,6 +137,7 @@ const POINT_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::LearnPoints,
     BacnetManagerOperation::DiscoverPoints,
     BacnetManagerOperation::DiscoverPointFacets,
+    BacnetManagerOperation::DiscoverPointArrayElements,
     BacnetManagerOperation::CheckPriorityArray,
     BacnetManagerOperation::ImportPoints,
 ];
