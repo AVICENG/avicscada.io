@@ -821,6 +821,35 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_device_manager_is_projected_under_its_network_from_manifest_protocol() {
+        let project = project_fixture();
+        let station = station_fixture();
+        let network_id =
+            "application/scada-a/station/station-a/networks/network/network-a";
+        let children = children_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            &TreeQuery {
+                parent_id: network_id.into(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        let manager = children
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::BacnetManager)
+            .expect("BACnet network must expose its Niagara Device Manager");
+        assert_eq!(
+            manager.node_id,
+            format!("{network_id}/manager/bacnet-device-manager")
+        );
+        assert_eq!(manager.display_name, "Device Manager");
+        assert!(!manager.capabilities.contains(&TreeCapability::Open));
+    }
+
+    #[test]
     fn exposes_only_persisted_station_entities() {
         let project = project_fixture();
         let station = station_fixture();
