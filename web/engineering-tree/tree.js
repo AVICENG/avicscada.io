@@ -178,6 +178,78 @@ function nodePath(node) {
   while(parent && guard++<32) { const item=state.nodes.get(parent); if(!item) break; parts.unshift(item.display_name); parent=item.parent_id; }
   return parts.join(" / ");
 }
+async function discoverBacnetFromManager(node) {
+  const networkNodeId=node.parent_id||"";
+  const match=networkNodeId.match(/^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)$/);
+  if(!match || !node.node_id.endsWith("/manager/bacnet-device-manager")) {
+    throw new Error("Не удалось определить Network для BACnet Device Manager.");
+  }
+  const projectId=state.projectId;
+  const appId=match[1], stationId=match[2], networkId=match[3];
+  const drivers=[];
+  let offset=0;
+  while(true) {
+    const page=await getJson(makeTreeUrl(networkNodeId,offset));
+    for(const child of page.nodes||[]) if(child.kind==="driver_instance") drivers.push(child);
+    offset+=(page.nodes||[]).length;
+    if(offset>=page.total || !(page.nodes||[]).length) break;
+  }
+  const bacnetDrivers=[];
+  for(const driverNode of drivers) {
+    const driverId=driverNode.node_id.split("/driver/").pop();
+    const detailUrl="/api/v1/projects/"+encodeURIComponent(projectId)
+      +"/applications/"+encodeURIComponent(appId)
+      +"/stations/"+encodeURIComponent(stationId)
+      +"/networks/"+encodeURIComponent(networkId)
+      +"/drivers/"+encodeURIComponent(driverId);
+    const detail=await getJson(detailUrl);
+    if(detail.manifest?.protocol==="bacnet" && detail.driver?.transport?.kind==="ip") {
+      bacnetDrivers.push({driverId:detail.driver.id});
+    }
+  }
+  if(bacnetDrivers.length===0) throw new Error("В Network не найден BACnet/IP Driver.");
+  if(bacnetDrivers.length!==1) throw new Error("В Network несколько BACnet/IP Drivers. Откройте нужный Driver Interface для выбора.");
+  const driverId=bacnetDrivers[0].driverId;
+  const transactionId=globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID()
+    :("discovery-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2));
+  const result=await postJson(
+    "/api/v1/projects/"+encodeURIComponent(projectId)+"/applications/"+encodeURIComponent(appId)
+      +"/stations/"+encodeURIComponent(stationId)+"/drivers/"+encodeURIComponent(driverId)+"/discovery/inbox",
+    {transaction_id:transactionId,probe:{low_device_instance:0,high_device_instance:4194303,timeout_ms:10000,max_devices:128}}
+  );
+  if(state.projectId!==projectId) return;
+  if(result.accepted>0) {
+    for(const observationId of result.observation_ids||[]) {
+      state.discoveryContexts.set(observationId,{
+        projectId,appId,stationId,networkId,driverId,generation:result.generation,
+        applicationRevision:result.application_revision,documentRevision:result.document_revision,
+        stationRevision:result.station_revision
+      });
+    }
+    await openProject(projectId);
+    await revealDiscoveryInbox(projectId,appId,stationId);
+    setStatus("BACnet Discovery завершён · найдено: "+String(result.accepted),true);
+  } else setStatus("BACnet Discovery завершён · устройства не обнаружены",true);
+}
+function addBacnetManagerDetails(node,host) {
+  const title=document.createElement("h3"); title.className="section-title"; title.textContent="Niagara BACnet Manager"; host.append(title);
+  const note=document.createElement("p"); note.className="notice";
+  if(node.node_id.endsWith("/manager/bacnet-device-manager")) {
+    note.textContent="Discovery использует существующий Engineering API → Rust Supervisor → BACnet C Worker. Наблюдения попадут в Discovery Inbox; добавление устройства остаётся отдельной операцией.";
+    const button=document.createElement("button"); button.type="button"; button.className="discovery-action";
+    button.textContent="Обнаружить BACnet устройства";
+    button.addEventListener("click",async()=>{
+      button.disabled=true; button.textContent="Обнаружение…";
+      try { await discoverBacnetFromManager(node); }
+      catch(error) { if(!isAbortError(error)) { note.textContent="Discovery не выполнен: "+error.message; setStatus("BACnet Discovery: "+error.message); } }
+      finally { button.disabled=false; button.textContent="Повторить BACnet Discovery"; }
+    });
+    host.append(note,button);
+  } else {
+    note.textContent="Менеджер отображён по Niagara XML, но соответствующая операция C Worker IPC ещё не реализована. Команды отключены.";
+    host.append(note);
+  }
+}
 function showContextMenu(node,row,x,y) {
   const menu=$("tree-context-menu"); menu.replaceChildren();
   const addAction=(label,run)=>{
@@ -186,6 +258,9 @@ function showContextMenu(node,row,x,y) {
   };
   addAction("Открыть Property Sheet",()=>selectNode(node,row));
   if(node.has_children) addAction(state.expanded.has(node.node_id)?"Свернуть":"Раскрыть",()=>toggleNode(node,row.parentElement,row,row.querySelector(".twisty")));
+  if(node.kind==="bacnet_manager" && node.node_id.endsWith("/manager/bacnet-device-manager")) {
+    addAction("Обнаружить BACnet устройства",()=>discoverBacnetFromManager(node).catch(error=>setStatus("BACnet Discovery: "+error.message)));
+  }
   const separator=document.createElement("div"); separator.className="menu-separator"; menu.append(separator);
   addAction("Копировать Node ID",()=>copyText(node.node_id));
   addAction("Копировать путь объекта",()=>copyText(nodePath(node)));
@@ -248,6 +323,7 @@ function renderNodeDetails(node) {
     const title=document.createElement("h3"); title.className="section-title"; title.textContent="Network Interface"; host.append(title);
     const note=document.createElement("p"); note.className="notice"; note.textContent="Драйверы и устройства отображаются только если они сохранены в Station-модели. Параметры транспорта и состояние канала показываются после подключения соответствующего Rust API."; host.append(note);
   }
+  if(node.kind==="bacnet_manager") addBacnetManagerDetails(node,host);
   if(node.kind==="discovery_observation") renderDiscoveryObservation(node,host);
   if(node.kind==="point") {
     const match=node.node_id.match(/^point\/([^/]+)\/([^/]+)\/(.+)$/);
