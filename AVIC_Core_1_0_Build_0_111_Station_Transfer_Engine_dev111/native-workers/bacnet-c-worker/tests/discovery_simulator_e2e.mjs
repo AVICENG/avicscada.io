@@ -283,7 +283,7 @@ try {
   response = await request("stop", {
     stop_version: 1,
     lifecycle_attempt_id: randomUUID()
-  }, 6);
+  }, 7);
   if (response.kind !== "stop_ack") throw new Error("Worker STOP acknowledgement failed");
   workerStopped = true;
   worker.stdin.end();
