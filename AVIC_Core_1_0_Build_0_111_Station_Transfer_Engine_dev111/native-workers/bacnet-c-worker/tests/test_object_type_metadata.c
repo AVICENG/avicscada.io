@@ -36,6 +36,14 @@ int main(void)
         avic_bacnet_object_type_metadata_find(1u);
     CHECK(ao != NULL && contains(ao, 87u) && contains(ao, 104u));
 
+    /* PropertyInfo.isArray()/getSize() parity from Niagara objectTypes.xml. */
+    const av_priority = avic_bacnet_property_metadata_find(2u, 87u);
+    CHECK(av_priority != NULL && av_priority->asn_type == -2);
+    CHECK(av_priority->array_size == 16);
+    const msv_state_text = avic_bacnet_property_metadata_find(19u, 110u);
+    CHECK(msv_state_text != NULL && msv_state_text->asn_type == -2);
+    CHECK(msv_state_text->array_size == -1);
+
     const avic_bacnet_object_type_metadata *device =
         avic_bacnet_object_type_metadata_find(8u);
     CHECK(device != NULL && contains(device, 97u) && contains(device, 76u));
