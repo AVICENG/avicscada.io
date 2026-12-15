@@ -2100,8 +2100,11 @@ static int probe_priority_array(
 {
     uint8_t raw[MAX_VALUE_BYTES];
     size_t raw_length = 0u;
+    /* Niagara BacnetDiscoveryUtil.checkForPriorityArray reads the
+     * Priority_Array length at array index 0; a whole-array read is not
+     * behaviorally equivalent and may fail on devices with large arrays. */
     return read_object_property_raw(entry, object_type, object_instance,
-        87u, BACNET_ARRAY_ALL, timeout_ms,
+        87u, 0u, timeout_ms,
         raw, sizeof(raw), &raw_length);
 }
 
