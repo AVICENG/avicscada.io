@@ -606,6 +606,7 @@ impl HistoryReadRangeRequest {
             object_type,
             BACNET_OBJECT_TYPE_TREND_LOG | BACNET_OBJECT_TYPE_TREND_LOG_MULTIPLE
         ) || object_instance > 4_194_302
+            || first_sequence == 0
             || count == 0
             || count > Self::MAX_PAGE_ITEMS
         {
@@ -632,7 +633,10 @@ impl HistoryReadRangeRequest {
         {
             return None;
         }
-        let next = self.first_sequence.checked_add(page.item_count)?;
+        let mut next = self.first_sequence;
+        for _ in 0..page.item_count {
+            next = if next == u32::MAX { 1 } else { next + 1 };
+        }
         Self::new(self.object_type, self.object_instance, next, self.count)
     }
 }
@@ -1046,6 +1050,7 @@ mod tests {
             })
         );
         assert!(HistoryReadRangeRequest::new(0, 7, 100, 50).is_none());
+        assert!(HistoryReadRangeRequest::new(20, 7, 0, 10).is_none());
         assert!(HistoryReadRangeRequest::new(20, 7, 100, 0).is_none());
         assert!(HistoryReadRangeRequest::new(20, 7, 100, 513).is_none());
         assert!(request
@@ -1056,15 +1061,21 @@ mod tests {
                 includes_last_item: false,
             })
             .is_none());
-        let overflow = HistoryReadRangeRequest::new(20, 7, u32::MAX, 1).unwrap();
-        assert!(overflow
-            .next_page(HistoryReadRangePage {
+        let wrap = HistoryReadRangeRequest::new(20, 7, u32::MAX, 1).unwrap();
+        assert_eq!(
+            wrap.next_page(HistoryReadRangePage {
                 first_sequence: u32::MAX,
                 item_count: 1,
                 more_items: true,
                 includes_last_item: false,
+            }),
+            Some(HistoryReadRangeRequest {
+                object_type: 20,
+                object_instance: 7,
+                first_sequence: 1,
+                count: 1,
             })
-            .is_none());
+        );
     }
 
     #[test]
