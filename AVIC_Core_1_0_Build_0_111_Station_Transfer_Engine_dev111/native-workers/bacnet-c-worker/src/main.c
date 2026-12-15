@@ -18,6 +18,7 @@
 #endif
 
 #include "bacnet/bacdef.h"
+#include "bacnet/bacstr.h"
 #include "bacnet/iam.h"
 #include "value_codec.h"
 #include "telemetry_publisher.h"
@@ -933,6 +934,22 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
             "Point discovery requires one unambiguous I-Am source address for the Device Instance");
     }
 
+    /* Niagara chooses the normal Learn RPM path from the Device object's
+     * Protocol_Services_Supported bit string. Service bit numbers are zero-based. */
+    json_t *services_value = read_object_property(entry, OBJECT_DEVICE,
+        entry->device_instance, PROP_PROTOCOL_SERVICES_SUPPORTED,
+        BACNET_ARRAY_ALL, (unsigned)timeout_value);
+    json_t *services_bits = services_value
+        ? json_object_get(services_value, "value") : NULL;
+    int rpm_supported = 0;
+    if (json_is_array(services_bits) &&
+        json_array_size(services_bits) > SERVICE_SUPPORTED_READ_PROP_MULTIPLE) {
+        json_t *rpm_bit = json_array_get(services_bits,
+            SERVICE_SUPPORTED_READ_PROP_MULTIPLE);
+        rpm_supported = json_is_true(rpm_bit);
+    }
+    if (services_value) json_decref(services_value);
+
     json_t *count_value = read_object_property(entry, OBJECT_DEVICE,
         entry->device_instance, PROP_OBJECT_LIST, 0u, (unsigned)timeout_value);
     json_t *count_json = count_value ? json_object_get(count_value, "value") : NULL;
@@ -1001,11 +1018,22 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
     }
 
     json_t *result = json_object();
+    int segmentation_transmit_supported =
+        entry->segmentation == SEGMENTATION_BOTH ||
+        entry->segmentation == SEGMENTATION_TRANSMIT;
     if (!result ||
         json_object_set_new(result, "stage", json_string("object_list")) != 0 ||
         json_object_set_new(result, "device_instance", json_integer(device_value)) != 0 ||
         json_object_set_new(result, "object_count", json_integer(object_count_value)) != 0 ||
         json_object_set_new(result, "objects", objects) != 0 ||
+        json_object_set_new(result, "read_property_multiple_supported",
+            json_boolean(rpm_supported)) != 0 ||
+        json_object_set_new(result, "segmentation_transmit_supported",
+            json_boolean(segmentation_transmit_supported)) != 0 ||
+        json_object_set_new(result, "remote_max_apdu",
+            json_integer(entry->max_apdu)) != 0 ||
+        json_object_set_new(result, "local_max_apdu",
+            json_integer(MAX_APDU)) != 0 ||
         json_object_set_new(result, "complete", json_true()) != 0) {
         if (result) json_decref(result);
         else json_decref(objects);
