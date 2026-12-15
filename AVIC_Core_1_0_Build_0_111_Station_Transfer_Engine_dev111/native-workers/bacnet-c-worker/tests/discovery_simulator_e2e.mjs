@@ -185,12 +185,13 @@ try {
       || !pointObjects.some((item) => item.object_type === 8 && item.object_instance === 123)) {
     throw new Error("Object_List enumeration did not return the complete indexed object inventory");
   }
-  if (response.payload?.read_property_multiple_supported !== true
-      || typeof response.payload?.segmentation_transmit_supported !== "boolean"
-      || !Number.isInteger(response.payload?.remote_max_apdu)
-      || response.payload.remote_max_apdu < 50
-      || !Number.isInteger(response.payload?.local_max_apdu)
-      || response.payload.local_max_apdu < 50) {
+  const rpmNegotiation = response.payload;
+  if (rpmNegotiation?.read_property_multiple_supported !== true
+      || typeof rpmNegotiation?.segmentation_transmit_supported !== "boolean"
+      || !Number.isInteger(rpmNegotiation?.remote_max_apdu)
+      || rpmNegotiation.remote_max_apdu < 50
+      || !Number.isInteger(rpmNegotiation?.local_max_apdu)
+      || rpmNegotiation.local_max_apdu < 50) {
     throw new Error("Niagara RPM capability or APDU/segmentation negotiation data is missing");
   }
 
@@ -207,10 +208,10 @@ try {
   console.log("BACnet simulator discovery IPC: PASS (Who-Is/I-Am -> C Worker -> DiscoveryObservation)");
   console.log("Niagara Object_List enumeration IPC: PASS (" + pointObjects.length + " indexed objects)");
   console.log("Niagara RPM capability/APDU negotiation: PASS (RPM="
-    + response.payload.read_property_multiple_supported
-    + ", segmentedTransmit=" + response.payload.segmentation_transmit_supported
-    + ", remoteMaxAPDU=" + response.payload.remote_max_apdu
-    + ", localMaxAPDU=" + response.payload.local_max_apdu + ")");
+    + rpmNegotiation.read_property_multiple_supported
+    + ", segmentedTransmit=" + rpmNegotiation.segmentation_transmit_supported
+    + ", remoteMaxAPDU=" + rpmNegotiation.remote_max_apdu
+    + ", localMaxAPDU=" + rpmNegotiation.local_max_apdu + ")");
   console.log("Discovered:", candidate.protocol_address);
 } finally {
   if (!workerStopped && worker.exitCode === null) worker.kill("SIGTERM");
