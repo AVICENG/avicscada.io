@@ -475,7 +475,7 @@ pub fn schedule_type_probe_property_ids(protocol_revision: u32) -> &'static [u32
     const V4_PLUS: &[u32] = &[
         BACNET_PROPERTY_SCHEDULE_DEFAULT,
         BACNET_PROPERTY_PRESENT_VALUE,
-        BACNET_PROPERTY_WEEKLY_SCHEDULE,
+        BACNET_PROPERTY_LIST_OF_OBJECT_PROPERTY_REFERENCES,
     ];
     if protocol_revision >= 4 {
         V4_PLUS
