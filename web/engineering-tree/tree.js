@@ -263,7 +263,7 @@ async function resolveBacnetDeviceContext(managerNode) {
 function bacnetResultValue(record) {
   if(!record) return "—";
   if(record.status!=="success") return "— ("+String(record.status||"error")+")";
-  const value=record.typed_value?.value;
+  const value=record.typed_value?.value ?? record.value ?? record.read_succeeded;
   if(value===null || value===undefined) return JSON.stringify(record.typed_value??"");
   return typeof value==="string" ? value : JSON.stringify(value);
 }
