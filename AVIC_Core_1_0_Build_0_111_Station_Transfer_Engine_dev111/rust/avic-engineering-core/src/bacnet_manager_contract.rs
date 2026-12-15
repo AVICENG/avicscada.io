@@ -543,7 +543,12 @@ impl HistoryReadRangeRequest {
         {
             return None;
         }
-        Some(Self { object_type, object_instance, first_sequence, count })
+        Some(Self {
+            object_type,
+            object_instance,
+            first_sequence,
+            count,
+        })
     }
 
     /// BACnet ReadRange uses Log_Buffer (131) and RR_BY_SEQUENCE.
@@ -552,7 +557,8 @@ impl HistoryReadRangeRequest {
     }
 
     pub fn next_page(self, page: HistoryReadRangePage) -> Option<Self> {
-        if page.item_count == 0 || page.item_count > u32::from(self.count)
+        if page.item_count == 0
+            || page.item_count > u32::from(self.count)
             || page.first_sequence != self.first_sequence
             || !(page.more_items || !page.includes_last_item)
         {
@@ -915,19 +921,23 @@ mod tests {
         assert!(HistoryReadRangeRequest::new(0, 7, 100, 50).is_none());
         assert!(HistoryReadRangeRequest::new(20, 7, 100, 0).is_none());
         assert!(HistoryReadRangeRequest::new(20, 7, 100, 513).is_none());
-        assert!(request.next_page(HistoryReadRangePage {
-            first_sequence: 99,
-            item_count: 50,
-            more_items: true,
-            includes_last_item: false,
-        }).is_none());
+        assert!(request
+            .next_page(HistoryReadRangePage {
+                first_sequence: 99,
+                item_count: 50,
+                more_items: true,
+                includes_last_item: false,
+            })
+            .is_none());
         let overflow = HistoryReadRangeRequest::new(20, 7, u32::MAX, 1).unwrap();
-        assert!(overflow.next_page(HistoryReadRangePage {
-            first_sequence: u32::MAX,
-            item_count: 1,
-            more_items: true,
-            includes_last_item: false,
-        }).is_none());
+        assert!(overflow
+            .next_page(HistoryReadRangePage {
+                first_sequence: u32::MAX,
+                item_count: 1,
+                more_items: true,
+                includes_last_item: false,
+            })
+            .is_none());
     }
 
     #[test]
