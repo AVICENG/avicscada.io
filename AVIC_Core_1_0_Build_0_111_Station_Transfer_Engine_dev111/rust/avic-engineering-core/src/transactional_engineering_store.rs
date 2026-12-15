@@ -141,6 +141,13 @@ pub struct TransactionalEngineeringStore {
 }
 
 impl TransactionalEngineeringStore {
+    /// Trusted root shared with Station-owned runtime stores; callers must keep
+    /// protocol data in dedicated subdirectories, never in the manifest namespace.
+    pub fn root_dir(&self) -> &std::path::Path {
+        self.inner.root_dir()
+    }
+
+
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, EngineeringSnapshotStoreError> {
         let inner = TransactionManifestStore::open(root)
             .map_err(EngineeringSnapshotStoreError::Transaction)?;
