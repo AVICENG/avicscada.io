@@ -1480,10 +1480,10 @@ async fn import_bacnet_history(
             &station_id,
             &driver_id,
         )
-        .map_err(|_| ApiError::Internal)?;
+        .map_err(|_| ApiError::Unavailable)?;
         let appended = archive
             .append_page(&archive_records)
-            .map_err(|_| ApiError::Internal)?;
+            .map_err(|_| ApiError::Unavailable)?;
         let archive_count = archive.record_count();
         Ok::<_, ApiError>(serde_json::json!({
             "project_id": project_id,
