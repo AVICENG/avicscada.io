@@ -50,7 +50,7 @@ else()
   set(JANSSON_TARGET PkgConfig::JANSSON)
 endif()
 
-add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/telemetry_batch.c src/telemetry_publisher.c)
+add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/bacnet_rpm_plan.c src/telemetry_batch.c src/telemetry_publisher.c)
 target_link_libraries(avic-bacnet-c-worker PRIVATE
   bacnet-stack
   ${JANSSON_TARGET}
@@ -125,6 +125,19 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME bacnet-object-type-metadata
     COMMAND avic-bacnet-object-type-metadata-tests)
+
+  add_executable(avic-bacnet-rpm-plan-tests
+    tests/test_bacnet_rpm_plan.c
+    src/bacnet_rpm_plan.c)
+  target_include_directories(avic-bacnet-rpm-plan-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  if(MSVC)
+    target_compile_options(avic-bacnet-rpm-plan-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-rpm-plan-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME bacnet-rpm-plan COMMAND avic-bacnet-rpm-plan-tests)
 
   add_executable(avic-bacnet-telemetry-batch-tests
     tests/test_telemetry_batch.c
