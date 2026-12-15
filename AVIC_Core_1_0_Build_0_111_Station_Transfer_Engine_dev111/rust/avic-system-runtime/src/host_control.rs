@@ -2910,6 +2910,44 @@ mod tests {
             }
         ));
 
+        let array_elements = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "bacnet-array-elements-01",
+            "operation": "discover_bacnet_point_array_elements",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-ip-main",
+                "device_instance": 123,
+                "object_type": 2,
+                "object_instance": 7,
+                "property_id": 87,
+                "timeout_ms": 10000
+            }
+        });
+        let parsed = HostControlRequest::parse(
+            &serde_json::to_vec(&array_elements).unwrap()
+        ).expect("bounded Niagara ARRAY to ELEMENT expansion");
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::DiscoverBacnetPointArrayElements {
+                device_instance: 123,
+                object_type: 2,
+                object_instance: 7,
+                property_id: 87,
+                timeout_ms: 10000,
+                ..
+            }
+        ));
+        let mut invalid_array = array_elements;
+        invalid_array["payload"]["property_id"] = Value::from(4_194_304u64);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&invalid_array).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
         for (field, value) in [
             ("device_instance", Value::from(4_194_304u64)),
             ("object_type", Value::from(64u64)),
