@@ -227,7 +227,8 @@ impl HistoryArchiveFileStore {
         application_id: &str,
         station_id: &str,
         driver_id: &str,
-    ) -> Result<(Self, HistoryArchiveRecovery), HistoryArchiveError> {        #[cfg(windows)]
+    ) -> Result<(Self, HistoryArchiveRecovery), HistoryArchiveError> {
+        #[cfg(windows)]
         {
             let _ = (path, project_id, application_id, station_id, driver_id);
             return Err(HistoryArchiveError::Security(
@@ -237,168 +238,168 @@ impl HistoryArchiveFileStore {
         #[cfg(not(windows))]
         {
 
-        let identity = (
-            project_id.to_owned(),
-            application_id.to_owned(),
-            station_id.to_owned(),
-            driver_id.to_owned(),
-        );
-        let probe = HistoryArchiveRecord {
-            project_id: identity.0.clone(),
-            application_id: identity.1.clone(),
-            station_id: identity.2.clone(),
-            driver_id: identity.3.clone(),
-            runtime_generation: 1,
-            device_instance: 0,
-            object_type: 20,
-            object_instance: 0,
-            sequence: 1,
-            datum_tag: 0,
-            status_flags: 0,
-            timestamp: serde_json::json!({
-                "year": 2000, "month": 1, "day": 1, "weekday": 6,
-                "hour": 0, "minute": 0, "second": 0, "hundredths": 0
-            }),
-            value: serde_json::Value::Null,
-        };
-        probe.validate()?;
+            let identity = (
+                project_id.to_owned(),
+                application_id.to_owned(),
+                station_id.to_owned(),
+                driver_id.to_owned(),
+            );
+            let probe = HistoryArchiveRecord {
+                project_id: identity.0.clone(),
+                application_id: identity.1.clone(),
+                station_id: identity.2.clone(),
+                driver_id: identity.3.clone(),
+                runtime_generation: 1,
+                device_instance: 0,
+                object_type: 20,
+                object_instance: 0,
+                sequence: 1,
+                datum_tag: 0,
+                status_flags: 0,
+                timestamp: serde_json::json!({
+                    "year": 2000, "month": 1, "day": 1, "weekday": 6,
+                    "hour": 0, "minute": 0, "second": 0, "hundredths": 0
+                }),
+                value: serde_json::Value::Null,
+            };
+            probe.validate()?;
 
-        let path = path.as_ref().to_path_buf();
-        let parent = path
-            .parent()
-            .ok_or(HistoryArchiveError::Security("archive path has no parent"))?;
-        if !parent.exists() {
-            let mut builder = fs::DirBuilder::new();
+            let path = path.as_ref().to_path_buf();
+            let parent = path
+                .parent()
+                .ok_or(HistoryArchiveError::Security("archive path has no parent"))?;
+            if !parent.exists() {
+                let mut builder = fs::DirBuilder::new();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::DirBuilderExt;
+                    builder.mode(0o700);
+                }
+                builder.create(parent)?;
+            }
+            let parent_meta = fs::symlink_metadata(parent)?;
+            if !parent_meta.is_dir() || parent_meta.file_type().is_symlink() {
+                return Err(HistoryArchiveError::Security(
+                    "archive parent must be a real directory",
+                ));
+            }
             #[cfg(unix)]
             {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
+                use std::os::unix::fs::MetadataExt;
+                if parent_meta.uid() != unsafe { libc::geteuid() } || parent_meta.mode() & 0o077 != 0 {
+                    return Err(HistoryArchiveError::Security(
+                        "archive directory must be service-owned mode 0700 or stricter",
+                    ));
+                }
             }
-            builder.create(parent)?;
-        }
-        let parent_meta = fs::symlink_metadata(parent)?;
-        if !parent_meta.is_dir() || parent_meta.file_type().is_symlink() {
-            return Err(HistoryArchiveError::Security(
-                "archive parent must be a real directory",
-            ));
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if parent_meta.uid() != unsafe { libc::geteuid() } || parent_meta.mode() & 0o077 != 0 {
-                return Err(HistoryArchiveError::Security(
-                    "archive directory must be service-owned mode 0700 or stricter",
-                ));
+            if let Ok(meta) = fs::symlink_metadata(&path) {
+                if meta.file_type().is_symlink() || !meta.is_file() {
+                    return Err(HistoryArchiveError::Security(
+                        "archive must be a regular file",
+                    ));
+                }
             }
-        }
-        if let Ok(meta) = fs::symlink_metadata(&path) {
-            if meta.file_type().is_symlink() || !meta.is_file() {
-                return Err(HistoryArchiveError::Security(
-                    "archive must be a regular file",
-                ));
-            }
-        }
-        let mut options = OpenOptions::new();
-        options.read(true).write(true).create(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options
-                .mode(0o600)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
-        }
-        let mut file = options.open(&path)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if file.metadata()?.file_type().is_symlink() {
-                return Err(HistoryArchiveError::Security(
-                    "archive must not be a symlink",
-                ));
-            }
-            let metadata = file.metadata()?;
-            if !metadata.is_file()
-                || metadata.uid() != unsafe { libc::geteuid() }
-                || metadata.permissions().mode() & 0o077 != 0
+            let mut options = OpenOptions::new();
+            options.read(true).write(true).create(true);
+            #[cfg(unix)]
             {
-                return Err(HistoryArchiveError::Security(
-                    "archive permissions must be 0600",
-                ));
+                use std::os::unix::fs::OpenOptionsExt;
+                options
+                    .mode(0o600)
+                    .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
             }
-        }
-        File::open(parent)?.sync_all()?;
-        file.try_lock_exclusive().map_err(|error| {
-            if error.kind() == io::ErrorKind::WouldBlock {
-                HistoryArchiveError::Busy
-            } else {
-                HistoryArchiveError::Io(error.to_string())
+            let mut file = options.open(&path)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if file.metadata()?.file_type().is_symlink() {
+                    return Err(HistoryArchiveError::Security(
+                        "archive must not be a symlink",
+                    ));
+                }
+                let metadata = file.metadata()?;
+                if !metadata.is_file()
+                    || metadata.uid() != unsafe { libc::geteuid() }
+                    || metadata.permissions().mode() & 0o077 != 0
+                {
+                    return Err(HistoryArchiveError::Security(
+                        "archive permissions must be 0600",
+                    ));
+                }
             }
-        })?;
+            File::open(parent)?.sync_all()?;
+            file.try_lock_exclusive().map_err(|error| {
+                if error.kind() == io::ErrorKind::WouldBlock {
+                    HistoryArchiveError::Busy
+                } else {
+                    HistoryArchiveError::Io(error.to_string())
+                }
+            })?;
 
-        let length = file.metadata()?.len();
-        if length > HISTORY_ARCHIVE_MAX_FILE_BYTES {
-            return Err(HistoryArchiveError::FileTooLarge);
-        }
-        let mut bytes = Vec::with_capacity(length as usize);
-        file.seek(SeekFrom::Start(0))?;
-        file.read_to_end(&mut bytes)?;
-        let mut records = BTreeMap::new();
-        let mut valid_len = 0usize;
-        let mut incomplete = false;
-        let mut line_number = 0usize;
-        let mut start = 0usize;
-        while start < bytes.len() {
-            let Some(relative_end) = bytes[start..].iter().position(|byte| *byte == b'\n') else {
-                incomplete = true;
-                break;
-            };
-            let end = start + relative_end;
-            line_number += 1;
-            let record = decode_line(&bytes[start..end], line_number)?;
-            if (
-                record.project_id.as_str(),
-                record.application_id.as_str(),
-                record.station_id.as_str(),
-                record.driver_id.as_str(),
-            ) != (
-                identity.0.as_str(),
-                identity.1.as_str(),
-                identity.2.as_str(),
-                identity.3.as_str(),
-            ) {
-                return Err(HistoryArchiveError::ArchiveIdentityMismatch);
+            let length = file.metadata()?.len();
+            if length > HISTORY_ARCHIVE_MAX_FILE_BYTES {
+                return Err(HistoryArchiveError::FileTooLarge);
             }
-            if records.insert(record.key(), record).is_some() {
-                return Err(HistoryArchiveError::CorruptRecord { line: line_number });
+            let mut bytes = Vec::with_capacity(length as usize);
+            file.seek(SeekFrom::Start(0))?;
+            file.read_to_end(&mut bytes)?;
+            let mut records = BTreeMap::new();
+            let mut valid_len = 0usize;
+            let mut incomplete = false;
+            let mut line_number = 0usize;
+            let mut start = 0usize;
+            while start < bytes.len() {
+                let Some(relative_end) = bytes[start..].iter().position(|byte| *byte == b'\n') else {
+                    incomplete = true;
+                    break;
+                };
+                let end = start + relative_end;
+                line_number += 1;
+                let record = decode_line(&bytes[start..end], line_number)?;
+                if (
+                    record.project_id.as_str(),
+                    record.application_id.as_str(),
+                    record.station_id.as_str(),
+                    record.driver_id.as_str(),
+                ) != (
+                    identity.0.as_str(),
+                    identity.1.as_str(),
+                    identity.2.as_str(),
+                    identity.3.as_str(),
+                ) {
+                    return Err(HistoryArchiveError::ArchiveIdentityMismatch);
+                }
+                if records.insert(record.key(), record).is_some() {
+                    return Err(HistoryArchiveError::CorruptRecord { line: line_number });
+                }
+                if records.len() > HISTORY_ARCHIVE_MAX_RECORDS {
+                    return Err(HistoryArchiveError::RecordLimitExceeded);
+                }
+                valid_len = end + 1;
+                start = end + 1;
             }
-            if records.len() > HISTORY_ARCHIVE_MAX_RECORDS {
-                return Err(HistoryArchiveError::RecordLimitExceeded);
+            if incomplete {
+                file.set_len(valid_len as u64)?;
+                file.sync_all()?;
             }
-            valid_len = end + 1;
-            start = end + 1;
-        }
-        if incomplete {
-            file.set_len(valid_len as u64)?;
-            file.sync_all()?;
-        }
-        file.seek(SeekFrom::End(0))?;
-        let file_bytes = file.metadata()?.len();
-        let recovery = HistoryArchiveRecovery {
-            record_count: records.len(),
-            truncated_incomplete_tail: incomplete,
-            file_bytes,
-        };
-        Ok((
-            Self {
-                path,
-                file,
-                identity,
-                records,
+            file.seek(SeekFrom::End(0))?;
+            let file_bytes = file.metadata()?.len();
+            let recovery = HistoryArchiveRecovery {
+                record_count: records.len(),
+                truncated_incomplete_tail: incomplete,
                 file_bytes,
-                poisoned: false,
-            },
-            recovery,
-        ))
+            };
+            Ok((
+                Self {
+                    path,
+                    file,
+                    identity,
+                    records,
+                    file_bytes,
+                    poisoned: false,
+                },
+                recovery,
+            ))
         }
     }
 
