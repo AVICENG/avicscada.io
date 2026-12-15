@@ -250,6 +250,36 @@ try {
     throw new Error("Niagara RPM capability or APDU/segmentation negotiation data is missing");
   }
 
+  const selectedPoint = pointObjects.find((object) => object.object_type === 0)
+    ?? pointObjects.find((object) => object.object_type !== 8);
+  if (!selectedPoint) throw new Error("Simulator Object_List has no non-Device point object");
+  response = await request("discover_point_properties", {
+    device_instance: 123,
+    object_type: selectedPoint.object_type,
+    object_instance: selectedPoint.object_instance,
+    timeout_ms: 10000
+  }, 6);
+  const selectedProperties = response.payload?.properties;
+  if (response.kind !== "point_property_discovery_result"
+      || !Array.isArray(selectedProperties)
+      || selectedProperties.length === 0
+      || !selectedProperties.every((item) =>
+        item?.object?.object_type === selectedPoint.object_type
+        && item?.object?.object_instance === selectedPoint.object_instance
+        && Number.isInteger(item?.property_id)
+        && typeof item?.status === "string")) {
+    throw new Error("Niagara selected-point Discover did not return valid property rows: "
+      + JSON.stringify(response.payload));
+  }
+  if (response.payload?.strategy !== "rpm_all"
+      && response.payload?.strategy !== "required_property_read_property_fallback"
+      && response.payload?.strategy !== "required_property_read_property") {
+    throw new Error("Niagara selected-point Discover did not expose a recognized strategy");
+  }
+
+  console.log("Niagara selected-point Discover: PASS ("
+    + selectedProperties.length + " property rows, strategy="
+    + response.payload?.strategy + ")");
   response = await request("stop", {
     stop_version: 1,
     lifecycle_attempt_id: randomUUID()
