@@ -568,7 +568,14 @@ mod tests {
     #[test]
     fn archive_truncates_only_an_incomplete_final_line() {
         let path = path("tail");
-        let (mut store, _) = HistoryArchiveFileStore::open(&path, "project-a", "application-a", "station-a", "driver-bacnet").unwrap();
+        let (mut store, _) = HistoryArchiveFileStore::open(
+            &path,
+            "project-a",
+            "application-a",
+            "station-a",
+            "driver-bacnet",
+        )
+        .unwrap();
         store.append_page(&[record(1, 42)]).unwrap();
         drop(store);
         let mut file = OpenOptions::new().append(true).open(&path).unwrap();
