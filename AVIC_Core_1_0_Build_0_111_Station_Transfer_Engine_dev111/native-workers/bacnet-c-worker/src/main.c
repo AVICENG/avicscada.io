@@ -991,12 +991,13 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
             object_value = NULL; /* set_new consumes the reference */
         }
         if (object_value) json_decref(object_value);
-        if (!item_ok || json_array_append_new(objects, item) != 0) {
+        if (!item_ok || json_array_append(objects, item) != 0) {
             if (item) json_decref(item);
             json_decref(objects);
             *kind = "point_object_enumeration_error";
             return error_payload("OUT_OF_MEMORY", "Unable to append BACnet Object_List element");
         }
+        json_decref(item);
     }
 
     json_t *result = json_object();
