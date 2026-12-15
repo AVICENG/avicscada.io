@@ -82,6 +82,10 @@ pub struct TransactionManifestStore {
     root: PathBuf,
 }
 impl TransactionManifestStore {
+    pub fn root_dir(&self) -> &Path {
+        &self.root
+    }
+
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, TransactionStoreError> {
         let root = root.into();
         fs::create_dir_all(&root).map_err(io_error)?;
