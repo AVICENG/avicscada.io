@@ -461,6 +461,7 @@ static int start_stack(worker_t *w) {
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROPERTY,ack_handler);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,rpm_ack_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROPERTY,error_handler);
+    apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,error_handler);
     apdu_set_abort_handler(abort_handler); apdu_set_reject_handler(reject_handler);
     dlenv_init();
     BACNET_ADDRESS local_address = {0};
@@ -1437,7 +1438,7 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
             json_integer(rpm_plan.negotiated_max_apdu)) != 0 ||
         json_object_set_new(result, "rpm_initial_group_size",
             json_integer(rpm_plan.initial_group_size)) != 0 ||
-        json_object_set_new(result, "rpm_mode", json_string(rpm_mode)) != 0 ||
+        json_object_set_new(result, "rpm_plan_mode", json_string(rpm_mode)) != 0 ||
         json_object_set_new(result, "object_name_strategy",
             json_string(object_name_strategy)) != 0 ||
         json_object_set_new(result, "object_names", object_names) != 0 ||
