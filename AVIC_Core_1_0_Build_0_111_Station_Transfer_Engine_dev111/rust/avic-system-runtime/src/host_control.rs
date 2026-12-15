@@ -1607,6 +1607,17 @@ pub enum HostControlOperation {
         object_instance: u64,
         timeout_ms: u64,
     },
+    DiscoverBacnetPointArrayElements {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        device_instance: u64,
+        object_type: u64,
+        object_instance: u64,
+        property_id: u64,
+        timeout_ms: u64,
+    },
     DiscoverBacnetPointFacets {
         installation_id: String,
         project_id: String,
@@ -2248,6 +2259,52 @@ impl HostControlRequest {
                     timeout_ms,
                 }
             }
+            "discover_bacnet_point_array_elements"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 9
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "device_instance",
+                        "object_type",
+                        "object_instance",
+                        "property_id",
+                        "timeout_ms",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload.get(key).and_then(Value::as_str)
+                        .filter(|value| !value.trim().is_empty()
+                            && value.len() <= 128
+                            && value.bytes().all(|byte| byte.is_ascii_graphic()))
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let number = |key: &str| payload.get(key).and_then(Value::as_u64)
+                    .ok_or(HostControlError::InvalidPayload);
+                let device_instance = number("device_instance")?;
+                let object_type = number("object_type")?;
+                let object_instance = number("object_instance")?;
+                let property_id = number("property_id")?;
+                let timeout_ms = number("timeout_ms")?;
+                validate_bacnet_point_probe(
+                    device_instance, timeout_ms, Some(object_type), Some(object_instance),
+                )?;
+                if property_id > 4_194_303 {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                HostControlOperation::DiscoverBacnetPointArrayElements {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    device_instance, object_type, object_instance, property_id, timeout_ms,
+                }
+            }
             "discover_bacnet_point_facets" | "check_bacnet_priority_array"
                 if version == HOST_CONTROL_MUTATION_VERSION
                     && payload.len() == 8
@@ -2331,6 +2388,14 @@ impl HostControlRequest {
                         timeout_ms: scope.7,
                     }
                 }
+            }
+            "discover_bacnet_point_array_elements" if version == HOST_CONTROL_VERSION => {
+                return Err(HostControlError::UnknownOperation)
+            }
+            "discover_bacnet_point_array_elements"
+                if version == HOST_CONTROL_MUTATION_VERSION =>
+            {
+                return Err(HostControlError::InvalidPayload)
             }
             "discover_bacnet_point_facets" | "check_bacnet_priority_array"
                 if version == HOST_CONTROL_VERSION =>
@@ -3242,6 +3307,30 @@ impl HostControlRequest {
                             "device_instance": device_instance,
                             "object_type": object_type,
                             "object_instance": object_instance,
+                            "timeout_ms": timeout_ms
+                        }),
+                        Some((object_type, object_instance)),
+                    )
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
+            HostControlOperation::DiscoverBacnetPointArrayElements {
+                installation_id, project_id, station_id, driver_instance_id,
+                device_instance, object_type, object_instance, property_id, timeout_ms,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, _)) = instance_state.as_ref() {
+                    run_bacnet_point_worker_command(
+                        supervisor, table, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, "discover_point_array_elements",
+                        "point_array_elements_result",
+                        serde_json::json!({
+                            "device_instance": device_instance,
+                            "object_type": object_type,
+                            "object_instance": object_instance,
+                            "property_id": property_id,
                             "timeout_ms": timeout_ms
                         }),
                         Some((object_type, object_instance)),
