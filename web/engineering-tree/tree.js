@@ -541,7 +541,7 @@ async function importBacnetHistoryFromManager(managerNode,form,notice) {
     +" записей, moreItems="+String(result.worker?.result?.more_items===true)+".";
   if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
 }
-function addBacnetHistoryTable(host,entry) {
+function addBacnetHistoryTable(managerNode,host,entry) {
   const payload=entry.result.worker?.result;
   const records=payload?.records||[];
   const title=document.createElement("h3");title.className="section-title";title.textContent="BACnet Trend Log Records";host.append(title);
@@ -575,7 +575,7 @@ function addBacnetHistoryTable(host,entry) {
       if(!form || !note || !Number.isInteger(first) || !Number.isInteger(count) || count<1) return;
       form.querySelector("[name=first_sequence]").value=String(first+count);
       next.disabled=true;next.textContent="ReadRange…";
-      try { await importBacnetHistoryFromManager(entry.context,form,note); }
+      try { await importBacnetHistoryFromManager(managerNode,form,note); }
       catch(error) { if(!isAbortError(error)) note.textContent="Next page failed: "+error.message; }
       finally { next.disabled=false;next.textContent="Read next Trend Log page"; }
     });
@@ -643,7 +643,7 @@ function addBacnetManagerDetails(node,host) {
       finally {button.disabled=false;button.textContent="Import Trend Log page";}
     });
     const cached=state.bacnetHistoryResults.get(node.node_id);
-    if(cached) addBacnetHistoryTable(host,cached);
+    if(cached) addBacnetHistoryTable(node,host,cached);
   } else {
     note.textContent="Менеджер отображён по Niagara XML; соответствующая операция пока не подключена.";
     host.append(note);
