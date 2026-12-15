@@ -84,7 +84,7 @@ static int history_state;
 static uint8_t history_data[MAX_HISTORY_BYTES];
 static unsigned history_data_length;
 static BACNET_BIT_STRING history_result_flags;
-static uint32_t history_first_sequence, history_item_count;
+static uint32_t history_first_sequence, history_item_count;\nstatic uint32_t expected_history_object_type, expected_history_object_instance;
 static unsigned history_error_class, history_error_code, history_abort_reason, history_reject_reason;
 
 #define BACNET_RPM_MAX_SPECS 4096u
@@ -2746,7 +2746,7 @@ static int process(worker_t *w,json_t *r) {
             if(!driver_id||strcmp(driver_id,"bacnet-ip"))out=error_payload("DRIVER_ID_MISMATCH","BACnet C Worker requires driver_id bacnet-ip");
             else{w->supervisor_handshake=1;out_kind="ready";out=json_pack("{s:s,s:s,s:s,s:o}",
                 "driver_id",driver_id,"package_version","0.1.0","ipc_contract_version","1.0",
-                "capabilities",json_pack("[s,s]","point.read","diagnostics.read"));}
+                "capabilities",json_pack("[s,s,s]","point.read","history.read","diagnostics.read"));}
         }
     }
     else if(!strcmp(kind,"heartbeat")){
