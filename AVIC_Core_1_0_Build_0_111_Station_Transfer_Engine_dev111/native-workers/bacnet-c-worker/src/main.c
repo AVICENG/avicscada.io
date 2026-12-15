@@ -978,13 +978,20 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
                 "array_index", (json_int_t)index,
                 "object_count", object_count_value);
         }
-        json_t *item = json_pack("{s:i,s:i,s:I,s:o}",
-            "object_type", (int)json_integer_value(type_value),
-            "object_instance", (int)json_integer_value(instance_value),
-            "array_index", (json_int_t)index,
-            "typed_value", object_value);
-        json_decref(object_value);
-        if (!item || json_array_append_new(objects, item) != 0) {
+        json_t *item = json_object();
+        int item_ok = item != NULL;
+        if (item_ok) item_ok = json_object_set_new(item, "object_type",
+            json_integer(json_integer_value(type_value))) == 0;
+        if (item_ok) item_ok = json_object_set_new(item, "object_instance",
+            json_integer(json_integer_value(instance_value))) == 0;
+        if (item_ok) item_ok = json_object_set_new(item, "array_index",
+            json_integer(index)) == 0;
+        if (item_ok) {
+            item_ok = json_object_set_new(item, "typed_value", object_value) == 0;
+            object_value = NULL; /* set_new consumes the reference */
+        }
+        if (object_value) json_decref(object_value);
+        if (!item_ok || json_array_append_new(objects, item) != 0) {
             if (item) json_decref(item);
             json_decref(objects);
             *kind = "point_object_enumeration_error";
@@ -992,13 +999,20 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
         }
     }
 
+    json_t *result = json_object();
+    if (!result ||
+        json_object_set_new(result, "stage", json_string("object_list")) != 0 ||
+        json_object_set_new(result, "device_instance", json_integer(device_value)) != 0 ||
+        json_object_set_new(result, "object_count", json_integer(object_count_value)) != 0 ||
+        json_object_set_new(result, "objects", objects) != 0 ||
+        json_object_set_new(result, "complete", json_true()) != 0) {
+        if (result) json_decref(result);
+        else json_decref(objects);
+        *kind = "point_object_enumeration_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build complete BACnet Object_List result");
+    }
     *kind = "point_object_enumeration_result";
-    return json_pack("{s:s,s:I,s:I,s:o,s:b}",
-        "stage", "object_list",
-        "device_instance", device_value,
-        "object_count", object_count_value,
-        "objects", objects,
-        "complete", 1);
+    return result;
 }
 static int valid_heartbeat_nonce(json_t *nonce) {
     if (!json_is_string(nonce)) return 0;
