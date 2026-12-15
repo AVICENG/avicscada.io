@@ -28,7 +28,9 @@ fn bacnet_manager_tree_identity(id: BacnetManagerId) -> (&'static str, &'static 
         BacnetManagerId::HistoryImport => ("history-import", "History Import Manager"),
         BacnetManagerId::Bdt => ("bdt", "BDT Manager"),
         BacnetManagerId::Fdt => ("fdt", "FDT Manager"),
-        BacnetManagerId::NiagaraLogExport => ("niagara-log-export-manager", "Niagara Log Export Manager"),
+        BacnetManagerId::NiagaraLogExport => {
+            ("niagara-log-export-manager", "Niagara Log Export Manager")
+        },
         BacnetManagerId::FileExport => ("file-export-manager", "File Export Manager"),
         BacnetManagerId::Export => ("export-manager", "Export Manager"),
         BacnetManagerId::ForeignDevice => ("foreign-device-manager", "Foreign Device Manager"),
@@ -498,19 +500,18 @@ impl TreeIndex {
         // canonical Device currently aggregates those extensions, so project
         // their manager entries under the device without inventing Java objects.
         if is_bacnet_driver {
-            for descriptor in manager_descriptors_for(
-                BacnetManagerOwner::BacnetPointDeviceExtension,
-            )
-            .into_iter()
-            .chain(manager_descriptors_for(
-                BacnetManagerOwner::BacnetConfigDeviceExtension,
-            ))
-            .chain(manager_descriptors_for(
-                BacnetManagerOwner::BacnetScheduleDeviceExtension,
-            ))
-            .chain(manager_descriptors_for(
-                BacnetManagerOwner::BacnetHistoryDeviceExtension,
-            ))
+            for descriptor in
+                manager_descriptors_for(BacnetManagerOwner::BacnetPointDeviceExtension)
+                    .into_iter()
+                    .chain(manager_descriptors_for(
+                        BacnetManagerOwner::BacnetConfigDeviceExtension,
+                    ))
+                    .chain(manager_descriptors_for(
+                        BacnetManagerOwner::BacnetScheduleDeviceExtension,
+                    ))
+                    .chain(manager_descriptors_for(
+                        BacnetManagerOwner::BacnetHistoryDeviceExtension,
+                    ))
             {
                 let (slug, label) = bacnet_manager_tree_identity(descriptor.id);
                 self.add(make_node(
