@@ -2233,7 +2233,10 @@ impl HostControlRequest {
                     .and_then(Value::as_u64)
                     .ok_or(HostControlError::InvalidPayload)?;
                 validate_bacnet_point_probe(
-                    device_instance, timeout_ms, Some(object_type), Some(object_instance)
+                    device_instance,
+                    timeout_ms,
+                    Some(object_type),
+                    Some(object_instance),
                 )?;
                 HostControlOperation::DiscoverBacnetPoint {
                     installation_id: identifier("installation_id")?,
@@ -2291,7 +2294,10 @@ impl HostControlRequest {
                     .and_then(Value::as_u64)
                     .ok_or(HostControlError::InvalidPayload)?;
                 validate_bacnet_point_probe(
-                    device_instance, timeout_ms, Some(object_type), Some(object_instance)
+                    device_instance,
+                    timeout_ms,
+                    Some(object_type),
+                    Some(object_instance),
                 )?;
                 let scope = (
                     identifier("installation_id")?,
