@@ -573,7 +573,8 @@ function addBacnetHistoryTable(managerNode,host,entry) {
       const first=Number(payload.first_sequence);
       const count=Number(payload.item_count);
       if(!form || !note || !Number.isInteger(first) || !Number.isInteger(count) || count<1) return;
-      form.querySelector("[name=first_sequence]").value=String(first+count);
+      let nextSequence=first;for(let i=0;i<count;i++) nextSequence=nextSequence===4294967295?1:nextSequence+1;
+      form.querySelector("[name=first_sequence]").value=String(nextSequence);
       next.disabled=true;next.textContent="ReadRange…";
       try { await importBacnetHistoryFromManager(managerNode,form,note); }
       catch(error) { if(!isAbortError(error)) note.textContent="Next page failed: "+error.message; }
