@@ -84,7 +84,10 @@ static int history_state;
 static uint8_t history_data[MAX_HISTORY_BYTES];
 static unsigned history_data_length;
 static BACNET_BIT_STRING history_result_flags;
-static uint32_t history_first_sequence, history_item_count;\nstatic uint32_t expected_history_object_type, expected_history_object_instance;\nstatic uint32_t expected_history_item_limit, requested_history_first_sequence;\nstatic int history_first_sequence_fallback;
+static uint32_t history_first_sequence, history_item_count;
+static uint32_t expected_history_object_type, expected_history_object_instance;
+static uint32_t expected_history_item_limit, requested_history_first_sequence;
+static int history_first_sequence_fallback;
 static unsigned history_error_class, history_error_code, history_abort_reason, history_reject_reason;
 
 #define BACNET_RPM_MAX_SPECS 4096u
@@ -384,7 +387,7 @@ static void history_ack_handler(
         decoded.object_property != PROP_LOG_BUFFER ||
         decoded.application_data_len < 0 ||
         (unsigned)decoded.application_data_len > sizeof(history_data) ||
-        decoded.ItemCount > 512u ||
+        decoded.ItemCount > expected_history_item_limit ||
         (decoded.application_data_len > 0 && !decoded.application_data)) {
         history_state = -1;
         return;
@@ -393,7 +396,9 @@ static void history_ack_handler(
     if (history_data_length > 0u)
         memcpy(history_data, decoded.application_data, history_data_length);
     history_result_flags = decoded.ResultFlags;
-    history_first_sequence = decoded.FirstSequence;
+    history_first_sequence_fallback = decoded.FirstSequence == UINT32_MAX;
+    history_first_sequence = history_first_sequence_fallback
+        ? requested_history_first_sequence : decoded.FirstSequence;
     history_item_count = decoded.ItemCount;
     history_state = 1;
 }
@@ -2253,6 +2258,11 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
     }
 
     history_target = entry->source;
+    expected_history_object_type = object_type;
+    expected_history_object_instance = object_instance;
+    expected_history_item_limit = (uint32_t)count_value;
+    requested_history_first_sequence = (uint32_t)first_value;
+    history_first_sequence_fallback = 0;
     history_invoke_id = 0;
     history_state = 0;
     history_data_length = 0u;
@@ -2385,13 +2395,16 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
         return error_payload("LOG_RECORD_COUNT_MISMATCH",
             "Decoded LogRecord count does not match ReadRange ItemCount");
     }
+    int includes_last_item = bitstring_bit(&history_result_flags, 1);
     int more_items = bitstring_bit(&history_result_flags, 2);
-    json_t *result = json_pack("{s:i,s:I,s:I,s:i,s:b,s:o}",
+    json_t *result = json_pack("{s:i,s:I,s:I,s:i,s:b,s:b,s:b,s:o}",
         "object_type", (int)object_type,
         "object_instance", (json_int_t)object_instance,
         "first_sequence", (json_int_t)history_first_sequence,
         "item_count", (int)history_item_count,
         "more_items", more_items != 0,
+        "includes_last_item", includes_last_item != 0,
+        "first_sequence_fallback", history_first_sequence_fallback != 0,
         "records", records);
     if (!result) {
         json_decref(records);
