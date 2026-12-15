@@ -418,15 +418,20 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
         const td=document.createElement("td"); td.textContent=value; tr.append(td);
       }
       const arrayCell=document.createElement("td");
-      const arrayButton=document.createElement("button"); arrayButton.type="button";
-      arrayButton.className="secondary-button"; arrayButton.textContent="Expand";
-      arrayButton.addEventListener("click",async()=>{
-        arrayButton.disabled=true; arrayButton.textContent="Reading…";
-        try { await expandBacnetPointArray(managerNode,detail.context,detail.object,row.property_id); }
-        catch(error) { if(!isAbortError(error)) setStatus("BACnet ARRAY: "+error.message); }
-        finally { arrayButton.disabled=false; arrayButton.textContent="Expand"; }
-      });
-      arrayCell.append(arrayButton); tr.append(arrayCell);
+      if(row.property_metadata?.is_array===true) {
+        const arrayButton=document.createElement("button"); arrayButton.type="button";
+        arrayButton.className="secondary-button"; arrayButton.textContent="Expand";
+        arrayButton.addEventListener("click",async()=>{
+          arrayButton.disabled=true; arrayButton.textContent="Reading…";
+          try { await expandBacnetPointArray(managerNode,detail.context,detail.object,row.property_id); }
+          catch(error) { if(!isAbortError(error)) setStatus("BACnet ARRAY: "+error.message); }
+          finally { arrayButton.disabled=false; arrayButton.textContent="Expand"; }
+        });
+        arrayCell.append(arrayButton);
+      } else {
+        arrayCell.textContent="—";
+      }
+      tr.append(arrayCell);
       resultBody.append(tr);
     }
     resultTable.append(resultBody); host.append(resultTable);
