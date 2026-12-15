@@ -513,7 +513,7 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
       discoveryRequests += 1;
       assert.deepEqual(body.probe, {
         low_device_instance: 0,
-        high_device_instance: 4194303,
+        high_device_instance: 4194302,
         timeout_ms: 10000,
         max_devices: 128,
       });
