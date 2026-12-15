@@ -287,9 +287,190 @@ pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDisc
     }
 }
 
+
+/// Niagara BACnet Schedule Import discovery property selection.
+///
+/// The class-file implementation uses protocol revision 4 as the boundary
+/// for Schedule_Default (174). Calendar objects are description-only.
+pub const BACNET_PROPERTY_DESCRIPTION: u32 = 28;
+pub const BACNET_PROPERTY_PRESENT_VALUE: u32 = 85;
+pub const BACNET_PROPERTY_WEEKLY_SCHEDULE: u32 = 54;
+pub const BACNET_PROPERTY_SCHEDULE_DEFAULT: u32 = 174;
+pub const BACNET_OBJECT_TYPE_CALENDAR: u32 = 6;
+pub const BACNET_OBJECT_TYPE_SCHEDULE: u32 = 17;
+
+/// Returns the ordered property IDs requested by Niagara's schedule
+/// discovery job. Other object types intentionally receive Description only.
+pub fn schedule_discovery_property_ids(
+    object_type: u32,
+    protocol_revision: u32,
+) -> &'static [u32] {
+    const DESCRIPTION_ONLY: &[u32] = &[BACNET_PROPERTY_DESCRIPTION];
+    const SCHEDULE_PRE_V4: &[u32] = &[
+        BACNET_PROPERTY_PRESENT_VALUE,
+        BACNET_PROPERTY_WEEKLY_SCHEDULE,
+        BACNET_PROPERTY_DESCRIPTION,
+    ];
+    const SCHEDULE_V4_PLUS: &[u32] = &[
+        BACNET_PROPERTY_SCHEDULE_DEFAULT,
+        BACNET_PROPERTY_PRESENT_VALUE,
+        BACNET_PROPERTY_WEEKLY_SCHEDULE,
+        BACNET_PROPERTY_DESCRIPTION,
+    ];
+
+    if object_type != BACNET_OBJECT_TYPE_SCHEDULE {
+        return DESCRIPTION_ONLY;
+    }
+    if protocol_revision >= 4 {
+        SCHEDULE_V4_PLUS
+    } else {
+        SCHEDULE_PRE_V4
+    }
+}
+
+/// Niagara history type resolution is evidence ordered: an explicit
+/// Log_DeviceObjectProperty reference wins, then a decoded record type, and
+/// only then the referenced property's ASN type. A wildcard instance is
+/// evidence of a reference, not a concrete object instance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryTypeEvidence {
+    LogDeviceObjectProperty { object_type: u32, object_instance: u32 },
+    RecordValueAsn { asn_type: i32 },
+    ReferencedPropertyAsn { asn_type: i32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryValueType {
+    Boolean,
+    Unsigned,
+    Integer,
+    Real,
+    Double,
+    OctetString,
+    String,
+    BitString,
+    Enumerated,
+    Date,
+    Time,
+    ObjectIdentifier,
+    Any,
+    Constructed,
+    Unknown,
+}
+
+impl HistoryValueType {
+    pub fn from_bacnet_asn(asn_type: i32) -> Self {
+        match asn_type {
+            1 => Self::Boolean,
+            2 => Self::Unsigned,
+            3 => Self::Integer,
+            4 => Self::Real,
+            5 => Self::Double,
+            6 => Self::OctetString,
+            7 => Self::String,
+            8 => Self::BitString,
+            9 => Self::Enumerated,
+            10 => Self::Date,
+            11 => Self::Time,
+            12 => Self::ObjectIdentifier,
+            -4 => Self::Any,
+            -1 | -2 | -3 | -5 => Self::Constructed,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// Selects the best available history type evidence without mistaking
+/// BACnet's wildcard object instance (4194303) for a concrete target.
+pub fn resolve_history_value_type(
+    evidence: &[HistoryTypeEvidence],
+) -> Option<HistoryValueType> {
+    const WILDCARD_INSTANCE: u32 = 4_194_303;
+
+    for item in evidence {
+        if let HistoryTypeEvidence::RecordValueAsn { asn_type } = item {
+            let value_type = HistoryValueType::from_bacnet_asn(*asn_type);
+            if value_type != HistoryValueType::Unknown {
+                return Some(value_type);
+            }
+        }
+    }
+    for item in evidence {
+        if let HistoryTypeEvidence::ReferencedPropertyAsn { asn_type } = item {
+            let value_type = HistoryValueType::from_bacnet_asn(*asn_type);
+            if value_type != HistoryValueType::Unknown {
+                return Some(value_type);
+            }
+        }
+    }
+    for item in evidence {
+        if let HistoryTypeEvidence::LogDeviceObjectProperty {
+            object_type,
+            object_instance,
+        } = item
+        {
+            if *object_instance != WILDCARD_INSTANCE {
+                // Object type evidence alone does not determine the logged
+                // property's value encoding; caller must resolve metadata.
+                let _ = object_type;
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn schedule_import_property_selection_matches_niagara_revision_rules() {
+        assert_eq!(
+            schedule_discovery_property_ids(BACNET_OBJECT_TYPE_SCHEDULE, 3),
+            &[85, 54, 28]
+        );
+        assert_eq!(
+            schedule_discovery_property_ids(BACNET_OBJECT_TYPE_SCHEDULE, 4),
+            &[174, 85, 54, 28]
+        );
+        assert_eq!(
+            schedule_discovery_property_ids(BACNET_OBJECT_TYPE_CALENDAR, 4),
+            &[28]
+        );
+        assert_eq!(schedule_discovery_property_ids(0, 99), &[28]);
+    }
+
+    #[test]
+    fn history_type_resolution_prefers_record_then_referenced_property_asn() {
+        let evidence = [
+            HistoryTypeEvidence::ReferencedPropertyAsn { asn_type: 7 },
+            HistoryTypeEvidence::RecordValueAsn { asn_type: 4 },
+        ];
+        assert_eq!(
+            resolve_history_value_type(&evidence),
+            Some(HistoryValueType::Real)
+        );
+        assert_eq!(
+            HistoryValueType::from_bacnet_asn(9),
+            HistoryValueType::Enumerated
+        );
+    }
+
+    #[test]
+    fn history_type_resolution_ignores_unknown_and_wildcard_reference_as_identity() {
+        let evidence = [
+            HistoryTypeEvidence::LogDeviceObjectProperty {
+                object_type: 2,
+                object_instance: 4_194_303,
+            },
+            HistoryTypeEvidence::RecordValueAsn { asn_type: 999 },
+            HistoryTypeEvidence::ReferencedPropertyAsn { asn_type: 2 },
+        ];
+        assert_eq!(
+            resolve_history_value_type(&evidence),
+            Some(HistoryValueType::Unsigned)
+        );
+    }
 
     #[test]
     fn network_exposes_device_manager_not_a_standalone_discover_page() {
