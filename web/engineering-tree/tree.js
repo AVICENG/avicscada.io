@@ -281,6 +281,15 @@ async function discoverBacnetPointFromManager(managerNode,context,object) {
   );
   if(state.projectId!==context.projectId) return;
   state.bacnetPointDiscoverResults.set(managerNode.node_id,{context,object,result});
+  /* Niagara doDiscover() obtains one BFacets set and attaches it to every
+   * BDiscoveryPoint whose PropertyInfo.facetControl is not "no". */
+  try {
+    await runBacnetPointManagerAction(managerNode,context,object,"facets");
+  } catch(error) {
+    if(!isAbortError(error)) {
+      setStatus("BACnet Point Discover завершён; Facets не получены: "+error.message);
+    }
+  }
   if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
   setStatus("BACnet Point Discover завершён · свойств: "
     +String(result.worker?.result?.properties?.length||0),true);
@@ -407,7 +416,7 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
     const resultRows=detail.result.worker?.result?.properties||[];
     const resultTable=document.createElement("table"); resultTable.className="driver-detail-table";
     const resultHead=document.createElement("tr");
-    for(const label of ["Property ID","Value","Status","Array"]) {
+    for(const label of ["Property ID","Value","Status","Niagara Facets","Array"]) {
       const th=document.createElement("th"); th.textContent=label; resultHead.append(th);
     }
     const resultThead=document.createElement("thead"); resultThead.append(resultHead); resultTable.append(resultThead);
@@ -417,6 +426,18 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
       for(const value of [String(row.property_id),bacnetResultValue(row),String(row.status||"—")]) {
         const td=document.createElement("td"); td.textContent=value; tr.append(td);
       }
+      const facetCell=document.createElement("td");
+      const facetControl=row.property_metadata?.facet_control||"no";
+      const facetRows=state.bacnetPointFacetResults.get(managerNode.node_id)
+        ?.result.worker?.result?.facets||[];
+      if(facetControl!=="no") {
+        facetCell.textContent=facetRows.map(facet=>
+          String(facet.name||"facet")+"="+bacnetResultValue(facet.typed_value||facet)
+        ).join("; ")||"—";
+      } else {
+        facetCell.textContent="—";
+      }
+      tr.append(facetCell);
       const arrayCell=document.createElement("td");
       if(row.property_metadata?.is_array===true) {
         const arrayButton=document.createElement("button"); arrayButton.type="button";
