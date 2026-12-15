@@ -518,7 +518,7 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
         max_devices: 128,
       });
       send(200, {
-        accepted: 1,
+        accepted: discoveryRequests,
         observation_ids: ["observation-" + discoveryRequests],
         generation: "generation-12",
         application_revision: 7,
@@ -552,7 +552,7 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
     const refreshedRow = page.locator(".tree-row").filter({ hasText: "Device Manager" });
     await refreshedRow.click();
     await page.getByRole("button", { name: "Обнаружить BACnet устройства" }).click();
-    await page.waitForFunction(() => document.querySelector("#status-message")?.textContent.includes("BACnet Discovery завершён"));
+    await page.waitForFunction(() => document.querySelector("#status-message")?.textContent.includes("найдено: 2"));
     assert.equal(discoveryRequests, 2, "manager Property Sheet action must use the same discovery endpoint");
     assert.deepEqual(pageErrors, []);
   } finally {
