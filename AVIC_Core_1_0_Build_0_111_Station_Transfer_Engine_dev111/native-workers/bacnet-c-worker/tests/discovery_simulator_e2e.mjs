@@ -144,13 +144,20 @@ try {
 
   const observations = response.payload?.observations;
   if (!Array.isArray(observations)) throw new Error("Discovery result has no observations array");
+  const devices = response.payload?.devices;
+  if (!Array.isArray(devices)) throw new Error("Discovery result has no Device Manager records");
+  const discovered = devices.find((item) => item.device_instance === 123);
+  if (!discovered || !discovered.properties || typeof discovered.properties !== "object") {
+    throw new Error("Device Manager result has no Niagara ReadProperty enrichment object");
+  }
   const candidate = observations.find((item) =>
     item.source_driver_id === driverInstanceId
     && item.protocol === "bacnet"
     && typeof item.protocol_address === "string"
     && item.protocol_address.includes("/device-instance/123")
     && Array.isArray(item.identity_evidence)
-    && item.identity_evidence.length > 0
+    && item.identity_evidence.some((evidence) => evidence.field === "vendor_identifier")
+    && item.identity_evidence.some((evidence) => evidence.field === "object_name")
   );
   if (!candidate) {
     throw new Error("Pinned simulator I-Am did not become a BACnet Discovery observation");
