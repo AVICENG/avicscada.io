@@ -902,11 +902,26 @@ mod tests {
             .iter()
             .find(|node| node.kind == TreeNodeKind::BacnetManager)
             .expect("BACnet network must expose its Niagara Device Manager");
-        let device = children
+        let driver = children
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::Driver)
+            .expect("BACnet network must expose its canonical Driver node");
+        let driver_children = children_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            &TreeQuery {
+                parent_id: driver.node_id.clone(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        let device = driver_children
             .nodes
             .iter()
             .find(|node| node.kind == TreeNodeKind::Device)
-            .expect("BACnet network must expose its canonical Device node");
+            .expect("BACnet driver must expose its canonical Device node");
         assert_eq!(device.protocol_address.as_deref(), Some("device:1001"));
         assert_eq!(
             manager.node_id,
