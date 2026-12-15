@@ -1965,6 +1965,40 @@ static json_t *do_discover_point_properties(
         }
     }
 
+    /* Enrich every returned property with the exact Niagara PropertyInfo
+     * contract (ASN type, Niagara type, facet flag/control, enum and array
+     * metadata). This is metadata only; it never changes the wire value. */
+    for (size_t i = 0; i < json_array_size(properties); ++i) {
+        json_t *record = json_array_get(properties, i);
+        json_t *property_id_value = json_object_get(record, "property_id");
+        if (!json_is_integer(property_id_value)) continue;
+        json_int_t property_id = json_integer_value(property_id_value);
+        if (property_id < 0) continue;
+        const avic_bacnet_property_metadata *property_metadata =
+            avic_bacnet_property_metadata_find((uint32_t)type_value,
+                (uint32_t)property_id);
+        if (!property_metadata) continue;
+        json_t *metadata_row = json_pack("{s:s,s:i,s:s,s:b,s:b,s:b,s:i,s:s}",
+            "name", property_metadata->name,
+            "asn_type", property_metadata->asn_type,
+            "niagara_type", property_metadata->type,
+            "required", property_metadata->required != 0u,
+            "extensible", property_metadata->extensible != 0u,
+            "facet", property_metadata->facet != 0u,
+            "array_size", -1,
+            "facet_control", property_metadata->facet_control);
+        if (!metadata_row ||
+            json_object_set_new(record, "property_metadata", metadata_row) != 0) {
+            if (metadata_row) json_decref(metadata_row);
+            json_decref(properties);
+            *kind = "point_property_discovery_error";
+            return error_payload("OUT_OF_MEMORY",
+                "Unable to attach Niagara PropertyInfo metadata");
+        }
+        json_object_set_new(record, "facet_eligible",
+            json_boolean(strcmp(property_metadata->facet_control, "no") != 0));
+    }
+
     json_t *result = json_pack("{s:i,s:I,s:s,s:o,s:s}",
         "object_type", (int)type_value,
         "object_instance", instance_value,
