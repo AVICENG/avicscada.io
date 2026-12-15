@@ -323,8 +323,17 @@ impl FbdExecutionEngine {
                     | "avic.math.subtract"
                     | "avic.math.multiply"
                     | "avic.math.divide"
+                    | "avic.math.minimum"
+                    | "avic.math.maximum"
+                    | "avic.math.average"
+                    | "avic.math.absolute"
+                    | "avic.compare.equal"
+                    | "avic.compare.not_equal"
                     | "avic.compare.greater_than"
+                    | "avic.compare.greater_than_equal"
                     | "avic.compare.less_than"
+                    | "avic.compare.less_than_equal"
+                    | "avic.logic.xor"
             );
             if !supported {
                 return Err(FbdExecutionError::UnsupportedBlockType {
