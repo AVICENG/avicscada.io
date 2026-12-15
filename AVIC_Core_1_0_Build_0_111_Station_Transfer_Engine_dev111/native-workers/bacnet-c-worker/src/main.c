@@ -589,58 +589,37 @@ static json_t *read_discovery_property(
  * attempts one unsegmented request if it fits, then uses Niagara-sized groups.
  * Outgoing segmented-client transport remains an explicit parity gap. */
 
-static size_t metadata_unique_property_count(
-    const avic_bacnet_object_type_metadata *metadata)
+
+/* Exact BBacnetDiscoverJob.getDiscoveryPropIds() mapping from bacnet-wb.jar.
+ * Every normal Learn object receives two properties: the type-specific one
+ * below and Description (28). Unknown/default types use Present_Value (85). */
+static void learn_discovery_property_ids(uint32_t object_type, uint32_t ids[2])
 {
-    if (!metadata) return 0u;
-    size_t count = 0u;
-    for (size_t i = 0; i < metadata->required_property_count; ++i) {
-        uint32_t id = metadata->required_property_ids[i];
-        int duplicate = 0;
-        for (size_t j = 0; j < i; ++j) {
-            if (metadata->required_property_ids[j] == id) {
-                duplicate = 1;
-                break;
-            }
-        }
-        if (!duplicate) count++;
+    switch (object_type) {
+        case 8u:  ids[0] = 112u; break;
+        case 9u:  ids[0] = 36u; break;
+        case 10u: ids[0] = 42u; break;
+        case 15u: ids[0] = 17u; break;
+        case 16u: ids[0] = 92u; break;
+        case 18u: ids[0] = 125u; break;
+        case 20u:
+        case 25u:
+        case 27u: ids[0] = 141u; break;
+        case 29u: ids[0] = 208u; break;
+        default:  ids[0] = 85u; break;
     }
-    return count;
+    ids[1] = 28u;
 }
 
 static unsigned adaptive_rpm_group_size(
     unsigned negotiated_max_apdu, const json_t *objects,
     unsigned first, unsigned count, int object_name_only)
 {
-    unsigned max_properties = 1u;
-    uint64_t total_properties = 0u;
-    unsigned object_values = 0u;
-    for (unsigned i = 0; i < count; ++i) {
-        json_t *object = json_array_get((json_t *)objects, first + i);
-        json_t *type = object ? json_object_get(object, "object_type") : NULL;
-        unsigned property_count = 0u;
-        if (object_name_only) {
-            property_count = 1u;
-        } else if (json_is_integer(type) && json_integer_value(type) >= 0) {
-            const avic_bacnet_object_type_metadata *metadata =
-                avic_bacnet_object_type_metadata_find(
-                    (uint32_t)json_integer_value(type));
-            property_count = (unsigned)metadata_unique_property_count(metadata);
-        }
-        if (property_count == 0u) continue;
-        if (property_count > max_properties) max_properties = property_count;
-        total_properties += property_count;
-        object_values++;
-    }
-    if (object_values == 0u) return 1u;
-    unsigned average_properties =
-        (unsigned)(total_properties / (uint64_t)object_values);
-    unsigned divisor = max_properties;
-    if (average_properties > 0u &&
-        (uint64_t)max_properties <= (uint64_t)average_properties * 3u) {
-        divisor = average_properties * 3u;
-    }
-    if (divisor == 0u) divisor = 1u;
+    (void)objects;
+    (void)first;
+    (void)count;
+    unsigned property_count = object_name_only ? 1u : 2u;
+    unsigned divisor = property_count * 3u;
     unsigned available = negotiated_max_apdu > 3u
         ? negotiated_max_apdu - 3u : 1u;
     unsigned next = available / divisor;
@@ -677,19 +656,7 @@ static json_t *read_object_values_rpm_group(
             valid = 0;
             break;
         }
-        if (object_name_only) {
-            property_counts[i] = 1u;
-        } else {
-            const avic_bacnet_object_type_metadata *metadata =
-                avic_bacnet_object_type_metadata_find(
-                    (uint32_t)json_integer_value(type));
-            size_t unique_count = metadata_unique_property_count(metadata);
-            if (!metadata || unique_count == 0u || unique_count > UINT_MAX) {
-                valid = 0;
-                break;
-            }
-            property_counts[i] = (unsigned)unique_count;
-        }
+        property_counts[i] = object_name_only ? 1u : 2u;
         total_values += property_counts[i];
         if (total_values > BACNET_RPM_MAX_VALUES) {
             valid = 0;
@@ -737,24 +704,15 @@ static json_t *read_object_values_rpm_group(
         access[i].listOfProperties = &properties[property_offset];
         access[i].next = i + 1u < count ? &access[i + 1u] : NULL;
 
-        const avic_bacnet_object_type_metadata *metadata =
-            object_name_only ? NULL :
-            avic_bacnet_object_type_metadata_find(object_type);
+        uint32_t learn_property_ids[2] = { 0u, 0u };
+        if (object_name_only) {
+            learn_property_ids[0] = (uint32_t)PROP_OBJECT_NAME;
+        } else {
+            learn_discovery_property_ids(object_type, learn_property_ids);
+        }
         unsigned emitted = 0u;
-        for (size_t j = 0; j < (object_name_only ? 1u : metadata->required_property_count); ++j) {
-            uint32_t property_id = object_name_only
-                ? (uint32_t)PROP_OBJECT_NAME
-                : metadata->required_property_ids[j];
-            if (!object_name_only) {
-                int duplicate = 0;
-                for (size_t k = 0; k < j; ++k) {
-                    if (metadata->required_property_ids[k] == property_id) {
-                        duplicate = 1;
-                        break;
-                    }
-                }
-                if (duplicate) continue;
-            }
+        for (unsigned j = 0; j < property_counts[i]; ++j) {
+            uint32_t property_id = learn_property_ids[j];
             BACNET_PROPERTY_REFERENCE *property =
                 &properties[property_offset + emitted];
             property->propertyIdentifier = property_id;
@@ -985,7 +943,7 @@ static json_t *read_object_names(
 
 
 
-static int append_object_required_properties_read_property(
+static int append_object_learn_properties_read_property(
     json_t *values, const discovery_entry_t *entry,
     const json_t *object, unsigned timeout_ms)
 {
@@ -994,20 +952,11 @@ static int append_object_required_properties_read_property(
     if (!json_is_integer(type) || !json_is_integer(instance)) return 0;
     uint32_t object_type = (uint32_t)json_integer_value(type);
     uint32_t object_instance = (uint32_t)json_integer_value(instance);
-    const avic_bacnet_object_type_metadata *metadata =
-        avic_bacnet_object_type_metadata_find(object_type);
-    if (!metadata || metadata_unique_property_count(metadata) == 0u) return 0;
+    uint32_t property_ids[2];
+    learn_discovery_property_ids(object_type, property_ids);
 
-    for (size_t i = 0; i < metadata->required_property_count; ++i) {
-        uint32_t property_id = metadata->required_property_ids[i];
-        int duplicate = 0;
-        for (size_t j = 0; j < i; ++j) {
-            if (metadata->required_property_ids[j] == property_id) {
-                duplicate = 1;
-                break;
-            }
-        }
-        if (duplicate) continue;
+    for (size_t i = 0; i < 2u; ++i) {
+        uint32_t property_id = property_ids[i];
         json_t *value = read_object_property(entry, object_type,
             object_instance, property_id, BACNET_ARRAY_ALL, timeout_ms);
         json_t *record = json_pack("{s:O,s:i,s:I,s:s}",
@@ -1031,7 +980,7 @@ static int append_object_required_properties_read_property(
     return 1;
 }
 
-static json_t *read_required_properties(
+static json_t *read_learn_discovery_properties(
     const discovery_entry_t *entry, const json_t *objects,
     int rpm_supported, int segmentation_transmit_supported,
     unsigned local_max_apdu, unsigned timeout_ms, const char **strategy)
@@ -1055,7 +1004,7 @@ static json_t *read_required_properties(
     if (!rpm_supported) {
         if (strategy) *strategy = "individual_read_property";
         for (size_t i = 0; i < object_count; ++i) {
-            if (!append_object_required_properties_read_property(
+            if (!append_object_learn_properties_read_property(
                     values, entry, json_array_get((json_t *)objects, i), timeout_ms)) {
                 json_decref(values);
                 return NULL;
@@ -1708,7 +1657,7 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
             "Niagara Object_Name phase could not produce a complete result set");
     }
     const char *required_properties_strategy = "unavailable";
-    json_t *object_properties = read_required_properties(entry, objects,
+    json_t *object_properties = read_learn_discovery_properties(entry, objects,
         rpm_supported, segmentation_transmit_supported, MAX_APDU,
         (unsigned)timeout_value, &required_properties_strategy);
     if (!object_properties) {
@@ -1740,7 +1689,7 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
         json_object_set_new(result, "object_name_strategy",
             json_string(object_name_strategy)) != 0 ||
         json_object_set_new(result, "object_names", object_names) != 0 ||
-        json_object_set_new(result, "required_properties_strategy",
+        json_object_set_new(result, "learn_properties_strategy",
             json_string(required_properties_strategy)) != 0 ||
         json_object_set_new(result, "object_properties", object_properties) != 0 ||
         json_object_set_new(result, "complete", json_true()) != 0) {
