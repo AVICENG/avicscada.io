@@ -2188,6 +2188,9 @@ static json_t *history_record_json(const BACNET_LOG_RECORD *record,
             if (isfinite(record->log_datum.time_change))
                 datum = json_real(record->log_datum.time_change);
             break;
+        case 10:
+            datum = json_pack("{s:s}", "unsupported", "BACnet Log Datum ANY");
+            break;
         default: break;
     }
     if (!datum) return NULL;
