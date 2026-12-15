@@ -71,7 +71,8 @@ worker.stdout.on("data", (chunk) => {
 
 worker.on("exit", (code, signal) => {
   for (const waiter of pending.values()) {
-    waiter.reject(new Error("BACnet Worker exited before replying (code=" + code + ", signal=" + signal + ")"));
+    waiter.reject(new Error("BACnet Worker exited before replying to " + waiter.kind
+      + " (code=" + code + ", signal=" + signal + ")"));
   }
   pending.clear();
 });
@@ -100,6 +101,7 @@ async function request(kind, payload, sequence, timeoutMs = 5000) {
       reject(new Error("Timed out waiting for Worker response to " + kind));
     }, timeoutMs);
     pending.set(messageId, {
+      kind,
       resolve: (response) => { clearTimeout(timer); resolve(response); },
       reject: (error) => { clearTimeout(timer); reject(error); }
     });
