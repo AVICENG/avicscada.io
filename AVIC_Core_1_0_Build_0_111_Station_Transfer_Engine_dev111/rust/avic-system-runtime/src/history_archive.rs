@@ -351,7 +351,7 @@ impl HistoryArchiveFileStore {
             self.file.sync_all()?;
             self.file_bytes = next_len;
             for record in pending {
-                self.records.insert(record.key(), record.clone());
+                self.records.insert(record.key(), (*record).clone());
             }
         }
         Ok(appended_count)
