@@ -375,7 +375,7 @@ static void rpm_property_callback(uint32_t device_id, BACNET_READ_PROPERTY_DATA 
     if (data->error_class == ERROR_CLASS_PROPERTY &&
         data->error_code == ERROR_CODE_SUCCESS &&
         data->application_data && data->application_data_len > 0) {
-        json_t *value = avic_bacnet_decode_application_value(
+        json_t *value = avic_bacnet_decode_application_value_or_sequence(
             data->application_data, (size_t)data->application_data_len);
         if (!value || json_object_set_new(record, "typed_value", value) != 0) {
             if (value) json_decref(value);
@@ -562,7 +562,7 @@ static json_t *read_object_property(
     }
 
     json_t *decoded = read_state == 1
-        ? avic_bacnet_decode_application_value(read_data, read_data_length)
+        ? avic_bacnet_decode_application_value_or_sequence(read_data, read_data_length)
         : NULL;
     if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) {
         tsm_free_invoke_id(read_invoke_id);
@@ -1456,7 +1456,7 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
         }
     }
     if(read_state==1){
-        json_t *decoded = avic_bacnet_decode_application_value(read_data, read_data_length);
+        json_t *decoded = avic_bacnet_decode_application_value_or_sequence(read_data, read_data_length);
         if (!decoded) {
             *kind = "read_error";
             if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) tsm_free_invoke_id(read_invoke_id);

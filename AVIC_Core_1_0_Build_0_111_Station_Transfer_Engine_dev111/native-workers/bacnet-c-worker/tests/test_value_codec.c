@@ -138,6 +138,25 @@ static int expect_ack_match(const char *name, uint32_t expected_object_type,
     return actual == expected;
 }
 
+static int expect_unsigned_sequence(void)
+{
+    const uint8_t bytes[] = { 0x21, 0x01, 0x21, 0x02 };
+    json_t *result = avic_bacnet_decode_application_value_or_sequence(
+        bytes, sizeof(bytes));
+    int ok = json_is_array(result) && json_array_size(result) == 2u;
+    if (ok) {
+        json_t *first = json_array_get(result, 0u);
+        json_t *second = json_array_get(result, 1u);
+        json_t *first_value = json_object_get(first, "value");
+        json_t *second_value = json_object_get(second, "value");
+        ok = json_is_integer(first_value) && json_integer_value(first_value) == 1
+            && json_is_integer(second_value) && json_integer_value(second_value) == 2;
+    }
+    if (!ok) fprintf(stderr, "application-value-sequence: decoded values mismatch\\n");
+    if (result) json_decref(result);
+    return ok;
+}
+
 int main(void)
 {
     int failures = 0;
@@ -168,6 +187,7 @@ int main(void)
     const uint8_t date_value[] = { 0xa4, 0x7e, 0x0c, 0x02, 0x03 };
     const uint8_t time_value[] = { 0xb4, 0x0e, 0x23, 0x30, 0x19 };
     const uint8_t object_id[] = { 0xc4, 0x00, 0x00, 0x00, 0x2a };
+    const uint8_t unsigned_array[] = { 0x21, 0x01, 0x21, 0x02 };
 
     failures += !expect_type("null", null_value, sizeof(null_value), "null");
     failures += !expect_type("boolean", boolean_true, sizeof(boolean_true), "boolean");
@@ -188,6 +208,8 @@ int main(void)
     failures += !expect_date(date_value, sizeof(date_value));
     failures += !expect_time(time_value, sizeof(time_value));
     failures += !expect_object_id(object_id, sizeof(object_id));
+    failures += !expect_unsigned_sequence();
+    failures += !expect_invalid("array-as-scalar", unsigned_array, sizeof(unsigned_array));
 
     if (failures) {
         fprintf(stderr, "bacnet_value_codec_failures=%d\n", failures);

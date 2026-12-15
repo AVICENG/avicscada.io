@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_length);
+json_t *avic_bacnet_decode_application_value_or_sequence(const uint8_t *raw, size_t raw_length);
 
 /* Correlate a decoded ReadProperty ACK with the exact request tuple. */
 int avic_bacnet_read_ack_matches(uint32_t expected_object_type,

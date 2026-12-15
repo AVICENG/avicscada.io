@@ -158,6 +158,51 @@ json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_leng
 }
 
 
+/* Decode a BACnet property value that may contain one scalar application
+ * value or a sequence of application values (for BACnet array properties). */
+json_t *avic_bacnet_decode_application_value_or_sequence(
+    const uint8_t *raw, size_t raw_length)
+{
+    json_t *scalar = avic_bacnet_decode_application_value(raw, raw_length);
+    if (scalar) return scalar;
+    if (!raw || raw_length == 0u || raw_length > MAX_VALUE_BYTES ||
+        raw_length > UINT32_MAX) return NULL;
+
+    json_t *values = json_array();
+    if (!values) return NULL;
+    size_t offset = 0u;
+    size_t count = 0u;
+    while (offset < raw_length) {
+        BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
+        int consumed = bacapp_decode_application_data(
+            raw + offset, (uint32_t)(raw_length - offset), &decoded);
+        if (consumed <= 0 || (size_t)consumed > raw_length - offset ||
+            decoded.context_specific) {
+            json_decref(values);
+            return NULL;
+        }
+        json_t *item = avic_bacnet_decode_application_value(
+            raw + offset, (size_t)consumed);
+        if (!item || json_array_append_new(values, item) != 0) {
+            if (item) json_decref(item);
+            json_decref(values);
+            return NULL;
+        }
+        offset += (size_t)consumed;
+        count++;
+        if (count > MAX_VALUE_BYTES) {
+            json_decref(values);
+            return NULL;
+        }
+    }
+    if (count < 2u) {
+        json_decref(values);
+        return NULL;
+    }
+    return values;
+}
+
+
 
 
 int avic_bacnet_read_ack_matches(uint32_t expected_object_type,
