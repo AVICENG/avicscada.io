@@ -438,3 +438,125 @@ async function expectText(locator, pattern) {
     throw new Error(`Expected text matching ${source}, received: ${element.innerText}`);
   }, pattern.source);
 }
+
+
+test("BACnet Device Manager reuses the authenticated Rust discovery inbox route", async () => {
+  const networkId = "application/app-1/station/station-1/networks/network/network-1";
+  const manager = {
+    node_id: networkId + "/manager/bacnet-device-manager",
+    parent_id: networkId,
+    kind: "bacnet_manager",
+    display_name: "Device Manager",
+    has_children: false,
+    object_revision: 3,
+    project_revision: 7,
+    config_state: "structural",
+    capabilities: ["select", "inspect"],
+  };
+  let discoveryRequests = 0;
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, "http://127.0.0.1");
+    const send = (status, body) => {
+      response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+      response.end(JSON.stringify(body));
+    };
+    if (url.pathname === "/engineering-tree/" || url.pathname === "/engineering-tree/index.html") {
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "index.html")));
+      return;
+    }
+    if (url.pathname === "/engineering-tree/tree.css") {
+      response.writeHead(200, { "content-type": "text/css; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "tree.css")));
+      return;
+    }
+    if (url.pathname === "/engineering-tree/tree.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "tree.js")));
+      return;
+    }
+    if (url.pathname === "/api/v1/projects/site-a/tree/children") {
+      const parentId = url.searchParams.get("parent_id");
+      if (parentId === "project/site-a") {
+        send(200, { parent_id: parentId, offset: 0, limit: 100, total: 1, nodes: [manager] });
+      } else if (parentId === networkId) {
+        send(200, {
+          parent_id: parentId, offset: 0, limit: 100, total: 1,
+          nodes: [{
+            node_id: networkId + "/driver/bacnet-1",
+            parent_id: networkId,
+            kind: "driver_instance",
+            display_name: "BACnet/IP",
+            has_children: false,
+            object_revision: 2,
+            project_revision: 7,
+            config_state: "configured",
+            capabilities: ["select", "inspect", "open"],
+          }],
+        });
+      } else send(200, { parent_id: parentId, offset: 0, limit: 100, total: 0, nodes: [] });
+      return;
+    }
+    if (url.pathname === "/api/v1/projects/site-a/applications/app-1/stations/station-1/networks/network-1/drivers/bacnet-1") {
+      send(200, {
+        network_id: "network-1",
+        network_name: "BACnet Network",
+        manifest: { protocol: "bacnet" },
+        driver: { id: "bacnet-1", transport: { kind: "ip" } },
+      });
+      return;
+    }
+    if (url.pathname === "/api/v1/projects/site-a/applications/app-1/stations/station-1/drivers/bacnet-1/discovery/inbox" && request.method === "POST") {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      discoveryRequests += 1;
+      assert.deepEqual(body.probe, {
+        low_device_instance: 0,
+        high_device_instance: 4194303,
+        timeout_ms: 10000,
+        max_devices: 128,
+      });
+      send(200, {
+        accepted: 1,
+        observation_ids: ["observation-" + discoveryRequests],
+        generation: "generation-12",
+        application_revision: 7,
+        document_revision: 5,
+        station_revision: 3,
+      });
+      return;
+    }
+    if (url.pathname.endsWith("/tree/breadcrumbs")) {
+      send(200, []);
+      return;
+    }
+    send(404, { error: "not_found", path: url.pathname });
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    const pageErrors = [];
+    page.on("pageerror", error => pageErrors.push(error.message));
+    await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=site-a`);
+    const row = page.locator(".tree-row").filter({ hasText: "Device Manager" });
+    await row.waitFor();
+    await row.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Обнаружить BACnet устройства" }).click();
+    await page.waitForFunction(() => document.querySelector("#status-message")?.textContent.includes("BACnet Discovery завершён"));
+    assert.equal(discoveryRequests, 1, "context menu action must use the existing discovery inbox endpoint");
+
+    const refreshedRow = page.locator(".tree-row").filter({ hasText: "Device Manager" });
+    await refreshedRow.click();
+    await page.getByRole("button", { name: "Обнаружить BACnet устройства" }).click();
+    await page.waitForFunction(() => document.querySelector("#status-message")?.textContent.includes("BACnet Discovery завершён"));
+    assert.equal(discoveryRequests, 2, "manager Property Sheet action must use the same discovery endpoint");
+    assert.deepEqual(pageErrors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});
