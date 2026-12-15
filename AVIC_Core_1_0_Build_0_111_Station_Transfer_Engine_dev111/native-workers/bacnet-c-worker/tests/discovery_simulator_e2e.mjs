@@ -276,10 +276,62 @@ try {
       && response.payload?.strategy !== "required_property_read_property") {
     throw new Error("Niagara selected-point Discover did not expose a recognized strategy");
   }
+  if (selectedProperties.some((item) => item?.property_id === 8)) {
+    throw new Error("Niagara selected-point Discover leaked the synthetic PROP_ALL row");
+  }
+
+  response = await request("discover_point_facets", {
+    device_instance: 123,
+    object_type: selectedPoint.object_type,
+    object_instance: selectedPoint.object_instance,
+    timeout_ms: 10000
+  }, 7);
+  const facets = response.payload?.facets;
+  const expectedFacetIds = selectedPoint.object_type === 0
+    || selectedPoint.object_type === 1
+    || selectedPoint.object_type === 2
+    || selectedPoint.object_type === 45
+    || selectedPoint.object_type === 46
+    || selectedPoint.object_type === 48 ? [106, 69, 65, 117]
+    : selectedPoint.object_type === 3
+      || selectedPoint.object_type === 4
+      || selectedPoint.object_type === 5 ? [4, 46]
+      : selectedPoint.object_type === 13
+        || selectedPoint.object_type === 14
+        || selectedPoint.object_type === 19 ? [110] : [];
+  if (response.kind !== "point_facets_result"
+      || !Array.isArray(facets)
+      || response.payload?.facet_property_count !== expectedFacetIds.length
+      || !expectedFacetIds.every((propertyId) =>
+        facets.some((facet) => facet?.property_id === propertyId))) {
+    throw new Error("Niagara Discover Facets property map mismatch: "
+      + JSON.stringify(response.payload));
+  }
+  if (facets.some((facet) => facet?.name === "precision")
+      && !facets.some((facet) => facet?.source_property_id === 106)) {
+    throw new Error("Derived Niagara precision facet has no Resolution source");
+  }
+
+  response = await request("check_point_priority_array", {
+    device_instance: 123,
+    object_type: selectedPoint.object_type,
+    object_instance: selectedPoint.object_instance,
+    timeout_ms: 10000
+  }, 8);
+  if (response.kind !== "point_priority_array_result"
+      || response.payload?.property_id !== 87
+      || typeof response.payload?.supported !== "boolean"
+      || response.payload?.strategy !== "read_property_probe") {
+    throw new Error("Niagara Priority_Array probe contract mismatch: "
+      + JSON.stringify(response.payload));
+  }
 
   console.log("Niagara selected-point Discover: PASS ("
     + selectedProperties.length + " property rows, strategy="
     + response.payload?.strategy + ")");
+  console.log("Niagara Discover Facets: PASS ("
+    + expectedFacetIds.length + " type-mapped facet properties)");
+  console.log("Niagara Check Priority Array: PASS (property 87 probe)");
   response = await request("stop", {
     stop_version: 1,
     lifecycle_attempt_id: randomUUID()
