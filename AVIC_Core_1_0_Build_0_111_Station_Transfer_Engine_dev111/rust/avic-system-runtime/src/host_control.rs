@@ -1882,14 +1882,35 @@ fn run_bacnet_point_worker_command(
             let records = payload.get("records").and_then(Value::as_array);
             let (object_type, object_instance) =
                 expected_object.ok_or("bacnet_history_target_missing")?;
+            let first_sequence = payload.get("first_sequence").and_then(Value::as_u64);
             let item_count = payload.get("item_count").and_then(Value::as_u64);
+            let records_valid = records.is_some_and(|items| {
+                let mut expected_sequence = first_sequence.unwrap_or(0);
+                !items.is_empty()
+                    && items.len() <= 512
+                    && Some(items.len() as u64) == item_count
+                    && items.iter().all(|record| {
+                        let sequence = record.get("sequence").and_then(Value::as_u64);
+                        let valid = sequence == Some(expected_sequence)
+                            && record
+                                .get("datum_tag")
+                                .and_then(Value::as_u64)
+                                .is_some_and(|tag| tag <= 10)
+                            && record.get("status_flags").and_then(Value::as_u64).is_some()
+                            && record.get("timestamp").is_some_and(Value::is_object)
+                            && record.get("value").is_some();
+                        expected_sequence = if expected_sequence == u64::from(u32::MAX) {
+                            1
+                        } else {
+                            expected_sequence.saturating_add(1)
+                        };
+                        valid
+                    })
+            });
             if payload.get("object_type").and_then(Value::as_u64) != Some(object_type)
                 || payload.get("object_instance").and_then(Value::as_u64) != Some(object_instance)
-                || payload
-                    .get("first_sequence")
-                    .and_then(Value::as_u64)
-                    .is_none()
-                || item_count.is_none_or(|count| count > 512)
+                || first_sequence.is_none_or(|sequence| sequence == 0 || sequence > u64::from(u32::MAX))
+                || item_count.is_none_or(|count| !(1..=512).contains(&count))
                 || payload.get("more_items").and_then(Value::as_bool).is_none()
                 || payload
                     .get("includes_last_item")
@@ -1899,20 +1920,7 @@ fn run_bacnet_point_worker_command(
                     .get("first_sequence_fallback")
                     .and_then(Value::as_bool)
                     .is_none()
-                || records.is_none_or(|items| {
-                    Some(items.len() as u64) != item_count
-                        || items.len() > 512
-                        || !items.iter().all(|record| {
-                            record.get("sequence").and_then(Value::as_u64).is_some()
-                                && record
-                                    .get("datum_tag")
-                                    .and_then(Value::as_u64)
-                                    .is_some_and(|tag| tag <= 10)
-                                && record.get("status_flags").and_then(Value::as_u64).is_some()
-                                && record.get("timestamp").is_some_and(Value::is_object)
-                                && record.get("value").is_some()
-                        })
-                })
+                || !records_valid
             {
                 return Err("bacnet_history_read_result_invalid");
             }
