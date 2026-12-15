@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
+const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPriorityArrayResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
@@ -285,6 +285,31 @@ async function discoverBacnetPointFromManager(managerNode,context,object) {
   setStatus("BACnet Point Discover завершён · свойств: "
     +String(result.worker?.result?.properties?.length||0),true);
 }
+async function runBacnetPointManagerAction(managerNode,context,object,action) {
+  const endpoint=action==="facets" ? "facets" : "priority-array/check";
+  const result=await postJson(
+    "/api/v1/projects/"+encodeURIComponent(context.projectId)
+      +"/applications/"+encodeURIComponent(context.appId)
+      +"/stations/"+encodeURIComponent(context.stationId)
+      +"/drivers/"+encodeURIComponent(context.driverId)+"/points/"+endpoint,
+    {
+      device_instance:context.deviceInstance,
+      object_type:object.object_type,
+      object_instance:object.object_instance
+    }
+  );
+  if(state.projectId!==context.projectId) return;
+  const key=managerNode.node_id;
+  const record={context,object,result};
+  if(action==="facets") state.bacnetPointFacetResults.set(key,record);
+  else state.bacnetPriorityArrayResults.set(key,record);
+  if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+  if(action==="facets") {
+    setStatus("BACnet Facets завершён · свойств: "+String(result.worker?.result?.facets?.length||0),true);
+  } else {
+    setStatus("BACnet Priority Array: "+(result.worker?.result?.supported ? "поддерживается" : "не подтверждён"),true);
+  }
+}
 async function learnBacnetPointsFromManager(managerNode) {
   const context=await resolveBacnetDeviceContext(managerNode);
   const result=await postJson(
@@ -337,7 +362,19 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
       catch(error) { if(!isAbortError(error)) setStatus("BACnet Point Discover: "+error.message); }
       finally { button.disabled=false; button.textContent="Discover"; }
     });
-    action.append(button); tr.append(action); tbody.append(tr);
+    action.append(button);
+    for(const [label,actionKind] of [["Facets","facets"],["Priority Array","priority"]]) {
+      const extra=document.createElement("button"); extra.type="button";
+      extra.className="secondary-button"; extra.textContent=label;
+      extra.addEventListener("click",async()=>{
+        extra.disabled=true; extra.textContent=label+"…";
+        try { await runBacnetPointManagerAction(managerNode,entry.context,object,actionKind); }
+        catch(error) { if(!isAbortError(error)) setStatus("BACnet "+label+": "+error.message); }
+        finally { extra.disabled=false; extra.textContent=label; }
+      });
+      action.append(extra);
+    }
+    tr.append(action); tbody.append(tr);
   }
   table.append(tbody); host.append(table);
   const detail=state.bacnetPointDiscoverResults.get(managerNode.node_id);
@@ -362,6 +399,35 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
       resultBody.append(tr);
     }
     resultTable.append(resultBody); host.append(resultTable);
+  }
+  const facets=state.bacnetPointFacetResults.get(managerNode.node_id);
+  if(facets) {
+    const heading=document.createElement("h3"); heading.className="section-title";
+    heading.textContent="Point Facets · "+facets.object.object_type+"/"+facets.object.object_instance;
+    host.append(heading);
+    const table=document.createElement("table"); table.className="driver-detail-table";
+    const head=document.createElement("tr");
+    for(const label of ["Facet","Property ID","Value","Status"]) {
+      const th=document.createElement("th"); th.textContent=label; head.append(th);
+    }
+    const thead=document.createElement("thead"); thead.append(head); table.append(thead);
+    const body=document.createElement("tbody");
+    for(const row of facets.result.worker?.result?.facets||[]) {
+      const tr=document.createElement("tr");
+      for(const value of [String(row.name||"—"),String(row.property_id),bacnetResultValue(row),String(row.status||"—")]) {
+        const td=document.createElement("td"); td.textContent=value; tr.append(td);
+      }
+      body.append(tr);
+    }
+    table.append(body); host.append(table);
+  }
+  const priority=state.bacnetPriorityArrayResults.get(managerNode.node_id);
+  if(priority) {
+    const result=priority.result.worker?.result;
+    const line=document.createElement("p"); line.className="notice";
+    line.textContent="Priority_Array (87): "+(result?.supported ? "чтение успешно — поддерживается" : "чтение не подтверждено")
+      +" · стратегия: ReadProperty probe";
+    host.append(line);
   }
 }
 function addBacnetManagerDetails(node,host) {
