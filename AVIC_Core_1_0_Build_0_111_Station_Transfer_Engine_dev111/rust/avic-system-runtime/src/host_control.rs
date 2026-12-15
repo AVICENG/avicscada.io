@@ -1909,7 +1909,8 @@ fn run_bacnet_point_worker_command(
             });
             if payload.get("object_type").and_then(Value::as_u64) != Some(object_type)
                 || payload.get("object_instance").and_then(Value::as_u64) != Some(object_instance)
-                || first_sequence.is_none_or(|sequence| sequence == 0 || sequence > u64::from(u32::MAX))
+                || first_sequence
+                    .is_none_or(|sequence| sequence == 0 || sequence > u64::from(u32::MAX))
                 || item_count.is_none_or(|count| !(1..=512).contains(&count))
                 || payload.get("more_items").and_then(Value::as_bool).is_none()
                 || payload
