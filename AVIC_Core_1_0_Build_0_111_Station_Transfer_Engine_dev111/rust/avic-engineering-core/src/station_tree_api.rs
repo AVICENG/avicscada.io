@@ -30,7 +30,7 @@ fn bacnet_manager_tree_identity(id: BacnetManagerId) -> (&'static str, &'static 
         BacnetManagerId::Fdt => ("fdt", "FDT Manager"),
         BacnetManagerId::NiagaraLogExport => {
             ("niagara-log-export-manager", "Niagara Log Export Manager")
-        },
+        }
         BacnetManagerId::FileExport => ("file-export-manager", "File Export Manager"),
         BacnetManagerId::Export => ("export-manager", "Export Manager"),
         BacnetManagerId::ForeignDevice => ("foreign-device-manager", "Foreign Device Manager"),
