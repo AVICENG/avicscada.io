@@ -626,9 +626,9 @@ static unsigned adaptive_rpm_group_size(
     return next == 0u ? 1u : next;
 }
 
-/* Generic Niagara ReadAccessSpec builder. In normal Learn it reads each
- * object's metadata-derived required property set; the first Learn phase
- * uses the same transport with Object_Name only. */
+/* Generic Niagara ReadAccessSpec builder. Normal Learn uses the exact
+ * BBacnetDiscoverJob.getDiscoveryPropIds() two-property mapping; the first
+ * Learn phase uses the same transport with Object_Name only. */
 static json_t *read_object_values_rpm_group(
     const discovery_entry_t *entry, const json_t *objects,
     unsigned first, unsigned count, unsigned timeout_ms, int object_name_only)
@@ -990,15 +990,6 @@ static json_t *read_learn_discovery_properties(
     if (!entry || !json_is_array(objects) || object_count == 0u ||
         object_count > BACNET_RPM_MAX_SPECS) return NULL;
 
-    /* Fail closed on object types absent from the Niagara XML catalogue. */
-    for (size_t i = 0; i < object_count; ++i) {
-        json_t *object = json_array_get((json_t *)objects, i);
-        json_t *type = object ? json_object_get(object, "object_type") : NULL;
-        if (!json_is_integer(type) || json_integer_value(type) < 0 ||
-            !avic_bacnet_object_type_metadata_find(
-                (uint32_t)json_integer_value(type))) return NULL;
-    }
-
     json_t *values = json_array();
     if (!values) return NULL;
     if (!rpm_supported) {
@@ -1045,7 +1036,7 @@ static json_t *read_learn_discovery_properties(
             }
             if (strategy) *strategy = "rpm_groups_with_individual_fallback";
             for (unsigned i = 0; i < current; ++i) {
-                if (!append_object_required_properties_read_property(
+                if (!append_object_learn_properties_read_property(
                         values, entry, json_array_get((json_t *)objects, offset + i),
                         timeout_ms)) {
                     json_decref(values);
