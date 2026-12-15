@@ -609,6 +609,12 @@ function addBacnetManagerDetails(node,host) {
     host.append(note,button);
     const learned=state.bacnetPointLearnResults.get(node.node_id);
     if(learned) addBacnetPointLearnTable(node,host,learned);
+  } else if(node.node_id.endsWith("/manager/bacnet-schedule-import")) {
+    note.textContent="Niagara discovery contract is captured in Rust: Schedule uses [Present_Value, List_Of_Object_Property_References, Description], adds Schedule_Default from Protocol Revision 4, then probes Weekly_Schedule indices 1–7 and Exception_Schedule count/index entries. C Worker schedule decoding and import-to-archive are not connected yet.";
+    host.append(note);
+  } else if(node.node_id.endsWith("/manager/bacnet-schedule-export")) {
+    note.textContent="Schedule Export follows Niagara WriteProperty targets (Schedule_Default, Weekly_Schedule, Exception_Schedule; Calendar Date_List). Physical writes remain disabled until Rust Supervisor enforces LEASE/ARB/VALID authority and audit for every export.";
+    host.append(note);
   } else if(node.node_id.endsWith("/manager/bacnet-history-import")) {
     note.textContent="ReadRange читает BACnet Log_Buffer по sequence number. Результат показывается как проверочная выборка; запись в долговременный Station History Archive пока не подключена.";
     const form=document.createElement("form");form.className="manager-command-form";
