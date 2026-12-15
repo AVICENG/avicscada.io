@@ -22,6 +22,7 @@ pub struct HistoryArchiveRecord {
     pub application_id: String,
     pub station_id: String,
     pub driver_id: String,
+    pub runtime_generation: u64,
     pub device_instance: u32,
     pub object_type: u32,
     pub object_instance: u32,
@@ -47,7 +48,8 @@ impl HistoryArchiveRecord {
                 return Err(HistoryArchiveError::InvalidIdentity(name));
             }
         }
-        if self.device_instance > 4_194_303
+        if self.runtime_generation == 0
+            || self.device_instance > 4_194_303
             || !matches!(self.object_type, 20 | 27)
             || self.object_instance > 4_194_302
             || self.sequence == 0
@@ -213,6 +215,7 @@ impl HistoryArchiveFileStore {
             application_id: identity.1.clone(),
             station_id: identity.2.clone(),
             driver_id: identity.3.clone(),
+            runtime_generation: 1,
             device_instance: 0,
             object_type: 20,
             object_instance: 0,
@@ -386,6 +389,7 @@ mod tests {
             application_id: "application-a".into(),
             station_id: "station-a".into(),
             driver_id: "driver-bacnet".into(),
+            runtime_generation: 9,
             device_instance: 123,
             object_type: 20,
             object_instance: 7,
