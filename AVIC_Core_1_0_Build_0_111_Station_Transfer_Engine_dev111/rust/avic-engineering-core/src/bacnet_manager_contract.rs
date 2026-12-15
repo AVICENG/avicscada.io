@@ -697,10 +697,26 @@ mod tests {
                 BacnetPropertyShape::Scalar,
             ),
             (-4, BacnetPropertyValueType::Any, BacnetPropertyShape::Any),
-            (-1, BacnetPropertyValueType::Declared, BacnetPropertyShape::Constructed),
-            (-2, BacnetPropertyValueType::Declared, BacnetPropertyShape::Array),
-            (-3, BacnetPropertyValueType::Declared, BacnetPropertyShape::List),
-            (-5, BacnetPropertyValueType::Declared, BacnetPropertyShape::Choice),
+            (
+                -1,
+                BacnetPropertyValueType::Declared,
+                BacnetPropertyShape::Constructed,
+            ),
+            (
+                -2,
+                BacnetPropertyValueType::Declared,
+                BacnetPropertyShape::Array,
+            ),
+            (
+                -3,
+                BacnetPropertyValueType::Declared,
+                BacnetPropertyShape::List,
+            ),
+            (
+                -5,
+                BacnetPropertyValueType::Declared,
+                BacnetPropertyShape::Choice,
+            ),
         ];
         for (asn, value_type, shape) in cases {
             let property = BacnetPropertyInfo::from_niagara_fields(
