@@ -1737,7 +1737,6 @@ fn validate_bacnet_point_probe(
 fn run_bacnet_point_worker_command(
     supervisor: &mut crate::Supervisor,
     table: &HostInstanceTable,
-    registry: Option<&WorkerRegistry>,
     installation_id: &str,
     project_id: &str,
     station_id: &str,
@@ -2989,7 +2988,7 @@ impl HostControlRequest {
                     Err("unsupported_version")
                 } else if let Some((table, _)) = instance_state.as_ref() {
                     run_bacnet_point_worker_command(
-                        supervisor, table, registry, &installation_id, &project_id,
+                        supervisor, table, &installation_id, &project_id,
                         &station_id, &driver_instance_id, "enumerate_point_objects",
                         "point_object_enumeration_result",
                         serde_json::json!({
