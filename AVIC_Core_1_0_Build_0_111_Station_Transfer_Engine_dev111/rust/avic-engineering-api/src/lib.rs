@@ -1894,6 +1894,9 @@ struct SupervisorDiscoveryRequest {
     expected_protocol: String,
 }
 
+// The supervisor command envelope deliberately carries the complete scoped identity,
+// request correlation and operation payload in one boundary helper.
+#[allow(clippy::too_many_arguments)]
 fn request_supervisor_bacnet_point_command(
     client: Arc<dyn HostControlRequestClient>,
     installation_id: String,
