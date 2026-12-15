@@ -43,7 +43,9 @@ impl HistoryArchiveRecord {
         ] {
             if value.is_empty()
                 || value.len() > 128
-                || !value.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+                || !value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
             {
                 return Err(HistoryArchiveError::InvalidIdentity(name));
             }
@@ -57,8 +59,20 @@ impl HistoryArchiveRecord {
         {
             return Err(HistoryArchiveError::InvalidRecord);
         }
-        let timestamp = self.timestamp.as_object().ok_or(HistoryArchiveError::InvalidTimestamp)?;
-        for key in ["year", "month", "day", "weekday", "hour", "minute", "second", "hundredths"] {
+        let timestamp = self
+            .timestamp
+            .as_object()
+            .ok_or(HistoryArchiveError::InvalidTimestamp)?;
+        for key in [
+            "year",
+            "month",
+            "day",
+            "weekday",
+            "hour",
+            "minute",
+            "second",
+            "hundredths",
+        ] {
             if !timestamp.get(key).is_some_and(serde_json::Value::is_u64) {
                 return Err(HistoryArchiveError::InvalidTimestamp);
             }
@@ -163,9 +177,12 @@ fn encode_line(record: &HistoryArchiveRecord) -> Result<Vec<u8>, HistoryArchiveE
     Ok(bytes)
 }
 
-fn decode_line(line: &[u8], line_number: usize) -> Result<HistoryArchiveRecord, HistoryArchiveError> {
-    let envelope: ArchiveEnvelope =
-        serde_json::from_slice(line).map_err(|_| HistoryArchiveError::CorruptRecord { line: line_number })?;
+fn decode_line(
+    line: &[u8],
+    line_number: usize,
+) -> Result<HistoryArchiveRecord, HistoryArchiveError> {
+    let envelope: ArchiveEnvelope = serde_json::from_slice(line)
+        .map_err(|_| HistoryArchiveError::CorruptRecord { line: line_number })?;
     envelope.record.validate()?;
     if digest(&envelope.record)? != envelope.sha256 {
         return Err(HistoryArchiveError::CorruptRecord { line: line_number });
@@ -234,15 +251,21 @@ impl HistoryArchiveFileStore {
         probe.validate()?;
 
         let path = path.as_ref().to_path_buf();
-        let parent = path.parent().ok_or(HistoryArchiveError::Security("archive path has no parent"))?;
+        let parent = path
+            .parent()
+            .ok_or(HistoryArchiveError::Security("archive path has no parent"))?;
         fs::create_dir_all(parent)?;
         let parent_meta = fs::symlink_metadata(parent)?;
         if !parent_meta.is_dir() || parent_meta.file_type().is_symlink() {
-            return Err(HistoryArchiveError::Security("archive parent must be a real directory"));
+            return Err(HistoryArchiveError::Security(
+                "archive parent must be a real directory",
+            ));
         }
         if let Ok(meta) = fs::symlink_metadata(&path) {
             if meta.file_type().is_symlink() || !meta.is_file() {
-                return Err(HistoryArchiveError::Security("archive must be a regular file"));
+                return Err(HistoryArchiveError::Security(
+                    "archive must be a regular file",
+                ));
             }
         }
         let mut options = OpenOptions::new();
@@ -250,18 +273,24 @@ impl HistoryArchiveFileStore {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+            options
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
         }
         let mut file = options.open(&path)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             if file.metadata()?.file_type().is_symlink() {
-                return Err(HistoryArchiveError::Security("archive must not be a symlink"));
+                return Err(HistoryArchiveError::Security(
+                    "archive must not be a symlink",
+                ));
             }
             let mode = file.metadata()?.permissions().mode() & 0o777;
             if mode & 0o077 != 0 {
-                return Err(HistoryArchiveError::Security("archive permissions must be 0600"));
+                return Err(HistoryArchiveError::Security(
+                    "archive permissions must be 0600",
+                ));
             }
         }
         file.try_lock_exclusive().map_err(|error| {
@@ -292,9 +321,17 @@ impl HistoryArchiveFileStore {
             let end = start + relative_end;
             line_number += 1;
             let record = decode_line(&bytes[start..end], line_number)?;
-            if (record.project_id.as_str(), record.application_id.as_str(), record.station_id.as_str(), record.driver_id.as_str())
-                != (identity.0.as_str(), identity.1.as_str(), identity.2.as_str(), identity.3.as_str())
-            {
+            if (
+                record.project_id.as_str(),
+                record.application_id.as_str(),
+                record.station_id.as_str(),
+                record.driver_id.as_str(),
+            ) != (
+                identity.0.as_str(),
+                identity.1.as_str(),
+                identity.2.as_str(),
+                identity.3.as_str(),
+            ) {
                 return Err(HistoryArchiveError::ArchiveIdentityMismatch);
             }
             if records.insert(record.key(), record).is_some() {
@@ -317,7 +354,17 @@ impl HistoryArchiveFileStore {
             truncated_incomplete_tail: incomplete,
             file_bytes,
         };
-        Ok((Self { path, file, identity, records, file_bytes, poisoned: false }, recovery))
+        Ok((
+            Self {
+                path,
+                file,
+                identity,
+                records,
+                file_bytes,
+                poisoned: false,
+            },
+            recovery,
+        ))
     }
 
     /// Appends a decoded Trend Log page. Identical replayed sequences are
@@ -327,7 +374,9 @@ impl HistoryArchiveFileStore {
         records: &[HistoryArchiveRecord],
     ) -> Result<usize, HistoryArchiveError> {
         if self.poisoned {
-            return Err(HistoryArchiveError::Security("archive handle is poisoned; reopen and recover"));
+            return Err(HistoryArchiveError::Security(
+                "archive handle is poisoned; reopen and recover",
+            ));
         }
         if records.is_empty() {
             return Ok(0);
@@ -386,7 +435,11 @@ impl HistoryArchiveFileStore {
         }
         let appended_count = pending.len();
         if !encoded.is_empty() {
-            if let Err(error) = self.file.write_all(&encoded).and_then(|_| self.file.sync_all()) {
+            if let Err(error) = self
+                .file
+                .write_all(&encoded)
+                .and_then(|_| self.file.sync_all())
+            {
                 self.poisoned = true;
                 return Err(HistoryArchiveError::Io(error.to_string()));
             }
@@ -407,7 +460,12 @@ impl HistoryArchiveFileStore {
     }
 
     pub fn read_records(&self, limit: usize) -> Vec<HistoryArchiveRecord> {
-        self.records.values().rev().take(limit.min(10_000)).cloned().collect()
+        self.records
+            .values()
+            .rev()
+            .take(limit.min(10_000))
+            .cloned()
+            .collect()
     }
 }
 
@@ -417,8 +475,14 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn path(label: &str) -> PathBuf {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        std::env::temp_dir().join(format!("avic-history-{label}-{}-{nonce}.jsonl", std::process::id()))
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "avic-history-{label}-{}-{nonce}.jsonl",
+            std::process::id()
+        ))
     }
 
     fn record(sequence: u32, value: i64) -> HistoryArchiveRecord {
