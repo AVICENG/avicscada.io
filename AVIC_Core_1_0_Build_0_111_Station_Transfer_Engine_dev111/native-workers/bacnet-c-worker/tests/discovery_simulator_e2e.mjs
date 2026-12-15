@@ -329,14 +329,14 @@ try {
 
   console.log("Niagara selected-point Discover: PASS ("
     + selectedProperties.length + " property rows, strategy="
-    + response.payload?.strategy + ")");
+    + selectedPointStrategy + ")");
   console.log("Niagara Discover Facets: PASS ("
     + expectedFacetIds.length + " type-mapped facet properties)");
   console.log("Niagara Check Priority Array: PASS (property 87 probe)");
   response = await request("stop", {
     stop_version: 1,
     lifecycle_attempt_id: randomUUID()
-  }, 7);
+  }, 9);
   if (response.kind !== "stop_ack") throw new Error("Worker STOP acknowledgement failed");
   workerStopped = true;
   worker.stdin.end();
