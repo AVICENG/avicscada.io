@@ -553,7 +553,8 @@ impl HistoryReadRangeRequest {
 
     pub fn next_page(self, page: HistoryReadRangePage) -> Option<Self> {
         if page.item_count == 0 || page.item_count > u32::from(self.count)
-            || page.first_sequence != self.first_sequence\n            || !(page.more_items || !page.includes_last_item)
+            || page.first_sequence != self.first_sequence
+            || !(page.more_items || !page.includes_last_item)
         {
             return None;
         }
@@ -914,6 +915,7 @@ mod tests {
             first_sequence: u32::MAX,
             item_count: 1,
             more_items: true,
+            includes_last_item: false,
         }).is_none());
     }
 
