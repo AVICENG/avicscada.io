@@ -113,10 +113,8 @@ const CONFIG_OWNERS: &[BacnetManagerOwner] = &[
     BacnetManagerOwner::BacnetConfigDeviceExtension,
     BacnetManagerOwner::BacnetConfigFolder,
 ];
-const SCHEDULE_OWNER: &[BacnetManagerOwner] =
-    &[BacnetManagerOwner::BacnetScheduleDeviceExtension];
-const HISTORY_OWNER: &[BacnetManagerOwner] =
-    &[BacnetManagerOwner::BacnetHistoryDeviceExtension];
+const SCHEDULE_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetScheduleDeviceExtension];
+const HISTORY_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetHistoryDeviceExtension];
 const BDT_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetBdtFolder];
 const FDT_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetFdtFolder];
 const FOREIGN_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetForeignDeviceFolder];
@@ -141,8 +139,7 @@ const SCHEDULE_IMPORT_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::DiscoverSchedules,
     BacnetManagerOperation::ImportSchedules,
 ];
-const SCHEDULE_EXPORT_OPS: &[BacnetManagerOperation] =
-    &[BacnetManagerOperation::ExportSchedules];
+const SCHEDULE_EXPORT_OPS: &[BacnetManagerOperation] = &[BacnetManagerOperation::ExportSchedules];
 const HISTORY_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::DiscoverTrendLogs,
     BacnetManagerOperation::ImportHistory,
