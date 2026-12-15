@@ -71,8 +71,9 @@ pub enum BacnetManagerOperation {
     ExportObjects,
 }
 
-/// Work items dispatched by Rust to the BACnet C worker through the existing
-/// worker data plane. A job result is an observation until explicitly accepted.
+/// Reserved BACnet discovery job vocabulary. In C Worker v1 only `Devices` is
+/// currently implemented; the other variants are Niagara-derived future work
+/// and must not be dispatched until the C IPC contract implements them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BacnetDiscoveryJob {
@@ -250,13 +251,10 @@ pub fn manager_descriptors_for(owner: BacnetManagerOwner) -> Vec<&'static Bacnet
 
 pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDiscoveryJob> {
     match operation {
+        // C BACnet/IP Worker v1 currently implements IPC kind "discover"
+        // (Who-Is / I-Am collection) only. Point/config/schedule/history jobs
+        // remain unavailable until their corresponding worker contracts exist.
         BacnetManagerOperation::DiscoverDevices => Some(BacnetDiscoveryJob::Devices),
-        BacnetManagerOperation::DiscoverPoints => Some(BacnetDiscoveryJob::Points),
-        BacnetManagerOperation::DiscoverConfiguration => {
-            Some(BacnetDiscoveryJob::Configuration)
-        }
-        BacnetManagerOperation::DiscoverSchedules => Some(BacnetDiscoveryJob::Schedules),
-        BacnetManagerOperation::DiscoverTrendLogs => Some(BacnetDiscoveryJob::TrendLogs),
         _ => None,
     }
 }
@@ -294,10 +292,18 @@ mod tests {
         );
         assert_eq!(
             job_for_operation(BacnetManagerOperation::DiscoverTrendLogs),
-            Some(BacnetDiscoveryJob::TrendLogs)
+            None
         );
         assert_eq!(
             job_for_operation(BacnetManagerOperation::ImportPoints),
+            None
+        );
+        assert_eq!(
+            job_for_operation(BacnetManagerOperation::DiscoverPoints),
+            None
+        );
+        assert_eq!(
+            job_for_operation(BacnetManagerOperation::DiscoverConfiguration),
             None
         );
     }
