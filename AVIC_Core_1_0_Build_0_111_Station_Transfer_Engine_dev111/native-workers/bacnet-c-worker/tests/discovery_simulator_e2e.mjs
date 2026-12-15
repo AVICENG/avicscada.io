@@ -185,7 +185,22 @@ try {
       || !pointObjects.some((item) => item.object_type === 8 && item.object_instance === 123)) {
     throw new Error("Object_List enumeration did not return the complete indexed object inventory");
   }
+  const objectNames = response.payload?.object_names;
+  if (!Array.isArray(objectNames)
+      || objectNames.length !== pointObjects.length
+      || !objectNames.some((item) => item?.object?.object_type === 8
+        && item?.object?.object_instance === 123
+        && item?.status === "success"
+        && typeof item?.typed_value?.value === "string")) {
+    throw new Error("Niagara Object_Name phase did not return the Device object name");
+  }
   const rpmNegotiation = response.payload;
+  if (rpmNegotiation?.object_name_strategy !== "rpm_single_unsegmented"
+      && rpmNegotiation?.object_name_strategy !== "rpm_apdu_groups"
+      && rpmNegotiation?.object_name_strategy !== "rpm_groups_with_individual_fallback"
+      && rpmNegotiation?.object_name_strategy !== "individual_read_property") {
+    throw new Error("Niagara Object_Name phase did not expose a recognized transport strategy");
+  }
   if (rpmNegotiation?.read_property_multiple_supported !== true
       || typeof rpmNegotiation?.segmentation_transmit_supported !== "boolean"
       || !Number.isInteger(rpmNegotiation?.remote_max_apdu)
@@ -212,6 +227,8 @@ try {
 
   console.log("BACnet simulator discovery IPC: PASS (Who-Is/I-Am -> C Worker -> DiscoveryObservation)");
   console.log("Niagara Object_List enumeration IPC: PASS (" + pointObjects.length + " indexed objects)");
+  console.log("Niagara Object_Name phase: PASS (" + objectNames.length
+    + " object names, strategy=" + rpmNegotiation.object_name_strategy + ")");
   console.log("Niagara RPM capability/APDU negotiation: PASS (RPM="
     + rpmNegotiation.read_property_multiple_supported
     + ", segmentedTransmit=" + rpmNegotiation.segmentation_transmit_supported
