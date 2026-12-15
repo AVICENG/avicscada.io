@@ -249,6 +249,18 @@ pub fn manager_descriptors_for(owner: BacnetManagerOwner) -> Vec<&'static Bacnet
         .collect()
 }
 
+/// Existing C BACnet/IP Worker v1 IPC command kind for a supported manager operation.
+/// The Supervisor owns framing and lifecycle; this is only the worker command name.
+pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Option<&'static str> {
+    match job_for_operation(operation)? {
+        BacnetDiscoveryJob::Devices => Some("discover"),
+        BacnetDiscoveryJob::Points
+        | BacnetDiscoveryJob::Configuration
+        | BacnetDiscoveryJob::Schedules
+        | BacnetDiscoveryJob::TrendLogs => None,
+    }
+}
+
 pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDiscoveryJob> {
     match operation {
         // C BACnet/IP Worker v1 currently implements IPC kind "discover"
@@ -304,6 +316,22 @@ mod tests {
         );
         assert_eq!(
             job_for_operation(BacnetManagerOperation::DiscoverConfiguration),
+            None
+        );
+    }
+
+    #[test]
+    fn device_manager_routes_only_to_the_existing_c_worker_discover_command() {
+        assert_eq!(
+            worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverDevices),
+            Some("discover")
+        );
+        assert_eq!(
+            worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverPoints),
+            None
+        );
+        assert_eq!(
+            worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverConfiguration),
             None
         );
     }
