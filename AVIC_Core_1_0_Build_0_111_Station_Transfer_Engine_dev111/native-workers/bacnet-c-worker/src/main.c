@@ -301,6 +301,14 @@ static int valid_point_property_discovery_keys(json_t *payload) {
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
 
+static int valid_point_array_discovery_keys(json_t *payload) {
+    static const char *const allowed[] = {
+        "device_instance", "object_type", "object_instance",
+        "property_id", "timeout_ms"
+    };
+    return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
 static int same_scope(worker_t *w,json_t *r) {
     json_int_t g;
     return copystr(w->installation_id,sizeof(w->installation_id),r,"installation_id") &&
@@ -2059,6 +2067,84 @@ static int probe_priority_array(
         raw, sizeof(raw), &raw_length);
 }
 
+
+/* Niagara ARRAY -> ELEMENT expansion. Index zero is the array length;
+ * element rows retain their one-based BACnet array index. Each element is
+ * isolated so one inaccessible element does not erase its siblings. */
+static json_t *do_discover_point_array_elements(
+    worker_t *w, json_t *payload, const char **kind)
+{
+    const discovery_entry_t *entry = NULL;
+    uint32_t object_type = 0u, object_instance = 0u;
+    unsigned timeout_ms = 0u;
+    json_t *error = NULL;
+    json_int_t property_value;
+    if (!valid_point_array_discovery_keys(payload) ||
+        !intval(payload, "property_id", &property_value) ||
+        property_value < 0 || property_value >= MAX_BACNET_PROPERTY_ID) {
+        *kind = "point_array_elements_error";
+        return error_payload("INVALID_POINT_ARRAY_DISCOVERY",
+            "Expected a bounded BACnet property_id for ARRAY expansion");
+    }
+    if (!resolve_point_target(w, payload, kind, &entry,
+            &object_type, &object_instance, &timeout_ms, &error)) return error;
+
+    json_t *length_value = read_object_property(entry, object_type,
+        object_instance, (uint32_t)property_value, 0u, timeout_ms);
+    json_t *length_json = length_value ? json_object_get(length_value, "value") : NULL;
+    if (!json_is_integer(length_json) ||
+        json_integer_value(length_json) < 0 ||
+        json_integer_value(length_json) > 1024) {
+        if (length_value) json_decref(length_value);
+        *kind = "point_array_elements_error";
+        return error_payload("ARRAY_LENGTH_UNAVAILABLE",
+            "BACnet array index 0 did not return a bounded unsigned element count");
+    }
+    json_int_t count = json_integer_value(length_json);
+    json_decref(length_value);
+
+    json_t *elements = json_array();
+    if (!elements) {
+        *kind = "point_array_elements_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate BACnet array element rows");
+    }
+    for (json_int_t index = 1; index <= count; ++index) {
+        json_t *value = read_object_property(entry, object_type,
+            object_instance, (uint32_t)property_value,
+            (BACNET_ARRAY_INDEX)index, timeout_ms);
+        json_t *row = json_pack("{s:i,s:I,s:i,s:s}",
+            "object_type", (int)object_type,
+            "object_instance", (json_int_t)object_instance,
+            "array_index", index,
+            "status", value ? "success" : "read_error");
+        if (!row || (value &&
+            json_object_set(row, "typed_value", value) != 0) ||
+            json_array_append(elements, row) != 0) {
+            if (row) json_decref(row);
+            if (value) json_decref(value);
+            json_decref(elements);
+            *kind = "point_array_elements_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append BACnet array element row");
+        }
+        if (value) json_decref(value);
+        json_decref(row);
+    }
+    json_t *result = json_pack("{s:i,s:I,s:i,s:I,s:o,s:s}",
+        "object_type", (int)object_type,
+        "object_instance", (json_int_t)object_instance,
+        "property_id", (int)property_value,
+        "element_count", count,
+        "elements", elements,
+        "strategy", "read_property_per_element");
+    if (!result) {
+        json_decref(elements);
+        *kind = "point_array_elements_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build BACnet array expansion result");
+    }
+    *kind = "point_array_elements_result";
+    return result;
+}
+
 /* Mirrors BacnetDiscoveryUtil.getFacetProps/addFacet in bacnet-wb.jar.
  * Engineering units stay as the native enumerated ID until the Niagara
  * engineering-unit catalogue is ported; no guessed unit labels are emitted. */
@@ -2281,6 +2367,10 @@ static int process(worker_t *w,json_t *r) {
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_discover_point_properties(w,p,&out_kind);
+    } else if(!strcmp(kind,"discover_point_array_elements")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_discover_point_array_elements(w,p,&out_kind);
     } else if(!strcmp(kind,"discover_point_facets")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
