@@ -863,6 +863,17 @@ mod tests {
     }
 
     #[test]
+    fn schedule_detail_reads_match_niagara_weekly_and_exception_schedule_loops() {
+        let plan = schedule_detail_read_plan();
+        assert_eq!(plan.weekly_schedule_property_id, 123);
+        assert_eq!(plan.weekly_schedule_first_index, 1);
+        assert_eq!(plan.weekly_schedule_last_index, 7);
+        assert_eq!(plan.exception_schedule_property_id, 38);
+        assert_eq!(plan.exception_schedule_count_index, 0);
+        assert_eq!(plan.exception_schedule_first_index, 1);
+    }
+
+    #[test]
     fn schedule_properties_use_standard_bacnet_property_identifiers() {
         assert_eq!(BACNET_PROPERTY_WEEKLY_SCHEDULE, 123);
         assert_eq!(BACNET_PROPERTY_EXCEPTION_SCHEDULE, 38);
