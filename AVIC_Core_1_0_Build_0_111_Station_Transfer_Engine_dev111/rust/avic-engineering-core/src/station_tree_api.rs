@@ -469,6 +469,7 @@ impl TreeIndex {
             ConfigState::Configured,
         );
         device_node.device_origin = Some(device.origin);
+        device_node.protocol_address = Some(device.protocol_address.clone());
         self.add(device_node);
 
         // Niagara exposes these managers on BACnet device extensions. AVIC's
@@ -580,6 +581,7 @@ fn make_node(
         parent_id,
         kind,
         device_origin: None,
+        protocol_address: None,
         display_name,
         has_children,
         object_revision,
