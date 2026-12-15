@@ -472,6 +472,8 @@ struct BacnetHistoryImportCommand {
     count: u16,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AcceptDiscoveredDeviceCommand {
     transaction_id: String,
     device_id: String,
