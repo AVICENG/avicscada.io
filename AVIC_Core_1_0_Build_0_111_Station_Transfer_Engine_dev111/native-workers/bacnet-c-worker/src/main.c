@@ -2242,7 +2242,7 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
         device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
         (type_value != 20 && type_value != 27) ||
         instance_value < 0 || instance_value > BACNET_MAX_INSTANCE ||
-        first_value < 0 || (uint64_t)first_value > UINT32_MAX ||
+        first_value < 1 || (uint64_t)first_value > UINT32_MAX ||
         count_value < 1 || count_value > 512 ||
         timeout_value < 100 || timeout_value > 30000 ||
         (unsigned)timeout_value != w->timeout_ms) {
