@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPriorityArrayResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
+const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
@@ -310,6 +310,27 @@ async function runBacnetPointManagerAction(managerNode,context,object,action) {
     setStatus("BACnet Priority Array: "+(result.worker?.result?.supported ? "поддерживается" : "не подтверждён"),true);
   }
 }
+async function expandBacnetPointArray(managerNode,context,object,propertyId) {
+  const result=await postJson(
+    "/api/v1/projects/"+encodeURIComponent(context.projectId)
+      +"/applications/"+encodeURIComponent(context.appId)
+      +"/stations/"+encodeURIComponent(context.stationId)
+      +"/drivers/"+encodeURIComponent(context.driverId)+"/points/array-elements",
+    {
+      device_instance:context.deviceInstance,
+      object_type:object.object_type,
+      object_instance:object.object_instance,
+      property_id:propertyId
+    }
+  );
+  if(state.projectId!==context.projectId) return;
+  state.bacnetPointArrayElementResults.set(managerNode.node_id,{
+    context,object,propertyId,result
+  });
+  if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+  const elements=result.worker?.result?.elements||[];
+  setStatus("BACnet ARRAY → ELEMENT завершён · элементов: "+String(elements.length),true);
+}
 async function learnBacnetPointsFromManager(managerNode) {
   const context=await resolveBacnetDeviceContext(managerNode);
   const result=await postJson(
@@ -386,7 +407,7 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
     const resultRows=detail.result.worker?.result?.properties||[];
     const resultTable=document.createElement("table"); resultTable.className="driver-detail-table";
     const resultHead=document.createElement("tr");
-    for(const label of ["Property ID","Value","Status"]) {
+    for(const label of ["Property ID","Value","Status","Array"]) {
       const th=document.createElement("th"); th.textContent=label; resultHead.append(th);
     }
     const resultThead=document.createElement("thead"); resultThead.append(resultHead); resultTable.append(resultThead);
@@ -396,9 +417,42 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
       for(const value of [String(row.property_id),bacnetResultValue(row),String(row.status||"—")]) {
         const td=document.createElement("td"); td.textContent=value; tr.append(td);
       }
+      const arrayCell=document.createElement("td");
+      const arrayButton=document.createElement("button"); arrayButton.type="button";
+      arrayButton.className="secondary-button"; arrayButton.textContent="Expand";
+      arrayButton.addEventListener("click",async()=>{
+        arrayButton.disabled=true; arrayButton.textContent="Reading…";
+        try { await expandBacnetPointArray(managerNode,detail.context,detail.object,row.property_id); }
+        catch(error) { if(!isAbortError(error)) setStatus("BACnet ARRAY: "+error.message); }
+        finally { arrayButton.disabled=false; arrayButton.textContent="Expand"; }
+      });
+      arrayCell.append(arrayButton); tr.append(arrayCell);
       resultBody.append(tr);
     }
     resultTable.append(resultBody); host.append(resultTable);
+  }
+  const arrayResult=state.bacnetPointArrayElementResults.get(managerNode.node_id);
+  if(arrayResult) {
+    const heading=document.createElement("h3"); heading.className="section-title";
+    heading.textContent="ARRAY → ELEMENT · property "+arrayResult.propertyId;
+    host.append(heading);
+    const table=document.createElement("table"); table.className="driver-detail-table";
+    const head=document.createElement("tr");
+    for(const label of ["Index","Typed Value","Status"]) {
+      const th=document.createElement("th"); th.textContent=label; head.append(th);
+    }
+    const thead=document.createElement("thead"); thead.append(head); table.append(thead);
+    const body=document.createElement("tbody");
+    for(const row of arrayResult.result.worker?.result?.elements||[]) {
+      const tr=document.createElement("tr");
+      for(const value of [String(row.array_index),bacnetResultValue({
+        status:row.status,typed_value:row.typed_value
+      }),String(row.status||"—")]) {
+        const td=document.createElement("td"); td.textContent=value; tr.append(td);
+      }
+      body.append(tr);
+    }
+    table.append(body); host.append(table);
   }
   const facets=state.bacnetPointFacetResults.get(managerNode.node_id);
   if(facets) {
