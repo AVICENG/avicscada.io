@@ -110,4 +110,59 @@ avic_bacnet_object_type_metadata_find(uint32_t object_type)
     }
     return NULL;
 }
+
+/* PropertyInfo subset decoded from bacnet-rt.jar: objectTypes.xml and
+ * PropertyInfo(XElem,int). Enum ASN properties force facet_control="enum";
+ * otherwise c defaults to "no". This table covers the standard point types
+ * used by Niagara Point Manager discovery and the associated facet rules. */
+typedef struct {
+    uint32_t object_type, property_id;
+    int32_t asn_type;
+    uint8_t required, extensible, facet;
+    const char *name, *type, *facet_control;
+} avic_bacnet_property_metadata;
+static const avic_bacnet_property_metadata avic_bacnet_property_catalog[] = {
+    {0u,85u,4,1u,0u,0u,"presentValue","","all"},
+    {0u,117u,9,1u,1u,1u,"units","bacnet:BacnetEngineeringUnits","enum"},
+    {0u,69u,4,0u,0u,1u,"minPresValue","","units"},
+    {0u,65u,4,0u,0u,1u,"maxPresValue","","units"},
+    {0u,106u,4,0u,0u,1u,"resolution","","units"},
+    {1u,85u,4,1u,0u,0u,"presentValue","","all"},
+    {1u,117u,9,1u,1u,1u,"units","bacnet:BacnetEngineeringUnits","enum"},
+    {1u,69u,4,0u,0u,1u,"minPresValue","","units"},
+    {1u,65u,4,0u,0u,1u,"maxPresValue","","units"},
+    {1u,106u,4,0u,0u,1u,"resolution","","units"},
+    {2u,85u,4,1u,0u,0u,"presentValue","","all"},
+    {2u,117u,9,1u,1u,1u,"units","bacnet:BacnetEngineeringUnits","enum"},
+    {2u,69u,4,0u,0u,1u,"minPresValue","","units"},
+    {2u,65u,4,0u,0u,1u,"maxPresValue","","units"},
+    {2u,106u,4,0u,0u,1u,"resolution","","units"},
+    {3u,85u,9,1u,0u,0u,"presentValue","bacnet:BacnetBinaryPv","enum"},
+    {3u,46u,7,0u,0u,1u,"inactiveText","","no"},
+    {3u,4u,7,0u,0u,1u,"activeText","","no"},
+    {4u,85u,9,1u,0u,0u,"presentValue","bacnet:BacnetBinaryPv","enum"},
+    {4u,46u,7,0u,0u,1u,"inactiveText","","no"},
+    {4u,4u,7,0u,0u,1u,"activeText","","no"},
+    {5u,85u,9,1u,0u,0u,"presentValue","bacnet:BacnetBinaryPv","enum"},
+    {5u,46u,7,0u,0u,1u,"inactiveText","","no"},
+    {5u,4u,7,0u,0u,1u,"activeText","","no"},
+    {13u,85u,2,1u,0u,0u,"presentValue","","all"},
+    {13u,110u,-2,0u,0u,1u,"stateText","baja:String","no"},
+    {14u,85u,2,1u,0u,0u,"presentValue","","all"},
+    {14u,110u,-2,0u,0u,1u,"stateText","baja:String","no"},
+    {19u,85u,2,1u,0u,0u,"presentValue","","all"},
+    {19u,110u,-2,0u,0u,1u,"stateText","baja:String","no"},
+};
+static inline const avic_bacnet_property_metadata *
+avic_bacnet_property_metadata_find(uint32_t object_type, uint32_t property_id)
+{
+    for (size_t i = 0; i < sizeof(avic_bacnet_property_catalog) /
+            sizeof(avic_bacnet_property_catalog[0]); ++i) {
+        const avic_bacnet_property_metadata *item = &avic_bacnet_property_catalog[i];
+        if (item->object_type == object_type && item->property_id == property_id)
+            return item;
+    }
+    return NULL;
+}
+
 #endif
