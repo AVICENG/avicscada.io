@@ -563,6 +563,24 @@ function addBacnetHistoryTable(host,entry) {
     body.append(tr);
   }
   table.append(body);host.append(table);
+  if(payload && records.length
+      && (payload.more_items===true || payload.includes_last_item===false)) {
+    const next=document.createElement("button");next.type="button";
+    next.className="secondary-button";next.textContent="Read next Trend Log page";
+    next.addEventListener("click",async()=>{
+      const form=host.querySelector("form.manager-command-form");
+      const note=host.querySelector(".notice");
+      const first=Number(payload.first_sequence);
+      const count=Number(payload.item_count);
+      if(!form || !note || !Number.isInteger(first) || !Number.isInteger(count) || count<1) return;
+      form.querySelector("[name=first_sequence]").value=String(first+count);
+      next.disabled=true;next.textContent="ReadRange…";
+      try { await importBacnetHistoryFromManager(entry.context,form,note); }
+      catch(error) { if(!isAbortError(error)) note.textContent="Next page failed: "+error.message; }
+      finally { next.disabled=false;next.textContent="Read next Trend Log page"; }
+    });
+    host.append(next);
+  }
 }
 function addBacnetManagerDetails(node,host) {
   const title=document.createElement("h3"); title.className="section-title"; title.textContent="Niagara BACnet Manager"; host.append(title);
@@ -611,7 +629,7 @@ function addBacnetManagerDetails(node,host) {
       } else {
         control=document.createElement("input");control.type="number";control.name=name;
         control.min="0";control.max=name==="count"?"512":name==="first_sequence"?"4294967295":"4194302";
-        control.value=name==="count"?"100":"1";
+        control.value=name==="count"?"10":"1";
         if(name==="object_instance") control.value="0";
       }
       wrap.append(control);form.append(wrap);
