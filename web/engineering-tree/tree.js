@@ -237,7 +237,7 @@ async function resolveBacnetDeviceContext(managerNode) {
   if(!deviceNode || deviceNode.kind!=="device" || !deviceNode.protocol_address) {
     throw new Error("У Device отсутствует канонический BACnet protocol_address.");
   }
-  const deviceMatch=deviceNode.protocol_address.match(/\/device-instance\/(\\d+)$/);
+  const deviceMatch=deviceNode.protocol_address.match(/\/device-instance\/(\d+)$/);
   const driverMatch=(deviceNode.parent_id||"").match(
     /^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/
   );
