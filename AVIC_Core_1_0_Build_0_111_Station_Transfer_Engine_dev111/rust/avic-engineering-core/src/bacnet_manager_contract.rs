@@ -287,7 +287,6 @@ pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDisc
     }
 }
 
-
 /// Niagara BACnet Schedule Import discovery property selection.
 ///
 /// The class-file implementation uses protocol revision 4 as the boundary
@@ -301,10 +300,7 @@ pub const BACNET_OBJECT_TYPE_SCHEDULE: u32 = 17;
 
 /// Returns the ordered property IDs requested by Niagara's schedule
 /// discovery job. Other object types intentionally receive Description only.
-pub fn schedule_discovery_property_ids(
-    object_type: u32,
-    protocol_revision: u32,
-) -> &'static [u32] {
+pub fn schedule_discovery_property_ids(object_type: u32, protocol_revision: u32) -> &'static [u32] {
     const DESCRIPTION_ONLY: &[u32] = &[BACNET_PROPERTY_DESCRIPTION];
     const SCHEDULE_PRE_V4: &[u32] = &[
         BACNET_PROPERTY_PRESENT_VALUE,
@@ -464,7 +460,10 @@ impl BacnetPropertyInfo {
 /// The caller asks the C Worker to read these properties in order and uses
 /// the returned ASN metadata to classify the schedule value/reference type.
 pub fn schedule_type_probe_property_ids(protocol_revision: u32) -> &'static [u32] {
-    const PRE_V4: &[u32] = &[BACNET_PROPERTY_PRESENT_VALUE, BACNET_PROPERTY_WEEKLY_SCHEDULE];
+    const PRE_V4: &[u32] = &[
+        BACNET_PROPERTY_PRESENT_VALUE,
+        BACNET_PROPERTY_WEEKLY_SCHEDULE,
+    ];
     const V4_PLUS: &[u32] = &[
         BACNET_PROPERTY_SCHEDULE_DEFAULT,
         BACNET_PROPERTY_PRESENT_VALUE,
@@ -488,8 +487,12 @@ pub enum HistoryTypeEvidence {
         object_instance: u32,
         referenced_property_asn: Option<i32>,
     },
-    RecordValueAsn { asn_type: i32 },
-    ReferencedPropertyAsn { asn_type: i32 },
+    RecordValueAsn {
+        asn_type: i32,
+    },
+    ReferencedPropertyAsn {
+        asn_type: i32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -535,9 +538,7 @@ impl HistoryValueType {
 
 /// Selects the best available history type evidence without mistaking
 /// BACnet's wildcard object instance (4194303) for a concrete target.
-pub fn resolve_history_value_type(
-    evidence: &[HistoryTypeEvidence],
-) -> Option<HistoryValueType> {
+pub fn resolve_history_value_type(evidence: &[HistoryTypeEvidence]) -> Option<HistoryValueType> {
     const WILDCARD_INSTANCE: u32 = 4_194_303;
 
     // First resolve Log_DeviceObjectProperty against object/property metadata.
@@ -578,7 +579,6 @@ pub fn resolve_history_value_type(
     None
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -586,17 +586,36 @@ mod tests {
     #[test]
     fn property_info_defaults_and_enum_control_match_niagara_constructor() {
         let enum_property = BacnetPropertyInfo::from_niagara_fields(
-            117, "units", 9, true, true, true,
-            Some("bacnet:BacnetEngineeringUnits".into()), None, None,
-            Some("no".into()), None, 8,
+            117,
+            "units",
+            9,
+            true,
+            true,
+            true,
+            Some("bacnet:BacnetEngineeringUnits".into()),
+            None,
+            None,
+            Some("no".into()),
+            None,
+            8,
         );
         assert_eq!(enum_property.facet_control, "enum");
         assert_eq!(enum_property.priority, 8);
         assert!(enum_property.is_facet_discoverable());
 
         let scalar = BacnetPropertyInfo::from_niagara_fields(
-            85, "presentValue", 4, true, false, false,
-            None, None, None, None, None, 8,
+            85,
+            "presentValue",
+            4,
+            true,
+            false,
+            false,
+            None,
+            None,
+            None,
+            None,
+            None,
+            8,
         );
         assert_eq!(scalar.facet_control, "no");
         assert!(!scalar.is_facet_discoverable());
@@ -606,19 +625,71 @@ mod tests {
     #[test]
     fn property_info_maps_all_niagara_asn_shapes_and_array_size() {
         let cases = [
-            (0, BacnetPropertyValueType::Null, BacnetPropertyShape::Scalar),
-            (1, BacnetPropertyValueType::Boolean, BacnetPropertyShape::Scalar),
-            (2, BacnetPropertyValueType::Unsigned, BacnetPropertyShape::Scalar),
-            (3, BacnetPropertyValueType::Integer, BacnetPropertyShape::Scalar),
-            (4, BacnetPropertyValueType::Real, BacnetPropertyShape::Scalar),
-            (5, BacnetPropertyValueType::Double, BacnetPropertyShape::Scalar),
-            (6, BacnetPropertyValueType::OctetString, BacnetPropertyShape::Scalar),
-            (7, BacnetPropertyValueType::String, BacnetPropertyShape::Scalar),
-            (8, BacnetPropertyValueType::BitString, BacnetPropertyShape::Scalar),
-            (9, BacnetPropertyValueType::Enumerated, BacnetPropertyShape::Scalar),
-            (10, BacnetPropertyValueType::Date, BacnetPropertyShape::Scalar),
-            (11, BacnetPropertyValueType::Time, BacnetPropertyShape::Scalar),
-            (12, BacnetPropertyValueType::ObjectIdentifier, BacnetPropertyShape::Scalar),
+            (
+                0,
+                BacnetPropertyValueType::Null,
+                BacnetPropertyShape::Scalar,
+            ),
+            (
+                1,
+                BacnetPropertyValueType::Boolean,
+                BacnetPropertyShape::Scalar,
+            ),
+            (
+                2,
+                BacnetPropertyValueType::Unsigned,
+                BacnetPropertyShape::Scalar,
+            ),
+            (
+                3,
+                BacnetPropertyValueType::Integer,
+                BacnetPropertyShape::Scalar,
+            ),
+            (
+                4,
+                BacnetPropertyValueType::Real,
+                BacnetPropertyShape::Scalar,
+            ),
+            (
+                5,
+                BacnetPropertyValueType::Double,
+                BacnetPropertyShape::Scalar,
+            ),
+            (
+                6,
+                BacnetPropertyValueType::OctetString,
+                BacnetPropertyShape::Scalar,
+            ),
+            (
+                7,
+                BacnetPropertyValueType::String,
+                BacnetPropertyShape::Scalar,
+            ),
+            (
+                8,
+                BacnetPropertyValueType::BitString,
+                BacnetPropertyShape::Scalar,
+            ),
+            (
+                9,
+                BacnetPropertyValueType::Enumerated,
+                BacnetPropertyShape::Scalar,
+            ),
+            (
+                10,
+                BacnetPropertyValueType::Date,
+                BacnetPropertyShape::Scalar,
+            ),
+            (
+                11,
+                BacnetPropertyValueType::Time,
+                BacnetPropertyShape::Scalar,
+            ),
+            (
+                12,
+                BacnetPropertyValueType::ObjectIdentifier,
+                BacnetPropertyShape::Scalar,
+            ),
             (-4, BacnetPropertyValueType::Any, BacnetPropertyShape::Any),
             (-1, BacnetPropertyValueType::Declared, BacnetPropertyShape::Constructed),
             (-2, BacnetPropertyValueType::Declared, BacnetPropertyShape::Array),
@@ -627,9 +698,18 @@ mod tests {
         ];
         for (asn, value_type, shape) in cases {
             let property = BacnetPropertyInfo::from_niagara_fields(
-                87, "priorityArray", asn, false, false, false,
-                Some("bacnet:BacnetPriorityValue".into()), None,
-                (asn == -2).then_some(16), None, Some(4), 8,
+                87,
+                "priorityArray",
+                asn,
+                false,
+                false,
+                false,
+                Some("bacnet:BacnetPriorityValue".into()),
+                None,
+                (asn == -2).then_some(16),
+                None,
+                Some(4),
+                8,
             );
             assert_eq!(property.value_type(), value_type, "ASN {asn}");
             assert_eq!(property.shape(), shape, "ASN {asn}");
