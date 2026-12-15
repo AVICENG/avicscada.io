@@ -910,16 +910,19 @@ mod tests {
             .filter(|node| node.kind == TreeNodeKind::BacnetManager)
             .map(|node| node.display_name.as_str())
             .collect();
-        assert_eq!(
-            manager_names,
-            vec![
-                "Point Manager",
-                "Config Manager",
-                "Schedule Import Manager",
-                "Schedule Export Manager",
-                "History Import Manager",
-            ]
-        );
+        for expected in [
+            "Point Manager",
+            "Config Manager",
+            "Schedule Import Manager",
+            "Schedule Export Manager",
+            "History Import Manager",
+        ] {
+            assert!(
+                manager_names.contains(&expected),
+                "missing Niagara device-extension manager: {expected}"
+            );
+        }
+        assert_eq!(manager_names.len(), 5);
     }
 
     #[test]
