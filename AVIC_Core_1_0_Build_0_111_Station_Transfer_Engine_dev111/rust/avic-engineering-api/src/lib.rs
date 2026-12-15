@@ -788,7 +788,7 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
                 post(discover_bacnet_point_array_elements),
             )
             .route(
-                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/history/import",
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/history/read-range",
                 post(import_bacnet_history),
             )
             .route(
