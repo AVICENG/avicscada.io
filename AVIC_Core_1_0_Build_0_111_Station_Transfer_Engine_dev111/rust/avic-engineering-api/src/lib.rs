@@ -441,6 +441,20 @@ struct DiscoveryInboxCommand {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BacnetPointLearnCommand {
+    device_instance: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BacnetPointDiscoverCommand {
+    device_instance: u32,
+    object_type: u32,
+    object_instance: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AcceptDiscoveredDeviceCommand {
     transaction_id: String,
     device_id: String,
@@ -739,6 +753,14 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
                 post(record_discovery_inbox),
             )
             .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/learn",
+                post(learn_bacnet_points),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/discover",
+                post(discover_bacnet_point),
+            )
+            .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/networks/:network_id/drivers/:driver_id/discovery/:observation_id/accept",
                 post(accept_discovered_device),
             )
@@ -895,6 +917,158 @@ async fn record_discovery_inbox(
         Err(_elapsed) => Err(ApiError::Unavailable),
     }
 }
+
+async fn learn_bacnet_points(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetPointLearnCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
+    if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if request.device_instance > 4_194_303 {
+        return Err(ApiError::BadRequest("Invalid BACnet Device Instance"));
+    }
+
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state.supervisors.get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+        return Err(ApiError::Forbidden);
+    }
+
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let request_id = next_supervisor_request_id();
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let task = task::spawn_blocking(move || {
+        let batch = current_discovery_batch(
+            &store, &registry, &project_id, &application_id, &station_id, &driver_id
+        )?;
+        if batch.protocol != "bacnet" {
+            return Err(ApiError::BadRequest("Point Learn is available only for BACnet/IP drivers"));
+        }
+        let result = request_supervisor_bacnet_point_command(
+            client, installation_id, project_id.clone(), station_id.clone(),
+            driver_id.clone(), request_id, "learn_bacnet_points",
+            serde_json::json!({
+                "device_instance": request.device_instance,
+                "timeout_ms": 10000
+            }),
+        )?;
+        Ok::<_, ApiError>(serde_json::json!({
+            "project_id": project_id,
+            "station_id": station_id,
+            "driver_id": driver_id,
+            "device_instance": request.device_instance,
+            "worker": result
+        }))
+    });
+    match time::timeout(Duration::from_secs(20), task).await {
+        Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+async fn discover_bacnet_point(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetPointDiscoverCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
+    if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if request.device_instance > 4_194_303
+        || request.object_type >= 64
+        || request.object_instance > 4_194_303
+    {
+        return Err(ApiError::BadRequest("Invalid BACnet point object identifier"));
+    }
+
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state.supervisors.get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+        return Err(ApiError::Forbidden);
+    }
+
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let request_id = next_supervisor_request_id();
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let task = task::spawn_blocking(move || {
+        let batch = current_discovery_batch(
+            &store, &registry, &project_id, &application_id, &station_id, &driver_id
+        )?;
+        if batch.protocol != "bacnet" {
+            return Err(ApiError::BadRequest("Point Discover is available only for BACnet/IP drivers"));
+        }
+        let result = request_supervisor_bacnet_point_command(
+            client, installation_id, project_id.clone(), station_id.clone(),
+            driver_id.clone(), request_id, "discover_bacnet_point",
+            serde_json::json!({
+                "device_instance": request.device_instance,
+                "object_type": request.object_type,
+                "object_instance": request.object_instance,
+                "timeout_ms": 10000
+            }),
+        )?;
+        Ok::<_, ApiError>(serde_json::json!({
+            "project_id": project_id,
+            "station_id": station_id,
+            "driver_id": driver_id,
+            "device_instance": request.device_instance,
+            "object_type": request.object_type,
+            "object_instance": request.object_instance,
+            "worker": result
+        }))
+    });
+    match time::timeout(Duration::from_secs(20), task).await {
+        Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
 async fn accept_discovered_device(
     Extension(principal): Extension<EngineeringPrincipal>,
     Extension(command): Extension<Arc<DiscoveryCommandContext>>,
@@ -1385,6 +1559,59 @@ struct SupervisorDiscoveryRequest {
     probe: serde_json::Value,
     request_id: String,
     expected_protocol: String,
+}
+
+
+fn request_supervisor_bacnet_point_command(
+    client: Arc<dyn HostControlRequestClient>,
+    installation_id: String,
+    project_id: String,
+    station_id: String,
+    driver_instance_id: String,
+    request_id: String,
+    operation: &'static str,
+    command_payload: serde_json::Value,
+) -> Result<serde_json::Value, ApiError> {
+    let mut payload = command_payload.as_object().cloned().ok_or(ApiError::Internal)?;
+    payload.insert("installation_id".to_owned(), serde_json::Value::String(installation_id));
+    payload.insert("project_id".to_owned(), serde_json::Value::String(project_id));
+    payload.insert("station_id".to_owned(), serde_json::Value::String(station_id));
+    payload.insert("driver_instance_id".to_owned(), serde_json::Value::String(driver_instance_id));
+    let body = serde_json::to_vec(&serde_json::json!({
+        "contract": HOST_CONTROL_CONTRACT,
+        "version": HOST_CONTROL_MUTATION_VERSION,
+        "request_id": request_id,
+        "operation": operation,
+        "payload": payload
+    })).map_err(|_| ApiError::Internal)?;
+    let response = client.request(body, Duration::from_secs(17))
+        .map_err(|_| ApiError::Unavailable)?;
+    let response: serde_json::Value =
+        serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
+    if response.get("contract").and_then(serde_json::Value::as_str) != Some(HOST_CONTROL_CONTRACT)
+        || response.get("version").and_then(serde_json::Value::as_u64)
+            != Some(HOST_CONTROL_MUTATION_VERSION)
+        || response.get("request_id").and_then(serde_json::Value::as_str)
+            != Some(request_id.as_str())
+        || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
+    {
+        return Err(ApiError::Unavailable);
+    }
+    let result = response.get("result").and_then(serde_json::Value::as_object)
+        .ok_or(ApiError::Unavailable)?;
+    let worker_id = result.get("worker_id").and_then(serde_json::Value::as_str)
+        .filter(|value| !value.is_empty() && value.len() <= 64)
+        .ok_or(ApiError::Unavailable)?;
+    let runtime_generation = result.get("runtime_generation")
+        .and_then(serde_json::Value::as_u64).filter(|value| *value > 0)
+        .ok_or(ApiError::Unavailable)?;
+    let worker_result = result.get("result").filter(|value| value.is_object())
+        .cloned().ok_or(ApiError::Unavailable)?;
+    Ok(serde_json::json!({
+        "worker_id": worker_id,
+        "runtime_generation": runtime_generation,
+        "result": worker_result
+    }))
 }
 
 fn request_supervisor_discovery(
