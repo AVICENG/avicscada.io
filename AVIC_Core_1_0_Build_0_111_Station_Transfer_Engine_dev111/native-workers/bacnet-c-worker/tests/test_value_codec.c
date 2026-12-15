@@ -63,6 +63,17 @@ static int expect_text(const char *name, const uint8_t *bytes, size_t length,
     return ok;
 }
 
+static int expect_character_set(const uint8_t *bytes, size_t length,
+                                 json_int_t expected)
+{
+    json_t *result = avic_bacnet_decode_application_value(bytes, length);
+    json_t *encoding = result ? json_object_get(result, "character_set") : NULL;
+    int ok = json_is_integer(encoding) && json_integer_value(encoding) == expected;
+    if (!ok) fprintf(stderr, "character-string: encoding mismatch\n");
+    if (result) json_decref(result);
+    return ok;
+}
+
 static int expect_date(const uint8_t *bytes, size_t length)
 {
     json_t *result = avic_bacnet_decode_application_value(bytes, length);
@@ -168,6 +179,7 @@ int main(void)
     failures += !expect_type("enumerated", enumerated_7, sizeof(enumerated_7), "enumerated");
     failures += !expect_type("character-string", character_ok, sizeof(character_ok), "character_string");
     failures += !expect_text("character-string-content", character_ok, sizeof(character_ok), "OK");
+    failures += !expect_character_set(character_ok, sizeof(character_ok), 0);
     failures += !expect_type("octet-string", octets, sizeof(octets), "octet_string");
     failures += !expect_text("octet-string-hex", octets, sizeof(octets), "aabb");
     failures += !expect_type("bit-string", bit_string, sizeof(bit_string), "bit_string");
