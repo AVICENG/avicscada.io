@@ -416,43 +416,49 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
     const resultRows=detail.result.worker?.result?.properties||[];
     const resultTable=document.createElement("table"); resultTable.className="driver-detail-table";
     const resultHead=document.createElement("tr");
-    for(const label of ["Property ID","Value","Status","Niagara Facets","Array"]) {
+    const managerColumns=["Path","Name","Type","Value","Enabled","Object ID","Property",
+      "Index","Tuning","ASN Type","Read Status","Write Status","Device Facets","Facets",
+      "Conversion","Read Value","Write Value","Fault Cause"];
+    for(const label of managerColumns) {
       const th=document.createElement("th"); th.textContent=label; resultHead.append(th);
     }
     const resultThead=document.createElement("thead"); resultThead.append(resultHead); resultTable.append(resultThead);
     const resultBody=document.createElement("tbody");
     for(const row of resultRows) {
-      const tr=document.createElement("tr");
-      for(const value of [String(row.property_id),bacnetResultValue(row),String(row.status||"—")]) {
-        const td=document.createElement("td"); td.textContent=value; tr.append(td);
-      }
-      const facetCell=document.createElement("td");
-      const facetControl=row.property_metadata?.facet_control||"no";
-      const facetRows=state.bacnetPointFacetResults.get(managerNode.node_id)
+      const metadata=row.property_metadata||{};
+      const facetsForPoint=state.bacnetPointFacetResults.get(managerNode.node_id)
         ?.result.worker?.result?.facets||[];
-      if(facetControl!=="no") {
-        facetCell.textContent=facetRows.map(facet=>
-          String(facet.name||"facet")+"="+bacnetResultValue(facet.typed_value||facet)
-        ).join("; ")||"—";
-      } else {
-        facetCell.textContent="—";
+      const facetControl=metadata.facet_control||"no";
+      const facetText=facetControl!=="no"
+        ? facetsForPoint.map(facet=>String(facet.name||"facet")+"="
+            +bacnetResultValue(facet.typed_value||facet)).join("; ")||"—"
+        : "—";
+      const objectId=String(detail.object.object_type)+":"+String(detail.object.object_instance);
+      const rawValue=bacnetResultValue(row);
+      const values=[
+        "BACnet/"+objectId,
+        String(metadata.name||row.property_id),
+        String(metadata.type||("ASN "+String(metadata.asn_type??"—"))),
+        rawValue,"—",objectId,String(row.property_id),"—","—",
+        String(metadata.asn_type??"—"),String(row.status||"—"),"—","—",facetText,
+        "—",rawValue,"—",String(row.fault_cause||row.error||"—")
+      ];
+      const tr=document.createElement("tr");
+      for(let column=0;column<values.length;column++) {
+        const td=document.createElement("td"); td.textContent=values[column];
+        if(column===7 && metadata.is_array===true) {
+          const arrayButton=document.createElement("button"); arrayButton.type="button";
+          arrayButton.className="secondary-button"; arrayButton.textContent="Expand";
+          arrayButton.addEventListener("click",async()=>{
+            arrayButton.disabled=true; arrayButton.textContent="Reading…";
+            try { await expandBacnetPointArray(managerNode,detail.context,detail.object,row.property_id); }
+            catch(error) { if(!isAbortError(error)) setStatus("BACnet ARRAY: "+error.message); }
+            finally { arrayButton.disabled=false; arrayButton.textContent="Expand"; }
+          });
+          td.textContent=""; td.append(arrayButton);
+        }
+        tr.append(td);
       }
-      tr.append(facetCell);
-      const arrayCell=document.createElement("td");
-      if(row.property_metadata?.is_array===true) {
-        const arrayButton=document.createElement("button"); arrayButton.type="button";
-        arrayButton.className="secondary-button"; arrayButton.textContent="Expand";
-        arrayButton.addEventListener("click",async()=>{
-          arrayButton.disabled=true; arrayButton.textContent="Reading…";
-          try { await expandBacnetPointArray(managerNode,detail.context,detail.object,row.property_id); }
-          catch(error) { if(!isAbortError(error)) setStatus("BACnet ARRAY: "+error.message); }
-          finally { arrayButton.disabled=false; arrayButton.textContent="Expand"; }
-        });
-        arrayCell.append(arrayButton);
-      } else {
-        arrayCell.textContent="—";
-      }
-      tr.append(arrayCell);
       resultBody.append(tr);
     }
     resultTable.append(resultBody); host.append(resultTable);
