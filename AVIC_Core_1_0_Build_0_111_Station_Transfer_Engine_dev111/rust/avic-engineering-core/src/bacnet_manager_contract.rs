@@ -134,6 +134,8 @@ const DEVICE_OPS: &[BacnetManagerOperation] = &[
 const POINT_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::LearnPoints,
     BacnetManagerOperation::DiscoverPoints,
+    BacnetManagerOperation::DiscoverPointFacets,
+    BacnetManagerOperation::CheckPriorityArray,
     BacnetManagerOperation::ImportPoints,
 ];
 const CONFIG_OPS: &[BacnetManagerOperation] = &[
