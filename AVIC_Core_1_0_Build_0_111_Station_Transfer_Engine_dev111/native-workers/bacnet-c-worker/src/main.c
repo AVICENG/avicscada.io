@@ -397,7 +397,7 @@ static void history_ack_handler(
     if (history_data_length > 0u)
         memcpy(history_data, decoded.application_data, history_data_length);
     history_result_flags = decoded.ResultFlags;
-    history_first_sequence_fallback = decoded.FirstSequence == UINT32_MAX;
+    history_first_sequence_fallback = decoded.FirstSequence == 0u;
     history_first_sequence = history_first_sequence_fallback
         ? requested_history_first_sequence : decoded.FirstSequence;
     history_item_count = decoded.ItemCount;
@@ -2145,6 +2145,11 @@ static int resolve_point_target(
     return 1;
 }
 
+static uint32_t next_history_sequence(uint32_t sequence)
+{
+    return sequence == UINT32_MAX ? 1u : sequence + 1u;
+}
+
 static json_t *history_record_json(const BACNET_LOG_RECORD *record,
                                     uint32_t sequence)
 {
@@ -2364,6 +2369,7 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
     }
     size_t offset = 0u;
     uint32_t decoded_count = 0u;
+    uint32_t record_sequence = history_first_sequence;
     while (offset < history_data_length) {
         BACNET_LOG_RECORD record = { 0 };
         int consumed = bacnet_log_record_decode(
@@ -2378,8 +2384,7 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
             return error_payload("LOG_RECORD_DECODE_FAILED",
                 "ReadRange returned malformed BACnetLogRecord sequence");
         }
-        json_t *row = history_record_json(&record,
-            history_first_sequence + decoded_count);
+        json_t *row = history_record_json(&record, record_sequence);
         if (!row || json_array_append_new(records, row) != 0) {
             if (row) json_decref(row);
             json_decref(records);
@@ -2391,6 +2396,7 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
         }
         offset += (size_t)consumed;
         decoded_count++;
+        record_sequence = next_history_sequence(record_sequence);
     }
     if (history_invoke_id && !tsm_invoke_id_free(history_invoke_id))
         tsm_free_invoke_id(history_invoke_id);
