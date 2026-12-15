@@ -313,16 +313,42 @@ try {
     throw new Error("Derived Niagara precision facet has no Resolution source");
   }
 
-  response = await request("check_point_priority_array", {
+  const priorityPoint = pointObjects.find((object) =>
+    object.object_type === 2 || object.object_type === 5 || object.object_type === 19)
+    ?? selectedPoint;
+  const hasPriorityFacet = priorityPoint.object_type === 2
+    || priorityPoint.object_type === 5 || priorityPoint.object_type === 19;
+  response = await request("discover_point_facets", {
     device_instance: 123,
-    object_type: selectedPoint.object_type,
-    object_instance: selectedPoint.object_instance,
+    object_type: priorityPoint.object_type,
+    object_instance: priorityPoint.object_instance,
     timeout_ms: 10000
   }, 8);
+  const priorityFacets = response.payload?.facets;
+  const priorityFacet = Array.isArray(priorityFacets)
+    ? priorityFacets.find((facet) => facet?.name === "priPV") : undefined;
+  if (response.kind !== "point_facets_result"
+      || (hasPriorityFacet && (!priorityFacet
+        || priorityFacet.property_id !== 87
+        || typeof priorityFacet.value !== "boolean"
+        || typeof priorityFacet.read_succeeded !== "boolean"))
+      || (!hasPriorityFacet && priorityFacet)) {
+    throw new Error("Niagara priPV facet behavior mismatch: "
+      + JSON.stringify(response.payload));
+  }
+
+  response = await request("check_point_priority_array", {
+    device_instance: 123,
+    object_type: priorityPoint.object_type,
+    object_instance: priorityPoint.object_instance,
+    timeout_ms: 10000
+  }, 9);
   if (response.kind !== "point_priority_array_result"
       || response.payload?.property_id !== 87
       || typeof response.payload?.supported !== "boolean"
-      || response.payload?.strategy !== "read_property_probe") {
+      || response.payload?.strategy !== "read_property_probe"
+      || (hasPriorityFacet
+        && response.payload.supported !== priorityFacet.value)) {
     throw new Error("Niagara Priority_Array probe contract mismatch: "
       + JSON.stringify(response.payload));
   }
@@ -332,11 +358,11 @@ try {
     + selectedPointStrategy + ")");
   console.log("Niagara Discover Facets: PASS ("
     + expectedFacetIds.length + " type-mapped facet properties)");
-  console.log("Niagara Check Priority Array: PASS (property 87 probe)");
+  console.log("Niagara priPV / Check Priority Array: PASS (property 87 probe)");
   response = await request("stop", {
     stop_version: 1,
     lifecycle_attempt_id: randomUUID()
-  }, 9);
+  }, 10);
   if (response.kind !== "stop_ack") throw new Error("Worker STOP acknowledgement failed");
   workerStopped = true;
   worker.stdin.end();
