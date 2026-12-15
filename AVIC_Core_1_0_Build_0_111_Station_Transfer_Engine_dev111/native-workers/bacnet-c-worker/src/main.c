@@ -84,7 +84,7 @@ static int history_state;
 static uint8_t history_data[MAX_HISTORY_BYTES];
 static unsigned history_data_length;
 static BACNET_BIT_STRING history_result_flags;
-static uint32_t history_first_sequence, history_item_count;\nstatic uint32_t expected_history_object_type, expected_history_object_instance;
+static uint32_t history_first_sequence, history_item_count;\nstatic uint32_t expected_history_object_type, expected_history_object_instance;\nstatic uint32_t expected_history_item_limit, requested_history_first_sequence;\nstatic int history_first_sequence_fallback;
 static unsigned history_error_class, history_error_code, history_abort_reason, history_reject_reason;
 
 #define BACNET_RPM_MAX_SPECS 4096u
