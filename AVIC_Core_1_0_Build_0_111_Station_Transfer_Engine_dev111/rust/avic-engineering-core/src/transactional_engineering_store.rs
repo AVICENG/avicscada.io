@@ -147,7 +147,6 @@ impl TransactionalEngineeringStore {
         self.inner.root_dir()
     }
 
-
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, EngineeringSnapshotStoreError> {
         let inner = TransactionManifestStore::open(root)
             .map_err(EngineeringSnapshotStoreError::Transaction)?;
