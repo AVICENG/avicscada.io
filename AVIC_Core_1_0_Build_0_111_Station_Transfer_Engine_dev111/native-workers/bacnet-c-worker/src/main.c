@@ -975,11 +975,153 @@ static json_t *read_object_names(
             }
             json_decref(group);
         }
+        unsigned completed_first = offset;
         offset += current;
+        group_size = adaptive_rpm_group_size(
+            negotiated, objects, completed_first, current, 1);
     }
     return names;
 }
 
+
+
+static int append_object_required_properties_read_property(
+    json_t *values, const discovery_entry_t *entry,
+    const json_t *object, unsigned timeout_ms)
+{
+    json_t *type = json_object_get((json_t *)object, "object_type");
+    json_t *instance = json_object_get((json_t *)object, "object_instance");
+    if (!json_is_integer(type) || !json_is_integer(instance)) return 0;
+    uint32_t object_type = (uint32_t)json_integer_value(type);
+    uint32_t object_instance = (uint32_t)json_integer_value(instance);
+    const avic_bacnet_object_type_metadata *metadata =
+        avic_bacnet_object_type_metadata_find(object_type);
+    if (!metadata || metadata_unique_property_count(metadata) == 0u) return 0;
+
+    for (size_t i = 0; i < metadata->required_property_count; ++i) {
+        uint32_t property_id = metadata->required_property_ids[i];
+        int duplicate = 0;
+        for (size_t j = 0; j < i; ++j) {
+            if (metadata->required_property_ids[j] == property_id) {
+                duplicate = 1;
+                break;
+            }
+        }
+        if (duplicate) continue;
+        json_t *value = read_object_property(entry, object_type,
+            object_instance, property_id, BACNET_ARRAY_ALL, timeout_ms);
+        json_t *record = json_pack("{s:O,s:i,s:I,s:s}",
+            "object", (json_t *)object,
+            "property_id", (int)property_id,
+            "array_index", (json_int_t)BACNET_ARRAY_ALL,
+            "status", value ? "success" : "read_error");
+        if (record && value) {
+            if (json_object_set_new(record, "typed_value", value) != 0) {
+                json_decref(record);
+                return 0;
+            }
+        } else if (value) {
+            json_decref(value);
+        }
+        if (!record || json_array_append_new(values, record) != 0) {
+            if (record) json_decref(record);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static json_t *read_required_properties(
+    const discovery_entry_t *entry, const json_t *objects,
+    int rpm_supported, int segmentation_transmit_supported,
+    unsigned local_max_apdu, unsigned timeout_ms, const char **strategy)
+{
+    if (strategy) *strategy = "unavailable";
+    size_t object_count = json_array_size(objects);
+    if (!entry || !json_is_array(objects) || object_count == 0u ||
+        object_count > BACNET_RPM_MAX_SPECS) return NULL;
+
+    /* Fail closed on object types absent from the Niagara XML catalogue. */
+    for (size_t i = 0; i < object_count; ++i) {
+        json_t *object = json_array_get((json_t *)objects, i);
+        json_t *type = object ? json_object_get(object, "object_type") : NULL;
+        if (!json_is_integer(type) || json_integer_value(type) < 0 ||
+            !avic_bacnet_object_type_metadata_find(
+                (uint32_t)json_integer_value(type))) return NULL;
+    }
+
+    json_t *values = json_array();
+    if (!values) return NULL;
+    if (!rpm_supported) {
+        if (strategy) *strategy = "individual_read_property";
+        for (size_t i = 0; i < object_count; ++i) {
+            if (!append_object_required_properties_read_property(
+                    values, entry, json_array_get((json_t *)objects, i), timeout_ms)) {
+                json_decref(values);
+                return NULL;
+            }
+        }
+        return values;
+    }
+
+    if (segmentation_transmit_supported) {
+        json_t *single = read_object_properties_rpm_group(
+            entry, objects, 0u, (unsigned)object_count, timeout_ms);
+        if (single) {
+            if (strategy) *strategy = "rpm_single_unsegmented";
+            json_decref(values);
+            return single;
+        }
+    }
+
+    if (strategy) *strategy = "rpm_apdu_groups";
+    unsigned negotiated = local_max_apdu < entry->max_apdu
+        ? local_max_apdu : entry->max_apdu;
+    unsigned group_size = negotiated / 50u;
+    if (group_size == 0u) group_size = 1u;
+    unsigned offset = 0u;
+    while (offset < object_count) {
+        unsigned current = group_size;
+        if (current > object_count - offset)
+            current = (unsigned)object_count - offset;
+        json_t *group = NULL;
+        for (;;) {
+            group = read_object_properties_rpm_group(
+                entry, objects, offset, current, timeout_ms);
+            if (group) break;
+            if (current > 4u) {
+                current /= 2u;
+                if (current == 0u) current = 1u;
+                continue;
+            }
+            if (strategy) *strategy = "rpm_groups_with_individual_fallback";
+            for (unsigned i = 0; i < current; ++i) {
+                if (!append_object_required_properties_read_property(
+                        values, entry, json_array_get((json_t *)objects, offset + i),
+                        timeout_ms)) {
+                    json_decref(values);
+                    return NULL;
+                }
+            }
+            break;
+        }
+        unsigned completed_first = offset;
+        if (group) {
+            for (size_t i = 0; i < json_array_size(group); ++i) {
+                if (json_array_append(values, json_array_get(group, i)) != 0) {
+                    json_decref(group);
+                    json_decref(values);
+                    return NULL;
+                }
+            }
+            json_decref(group);
+        }
+        offset += current;
+        group_size = adaptive_rpm_group_size(
+            negotiated, objects, completed_first, current, 0);
+    }
+    return values;
+}
 
 static int add_discovery_evidence(
     json_t *evidence,
@@ -1565,6 +1707,18 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
         return error_payload("OBJECT_NAME_DISCOVERY_FAILED",
             "Niagara Object_Name phase could not produce a complete result set");
     }
+    const char *required_properties_strategy = "unavailable";
+    json_t *object_properties = read_required_properties(entry, objects,
+        rpm_supported, segmentation_transmit_supported, MAX_APDU,
+        (unsigned)timeout_value, &required_properties_strategy);
+    if (!object_properties) {
+        json_decref(object_names);
+        json_decref(objects);
+        if (result) json_decref(result);
+        *kind = "point_object_enumeration_error";
+        return error_payload("REQUIRED_PROPERTY_DISCOVERY_FAILED",
+            "Niagara required-property Learn phase could not produce a complete result set");
+    }
     if (!result ||
         json_object_set_new(result, "stage", json_string("object_list")) != 0 ||
         json_object_set_new(result, "device_instance", json_integer(device_value)) != 0 ||
@@ -1586,6 +1740,9 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
         json_object_set_new(result, "object_name_strategy",
             json_string(object_name_strategy)) != 0 ||
         json_object_set_new(result, "object_names", object_names) != 0 ||
+        json_object_set_new(result, "required_properties_strategy",
+            json_string(required_properties_strategy)) != 0 ||
+        json_object_set_new(result, "object_properties", object_properties) != 0 ||
         json_object_set_new(result, "complete", json_true()) != 0) {
         if (result) json_decref(result);
         else json_decref(objects);
