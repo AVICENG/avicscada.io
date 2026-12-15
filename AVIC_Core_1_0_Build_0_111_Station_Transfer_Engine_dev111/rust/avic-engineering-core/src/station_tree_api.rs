@@ -4,6 +4,9 @@
 //! canonical Project model. It is read-only: mutation, authorization and audit
 //! belong to typed Engineering commands. Runtime telemetry is not projected.
 
+use crate::bacnet_manager_contract::{
+    manager_descriptors_for, BacnetManagerId, BacnetManagerOwner,
+};
 use crate::project_model::{Application, FbdPage, SystemProject};
 use crate::station_model::{
     validate_station_document, Device, DiscoveryObservation, DriverInstance, Network, Point,
@@ -14,6 +17,23 @@ use crate::tree_api::{
     MAX_PAGE_SIZE,
 };
 use std::collections::{BTreeMap, BTreeSet};
+
+fn bacnet_manager_tree_identity(id: BacnetManagerId) -> (&'static str, &'static str) {
+    match id {
+        BacnetManagerId::Device => ("device-manager", "Device Manager"),
+        BacnetManagerId::Point => ("point-manager", "Point Manager"),
+        BacnetManagerId::Config => ("config-manager", "Config Manager"),
+        BacnetManagerId::ScheduleImport => ("schedule-import-manager", "Schedule Import Manager"),
+        BacnetManagerId::ScheduleExport => ("schedule-export-manager", "Schedule Export Manager"),
+        BacnetManagerId::HistoryImport => ("history-import-manager", "History Import Manager"),
+        BacnetManagerId::Bdt => ("bdt-manager", "BDT Manager"),
+        BacnetManagerId::Fdt => ("fdt-manager", "FDT Manager"),
+        BacnetManagerId::NiagaraLogExport => ("niagara-log-export-manager", "Niagara Log Export Manager"),
+        BacnetManagerId::FileExport => ("file-export-manager", "File Export Manager"),
+        BacnetManagerId::Export => ("export-manager", "Export Manager"),
+        BacnetManagerId::ForeignDevice => ("foreign-device-manager", "Foreign Device Manager"),
+    }
+}
 
 // Keep the canonical projection inputs together so driver nodes are built
 // from one consistent Station/Network context.
@@ -366,17 +386,19 @@ impl TreeIndex {
             })
         });
         if is_bacnet_network {
-            let manager_id = format!("{network_id}/manager/bacnet-device-manager");
-            self.add(make_node(
-                manager_id,
-                Some(network_id.clone()),
-                TreeNodeKind::BacnetManager,
-                "Device Manager".into(),
-                false,
-                network.revision,
-                project.revision,
-                ConfigState::Structural,
-            ));
+            for descriptor in manager_descriptors_for(BacnetManagerOwner::BacnetNetwork) {
+                let (slug, label) = bacnet_manager_tree_identity(descriptor.id);
+                self.add(make_node(
+                    format!("{network_id}/manager/bacnet-{slug}"),
+                    Some(network_id.clone()),
+                    TreeNodeKind::BacnetManager,
+                    label.into(),
+                    false,
+                    network.revision,
+                    project.revision,
+                    ConfigState::Structural,
+                ));
+            }
         }
         for driver in &network.drivers {
             self.add_driver(
@@ -476,15 +498,23 @@ impl TreeIndex {
         // canonical Device currently aggregates those extensions, so project
         // their manager entries under the device without inventing Java objects.
         if is_bacnet_driver {
-            for (manager_id, label) in [
-                ("point", "Point Manager"),
-                ("config", "Config Manager"),
-                ("schedule-import", "Schedule Import Manager"),
-                ("schedule-export", "Schedule Export Manager"),
-                ("history-import", "History Import Manager"),
-            ] {
+            for descriptor in manager_descriptors_for(
+                BacnetManagerOwner::BacnetPointDeviceExtension,
+            )
+            .into_iter()
+            .chain(manager_descriptors_for(
+                BacnetManagerOwner::BacnetConfigDeviceExtension,
+            ))
+            .chain(manager_descriptors_for(
+                BacnetManagerOwner::BacnetScheduleDeviceExtension,
+            ))
+            .chain(manager_descriptors_for(
+                BacnetManagerOwner::BacnetHistoryDeviceExtension,
+            ))
+            {
+                let (slug, label) = bacnet_manager_tree_identity(descriptor.id);
                 self.add(make_node(
-                    format!("{device_id}/manager/bacnet-{manager_id}"),
+                    format!("{device_id}/manager/bacnet-{slug}"),
                     Some(device_id.clone()),
                     TreeNodeKind::BacnetManager,
                     label.into(),
