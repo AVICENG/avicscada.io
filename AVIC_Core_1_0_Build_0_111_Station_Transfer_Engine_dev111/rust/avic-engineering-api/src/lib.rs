@@ -955,7 +955,9 @@ async fn learn_bacnet_points(
         application_id: application_id.clone(),
         station_id: station_id.clone(),
     };
-    let supervisor_entry = state.supervisors.get(&key)
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
         .map_err(|_| ApiError::Unavailable)?
         .ok_or(ApiError::Unavailable)?;
     if !principal.can_read_installation(&supervisor_entry.installation_id) {
@@ -969,7 +971,12 @@ async fn learn_bacnet_points(
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
         let batch = current_discovery_batch(
-            &store, &registry, &project_id, &application_id, &station_id, &driver_id
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
         )?;
         if batch.protocol != "bacnet" {
             return Err(ApiError::BadRequest("Point Learn is available only for BACnet/IP drivers"));
@@ -1022,7 +1029,9 @@ async fn discover_bacnet_point(
         || request.object_type >= 64
         || request.object_instance > 4_194_303
     {
-        return Err(ApiError::BadRequest("Invalid BACnet point object identifier"));
+        return Err(ApiError::BadRequest(
+            "Invalid BACnet point object identifier",
+        ));
     }
 
     let key = SupervisorStationKey {
@@ -1030,7 +1039,9 @@ async fn discover_bacnet_point(
         application_id: application_id.clone(),
         station_id: station_id.clone(),
     };
-    let supervisor_entry = state.supervisors.get(&key)
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
         .map_err(|_| ApiError::Unavailable)?
         .ok_or(ApiError::Unavailable)?;
     if !principal.can_read_installation(&supervisor_entry.installation_id) {
@@ -1044,7 +1055,12 @@ async fn discover_bacnet_point(
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
         let batch = current_discovery_batch(
-            &store, &registry, &project_id, &application_id, &station_id, &driver_id
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
         )?;
         if batch.protocol != "bacnet" {
             return Err(ApiError::BadRequest("Point Discover is available only for BACnet/IP drivers"));
@@ -1081,7 +1097,12 @@ async fn discover_bacnet_point_facets(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
     Extension(command): Extension<Arc<DiscoveryCommandContext>>,
-    Path((project_id, application_id, station_id, driver_id)): Path<(String, String, String, String)>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
     Json(request): Json<BacnetPointDiscoverCommand>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     validate_id(&project_id)?;
@@ -1096,14 +1117,18 @@ async fn discover_bacnet_point_facets(
         || request.object_type >= 64
         || request.object_instance > 4_194_303
     {
-        return Err(ApiError::BadRequest("Invalid BACnet point object identifier"));
+        return Err(ApiError::BadRequest(
+            "Invalid BACnet point object identifier",
+        ));
     }
     let key = SupervisorStationKey {
         project_id: project_id.clone(),
         application_id: application_id.clone(),
         station_id: station_id.clone(),
     };
-    let supervisor_entry = state.supervisors.get(&key)
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
         .map_err(|_| ApiError::Unavailable)?
         .ok_or(ApiError::Unavailable)?;
     if !principal.can_read_installation(&supervisor_entry.installation_id) {
@@ -1116,7 +1141,12 @@ async fn discover_bacnet_point_facets(
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
         let batch = current_discovery_batch(
-            &store, &registry, &project_id, &application_id, &station_id, &driver_id
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
         )?;
         if batch.protocol != "bacnet" {
             return Err(ApiError::BadRequest("Point Facets is available only for BACnet/IP drivers"));
@@ -1153,7 +1183,12 @@ async fn check_bacnet_priority_array(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
     Extension(command): Extension<Arc<DiscoveryCommandContext>>,
-    Path((project_id, application_id, station_id, driver_id)): Path<(String, String, String, String)>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
     Json(request): Json<BacnetPointDiscoverCommand>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     validate_id(&project_id)?;
@@ -1168,14 +1203,18 @@ async fn check_bacnet_priority_array(
         || request.object_type >= 64
         || request.object_instance > 4_194_303
     {
-        return Err(ApiError::BadRequest("Invalid BACnet point object identifier"));
+        return Err(ApiError::BadRequest(
+            "Invalid BACnet point object identifier",
+        ));
     }
     let key = SupervisorStationKey {
         project_id: project_id.clone(),
         application_id: application_id.clone(),
         station_id: station_id.clone(),
     };
-    let supervisor_entry = state.supervisors.get(&key)
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
         .map_err(|_| ApiError::Unavailable)?
         .ok_or(ApiError::Unavailable)?;
     if !principal.can_read_installation(&supervisor_entry.installation_id) {
@@ -1188,7 +1227,12 @@ async fn check_bacnet_priority_array(
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
         let batch = current_discovery_batch(
-            &store, &registry, &project_id, &application_id, &station_id, &driver_id
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
         )?;
         if batch.protocol != "bacnet" {
             return Err(ApiError::BadRequest("Priority Array check is available only for BACnet/IP drivers"));
@@ -1724,32 +1768,53 @@ fn request_supervisor_bacnet_point_command(
     operation: &'static str,
     command_payload: serde_json::Value,
 ) -> Result<serde_json::Value, ApiError> {
-    let mut payload = command_payload.as_object().cloned().ok_or(ApiError::Internal)?;
-    payload.insert("installation_id".to_owned(), serde_json::Value::String(installation_id));
-    payload.insert("project_id".to_owned(), serde_json::Value::String(project_id));
-    payload.insert("station_id".to_owned(), serde_json::Value::String(station_id));
-    payload.insert("driver_instance_id".to_owned(), serde_json::Value::String(driver_instance_id));
+    let mut payload = command_payload
+        .as_object()
+        .cloned()
+        .ok_or(ApiError::Internal)?;
+    payload.insert(
+        "installation_id".to_owned(),
+        serde_json::Value::String(installation_id),
+    );
+    payload.insert(
+        "project_id".to_owned(),
+        serde_json::Value::String(project_id),
+    );
+    payload.insert(
+        "station_id".to_owned(),
+        serde_json::Value::String(station_id),
+    );
+    payload.insert(
+        "driver_instance_id".to_owned(),
+        serde_json::Value::String(driver_instance_id),
+    );
     let body = serde_json::to_vec(&serde_json::json!({
         "contract": HOST_CONTROL_CONTRACT,
         "version": HOST_CONTROL_MUTATION_VERSION,
         "request_id": request_id.clone(),
         "operation": operation,
         "payload": payload
-    })).map_err(|_| ApiError::Internal)?;
-    let response = client.request(body, Duration::from_secs(17))
+    }))
+    .map_err(|_| ApiError::Internal)?;
+    let response = client
+        .request(body, Duration::from_secs(17))
         .map_err(|_| ApiError::Unavailable)?;
     let response: serde_json::Value =
         serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
     if response.get("contract").and_then(serde_json::Value::as_str) != Some(HOST_CONTROL_CONTRACT)
         || response.get("version").and_then(serde_json::Value::as_u64)
             != Some(HOST_CONTROL_MUTATION_VERSION)
-        || response.get("request_id").and_then(serde_json::Value::as_str)
+        || response
+            .get("request_id")
+            .and_then(serde_json::Value::as_str)
             != Some(request_id.as_str())
         || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
     {
         return Err(ApiError::Unavailable);
     }
-    let result = response.get("result").and_then(serde_json::Value::as_object)
+    let result = response
+        .get("result")
+        .and_then(serde_json::Value::as_object)
         .ok_or(ApiError::Unavailable)?;
     let worker_id = result.get("worker_id").and_then(serde_json::Value::as_str)
         .filter(|value| !value.is_empty() && value.len() <= 64)
