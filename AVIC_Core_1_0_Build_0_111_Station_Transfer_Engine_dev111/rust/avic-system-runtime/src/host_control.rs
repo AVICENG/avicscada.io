@@ -1749,7 +1749,10 @@ fn validate_bacnet_point_probe(
     match (object_type, object_instance) {
         (None, None) => Ok(()),
         (Some(object_type), Some(object_instance))
-            if object_type < 64 && object_instance <= 4_194_303 => Ok(()),
+            if object_type < 64 && object_instance <= 4_194_303 =>
+        {
+            Ok(())
+        }
         _ => Err(HostControlError::InvalidPayload),
     }
 }
@@ -1772,9 +1775,9 @@ fn run_bacnet_point_worker_command(
     if record.state != HostInstanceState::Active {
         return Err("driver_instance_not_active");
     }
-    if discovery_observation_protocol_for_driver(
-        &record.prepared.spec.expected_identity.driver_id,
-    ) != Some("bacnet") {
+    if discovery_observation_protocol_for_driver(&record.prepared.spec.expected_identity.driver_id)
+        != Some("bacnet")
+    {
         return Err("driver_protocol_mismatch");
     }
     let worker_id = record.prepared.spec.id.clone();
@@ -1830,7 +1833,10 @@ fn run_bacnet_point_worker_command(
                                 )
                         })
                 })
-                || payload.get("facet_property_count").and_then(Value::as_u64).is_none()
+                || payload
+                    .get("facet_property_count")
+                    .and_then(Value::as_u64)
+                    .is_none()
             {
                 return Err("bacnet_point_facets_result_invalid");
             }
@@ -1853,7 +1859,10 @@ fn run_bacnet_point_worker_command(
                 expected_object.ok_or("bacnet_point_discover_target_missing")?;
             if payload.get("object_type").and_then(Value::as_u64) != Some(object_type)
                 || payload.get("object_instance").and_then(Value::as_u64) != Some(object_instance)
-                || payload.get("metadata_name").and_then(Value::as_str).is_none()
+                || payload
+                    .get("metadata_name")
+                    .and_then(Value::as_str)
+                    .is_none()
                 || payload.get("strategy").and_then(Value::as_str).is_none()
                 || properties.is_none_or(|items| {
                     items.is_empty()
@@ -2150,10 +2159,14 @@ impl HostControlRequest {
                     .all(|key| payload.contains_key(*key)) =>
             {
                 let identifier = |key: &str| {
-                    payload.get(key).and_then(Value::as_str)
-                        .filter(|value| !value.trim().is_empty()
-                            && value.len() <= 128
-                            && value.bytes().all(|byte| byte.is_ascii_graphic()))
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
                         .map(str::to_owned)
                         .ok_or(HostControlError::InvalidPayload)
                 };
@@ -2192,10 +2205,14 @@ impl HostControlRequest {
                     .all(|key| payload.contains_key(*key)) =>
             {
                 let identifier = |key: &str| {
-                    payload.get(key).and_then(Value::as_str)
-                        .filter(|value| !value.trim().is_empty()
-                            && value.len() <= 128
-                            && value.bytes().all(|byte| byte.is_ascii_graphic()))
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
                         .map(str::to_owned)
                         .ok_or(HostControlError::InvalidPayload)
                 };
@@ -2246,10 +2263,14 @@ impl HostControlRequest {
                     .all(|key| payload.contains_key(*key)) =>
             {
                 let identifier = |key: &str| {
-                    payload.get(key).and_then(Value::as_str)
-                        .filter(|value| !value.trim().is_empty()
-                            && value.len() <= 128
-                            && value.bytes().all(|byte| byte.is_ascii_graphic()))
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
                         .map(str::to_owned)
                         .ok_or(HostControlError::InvalidPayload)
                 };
@@ -2316,9 +2337,7 @@ impl HostControlRequest {
             {
                 return Err(HostControlError::InvalidPayload)
             }
-            "learn_bacnet_points" | "discover_bacnet_point"
-                if version == HOST_CONTROL_VERSION =>
-            {
+            "learn_bacnet_points" | "discover_bacnet_point" if version == HOST_CONTROL_VERSION => {
                 return Err(HostControlError::UnknownOperation)
             }
             "learn_bacnet_points" | "discover_bacnet_point"
@@ -2769,13 +2788,19 @@ mod tests {
                 "facets" => assert!(matches!(
                     parsed.operation,
                     HostControlOperation::DiscoverBacnetPointFacets {
-                        device_instance: 123, object_type: 2, object_instance: 7, ..
+                        device_instance: 123,
+                        object_type: 2,
+                        object_instance: 7,
+                        ..
                     }
                 )),
                 _ => assert!(matches!(
                     parsed.operation,
                     HostControlOperation::CheckBacnetPriorityArray {
-                        device_instance: 123, object_type: 2, object_instance: 7, ..
+                        device_instance: 123,
+                        object_type: 2,
+                        object_instance: 7,
+                        ..
                     }
                 )),
             }
