@@ -999,12 +999,44 @@ mod tests {
             origin: DeviceOrigin::Unknown,
             observed_at_unix_ms: 1_800_000_000_000,
             confidence_basis_points: 8_500,
-            identity_evidence: vec![IdentityEvidence {
-                id: "evidence-1".into(),
-                field: IdentityField::VendorIdentifier,
-                value: "123".into(),
-                source: "bacnet-i-am".into(),
-            }],
+            identity_evidence: vec![
+                IdentityEvidence {
+                    id: "evidence-1".into(),
+                    field: IdentityField::VendorIdentifier,
+                    value: "123".into(),
+                    source: "bacnet-i-am".into(),
+                },
+                IdentityEvidence {
+                    id: "evidence-object-name".into(),
+                    field: IdentityField::ObjectName,
+                    value: "AHU-1".into(),
+                    source: "bacnet.read_property".into(),
+                },
+                IdentityEvidence {
+                    id: "evidence-object-list".into(),
+                    field: IdentityField::ObjectListCount,
+                    value: "12".into(),
+                    source: "bacnet.read_property".into(),
+                },
+                IdentityEvidence {
+                    id: "evidence-services".into(),
+                    field: IdentityField::ProtocolServicesSupported,
+                    value: "[true,false]".into(),
+                    source: "bacnet.read_property".into(),
+                },
+                IdentityEvidence {
+                    id: "evidence-app-version".into(),
+                    field: IdentityField::ApplicationSoftwareVersion,
+                    value: "1.2.3".into(),
+                    source: "bacnet.read_property".into(),
+                },
+                IdentityEvidence {
+                    id: "evidence-character-set".into(),
+                    field: IdentityField::CharacterSet,
+                    value: "0".into(),
+                    source: "bacnet.read_property".into(),
+                },
+            ],
         });
         assert_eq!(validate_station_document(&document), Ok(()));
         assert_eq!(document.stations[0].networks[0].drivers[0].devices.len(), 1);
