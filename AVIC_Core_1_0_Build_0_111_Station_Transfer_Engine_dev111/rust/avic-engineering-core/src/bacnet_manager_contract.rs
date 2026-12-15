@@ -52,6 +52,7 @@ pub enum BacnetManagerOwner {
 pub enum BacnetManagerOperation {
     DiscoverDevices,
     AcceptDiscoveredDevice,
+    LearnPoints,
     DiscoverPoints,
     ImportPoints,
     DiscoverConfiguration,
@@ -71,14 +72,14 @@ pub enum BacnetManagerOperation {
     ExportObjects,
 }
 
-/// Reserved BACnet discovery job vocabulary. In C Worker v1 only `Devices` is
-/// currently implemented; the other variants are Niagara-derived future work
-/// and must not be dispatched until the C IPC contract implements them.
+/// BACnet manager jobs whose protocol work is executed by the C Worker. Rust
+/// owns lifecycle, authorization and result promotion; this enum is not a grant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BacnetDiscoveryJob {
     Devices,
-    Points,
+    PointLearn,
+    PointDiscover,
     Configuration,
     Schedules,
     TrendLogs,
@@ -127,6 +128,7 @@ const DEVICE_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::AcceptDiscoveredDevice,
 ];
 const POINT_OPS: &[BacnetManagerOperation] = &[
+    BacnetManagerOperation::LearnPoints,
     BacnetManagerOperation::DiscoverPoints,
     BacnetManagerOperation::ImportPoints,
 ];
@@ -251,8 +253,9 @@ pub fn manager_descriptors_for(owner: BacnetManagerOwner) -> Vec<&'static Bacnet
 pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Option<&'static str> {
     match job_for_operation(operation)? {
         BacnetDiscoveryJob::Devices => Some("discover"),
-        BacnetDiscoveryJob::Points
-        | BacnetDiscoveryJob::Configuration
+        BacnetDiscoveryJob::PointLearn => Some("enumerate_point_objects"),
+        BacnetDiscoveryJob::PointDiscover => Some("discover_point_properties"),
+        BacnetDiscoveryJob::Configuration
         | BacnetDiscoveryJob::Schedules
         | BacnetDiscoveryJob::TrendLogs => None,
     }
@@ -260,10 +263,9 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
 
 pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDiscoveryJob> {
     match operation {
-        // C BACnet/IP Worker v1 currently implements IPC kind "discover"
-        // (Who-Is / I-Am collection) only. Point/config/schedule/history jobs
-        // remain unavailable until their corresponding worker contracts exist.
         BacnetManagerOperation::DiscoverDevices => Some(BacnetDiscoveryJob::Devices),
+        BacnetManagerOperation::LearnPoints => Some(BacnetDiscoveryJob::PointLearn),
+        BacnetManagerOperation::DiscoverPoints => Some(BacnetDiscoveryJob::PointDiscover),
         _ => None,
     }
 }
@@ -308,8 +310,12 @@ mod tests {
             None
         );
         assert_eq!(
+            job_for_operation(BacnetManagerOperation::LearnPoints),
+            Some(BacnetDiscoveryJob::PointLearn)
+        );
+        assert_eq!(
             job_for_operation(BacnetManagerOperation::DiscoverPoints),
-            None
+            Some(BacnetDiscoveryJob::PointDiscover)
         );
         assert_eq!(
             job_for_operation(BacnetManagerOperation::DiscoverConfiguration),
@@ -324,8 +330,12 @@ mod tests {
             Some("discover")
         );
         assert_eq!(
+            worker_ipc_kind_for_operation(BacnetManagerOperation::LearnPoints),
+            Some("enumerate_point_objects")
+        );
+        assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverPoints),
-            None
+            Some("discover_point_properties")
         );
         assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverConfiguration),
