@@ -209,7 +209,7 @@ try {
       || rpmNegotiation.local_max_apdu < 50
       || rpmNegotiation?.negotiated_max_apdu !== Math.min(
         rpmNegotiation.local_max_apdu, rpmNegotiation.remote_max_apdu)
-      || rpmNegotiation?.rpm_mode !== "segmented_single_then_grouped"
+      || rpmNegotiation?.rpm_plan_mode !== "segmented_single_then_grouped"
       || rpmNegotiation?.rpm_initial_group_size !== Math.floor(
         rpmNegotiation.negotiated_max_apdu / 50)) {
     throw new Error("Niagara RPM capability or APDU/segmentation negotiation data is missing");
@@ -234,7 +234,7 @@ try {
     + ", segmentedTransmit=" + rpmNegotiation.segmentation_transmit_supported
     + ", remoteMaxAPDU=" + rpmNegotiation.remote_max_apdu
     + ", localMaxAPDU=" + rpmNegotiation.local_max_apdu
-    + ", mode=" + rpmNegotiation.rpm_mode
+    + ", planMode=" + rpmNegotiation.rpm_plan_mode
     + ", fallbackGroupSize=" + rpmNegotiation.rpm_initial_group_size + ")");
   console.log("Discovered:", candidate.protocol_address);
 } finally {
