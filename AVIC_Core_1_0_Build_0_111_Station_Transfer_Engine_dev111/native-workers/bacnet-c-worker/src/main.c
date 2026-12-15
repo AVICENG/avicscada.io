@@ -1978,14 +1978,13 @@ static json_t *do_discover_point_properties(
             avic_bacnet_property_metadata_find((uint32_t)type_value,
                 (uint32_t)property_id);
         if (!property_metadata) continue;
-        json_t *metadata_row = json_pack("{s:s,s:i,s:s,s:b,s:b,s:b,s:i,s:s}",
+        json_t *metadata_row = json_pack("{s:s,s:i,s:s,s:b,s:b,s:b,s:s}",
             "name", property_metadata->name,
             "asn_type", property_metadata->asn_type,
             "niagara_type", property_metadata->type,
             "required", property_metadata->required != 0u,
             "extensible", property_metadata->extensible != 0u,
             "facet", property_metadata->facet != 0u,
-            "array_size", -1,
             "facet_control", property_metadata->facet_control);
         if (!metadata_row ||
             json_object_set_new(record, "property_metadata", metadata_row) != 0) {
