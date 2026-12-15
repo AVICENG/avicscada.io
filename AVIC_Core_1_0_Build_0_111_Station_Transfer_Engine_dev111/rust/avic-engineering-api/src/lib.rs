@@ -1346,6 +1346,7 @@ async fn import_bacnet_history(
     if request.device_instance > 4_194_303
         || !matches!(request.object_type, 20 | 27)
         || request.object_instance > 4_194_302
+        || request.first_sequence == 0
         || request.count == 0
         || request.count > 512
     {
