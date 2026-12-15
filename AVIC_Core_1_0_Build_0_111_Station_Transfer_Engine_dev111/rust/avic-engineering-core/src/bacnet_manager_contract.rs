@@ -269,7 +269,7 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
         BacnetDiscoveryJob::PriorityArray => Some("check_point_priority_array"),
         BacnetDiscoveryJob::Configuration
         | BacnetDiscoveryJob::Schedules
-        | BacnetDiscoveryJob::TrendLogs => None,
+        => None,
     }
 }
 
@@ -282,7 +282,7 @@ pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDisc
         BacnetManagerOperation::DiscoverPointArrayElements => {
             Some(BacnetDiscoveryJob::PointArrayElements)
         }
-        BacnetManagerOperation::CheckPriorityArray => Some(BacnetDiscoveryJob::PriorityArray),
+        BacnetManagerOperation::CheckPriorityArray => Some(BacnetDiscoveryJob::PriorityArray),\n        BacnetManagerOperation::ImportHistory => Some(BacnetDiscoveryJob::TrendLogs),
         _ => None,
     }
 }
