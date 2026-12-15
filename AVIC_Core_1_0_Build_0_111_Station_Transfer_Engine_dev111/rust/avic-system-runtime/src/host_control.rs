@@ -2157,10 +2157,14 @@ impl HostControlRequest {
                         .map(str::to_owned)
                         .ok_or(HostControlError::InvalidPayload)
                 };
-                let device_instance = payload.get("device_instance")
-                    .and_then(Value::as_u64).ok_or(HostControlError::InvalidPayload)?;
-                let timeout_ms = payload.get("timeout_ms")
-                    .and_then(Value::as_u64).ok_or(HostControlError::InvalidPayload)?;
+                let device_instance = payload
+                    .get("device_instance")
+                    .and_then(Value::as_u64)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let timeout_ms = payload
+                    .get("timeout_ms")
+                    .and_then(Value::as_u64)
+                    .ok_or(HostControlError::InvalidPayload)?;
                 validate_bacnet_point_probe(device_instance, timeout_ms, None, None)?;
                 HostControlOperation::LearnBacnetPoints {
                     installation_id: identifier("installation_id")?,
