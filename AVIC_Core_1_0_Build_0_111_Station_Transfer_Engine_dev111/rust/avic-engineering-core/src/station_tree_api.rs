@@ -15,6 +15,15 @@ use crate::tree_api::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+struct DriverTreeContext<'a> {
+    project: &'a SystemProject,
+    app: &'a Application,
+    document: &'a StationDomainDocument,
+    station: &'a Station,
+    network: &'a Network,
+    parent: &'a str,
+}
+
 #[derive(Clone, Debug, Default)]
 struct TreeIndex {
     nodes: BTreeMap<String, TreeNode>,
@@ -368,20 +377,29 @@ impl TreeIndex {
             ));
         }
         for driver in &network.drivers {
-            self.add_driver(project, app, document, station, network, driver, &network_id);
+            self.add_driver(
+                DriverTreeContext {
+                    project,
+                    app,
+                    document,
+                    station,
+                    network,
+                    parent: &network_id,
+                },
+                driver,
+            );
         }
     }
 
-    fn add_driver(
-        &mut self,
-        project: &SystemProject,
-        app: &Application,
-        document: &StationDomainDocument,
-        station: &Station,
-        network: &Network,
-        driver: &DriverInstance,
-        parent: &str,
-    ) {
+    fn add_driver(&mut self, context: DriverTreeContext<'_>, driver: &DriverInstance) {
+        let DriverTreeContext {
+            project,
+            app,
+            document,
+            station,
+            network,
+            parent,
+        } = context;
         let driver_id = format!("{parent}/driver/{}", driver.id);
         let has_points = station.points.iter().any(|point| {
             matches!(
