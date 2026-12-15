@@ -2424,6 +2424,7 @@ impl HostControlRequest {
                 )?;
                 if !matches!(object_type, 20 | 27)
                     || object_instance > 4_194_302
+                    || first_sequence == 0
                     || first_sequence > u32::MAX as u64
                     || !(1..=512).contains(&count)
                 {
