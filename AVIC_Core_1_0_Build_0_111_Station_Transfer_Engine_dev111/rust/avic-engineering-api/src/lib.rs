@@ -1945,6 +1945,12 @@ mod tests {
 
     #[test]
     fn bacnet_device_manager_discovery_uses_existing_supervisor_and_c_worker_path() {
+        assert_eq!(
+            avic_engineering_core::bacnet_manager_contract::worker_ipc_kind_for_operation(
+                avic_engineering_core::bacnet_manager_contract::BacnetManagerOperation::DiscoverDevices
+            ),
+            Some("discover")
+        );
         let (worker_id, generation, observations) = request_supervisor_discovery(
             SupervisorDiscoveryRequest {
                 client: Arc::new(FakeBacnetDiscoveryHostClient),
