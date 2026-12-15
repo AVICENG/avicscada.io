@@ -979,7 +979,9 @@ async fn learn_bacnet_points(
             &driver_id,
         )?;
         if batch.protocol != "bacnet" {
-            return Err(ApiError::BadRequest("Point Learn is available only for BACnet/IP drivers"));
+            return Err(ApiError::BadRequest(
+                "Point Learn is available only for BACnet/IP drivers",
+            ));
         }
         let result = request_supervisor_bacnet_point_command(
             client, installation_id, project_id.clone(), station_id.clone(),
@@ -1063,7 +1065,9 @@ async fn discover_bacnet_point(
             &driver_id,
         )?;
         if batch.protocol != "bacnet" {
-            return Err(ApiError::BadRequest("Point Discover is available only for BACnet/IP drivers"));
+            return Err(ApiError::BadRequest(
+                "Point Discover is available only for BACnet/IP drivers",
+            ));
         }
         let result = request_supervisor_bacnet_point_command(
             client, installation_id, project_id.clone(), station_id.clone(),
@@ -1149,7 +1153,9 @@ async fn discover_bacnet_point_facets(
             &driver_id,
         )?;
         if batch.protocol != "bacnet" {
-            return Err(ApiError::BadRequest("Point Facets is available only for BACnet/IP drivers"));
+            return Err(ApiError::BadRequest(
+                "Point Facets is available only for BACnet/IP drivers",
+            ));
         }
         let result = request_supervisor_bacnet_point_command(
             client, installation_id, project_id.clone(), station_id.clone(),
@@ -1235,7 +1241,9 @@ async fn check_bacnet_priority_array(
             &driver_id,
         )?;
         if batch.protocol != "bacnet" {
-            return Err(ApiError::BadRequest("Priority Array check is available only for BACnet/IP drivers"));
+            return Err(ApiError::BadRequest(
+                "Priority Array check is available only for BACnet/IP drivers",
+            ));
         }
         let result = request_supervisor_bacnet_point_command(
             client, installation_id, project_id.clone(), station_id.clone(),
@@ -1816,7 +1824,9 @@ fn request_supervisor_bacnet_point_command(
         .get("result")
         .and_then(serde_json::Value::as_object)
         .ok_or(ApiError::Unavailable)?;
-    let worker_id = result.get("worker_id").and_then(serde_json::Value::as_str)
+    let worker_id = result
+        .get("worker_id")
+        .and_then(serde_json::Value::as_str)
         .filter(|value| !value.is_empty() && value.len() <= 64)
         .ok_or(ApiError::Unavailable)?;
     let runtime_generation = result.get("runtime_generation")
