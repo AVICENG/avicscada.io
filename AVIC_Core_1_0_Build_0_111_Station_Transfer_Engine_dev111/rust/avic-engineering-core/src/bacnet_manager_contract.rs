@@ -922,6 +922,21 @@ mod tests {
             }),
             None
         );
+
+        assert_eq!(
+            request.next_page(HistoryReadRangePage {
+                first_sequence: 100,
+                item_count: 20,
+                more_items: false,
+                includes_last_item: false,
+            }),
+            Some(HistoryReadRangeRequest {
+                object_type: 20,
+                object_instance: 7,
+                first_sequence: 120,
+                count: 50,
+            })
+        );
         assert!(HistoryReadRangeRequest::new(0, 7, 100, 50).is_none());
         assert!(HistoryReadRangeRequest::new(20, 7, 100, 0).is_none());
         assert!(HistoryReadRangeRequest::new(20, 7, 100, 513).is_none());
