@@ -186,8 +186,14 @@ try {
     throw new Error("Object_List enumeration did not return the complete indexed object inventory");
   }
   const objectNames = response.payload?.object_names;
-  if (!Array.isArray(objectNames)
-      || objectNames.length !== pointObjects.length
+  const objectNamesAligned = Array.isArray(objectNames)
+    && objectNames.length === pointObjects.length
+    && objectNames.every((item, index) =>
+      item?.object?.object_type === pointObjects[index]?.object_type
+      && item?.object?.object_instance === pointObjects[index]?.object_instance
+      && item?.property_id === 77
+      && item?.array_index === 4294967295);
+  if (!objectNamesAligned
       || !objectNames.some((item) => item?.object?.object_type === 8
         && item?.object?.object_instance === 123
         && item?.status === "success"
