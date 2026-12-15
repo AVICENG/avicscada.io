@@ -387,7 +387,7 @@ impl TreeIndex {
         });
         if is_bacnet_network {
             for descriptor in manager_descriptors_for(BacnetManagerOwner::BacnetNetwork) {
-                let (slug, label) = bacnet_manager_tree_identity(descriptor.id);
+                let (_, label) = bacnet_manager_tree_identity(descriptor.id);
                 self.add(make_node(
                     format!("{network_id}/manager/bacnet-device-manager"),
                     Some(network_id.clone()),
