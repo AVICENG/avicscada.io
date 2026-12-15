@@ -634,7 +634,7 @@ function addBacnetManagerDetails(node,host) {
         }
       } else {
         control=document.createElement("input");control.type="number";control.name=name;
-        control.min="0";control.max=name==="count"?"512":name==="first_sequence"?"4294967295":"4194302";
+        control.min=name==="first_sequence"?"1":"0";control.max=name==="count"?"512":name==="first_sequence"?"4294967295":"4194302";
         control.value=name==="count"?"10":"1";
         if(name==="object_instance") control.value="0";
       }
