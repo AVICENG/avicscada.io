@@ -279,6 +279,7 @@ try {
   if (selectedProperties.some((item) => item?.property_id === 8)) {
     throw new Error("Niagara selected-point Discover leaked the synthetic PROP_ALL row");
   }
+  const selectedPointStrategy = response.payload?.strategy;
 
   response = await request("discover_point_facets", {
     device_instance: 123,
