@@ -20,14 +20,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 fn bacnet_manager_tree_identity(id: BacnetManagerId) -> (&'static str, &'static str) {
     match id {
-        BacnetManagerId::Device => ("device-manager", "Device Manager"),
-        BacnetManagerId::Point => ("point-manager", "Point Manager"),
-        BacnetManagerId::Config => ("config-manager", "Config Manager"),
-        BacnetManagerId::ScheduleImport => ("schedule-import-manager", "Schedule Import Manager"),
-        BacnetManagerId::ScheduleExport => ("schedule-export-manager", "Schedule Export Manager"),
-        BacnetManagerId::HistoryImport => ("history-import-manager", "History Import Manager"),
-        BacnetManagerId::Bdt => ("bdt-manager", "BDT Manager"),
-        BacnetManagerId::Fdt => ("fdt-manager", "FDT Manager"),
+        BacnetManagerId::Device => ("device", "Device Manager"),
+        BacnetManagerId::Point => ("point", "Point Manager"),
+        BacnetManagerId::Config => ("config", "Config Manager"),
+        BacnetManagerId::ScheduleImport => ("schedule-import", "Schedule Import Manager"),
+        BacnetManagerId::ScheduleExport => ("schedule-export", "Schedule Export Manager"),
+        BacnetManagerId::HistoryImport => ("history-import", "History Import Manager"),
+        BacnetManagerId::Bdt => ("bdt", "BDT Manager"),
+        BacnetManagerId::Fdt => ("fdt", "FDT Manager"),
         BacnetManagerId::NiagaraLogExport => ("niagara-log-export-manager", "Niagara Log Export Manager"),
         BacnetManagerId::FileExport => ("file-export-manager", "File Export Manager"),
         BacnetManagerId::Export => ("export-manager", "Export Manager"),
