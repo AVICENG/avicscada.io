@@ -231,9 +231,9 @@ try {
     throw new Error("Niagara Object_Name phase did not expose a recognized transport strategy");
   }
   if (rpmNegotiation?.learn_properties_strategy !== "rpm_single_unsegmented"
-      && rpmNegotiation?.required_properties_strategy !== "rpm_apdu_groups"
-      && rpmNegotiation?.required_properties_strategy !== "rpm_groups_with_individual_fallback"
-      && rpmNegotiation?.required_properties_strategy !== "individual_read_property") {
+      && rpmNegotiation?.learn_properties_strategy !== "rpm_apdu_groups"
+      && rpmNegotiation?.learn_properties_strategy !== "rpm_groups_with_individual_fallback"
+      && rpmNegotiation?.learn_properties_strategy !== "individual_read_property") {
     throw new Error("Niagara normal Learn phase did not expose a recognized transport strategy");
   }
   if (rpmNegotiation?.read_property_multiple_supported !== true
