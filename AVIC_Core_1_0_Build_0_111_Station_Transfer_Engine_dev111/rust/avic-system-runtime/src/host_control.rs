@@ -3145,6 +3145,7 @@ mod tests {
         for (field, value) in [
             ("object_type", Value::from(2u64)),
             ("object_instance", Value::from(4_194_303u64)),
+            ("first_sequence", Value::from(0u64)),
             ("first_sequence", Value::from(u64::from(u32::MAX) + 1)),
             ("count", Value::from(513u64)),
             ("timeout_ms", Value::from(99u64)),
