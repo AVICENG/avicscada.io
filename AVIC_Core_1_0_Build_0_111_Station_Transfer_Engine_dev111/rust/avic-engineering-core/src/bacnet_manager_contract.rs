@@ -265,6 +265,7 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
         BacnetDiscoveryJob::PointLearn => Some("enumerate_point_objects"),
         BacnetDiscoveryJob::PointDiscover => Some("discover_point_properties"),
         BacnetDiscoveryJob::PointFacets => Some("discover_point_facets"),
+        BacnetDiscoveryJob::PointArrayElements => Some("discover_point_array_elements"),
         BacnetDiscoveryJob::PriorityArray => Some("check_point_priority_array"),
         BacnetDiscoveryJob::Configuration
         | BacnetDiscoveryJob::Schedules
@@ -278,6 +279,9 @@ pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDisc
         BacnetManagerOperation::LearnPoints => Some(BacnetDiscoveryJob::PointLearn),
         BacnetManagerOperation::DiscoverPoints => Some(BacnetDiscoveryJob::PointDiscover),
         BacnetManagerOperation::DiscoverPointFacets => Some(BacnetDiscoveryJob::PointFacets),
+        BacnetManagerOperation::DiscoverPointArrayElements => {
+            Some(BacnetDiscoveryJob::PointArrayElements)
+        }
         BacnetManagerOperation::CheckPriorityArray => Some(BacnetDiscoveryJob::PriorityArray),
         _ => None,
     }
@@ -333,6 +337,14 @@ mod tests {
         assert_eq!(
             job_for_operation(BacnetManagerOperation::DiscoverPointFacets),
             Some(BacnetDiscoveryJob::PointFacets)
+        );
+        assert_eq!(
+            job_for_operation(BacnetManagerOperation::DiscoverPointArrayElements),
+            Some(BacnetDiscoveryJob::PointArrayElements)
+        );
+        assert_eq!(
+            worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverPointArrayElements),
+            Some("discover_point_array_elements")
         );
         assert_eq!(
             job_for_operation(BacnetManagerOperation::CheckPriorityArray),
