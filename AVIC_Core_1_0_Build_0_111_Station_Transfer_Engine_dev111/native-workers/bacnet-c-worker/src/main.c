@@ -748,7 +748,7 @@ static json_t *read_object_values_rpm_group(
             valid = 0;
             break;
         }
-        property_counts[i] = (property_mode == 1 || property_mode == 2) ? 1u : 2u;
+        property_counts[i] = (property_mode == 1 || property_mode == 2 || property_mode == 3) ? 1u : 2u;
         total_values += property_counts[i];
         if (total_values > BACNET_RPM_MAX_VALUES) {
             valid = 0;
@@ -819,6 +819,9 @@ static json_t *read_object_values_rpm_group(
             learn_property_ids[0] = (uint32_t)PROP_OBJECT_NAME;
         } else if (property_mode == 2) {
             learn_property_ids[0] = (uint32_t)PROP_ALL;
+        } else if (property_mode == 3) {
+            learn_property_ids[0] = (uint32_t)json_integer_value(
+                json_object_get(object, "property_id"));
         } else {
             learn_discovery_property_ids(object_type, learn_property_ids);
         }
@@ -828,7 +831,9 @@ static json_t *read_object_values_rpm_group(
             BACNET_PROPERTY_REFERENCE *property =
                 &properties[property_offset + emitted];
             property->propertyIdentifier = property_id;
-            property->propertyArrayIndex = BACNET_ARRAY_ALL;
+            property->propertyArrayIndex = property_mode == 3
+                ? (uint32_t)json_integer_value(json_object_get(object, "array_index"))
+                : BACNET_ARRAY_ALL;
             property->value = NULL;
             property->next = emitted + 1u < property_counts[i]
                 ? &properties[property_offset + emitted + 1u] : NULL;
@@ -2129,20 +2134,73 @@ static json_t *do_discover_point_array_elements(
         *kind = "point_array_elements_error";
         return error_payload("OUT_OF_MEMORY", "Unable to allocate BACnet array element rows");
     }
+
+    /* ReadPropertyMultiple is used only when the device advertises the
+     * service in Protocol_Services_Supported. A failed RPM request falls
+     * back to individual ReadProperty requests, matching Niagara's strategy. */
+    json_t *services = read_object_property(entry, OBJECT_DEVICE,
+        entry->device_instance, PROP_PROTOCOL_SERVICES_SUPPORTED,
+        BACNET_ARRAY_ALL, timeout_ms);
+    json_t *service_bits = services ? json_object_get(services, "value") : NULL;
+    int rpm_supported = json_is_array(service_bits) &&
+        json_array_size(service_bits) > SERVICE_SUPPORTED_READ_PROP_MULTIPLE &&
+        json_is_true(json_array_get(service_bits, SERVICE_SUPPORTED_READ_PROP_MULTIPLE));
+    if (services) json_decref(services);
+
+    json_t *rpm_objects = NULL;
+    json_t *rpm_rows = NULL;
+    if (rpm_supported && count > 0 &&
+        count <= (json_int_t)BACNET_RPM_MAX_SPECS) {
+        rpm_objects = json_array();
+        if (rpm_objects) {
+            for (json_int_t index = 1; index <= count; ++index) {
+                json_t *spec = json_pack("{s:i,s:I,s:i,s:I}",
+                    "object_type", (int)object_type,
+                    "object_instance", (json_int_t)object_instance,
+                    "property_id", (int)property_value,
+                    "array_index", index);
+                if (!spec || json_array_append_new(rpm_objects, spec) != 0) {
+                    if (spec) json_decref(spec);
+                    json_decref(rpm_objects);
+                    rpm_objects = NULL;
+                    break;
+                }
+            }
+        }
+        if (rpm_objects)
+            rpm_rows = read_object_values_rpm_group(entry, rpm_objects,
+                0u, (unsigned)count, timeout_ms, 3);
+    }
+    if (rpm_objects) json_decref(rpm_objects);
+
     for (json_int_t index = 1; index <= count; ++index) {
-        json_t *value = read_object_property(entry, object_type,
-            object_instance, (uint32_t)property_value,
-            (BACNET_ARRAY_INDEX)index, timeout_ms);
+        json_t *value = NULL;
+        const char *status = "read_error";
+        if (rpm_rows) {
+            json_t *rpm_row = json_array_get(rpm_rows, (size_t)(index - 1));
+            json_t *typed = rpm_row ? json_object_get(rpm_row, "typed_value") : NULL;
+            if (typed) {
+                value = json_deep_copy(typed);
+                status = value ? "success" : "decode_error";
+            } else {
+                status = "property_error";
+            }
+        } else {
+            value = read_object_property(entry, object_type,
+                object_instance, (uint32_t)property_value,
+                (BACNET_ARRAY_INDEX)index, timeout_ms);
+            if (value) status = "success";
+        }
         json_t *row = json_pack("{s:i,s:I,s:i,s:s}",
             "object_type", (int)object_type,
             "object_instance", (json_int_t)object_instance,
-            "array_index", index,
-            "status", value ? "success" : "read_error");
+            "array_index", index, "status", status);
         if (!row || (value &&
             json_object_set(row, "typed_value", value) != 0) ||
             json_array_append(elements, row) != 0) {
             if (row) json_decref(row);
             if (value) json_decref(value);
+            if (rpm_rows) json_decref(rpm_rows);
             json_decref(elements);
             *kind = "point_array_elements_error";
             return error_payload("OUT_OF_MEMORY", "Unable to append BACnet array element row");
@@ -2150,6 +2208,7 @@ static json_t *do_discover_point_array_elements(
         if (value) json_decref(value);
         json_decref(row);
     }
+    if (rpm_rows) json_decref(rpm_rows);
     json_t *result = json_pack("{s:i,s:I,s:i,s:I,s:o,s:s}",
         "object_type", (int)object_type,
         "object_instance", (json_int_t)object_instance,
