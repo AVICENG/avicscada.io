@@ -2646,6 +2646,28 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_history_import_command_is_strict_and_bounded() {
+        let request = serde_json::json!({
+            "device_instance": 123,
+            "object_type": 20,
+            "object_instance": 7,
+            "first_sequence": 100,
+            "count": 10
+        });
+        let parsed: BacnetHistoryImportCommand =
+            serde_json::from_value(request.clone()).expect("valid Trend Log import request");
+        assert_eq!(parsed.device_instance, 123);
+        assert_eq!(parsed.object_type, 20);
+        assert_eq!(parsed.object_instance, 7);
+        assert_eq!(parsed.first_sequence, 100);
+        assert_eq!(parsed.count, 10);
+
+        let mut extra = request;
+        extra["priority"] = serde_json::json!(8);
+        assert!(serde_json::from_value::<BacnetHistoryImportCommand>(extra).is_err());
+    }
+
+    #[test]
     fn bacnet_device_manager_discovery_uses_existing_supervisor_and_c_worker_path() {
         assert_eq!(
             avic_engineering_core::bacnet_manager_contract::worker_ipc_kind_for_operation(
