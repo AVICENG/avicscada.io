@@ -509,13 +509,30 @@ mod tests {
     #[test]
     fn archive_appends_recovers_and_replays_idempotently() {
         let path = path("recovery");
-        let (mut store, recovery) = HistoryArchiveFileStore::open(&path, "project-a", "application-a", "station-a", "driver-bacnet").unwrap();
+        let (mut store, recovery) = HistoryArchiveFileStore::open(
+            &path,
+            "project-a",
+            "application-a",
+            "station-a",
+            "driver-bacnet",
+        )
+        .unwrap();
         assert_eq!(recovery.record_count, 0);
-        assert_eq!(store.append_page(&[record(1, 42), record(2, 43)]).unwrap(), 2);
+        assert_eq!(
+            store.append_page(&[record(1, 42), record(2, 43)]).unwrap(),
+            2
+        );
         assert_eq!(store.append_page(&[record(1, 42)]).unwrap(), 0);
         assert_eq!(store.record_count(), 2);
         drop(store);
-        let (store, recovery) = HistoryArchiveFileStore::open(&path, "project-a", "application-a", "station-a", "driver-bacnet").unwrap();
+        let (store, recovery) = HistoryArchiveFileStore::open(
+            &path,
+            "project-a",
+            "application-a",
+            "station-a",
+            "driver-bacnet",
+        )
+        .unwrap();
         assert_eq!(recovery.record_count, 2);
         assert_eq!(store.read_records(10).len(), 2);
         drop(store);
@@ -525,12 +542,25 @@ mod tests {
     #[test]
     fn archive_rejects_conflicting_sequence_replay_and_foreign_station() {
         let path = path("conflict");
-        let (mut store, _) = HistoryArchiveFileStore::open(&path, "project-a", "application-a", "station-a", "driver-bacnet").unwrap();
+        let (mut store, _) = HistoryArchiveFileStore::open(
+            &path,
+            "project-a",
+            "application-a",
+            "station-a",
+            "driver-bacnet",
+        )
+        .unwrap();
         store.append_page(&[record(7, 42)]).unwrap();
-        assert_eq!(store.append_page(&[record(7, 99)]), Err(HistoryArchiveError::ConflictingDuplicate { sequence: 7 }));
+        assert_eq!(
+            store.append_page(&[record(7, 99)]),
+            Err(HistoryArchiveError::ConflictingDuplicate { sequence: 7 })
+        );
         let mut foreign = record(8, 1);
         foreign.station_id = "station-b".into();
-        assert_eq!(store.append_page(&[foreign]), Err(HistoryArchiveError::ArchiveIdentityMismatch));
+        assert_eq!(
+            store.append_page(&[foreign]),
+            Err(HistoryArchiveError::ArchiveIdentityMismatch)
+        );
         drop(store);
         let _ = fs::remove_file(path);
     }
@@ -545,7 +575,14 @@ mod tests {
         file.write_all(b"{\"partial\":").unwrap();
         file.sync_all().unwrap();
         drop(file);
-        let (store, recovery) = HistoryArchiveFileStore::open(&path, "project-a", "application-a", "station-a", "driver-bacnet").unwrap();
+        let (store, recovery) = HistoryArchiveFileStore::open(
+            &path,
+            "project-a",
+            "application-a",
+            "station-a",
+            "driver-bacnet",
+        )
+        .unwrap();
         assert!(recovery.truncated_incomplete_tail);
         assert_eq!(recovery.record_count, 1);
         drop(store);
