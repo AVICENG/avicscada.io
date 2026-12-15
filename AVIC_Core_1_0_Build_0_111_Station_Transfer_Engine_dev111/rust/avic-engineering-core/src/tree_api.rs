@@ -31,7 +31,6 @@ pub enum TreeNodeKind {
     Station,
     NetworksFolder,
     Network,
-    BacnetManager,
     DriverInstance,
     Device,
     PointsFolder,
