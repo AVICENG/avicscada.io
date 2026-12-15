@@ -328,6 +328,138 @@ pub fn schedule_discovery_property_ids(
     }
 }
 
+/// Niagara PropertyInfo ASN classification reproduced as a native Rust
+/// metadata contract. The C worker owns wire decoding; this layer owns the
+/// engineering type/facet interpretation of decoded metadata.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetPropertyShape {
+    Scalar,
+    Constructed,
+    Array,
+    List,
+    Choice,
+    Any,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetPropertyValueType {
+    Null,
+    Boolean,
+    Unsigned,
+    Integer,
+    Real,
+    Double,
+    OctetString,
+    String,
+    BitString,
+    Enumerated,
+    Date,
+    Time,
+    ObjectIdentifier,
+    Any,
+    Declared,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetPropertyInfo {
+    pub property_id: u32,
+    pub name: String,
+    pub asn_type: i32,
+    pub required: bool,
+    pub extensible: bool,
+    pub facet: bool,
+    pub declared_type: Option<String>,
+    pub bit_string_name: Option<String>,
+    pub fixed_array_size: Option<u32>,
+    pub facet_control: String,
+    pub priority: u8,
+}
+
+impl BacnetPropertyInfo {
+    /// Mirrors PropertyInfo(XElem, defaultPriority): c defaults to "no",
+    /// enum ASN (9) forces facet-control to "enum", and priority inherits
+    /// the containing object's default (8 when absent).
+    pub fn from_niagara_fields(
+        property_id: u32,
+        name: impl Into<String>,
+        asn_type: i32,
+        required: bool,
+        extensible: bool,
+        facet: bool,
+        declared_type: Option<String>,
+        bit_string_name: Option<String>,
+        fixed_array_size: Option<u32>,
+        facet_control: Option<String>,
+        priority: Option<u8>,
+        default_priority: u8,
+    ) -> Self {
+        let control = if asn_type == 9 {
+            "enum".to_owned()
+        } else {
+            facet_control.unwrap_or_else(|| "no".to_owned())
+        };
+        Self {
+            property_id,
+            name: name.into(),
+            asn_type,
+            required,
+            extensible,
+            facet,
+            declared_type,
+            bit_string_name,
+            fixed_array_size,
+            facet_control: control,
+            priority: priority.unwrap_or(default_priority),
+        }
+    }
+
+    pub fn shape(&self) -> BacnetPropertyShape {
+        match self.asn_type {
+            -1 => BacnetPropertyShape::Constructed,
+            -2 => BacnetPropertyShape::Array,
+            -3 => BacnetPropertyShape::List,
+            -5 => BacnetPropertyShape::Choice,
+            -4 => BacnetPropertyShape::Any,
+            0..=12 => BacnetPropertyShape::Scalar,
+            _ => BacnetPropertyShape::Unknown,
+        }
+    }
+
+    pub fn value_type(&self) -> BacnetPropertyValueType {
+        match self.asn_type {
+            0 => BacnetPropertyValueType::Null,
+            1 => BacnetPropertyValueType::Boolean,
+            2 => BacnetPropertyValueType::Unsigned,
+            3 => BacnetPropertyValueType::Integer,
+            4 => BacnetPropertyValueType::Real,
+            5 => BacnetPropertyValueType::Double,
+            6 => BacnetPropertyValueType::OctetString,
+            7 => BacnetPropertyValueType::String,
+            8 => BacnetPropertyValueType::BitString,
+            9 => BacnetPropertyValueType::Enumerated,
+            10 => BacnetPropertyValueType::Date,
+            11 => BacnetPropertyValueType::Time,
+            12 => BacnetPropertyValueType::ObjectIdentifier,
+            -4 => BacnetPropertyValueType::Any,
+            -1 | -2 | -3 | -5 => BacnetPropertyValueType::Declared,
+            _ => BacnetPropertyValueType::Unknown,
+        }
+    }
+
+    /// PropertyInfo.getSize() is meaningful only for ARRAY declarations.
+    pub fn array_size(&self) -> Option<u32> {
+        (self.shape() == BacnetPropertyShape::Array)
+            .then_some(self.fixed_array_size)
+            .flatten()
+    }
+
+    pub fn is_facet_discoverable(&self) -> bool {
+        self.facet_control != "no"
+    }
+}
+
 /// Ordered Schedule type-inference probes from Niagara's import job.
 /// The caller asks the C Worker to read these properties in order and uses
 /// the returned ASN metadata to classify the schedule value/reference type.
@@ -450,6 +582,61 @@ pub fn resolve_history_value_type(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn property_info_defaults_and_enum_control_match_niagara_constructor() {
+        let enum_property = BacnetPropertyInfo::from_niagara_fields(
+            117, "units", 9, true, true, true,
+            Some("bacnet:BacnetEngineeringUnits".into()), None, None,
+            Some("no".into()), None, 8,
+        );
+        assert_eq!(enum_property.facet_control, "enum");
+        assert_eq!(enum_property.priority, 8);
+        assert!(enum_property.is_facet_discoverable());
+
+        let scalar = BacnetPropertyInfo::from_niagara_fields(
+            85, "presentValue", 4, true, false, false,
+            None, None, None, None, None, 8,
+        );
+        assert_eq!(scalar.facet_control, "no");
+        assert!(!scalar.is_facet_discoverable());
+        assert_eq!(scalar.value_type(), BacnetPropertyValueType::Real);
+    }
+
+    #[test]
+    fn property_info_maps_all_niagara_asn_shapes_and_array_size() {
+        let cases = [
+            (0, BacnetPropertyValueType::Null, BacnetPropertyShape::Scalar),
+            (1, BacnetPropertyValueType::Boolean, BacnetPropertyShape::Scalar),
+            (2, BacnetPropertyValueType::Unsigned, BacnetPropertyShape::Scalar),
+            (3, BacnetPropertyValueType::Integer, BacnetPropertyShape::Scalar),
+            (4, BacnetPropertyValueType::Real, BacnetPropertyShape::Scalar),
+            (5, BacnetPropertyValueType::Double, BacnetPropertyShape::Scalar),
+            (6, BacnetPropertyValueType::OctetString, BacnetPropertyShape::Scalar),
+            (7, BacnetPropertyValueType::String, BacnetPropertyShape::Scalar),
+            (8, BacnetPropertyValueType::BitString, BacnetPropertyShape::Scalar),
+            (9, BacnetPropertyValueType::Enumerated, BacnetPropertyShape::Scalar),
+            (10, BacnetPropertyValueType::Date, BacnetPropertyShape::Scalar),
+            (11, BacnetPropertyValueType::Time, BacnetPropertyShape::Scalar),
+            (12, BacnetPropertyValueType::ObjectIdentifier, BacnetPropertyShape::Scalar),
+            (-4, BacnetPropertyValueType::Any, BacnetPropertyShape::Any),
+            (-1, BacnetPropertyValueType::Declared, BacnetPropertyShape::Constructed),
+            (-2, BacnetPropertyValueType::Declared, BacnetPropertyShape::Array),
+            (-3, BacnetPropertyValueType::Declared, BacnetPropertyShape::List),
+            (-5, BacnetPropertyValueType::Declared, BacnetPropertyShape::Choice),
+        ];
+        for (asn, value_type, shape) in cases {
+            let property = BacnetPropertyInfo::from_niagara_fields(
+                87, "priorityArray", asn, false, false, false,
+                Some("bacnet:BacnetPriorityValue".into()), None,
+                (asn == -2).then_some(16), None, Some(4), 8,
+            );
+            assert_eq!(property.value_type(), value_type, "ASN {asn}");
+            assert_eq!(property.shape(), shape, "ASN {asn}");
+            assert_eq!(property.array_size(), (asn == -2).then_some(16));
+            assert_eq!(property.priority, 4);
+        }
+    }
 
     #[test]
     fn schedule_import_property_selection_matches_niagara_revision_rules() {
