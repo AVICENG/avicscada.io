@@ -328,6 +328,23 @@ pub fn schedule_discovery_property_ids(
     }
 }
 
+/// Ordered Schedule type-inference probes from Niagara's import job.
+/// The caller asks the C Worker to read these properties in order and uses
+/// the returned ASN metadata to classify the schedule value/reference type.
+pub fn schedule_type_probe_property_ids(protocol_revision: u32) -> &'static [u32] {
+    const PRE_V4: &[u32] = &[BACNET_PROPERTY_PRESENT_VALUE, BACNET_PROPERTY_WEEKLY_SCHEDULE];
+    const V4_PLUS: &[u32] = &[
+        BACNET_PROPERTY_SCHEDULE_DEFAULT,
+        BACNET_PROPERTY_PRESENT_VALUE,
+        BACNET_PROPERTY_WEEKLY_SCHEDULE,
+    ];
+    if protocol_revision >= 4 {
+        V4_PLUS
+    } else {
+        PRE_V4
+    }
+}
+
 /// Niagara history type resolution is evidence ordered: an explicit
 /// Log_DeviceObjectProperty reference wins, then a decoded record type, and
 /// only then the referenced property's ASN type. A wildcard instance is
@@ -449,6 +466,12 @@ mod tests {
             &[28]
         );
         assert_eq!(schedule_discovery_property_ids(0, 99), &[28]);
+    }
+
+    #[test]
+    fn schedule_type_probe_order_matches_niagara_import_job() {
+        assert_eq!(schedule_type_probe_property_ids(3), &[85, 54]);
+        assert_eq!(schedule_type_probe_property_ids(4), &[174, 85, 54]);
     }
 
     #[test]
