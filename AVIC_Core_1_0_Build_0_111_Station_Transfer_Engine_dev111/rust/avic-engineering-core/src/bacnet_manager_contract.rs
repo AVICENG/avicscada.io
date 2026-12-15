@@ -54,6 +54,8 @@ pub enum BacnetManagerOperation {
     AcceptDiscoveredDevice,
     LearnPoints,
     DiscoverPoints,
+    DiscoverPointFacets,
+    CheckPriorityArray,
     ImportPoints,
     DiscoverConfiguration,
     ReadConfiguration,
@@ -80,6 +82,8 @@ pub enum BacnetDiscoveryJob {
     Devices,
     PointLearn,
     PointDiscover,
+    PointFacets,
+    PriorityArray,
     Configuration,
     Schedules,
     TrendLogs,
@@ -255,6 +259,8 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
         BacnetDiscoveryJob::Devices => Some("discover"),
         BacnetDiscoveryJob::PointLearn => Some("enumerate_point_objects"),
         BacnetDiscoveryJob::PointDiscover => Some("discover_point_properties"),
+        BacnetDiscoveryJob::PointFacets => Some("discover_point_facets"),
+        BacnetDiscoveryJob::PriorityArray => Some("check_point_priority_array"),
         BacnetDiscoveryJob::Configuration
         | BacnetDiscoveryJob::Schedules
         | BacnetDiscoveryJob::TrendLogs => None,
@@ -266,6 +272,8 @@ pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDisc
         BacnetManagerOperation::DiscoverDevices => Some(BacnetDiscoveryJob::Devices),
         BacnetManagerOperation::LearnPoints => Some(BacnetDiscoveryJob::PointLearn),
         BacnetManagerOperation::DiscoverPoints => Some(BacnetDiscoveryJob::PointDiscover),
+        BacnetManagerOperation::DiscoverPointFacets => Some(BacnetDiscoveryJob::PointFacets),
+        BacnetManagerOperation::CheckPriorityArray => Some(BacnetDiscoveryJob::PriorityArray),
         _ => None,
     }
 }
@@ -318,6 +326,14 @@ mod tests {
             Some(BacnetDiscoveryJob::PointDiscover)
         );
         assert_eq!(
+            job_for_operation(BacnetManagerOperation::DiscoverPointFacets),
+            Some(BacnetDiscoveryJob::PointFacets)
+        );
+        assert_eq!(
+            job_for_operation(BacnetManagerOperation::CheckPriorityArray),
+            Some(BacnetDiscoveryJob::PriorityArray)
+        );
+        assert_eq!(
             job_for_operation(BacnetManagerOperation::DiscoverConfiguration),
             None
         );
@@ -336,6 +352,14 @@ mod tests {
         assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverPoints),
             Some("discover_point_properties")
+        );
+        assert_eq!(
+            worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverPointFacets),
+            Some("discover_point_facets")
+        );
+        assert_eq!(
+            worker_ipc_kind_for_operation(BacnetManagerOperation::CheckPriorityArray),
+            Some("check_point_priority_array")
         );
         assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverConfiguration),
