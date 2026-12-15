@@ -223,7 +223,16 @@ impl HistoryArchiveFileStore {
         application_id: &str,
         station_id: &str,
         driver_id: &str,
-    ) -> Result<(Self, HistoryArchiveRecovery), HistoryArchiveError> {
+    ) -> Result<(Self, HistoryArchiveRecovery), HistoryArchiveError> {        #[cfg(windows)]
+        {
+            let _ = (path, project_id, application_id, station_id, driver_id);
+            return Err(HistoryArchiveError::Security(
+                "Windows History archive is disabled until trusted Host identity and handle-based ACL verification are enforced",
+            ));
+        }
+        #[cfg(not(windows))]
+        {
+
         let identity = (
             project_id.to_owned(),
             application_id.to_owned(),
@@ -254,12 +263,29 @@ impl HistoryArchiveFileStore {
         let parent = path
             .parent()
             .ok_or(HistoryArchiveError::Security("archive path has no parent"))?;
-        fs::create_dir_all(parent)?;
+        if !parent.exists() {
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.create(parent)?;
+        }
         let parent_meta = fs::symlink_metadata(parent)?;
         if !parent_meta.is_dir() || parent_meta.file_type().is_symlink() {
             return Err(HistoryArchiveError::Security(
                 "archive parent must be a real directory",
             ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if parent_meta.uid() != unsafe { libc::geteuid() } || parent_meta.mode() & 0o077 != 0 {
+                return Err(HistoryArchiveError::Security(
+                    "archive directory must be service-owned mode 0700 or stricter",
+                ));
+            }
         }
         if let Ok(meta) = fs::symlink_metadata(&path) {
             if meta.file_type().is_symlink() || !meta.is_file() {
@@ -286,13 +312,17 @@ impl HistoryArchiveFileStore {
                     "archive must not be a symlink",
                 ));
             }
-            let mode = file.metadata()?.permissions().mode() & 0o777;
-            if mode & 0o077 != 0 {
+            let metadata = file.metadata()?;
+            if !metadata.is_file()
+                || metadata.uid() != unsafe { libc::geteuid() }
+                || metadata.permissions().mode() & 0o077 != 0
+            {
                 return Err(HistoryArchiveError::Security(
                     "archive permissions must be 0600",
                 ));
             }
         }
+        File::open(parent)?.sync_all()?;
         file.try_lock_exclusive().map_err(|error| {
             if error.kind() == io::ErrorKind::WouldBlock {
                 HistoryArchiveError::Busy
@@ -365,6 +395,7 @@ impl HistoryArchiveFileStore {
             },
             recovery,
         ))
+        }
     }
 
     /// Appends a decoded Trend Log page. Identical replayed sequences are
@@ -469,7 +500,7 @@ impl HistoryArchiveFileStore {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -479,10 +510,14 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!(
-            "avic-history-{label}-{}-{nonce}.jsonl",
+        let directory = std::env::temp_dir().join(format!(
+            "avic-history-{label}-{}-{nonce}",
             std::process::id()
-        ))
+        ));
+        let mut builder = fs::DirBuilder::new();
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700).create(&directory).unwrap();
+        directory.join("archive.jsonl")
     }
 
     fn record(sequence: u32, value: i64) -> HistoryArchiveRecord {
