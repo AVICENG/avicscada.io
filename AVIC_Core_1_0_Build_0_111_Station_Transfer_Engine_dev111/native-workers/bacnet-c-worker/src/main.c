@@ -1946,6 +1946,201 @@ static json_t *do_discover_point_properties(
     return result;
 }
 
+
+typedef struct {
+    uint32_t property_id;
+    const char *name;
+} bacnet_facet_property_t;
+
+static size_t bacnet_facet_properties_for_type(
+    uint32_t object_type, bacnet_facet_property_t properties[4])
+{
+    static const bacnet_facet_property_t analog[] = {
+        {106u, "resolution"}, {69u, "min"}, {65u, "max"}, {117u, "units"}
+    };
+    static const bacnet_facet_property_t binary[] = {
+        {4u, "trueText"}, {46u, "falseText"}
+    };
+    static const bacnet_facet_property_t multistate[] = {
+        {110u, "stateText"}
+    };
+    const bacnet_facet_property_t *source = NULL;
+    size_t count = 0u;
+    switch (object_type) {
+        case 0u: case 1u: case 2u: case 45u: case 46u: case 48u:
+            source = analog; count = sizeof(analog) / sizeof(analog[0]); break;
+        case 3u: case 4u: case 5u:
+            source = binary; count = sizeof(binary) / sizeof(binary[0]); break;
+        case 13u: case 14u: case 19u:
+            source = multistate; count = sizeof(multistate) / sizeof(multistate[0]); break;
+        default: return 0u;
+    }
+    memcpy(properties, source, count * sizeof(*properties));
+    return count;
+}
+
+/* Shared target validation for Niagara's separate Discover Facets and
+ * Check Priority Array actions. */
+static int resolve_point_target(
+    worker_t *w, json_t *payload, const char **kind,
+    const discovery_entry_t **entry, uint32_t *object_type,
+    uint32_t *object_instance, unsigned *timeout_ms, json_t **error)
+{
+    json_int_t device_value, type_value, instance_value, timeout_value;
+    *entry = NULL;
+    *error = NULL;
+    if (!valid_point_property_discovery_keys(payload) ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "object_type", &type_value) ||
+        type_value < 0 || type_value >= MAX_BACNET_OBJECT_TYPE ||
+        !intval(payload, "object_instance", &instance_value) ||
+        instance_value < 0 || instance_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value != w->timeout_ms) {
+        *kind = "point_property_discovery_error";
+        *error = error_payload("INVALID_POINT_PROPERTY_DISCOVERY",
+            "Expected device_instance, object_type, object_instance and configured timeout_ms");
+        return 0;
+    }
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (*entry) {
+                *kind = "point_property_discovery_error";
+                *error = error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "The discovered Device Instance has conflicting BACnet source addresses");
+                return 0;
+            }
+            *entry = &discovery_entries[i];
+        }
+    }
+    if (!*entry || (*entry)->address_conflict) {
+        *kind = "point_property_discovery_error";
+        *error = error_payload("DEVICE_NOT_UNIQUE",
+            "Selected-point discovery requires one unambiguous I-Am source address");
+        return 0;
+    }
+    *object_type = (uint32_t)type_value;
+    *object_instance = (uint32_t)instance_value;
+    *timeout_ms = (unsigned)timeout_value;
+    return 1;
+}
+
+/* Mirrors BacnetDiscoveryUtil.getFacetProps/addFacet in bacnet-wb.jar.
+ * Engineering units stay as the native enumerated ID until the Niagara
+ * engineering-unit catalogue is ported; no guessed unit labels are emitted. */
+static json_t *do_discover_point_facets(
+    worker_t *w, json_t *payload, const char **kind)
+{
+    const discovery_entry_t *entry = NULL;
+    uint32_t object_type = 0u, object_instance = 0u;
+    unsigned timeout_ms = 0u;
+    json_t *error = NULL;
+    if (!resolve_point_target(w, payload, kind, &entry,
+            &object_type, &object_instance, &timeout_ms, &error)) return error;
+
+    bacnet_facet_property_t facet_properties[4];
+    size_t facet_count = bacnet_facet_properties_for_type(
+        object_type, facet_properties);
+    json_t *facets = json_array();
+    if (!facets) {
+        *kind = "point_facets_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate facet result");
+    }
+    json_t *resolution_value = NULL;
+    for (size_t i = 0; i < facet_count; ++i) {
+        uint32_t property_id = facet_properties[i].property_id;
+        json_t *value = read_object_property(entry, object_type,
+            object_instance, property_id, BACNET_ARRAY_ALL, timeout_ms);
+        json_t *record = json_pack("{s:s,s:i,s:s}",
+            "name", facet_properties[i].name,
+            "property_id", (int)property_id,
+            "status", value ? "success" : "read_error");
+        if (!record || (value &&
+            json_object_set(record, "typed_value", value) != 0)) {
+            if (record) json_decref(record);
+            if (value) json_decref(value);
+            json_decref(facets);
+            *kind = "point_facets_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append BACnet facet property");
+        }
+        if (property_id == 106u && value) resolution_value = json_incref(value);
+        if (json_array_append_new(facets, record) != 0) {
+            if (value) json_decref(value);
+            json_decref(facets);
+            if (resolution_value) json_decref(resolution_value);
+            *kind = "point_facets_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append BACnet facet row");
+        }
+        if (value) json_decref(value);
+    }
+
+    if (resolution_value) {
+        json_t *raw = json_object_get(resolution_value, "value");
+        if (json_is_number(raw)) {
+            double resolution = json_number_value(raw);
+            if (resolution > 0.0 && isfinite(resolution)) {
+                int precision = (int)ceil(-log10(resolution) - 1.0e-6);
+                if (precision > 7) precision = 7;
+                json_t *derived = json_pack("{s:s,s:i,s:s,s:i,s:b}",
+                    "name", "precision", "source_property_id", 106,
+                    "status", "success", "value", precision, "derived", 1);
+                if (!derived || json_array_append_new(facets, derived) != 0) {
+                    if (derived) json_decref(derived);
+                    json_decref(resolution_value);
+                    json_decref(facets);
+                    *kind = "point_facets_error";
+                    return error_payload("OUT_OF_MEMORY", "Unable to append derived precision facet");
+                }
+            }
+        }
+        json_decref(resolution_value);
+    }
+
+    json_t *result = json_pack("{s:i,s:I,s:o,s:i}",
+        "object_type", (int)object_type,
+        "object_instance", (json_int_t)object_instance,
+        "facets", facets,
+        "facet_property_count", (int)facet_count);
+    if (!result) {
+        json_decref(facets);
+        *kind = "point_facets_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build BACnet facet result");
+    }
+    *kind = "point_facets_result";
+    return result;
+}
+
+/* Niagara's checkForPriorityArray is a successful ReadProperty(87) probe;
+ * it does not inspect the active priority slots. */
+static json_t *do_check_point_priority_array(
+    worker_t *w, json_t *payload, const char **kind)
+{
+    const discovery_entry_t *entry = NULL;
+    uint32_t object_type = 0u, object_instance = 0u;
+    unsigned timeout_ms = 0u;
+    json_t *error = NULL;
+    if (!resolve_point_target(w, payload, kind, &entry,
+            &object_type, &object_instance, &timeout_ms, &error)) return error;
+    json_t *value = read_object_property(entry, object_type,
+        object_instance, 87u, BACNET_ARRAY_ALL, timeout_ms);
+    int supported = value != NULL;
+    if (value) json_decref(value);
+    json_t *result = json_pack("{s:i,s:I,s:i,s:b,s:s}",
+        "object_type", (int)object_type,
+        "object_instance", (json_int_t)object_instance,
+        "property_id", 87,
+        "supported", supported,
+        "strategy", "read_property_probe");
+    if (!result) {
+        *kind = "point_priority_array_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build Priority_Array probe result");
+    }
+    *kind = "point_priority_array_result";
+    return result;
+}
+
 static int valid_heartbeat_nonce(json_t *nonce) {
     if (!json_is_string(nonce)) return 0;
     const char *value=json_string_value(nonce);
@@ -2039,6 +2234,14 @@ static int process(worker_t *w,json_t *r) {
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_discover_point_properties(w,p,&out_kind);
+    } else if(!strcmp(kind,"discover_point_facets")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_discover_point_facets(w,p,&out_kind);
+    } else if(!strcmp(kind,"check_point_priority_array")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_check_point_priority_array(w,p,&out_kind);
     } else if(!strcmp(kind,"stop")){
         json_t *stop_version=json_object_get(p,"stop_version");
         const char *attempt_id=strval(p,"lifecycle_attempt_id");
