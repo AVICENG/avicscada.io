@@ -101,7 +101,13 @@ json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_leng
             if (!utf8) return NULL;
             json_t *value = json_string(utf8);
             free(utf8);
-            return typed_value("character_string", value, raw, raw_length);
+            json_t *result = typed_value("character_string", value, raw, raw_length);
+            if (result && json_object_set_new(result, "character_set",
+                    json_integer(decoded.type.Character_String.encoding)) != 0) {
+                json_decref(result);
+                return NULL;
+            }
+            return result;
         }
         case BACNET_APPLICATION_TAG_OCTET_STRING: {
             const BACNET_OCTET_STRING *octets = &decoded.type.Octet_String;
