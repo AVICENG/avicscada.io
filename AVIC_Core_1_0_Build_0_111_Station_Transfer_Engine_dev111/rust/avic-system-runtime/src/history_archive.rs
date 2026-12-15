@@ -85,6 +85,7 @@ impl HistoryArchiveRecord {
             object_type: self.object_type,
             object_instance: self.object_instance,
             sequence: self.sequence,
+            runtime_generation: self.runtime_generation,
         }
     }
 }
@@ -95,6 +96,7 @@ struct HistoryArchiveKey {
     object_type: u32,
     object_instance: u32,
     sequence: u32,
+    runtime_generation: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,6 +180,7 @@ pub struct HistoryArchiveFileStore {
     identity: (String, String, String, String),
     records: BTreeMap<HistoryArchiveKey, HistoryArchiveRecord>,
     file_bytes: u64,
+    poisoned: bool,
 }
 
 impl std::fmt::Debug for HistoryArchiveFileStore {
@@ -311,7 +314,7 @@ impl HistoryArchiveFileStore {
             truncated_incomplete_tail: incomplete,
             file_bytes,
         };
-        Ok((Self { path, file, identity, records, file_bytes }, recovery))
+        Ok((Self { path, file, identity, records, file_bytes, poisoned: false }, recovery))
     }
 
     /// Appends a decoded Trend Log page. Identical replayed sequences are
@@ -320,6 +323,9 @@ impl HistoryArchiveFileStore {
         &mut self,
         records: &[HistoryArchiveRecord],
     ) -> Result<usize, HistoryArchiveError> {
+        if self.poisoned {
+            return Err(HistoryArchiveError::Security("archive handle is poisoned; reopen and recover"));
+        }
         if records.is_empty() {
             return Ok(0);
         }
@@ -350,8 +356,10 @@ impl HistoryArchiveFileStore {
         }
         let appended_count = pending.len();
         if !encoded.is_empty() {
-            self.file.write_all(&encoded)?;
-            self.file.sync_all()?;
+            if let Err(error) = self.file.write_all(&encoded).and_then(|_| self.file.sync_all()) {
+                self.poisoned = true;
+                return Err(HistoryArchiveError::Io(error.to_string()));
+            }
             self.file_bytes = next_len;
             for record in pending {
                 self.records.insert(record.key(), (*record).clone());
