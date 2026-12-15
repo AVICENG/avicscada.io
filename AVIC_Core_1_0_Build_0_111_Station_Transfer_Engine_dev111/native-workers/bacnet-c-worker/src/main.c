@@ -2209,13 +2209,15 @@ static json_t *do_discover_point_array_elements(
         json_decref(row);
     }
     if (rpm_rows) json_decref(rpm_rows);
+    const char *strategy = rpm_rows ? "read_property_multiple" :
+        (rpm_supported ? "read_property_fallback" : "read_property_per_element");
     json_t *result = json_pack("{s:i,s:I,s:i,s:I,s:o,s:s}",
         "object_type", (int)object_type,
         "object_instance", (json_int_t)object_instance,
         "property_id", (int)property_value,
         "element_count", count,
         "elements", elements,
-        "strategy", "read_property_per_element");
+        "strategy", strategy);
     if (!result) {
         json_decref(elements);
         *kind = "point_array_elements_error";
