@@ -21,6 +21,7 @@
 #include "bacnet/bacstr.h"
 #include "bacnet/iam.h"
 #include "value_codec.h"
+#include "bacnet_rpm_plan.h"
 #include "telemetry_publisher.h"
 #include "bacnet/rp.h"
 #include "bacnet/apdu.h"
@@ -1021,6 +1022,21 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
     int segmentation_transmit_supported =
         entry->segmentation == SEGMENTATION_BOTH ||
         entry->segmentation == SEGMENTATION_TRANSMIT;
+    avic_bacnet_rpm_plan rpm_plan;
+    if (!avic_bacnet_rpm_plan_create(
+            rpm_supported != 0, segmentation_transmit_supported != 0,
+            MAX_APDU, entry->max_apdu, &rpm_plan)) {
+        json_decref(objects);
+        if (result) json_decref(result);
+        *kind = "point_object_enumeration_error";
+        return error_payload("INVALID_APDU_NEGOTIATION",
+            "BACnet local and remote maximum APDU values must be non-zero");
+    }
+    const char *rpm_mode =
+        rpm_plan.mode == AVIC_BACNET_RPM_INDIVIDUAL_READ_PROPERTY
+            ? "individual_read_property"
+            : (rpm_plan.mode == AVIC_BACNET_RPM_SEGMENTED_SINGLE_THEN_GROUPED
+                ? "segmented_single_then_grouped" : "grouped");
     if (!result ||
         json_object_set_new(result, "stage", json_string("object_list")) != 0 ||
         json_object_set_new(result, "device_instance", json_integer(device_value)) != 0 ||
@@ -1034,6 +1050,11 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
             json_integer(entry->max_apdu)) != 0 ||
         json_object_set_new(result, "local_max_apdu",
             json_integer(MAX_APDU)) != 0 ||
+        json_object_set_new(result, "negotiated_max_apdu",
+            json_integer(rpm_plan.negotiated_max_apdu)) != 0 ||
+        json_object_set_new(result, "rpm_initial_group_size",
+            json_integer(rpm_plan.initial_group_size)) != 0 ||
+        json_object_set_new(result, "rpm_mode", json_string(rpm_mode)) != 0 ||
         json_object_set_new(result, "complete", json_true()) != 0) {
         if (result) json_decref(result);
         else json_decref(objects);
