@@ -221,7 +221,7 @@ try {
         && item?.property_id === 28
         && item?.status === "success"
         && typeof item?.typed_value?.value === "string")) {
-    throw new Error("Niagara normal Learn phase did not return the Device Description property");
+    throw new Error("Niagara getDiscoveryPropIds mapping did not return the Device Description property");
   }
   const rpmNegotiation = response.payload;
   if (rpmNegotiation?.object_name_strategy !== "rpm_single_unsegmented"
