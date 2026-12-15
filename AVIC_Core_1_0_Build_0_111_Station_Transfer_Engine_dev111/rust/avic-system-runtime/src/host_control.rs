@@ -1767,6 +1767,9 @@ fn validate_bacnet_point_probe(
     }
 }
 
+// Keep the full scoped IPC contract explicit at this trust boundary: each
+// identifier and expected response kind is independently validated below.
+#[allow(clippy::too_many_arguments)]
 fn run_bacnet_point_worker_command(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
@@ -2284,15 +2287,22 @@ impl HostControlRequest {
                         .map(str::to_owned)
                         .ok_or(HostControlError::InvalidPayload)
                 };
-                let number = |key: &str| payload.get(key).and_then(Value::as_u64)
-                    .ok_or(HostControlError::InvalidPayload);
+                let number = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_u64)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
                 let device_instance = number("device_instance")?;
                 let object_type = number("object_type")?;
                 let object_instance = number("object_instance")?;
                 let property_id = number("property_id")?;
                 let timeout_ms = number("timeout_ms")?;
                 validate_bacnet_point_probe(
-                    device_instance, timeout_ms, Some(object_type), Some(object_instance),
+                    device_instance,
+                    timeout_ms,
+                    Some(object_type),
+                    Some(object_instance),
                 )?;
                 if property_id > 4_194_303 {
                     return Err(HostControlError::InvalidPayload);
@@ -2302,7 +2312,11 @@ impl HostControlRequest {
                     project_id: identifier("project_id")?,
                     station_id: identifier("station_id")?,
                     driver_instance_id: identifier("driver_instance_id")?,
-                    device_instance, object_type, object_instance, property_id, timeout_ms,
+                    device_instance,
+                    object_type,
+                    object_instance,
+                    property_id,
+                    timeout_ms,
                 }
             }
             "discover_bacnet_point_facets" | "check_bacnet_priority_array"
@@ -2392,9 +2406,7 @@ impl HostControlRequest {
             "discover_bacnet_point_array_elements" if version == HOST_CONTROL_VERSION => {
                 return Err(HostControlError::UnknownOperation)
             }
-            "discover_bacnet_point_array_elements"
-                if version == HOST_CONTROL_MUTATION_VERSION =>
-            {
+            "discover_bacnet_point_array_elements" if version == HOST_CONTROL_MUTATION_VERSION => {
                 return Err(HostControlError::InvalidPayload)
             }
             "discover_bacnet_point_facets" | "check_bacnet_priority_array"
@@ -2927,9 +2939,8 @@ mod tests {
                 "timeout_ms": 10000
             }
         });
-        let parsed = HostControlRequest::parse(
-            &serde_json::to_vec(&array_elements).unwrap()
-        ).expect("bounded Niagara ARRAY to ELEMENT expansion");
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&array_elements).unwrap())
+            .expect("bounded Niagara ARRAY to ELEMENT expansion");
         assert!(matches!(
             parsed.operation,
             HostControlOperation::DiscoverBacnetPointArrayElements {
