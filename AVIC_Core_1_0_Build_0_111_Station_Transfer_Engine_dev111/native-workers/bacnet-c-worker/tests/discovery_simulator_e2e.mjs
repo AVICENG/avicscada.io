@@ -359,10 +359,26 @@ try {
   console.log("Niagara Discover Facets: PASS ("
     + expectedFacetIds.length + " type-mapped facet properties)");
   console.log("Niagara priPV / Check Priority Array: PASS (property 87 probe)");
+
+  response = await request("read_history", {
+    device_instance: 123,
+    object_type: 20,
+    object_instance: 0,
+    first_sequence: 0,
+    count: 10,
+    timeout_ms: 10000
+  }, 10);
+  if (response.kind !== "history_read_error"
+      || response.payload?.code !== "INVALID_HISTORY_RANGE") {
+    throw new Error("Trend Log ReadRange accepted reserved sequence zero: "
+      + JSON.stringify(response));
+  }
+  console.log("Niagara Trend Log ReadRange sequence validation: PASS (zero rejected)");
+
   response = await request("stop", {
     stop_version: 1,
     lifecycle_attempt_id: randomUUID()
-  }, 10);
+  }, 11);
   if (response.kind !== "stop_ack") throw new Error("Worker STOP acknowledgement failed");
   workerStopped = true;
   worker.stdin.end();
