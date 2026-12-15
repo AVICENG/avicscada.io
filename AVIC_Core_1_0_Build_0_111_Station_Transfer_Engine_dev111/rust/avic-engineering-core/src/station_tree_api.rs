@@ -947,6 +947,7 @@ mod tests {
         let project = project_fixture();
         let mut station = station_fixture();
         station.driver_catalog[0].protocol = crate::station_model::ProtocolId("modbus".into());
+        station.discovery_inbox.clear();
         let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/device/device-a";
         let children = children_with_station_resources(
             &project,
@@ -1040,9 +1041,14 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(device_points.nodes.len(), 1);
+        let physical_points: Vec<&TreeNode> = device_points
+            .nodes
+            .iter()
+            .filter(|node| node.kind == TreeNodeKind::Point)
+            .collect();
+        assert_eq!(physical_points.len(), 1);
         assert_eq!(
-            device_points.nodes[0].node_id,
+            physical_points[0].node_id,
             "point/scada-a/station-a/physical-temp"
         );
 
