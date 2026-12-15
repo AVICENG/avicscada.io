@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
+const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
@@ -516,6 +516,54 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
     host.append(line);
   }
 }
+async function importBacnetHistoryFromManager(managerNode,form,notice) {
+  const context=await resolveBacnetDeviceContext(managerNode);
+  const objectType=Number(form.querySelector("[name=object_type]").value);
+  const objectInstance=Number(form.querySelector("[name=object_instance]").value);
+  const firstSequence=Number(form.querySelector("[name=first_sequence]").value);
+  const count=Number(form.querySelector("[name=count]").value);
+  if(!Number.isInteger(objectInstance)||objectInstance<0||objectInstance>4194302
+      ||!Number.isInteger(firstSequence)||firstSequence<0||firstSequence>4294967295
+      ||!Number.isInteger(count)||count<1||count>512) {
+    throw new Error("Проверьте Object Instance, First Sequence и Count (1–512).");
+  }
+  const result=await postJson(
+    "/api/v1/projects/"+encodeURIComponent(context.projectId)
+      +"/applications/"+encodeURIComponent(context.appId)
+      +"/stations/"+encodeURIComponent(context.stationId)
+      +"/drivers/"+encodeURIComponent(context.driverId)+"/history/import",
+    {device_instance:context.deviceInstance,object_type:objectType,
+      object_instance:objectInstance,first_sequence:firstSequence,count}
+  );
+  if(state.projectId!==context.projectId) return;
+  state.bacnetHistoryResults.set(managerNode.node_id,{context,request:{objectType,objectInstance,firstSequence,count},result});
+  notice.textContent="ReadRange завершён: "+String(result.worker?.result?.item_count||0)
+    +" записей, moreItems="+String(result.worker?.result?.more_items===true)+".";
+  if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+}
+function addBacnetHistoryTable(host,entry) {
+  const payload=entry.result.worker?.result;
+  const records=payload?.records||[];
+  const title=document.createElement("h3");title.className="section-title";title.textContent="BACnet Trend Log Records";host.append(title);
+  const table=document.createElement("table");table.className="data-table";
+  const head=document.createElement("thead"),header=document.createElement("tr");
+  for(const label of ["Sequence","Timestamp","Datum","Value","Status Flags"]) {
+    const th=document.createElement("th");th.textContent=label;header.append(th);
+  }
+  head.append(header);table.append(head);
+  const body=document.createElement("tbody");
+  for(const record of records) {
+    const tr=document.createElement("tr");
+    const timestamp=record.timestamp||{};
+    const date=[timestamp.year,timestamp.month,timestamp.day].join("-")
+      +" "+[timestamp.hour,timestamp.minute,timestamp.second].map(v=>String(v??0).padStart(2,"0")).join(":");
+    for(const value of [record.sequence,date,record.datum_tag,JSON.stringify(record.value),record.status_flags]) {
+      const td=document.createElement("td");td.textContent=String(value??"—");tr.append(td);
+    }
+    body.append(tr);
+  }
+  table.append(body);host.append(table);
+}
 function addBacnetManagerDetails(node,host) {
   const title=document.createElement("h3"); title.className="section-title"; title.textContent="Niagara BACnet Manager"; host.append(title);
   const note=document.createElement("p"); note.className="notice";
@@ -543,6 +591,41 @@ function addBacnetManagerDetails(node,host) {
     host.append(note,button);
     const learned=state.bacnetPointLearnResults.get(node.node_id);
     if(learned) addBacnetPointLearnTable(node,host,learned);
+  } else if(node.node_id.endsWith("/manager/bacnet-history-import")) {
+    note.textContent="Trend Log Import читает BACnet Log_Buffer через ReadRange по sequence number. Запрос ограничен 512 записями за страницу; результат пока показывается как импортируемая выборка.";
+    const form=document.createElement("form");form.className="manager-command-form";
+    const fields=[
+      ["object_type","BACnet Object Type","select"],
+      ["object_instance","Object Instance","number"],
+      ["first_sequence","First Sequence","number"],
+      ["count","Records per page","number"]
+    ];
+    for(const [name,label,type] of fields) {
+      const wrap=document.createElement("label");wrap.textContent=label;
+      let control;
+      if(type==="select") {
+        control=document.createElement("select");control.name=name;
+        for(const [value,text] of [[20,"Trend Log (20)"],[27,"Trend Log Multiple (27)"]]) {
+          const option=document.createElement("option");option.value=String(value);option.textContent=text;control.append(option);
+        }
+      } else {
+        control=document.createElement("input");control.type="number";control.name=name;
+        control.min="0";control.max=name==="count"?"512":name==="first_sequence"?"4294967295":"4194302";
+        control.value=name==="count"?"100":"1";
+        if(name==="object_instance") control.value="0";
+      }
+      wrap.append(control);form.append(wrap);
+    }
+    const button=document.createElement("button");button.type="submit";button.className="discovery-action";button.textContent="Import Trend Log page";
+    form.append(button);host.append(note,form);
+    form.addEventListener("submit",async event=>{
+      event.preventDefault();button.disabled=true;button.textContent="ReadRange…";
+      try { await importBacnetHistoryFromManager(node,form,note); }
+      catch(error) { if(!isAbortError(error)) {note.textContent="History Import failed: "+error.message;setStatus("BACnet History: "+error.message);} }
+      finally {button.disabled=false;button.textContent="Import Trend Log page";}
+    });
+    const cached=state.bacnetHistoryResults.get(node.node_id);
+    if(cached) addBacnetHistoryTable(host,cached);
   } else {
     note.textContent="Менеджер отображён по Niagara XML; соответствующая операция пока не подключена.";
     host.append(note);
@@ -558,6 +641,13 @@ function showContextMenu(node,row,x,y) {
   if(node.has_children) addAction(state.expanded.has(node.node_id)?"Свернуть":"Раскрыть",()=>toggleNode(node,row.parentElement,row,row.querySelector(".twisty")));
   if(node.kind==="bacnet_manager" && node.node_id.endsWith("/manager/bacnet-device-manager")) {
     addAction("Обнаружить BACnet устройства",()=>discoverBacnetFromManager(node).catch(error=>setStatus("BACnet Discovery: "+error.message)));
+  }
+  if(node.kind==="bacnet_manager" && node.node_id.endsWith("/manager/bacnet-history-import")) {
+    addAction("Import BACnet Trend Log",()=>{
+      const form=$("detail-content").querySelector("form.manager-command-form");
+      const note=$("detail-content").querySelector(".notice");
+      return form&&note?importBacnetHistoryFromManager(node,form,note):Promise.reject(new Error("History form unavailable"));
+    });
   }
   if(node.kind==="bacnet_manager" && node.node_id.endsWith("/manager/bacnet-point")) {
     addAction("Learn BACnet points",()=>learnBacnetPointsFromManager(node).catch(error=>setStatus("BACnet Point Learn: "+error.message)));
