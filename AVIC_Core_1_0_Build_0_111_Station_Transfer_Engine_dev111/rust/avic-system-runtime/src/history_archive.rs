@@ -245,7 +245,6 @@ impl HistoryArchiveFileStore {
         }
         #[cfg(not(windows))]
         {
-
             let identity = (
                 project_id.to_owned(),
                 application_id.to_owned(),
@@ -294,7 +293,9 @@ impl HistoryArchiveFileStore {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::MetadataExt;
-                if parent_meta.uid() != unsafe { libc::geteuid() } || parent_meta.mode() & 0o077 != 0 {
+                if parent_meta.uid() != unsafe { libc::geteuid() }
+                    || parent_meta.mode() & 0o077 != 0
+                {
                     return Err(HistoryArchiveError::Security(
                         "archive directory must be service-owned mode 0700 or stricter",
                     ));
@@ -357,7 +358,8 @@ impl HistoryArchiveFileStore {
             let mut line_number = 0usize;
             let mut start = 0usize;
             while start < bytes.len() {
-                let Some(relative_end) = bytes[start..].iter().position(|byte| *byte == b'\n') else {
+                let Some(relative_end) = bytes[start..].iter().position(|byte| *byte == b'\n')
+                else {
                     incomplete = true;
                     break;
                 };
@@ -621,7 +623,10 @@ mod tests {
         sample.timestamp["hour"] = serde_json::json!(255);
         assert!(sample.validate().is_ok());
         sample.timestamp["month"] = serde_json::json!(13);
-        assert_eq!(sample.validate(), Err(HistoryArchiveError::InvalidTimestamp));
+        assert_eq!(
+            sample.validate(),
+            Err(HistoryArchiveError::InvalidTimestamp)
+        );
     }
 
     #[test]
