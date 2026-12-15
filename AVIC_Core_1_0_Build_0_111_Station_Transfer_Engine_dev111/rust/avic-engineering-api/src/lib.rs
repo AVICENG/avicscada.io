@@ -464,6 +464,14 @@ struct BacnetPointArrayDiscoverCommand {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BacnetHistoryImportCommand {
+    device_instance: u32,
+    object_type: u32,
+    object_instance: u32,
+    first_sequence: u32,
+    count: u16,
+}
+
 struct AcceptDiscoveredDeviceCommand {
     transaction_id: String,
     device_id: String,
@@ -776,6 +784,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/array-elements",
                 post(discover_bacnet_point_array_elements),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/history/import",
+                post(import_bacnet_history),
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/priority-array/check",
@@ -1298,6 +1310,102 @@ async fn discover_bacnet_point_array_elements(
             "object_type": request.object_type,
             "object_instance": request.object_instance,
                 "property_id": request.property_id,
+            "worker": result
+        }))
+    });
+    match time::timeout(Duration::from_secs(20), task).await {
+        Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+async fn import_bacnet_history(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetHistoryImportCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
+    if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if request.device_instance > 4_194_303
+        || !matches!(request.object_type, 20 | 27)
+        || request.object_instance > 4_194_302
+        || request.count == 0
+        || request.count > 512
+    {
+        return Err(ApiError::BadRequest("Invalid BACnet History Import range"));
+    }
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+        return Err(ApiError::Forbidden);
+    }
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let request_id = next_supervisor_request_id();
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let task = task::spawn_blocking(move || {
+        let batch = current_discovery_batch(
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
+        )?;
+        if batch.protocol != "bacnet" {
+            return Err(ApiError::BadRequest(
+                "History Import is available only for BACnet/IP drivers",
+            ));
+        }
+        let result = request_supervisor_bacnet_point_command(
+            client,
+            installation_id,
+            project_id.clone(),
+            station_id.clone(),
+            driver_id.clone(),
+            request_id,
+            "read_bacnet_history",
+            serde_json::json!({
+                "device_instance": request.device_instance,
+                "object_type": request.object_type,
+                "object_instance": request.object_instance,
+                "first_sequence": request.first_sequence,
+                "count": request.count,
+                "timeout_ms": 10000
+            }),
+        )?;
+        Ok::<_, ApiError>(serde_json::json!({
+            "project_id": project_id,
+            "station_id": station_id,
+            "driver_id": driver_id,
+            "device_instance": request.device_instance,
+            "object_type": request.object_type,
+            "object_instance": request.object_instance,
+            "first_sequence": request.first_sequence,
             "worker": result
         }))
     });
