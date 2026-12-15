@@ -560,6 +560,27 @@ static json_t *make_bacnet_discovery_observation(
                 evidence_fields[i].field, "bacnet.read_property", typed_value);
         }
     }
+    json_t *object_name = properties
+        ? json_object_get((json_t *)properties, "object_name") : NULL;
+    json_t *character_set = object_name
+        ? json_object_get(object_name, "character_set") : NULL;
+    if (ok && json_is_integer(character_set)) {
+        char charset_value[16];
+        int n = snprintf(charset_value, sizeof(charset_value), "%lld",
+            (long long)json_integer_value(character_set));
+        if (n < 0 || (size_t)n >= sizeof(charset_value)) {
+            ok = 0;
+        } else {
+            json_t *charset_typed = json_pack("{s:s,s:s}",
+                "value_type", "unsigned", "value", charset_value);
+            if (!charset_typed) ok = 0;
+            else {
+                ok = add_discovery_evidence(evidence, "object_name_character_set",
+                    "character_set", "bacnet.read_property", charset_typed);
+                json_decref(charset_typed);
+            }
+        }
+    }
 
     if (ok) {
         ok =
