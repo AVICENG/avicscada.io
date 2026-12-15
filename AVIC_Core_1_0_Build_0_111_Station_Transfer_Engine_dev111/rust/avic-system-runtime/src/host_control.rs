@@ -2199,14 +2199,22 @@ impl HostControlRequest {
                         .map(str::to_owned)
                         .ok_or(HostControlError::InvalidPayload)
                 };
-                let device_instance = payload.get("device_instance")
-                    .and_then(Value::as_u64).ok_or(HostControlError::InvalidPayload)?;
-                let object_type = payload.get("object_type")
-                    .and_then(Value::as_u64).ok_or(HostControlError::InvalidPayload)?;
-                let object_instance = payload.get("object_instance")
-                    .and_then(Value::as_u64).ok_or(HostControlError::InvalidPayload)?;
-                let timeout_ms = payload.get("timeout_ms")
-                    .and_then(Value::as_u64).ok_or(HostControlError::InvalidPayload)?;
+                let device_instance = payload
+                    .get("device_instance")
+                    .and_then(Value::as_u64)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let object_type = payload
+                    .get("object_type")
+                    .and_then(Value::as_u64)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let object_instance = payload
+                    .get("object_instance")
+                    .and_then(Value::as_u64)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let timeout_ms = payload
+                    .get("timeout_ms")
+                    .and_then(Value::as_u64)
+                    .ok_or(HostControlError::InvalidPayload)?;
                 validate_bacnet_point_probe(
                     device_instance, timeout_ms, Some(object_type), Some(object_instance)
                 )?;
@@ -2245,14 +2253,22 @@ impl HostControlRequest {
                         .map(str::to_owned)
                         .ok_or(HostControlError::InvalidPayload)
                 };
-                let device_instance = payload.get("device_instance")
-                    .and_then(Value::as_u64).ok_or(HostControlError::InvalidPayload)?;
-                let object_type = payload.get("object_type")
-                    .and_then(Value::as_u64).ok_or(HostControlError::InvalidPayload)?;
-                let object_instance = payload.get("object_instance")
-                    .and_then(Value::as_u64).ok_or(HostControlError::InvalidPayload)?;
-                let timeout_ms = payload.get("timeout_ms")
-                    .and_then(Value::as_u64).ok_or(HostControlError::InvalidPayload)?;
+                let device_instance = payload
+                    .get("device_instance")
+                    .and_then(Value::as_u64)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let object_type = payload
+                    .get("object_type")
+                    .and_then(Value::as_u64)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let object_instance = payload
+                    .get("object_instance")
+                    .and_then(Value::as_u64)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let timeout_ms = payload
+                    .get("timeout_ms")
+                    .and_then(Value::as_u64)
+                    .ok_or(HostControlError::InvalidPayload)?;
                 validate_bacnet_point_probe(
                     device_instance, timeout_ms, Some(object_type), Some(object_instance)
                 )?;
