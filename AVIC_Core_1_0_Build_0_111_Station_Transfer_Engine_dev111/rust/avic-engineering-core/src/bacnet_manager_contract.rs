@@ -882,6 +882,7 @@ mod tests {
                 first_sequence: 100,
                 item_count: 50,
                 more_items: true,
+                includes_last_item: false,
             }),
             Some(HistoryReadRangeRequest {
                 object_type: 20,
@@ -895,6 +896,7 @@ mod tests {
                 first_sequence: 100,
                 item_count: 20,
                 more_items: false,
+                includes_last_item: true,
             }),
             None
         );
@@ -905,6 +907,7 @@ mod tests {
             first_sequence: 99,
             item_count: 50,
             more_items: true,
+            includes_last_item: false,
         }).is_none());
         let overflow = HistoryReadRangeRequest::new(20, 7, u32::MAX, 1).unwrap();
         assert!(overflow.next_page(HistoryReadRangePage {
