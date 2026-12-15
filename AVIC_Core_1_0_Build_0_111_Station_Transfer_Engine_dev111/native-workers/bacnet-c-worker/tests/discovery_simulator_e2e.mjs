@@ -200,12 +200,41 @@ try {
         && typeof item?.typed_value?.value === "string")) {
     throw new Error("Niagara Object_Name phase did not return the Device object name");
   }
+  const objectProperties = response.payload?.object_properties;
+  const propertyObjectPositions = Array.isArray(objectProperties)
+    ? objectProperties.map((item) => pointObjects.findIndex((object) =>
+      object.object_type === item?.object?.object_type
+      && object.object_instance === item?.object?.object_instance))
+    : [];
+  const requiredPropertiesAligned = Array.isArray(objectProperties)
+    && objectProperties.length > pointObjects.length
+    && objectProperties.every((item) =>
+      Number.isInteger(item?.property_id)
+      && item?.array_index === 4294967295
+      && Number.isInteger(item?.object?.object_type)
+      && Number.isInteger(item?.object?.object_instance))
+    && propertyObjectPositions.every((position, index) =>
+      position >= 0 && (index === 0 || position >= propertyObjectPositions[index - 1]));
+  if (!requiredPropertiesAligned
+      || !objectProperties.some((item) => item?.object?.object_type === 8
+        && item?.object?.object_instance === 123
+        && item?.property_id === 77
+        && item?.status === "success"
+        && typeof item?.typed_value?.value === "string")) {
+    throw new Error("Niagara required-property Learn phase did not return ordered Device property values");
+  }
   const rpmNegotiation = response.payload;
   if (rpmNegotiation?.object_name_strategy !== "rpm_single_unsegmented"
       && rpmNegotiation?.object_name_strategy !== "rpm_apdu_groups"
       && rpmNegotiation?.object_name_strategy !== "rpm_groups_with_individual_fallback"
       && rpmNegotiation?.object_name_strategy !== "individual_read_property") {
     throw new Error("Niagara Object_Name phase did not expose a recognized transport strategy");
+  }
+  if (rpmNegotiation?.required_properties_strategy !== "rpm_single_unsegmented"
+      && rpmNegotiation?.required_properties_strategy !== "rpm_apdu_groups"
+      && rpmNegotiation?.required_properties_strategy !== "rpm_groups_with_individual_fallback"
+      && rpmNegotiation?.required_properties_strategy !== "individual_read_property") {
+    throw new Error("Niagara required-property Learn phase did not expose a recognized transport strategy");
   }
   if (rpmNegotiation?.read_property_multiple_supported !== true
       || typeof rpmNegotiation?.segmentation_transmit_supported !== "boolean"
@@ -235,6 +264,9 @@ try {
   console.log("Niagara Object_List enumeration IPC: PASS (" + pointObjects.length + " indexed objects)");
   console.log("Niagara Object_Name phase: PASS (" + objectNames.length
     + " object names, strategy=" + rpmNegotiation.object_name_strategy + ")");
+  console.log("Niagara required-property Learn phase: PASS ("
+    + objectProperties.length + " ordered property records, strategy="
+    + rpmNegotiation.required_properties_strategy + ")");
   console.log("Niagara RPM capability/APDU negotiation: PASS (RPM="
     + rpmNegotiation.read_property_multiple_supported
     + ", segmentedTransmit=" + rpmNegotiation.segmentation_transmit_supported
