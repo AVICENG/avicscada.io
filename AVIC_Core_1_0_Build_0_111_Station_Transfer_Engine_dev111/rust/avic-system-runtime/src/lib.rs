@@ -24,6 +24,7 @@ pub mod driver_instance;
 mod epoch;
 pub mod fbd_runtime;
 pub mod host_control;
+pub mod history_archive;
 #[cfg(windows)]
 pub mod host_control_named_pipe;
 pub mod host_control_runtime;
