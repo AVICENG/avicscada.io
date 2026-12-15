@@ -532,7 +532,7 @@ pub fn schedule_export_write_plan(
         });
         return Some(writes);
     }
-    if object_type != BACNET_OBJECT_TYPE_SCHEDULE {
+    if object_type != BACNET_OBJECT_TYPE_SCHEDULE || exception_count > 512 {
         return None;
     }
     if protocol_revision >= 4 && include_schedule_default {
@@ -975,6 +975,7 @@ mod tests {
             array_index: None,
         }]);
         assert!(schedule_export_write_plan(2, 4, true, true, true, 0).is_none());
+        assert!(schedule_export_write_plan(17, 4, true, true, false, 513).is_none());
     }
 
     #[test]
