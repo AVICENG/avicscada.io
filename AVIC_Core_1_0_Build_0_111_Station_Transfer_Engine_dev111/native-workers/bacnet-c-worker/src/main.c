@@ -352,11 +352,166 @@ static int valid_bacnet_discover_keys(json_t *payload) {
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
 
+/* Niagara Device Manager enriches each I-Am with individual Device-object
+ * ReadProperty requests. Keep these reads inside the one C protocol worker;
+ * failed optional properties do not discard an otherwise valid I-Am result. */
+static json_t *read_discovery_property(
+    const discovery_entry_t *entry,
+    uint32_t property_id,
+    BACNET_ARRAY_INDEX array_index,
+    unsigned timeout_ms)
+{
+    if (!entry || entry->device_instance > BACNET_MAX_INSTANCE ||
+        entry->source.mac_len == 0u || timeout_ms < 100u || timeout_ms > 30000u) {
+        return NULL;
+    }
+
+    read_target = entry->source;
+    read_state = 0;
+    read_data_length = 0;
+    read_invoke_id = 0;
+    expected_object_type = OBJECT_DEVICE;
+    expected_object_instance = entry->device_instance;
+    expected_property_id = property_id;
+    expected_array_index = (uint32_t)array_index;
+    read_error_class = read_error_code = read_abort_reason = read_reject_reason = 0;
+
+    address_add(entry->device_instance,
+        entry->max_apdu ? entry->max_apdu : MAX_APDU, &entry->source);
+    address_set_device_TTL(entry->device_instance, 0u, true);
+    read_invoke_id = Send_Read_Property_Request(
+        entry->device_instance, OBJECT_DEVICE, entry->device_instance,
+        (BACNET_PROPERTY_ID)property_id, array_index);
+    if (!read_invoke_id) return NULL;
+
+    uint64_t start_ms = 0, previous_ms = 0, now_ms = 0;
+    uint64_t maintenance_ms = 0;
+    if (!monotonic_milliseconds(&start_ms)) {
+        read_state = -6;
+    } else {
+        previous_ms = start_ms;
+        while (read_state == 0) {
+            if (!monotonic_milliseconds(&now_ms) ||
+                now_ms < start_ms || now_ms < previous_ms) {
+                read_state = -6;
+                break;
+            }
+            uint64_t elapsed = now_ms - start_ms;
+            if (elapsed >= (uint64_t)timeout_ms) break;
+            uint64_t remaining = (uint64_t)timeout_ms - elapsed;
+            uint16_t receive_timeout =
+                (uint16_t)(remaining < 100u ? remaining : 100u);
+            BACNET_ADDRESS source = {0};
+            uint8_t rx[MAX_MPDU] = {0};
+            uint16_t received =
+                datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+            if (received > 0) npdu_handler(&source, rx, received);
+            if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
+                read_state = -6;
+                break;
+            }
+            uint64_t delta_ms = now_ms - previous_ms;
+            tsm_timer_milliseconds(
+                (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+            maintenance_ms += delta_ms;
+            while (maintenance_ms >= 1000u) {
+                datalink_maintenance_timer(1u);
+                maintenance_ms -= 1000u;
+            }
+            previous_ms = now_ms;
+            if (tsm_invoke_id_failed(read_invoke_id) && read_state == 0) {
+                read_state = -5;
+            }
+        }
+    }
+
+    json_t *decoded = read_state == 1
+        ? avic_bacnet_decode_application_value(read_data, read_data_length)
+        : NULL;
+    if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) {
+        tsm_free_invoke_id(read_invoke_id);
+    }
+    read_invoke_id = 0;
+    read_state = 0;
+    return decoded;
+}
+
+static int add_discovery_evidence(
+    json_t *evidence,
+    const char *id,
+    const char *field,
+    const char *source,
+    const json_t *typed_value)
+{
+    if (!evidence || !id || !field || !source || !json_is_object(typed_value)) {
+        return 0;
+    }
+    json_t *value = json_object_get((json_t *)typed_value, "value");
+    char *serialized = NULL;
+    const char *text_value = NULL;
+    if (json_is_string(value)) {
+        text_value = json_string_value(value);
+    } else {
+        serialized = json_dumps(value, JSON_COMPACT | JSON_ENSURE_ASCII);
+        text_value = serialized;
+    }
+    if (!text_value || !*text_value) {
+        free(serialized);
+        return 1; /* A successful read with an empty value is not identity evidence. */
+    }
+    char evidence_id[96];
+    int written = snprintf(evidence_id, sizeof(evidence_id), "bacnet.%s.%s", id, source);
+    if (written < 0 || (size_t)written >= sizeof(evidence_id)) {
+        free(serialized);
+        return 0;
+    }
+    json_t *item = json_pack("{s:s,s:s,s:s,s:s}",
+        "id", evidence_id, "field", field, "value", text_value, "source", source);
+    free(serialized);
+    if (!item) return 0;
+    int ok = json_array_append_new(evidence, item) == 0;
+    return ok;
+}
+
+static json_t *discover_device_properties(
+    const discovery_entry_t *entry,
+    unsigned timeout_ms)
+{
+    static const struct {
+        const char *key;
+        uint32_t property_id;
+        BACNET_ARRAY_INDEX array_index;
+    } requested[] = {
+        { "object_name", 77u, BACNET_ARRAY_ALL },
+        { "object_list_count", 76u, 0u },
+        { "protocol_services_supported", 97u, BACNET_ARRAY_ALL },
+        { "vendor_name", 121u, BACNET_ARRAY_ALL },
+        { "model_name", 70u, BACNET_ARRAY_ALL },
+        { "firmware_revision", 44u, BACNET_ARRAY_ALL },
+        { "application_software_version", 12u, BACNET_ARRAY_ALL }
+    };
+    json_t *properties = json_object();
+    if (!properties) return NULL;
+    for (size_t i = 0; i < sizeof(requested) / sizeof(requested[0]); ++i) {
+        json_t *value = read_discovery_property(
+            entry, requested[i].property_id, requested[i].array_index, timeout_ms);
+        if (value) {
+            if (json_object_set_new(properties, requested[i].key, value) != 0) {
+                json_decref(value);
+                json_decref(properties);
+                return NULL;
+            }
+        }
+    }
+    return properties;
+}
+
 static json_t *make_bacnet_discovery_observation(
     const worker_t *w,
     const discovery_entry_t *entry,
     const char *protocol_address,
-    uint64_t observed_at_unix_ms)
+    uint64_t observed_at_unix_ms,
+    const json_t *properties)
 {
     char observation_id[37];
     char vendor_value[16];
@@ -384,6 +539,28 @@ static json_t *make_bacnet_discovery_observation(
             json_string("bacnet.i_am")) == 0;
     if (ok) ok = json_array_append(evidence, vendor_evidence) == 0;
     json_decref(vendor_evidence);
+
+    static const struct {
+        const char *key;
+        const char *id;
+        const char *field;
+    } evidence_fields[] = {
+        { "object_name", "object_name", "object_name" },
+        { "object_list_count", "object_list_count", "object_list_count" },
+        { "protocol_services_supported", "protocol_services_supported", "protocol_services_supported" },
+        { "vendor_name", "vendor_name", "manufacturer" },
+        { "model_name", "model_name", "model" },
+        { "firmware_revision", "firmware_revision", "firmware" },
+        { "application_software_version", "application_software_version", "application_software_version" }
+    };
+    for (size_t i = 0; ok && properties &&
+         i < sizeof(evidence_fields) / sizeof(evidence_fields[0]); ++i) {
+        json_t *typed_value = json_object_get((json_t *)properties, evidence_fields[i].key);
+        if (typed_value) {
+            ok = add_discovery_evidence(evidence, evidence_fields[i].id,
+                evidence_fields[i].field, "bacnet.read_property", typed_value);
+        }
+    }
 
     if (ok) {
         ok =
@@ -488,6 +665,8 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
             snprintf(mac_hex + j * 2u, sizeof(mac_hex) - j * 2u, "%02X", entry->source.mac[j]);
         for (unsigned j = 0; j < entry->source.len && j < MAX_MAC_LEN; ++j)
             snprintf(adr_hex + j * 2u, sizeof(adr_hex) - j * 2u, "%02X", entry->source.adr[j]);
+        json_t *properties = discover_device_properties(entry,
+            (unsigned)timeout);
         json_t *device = json_pack("{s:i,s:i,s:i,s:i,s:i,s:s,s:i,s:s,s:b}",
             "device_instance", (int)entry->device_instance,
             "max_apdu", (int)entry->max_apdu,
@@ -498,6 +677,10 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
             "source_mac_length", (int)entry->source.mac_len,
             "source_address_hex", adr_hex,
             "address_conflict", entry->address_conflict != 0);
+        if (device && properties) {
+            json_object_set(device, "properties", properties);
+        }
+        if (properties) json_decref(properties);
         if (!device || json_array_append_new(devices, device) != 0) {
             if (device) json_decref(device);
             json_decref(devices);
@@ -529,7 +712,9 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
                 "BACnet/IP discovery source address or wall-clock timestamp is invalid");
         }
         json_t *observation = make_bacnet_discovery_observation(
-            w, entry, protocol_address, (uint64_t)observed_seconds * 1000u);
+            w, entry, protocol_address, (uint64_t)observed_seconds * 1000u,
+            json_array_get(devices, json_array_size(devices) - 1) ?
+                json_object_get(json_array_get(devices, json_array_size(devices) - 1), "properties") : NULL);
         if (!observation || json_array_append(observations, observation) != 0) {
             if (observation) json_decref(observation);
             json_decref(devices);
