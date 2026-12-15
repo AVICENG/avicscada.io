@@ -522,6 +522,7 @@ pub struct HistoryReadRangePage {
     pub first_sequence: u32,
     pub item_count: u32,
     pub more_items: bool,
+    pub includes_last_item: bool,
 }
 
 impl HistoryReadRangeRequest {
@@ -552,7 +553,7 @@ impl HistoryReadRangeRequest {
 
     pub fn next_page(self, page: HistoryReadRangePage) -> Option<Self> {
         if page.item_count == 0 || page.item_count > u32::from(self.count)
-            || page.first_sequence != self.first_sequence || !page.more_items
+            || page.first_sequence != self.first_sequence\n            || !(page.more_items || !page.includes_last_item)
         {
             return None;
         }
