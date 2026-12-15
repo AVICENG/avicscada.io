@@ -215,6 +215,6 @@ int main(void)
         fprintf(stderr, "bacnet_value_codec_failures=%d\n", failures);
         return 1;
     }
-    puts("bacnet_value_codec=passed types=13 malformed_rejected=2");
+    puts("bacnet_value_codec=passed types=13 malformed_rejected=2 application_sequences=1");
     return 0;
 }
