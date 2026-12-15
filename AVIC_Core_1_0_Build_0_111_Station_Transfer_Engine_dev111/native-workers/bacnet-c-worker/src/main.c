@@ -548,22 +548,26 @@ static int valid_bacnet_discover_keys(json_t *payload) {
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
 
-/* Niagara Device Manager enriches each I-Am with individual Device-object
- * ReadProperty requests. Keep these reads inside the one C protocol worker;
- * failed optional properties do not discard an otherwise valid I-Am result. */
-static json_t *read_object_property(
+/* Perform a ReadProperty and preserve raw application bytes separately from
+ * value decoding. Niagara's Priority_Array check only tests whether the
+ * property read succeeds; it does not require decoding the returned array. */
+static int read_object_property_raw(
     const discovery_entry_t *entry,
     uint32_t object_type,
     uint32_t object_instance,
     uint32_t property_id,
     BACNET_ARRAY_INDEX array_index,
-    unsigned timeout_ms)
+    unsigned timeout_ms,
+    uint8_t *raw_output,
+    size_t raw_capacity,
+    size_t *raw_length)
 {
-    if (!entry || entry->device_instance > BACNET_MAX_INSTANCE ||
+    if (raw_length) *raw_length = 0u;
+    if (!entry || !raw_output || !raw_length ||
+        entry->device_instance > BACNET_MAX_INSTANCE ||
         entry->source.mac_len != 6u || timeout_ms < 100u || timeout_ms > 30000u) {
-        return NULL;
+        return 0;
     }
-
     read_target = entry->source;
     read_state = 0;
     read_data_length = 0;
@@ -573,14 +577,13 @@ static json_t *read_object_property(
     expected_property_id = property_id;
     expected_array_index = (uint32_t)array_index;
     read_error_class = read_error_code = read_abort_reason = read_reject_reason = 0;
-
     address_add(entry->device_instance,
         entry->max_apdu ? entry->max_apdu : MAX_APDU, &entry->source);
     address_set_device_TTL(entry->device_instance, 0u, true);
     read_invoke_id = Send_Read_Property_Request(
         entry->device_instance, (BACNET_OBJECT_TYPE)object_type, object_instance,
         (BACNET_PROPERTY_ID)property_id, array_index);
-    if (!read_invoke_id) return NULL;
+    if (!read_invoke_id) return 0;
 
     uint64_t start_ms = 0, previous_ms = 0, now_ms = 0;
     uint64_t maintenance_ms = 0;
@@ -622,16 +625,34 @@ static json_t *read_object_property(
             }
         }
     }
-
-    json_t *decoded = read_state == 1
-        ? avic_bacnet_decode_application_value_or_sequence(read_data, read_data_length)
-        : NULL;
+    int success = read_state == 1 && read_data_length > 0u &&
+        read_data_length <= raw_capacity;
+    if (success) {
+        memcpy(raw_output, read_data, read_data_length);
+        *raw_length = read_data_length;
+    }
     if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) {
         tsm_free_invoke_id(read_invoke_id);
     }
     read_invoke_id = 0;
     read_state = 0;
-    return decoded;
+    return success;
+}
+
+static json_t *read_object_property(
+    const discovery_entry_t *entry,
+    uint32_t object_type,
+    uint32_t object_instance,
+    uint32_t property_id,
+    BACNET_ARRAY_INDEX array_index,
+    unsigned timeout_ms)
+{
+    uint8_t raw[MAX_VALUE_BYTES];
+    size_t raw_length = 0u;
+    if (!read_object_property_raw(entry, object_type, object_instance,
+            property_id, array_index, timeout_ms,
+            raw, sizeof(raw), &raw_length)) return NULL;
+    return avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
 }
 
 /* Niagara Device Manager reads properties from the remote Device object. */
@@ -2123,10 +2144,11 @@ static json_t *do_check_point_priority_array(
     json_t *error = NULL;
     if (!resolve_point_target(w, payload, kind, &entry,
             &object_type, &object_instance, &timeout_ms, &error)) return error;
-    json_t *value = read_object_property(entry, object_type,
-        object_instance, 87u, BACNET_ARRAY_ALL, timeout_ms);
-    int supported = value != NULL;
-    if (value) json_decref(value);
+    uint8_t raw[MAX_VALUE_BYTES];
+    size_t raw_length = 0u;
+    int supported = read_object_property_raw(entry, object_type,
+        object_instance, 87u, BACNET_ARRAY_ALL, timeout_ms,
+        raw, sizeof(raw), &raw_length);
     json_t *result = json_pack("{s:i,s:I,s:i,s:b,s:s}",
         "object_type", (int)object_type,
         "object_instance", (json_int_t)object_instance,
