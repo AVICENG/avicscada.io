@@ -1736,7 +1736,6 @@ fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
     Ok(())
 }
 
-
 fn validate_bacnet_point_probe(
     device_instance: u64,
     timeout_ms: u64,
@@ -2739,7 +2738,6 @@ mod tests {
             Err(HostControlError::InvalidPayload)
         );
     }
-
 
     #[test]
     fn v2_bacnet_point_manager_commands_accept_only_bounded_targets() {
