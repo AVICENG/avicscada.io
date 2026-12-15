@@ -944,40 +944,76 @@ mod tests {
     #[test]
     fn schedule_export_write_plan_matches_niagara_property_and_array_order() {
         let weekly = schedule_export_write_plan(17, 4, true, false, false, 2).unwrap();
-        assert_eq!(weekly[0], ScheduleExportWrite {
-            property_id: 174,
-            array_index: None,
-        });
+        assert_eq!(
+            weekly[0],
+            ScheduleExportWrite {
+                property_id: 174,
+                array_index: None,
+            }
+        );
         assert_eq!(
             weekly[1..8],
             [
-                ScheduleExportWrite { property_id: 123, array_index: Some(1) },
-                ScheduleExportWrite { property_id: 123, array_index: Some(2) },
-                ScheduleExportWrite { property_id: 123, array_index: Some(3) },
-                ScheduleExportWrite { property_id: 123, array_index: Some(4) },
-                ScheduleExportWrite { property_id: 123, array_index: Some(5) },
-                ScheduleExportWrite { property_id: 123, array_index: Some(6) },
-                ScheduleExportWrite { property_id: 123, array_index: Some(7) },
+                ScheduleExportWrite {
+                    property_id: 123,
+                    array_index: Some(1),
+                },
+                ScheduleExportWrite {
+                    property_id: 123,
+                    array_index: Some(2),
+                },
+                ScheduleExportWrite {
+                    property_id: 123,
+                    array_index: Some(3),
+                },
+                ScheduleExportWrite {
+                    property_id: 123,
+                    array_index: Some(4),
+                },
+                ScheduleExportWrite {
+                    property_id: 123,
+                    array_index: Some(5),
+                },
+                ScheduleExportWrite {
+                    property_id: 123,
+                    array_index: Some(6),
+                },
+                ScheduleExportWrite {
+                    property_id: 123,
+                    array_index: Some(7),
+                },
             ]
         );
-        assert_eq!(weekly[8], ScheduleExportWrite {
-            property_id: 38,
-            array_index: Some(0),
-        });
-        assert_eq!(weekly[9], ScheduleExportWrite {
-            property_id: 38,
-            array_index: Some(1),
-        });
-        assert_eq!(weekly[10], ScheduleExportWrite {
-            property_id: 38,
-            array_index: Some(2),
-        });
+        assert_eq!(
+            weekly[8],
+            ScheduleExportWrite {
+                property_id: 38,
+                array_index: Some(0),
+            }
+        );
+        assert_eq!(
+            weekly[9],
+            ScheduleExportWrite {
+                property_id: 38,
+                array_index: Some(1),
+            }
+        );
+        assert_eq!(
+            weekly[10],
+            ScheduleExportWrite {
+                property_id: 38,
+                array_index: Some(2),
+            }
+        );
 
         let calendar = schedule_export_write_plan(6, 4, false, true, true, 0).unwrap();
-        assert_eq!(calendar, vec![ScheduleExportWrite {
-            property_id: 23,
-            array_index: None,
-        }]);
+        assert_eq!(
+            calendar,
+            vec![ScheduleExportWrite {
+                property_id: 23,
+                array_index: None,
+            }]
+        );
         assert!(schedule_export_write_plan(2, 4, true, true, true, 0).is_none());
         assert!(schedule_export_write_plan(17, 4, true, true, false, 513).is_none());
     }
