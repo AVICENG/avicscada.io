@@ -389,7 +389,7 @@ impl TreeIndex {
             for descriptor in manager_descriptors_for(BacnetManagerOwner::BacnetNetwork) {
                 let (slug, label) = bacnet_manager_tree_identity(descriptor.id);
                 self.add(make_node(
-                    format!("{network_id}/manager/bacnet-{slug}"),
+                    format!("{network_id}/manager/bacnet-device-manager"),
                     Some(network_id.clone()),
                     TreeNodeKind::BacnetManager,
                     label.into(),
