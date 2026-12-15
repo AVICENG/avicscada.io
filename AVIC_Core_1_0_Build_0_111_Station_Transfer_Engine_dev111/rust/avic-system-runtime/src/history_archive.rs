@@ -250,12 +250,15 @@ impl HistoryArchiveFileStore {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
         }
         let mut file = options.open(&path)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            if file.metadata()?.file_type().is_symlink() {
+                return Err(HistoryArchiveError::Security("archive must not be a symlink"));
+            }
             let mode = file.metadata()?.permissions().mode() & 0o777;
             if mode & 0o077 != 0 {
                 return Err(HistoryArchiveError::Security("archive permissions must be 0600"));
@@ -389,7 +392,7 @@ impl HistoryArchiveFileStore {
             }
             self.file_bytes = next_len;
             for (key, record) in pending {
-                self.records.insert(key, record.clone());
+                self.records.insert(key, (*record).clone());
             }
         }
         Ok(appended_count)
