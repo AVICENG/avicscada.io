@@ -882,8 +882,7 @@ mod tests {
     fn bacnet_device_manager_is_projected_under_its_network_from_manifest_protocol() {
         let project = project_fixture();
         let station = station_fixture();
-        let network_id =
-            "application/scada-a/station/station-a/networks/network/network-a";
+        let network_id = "application/scada-a/station/station-a/networks/network/network-a";
         let children = children_with_station_resources(
             &project,
             std::slice::from_ref(&station),
