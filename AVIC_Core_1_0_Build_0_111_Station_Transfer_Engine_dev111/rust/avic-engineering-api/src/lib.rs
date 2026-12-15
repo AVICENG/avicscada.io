@@ -26,6 +26,7 @@ use avic_system_runtime::{
     station_control_service::{StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
     station_runtime::{PointQuality, StationRuntimeState},
     station_runtime_node::StationRuntimeNode,
+    history_archive::{HistoryArchiveFileStore, HistoryArchiveRecord},
 };
 use axum::{
     body::Body,
@@ -1323,6 +1324,15 @@ async fn discover_bacnet_point_array_elements(
     }
 }
 
+fn history_archive_component(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len() * 2);
+    for byte in value.as_bytes() {
+        use std::fmt::Write as _;
+        let _ = write!(encoded, "{byte:02x}");
+    }
+    encoded
+}
+
 async fn import_bacnet_history(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
@@ -1401,6 +1411,83 @@ async fn import_bacnet_history(
                 "timeout_ms": 10000
             }),
         )?;
+        let generation = result
+            .get("runtime_generation")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|value| *value > 0)
+            .ok_or(ApiError::Unavailable)?;
+        let worker_payload = result
+            .get("result")
+            .and_then(serde_json::Value::as_object)
+            .ok_or(ApiError::Unavailable)?;
+        let worker_records = worker_payload
+            .get("records")
+            .and_then(serde_json::Value::as_array)
+            .ok_or(ApiError::Unavailable)?;
+        if worker_records.len() > usize::from(request.count) {
+            return Err(ApiError::Unavailable);
+        }
+        let mut archive_records = Vec::with_capacity(worker_records.len());
+        for item in worker_records {
+            let sequence = item
+                .get("sequence")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .filter(|value| *value > 0)
+                .ok_or(ApiError::Unavailable)?;
+            let datum_tag = item
+                .get("datum_tag")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u8::try_from(value).ok())
+                .filter(|value| *value <= 10)
+                .ok_or(ApiError::Unavailable)?;
+            let status_flags = item
+                .get("status_flags")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .ok_or(ApiError::Unavailable)?;
+            archive_records.push(HistoryArchiveRecord {
+                project_id: project_id.clone(),
+                application_id: application_id.clone(),
+                station_id: station_id.clone(),
+                driver_id: driver_id.clone(),
+                runtime_generation: generation,
+                device_instance: request.device_instance,
+                object_type: request.object_type,
+                object_instance: request.object_instance,
+                sequence,
+                datum_tag,
+                status_flags,
+                timestamp: item
+                    .get("timestamp")
+                    .filter(|value| value.is_object())
+                    .cloned()
+                    .ok_or(ApiError::Unavailable)?,
+                value: item.get("value").cloned().ok_or(ApiError::Unavailable)?,
+            });
+        }
+        let archive_root = store.root_dir().join("station-history");
+        let archive_path = archive_root
+            .join(format!("{}.jsonl", history_archive_component(&project_id)))
+            .with_file_name(format!(
+                "{}-{}-{}-{}.jsonl",
+                history_archive_component(&project_id),
+                history_archive_component(&application_id),
+                history_archive_component(&station_id),
+                history_archive_component(&driver_id)
+            ));
+        let (mut archive, _) = HistoryArchiveFileStore::open(
+            archive_path,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
+        )
+        .map_err(|_| ApiError::Internal)?;
+        let appended = archive
+            .append_page(&archive_records)
+            .map_err(|_| ApiError::Internal)?;
+        let archive_count = archive.record_count();
         Ok::<_, ApiError>(serde_json::json!({
             "project_id": project_id,
             "station_id": station_id,
@@ -1409,6 +1496,12 @@ async fn import_bacnet_history(
             "object_type": request.object_type,
             "object_instance": request.object_instance,
             "first_sequence": request.first_sequence,
+            "archive": {
+                "appended_records": appended,
+                "total_records": archive_count,
+                "durable": true,
+                "runtime_generation": generation
+            },
             "worker": result
         }))
     });
