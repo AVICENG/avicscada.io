@@ -362,7 +362,7 @@ static json_t *read_discovery_property(
     unsigned timeout_ms)
 {
     if (!entry || entry->device_instance > BACNET_MAX_INSTANCE ||
-        entry->source.mac_len == 0u || timeout_ms < 100u || timeout_ms > 30000u) {
+        entry->source.mac_len != 6u || timeout_ms < 100u || timeout_ms > 30000u) {
         return NULL;
     }
 
@@ -685,8 +685,8 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
             snprintf(mac_hex + j * 2u, sizeof(mac_hex) - j * 2u, "%02X", entry->source.mac[j]);
         for (unsigned j = 0; j < entry->source.len && j < MAX_MAC_LEN; ++j)
             snprintf(adr_hex + j * 2u, sizeof(adr_hex) - j * 2u, "%02X", entry->source.adr[j]);
-        json_t *properties = discover_device_properties(entry,
-            (unsigned)timeout);
+        json_t *properties = entry->source.mac_len == 6u
+            ? discover_device_properties(entry, (unsigned)timeout) : NULL;
         json_t *device = json_pack("{s:i,s:i,s:i,s:i,s:i,s:s,s:i,s:s,s:b}",
             "device_instance", (int)entry->device_instance,
             "max_apdu", (int)entry->max_apdu,
