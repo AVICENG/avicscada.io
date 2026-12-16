@@ -2513,6 +2513,11 @@ impl NiagaraPollScheduler {
         *queue = lists;
         *cursor = 0;
         *next = 0;
+        match frequency {
+            NiagaraPollFrequency::Fast => self.fast_last_poll_duration_ms = 0,
+            NiagaraPollFrequency::Normal => self.normal_last_poll_duration_ms = 0,
+            NiagaraPollFrequency::Slow => self.slow_last_poll_duration_ms = 0,
+        }
     }
 
     /// Niagara pollNow() pushes onto a priority stack; DIBS is LIFO.
@@ -2686,6 +2691,19 @@ mod niagara_poll_scheduler_contract_tests {
         assert!(scheduler.poll_due(899).is_empty());
         let third = scheduler.poll_due(900);
         assert_eq!(third[0].1.device_instance, 1);
+    }
+
+    #[test]
+    fn scheduler_spacing_subtracts_measured_poll_duration_and_keeps_five_ms_lookahead() {
+        let mut scheduler = NiagaraPollScheduler::default();
+        scheduler.replace_bucket(NiagaraPollFrequency::Fast, vec![list(1, 1, "fast")]);
+        assert_eq!(scheduler.poll_due(0).len(), 1);
+        scheduler.record_poll_duration(NiagaraPollFrequency::Fast, 100);
+        assert!(scheduler.poll_due(994).is_empty());
+        assert_eq!(scheduler.poll_due(995).len(), 1);
+        scheduler.record_poll_duration(NiagaraPollFrequency::Fast, 100);
+        assert!(scheduler.poll_due(1_894).is_empty());
+        assert_eq!(scheduler.poll_due(1_895).len(), 1);
     }
 
     #[test]
