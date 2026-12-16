@@ -477,9 +477,18 @@ struct BacnetHistoryReferenceTime {
 
 impl BacnetHistoryReferenceTime {
     fn is_valid(self) -> bool {
+        let leap_year = self.year % 4 == 0
+            && (self.year % 100 != 0 || self.year % 400 == 0);
+        let max_day = match self.month {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 if leap_year => 29,
+            2 => 28,
+            _ => 0,
+        };
         (1900..=2155).contains(&self.year)
-            && (1..=12).contains(&self.month)
-            && (1..=31).contains(&self.day)
+            && self.day >= 1
+            && self.day <= max_day
             && self.hour <= 23
             && self.minute <= 59
             && self.second <= 59
@@ -3028,7 +3037,29 @@ mod tests {
         let parsed_time: BacnetHistoryImportCommand =
             serde_json::from_value(time_request).expect("valid reference-time import request");
         assert_eq!(parsed_time.range_mode.as_deref(), Some("time"));
-        assert!(parsed_time.reference_time.is_some_and(BacnetHistoryReferenceTime::is_valid));
+        assert!(parsed_time
+            .reference_time
+            .is_some_and(BacnetHistoryReferenceTime::is_valid));
+        assert!(BacnetHistoryReferenceTime {
+            year: 2024,
+            month: 2,
+            day: 29,
+            hour: 23,
+            minute: 59,
+            second: 59,
+            hundredths: 99,
+        }
+        .is_valid());
+        assert!(!BacnetHistoryReferenceTime {
+            year: 2026,
+            month: 2,
+            day: 29,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            hundredths: 0,
+        }
+        .is_valid());
 
         let mut extra = request;
         extra["priority"] = serde_json::json!(8);
