@@ -120,6 +120,11 @@ int main(void) {
     f.state=AVIC_MSTP_MAC_NO_TOKEN;
     i=blank(); i.silence_ms=550;
     if (!ck("own_slot_starts_pfm",step(&f,&i,AVIC_MSTP_FSM_ACTION_SEND_POLL_FOR_MASTER,AVIC_MSTP_MAC_POLL_FOR_MASTER))) return 1;
+    f.state=AVIC_MSTP_MAC_NO_TOKEN;
+    i=blank(); i.silence_ms=561;
+    if (!ck("late_tick_does_not_miss_own_slot",
+        step(&f,&i,AVIC_MSTP_FSM_ACTION_SEND_POLL_FOR_MASTER,
+            AVIC_MSTP_MAC_POLL_FOR_MASTER))) return 1;
     if (!ck("null_rejected",!avic_mstp_fsm_step(NULL,&i,NULL))) return 1;
 
     f.state=AVIC_MSTP_MAC_POLL_FOR_MASTER;
