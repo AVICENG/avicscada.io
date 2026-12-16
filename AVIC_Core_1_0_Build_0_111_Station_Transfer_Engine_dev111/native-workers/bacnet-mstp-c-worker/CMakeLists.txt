@@ -6,6 +6,31 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
+# Use the same pinned Steve Karg BACnet Stack as the BACnet/IP Worker,
+# but compile only its MS/TP data link. The AVIC serial lease/HAL remains
+# the physical-port owner; upstream port integration is a separate adapter
+# step and must not open a second UART handle.
+include(FetchContent)
+set(BACNET_STACK_BUILD_APPS OFF CACHE BOOL "Disable upstream demo applications" FORCE)
+set(BAC_ROUTING OFF CACHE BOOL "Disable router-only address provider" FORCE)
+set(BACDL_BIP OFF CACHE BOOL "Disable BACnet/IP in the MS/TP Worker" FORCE)
+set(BACDL_BIP6 OFF CACHE BOOL "Disable BACnet/IPv6 in the MS/TP Worker" FORCE)
+set(BACDL_MSTP ON CACHE BOOL "Enable BACnet MS/TP" FORCE)
+set(BACDL_BSC OFF CACHE BOOL "Disable BACnet/SC until TLS design" FORCE)
+set(BACDL_ZIGBEE OFF CACHE BOOL "Disable Zigbee datalink" FORCE)
+set(BACDL_ETHERNET OFF CACHE BOOL "Disable raw Ethernet datalink" FORCE)
+set(BACDL_ARCNET OFF CACHE BOOL "Disable ARCNET datalink" FORCE)
+FetchContent_Declare(
+  bacnet_stack
+  GIT_REPOSITORY https://github.com/bacnet-stack/bacnet-stack.git
+  GIT_TAG 45f9831996f1a17504a790da91a4113f2974595c
+  GIT_SHALLOW FALSE
+)
+FetchContent_MakeAvailable(bacnet_stack)
+if(UNIX AND NOT APPLE AND TARGET bacnet-stack)
+  target_compile_definitions(bacnet-stack PRIVATE _DEFAULT_SOURCE)
+endif()
+
 add_library(avic_bacnet_mstp_config STATIC src/mstp_config.c)
 add_library(avic_bacnet_mstp_serial_hal STATIC src/mstp_serial_hal.c)
 target_include_directories(avic_bacnet_mstp_serial_hal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -29,7 +54,9 @@ target_include_directories(avic_bacnet_mstp_rx_fsm_bridge PUBLIC ${CMAKE_CURRENT
 target_include_directories(avic_bacnet_mstp_tx_action PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 add_executable(avic-bacnet-mstp-c-worker src/main.c)
-target_link_libraries(avic-bacnet-mstp-c-worker PRIVATE avic_bacnet_mstp_serial_hal)
+target_link_libraries(avic-bacnet-mstp-c-worker PRIVATE
+  avic_bacnet_mstp_serial_hal
+  bacnet-stack)
 
 if(MSVC)
   target_compile_options(avic_bacnet_mstp_config PRIVATE /W4 /WX)
@@ -134,7 +161,7 @@ endif()
 option(AVIC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 if(AVIC_ENABLE_SANITIZERS)
   if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    foreach(target avic_bacnet_mstp_config avic_bacnet_mstp_frame avic_bacnet_mstp_clock avic_bacnet_mstp_mac avic_bacnet_mstp_fsm avic_bacnet_mstp_rx_fsm_bridge avic_bacnet_mstp_tx_action avic-bacnet-mstp-c-worker)
+    foreach(target bacnet-stack avic_bacnet_mstp_config avic_bacnet_mstp_frame avic_bacnet_mstp_clock avic_bacnet_mstp_mac avic_bacnet_mstp_fsm avic_bacnet_mstp_rx_fsm_bridge avic_bacnet_mstp_tx_action avic-bacnet-mstp-c-worker)
       target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
       target_link_options(${target} PRIVATE -fsanitize=address,undefined)
     endforeach()
