@@ -470,6 +470,97 @@ try {
   }
   console.log("Niagara Trend Log ReadRange bounds: PASS (count 0/513 and non-TrendLog rejected)");
 
+  // The pinned BACnet Stack server initializes TrendLog-0 with 1,000
+  // retained records and Total_Record_Count=10,000. Read both properties
+  // from the live simulator instead of baking the ring-buffer cursor into
+  // this test.
+  response = await request("read", {
+    device_instance: 123,
+    object_type: 20,
+    object_instance: 0,
+    property_id: 145,
+    array_index: 4294967295,
+    timeout_ms: 10000
+  }, 16);
+  const totalRecordCount = response.payload?.typed_value?.value;
+  if (response.kind !== "read_result" || !Number.isInteger(totalRecordCount)
+      || totalRecordCount < 1) {
+    throw new Error("TrendLog Total_Record_Count read failed: " + JSON.stringify(response));
+  }
+
+  response = await request("read", {
+    device_instance: 123,
+    object_type: 20,
+    object_instance: 0,
+    property_id: 141,
+    array_index: 4294967295,
+    timeout_ms: 10000
+  }, 17);
+  const retainedRecordCount = response.payload?.typed_value?.value;
+  if (response.kind !== "read_result" || !Number.isInteger(retainedRecordCount)
+      || retainedRecordCount < 2 || retainedRecordCount > totalRecordCount) {
+    throw new Error("TrendLog Record_Count read failed: " + JSON.stringify(response));
+  }
+
+  const oldestRetainedSequence = totalRecordCount - retainedRecordCount + 1;
+  response = await request("read_history", {
+    device_instance: 123,
+    object_type: 20,
+    object_instance: 0,
+    first_sequence: oldestRetainedSequence,
+    count: 512,
+    timeout_ms: 10000
+  }, 18, 12000);
+  const firstHistoryPage = response.payload?.records;
+  const firstPageCount = response.payload?.item_count;
+  if (response.kind !== "history_read_result"
+      || response.payload?.first_sequence !== oldestRetainedSequence
+      || !Array.isArray(firstHistoryPage)
+      || !Number.isInteger(firstPageCount)
+      || firstPageCount !== firstHistoryPage.length
+      || firstPageCount < 1
+      || firstPageCount > 512
+      || firstHistoryPage.some((record, index) =>
+        record?.sequence !== oldestRetainedSequence + index
+        || record?.datum_tag !== 2
+        || typeof record?.value !== "number"
+        || !Number.isInteger(record?.timestamp?.year)
+        || !Number.isInteger(record?.timestamp?.month)
+        || !Number.isInteger(record?.timestamp?.day))) {
+    throw new Error("Live TrendLog ReadRange page decode failed: "
+      + JSON.stringify(response));
+  }
+  if (response.payload.more_items !== true) {
+    throw new Error("TrendLog simulator did not exercise a truncated ReadRange page");
+  }
+
+  const nextHistorySequence = oldestRetainedSequence + firstPageCount;
+  response = await request("read_history", {
+    device_instance: 123,
+    object_type: 20,
+    object_instance: 0,
+    first_sequence: nextHistorySequence,
+    count: 512,
+    timeout_ms: 10000
+  }, 19, 12000);
+  const secondHistoryPage = response.payload?.records;
+  if (response.kind !== "history_read_result"
+      || response.payload?.first_sequence !== nextHistorySequence
+      || !Array.isArray(secondHistoryPage)
+      || response.payload?.item_count !== secondHistoryPage.length
+      || secondHistoryPage.length < 1
+      || secondHistoryPage[0]?.sequence !== nextHistorySequence
+      || secondHistoryPage.some((record, index) =>
+        record?.sequence !== nextHistorySequence + index)
+      || firstHistoryPage.some((record) =>
+        secondHistoryPage.some((next) => next.sequence === record.sequence))) {
+    throw new Error("TrendLog continuation page was not contiguous and duplicate-free: "
+      + JSON.stringify(response));
+  }
+  console.log("BACnet TrendLog live ReadRange: PASS ("
+    + firstPageCount + "+" + secondHistoryPage.length
+    + " decoded records; APDU truncation and continuation verified)");
+
   // Expanded fail-closed matrix: malformed sequence/time references and unreviewed fields
   // must be rejected before any ReadRange APDU is sent.
   const invalidHistoryCases = [
@@ -518,7 +609,7 @@ try {
         first_sequence: 1, count: 10, timeout_ms: 10000, allow_partial: true }
     }
   ];
-  let invalidHistorySequence = 16;
+  let invalidHistorySequence = 20;
   for (const testCase of invalidHistoryCases) {
     response = await request("read_history", testCase.payload, invalidHistorySequence++);
     if (response.kind !== "history_read_error"
