@@ -1668,6 +1668,7 @@ mod tests {
             source_driver_id: "driver-1".into(),
             protocol: ProtocolId("modbus".into()),
             protocol_address: "127.0.0.1:5020/unit/1".into(),
+            port_id: None,
             origin: crate::station_model::DeviceOrigin::Unknown,
             observed_at_unix_ms: 1_800_000_000_000,
             confidence_basis_points: 10_000,
