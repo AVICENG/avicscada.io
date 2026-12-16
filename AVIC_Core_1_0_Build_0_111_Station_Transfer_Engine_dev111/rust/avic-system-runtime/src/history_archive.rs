@@ -400,10 +400,20 @@ impl HistoryArchiveFileStore {
                 ) {
                     return Err(HistoryArchiveError::ArchiveIdentityMismatch);
                 }
-                if records.insert(record.key(), record.clone()).is_some() {
-                    return Err(HistoryArchiveError::CorruptRecord { line: line_number });
+                let key = record.key();
+                match records.get(&key) {
+                    Some(existing) if same_history_sample(existing, &record) => {
+                        // Older archive versions included runtime_generation in
+                        // the key. Collapse an identical replay during recovery.
+                    }
+                    Some(_) => {
+                        return Err(HistoryArchiveError::CorruptRecord { line: line_number });
+                    }
+                    None => {
+                        records.insert(key, record.clone());
+                        ordered_records.push(record);
+                    }
                 }
-                ordered_records.push(record);
                 if records.len() > HISTORY_ARCHIVE_MAX_RECORDS {
                     return Err(HistoryArchiveError::RecordLimitExceeded);
                 }
@@ -694,12 +704,31 @@ mod tests {
         assert_eq!(store.record_count(), 1);
         assert_eq!(store.read_records(1)[0].runtime_generation, 9);
 
+        let mut conflicting_replay = original.clone();
+        conflicting_replay.runtime_generation = 10;
+        conflicting_replay.value = serde_json::json!(99);
+        assert_eq!(
+            store.append_page(&[conflicting_replay]),
+            Err(HistoryArchiveError::ConflictingDuplicate { sequence: 17 })
+        );
+
         let mut wrapped_sequence_sample = original;
         wrapped_sequence_sample.timestamp["second"] = serde_json::json!(1);
         wrapped_sequence_sample.runtime_generation = 10;
         assert_eq!(store.append_page(&[wrapped_sequence_sample]).unwrap(), 1);
         assert_eq!(store.record_count(), 2);
 
+        drop(store);
+        let (store, recovery) = HistoryArchiveFileStore::open(
+            &path,
+            "project-a",
+            "application-a",
+            "station-a",
+            "driver-bacnet",
+        )
+        .unwrap();
+        assert_eq!(recovery.record_count, 2);
+        assert_eq!(store.record_count(), 2);
         drop(store);
         let _ = fs::remove_file(path);
     }
