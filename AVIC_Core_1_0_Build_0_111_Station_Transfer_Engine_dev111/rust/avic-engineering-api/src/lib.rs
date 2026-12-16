@@ -1609,20 +1609,16 @@ async fn import_bacnet_history(
                     bacnet_history_unsigned_property(&read_history_metadata(145)?, 145)?;
                 let fresh_count =
                     bacnet_history_unsigned_property(&read_history_metadata(141)?, 141)?;
-                let last_sequence = if next_sequence == 1 {
-                    u32::MAX
-                } else {
-                    next_sequence - 1
-                };
-                match bacnet_history_reconcile_next_sequence(
+                match bacnet_history_check_continuation_window(
                     next_sequence,
-                    Some(last_sequence),
                     fresh_total,
                     fresh_count,
                 ) {
-                    Some(reconciled) if reconciled == next_sequence => {}
-                    Some(_) => return Err(ApiError::Unavailable),
-                    None => {
+                    BacnetHistoryContinuation::Continue => {}
+                    BacnetHistoryContinuation::CursorExpired => {
+                        return Err(ApiError::Unavailable);
+                    }
+                    BacnetHistoryContinuation::Complete => {
                         total_record_count = Some(fresh_total);
                         record_count = Some(fresh_count);
                         has_more_pages = false;
@@ -2668,6 +2664,35 @@ fn bacnet_history_reconcile_next_sequence(
     Some(next)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BacnetHistoryContinuation {
+    Continue,
+    Complete,
+    CursorExpired,
+}
+
+fn bacnet_history_check_continuation_window(
+    next_sequence: u32,
+    total_record_count: u32,
+    record_count: u32,
+) -> BacnetHistoryContinuation {
+    let last_sequence = if next_sequence == 1 {
+        u32::MAX
+    } else {
+        next_sequence - 1
+    };
+    match bacnet_history_reconcile_next_sequence(
+        next_sequence,
+        Some(last_sequence),
+        total_record_count,
+        record_count,
+    ) {
+        Some(reconciled) if reconciled == next_sequence => BacnetHistoryContinuation::Continue,
+        Some(_) => BacnetHistoryContinuation::CursorExpired,
+        None => BacnetHistoryContinuation::Complete,
+    }
+}
+
 fn bacnet_history_unsigned_property(
     response: &serde_json::Value,
     property_id: u32,
@@ -3460,6 +3485,32 @@ mod tests {
             }
         });
         assert!(bacnet_history_reference_time_from_record(&wildcard).is_none());
+    }
+
+    #[test]
+    fn bacnet_history_continuation_revalidates_retention_window_before_next_page() {
+        // A cursor still inside the refreshed retained range may continue.
+        assert_eq!(
+            bacnet_history_check_continuation_window(81, 100, 20),
+            BacnetHistoryContinuation::Continue
+        );
+        // If the ring advances and overwrites the next requested sequence,
+        // abort the entire in-memory import instead of archiving a gap.
+        assert_eq!(
+            bacnet_history_check_continuation_window(81, 120, 20),
+            BacnetHistoryContinuation::CursorExpired
+        );
+        // If the device has no further records, finish cleanly without
+        // issuing another ReadRange page.
+        assert_eq!(
+            bacnet_history_check_continuation_window(101, 100, 0),
+            BacnetHistoryContinuation::Complete
+        );
+        // Sequence rollover remains valid when the retained window wraps.
+        assert_eq!(
+            bacnet_history_check_continuation_window(u32::MAX, 2, 5),
+            BacnetHistoryContinuation::Continue
+        );
     }
 
     #[test]
