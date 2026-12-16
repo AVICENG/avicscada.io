@@ -162,7 +162,9 @@ bool avic_mstp_fsm_step(
         break;
 
     case AVIC_MSTP_MAC_WAIT_FOR_REPLY:
-        if (i->silence_ms >= f->timing.reply_timeout_ms) {
+        /* Treply_timeout is measured from the transmitted request, not from
+           the most recent unrelated octet received on the trunk. */
+        if (i->request_elapsed_ms >= f->timing.reply_timeout_ms) {
             f->frame_count = f->timing.max_info_frames;
             move(f, o, AVIC_MSTP_MAC_DONE_WITH_TOKEN,
                  AVIC_MSTP_FSM_ACTION_REQUEST_FAILED);
