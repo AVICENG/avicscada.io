@@ -3747,7 +3747,7 @@ mod tests {
                     }
                     let timestamp = |second| {
                         serde_json::json!({
-                            "year": 2026, "month": 12, "day": 16,
+                            "year": 2026, "month": 12, "day": 16, "weekday": 3,
                             "hour": 8, "minute": 0, "second": second, "hundredths": 0
                         })
                     };
@@ -3798,6 +3798,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn bacnet_history_import_api_recovers_archive_and_resumes_after_router_restart() {
         let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
