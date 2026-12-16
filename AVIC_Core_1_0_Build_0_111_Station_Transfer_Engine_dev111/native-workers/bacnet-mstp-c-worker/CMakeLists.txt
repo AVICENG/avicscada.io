@@ -33,16 +33,12 @@ FetchContent_MakeAvailable(bacnet_stack)
 # single-thread dlmstp.c and supply the RS485 callbacks from the AVIC adapter.
 if(TARGET bacnet-stack)
   get_target_property(_bacnet_stack_sources bacnet-stack SOURCES)
-  foreach(_stock_port_source
-      "${bacnet_stack_SOURCE_DIR}/ports/linux/dlmstp.c"
-      "${bacnet_stack_SOURCE_DIR}/ports/linux/rs485.c"
-      "${bacnet_stack_SOURCE_DIR}/ports/linux/rs485.h"
-      "${bacnet_stack_SOURCE_DIR}/ports/linux/termios2.h"
-      "${bacnet_stack_SOURCE_DIR}/ports/win32/dlmstp.c"
-      "${bacnet_stack_SOURCE_DIR}/ports/win32/rs485.c"
-      "${bacnet_stack_SOURCE_DIR}/ports/win32/rs485.h")
-    list(REMOVE_ITEM _bacnet_stack_sources "${_stock_port_source}")
-  endforeach()
+  # Sources are generator expressions in upstream CMake, so filter by the
+  # resolved relative source path rather than trying to remove absolute paths.
+  list(FILTER _bacnet_stack_sources EXCLUDE REGEX
+    "ports/(linux|win32)/(dlmstp|rs485)\\.(c|h)$")
+  list(FILTER _bacnet_stack_sources EXCLUDE REGEX
+    "ports/linux/termios2\\.h$")
   set_property(TARGET bacnet-stack PROPERTY SOURCES "${_bacnet_stack_sources}")
   target_sources(bacnet-stack PRIVATE
     "${bacnet_stack_SOURCE_DIR}/src/bacnet/datalink/dlmstp.c")
