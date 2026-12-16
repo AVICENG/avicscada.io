@@ -130,10 +130,11 @@ BBacnetDeviceManager наследует общий BDeviceManager и созда�
 
 - C `read_history` принимает `range_mode=sequence|time`; для `time` формирует `RR_BY_TIME` и BACnet DateTime. В sequence-запросе допускается передать ReferenceTime как fallback anchor.
 - Rust Engineering API принимает необязательные `range_mode` и `reference_time`. Если ReferenceTime не задан, берёт timestamp последней импортированной записи этого TrendLog; если архива ещё нет или дата wildcard/невалидна — использует Niagara default UTC epoch (1970-01-01).
-- Если sequence-запрос возвращает именно `BACNET_REJECT` с `reject_reason=6`, Rust повторяет запрос один раз как `RR_BY_TIME` с тем же ReferenceTime. Другие Reject и Abort не запускают fallback. Ответ API отмечает `used_reference_time_fallback`.
-- C принимает ReferenceTime и в sequence-режиме, чтобы сохранить fallback anchor через Worker IPC.
+- Если sequence-запрос возвращает именно `BACNET_REJECT` с `reject_reason=6`, Rust повторяет запрос как `RR_BY_TIME` с тем же ReferenceTime. Другие Reject и Abort не запускают fallback. После fallback все следующие страницы текущего импорта идут по времени. Ответ API отмечает `used_reference_time_fallback`.
+- Rust продолжает ReadRange по `MoreItems || !IncludesLastItem`, обновляет sequence с циклическим переходом 1..UINT32_MAX и ReferenceTime по timestamp последней записи. Повтор идентичного ACK останавливает цикл, чтобы не зациклиться.
+- За один API вызов выполняется не более трёх страниц; если устройство сообщает, что данные продолжаются, ответ возвращает `has_more_pages`, `next_first_sequence` и `next_reference_time`. Все страницы должны иметь одну runtime generation; архивное продвижение выполняется после проверки и сбора страниц.
 
-Оставшиеся отличия от Niagara: `alwaysRequestByReferenceTime` пока не сохраняется как постоянная настройка объекта между отдельными запусками импорта; pagination нескольких ReadRange ACK, обновление ReferenceTime после каждой страницы и защита от duplicate ACK ещё не объединены в один end-to-end import loop. Текущая команда выполняет один ReadRange запрос (плюс максимум один fallback), а не весь цикл Niagara. Поэтому parity по History Import остаётся частичной.
+Оставшиеся отличия от Niagara: `alwaysRequestByReferenceTime` пока не сохраняется как постоянная настройка объекта между отдельными запусками импорта; предел в три страницы — AVIC safety bound, а не Niagara property. Возобновление после `has_more_pages` должно передавать возвращённые курсоры. Поэтому parity по History Import остаётся частичной.
 
 ### MS/TP link layer
 - RX parser валидирует preamble, frame length, header/data CRC до подачи события в MAC FSM.
