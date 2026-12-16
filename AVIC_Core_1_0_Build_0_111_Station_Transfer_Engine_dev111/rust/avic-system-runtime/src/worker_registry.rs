@@ -1800,6 +1800,68 @@ mod registry_load_tests {
             point_manifest
         );
 
+        // BACnet point identity is scoped by remote Device Instance. The same
+        // object/property tuple may exist on multiple devices on one network.
+        let mut bacnet_prepared = registry.prepare_instance(&descriptor).unwrap();
+        bacnet_prepared.spec.initial_config.as_mut().unwrap()["protocol"] =
+            serde_json::json!("bacnet-ip");
+        let bacnet_manifest = serde_json::json!([
+            {
+                "device_instance": 1001,
+                "object_type": 0,
+                "object_instance": 1,
+                "property_id": 85,
+                "point_id": "ahu1.supply_temp"
+            },
+            {
+                "device_instance": 1002,
+                "object_type": 0,
+                "object_instance": 1,
+                "property_id": 85,
+                "point_id": "ahu2.supply_temp"
+            }
+        ]);
+        let bacnet_allowlist = bacnet_prepared
+            .inject_data_plane_provisioning(
+                descriptor_for_manifest.clone(),
+                bacnet_manifest.clone(),
+            )
+            .unwrap();
+        assert_eq!(
+            bacnet_allowlist,
+            vec!["ahu1.supply_temp", "ahu2.supply_temp"]
+        );
+        assert_eq!(
+            bacnet_prepared.spec.initial_config.as_ref().unwrap()["point_bindings"],
+            bacnet_manifest
+        );
+
+        let mut duplicate_bacnet = registry.prepare_instance(&descriptor).unwrap();
+        duplicate_bacnet.spec.initial_config.as_mut().unwrap()["protocol"] =
+            serde_json::json!("bacnet-ip");
+        let duplicate_bacnet_manifest = serde_json::json!([
+            {
+                "device_instance": 1001,
+                "object_type": 0,
+                "object_instance": 1,
+                "property_id": 85,
+                "point_id": "ahu1.supply_temp"
+            },
+            {
+                "device_instance": 1001,
+                "object_type": 0,
+                "object_instance": 1,
+                "property_id": 85,
+                "point_id": "ahu2.supply_temp"
+            }
+        ]);
+        assert!(duplicate_bacnet
+            .inject_data_plane_provisioning(
+                descriptor_for_manifest.clone(),
+                duplicate_bacnet_manifest,
+            )
+            .is_err());
+
         // RTU uses the same Modbus point-address tuple, but its exclusive
         // physical serial endpoint is acquired separately by Supervisor.
         let mut rtu_prepared = registry.prepare_instance(&descriptor).unwrap();
