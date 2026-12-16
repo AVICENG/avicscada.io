@@ -477,8 +477,7 @@ struct BacnetHistoryReferenceTime {
 
 impl BacnetHistoryReferenceTime {
     fn is_valid(self) -> bool {
-        let leap_year = self.year % 4 == 0
-            && (self.year % 100 != 0 || self.year % 400 == 0);
+        let leap_year = self.year % 4 == 0 && (self.year % 100 != 0 || self.year % 400 == 0);
         let max_day = match self.month {
             1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
             4 | 6 | 9 | 11 => 30,
@@ -1424,9 +1423,7 @@ async fn import_bacnet_history(
             .range_mode
             .as_deref()
             .is_some_and(|mode| mode != "sequence" && mode != "time")
-        || request
-            .reference_time
-            .is_some_and(|time| !time.is_valid())
+        || request.reference_time.is_some_and(|time| !time.is_valid())
     {
         return Err(ApiError::BadRequest("Invalid BACnet History Import range"));
     }
@@ -1484,11 +1481,11 @@ async fn import_bacnet_history(
             None,
             1,
         );
-        let archived_reference_time = previous_records
-            .first()
-            .and_then(|(_, previous)| bacnet_history_reference_time_from_record(&serde_json::json!({
+        let archived_reference_time = previous_records.first().and_then(|(_, previous)| {
+            bacnet_history_reference_time_from_record(&serde_json::json!({
                 "timestamp": previous.timestamp.clone()
-            })));
+            }))
+        });
         let reference_time = request
             .reference_time
             .or(archived_reference_time)
@@ -2470,7 +2467,10 @@ fn bacnet_history_reject_requires_reference_time_fallback(result: &serde_json::V
         .and_then(serde_json::Value::as_object)
         .is_some_and(|error| {
             error.get("code").and_then(serde_json::Value::as_str) == Some("BACNET_REJECT")
-                && error.get("reject_reason").and_then(serde_json::Value::as_u64) == Some(6)
+                && error
+                    .get("reject_reason")
+                    .and_then(serde_json::Value::as_u64)
+                    == Some(6)
         })
 }
 
