@@ -7344,3 +7344,81 @@ mod discovery_provenance_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod bacnet_mstp_serial_manifest_tests {
+    use super::*;
+
+    #[test]
+    fn signed_mstp_serial_settings_are_injected_into_the_worker_config() {
+        let serial = serde_json::json!({
+            "endpoint": "/dev/ttyS4",
+            "baud_rate": 38400,
+            "node_role": "master",
+            "station_mac": 5,
+            "remote_station_mac": 12,
+            "max_master": 127,
+            "max_info_frames": 1,
+            "data_bits": 8,
+            "stop_bits": 1,
+            "parity": "N",
+            "direction_control": "kernel_rs485"
+        });
+        let mut config = serde_json::Map::new();
+        let endpoint = merge_signed_mstp_config(&mut config, &serial).unwrap();
+        assert_eq!(endpoint, "/dev/ttyS4");
+        assert_eq!(config["serial_port"], "/dev/ttyS4");
+        assert_eq!(config["baud_rate"], 38400);
+        assert_eq!(config["node_role"], "master");
+        assert_eq!(config["station_mac"], 5);
+        assert_eq!(config["remote_station_mac"], 12);
+        assert_eq!(config["max_master"], 127);
+        assert_eq!(config["max_info_frames"], 1);
+        assert_eq!(config["data_bits"], 8);
+        assert_eq!(config["stop_bits"], 1);
+        assert_eq!(config["parity"], "N");
+        assert_eq!(config["direction_control"], "kernel_rs485");
+    }
+
+    #[test]
+    fn signed_mstp_settings_cannot_override_a_conflicting_worker_config() {
+        let serial = serde_json::json!({
+            "endpoint": "/dev/ttyS4",
+            "baud_rate": 38400,
+            "node_role": "master",
+            "station_mac": 5,
+            "max_master": 127,
+            "max_info_frames": 1,
+            "data_bits": 8,
+            "stop_bits": 1,
+            "parity": "N",
+            "direction_control": "none"
+        });
+        let mut config = serde_json::Map::new();
+        config.insert("station_mac".to_owned(), Value::from(6));
+        assert_eq!(
+            merge_signed_mstp_config(&mut config, &serial),
+            Err("driver_instance_serial_config_mismatch")
+        );
+    }
+
+    #[test]
+    fn signed_mstp_settings_require_a_physical_endpoint_and_complete_uart_shape() {
+        let missing_endpoint = serde_json::json!({
+            "baud_rate": 38400,
+            "node_role": "master",
+            "station_mac": 5,
+            "max_master": 127,
+            "max_info_frames": 1,
+            "data_bits": 8,
+            "stop_bits": 1,
+            "parity": "N",
+            "direction_control": "none"
+        });
+        let mut config = serde_json::Map::new();
+        assert_eq!(
+            merge_signed_mstp_config(&mut config, &missing_endpoint),
+            Err("driver_instance_serial_endpoint_missing")
+        );
+    }
+}
