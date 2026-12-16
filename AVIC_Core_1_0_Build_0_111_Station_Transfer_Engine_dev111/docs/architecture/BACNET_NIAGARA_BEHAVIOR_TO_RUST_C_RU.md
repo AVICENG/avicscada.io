@@ -176,7 +176,7 @@ BBacnetDeviceManager наследует общий BDeviceManager и созда�
 
 Добавлены unit tests для ставок, группировки по Device Instance/APDU budget, balanced order, DIBS LIFO, порядка bucket и split policy.
 
-**Граница готовности:** это проверяемый Rust scheduling contract, но пока не подключён к живому Station Runtime timer/queue lifecycle. C Worker ещё не предоставляет завершённый Niagara-equivalent poll_batch/RPM execution path; поэтому этот коммит не означает, что периодический polling или ReadPropertyMultiple уже работает end-to-end. Следующий шаг — связать scheduler с tuning policy/ProxyExt и добавить C batch command с проверкой каждого returned object/property/index, RPM fallback и APDU adaptation.
+**Граница готовности:** Rust PollScheduler остаётся scheduling contract и пока не подключён к живому Station Runtime timer/queue lifecycle. Добавлена C Worker команда `poll_batch`: одна команда принимает PollList только одного Device Instance, выполняет RPM либо выбранный Rust режим ReadProperty, проверяет упорядоченные object/property/index ответы и возвращает per-point status/value/error. Команда проходит через Rust Host Control с bounded payload/result validation; `poll_batch` включён в read-only Worker allowlist. Это закрывает IPC batch execution path, но ещё не означает, что периодический polling запущен автоматически из Station Runtime.
 
 
 ### BBacnetProxyExt: COV subscription state contract
@@ -201,4 +201,4 @@ The Rust manager contract now models Niagara's device-scoped RPM degradation:
 - Other Reject reasons do not trigger this automatic fallback.
 - The RPM capability is per remote Device, not global to the BACnet network.
 
-**Boundary:** this policy and unit coverage exist in Rust. The current C worker's discovery RPM helper still returns a generic failed result for Reject and does not yet expose a typed RPM-reject event to a Rust-owned runtime poll loop. End-to-end periodic RPM polling and capability persistence remain open.
+**Boundary:** Rust policy/unit coverage and C `poll_batch` typed Reject/Error/Abort metadata now exist; Host Control preserves typed RPM batch errors for the caller. Reject 9/1 recovery is not yet applied by a live Station Runtime polling loop, and per-device capability/APDU persistence, automatic PollList splitting/retry and periodic queue lifecycle remain open.
