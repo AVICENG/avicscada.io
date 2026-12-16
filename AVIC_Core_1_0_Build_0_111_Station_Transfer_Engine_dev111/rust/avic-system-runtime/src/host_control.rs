@@ -651,14 +651,6 @@ pub fn provision_driver_instance_transaction(
         "modbus-rtu" => Some(DriverProtocol::ModbusRtu),
         "bacnet-ip" => Some(DriverProtocol::BacnetIp),
         "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
-        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
-        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
-        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
-        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
-        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
-        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
-        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
-        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
         "knxnet-ip" => Some(DriverProtocol::KnxNetIp),
         _ => None,
     };
@@ -666,8 +658,11 @@ pub fn provision_driver_instance_transaction(
         return Err("driver_instance_protocol_profile_mismatch");
     }
     match (&resolved.protocol, &resolved.serial_config) {
-        (DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp, Some(config)) if config.is_object() => {}
-        (DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp, _) => return Err("driver_instance_serial_config_missing"),
+        (DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp, Some(config))
+            if config.is_object() => {}
+        (DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp, _) => {
+            return Err("driver_instance_serial_config_missing");
+        }
         (_, None) => {}
         (_, Some(_)) => return Err("driver_instance_unexpected_serial_config"),
     }
@@ -971,7 +966,10 @@ impl StagedStartDriverInstance {
             return Err("driver_instance_admission_scope_mismatch");
         }
 
-        let serial_endpoint = if matches!(protocol, DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp) {
+        let serial_endpoint = if matches!(
+            protocol,
+            DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp
+        ) {
             let serial = manifest
                 .serial_config
                 .as_ref()
