@@ -2970,6 +2970,7 @@ mod tests {
                                     access: PointAccess::ReadOnly,
                                     owner: PointOwner::Virtual,
                                     quality_semantics: QualitySemantics::NotProvidedBySource,
+                                    bacnet_proxy: None,
                                 },
                                 Point {
                                     id: "modbus.holding.40001".into(),
@@ -2989,6 +2990,7 @@ mod tests {
                                         source_binding: "holding_register:40001".into(),
                                     },
                                     quality_semantics: QualitySemantics::ReportedBySource,
+                                    bacnet_proxy: None,
                                 },
                             ],
                         }],
