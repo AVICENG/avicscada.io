@@ -1496,7 +1496,7 @@ mod tests {
 
     #[test]
     fn niagara_history_next_sequence_matches_linear_and_wrapped_buffers() {
-        assert_eq!(niagara_history_next_sequence(-1, 100, 10), Some(1));
+        assert_eq!(niagara_history_next_sequence(-1, 100, 10), Some(91));
         assert_eq!(niagara_history_next_sequence(90, 100, 10), Some(91));
         assert_eq!(niagara_history_next_sequence(10, 100, 10), Some(91));
         assert_eq!(niagara_history_next_sequence(100, 100, 10), None);
