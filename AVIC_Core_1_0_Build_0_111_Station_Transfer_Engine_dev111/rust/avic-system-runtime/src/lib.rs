@@ -1669,6 +1669,7 @@ fn is_approved_read_only_worker_command(kind: &str) -> bool {
         kind,
         "discover"
             | "read"
+            | "poll_batch"
             | "enumerate_point_objects"
             | "discover_point_properties"
             | "discover_point_array_elements"
@@ -1687,6 +1688,7 @@ mod worker_command_contract_tests {
         for kind in [
             "discover",
             "read",
+            "poll_batch",
             "enumerate_point_objects",
             "discover_point_properties",
             "discover_point_array_elements",
