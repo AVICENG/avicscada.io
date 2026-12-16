@@ -90,6 +90,7 @@ static bool driver_baud_rate_set(uint32_t baud)
     avic_mstp_dlmstp_port *s = active_session;
     avic_mstp_config candidate;
     if (s == NULL || !s->started || s->faulted) return false;
+    if (s->config.baud_rate == baud) return true;
     candidate = s->config;
     candidate.baud_rate = baud;
     if (avic_mstp_serial_configure_inherited(s->inherited_handle, &candidate)
@@ -206,6 +207,12 @@ int avic_mstp_dlmstp_port_send(
         dlmstp_get_broadcast_address(&target);
     } else {
         target = *destination;
+        /* Match Niagara BBacnetMstpLinkLayer: a node must not submit an
+         * NPDU addressed back to its own MS/TP MAC. */
+        if (target.mac_len != 0u &&
+            target.mac[0] == session->config.station_mac) {
+            return 0;
+        }
     }
     return dlmstp_send_pdu(&target, npdu_data, npdu, npdu_length);
 }
