@@ -118,7 +118,7 @@ jobs:
         with:
           node-version: 20
 
-      - name: Run BACnet/IP Discovery against pinned simulator
+      - name: Run BACnet/IP Discovery and TrendLog ReadRange against pinned simulator
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
