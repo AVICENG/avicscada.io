@@ -3847,8 +3847,9 @@ mod tests {
         assert_eq!(
             first_status,
             StatusCode::OK,
-            "History Import response: {}",
-            String::from_utf8_lossy(&first_body)
+            "History Import response: {}; Supervisor requests: {:?}",
+            String::from_utf8_lossy(&first_body),
+            requests.lock().unwrap().iter().map(|request| request.get("operation").cloned()).collect::<Vec<_>>()
         );
         let first: serde_json::Value = serde_json::from_slice(&first_body).unwrap();
         assert_eq!(first["archive"]["appended_records"], 2);
