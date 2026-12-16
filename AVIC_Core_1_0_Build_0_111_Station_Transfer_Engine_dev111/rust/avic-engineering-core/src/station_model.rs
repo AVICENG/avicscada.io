@@ -6,6 +6,7 @@
 //! Live values, timestamps, quality, connection state and diagnostics belong
 //! to a Runtime overlay and are intentionally absent from these structures.
 
+use crate::bacnet_port_contract::{validate_bacnet_port_set, BacnetNetworkPort};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -102,6 +103,9 @@ pub struct DriverInstance {
     pub manifest_id: String,
     pub manifest_version: u16,
     pub transport: TransportBinding,
+    /// Additional Niagara-style BACnet link ports. Empty for legacy and non-BACnet drivers.
+    #[serde(default)]
+    pub bacnet_ports: Vec<BacnetNetworkPort>,
     pub devices: Vec<Device>,
 }
 
@@ -142,6 +146,9 @@ pub struct Device {
     pub revision: u64,
     /// Protocol-native address, scoped to this driver instance.
     pub protocol_address: String,
+    /// Canonical BACnet link port that discovered/reaches this device. None for legacy records.
+    #[serde(default)]
+    pub port_id: Option<String>,
     /// Provenance from the trusted Worker profile; legacy records remain unknown.
     #[serde(default)]
     pub origin: DeviceOrigin,
@@ -261,6 +268,9 @@ pub enum QualitySemantics {
 pub struct DiscoveryObservation {
     pub id: String,
     pub source_driver_id: String,
+    /// Port provenance injected by the trusted Supervisor, never trusted from Worker payload.
+    #[serde(default)]
+    pub port_id: Option<String>,
     pub protocol: ProtocolId,
     pub protocol_address: String,
     /// Injected by the trusted Host after validating the Worker response.
@@ -326,6 +336,8 @@ pub enum StationModelError {
         driver_id: String,
     },
     InvalidTransport(String),
+    InvalidBacnetPortSet(String),
+    UnknownBacnetPort { entity_id: String, port_id: String },
     InvalidDeviceAddress(String),
     ConflictingDeviceAddress {
         driver_id: String,
@@ -457,11 +469,24 @@ pub fn validate_station_document(
                     });
                 }
                 validate_transport(&driver.transport, &driver.id)?;
+                if !driver.bacnet_ports.is_empty() {
+                    if manifest.protocol.0 != "bacnet"
+                        || driver.bacnet_ports.iter().any(|port| port.identity.network_id != network.id)
+                        || validate_bacnet_port_set(&driver.bacnet_ports).is_err()
+                    {
+                        return Err(StationModelError::InvalidBacnetPortSet(driver.id.clone()));
+                    }
+                }
                 let mut addresses = BTreeSet::new();
                 for device in &driver.devices {
                     validate_identity(&mut ids, &device.id, &device.name, device.revision)?;
                     if !valid_name(&device.protocol_address) {
                         return Err(StationModelError::InvalidDeviceAddress(device.id.clone()));
+                    }
+                    if let Some(port_id) = device.port_id.as_deref() {
+                        if !driver.bacnet_ports.iter().any(|port| port.identity.port_id == port_id) {
+                            return Err(StationModelError::UnknownBacnetPort { entity_id: device.id.clone(), port_id: port_id.to_owned() });
+                        }
                     }
                     if !addresses.insert(device.protocol_address.as_str()) {
                         return Err(StationModelError::ConflictingDeviceAddress {
@@ -621,6 +646,11 @@ pub fn validate_station_document(
             return Err(StationModelError::DiscoveryProtocolMismatch(
                 observation.id.clone(),
             ));
+        }
+        if let Some(port_id) = observation.port_id.as_deref() {
+            if !source_driver.bacnet_ports.iter().any(|port| port.identity.port_id == port_id) {
+                return Err(StationModelError::UnknownBacnetPort { entity_id: observation.id.clone(), port_id: port_id.to_owned() });
+            }
         }
         let mut evidence_ids = BTreeSet::new();
         for evidence in &observation.identity_evidence {
@@ -828,11 +858,13 @@ mod tests {
                             host: "10.0.0.10".into(),
                             port: 47808,
                         },
+                        bacnet_ports: vec![],
                         devices: vec![Device {
                             id: "device-a".into(),
                             name: "AHU Controller".into(),
                             revision: 1,
                             protocol_address: "device:1001".into(),
+                            port_id: None,
                             origin: DeviceOrigin::Unknown,
                             verified_identity: None,
                         }],
@@ -994,6 +1026,7 @@ mod tests {
         document.discovery_inbox.push(DiscoveryObservation {
             id: "obs-1".into(),
             source_driver_id: "driver-a".into(),
+            port_id: None,
             protocol: ProtocolId("bacnet".into()),
             protocol_address: "device:2002".into(),
             origin: DeviceOrigin::Unknown,
@@ -1053,6 +1086,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(device.origin, DeviceOrigin::Unknown);
+        assert_eq!(device.port_id, None);
     }
 
     #[test]
@@ -1119,6 +1153,7 @@ mod tests {
         document.discovery_inbox.push(DiscoveryObservation {
             id: "obs-wrong-protocol".into(),
             source_driver_id: "driver-a".into(),
+            port_id: None,
             protocol: ProtocolId("modbus".into()),
             protocol_address: "slave:1".into(),
             origin: DeviceOrigin::Unknown,
