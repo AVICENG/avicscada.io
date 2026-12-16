@@ -2375,3 +2375,298 @@ mod niagara_point_discovery_contract_tests {
         assert!(!priority_array_probe_supported(false));
     }
 }
+
+
+// ---------------------------------------------------------------------------
+// Niagara BBacnetPoll / BBacnetMultiPoll scheduling semantics.
+// Verified against bacnet-rt.jar bytecode; this is a Rust-owned scheduler
+// contract. C workers receive already-selected protocol batches only.
+// ---------------------------------------------------------------------------
+
+/// Niagara tuning-policy polling buckets. Rates are milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NiagaraPollFrequency {
+    Fast,
+    Normal,
+    Slow,
+}
+
+impl NiagaraPollFrequency {
+    pub const fn interval_ms(self) -> u64 {
+        match self {
+            Self::Fast => 1_000,
+            Self::Normal => 5_000,
+            Self::Slow => 30_000,
+        }
+    }
+}
+
+/// One protocol property selected for a device poll batch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NiagaraPollEntry {
+    pub point_id: String,
+    pub device_instance: u32,
+    pub network_number: u16,
+    /// Conservative encoded ReadAccessSpecification size estimate.
+    pub estimated_data_size: u32,
+}
+
+/// A PollList never mixes BACnet Device Instances. Niagara also bounds it by
+/// min(local_max_apdu, remote_max_apdu) - 5.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NiagaraPollList {
+    pub device_instance: u32,
+    pub network_number: u16,
+    pub entries: Vec<NiagaraPollEntry>,
+    pub estimated_data_size: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NiagaraPollPlanError {
+    InvalidApdu,
+    InvalidEntry,
+}
+
+/// Pack entries in input order into device-scoped PollLists. A single entry
+/// larger than the negotiated payload budget is kept alone so the protocol
+/// layer can return the authoritative BACnet error; it is never silently lost.
+pub fn niagara_build_poll_lists(
+    entries: &[NiagaraPollEntry],
+    local_max_apdu: u32,
+    remote_max_apdu: u32,
+) -> Result<Vec<NiagaraPollList>, NiagaraPollPlanError> {
+    let negotiated = local_max_apdu.min(remote_max_apdu);
+    let budget = negotiated.checked_sub(5).filter(|value| *value > 0)
+        .ok_or(NiagaraPollPlanError::InvalidApdu)?;
+    let mut result: Vec<NiagaraPollList> = Vec::new();
+    for entry in entries {
+        if entry.point_id.is_empty() || entry.device_instance > 4_194_302 {
+            return Err(NiagaraPollPlanError::InvalidEntry);
+        }
+        let append = result.last().map(|list| {
+            list.device_instance == entry.device_instance
+                && list.network_number == entry.network_number
+                && list.estimated_data_size.saturating_add(entry.estimated_data_size) <= budget
+        }).unwrap_or(false);
+        if append {
+            let list = result.last_mut().expect("checked non-empty");
+            list.estimated_data_size = list.estimated_data_size.saturating_add(entry.estimated_data_size);
+            list.entries.push(entry.clone());
+        } else {
+            result.push(NiagaraPollList {
+                device_instance: entry.device_instance,
+                network_number: entry.network_number,
+                entries: vec![entry.clone()],
+                estimated_data_size: entry.estimated_data_size,
+            });
+        }
+    }
+    Ok(result)
+}
+
+/// Optional Niagara BBacnetBalancedPollOrder: group by BACnet network and
+/// interleave one PollList from each network in round-robin order.
+pub fn niagara_balance_poll_order(lists: &[NiagaraPollList]) -> Vec<NiagaraPollList> {
+    let mut networks: std::collections::BTreeMap<u16, std::collections::VecDeque<NiagaraPollList>> =
+        std::collections::BTreeMap::new();
+    for list in lists {
+        networks.entry(list.network_number).or_default().push_back(list.clone());
+    }
+    let mut ordered = Vec::with_capacity(lists.len());
+    while networks.values().any(|queue| !queue.is_empty()) {
+        for queue in networks.values_mut() {
+            if let Some(list) = queue.pop_front() {
+                ordered.push(list);
+            }
+        }
+    }
+    ordered
+}
+
+/// A stateful, deterministic representation of Niagara's three poll queues.
+/// One due PollList is selected per bucket per scheduler pass. The 5 ms
+/// look-ahead and rate/queue-size spacing match BBacnetPoll.pollQueue().
+#[derive(Clone, Debug, Default)]
+pub struct NiagaraPollScheduler {
+    fast: Vec<NiagaraPollList>,
+    normal: Vec<NiagaraPollList>,
+    slow: Vec<NiagaraPollList>,
+    fast_cursor: usize,
+    normal_cursor: usize,
+    slow_cursor: usize,
+    fast_next_ticks: u64,
+    normal_next_ticks: u64,
+    slow_next_ticks: u64,
+    fast_last_poll_ticks: u64,
+    normal_last_poll_ticks: u64,
+    slow_last_poll_ticks: u64,
+    dibs: Vec<NiagaraPollList>,
+}
+
+impl NiagaraPollScheduler {
+    pub fn replace_bucket(&mut self, frequency: NiagaraPollFrequency, lists: Vec<NiagaraPollList>) {
+        let (queue, cursor, next) = match frequency {
+            NiagaraPollFrequency::Fast => (&mut self.fast, &mut self.fast_cursor, &mut self.fast_next_ticks),
+            NiagaraPollFrequency::Normal => (&mut self.normal, &mut self.normal_cursor, &mut self.normal_next_ticks),
+            NiagaraPollFrequency::Slow => (&mut self.slow, &mut self.slow_cursor, &mut self.slow_next_ticks),
+        };
+        *queue = lists;
+        *cursor = 0;
+        *next = 0;
+    }
+
+    /// Niagara pollNow() pushes onto a priority stack; DIBS is LIFO.
+    pub fn poll_now(&mut self, list: NiagaraPollList) {
+        self.dibs.push(list);
+    }
+
+    pub fn pop_dibs(&mut self) -> Option<NiagaraPollList> {
+        self.dibs.pop()
+    }
+
+    /// Returns at most one scheduled list from each due bucket, in Fast,
+    /// Normal, Slow order. DIBS is deliberately drained separately first.
+    pub fn poll_due(&mut self, now_ticks: u64) -> Vec<(NiagaraPollFrequency, NiagaraPollList)> {
+        let mut due = Vec::with_capacity(3);
+        Self::take_due(
+            NiagaraPollFrequency::Fast, &self.fast, &mut self.fast_cursor,
+            &mut self.fast_next_ticks, &mut self.fast_last_poll_ticks, now_ticks, &mut due,
+        );
+        Self::take_due(
+            NiagaraPollFrequency::Normal, &self.normal, &mut self.normal_cursor,
+            &mut self.normal_next_ticks, &mut self.normal_last_poll_ticks, now_ticks, &mut due,
+        );
+        Self::take_due(
+            NiagaraPollFrequency::Slow, &self.slow, &mut self.slow_cursor,
+            &mut self.slow_next_ticks, &mut self.slow_last_poll_ticks, now_ticks, &mut due,
+        );
+        due
+    }
+
+    fn take_due(
+        frequency: NiagaraPollFrequency,
+        queue: &[NiagaraPollList],
+        cursor: &mut usize,
+        next_ticks: &mut u64,
+        last_poll_ticks: &mut u64,
+        now_ticks: u64,
+        output: &mut Vec<(NiagaraPollFrequency, NiagaraPollList)>,
+    ) {
+        if queue.is_empty() || *next_ticks > now_ticks.saturating_add(5) {
+            return;
+        }
+        *cursor %= queue.len();
+        let list = queue[*cursor].clone();
+        *cursor = (*cursor + 1) % queue.len();
+        let elapsed = now_ticks.saturating_sub(*last_poll_ticks);
+        let spacing = (frequency.interval_ms() / queue.len() as u64).saturating_sub(elapsed);
+        *next_ticks = now_ticks.saturating_add(spacing);
+        *last_poll_ticks = now_ticks;
+        output.push((frequency, list));
+    }
+
+    pub fn dibs_len(&self) -> usize {
+        self.dibs.len()
+    }
+}
+
+/// Niagara BBacnetPoll defaults splitCount to zero: after the first failed
+/// batch, a multi-entry PollList is divided into smaller lists for retry.
+pub fn niagara_split_failed_poll_list(
+    list: &NiagaraPollList,
+    failed_count: u32,
+    split_count: u32,
+) -> Option<(NiagaraPollList, NiagaraPollList)> {
+    if failed_count <= split_count || list.entries.len() < 2 {
+        return None;
+    }
+    let middle = list.entries.len() / 2;
+    let make = |entries: &[NiagaraPollEntry]| NiagaraPollList {
+        device_instance: list.device_instance,
+        network_number: list.network_number,
+        entries: entries.to_vec(),
+        estimated_data_size: entries.iter().map(|entry| entry.estimated_data_size).sum(),
+    };
+    Some((make(&list.entries[..middle]), make(&list.entries[middle..])))
+}
+
+#[cfg(test)]
+mod niagara_poll_scheduler_contract_tests {
+    use super::*;
+
+    fn entry(point: &str, device: u32, network: u16, size: u32) -> NiagaraPollEntry {
+        NiagaraPollEntry {
+            point_id: point.into(),
+            device_instance: device,
+            network_number: network,
+            estimated_data_size: size,
+        }
+    }
+
+    fn list(device: u32, network: u16, point: &str) -> NiagaraPollList {
+        NiagaraPollList {
+            device_instance: device,
+            network_number: network,
+            entries: vec![entry(point, device, network, 8)],
+            estimated_data_size: 8,
+        }
+    }
+
+    #[test]
+    fn tuning_policy_rates_match_niagara_defaults() {
+        assert_eq!(NiagaraPollFrequency::Fast.interval_ms(), 1_000);
+        assert_eq!(NiagaraPollFrequency::Normal.interval_ms(), 5_000);
+        assert_eq!(NiagaraPollFrequency::Slow.interval_ms(), 30_000);
+    }
+
+    #[test]
+    fn poll_lists_are_device_scoped_and_respect_negotiated_apdu_budget() {
+        let entries = vec![
+            entry("a", 10, 1, 20),
+            entry("b", 10, 1, 20),
+            entry("c", 11, 1, 20),
+            entry("d", 10, 1, 20),
+        ];
+        let lists = niagara_build_poll_lists(&entries, 55, 60).unwrap();
+        assert_eq!(lists.len(), 3);
+        assert_eq!(lists[0].entries.len(), 2);
+        assert_eq!(lists[0].estimated_data_size, 40);
+        assert_eq!(lists[1].device_instance, 11);
+        assert_eq!(lists[2].device_instance, 10);
+    }
+
+    #[test]
+    fn balanced_order_round_robins_network_queues() {
+        let lists = vec![list(1, 7, "a"), list(2, 7, "b"), list(3, 8, "c"), list(4, 9, "d")];
+        let ordered = niagara_balance_poll_order(&lists);
+        assert_eq!(ordered.iter().map(|item| item.network_number).collect::<Vec<_>>(), vec![7, 8, 9, 7]);
+    }
+
+    #[test]
+    fn dibs_is_lifo_and_scheduled_buckets_are_fast_normal_slow() {
+        let mut scheduler = NiagaraPollScheduler::default();
+        scheduler.poll_now(list(1, 1, "first"));
+        scheduler.poll_now(list(2, 1, "second"));
+        assert_eq!(scheduler.pop_dibs().unwrap().device_instance, 2);
+        scheduler.replace_bucket(NiagaraPollFrequency::Slow, vec![list(3, 1, "slow")]);
+        scheduler.replace_bucket(NiagaraPollFrequency::Normal, vec![list(2, 1, "normal")]);
+        scheduler.replace_bucket(NiagaraPollFrequency::Fast, vec![list(1, 1, "fast")]);
+        let due = scheduler.poll_due(0);
+        assert_eq!(due.iter().map(|(frequency, _)| *frequency).collect::<Vec<_>>(),
+            vec![NiagaraPollFrequency::Fast, NiagaraPollFrequency::Normal, NiagaraPollFrequency::Slow]);
+    }
+
+    #[test]
+    fn failed_batch_splits_after_first_failure_by_default() {
+        let batch = NiagaraPollList {
+            device_instance: 22,
+            network_number: 4,
+            entries: vec![entry("a", 22, 4, 10), entry("b", 22, 4, 11), entry("c", 22, 4, 12)],
+            estimated_data_size: 33,
+        };
+        let (left, right) = niagara_split_failed_poll_list(&batch, 1, 0).unwrap();
+        assert_eq!(left.entries.len(), 1);
+        assert_eq!(right.entries.len(), 2);
+        assert!(niagara_split_failed_poll_list(&batch, 1, 1).is_none());
+    }
+}
