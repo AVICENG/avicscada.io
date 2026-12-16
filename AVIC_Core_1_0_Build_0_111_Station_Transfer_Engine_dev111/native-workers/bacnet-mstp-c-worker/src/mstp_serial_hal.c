@@ -193,10 +193,23 @@ avic_mstp_serial_status avic_mstp_serial_read(
     }
 #else
     {
+        struct pollfd descriptor;
+        int ready;
         ssize_t count;
+        descriptor.fd = serial_fd(native_handle);
+        descriptor.events = POLLIN;
+        descriptor.revents = 0;
+        do { ready = poll(&descriptor, 1u, 0); }
+        while (ready < 0 && errno == EINTR);
+        if (ready == 0) return AVIC_MSTP_SERIAL_OK;
+        if (ready < 0 ||
+            (descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0)
+            return AVIC_MSTP_SERIAL_IO_FAILED;
+        if ((descriptor.revents & POLLIN) == 0) return AVIC_MSTP_SERIAL_OK;
         do { count = read(serial_fd(native_handle), buffer, capacity); }
         while (count < 0 && errno == EINTR);
-        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return AVIC_MSTP_SERIAL_OK;
+        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+            return AVIC_MSTP_SERIAL_OK;
         if (count < 0) return AVIC_MSTP_SERIAL_IO_FAILED;
         *bytes_read = (size_t)count;
     }
