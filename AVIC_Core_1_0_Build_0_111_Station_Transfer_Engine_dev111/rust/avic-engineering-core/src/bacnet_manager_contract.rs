@@ -859,7 +859,8 @@ impl BacnetDeviceDiscoveryFilter {
         if self.validate().is_err() || device_instance > 4_194_303 {
             return false;
         }
-        let network_matches = self.all_networks || self.network_numbers.contains(&network_number);
+        let network_matches =
+            self.all_networks || self.network_numbers.contains(&network_number);
         let instance_matches = self
             .device_instance_range
             .map(|(low, high)| (low..=high).contains(&device_instance))
@@ -1308,13 +1309,22 @@ mod tests {
             network_numbers: vec![10],
             device_instance_range: None,
         };
-        assert_eq!(filter.validate(), Err(BacnetDeviceDiscoveryFilterError::ExplicitNetworksRequired));
+        assert_eq!(
+            filter.validate(),
+            Err(BacnetDeviceDiscoveryFilterError::ExplicitNetworksRequired)
+        );
         filter.all_networks = false;
         filter.network_numbers = vec![10, 10];
-        assert_eq!(filter.validate(), Err(BacnetDeviceDiscoveryFilterError::NetworksMustBeUnique));
+        assert_eq!(
+            filter.validate(),
+            Err(BacnetDeviceDiscoveryFilterError::NetworksMustBeUnique)
+        );
         filter.network_numbers = vec![10];
         filter.device_instance_range = Some((200, 100));
-        assert_eq!(filter.validate(), Err(BacnetDeviceDiscoveryFilterError::InvalidDeviceInstanceRange));
+        assert_eq!(
+            filter.validate(),
+            Err(BacnetDeviceDiscoveryFilterError::InvalidDeviceInstanceRange)
+        );
     }
 
     #[test]
