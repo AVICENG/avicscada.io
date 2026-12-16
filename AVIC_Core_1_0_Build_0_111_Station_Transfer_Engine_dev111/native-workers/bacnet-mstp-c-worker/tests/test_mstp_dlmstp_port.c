@@ -94,6 +94,35 @@ int main(void)
             (void)close(master);
             return 1;
         }
+        if (session.port.Tframe_abort != 2u) {
+            (void)fprintf(stderr, "38400 baud must use upstream 60-bit frame-abort timing\\n");
+            avic_mstp_dlmstp_port_stop(&session, 41u);
+            (void)close(slave);
+            (void)close(master);
+            return 1;
+        }
+        {
+            avic_mstp_config slower = config;
+            slower.baud_rate = 9600u;
+            if (avic_mstp_dlmstp_port_reconfigure(&session, 41u, &slower) !=
+                    AVIC_MSTP_SERIAL_OK ||
+                session.port.Tframe_abort != 7u) {
+                (void)fprintf(stderr, "9600 baud frame-abort timing was not recalculated\\n");
+                avic_mstp_dlmstp_port_stop(&session, 41u);
+                (void)close(slave);
+                (void)close(master);
+                return 1;
+            }
+            if (avic_mstp_dlmstp_port_reconfigure(&session, 41u, &config) !=
+                    AVIC_MSTP_SERIAL_OK ||
+                session.port.Tframe_abort != 2u) {
+                (void)fprintf(stderr, "restored baud frame-abort timing was not recalculated\\n");
+                avic_mstp_dlmstp_port_stop(&session, 41u);
+                (void)close(slave);
+                (void)close(master);
+                return 1;
+            }
+        }
         {
             BACNET_ADDRESS own_address;
             BACNET_ADDRESS peer_address;
