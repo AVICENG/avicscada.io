@@ -114,10 +114,11 @@ static void driver_silence_reset_callback(void)
 avic_mstp_serial_status avic_mstp_dlmstp_port_start(
     avic_mstp_dlmstp_port *session,
     intptr_t inherited_handle,
+    uint64_t generation,
     const avic_mstp_config *config)
 {
     avic_mstp_serial_status status;
-    if (session == NULL || config == NULL || active_session != NULL) {
+    if (session == NULL || config == NULL || generation == 0u || active_session != NULL) {
         return AVIC_MSTP_SERIAL_INVALID_ARGUMENT;
     }
     if (avic_mstp_config_validate(config) != AVIC_MSTP_CONFIG_OK) {
@@ -125,6 +126,7 @@ avic_mstp_serial_status avic_mstp_dlmstp_port_start(
     }
     memset(session, 0, sizeof(*session));
     session->inherited_handle = inherited_handle;
+    session->generation = generation;
     session->config = *config;
     status = avic_mstp_serial_configure_inherited(inherited_handle, config);
     if (status != AVIC_MSTP_SERIAL_OK) return status;
@@ -180,11 +182,13 @@ avic_mstp_serial_status avic_mstp_dlmstp_port_start(
 
 uint16_t avic_mstp_dlmstp_port_poll(
     avic_mstp_dlmstp_port *session,
+    uint64_t generation,
     BACNET_ADDRESS *source,
     uint8_t *npdu,
     uint16_t capacity)
 {
-    if (session == NULL || session != active_session || !session->started ||
+    if (session == NULL || session != active_session || generation == 0u ||
+        generation != session->generation || !session->started ||
         session->faulted || source == NULL || npdu == NULL || capacity == 0u) {
         return 0u;
     }
@@ -193,13 +197,15 @@ uint16_t avic_mstp_dlmstp_port_poll(
 
 int avic_mstp_dlmstp_port_send(
     avic_mstp_dlmstp_port *session,
+    uint64_t generation,
     const BACNET_ADDRESS *destination,
     BACNET_NPDU_DATA *npdu_data,
     uint8_t *npdu,
     unsigned npdu_length)
 {
     BACNET_ADDRESS target;
-    if (session == NULL || session != active_session || !session->started ||
+    if (session == NULL || session != active_session || generation == 0u ||
+        generation != session->generation || !session->started ||
         session->faulted || npdu_data == NULL || npdu == NULL) {
         return 0;
     }
@@ -219,11 +225,13 @@ int avic_mstp_dlmstp_port_send(
 
 avic_mstp_serial_status avic_mstp_dlmstp_port_reconfigure(
     avic_mstp_dlmstp_port *session,
+    uint64_t generation,
     const avic_mstp_config *config)
 {
     avic_mstp_config previous;
     avic_mstp_serial_status status;
     if (session == NULL || config == NULL || session != active_session ||
+        generation == 0u || generation != session->generation ||
         !session->started || session->faulted ||
         strcmp(session->config.serial_port, config->serial_port) != 0) {
         return AVIC_MSTP_SERIAL_INVALID_ARGUMENT;
@@ -247,15 +255,18 @@ avic_mstp_serial_status avic_mstp_dlmstp_port_reconfigure(
     return AVIC_MSTP_SERIAL_OK;
 }
 
-void avic_mstp_dlmstp_port_stop(avic_mstp_dlmstp_port *session)
+void avic_mstp_dlmstp_port_stop(avic_mstp_dlmstp_port *session,
+                                 uint64_t generation)
 {
-    if (session == NULL || session != active_session) return;
+    if (session == NULL || session != active_session || generation == 0u ||
+        generation != session->generation) return;
     session->started = false;
     session->pending_rx_valid = false;
     session->transmitting = false;
     active_session = NULL;
     dlmstp_set_interface(NULL);
     session->inherited_handle = (intptr_t)-1;
+    session->generation = 0u;
     /* Deliberately do not close the handle: Supervisor owns the lease. */
 }
 
