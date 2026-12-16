@@ -157,6 +157,27 @@ int main(void)
             (void)close(master);
             return 1;
         }
+        {
+            uint8_t burst[AVIC_MSTP_POLL_BYTE_BUDGET * 2u];
+            memset(burst, 0x55, sizeof(burst));
+            if (write(master, burst, sizeof(burst)) != (ssize_t)sizeof(burst)) {
+                (void)fprintf(stderr, "unable to inject bounded receive burst\\n");
+                avic_mstp_dlmstp_port_stop(&session, 42u);
+                (void)close(slave);
+                (void)close(master);
+                return 1;
+            }
+            (void)avic_mstp_dlmstp_port_poll(&session, 42u, &source, npdu,
+                                              (uint16_t)sizeof(npdu));
+            if (session.poll_bytes_consumed == 0u ||
+                session.poll_bytes_consumed > AVIC_MSTP_POLL_BYTE_BUDGET) {
+                (void)fprintf(stderr, "MS/TP poll did not enforce its byte-work budget\\n");
+                avic_mstp_dlmstp_port_stop(&session, 42u);
+                (void)close(slave);
+                (void)close(master);
+                return 1;
+            }
+        }
         npdu[0] = 0x01u;
         if (avic_mstp_dlmstp_port_send(&session, 42u, NULL, &npdu_data,
                                         npdu, 1u) != 1) {
