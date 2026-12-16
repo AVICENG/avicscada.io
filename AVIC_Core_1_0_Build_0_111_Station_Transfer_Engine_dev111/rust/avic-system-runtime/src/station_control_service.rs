@@ -1352,7 +1352,7 @@ fn pump_due_bacnet_polls(
     pending: &Arc<Mutex<VecDeque<(Option<NiagaraPollFrequency>, NiagaraPollList)>>>,
     now_monotonic_ms: u64,
 ) {
-    let Ok(mut queue) = pending.lock() else {
+    let Ok(queue) = pending.lock() else {
         eprintln!("AVIC BACnet PollList outbox lock poisoned; refusing to dispatch further polls");
         runtime.fault_owner();
         return;
@@ -2344,6 +2344,46 @@ mod tests {
             ),
             Err(StationDataPlaneError::NoActiveBinding)
         );
+        service.shutdown().unwrap();
+    }
+
+    #[test]
+    fn station_control_service_pumps_due_bacnet_poll_lists_to_bounded_outbox() {
+        let mut runtime = StationRuntime::new("station-a", 3).unwrap();
+        runtime
+            .configure_bacnet_poll_bucket(
+                NiagaraPollFrequency::Normal,
+                vec![NiagaraPollList {
+                    device_instance: 1001,
+                    network_number: 7,
+                    entries: vec![
+                        avic_engineering_core::bacnet_manager_contract::NiagaraPollEntry {
+                            point_id: "normal-point".into(),
+                            device_instance: 1001,
+                            network_number: 7,
+                            estimated_data_size: 20,
+                        },
+                    ],
+                    estimated_data_size: 20,
+                }],
+            )
+            .unwrap();
+        runtime.start().unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+        let client = service.client();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let due = loop {
+            let due = client.take_due_bacnet_poll_lists(8).unwrap();
+            if !due.is_empty() || Instant::now() >= deadline {
+                break due;
+            }
+            thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].0, Some(NiagaraPollFrequency::Normal));
+        assert_eq!(due[0].1.device_instance, 1001);
+        assert_eq!(due[0].1.entries[0].point_id, "normal-point");
         service.shutdown().unwrap();
     }
 
