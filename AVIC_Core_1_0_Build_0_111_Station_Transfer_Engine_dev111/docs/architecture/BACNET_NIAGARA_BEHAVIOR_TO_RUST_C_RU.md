@@ -190,3 +190,15 @@ BBacnetDeviceManager наследует общий BDeviceManager и созда�
 - Ошибка подписки переводит точку обратно на polling и назначает retry через 10 секунд.
 
 **Граница готовности:** реализованы Rust policy/state-transition contract и unit tests. C Worker пока не выполняет полноценные SubscribeCOV/ConfirmedCOV/UnconfirmedCOV/CancelCOV транзакции; runtime timer, renewal fencing, COV notification decode, process-restart recovery и simulator coverage остаются открытыми gates. Это не production COV.
+
+
+### BBacnetDevice.poll(): per-device RPM reject recovery
+
+The Rust manager contract now models Niagara's device-scoped RPM degradation:
+
+- Reject reason 9 (unrecognized service) disables RPM only for that remote Device and routes subsequent polls to ReadProperty.
+- Reject reason 1 (buffer overflow) reduces that Device's effective APDU ceiling by 5 bytes and requests a smaller retry/split; at 50 bytes or below RPM is disabled and polling falls back to ReadProperty.
+- Other Reject reasons do not trigger this automatic fallback.
+- The RPM capability is per remote Device, not global to the BACnet network.
+
+**Boundary:** this policy and unit coverage exist in Rust. The current C worker's discovery RPM helper still returns a generic failed result for Reject and does not yet expose a typed RPM-reject event to a Rust-owned runtime poll loop. End-to-end periodic RPM polling and capability persistence remain open.
