@@ -385,7 +385,7 @@ static void history_ack_handler(
         meta->invoke_id != history_invoke_id || history_state != 0) return;
     BACNET_READ_RANGE_DATA decoded = { 0 };
     int consumed = rr_ack_decode_service_request(bytes, len, &decoded);
-    if (consumed <= 0 ||
+    if (consumed <= 0 || consumed != (int)len ||
         (uint32_t)decoded.object_type != expected_history_object_type ||
         decoded.object_instance != expected_history_object_instance ||
         decoded.object_property != PROP_LOG_BUFFER ||
