@@ -1,4 +1,7 @@
+#include "mstp_serial_hal.h"
+
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 int main(int argc, char **argv)
@@ -7,7 +10,27 @@ int main(int argc, char **argv)
         puts("AVIC BACnet MS/TP C Worker 0.1.0-dev");
         return 0;
     }
-    fputs("BACnet MS/TP Worker is not operational: approved FSM license, AVIC RS-485 HAL, Rust serial lease, Supervisor lifecycle, and Station Runtime Data Plane admission are not implemented.\n",
+
+#ifdef _WIN32
+    const char *handle_text = getenv("AVIC_WORKER_SERIAL_HANDLE");
+#else
+    const char *handle_text = getenv("AVIC_WORKER_SERIAL_FD");
+#endif
+    intptr_t serial_handle = (intptr_t)-1;
+    avic_mstp_serial_status serial_status =
+        avic_mstp_serial_parse_inherited_handle(handle_text, &serial_handle);
+    if (serial_status != AVIC_MSTP_SERIAL_OK) {
+        fprintf(stderr,
+                "BACnet MS/TP Worker requires a valid Supervisor-inherited serial handle: %s\\n",
+                avic_mstp_serial_status_string(serial_status));
+        return 78;
+    }
+
+    /* Handle ownership is already held by Rust Supervisor. Until the matching
+       lifecycle IPC, BACnet stack adapter and RX/FSM/TX pump are connected, do
+       not configure the UART or announce RUNNING. */
+    (void)serial_handle;
+    fputs("BACnet MS/TP Worker has validated the inherited serial handle, but is not operational: Supervisor lifecycle IPC, shared BACnet stack/APDU adapter, and RX/FSM/TX runtime are still pending.\\n",
           stderr);
     return 78;
 }
