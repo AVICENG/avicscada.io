@@ -102,12 +102,8 @@ impl BacnetNetworkPort {
         }
         match (self.transport, self.mstp.as_ref()) {
             (BacnetPortTransport::Ip, None) => Ok(()),
-            (BacnetPortTransport::Ip, Some(_)) => {
-                Err(BacnetPortConfigError::UnexpectedMstpConfig)
-            }
-            (BacnetPortTransport::Mstp, None) => {
-                Err(BacnetPortConfigError::MissingMstpConfig)
-            }
+            (BacnetPortTransport::Ip, Some(_)) => Err(BacnetPortConfigError::UnexpectedMstpConfig),
+            (BacnetPortTransport::Mstp, None) => Err(BacnetPortConfigError::MissingMstpConfig),
             (BacnetPortTransport::Mstp, Some(config)) => validate_mstp_config(config),
         }
     }
@@ -121,7 +117,10 @@ fn validate_mstp_config(config: &MstpPortConfig) -> Result<(), BacnetPortConfigE
     {
         return Err(BacnetPortConfigError::InvalidSerialPath);
     }
-    if !matches!(config.baud_rate, 9_600 | 19_200 | 38_400 | 57_600 | 76_800 | 115_200) {
+    if !matches!(
+        config.baud_rate,
+        9_600 | 19_200 | 38_400 | 57_600 | 76_800 | 115_200
+    ) {
         return Err(BacnetPortConfigError::UnsupportedBaudRate);
     }
     match config.node_role {
@@ -185,7 +184,9 @@ mod tests {
 
     #[test]
     fn mstp_is_a_port_of_the_same_network_and_requires_serial_profile() {
-        assert!(base(BacnetPortTransport::Mstp, Some(valid_mstp())).validate().is_ok());
+        assert!(base(BacnetPortTransport::Mstp, Some(valid_mstp()))
+            .validate()
+            .is_ok());
         assert_eq!(
             base(BacnetPortTransport::Mstp, None).validate(),
             Err(BacnetPortConfigError::MissingMstpConfig)
