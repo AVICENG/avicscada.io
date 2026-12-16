@@ -141,42 +141,57 @@ int main(void)
             if (avic_mstp_dlmstp_port_send(&session, 41u, &own_address,
                                             &npdu_data, npdu, 1u) != 0 ||
                 avic_mstp_dlmstp_port_send(&session, 41u, &peer_address,
-                                            &npdu_data, npdu, 1u) != 1 ||
-                avic_mstp_dlmstp_port_send(&session, 41u, NULL,
                                             &npdu_data, npdu, 1u) != 1) {
-                (void)fprintf(stderr, "own-MAC rejection or NPDU queueing failed\\n");
+                (void)fprintf(stderr, "own-MAC rejection or unicast NPDU queueing failed\\n");
                 avic_mstp_dlmstp_port_stop(&session, 41u);
                 (void)close(slave);
                 (void)close(master);
                 return 1;
             }
         }
-        if (avic_mstp_dlmstp_port_poll(&session, 42u, &source, npdu,
-                                        (uint16_t)sizeof(npdu)) != 0u ||
-            avic_mstp_dlmstp_port_send(&session, 42u, NULL, &npdu_data, npdu,
-                                        sizeof(npdu)) != 0 ||
-            avic_mstp_dlmstp_port_reconfigure(&session, 42u, &config) !=
-                AVIC_MSTP_SERIAL_INVALID_ARGUMENT) {
-            (void)fprintf(stderr, "stale generation was not fenced\n");
-            avic_mstp_dlmstp_port_stop(&session, 41u);
+        avic_mstp_dlmstp_port_stop(&session, 41u);
+        if (avic_mstp_dlmstp_port_start(&session, (intptr_t)slave, 42u,
+                                         &config) != AVIC_MSTP_SERIAL_OK) {
+            (void)fprintf(stderr, "adapter failed to restart on Supervisor-owned handle\\n");
             (void)close(slave);
             (void)close(master);
             return 1;
         }
-        avic_mstp_dlmstp_port_stop(&session, 42u);
+        npdu[0] = 0x01u;
+        if (avic_mstp_dlmstp_port_send(&session, 42u, NULL, &npdu_data,
+                                        npdu, 1u) != 1) {
+            (void)fprintf(stderr, "broadcast NPDU queueing failed\\n");
+            avic_mstp_dlmstp_port_stop(&session, 42u);
+            (void)close(slave);
+            (void)close(master);
+            return 1;
+        }
         if (avic_mstp_dlmstp_port_poll(&session, 41u, &source, npdu,
                                         (uint16_t)sizeof(npdu)) != 0u ||
-            avic_mstp_dlmstp_port_faulted(&session)) {
-            (void)fprintf(stderr, "stale stop changed the active generation\n");
-            avic_mstp_dlmstp_port_stop(&session, 41u);
+            avic_mstp_dlmstp_port_send(&session, 41u, NULL, &npdu_data, npdu,
+                                        sizeof(npdu)) != 0 ||
+            avic_mstp_dlmstp_port_reconfigure(&session, 41u, &config) !=
+                AVIC_MSTP_SERIAL_INVALID_ARGUMENT) {
+            (void)fprintf(stderr, "stale generation was not fenced\\n");
+            avic_mstp_dlmstp_port_stop(&session, 42u);
             (void)close(slave);
             (void)close(master);
             return 1;
         }
         avic_mstp_dlmstp_port_stop(&session, 41u);
-        if (avic_mstp_dlmstp_port_poll(&session, 41u, &source, npdu,
+        if (avic_mstp_dlmstp_port_poll(&session, 42u, &source, npdu,
+                                        (uint16_t)sizeof(npdu)) != 0u ||
+            avic_mstp_dlmstp_port_faulted(&session)) {
+            (void)fprintf(stderr, "stale stop changed the active generation\\n");
+            avic_mstp_dlmstp_port_stop(&session, 42u);
+            (void)close(slave);
+            (void)close(master);
+            return 1;
+        }
+        avic_mstp_dlmstp_port_stop(&session, 42u);
+        if (avic_mstp_dlmstp_port_poll(&session, 42u, &source, npdu,
                                         (uint16_t)sizeof(npdu)) != 0u) {
-            (void)fprintf(stderr, "stopped session remained active\n");
+            (void)fprintf(stderr, "stopped session remained active\\n");
             (void)close(slave);
             (void)close(master);
             return 1;
