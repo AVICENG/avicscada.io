@@ -99,15 +99,6 @@ fn merge_signed_mstp_config(
         }
         worker_config.insert(worker_key.to_owned(), signed_value.clone());
     }
-    if let Some(remote_mac) = serial.get("remote_station_mac") {
-        if worker_config
-            .get("remote_station_mac")
-            .is_some_and(|existing| existing != remote_mac)
-        {
-            return Err("driver_instance_serial_config_mismatch");
-        }
-        worker_config.insert("remote_station_mac".to_owned(), remote_mac.clone());
-    }
     Ok(endpoint.to_owned())
 }
 
@@ -7356,7 +7347,6 @@ mod bacnet_mstp_serial_manifest_tests {
             "baud_rate": 38400,
             "node_role": "master",
             "station_mac": 5,
-            "remote_station_mac": 12,
             "max_master": 127,
             "max_info_frames": 1,
             "data_bits": 8,
@@ -7371,7 +7361,6 @@ mod bacnet_mstp_serial_manifest_tests {
         assert_eq!(config["baud_rate"], 38400);
         assert_eq!(config["node_role"], "master");
         assert_eq!(config["station_mac"], 5);
-        assert_eq!(config["remote_station_mac"], 12);
         assert_eq!(config["max_master"], 127);
         assert_eq!(config["max_info_frames"], 1);
         assert_eq!(config["data_bits"], 8);
