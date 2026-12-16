@@ -1,4 +1,5 @@
 name: AVIC BACnet MS/TP C Worker CI
+# Re-run after generation-fenced dlmstp adapter correction (2026-12-16).
 
 on:
   pull_request:
