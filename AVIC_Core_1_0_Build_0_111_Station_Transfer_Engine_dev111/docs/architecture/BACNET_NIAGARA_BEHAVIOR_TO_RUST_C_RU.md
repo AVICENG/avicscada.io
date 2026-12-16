@@ -113,6 +113,21 @@ BBacnetDeviceManager наследует общий BDeviceManager и созда�
 - Проверять sequence continuity, first/last flags, timestamp, status flags и тип записи.
 - Импорт истории в Rust archive идемпотентен по устойчивой идентичности записи; gap/overflow виден, не маскируется.
 
+### BBacnetHistoryImport: ReadRange pagination (bytecode verified)
+
+По `BBacnetHistoryImport.importHistoryData()` и `BacnetTrendLogUtil.incrementSequenceNumber()`:
+
+- При `maxRecordsPerRequest = 0` Niagara использует 10 записей; размер страницы ограничивается конфигурацией.
+- Если `alwaysRequestByReferenceTime` включён, сразу выбирается `RR_BY_TIME` (range type 7).
+- Для protocol revision ниже 3 используется legacy range type 4.
+- Для revision 3+ по умолчанию используется `RR_BY_SEQUENCE` (range type 6), начиная с `determineNextIndex()`; учитываются `Total_Record_Count` (145), `Record_Count` (141), круговой буфер и пропущенные/перезаписанные sequence numbers.
+- Только `RejectException` с reject reason 6 переключает sequence-запрос на reference-time и устанавливает постоянный для данного импорта флаг `alwaysRequestByReferenceTime`; остальные Reject не вызывают такой fallback.
+- После ACK: пустой/null item data завершает импорт; повтор идентичного ACK защищает от бесконечного цикла. Продолжение требуется, если `MoreItems` либо не установлен `IncludesLastItem`.
+- Первый sequence берётся из ACK; если стек вернул -1, Niagara вычисляет его как следующий после последнего обработанного. Последний sequence страницы фиксируется как first sequence + число записей - 1 с циклическим переходом sequence number.
+- ReferenceTime после страницы обновляется timestamp последней записи; следующий запрос использует обновлённое время. Каждая запись преобразуется в Niagara HistoryRecord, проходит `correctTimestamp()` и добавляется в archive.
+
+AVIC уже моделирует начальный выбор режима и функцию определения sequence, но текущий C `read_history` command пока формирует только `RR_BY_SEQUENCE`. Reference-time request encoding, передача BACnet DateTime через Worker IPC и автоматический повтор после Reject reason 6 ещё не подключены к рабочему пути. Поэтому parity по History Import пока не закрыта.
+
 ### MS/TP link layer
 - RX parser валидирует preamble, frame length, header/data CRC до подачи события в MAC FSM.
 - MAC FSM обрабатывает Token, Poll For Master, Reply To Poll For Master, Test Request/Response, Data Expecting/Not Expecting Reply, token retry и no-token recovery.
