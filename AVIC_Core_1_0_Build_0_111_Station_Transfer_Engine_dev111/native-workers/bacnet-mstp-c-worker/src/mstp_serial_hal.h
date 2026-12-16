@@ -29,6 +29,10 @@ avic_mstp_serial_status avic_mstp_serial_read(
     intptr_t native_handle, uint8_t *buffer, size_t capacity, size_t *bytes_read);
 avic_mstp_serial_status avic_mstp_serial_write(
     intptr_t native_handle, const uint8_t *buffer, size_t length, size_t *bytes_written);
+/* Writes the complete bounded MS/TP wire frame and waits for physical TX drain.
+ * Zero-progress/temporary-unavailable writes fail closed; no busy-spin/replay. */
+avic_mstp_serial_status avic_mstp_serial_write_frame(
+    intptr_t native_handle, const uint8_t *frame, size_t frame_length); 
 avic_mstp_serial_status avic_mstp_serial_drain(intptr_t native_handle);
 const char *avic_mstp_serial_status_string(avic_mstp_serial_status status);
 
