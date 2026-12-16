@@ -231,6 +231,29 @@ avic_mstp_serial_status avic_mstp_serial_write(
     return AVIC_MSTP_SERIAL_OK;
 }
 
+
+avic_mstp_serial_status avic_mstp_serial_write_frame(
+    intptr_t native_handle, const uint8_t *frame, size_t frame_length)
+{
+    size_t offset = 0u;
+    unsigned attempts = 0u;
+    if (frame == NULL || frame_length == 0u ||
+        frame_length > AVIC_MSTP_MAX_FRAME_LENGTH)
+        return AVIC_MSTP_SERIAL_INVALID_ARGUMENT;
+    while (offset < frame_length) {
+        size_t written = 0u;
+        avic_mstp_serial_status status;
+        if (++attempts > 64u) return AVIC_MSTP_SERIAL_IO_FAILED;
+        status = avic_mstp_serial_write(native_handle, frame + offset,
+                                        frame_length - offset, &written);
+        if (status != AVIC_MSTP_SERIAL_OK) return status;
+        if (written == 0u || written > frame_length - offset)
+            return AVIC_MSTP_SERIAL_IO_FAILED;
+        offset += written;
+    }
+    return avic_mstp_serial_drain(native_handle);
+}
+
 avic_mstp_serial_status avic_mstp_serial_drain(intptr_t native_handle)
 {
     if (!valid_handle(native_handle)) return AVIC_MSTP_SERIAL_INVALID_HANDLE;
