@@ -106,6 +106,12 @@ size_t avic_mstp_rx_fsm_bridge_feed_at(
     if (bridge == NULL || frame_context == NULL || (!bytes && length > 0u) ||
         now_ms < bridge->now_ms)
         return 0u;
+    /* Niagara's receiveFrame is byte-oriented: physical bus activity resets
+       silence timing even when the current chunk is only a partial frame or
+       later fails CRC. Do this before parsing, not only in on_decoded_frame. */
+    if (length > 0u &&
+        avic_mstp_clock_note_rx(&bridge->clock, now_ms) != AVIC_MSTP_CLOCK_OK)
+        return 0u;
     bridge->now_ms = now_ms;
     context.bridge = bridge;
     context.frame_context = frame_context;
