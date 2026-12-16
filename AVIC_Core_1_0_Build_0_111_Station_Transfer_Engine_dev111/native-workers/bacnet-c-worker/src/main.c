@@ -1709,6 +1709,211 @@ static json_t *do_read(worker_t *w, json_t *payload, const char **kind)
 /* Stage 1 of Niagara Point Manager discovery: enumerate Device.Object_List.
  * Niagara treats an unreadable Object_List as a failed discovery job; never
  * publish a partial object inventory as a successful result. */
+
+static int valid_poll_batch_keys(json_t *payload) {
+    static const char *const allowed[] = {
+        "device_instance", "items", "use_rpm", "timeout_ms"
+    };
+    return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
+static int valid_poll_batch_item(json_t *item) {
+    static const char *const allowed[] = {
+        "point_id", "object_type", "object_instance", "property_id", "array_index"
+    };
+    return json_is_object(item) &&
+        object_has_only_keys(item, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
+/* One PollList is scoped to one remote Device Instance. Rust owns scheduling,
+ * APDU adaptation and RPM capability; this command only executes the selected
+ * transport strategy and returns one correlated result per requested point. */
+static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
+{
+    json_int_t device_value, timeout_value;
+    json_t *items = json_object_get(payload, "items");
+    json_t *use_rpm_json = json_object_get(payload, "use_rpm");
+    if (!valid_poll_batch_keys(payload) ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value != w->timeout_ms ||
+        !json_is_boolean(use_rpm_json) ||
+        !json_is_array(items) || json_array_size(items) == 0u ||
+        json_array_size(items) > BACNET_RPM_MAX_SPECS) {
+        *kind = "poll_batch_error";
+        return error_payload("INVALID_POLL_BATCH",
+            "Expected one device_instance, bounded items, use_rpm and configured timeout_ms");
+    }
+
+    const discovery_entry_t *entry = NULL;
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry) {
+                *kind = "poll_batch_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "PollList requires one unambiguous BACnet source address");
+            }
+            entry = &discovery_entries[i];
+        }
+    }
+    if (!entry || entry->address_conflict || entry->max_apdu == 0u) {
+        *kind = "poll_batch_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "PollList requires a discovered device with a unique source address and APDU");
+    }
+
+    size_t count = json_array_size(items);
+    for (size_t i = 0; i < count; ++i) {
+        json_t *item = json_array_get(items, i);
+        json_t *point_id = item ? json_object_get(item, "point_id") : NULL;
+        json_int_t type, instance, property, array_index;
+        if (!valid_poll_batch_item(item) ||
+            !json_is_string(point_id) || json_string_length(point_id) == 0u ||
+            json_string_length(point_id) > 128u ||
+            !intval(item, "object_type", &type) ||
+            type < 0 || type >= MAX_BACNET_OBJECT_TYPE ||
+            !intval(item, "object_instance", &instance) ||
+            instance < 0 || instance > BACNET_MAX_INSTANCE ||
+            !intval(item, "property_id", &property) ||
+            property < 0 || property >= MAX_BACNET_PROPERTY_ID ||
+            !intval(item, "array_index", &array_index) ||
+            array_index < 0 || (uint64_t)array_index > UINT32_MAX) {
+            *kind = "poll_batch_error";
+            return error_payload("INVALID_POLL_BATCH_ITEM",
+                "Every PollList item requires point_id, valid object/property identifiers and array_index");
+        }
+        for (size_t j = 0; j < i; ++j) {
+            json_t *prior = json_array_get(items, j);
+            if (strcmp(json_string_value(point_id),
+                    json_string_value(json_object_get(prior, "point_id"))) == 0) {
+                *kind = "poll_batch_error";
+                return error_payload("DUPLICATE_POLL_POINT",
+                    "A PollList cannot contain the same point_id more than once");
+            }
+        }
+    }
+
+    json_t *rows = NULL;
+    int use_rpm = json_is_true(use_rpm_json);
+    if (use_rpm) {
+        rows = read_object_values_rpm_group(entry, items, 0u,
+            (unsigned)count, (unsigned)timeout_value, 3);
+        if (!rows) {
+            json_t *failure = json_pack("{s:s,s:i,s:i,s:i}",
+                "code", rpm_state == -4 ? "BACNET_REJECT" :
+                    (rpm_state == -2 ? "BACNET_ERROR" :
+                    (rpm_state == -3 ? "BACNET_ABORT" : "RPM_BATCH_FAILED")),
+                "reject_reason", (int)rpm_reject_reason,
+                "error_class", (int)rpm_error_class,
+                "error_code", (int)rpm_error_code);
+            *kind = "poll_batch_error";
+            return failure ? failure : error_payload("RPM_BATCH_FAILED",
+                "ReadPropertyMultiple did not return a valid PollList response");
+        }
+    }
+
+    json_t *results = json_array();
+    if (!results) {
+        if (rows) json_decref(rows);
+        *kind = "poll_batch_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate PollList result");
+    }
+
+    for (size_t i = 0; i < count; ++i) {
+        json_t *item = json_array_get(items, i);
+        json_int_t type = json_integer_value(json_object_get(item, "object_type"));
+        json_int_t instance = json_integer_value(json_object_get(item, "object_instance"));
+        json_int_t property = json_integer_value(json_object_get(item, "property_id"));
+        json_int_t array_index = json_integer_value(json_object_get(item, "array_index"));
+        const char *point_id = json_string_value(json_object_get(item, "point_id"));
+        json_t *typed = NULL;
+        json_t *row = NULL;
+        const char *status = "success";
+        int delivery = 0;
+        unsigned raw_length = 0u;
+
+        if (rows) {
+            json_t *rpm_row = json_array_get(rows, i);
+            json_t *rpm_status = rpm_row ? json_object_get(rpm_row, "status") : NULL;
+            json_t *rpm_value = rpm_row ? json_object_get(rpm_row, "typed_value") : NULL;
+            if (json_is_string(rpm_status) &&
+                strcmp(json_string_value(rpm_status), "success") == 0 && rpm_value) {
+                typed = json_deep_copy(rpm_value);
+                raw_length = 1u; /* RPM callback already validated non-empty application data. */
+                if (!typed) status = "decode_error";
+            } else {
+                status = "property_error";
+            }
+        } else {
+            uint8_t raw[MAX_VALUE_BYTES];
+            size_t length = 0u;
+            if (read_object_property_raw(entry, (uint32_t)type, (uint32_t)instance,
+                    (uint32_t)property, (BACNET_ARRAY_INDEX)(uint32_t)array_index,
+                    (unsigned)timeout_value, raw, sizeof(raw), &length)) {
+                typed = avic_bacnet_decode_application_value_or_sequence(raw, length);
+                raw_length = (unsigned)length;
+                if (!typed) status = "decode_error";
+            } else {
+                status = "read_error";
+            }
+        }
+
+        if (typed) {
+            delivery = avic_bacnet_telemetry_publish_read(w->telemetry,
+                (uint32_t)device_value, (uint32_t)type, (uint32_t)instance,
+                (uint32_t)property, (uint32_t)array_index, typed, 0u);
+            if (delivery < 0) status = "telemetry_error";
+        }
+
+        row = json_pack("{s:s,s:s,s:i,s:I,s:i,s:I,s:s,s:i}",
+            "point_id", point_id,
+            "status", status,
+            "object_type", (int)type,
+            "object_instance", (json_int_t)instance,
+            "property_id", (int)property,
+            "array_index", (json_int_t)array_index,
+            "telemetry_delivery", delivery == 1 ? "ingress_admitted" :
+                (delivery == 2 ? "disabled" : "unmapped"),
+            "application_data_length", (int)raw_length);
+        if (row && typed && json_object_set(row, "typed_value", typed) != 0) {
+            json_decref(row);
+            row = NULL;
+        }
+        if (row && rows) {
+            json_t *rpm_row = json_array_get(rows, i);
+            json_t *error_class = rpm_row ? json_object_get(rpm_row, "error_class") : NULL;
+            json_t *error_code = rpm_row ? json_object_get(rpm_row, "error_code") : NULL;
+            if (error_class) json_object_set(row, "error_class", error_class);
+            if (error_code) json_object_set(row, "error_code", error_code);
+        }
+        if (!row || json_array_append_new(results, row) != 0) {
+            if (row) json_decref(row);
+            if (typed) json_decref(typed);
+            if (rows) json_decref(rows);
+            json_decref(results);
+            *kind = "poll_batch_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append PollList point result");
+        }
+        if (typed) json_decref(typed);
+    }
+    if (rows) json_decref(rows);
+
+    json_t *result = json_pack("{s:i,s:I,s:b,s:o}",
+        "device_instance", (int)device_value,
+        "item_count", (json_int_t)count,
+        "used_rpm", use_rpm,
+        "items", results);
+    if (!result) {
+        json_decref(results);
+        *kind = "poll_batch_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build PollList response");
+    }
+    *kind = "poll_batch_result";
+    return result;
+}
+
 static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
                                           const char **kind)
 {
@@ -2824,7 +3029,7 @@ static int process(worker_t *w,json_t *r) {
             if(!driver_id||strcmp(driver_id,"bacnet-ip"))out=error_payload("DRIVER_ID_MISMATCH","BACnet C Worker requires driver_id bacnet-ip");
             else{w->supervisor_handshake=1;out_kind="ready";out=json_pack("{s:s,s:s,s:s,s:o}",
                 "driver_id",driver_id,"package_version","0.1.0","ipc_contract_version","1.0",
-                "capabilities",json_pack("[s,s,s]","point.read","history.read","diagnostics.read"));}
+                "capabilities",json_pack("[s,s,s,s]","point.read","point.poll_batch","history.read","diagnostics.read"));}
         }
     }
     else if(!strcmp(kind,"heartbeat")){
@@ -2878,6 +3083,10 @@ static int process(worker_t *w,json_t *r) {
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read(w,p,&out_kind);
+    } else if(!strcmp(kind,"poll_batch")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_poll_batch(w,p,&out_kind);
     } else if(!strcmp(kind,"enumerate_point_objects")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
