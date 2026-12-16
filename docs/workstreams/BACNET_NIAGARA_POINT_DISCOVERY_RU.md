@@ -14,7 +14,7 @@
 
 1. Если устройство не объявляет `readPropertyMultiple`, Niagara читает индивидуально required properties объекта.
 2. Если RPM вызов выбрасывает `BacnetException` или возвращает null, Niagara также переходит к индивидуальному чтению required properties.
-3. Если среди RPM результатов для объекта есть ошибка доступа к запросу `ALL` (property ID 8), Niagara отказывается от этого RPM набора и повторно читает required properties индивидуально.
+3. Если RPM-ответ содержит результат с property ID `ALL` (8), Niagara отказывается от этого RPM набора и повторно читает required properties индивидуально. В штатном случае это error result для `ALL`, но bytecode проверяет сам property ID, а не только флаг ошибки.
 4. Ошибка доступа к отдельному свойству в RPM-ответе не превращается в значение. Niagara формирует отдельную discovery row с именем свойства и текстом ошибки доступа.
 5. Для свойства с известным `PropertyInfo` значение декодируется по его declared type; если metadata отсутствует, используется общий ASN decoder.
 6. При индивидуальном чтении неизвестное свойство получает placeholder `?n/a?`; исключение чтения даёт placeholder `???`. Эти placeholders не являются достоверными значениями устройства.
@@ -51,7 +51,7 @@ AVIC должен сохранять различие между fallback при
 В `avic-engineering-core/src/bacnet_manager_contract.rs` добавлены native Rust contracts:
 
 - решение RPM / individual-read fallback с отдельными причинами;
-- disposition для ALL-property error;
+- disposition для появления результата ALL (property ID 8);
 - структура результата свойства с сохранением property access error отдельно от значения;
 - проверка массива индексов;
 - таблица facet property IDs и контракт проверки Priority_Array.
@@ -69,4 +69,4 @@ AVIC должен сохранять различие между fallback при
 
 ## Уточнение по BACnet Property Identifier 8
 
-Важная терминологическая проверка: property ID 8 — это стандартный BACnet `ALL`, а не `Property_List`. `Property_List` имеет ID 371. Niagara отправляет RPM с `ALL` (8); если устройство возвращает ошибку для самого `ALL` (результат с property ID 8), Niagara повторяет required-property reads индивидуально. Тот же признак уже заложен в C Worker: `rpm_all_saw_all` отмечает именно ответ по `PROP_ALL`, а общий RPM результат не принимается при этом признаке. AVIC Rust contract теперь использует имя `BACNET_PROPERTY_ALL`, чтобы не смешивать эти два свойства.
+Важная терминологическая проверка: property ID 8 — это стандартный BACnet `ALL`, а не `Property_List`. `Property_List` имеет ID 371. Niagara отправляет RPM с `ALL` (8); если устройство возвращает результат с property ID 8 (обычно error result для `ALL`), Niagara повторяет required-property reads индивидуально. Тот же признак уже заложен в C Worker: `rpm_all_saw_all` отмечает именно ответ по `PROP_ALL`, а общий RPM результат не принимается при этом признаке; C worker ставит его независимо от status этого результата. AVIC Rust contract теперь использует имя `BACNET_PROPERTY_ALL`, чтобы не смешивать эти два свойства.
