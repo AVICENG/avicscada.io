@@ -1,5 +1,4 @@
 #include "mstp_serial_hal.h"
-#include "mstp_frame.h"
 
 #include <limits.h>
 #include <inttypes.h>
@@ -234,20 +233,20 @@ avic_mstp_serial_status avic_mstp_serial_write(
 }
 
 
-avic_mstp_serial_status avic_mstp_serial_write_frame(
-    intptr_t native_handle, const uint8_t *frame, size_t frame_length)
+avic_mstp_serial_status avic_mstp_serial_write_all(
+    intptr_t native_handle, const uint8_t *buffer, size_t length)
 {
     size_t offset = 0u;
     unsigned attempts = 0u;
-    if (frame == NULL || frame_length == 0u ||
-        frame_length > AVIC_MSTP_MAX_FRAME_LENGTH)
+    if (buffer == NULL || length == 0u ||
+        length > AVIC_MSTP_SERIAL_MAX_TRANSFER)
         return AVIC_MSTP_SERIAL_INVALID_ARGUMENT;
-    while (offset < frame_length) {
+    while (offset < length) {
         size_t written = 0u;
         avic_mstp_serial_status status;
         if (++attempts > 64u) return AVIC_MSTP_SERIAL_IO_FAILED;
-        status = avic_mstp_serial_write(native_handle, frame + offset,
-                                        frame_length - offset, &written);
+        status = avic_mstp_serial_write(native_handle, buffer + offset,
+                                        length - offset, &written);
         if (status != AVIC_MSTP_SERIAL_OK) return status;
         if (written > frame_length - offset)
             return AVIC_MSTP_SERIAL_IO_FAILED;
