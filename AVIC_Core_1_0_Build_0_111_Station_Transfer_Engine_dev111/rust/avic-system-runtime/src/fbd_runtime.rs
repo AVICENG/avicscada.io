@@ -460,10 +460,7 @@ impl FbdExecutionEngine {
 
     /// Configure the monotonic input freshness bound. Values outside the
     /// supported range are rejected instead of silently disabling freshness.
-    pub fn set_input_stale_after(
-        &mut self,
-        timeout: Duration,
-    ) -> Result<(), FbdExecutionError> {
+    pub fn set_input_stale_after(&mut self, timeout: Duration) -> Result<(), FbdExecutionError> {
         if timeout < Duration::from_millis(1) || timeout > Duration::from_secs(60) {
             return Err(FbdExecutionError::InvalidLimits);
         }
@@ -1389,7 +1386,13 @@ mod tests {
 
     #[test]
     fn input_freshness_timeout_rejects_zero_and_excessive_values() {
-        let mut engine = engine(FbdGraph { blocks: vec![], connections: vec![] }, 10);
+        let mut engine = engine(
+            FbdGraph {
+                blocks: vec![],
+                connections: vec![],
+            },
+            10,
+        );
         assert_eq!(
             engine.set_input_stale_after(Duration::ZERO),
             Err(FbdExecutionError::InvalidLimits)
