@@ -480,8 +480,7 @@ struct BacnetHistoryRecordsQuery {
     object_type: u32,
     object_instance: u32,
     limit: Option<usize>,
-    before_generation: Option<u64>,
-    before_sequence: Option<u32>,
+    before_order: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -1548,9 +1547,7 @@ async fn read_bacnet_history_records(
     if request.device_instance > 4_194_303
         || !matches!(request.object_type, 20 | 27)
         || request.object_instance > 4_194_302
-        || request.before_generation.is_some() != request.before_sequence.is_some()
-        || request.before_generation == Some(0)
-        || request.before_sequence == Some(0)
+        || request.before_order == Some(0)
     {
         return Err(ApiError::BadRequest("Invalid BACnet History query"));
     }
@@ -1601,7 +1598,7 @@ async fn read_bacnet_history_records(
             &driver_id,
         )
         .map_err(|_| ApiError::Unavailable)?;
-        let cursor = request.before_generation.zip(request.before_sequence);
+        let cursor = request.before_order;
         let records = archive.read_records_for_object(
             request.device_instance,
             request.object_type,
@@ -1610,15 +1607,16 @@ async fn read_bacnet_history_records(
             limit,
         );
         let next_cursor = if records.len() == limit {
-            records.last().map(|record| {
-                serde_json::json!({
-                    "before_generation": record.runtime_generation,
-                    "before_sequence": record.sequence
-                })
-            })
+            records
+                .last()
+                .map(|(order, _)| serde_json::json!({ "before_order": order }))
         } else {
             None
         };
+        let records = records
+            .into_iter()
+            .map(|(_, record)| record)
+            .collect::<Vec<_>>();
         Ok::<_, ApiError>(serde_json::json!({
             "project_id": project_id,
             "application_id": application_id,
