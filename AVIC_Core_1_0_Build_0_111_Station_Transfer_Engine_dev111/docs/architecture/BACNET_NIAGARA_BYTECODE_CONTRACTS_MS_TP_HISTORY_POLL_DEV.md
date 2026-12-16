@@ -199,3 +199,36 @@ Tests added: `avic_bacnet_mstp_platform_service_tests` exercises generation fenc
 The adapter increment also corrected an address-range defect found during review of the new service: MS/TP unicast MAC addresses 0..127 are master addresses; 128..254 are slave-only addresses; 255 is broadcast and is never a source address. The frame codec now accepts slave source/destination addresses for data/test frames while keeping Token, Poll-For-Master, Reply-To-Poll and Reply-Postponed control frames restricted to master addresses. The master FSM accepts slave-addressed data frames and rejects slave addresses on master-only control frames. Regression coverage was updated in `test_mstp_frame.c` and `test_mstp_fsm.c`.
 
 This corrects the former blanket 0..127 validation; it does **not** claim that AVIC's separate slave-node state machine/runtime is implemented yet.
+
+
+## Niagara ZIP bytecode review: MS/TP integration decision (2026-12-16)
+
+The actual `niagara.zip` was reopened and both `bacnet-rt.jar` and `bacnet-wb.jar` were inspected with private class/method signatures and bytecode. Relevant classes confirmed:
+
+- `com.tridium.bacnet.stack.link.BBacnetLinkLayer`
+- `com.tridium.bacnet.stack.link.mstp.BBacnetMstpLinkLayer`
+- `com.tridium.bacnet.stack.BBacnetPoll`, `BBacnetMultiPoll`, `BBacnetPollOrder`
+- `com.tridium.bacnet.ui.device.BBacnetDeviceManager`
+- `com.tridium.bacnet.ui.point.BBacnetPointManager`
+- `com.tridium.bacnet.ui.history.BBacnetHistoryImportManager`
+
+### What Niagara actually does
+
+1. **One generic link-layer lifecycle.** `BBacnetLinkLayer` owns idempotent `linkInit → linkStart → linkStop → linkCleanup`, tracks initialized/started flags, caps local APDU capability against the link layer, and dispatches received indications to registered link listeners. MS/TP is a subclass, not a second BACnet network/device manager.
+2. **MS/TP is a transport adapter over a platform service.** `BBacnetMstpLinkLayer.linkCommStart()` resolves the configured serial-service component and OS port identity, then calls `BBacnetMstpPlatformService.startDriver(..., listener)`; the returned handle identifies the active driver session. It sets usage-timeout on that session and marks the BACnet Network Port healthy only after successful start. `linkCommStop()` stops that handle, clears the port component reference and invalidates the handle.
+3. **Runtime property changes are classified.** Changing the serial port or trunk stops and restarts communication (when enabled). Baud rate, station MAC, Max_Master and Max_Info_Frames are applied to the already-running platform session by handle. Extended-frame capability updates the local BACnet device APDU limit. A failed operation faults the Network Port.
+4. **The link layer owns NPDU adaptation, not MAC scheduling.** `sendRequest()` serializes `NetworkPdu` network bytes, derives destination and data-expecting-reply, rejects a send addressed to its own MAC, then submits the NPDU and flags to the platform service. `receiveFrame()` wraps the received NPDU and passes it to `rcvIndication()`; the generic link layer fans it out to listeners. This is the seam between link/network semantics and platform MAC/serial implementation.
+5. **Device and point managers are common BACnet managers.** The Workbench Device Manager is a generic `BDeviceManager` specialization bound to the BACnet network; Point Manager is a generic `BPointManager` specialization with BACnet columns. Neither is MS/TP-specific. History Import is likewise a manager specialization over a device extension.
+6. **Polling is a shared service.** `BBacnetPoll` owns DIBS plus Fast/Normal/Slow buckets and statistics; `BBacnetMultiPoll` adds worker threads and bounded DIBS concurrency; balanced poll ordering redistributes lists by BACnet network. The transport does not own its own point poll scheduler.
+
+The ZIP does not contain the implementation of `com.tridium.platMstp.BBacnetMstpPlatformService`; only its contract is visible through bytecode call sites. Do not claim to have ported its native internals.
+
+### AVIC implementation decision
+
+- Preserve the same split: Rust BACnet Network/Device/Point managers and Network Port state; C MS/TP platform adapter is only the transport/MAC boundary; Supervisor owns the UART lease and session generation.
+- The AVIC adapter must expose the same lifecycle/property operations and a listener/NPDU indication seam. Keep serial-port identity changes as stop/revoke/reacquire/start; allow in-place baud/address/Max_Master/Max_Info_Frames updates only through the active generation.
+- Use the pinned upstream BACnet Stack's `dlmstp`/MS/TP MAC and NPDU queue as the single production authority for token passing, reply timing, PFM scans, retries and frame queues. Do **not** run the separate AVIC `mstp_fsm` as a second live MAC state machine in parallel; it may remain a unit-test/reference implementation until parity tests prove it can replace the upstream engine. Two MAC authorities on one trunk are unsafe.
+- Do not call upstream stock Linux `RS485_Initialize` or `RS485_Cleanup`: they open and close the device path themselves and violate Supervisor's single-owner lease. Adapt the upstream platform callbacks to the inherited handle and HAL, and ensure the build excludes or never calls the stock direct-open platform path.
+- Keep `main.c` fail-closed until Supervisor IPC, lease/generation authentication, upstream stack initialization, NPDU enqueue/dequeue, bounded RX/TX service loop, timer cadence, orderly stop/revoke and deterministic integration tests all exist.
+
+This bytecode-derived review supersedes assumptions that the Niagara platform service is itself just a raw serial read/write wrapper: the visible contract includes session start/stop, runtime reconfiguration, NPDU submission and receive indication.
