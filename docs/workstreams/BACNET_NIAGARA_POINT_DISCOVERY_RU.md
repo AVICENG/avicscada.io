@@ -14,7 +14,7 @@
 
 1. Если устройство не объявляет `readPropertyMultiple`, Niagara читает индивидуально required properties объекта.
 2. Если RPM вызов выбрасывает `BacnetException` или возвращает null, Niagara также переходит к индивидуальному чтению required properties.
-3. Если среди RPM результатов для объекта есть ошибка доступа к `Property_List` (property ID 8), Niagara отказывается от этого RPM набора и повторно читает required properties индивидуально.
+3. Если среди RPM результатов для объекта есть ошибка доступа к запросу `ALL` (property ID 8), Niagara отказывается от этого RPM набора и повторно читает required properties индивидуально.
 4. Ошибка доступа к отдельному свойству в RPM-ответе не превращается в значение. Niagara формирует отдельную discovery row с именем свойства и текстом ошибки доступа.
 5. Для свойства с известным `PropertyInfo` значение декодируется по его declared type; если metadata отсутствует, используется общий ASN decoder.
 6. При индивидуальном чтении неизвестное свойство получает placeholder `?n/a?`; исключение чтения даёт placeholder `???`. Эти placeholders не являются достоверными значениями устройства.
@@ -42,7 +42,7 @@ AVIC должен сохранять различие между fallback при
 
 Для каждого facet property Niagara выполняет отдельный ReadProperty и передаёт декодированные данные в `addFacet`. Ошибка transaction-level чтения прерывает обработку оставшихся facet properties для этого объекта; отдельные ASN / decoding ошибки журналируются и не должны превращаться в выдуманные facet значения.
 
-Дополнительно `BBacnetDiscoverPointsJob.doDiscoverFacets` добавляет `priPV` только для object types 2 (Analog Output), 5 (Binary Output), 19 (Multi-state Output). Проверка вызывает ReadProperty для Priority_Array (property 87), array index 0. Валидный Object Identifier обязателен; исключение даёт false.
+Дополнительно `BBacnetDiscoverPointsJob.doDiscoverFacets` добавляет `priPV` только для object types 2 (Analog Output), 5 (Binary Output), 19 (Multi-state Output). Проверка вызывает ReadProperty для Priority_Array (запросу `ALL` (ID 8)7), array index 0. Валидный Object Identifier обязателен; исключение даёт false.
 
 **Важно:** успешное чтение Priority_Array не означает, что команда разрешена. Для commandability AVIC отдельно проверяет свойства, права, Out_Of_Service, priority ownership, command write result и readback.
 
@@ -51,7 +51,7 @@ AVIC должен сохранять различие между fallback при
 В `avic-engineering-core/src/bacnet_manager_contract.rs` добавлены native Rust contracts:
 
 - решение RPM / individual-read fallback с отдельными причинами;
-- disposition для Property_List error;
+- disposition для ALL-property error;
 - структура результата свойства с сохранением property access error отдельно от значения;
 - проверка массива индексов;
 - таблица facet property IDs и контракт проверки Priority_Array.
@@ -65,3 +65,8 @@ AVIC должен сохранять различие между fallback при
 - Проверить все constructed / choice / list / any декодеры на golden vectors.
 - Подключить discovery rows и error statuses к единому Rust Point Manager и HTML tree.
 - Выполнить `cargo fmt --check`, `cargo test`, clippy, Linux/Windows CI и BACnet simulator E2E. До получения результатов статус остаётся unverified.
+
+
+## Уточнение по BACnet Property Identifier 8
+
+Важная терминологическая проверка: property ID 8 — это стандартный BACnet `ALL`, а не `Property_List`. `Property_List` имеет ID 371. Niagara отправляет RPM с `ALL` (8); если устройство возвращает ошибку для самого `ALL` (результат с property ID 8), Niagara повторяет required-property reads индивидуально. Тот же признак уже заложен в C Worker: `rpm_all_saw_all` отмечает именно ответ по `PROP_ALL`, а общий RPM результат не принимается при этом признаке. AVIC Rust contract теперь использует имя `BACNET_PROPERTY_ALL`, чтобы не смешивать эти два свойства.
