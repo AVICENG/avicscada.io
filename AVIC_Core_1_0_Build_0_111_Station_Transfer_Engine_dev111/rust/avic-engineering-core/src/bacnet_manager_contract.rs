@@ -808,6 +808,70 @@ pub fn resolve_history_value_type(evidence: &[HistoryTypeEvidence]) -> Option<Hi
     None
 }
 
+/// Niagara's TrendLog discovery record category. This mirrors
+/// BBacnetDiscoverTrendLogsJob.findHistoryType(), whose direct Present_Value
+/// heuristics precede record and referenced-property type inference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryRecordCategory {
+    Boolean,
+    Numeric,
+    Enum,
+    String,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HistoryDiscoveryReference {
+    pub object_type: u32,
+    pub object_instance: u32,
+    pub property_id: u32,
+}
+
+/// Maps PropertyInfo ASN tags using BBacnetDiscoverTrendLogsJob.asnTypeToHistoryRecordType().
+fn history_record_category_from_asn(asn_type: i32) -> HistoryRecordCategory {
+    match asn_type {
+        0 => HistoryRecordCategory::Unknown,
+        1 => HistoryRecordCategory::Boolean,
+        2 | 3 | 9 => HistoryRecordCategory::Enum,
+        4 | 5 => HistoryRecordCategory::Numeric,
+        6..=8 | 10..=12 => HistoryRecordCategory::String,
+        _ => HistoryRecordCategory::String,
+    }
+}
+
+/// Niagara resolution order: concrete Log_DeviceObject_Property Present_Value
+/// heuristic; then actual log-record type; then referenced PropertyInfo ASN.
+/// Wildcard object instance 4194303 disables the direct reference heuristic.
+pub fn resolve_history_record_category(
+    reference: Option<HistoryDiscoveryReference>,
+    record_value_asn: Option<i32>,
+    referenced_property_asn: Option<i32>,
+) -> HistoryRecordCategory {
+    const WILDCARD_INSTANCE: u32 = 4_194_303;
+    if let Some(reference) = reference {
+        if reference.object_instance != WILDCARD_INSTANCE
+            && reference.property_id == BACNET_PROPERTY_PRESENT_VALUE
+        {
+            match reference.object_type {
+                0 | 1 | 2 => return HistoryRecordCategory::Numeric,
+                3 | 4 | 5 => return HistoryRecordCategory::Boolean,
+                13 | 14 | 19 => return HistoryRecordCategory::Enum,
+                _ => {}
+            }
+        }
+    }
+    if let Some(asn_type) = record_value_asn {
+        let category = history_record_category_from_asn(asn_type);
+        if category != HistoryRecordCategory::Unknown {
+            return category;
+        }
+    }
+    if let Some(asn_type) = referenced_property_asn {
+        return history_record_category_from_asn(asn_type);
+    }
+    HistoryRecordCategory::String
+}
+
 /// BACnet Device Manager discovery filter reconstructed from
 /// bacnet-rt.jar: BBacnetDiscoverDevicesJob.run/receiveIAm.
 ///
@@ -1272,6 +1336,48 @@ mod tests {
         assert_eq!(
             resolve_history_value_type(&evidence),
             Some(HistoryValueType::Unsigned)
+        );
+    }
+
+    #[test]
+    fn niagara_history_discovery_uses_present_value_object_type_rules_first() {
+        let reference = |object_type| Some(HistoryDiscoveryReference {
+            object_type,
+            object_instance: 17,
+            property_id: BACNET_PROPERTY_PRESENT_VALUE,
+        });
+        assert_eq!(
+            resolve_history_record_category(reference(0), Some(4), Some(9)),
+            HistoryRecordCategory::Numeric
+        );
+        assert_eq!(
+            resolve_history_record_category(reference(3), Some(4), Some(9)),
+            HistoryRecordCategory::Boolean
+        );
+        assert_eq!(
+            resolve_history_record_category(reference(13), Some(4), Some(9)),
+            HistoryRecordCategory::Enum
+        );
+    }
+
+    #[test]
+    fn niagara_history_discovery_falls_back_from_wildcard_reference_to_records() {
+        let wildcard = Some(HistoryDiscoveryReference {
+            object_type: 0,
+            object_instance: 4_194_303,
+            property_id: BACNET_PROPERTY_PRESENT_VALUE,
+        });
+        assert_eq!(
+            resolve_history_record_category(wildcard, Some(4), Some(1)),
+            HistoryRecordCategory::Numeric
+        );
+        assert_eq!(
+            resolve_history_record_category(None, None, Some(9)),
+            HistoryRecordCategory::Enum
+        );
+        assert_eq!(
+            resolve_history_record_category(None, None, None),
+            HistoryRecordCategory::String
         );
     }
 
