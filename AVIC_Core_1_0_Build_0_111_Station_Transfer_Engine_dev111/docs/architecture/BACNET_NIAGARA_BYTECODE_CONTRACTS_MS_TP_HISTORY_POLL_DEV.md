@@ -48,6 +48,35 @@ It exposes a `resetCounters` action and platform-service access. The runtime kee
 - The link layer supplies MAC address and maximum accepted APDU length to the shared stack.
 - Outbound network requests pass through `sendRequest(byte[], NetworkPdu)`; inbound platform frames arrive through `receiveFrame(byte, byte[], boolean)`.
 
+### Platform serial service and link-layer handoff observed in Niagara bytecode
+
+The bytecode shows that Niagara does not let the BACnet link layer independently open an arbitrary OS serial path. `BBacnetMstpLinkLayer.linkCommStart()` performs this sequence:
+
+1. Load the BACnet MS/TP platform-service properties.
+2. Resolve the Niagara `BISerialService` and wait for its properties to be loaded.
+3. Resolve the configured `portName` as a serial-service child component.
+4. Read that port component's `osPortName`; this is the platform-native device name passed to the platform service.
+5. Call `BBacnetMstpPlatformService.startDriver()` with a trunk-specific endpoint (`/dev/mstp<trunk>`), OS port name, baud-rate ordinal, local MS/TP address, `maxMaster`, `maxInfoFrames`, and the link layer as `MstpListener`. The returned integer is retained as the communication handle.
+6. Apply `usageTimeout` through `setParameter(handle, ...), mark the BACnet network port OK, then set `commStarted=true`.
+7. Stop through `stopDriver(handle)`; clear the listener-side handle and port component reference.
+
+The listener/callback contract is also explicit:
+- Outbound `sendRequest(byte[], NetworkPdu)` serializes the NetworkPdu network bytes, then calls the platform service `sendFrame(handle, destination, payload, expectingReply)`. The destination is derived from the first byte of the supplied MAC address; empty/null MAC is treated as broadcast/no destination.
+- Inbound `receiveFrame(byte, byte[], boolean)` supplies source MAC and received NPDU bytes to the shared BACnet link-layer `rcvIndication(...)` path, rather than implementing a separate device/point pipeline.
+- `getMacAddress()` returns the configured local MS/TP address. Maximum accepted APDU is 480 bytes normally and 1476 bytes when extended frames are enabled.
+- While communication is active, baud rate, local address, max-master, and max-info-frames changes are sent to the platform service using the existing handle. Port-name or trunk changes stop and restart the link when the BACnet network port is enabled.
+- The class keeps a platform communication handle and a `commStarted` flag; the link-layer lifecycle is distinct from the parent BACnet network component lifecycle.
+
+### AVIC translation of Niagara's ownership model
+
+Niagara's platform service is the serial-port/platform boundary; `BBacnetMstpLinkLayer` owns BACnet link configuration and translates stack traffic to/from platform callbacks. AVIC must preserve this separation but strengthen ownership:
+
+- Rust Supervisor is the only component that acquires and owns the OS serial lease. It resolves the configured logical port and passes the already-open inherited descriptor/handle plus a fenced lease/session identity to the BACnet C Worker.
+- The C Worker must not call `open()`, enumerate arbitrary ports, or start a second independent serial service. Its MS/TP platform adapter consumes only the inherited descriptor.
+- The C Worker adapter is the Niagara-equivalent of `BBacnetMstpPlatformService`: start/configure, send frame, deliver received frame callback, apply supported live parameters, stop/release. The descriptor itself remains Supervisor-owned; worker stop must not close a descriptor it does not own.
+- Rust remains the owner of logical BACnet NetworkPort state, enabled/fault/ok status, configuration validation, licensing, audit, and restart orchestration. C reports typed transport/link outcomes; it does not own engineering state.
+- `/dev/mstp<trunk>` is an internal Niagara platform-service endpoint name, not a physical UART path to copy into AVIC. AVIC should use its lease/session identity and avoid introducing a second router/daemon.
+
 ### AVIC implementation contract
 
 1. Keep one BACnet network, Device Manager, Point Manager, discovery pipeline, poll scheduler, and object model for IP and MS/TP.
