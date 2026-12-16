@@ -2401,6 +2401,120 @@ impl NiagaraPollFrequency {
     }
 }
 
+/// Niagara BBacnetProxyExt subscription state. Numeric values are kept
+/// stable for compatibility with the reference component's state encoding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum NiagaraCovState {
+    Unsubscribed = 0,
+    Polled = 1,
+    Cov = 2,
+    CovPending = 3,
+    PolledAfterCovFailure = 4,
+    CovRenewalPending = 5,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NiagaraCovPolicy {
+    pub use_cov: bool,
+    pub use_confirmed_cov: bool,
+    pub subscription_lifetime_ms: u64,
+}
+
+impl Default for NiagaraCovPolicy {
+    fn default() -> Self {
+        Self {
+            use_cov: false,
+            use_confirmed_cov: true,
+            subscription_lifetime_ms: 15 * 60 * 1_000,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NiagaraCovAction {
+    None,
+    QueueSubscribe,
+    QueueRenewal,
+    ContinuePolling,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NiagaraCovTransition {
+    pub state: NiagaraCovState,
+    pub action: NiagaraCovAction,
+    pub retry_after_ms: Option<u64>,
+}
+
+/// Mirrors BBacnetProxyExt.doSubscribeCov(): COV is opt-in; initial polled
+/// points enter pending, active subscriptions enter renewal-pending, and an
+/// already-pending request is not duplicated.
+pub fn niagara_cov_request(
+    state: NiagaraCovState,
+    policy: NiagaraCovPolicy,
+) -> NiagaraCovTransition {
+    if !policy.use_cov {
+        return NiagaraCovTransition {
+            state: NiagaraCovState::Polled,
+            action: NiagaraCovAction::ContinuePolling,
+            retry_after_ms: None,
+        };
+    }
+    match state {
+        NiagaraCovState::Unsubscribed | NiagaraCovState::Polled => NiagaraCovTransition {
+            state: NiagaraCovState::CovPending,
+            action: NiagaraCovAction::QueueSubscribe,
+            retry_after_ms: None,
+        },
+        NiagaraCovState::Cov => NiagaraCovTransition {
+            state: NiagaraCovState::CovRenewalPending,
+            action: NiagaraCovAction::QueueRenewal,
+            retry_after_ms: None,
+        },
+        NiagaraCovState::CovPending
+        | NiagaraCovState::PolledAfterCovFailure
+        | NiagaraCovState::CovRenewalPending => NiagaraCovTransition {
+            state,
+            action: NiagaraCovAction::None,
+            retry_after_ms: None,
+        },
+    }
+}
+
+/// Niagara retries a failed subscription after 10 seconds. Successful
+/// subscriptions are renewed at half their lifetime, with a five-minute
+/// minimum; a non-positive lifetime uses Niagara's 24-hour default.
+pub fn niagara_cov_resubscribe_delay_ms(error: bool, lifetime_ms: i64) -> u64 {
+    if error {
+        return 10_000;
+    }
+    if lifetime_ms <= 0 {
+        return 24 * 60 * 60 * 1_000;
+    }
+    ((lifetime_ms as u64) / 2).max(5 * 60 * 1_000)
+}
+
+/// Apply the result of an asynchronous SubscribeCOV request. A failed
+/// subscription falls back to polling while preserving a bounded retry delay.
+pub fn niagara_cov_subscribe_result(
+    success: bool,
+    lifetime_ms: i64,
+) -> NiagaraCovTransition {
+    if success {
+        NiagaraCovTransition {
+            state: NiagaraCovState::Cov,
+            action: NiagaraCovAction::None,
+            retry_after_ms: Some(niagara_cov_resubscribe_delay_ms(false, lifetime_ms)),
+        }
+    } else {
+        NiagaraCovTransition {
+            state: NiagaraCovState::PolledAfterCovFailure,
+            action: NiagaraCovAction::ContinuePolling,
+            retry_after_ms: Some(niagara_cov_resubscribe_delay_ms(true, lifetime_ms)),
+        }
+    }
+}
+
 /// One protocol property selected for a device poll batch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NiagaraPollEntry {
@@ -2691,6 +2805,33 @@ mod niagara_poll_scheduler_contract_tests {
         assert!(scheduler.poll_due(899).is_empty());
         let third = scheduler.poll_due(900);
         assert_eq!(third[0].1.device_instance, 1);
+    }
+
+    #[test]
+    fn cov_defaults_and_state_transitions_match_niagara() {
+        let policy = NiagaraCovPolicy::default();
+        assert!(!policy.use_cov);
+        assert!(policy.use_confirmed_cov);
+        assert_eq!(policy.subscription_lifetime_ms, 900_000);
+        let initial = niagara_cov_request(NiagaraCovState::Polled, NiagaraCovPolicy { use_cov: true, ..policy });
+        assert_eq!(initial.state, NiagaraCovState::CovPending);
+        assert_eq!(initial.action, NiagaraCovAction::QueueSubscribe);
+        let active = niagara_cov_request(NiagaraCovState::Cov, NiagaraCovPolicy { use_cov: true, ..policy });
+        assert_eq!(active.state, NiagaraCovState::CovRenewalPending);
+        assert_eq!(active.action, NiagaraCovAction::QueueRenewal);
+        let failed = niagara_cov_subscribe_result(false, policy.subscription_lifetime_ms as i64);
+        assert_eq!(failed.state, NiagaraCovState::PolledAfterCovFailure);
+        assert_eq!(failed.retry_after_ms, Some(10_000));
+        let renewed = niagara_cov_subscribe_result(true, policy.subscription_lifetime_ms as i64);
+        assert_eq!(renewed.state, NiagaraCovState::Cov);
+        assert_eq!(renewed.retry_after_ms, Some(450_000));
+    }
+
+    #[test]
+    fn cov_renewal_delay_respects_minimum_and_zero_lifetime_default() {
+        assert_eq!(niagara_cov_resubscribe_delay_ms(false, 60_000), 300_000);
+        assert_eq!(niagara_cov_resubscribe_delay_ms(false, 0), 86_400_000);
+        assert_eq!(niagara_cov_resubscribe_delay_ms(true, 900_000), 10_000);
     }
 
     #[test]
