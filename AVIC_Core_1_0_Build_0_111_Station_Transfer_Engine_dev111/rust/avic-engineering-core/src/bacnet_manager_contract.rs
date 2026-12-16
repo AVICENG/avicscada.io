@@ -993,7 +993,10 @@ pub fn resolve_history_record_category(
         HistoryRecordCategory::String
     } else {
         HistoryRecordCategory::Unknown
-    }\n}\n\n/// BACnet Device Manager discovery filter reconstructed from
+    }
+}
+
+/// BACnet Device Manager discovery filter reconstructed from
 /// bacnet-rt.jar: BBacnetDiscoverDevicesJob.run/receiveIAm.
 ///
 /// Niagara sends global Who-Is when all networks are selected; otherwise it
