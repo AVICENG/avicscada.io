@@ -158,6 +158,15 @@ int main(void)
             AVIC_MSTP_FRAME_INVALID_DESTINATION)) return 1;
     frame.destination = 0xFFu;
     frame.type = AVIC_MSTP_FRAME_TOKEN;
+    if (!expect_status("reject_token_broadcast_destination",
+            avic_mstp_frame_encode(&frame, wire, sizeof(wire), &wire_length),
+            AVIC_MSTP_FRAME_INVALID_DESTINATION)) return 1;
+    frame.destination = 5u;
+    frame.source = 128u;
+    if (!expect_status("reject_slave_source_on_master_control_frame",
+            avic_mstp_frame_encode(&frame, wire, sizeof(wire), &wire_length),
+            AVIC_MSTP_FRAME_INVALID_SOURCE)) return 1;
+    frame.source = 10u;
     frame.data_length = (uint16_t)sizeof(apdu);
     frame.data = apdu;
     if (!expect_status("reject_token_payload",
