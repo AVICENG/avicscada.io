@@ -383,6 +383,34 @@ try {
   }
   console.log("Niagara ProxyExt ReadProperty: PASS (device-scoped typed value)");
 
+  response = await request("poll_batch", {
+    device_instance: 123,
+    use_rpm: true,
+    timeout_ms: 10000,
+    items: [{
+      point_id: "simulated-present-value",
+      object_type: selectedPoint.object_type,
+      object_instance: selectedPoint.object_instance,
+      property_id: 85,
+      array_index: 4294967295
+    }]
+  }, 11);
+  const pollItem = response.payload?.items?.[0];
+  if (response.kind !== "poll_batch_result"
+      || response.payload?.device_instance !== 123
+      || response.payload?.item_count !== 1
+      || response.payload?.used_rpm !== true
+      || pollItem?.point_id !== "simulated-present-value"
+      || pollItem?.status !== "success"
+      || !Number.isInteger(pollItem?.application_data_length)
+      || pollItem.application_data_length <= 0
+      || !pollItem?.typed_value) {
+    throw new Error("Niagara PollList RPM batch result mismatch: "
+      + JSON.stringify(response));
+  }
+  console.log("Niagara BBacnetDevice.poll PollList: PASS (device-scoped RPM batch)");
+
+
   response = await request("read_history", {
     device_instance: 123,
     object_type: 20,
@@ -390,7 +418,7 @@ try {
     first_sequence: 0,
     count: 10,
     timeout_ms: 10000
-  }, 11);
+  }, 12);
   if (response.kind !== "history_read_error"
       || response.payload?.code !== "INVALID_HISTORY_RANGE") {
     throw new Error("Trend Log ReadRange accepted reserved sequence zero: "
@@ -401,7 +429,7 @@ try {
   response = await request("stop", {
     stop_version: 1,
     lifecycle_attempt_id: randomUUID()
-  }, 12);
+  }, 13);
   if (response.kind !== "stop_ack") throw new Error("Worker STOP acknowledgement failed");
   workerStopped = true;
   worker.stdin.end();
