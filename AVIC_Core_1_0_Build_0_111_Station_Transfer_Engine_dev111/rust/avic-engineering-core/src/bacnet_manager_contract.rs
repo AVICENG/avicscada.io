@@ -2077,10 +2077,10 @@ pub const BACNET_PROPERTY_POLARITY: u32 = 65;
 pub const BACNET_PROPERTY_STATUS_FLAGS: u32 = 111;
 pub const BACNET_PROPERTY_OUT_OF_SERVICE: u32 = 81;
 
-/// Niagara's Priority_Array probe is a read of property 87 at array index 0.
-/// A valid object identifier is required; any read exception produces false.
-pub fn priority_array_probe_is_well_formed(object_identifier_valid: bool) -> bool {
-    object_identifier_valid
+/// Niagara's Priority_Array support flag is exactly the result of a successful
+/// ReadProperty(87, array index 0). It is not a write authorization decision.
+pub fn priority_array_probe_supported(read_succeeded: bool) -> bool {
+    read_succeeded
 }
 
 #[cfg(test)]
@@ -2152,8 +2152,8 @@ mod niagara_point_discovery_contract_tests {
     }
 
     #[test]
-    fn priority_array_readability_is_not_a_write_permission() {
-        assert!(priority_array_probe_is_well_formed(true));
-        assert!(!priority_array_probe_is_well_formed(false));
+    fn priority_array_probe_reports_read_success_not_commandability() {
+        assert!(priority_array_probe_supported(true));
+        assert!(!priority_array_probe_supported(false));
     }
 }
