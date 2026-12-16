@@ -650,9 +650,7 @@ pub fn validate_station_document(
                 let (_, _, device) = device_index
                     .get(device_id.as_str())
                     .copied()
-                    .ok_or_else(|| {
-                        StationModelError::InvalidBacnetProxyExt(point.id.clone())
-                    })?;
+                    .ok_or_else(|| StationModelError::InvalidBacnetProxyExt(point.id.clone()))?;
                 if device
                     .protocol_address
                     .strip_prefix("device:")
@@ -667,8 +665,7 @@ pub fn validate_station_document(
                     .flat_map(|network| network.drivers.iter())
                     .find(|driver| driver.id == *driver_id)
                     .and_then(|driver| {
-                        driver_catalog
-                            .get(&(driver.manifest_id.as_str(), driver.manifest_version))
+                        manifests.get(&(driver.manifest_id.as_str(), driver.manifest_version))
                     })
                     .is_some_and(|manifest| manifest.protocol.0 == "bacnet");
                 if !driver_is_bacnet {
@@ -1074,18 +1071,19 @@ mod tests {
         );
 
         let mut virtual_document = fixture();
-        virtual_document.stations[0].points[1].bacnet_proxy =
-            Some(BacnetProxyExt {
-                device_instance: 1001,
-                object_type: 0,
-                object_instance: 1,
-                property_id: 85,
-                array_index: None,
-                write_priority: 16,
-            });
+        virtual_document.stations[0].points[1].bacnet_proxy = Some(BacnetProxyExt {
+            device_instance: 1001,
+            object_type: 0,
+            object_instance: 1,
+            property_id: 85,
+            array_index: None,
+            write_priority: 16,
+        });
         assert_eq!(
             validate_station_document(&virtual_document),
-            Err(StationModelError::InvalidBacnetProxyExt("point-virtual".into()))
+            Err(StationModelError::InvalidBacnetProxyExt(
+                "point-virtual".into()
+            ))
         );
     }
 
