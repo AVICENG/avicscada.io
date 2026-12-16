@@ -187,6 +187,12 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_mstp_has_its_own_signed_transport_admission_identity() {
+        assert_eq!(parse_protocol("bacnet-mstp"), Some(DriverProtocol::BacnetMstp));
+        assert_ne!(parse_protocol("bacnet-mstp"), parse_protocol("bacnet-ip"));
+    }
+
+    #[test]
     fn knxnet_ip_is_a_distinct_native_c_protocol_identity() {
         assert_eq!(parse_protocol("knxnet-ip"), Some(DriverProtocol::KnxNetIp));
         assert_ne!(parse_protocol("knxnet-ip"), parse_protocol("knx-xknx"));
