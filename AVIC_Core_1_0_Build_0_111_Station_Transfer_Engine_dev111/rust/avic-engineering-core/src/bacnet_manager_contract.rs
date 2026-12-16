@@ -625,6 +625,106 @@ pub fn schedule_export_write_plan(
     Some(writes)
 }
 
+/// Niagara ScheduleSupport0/4 daily time-value used by BACnet TimeValue.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NiagaraScheduleScalar {
+    Boolean(bool),
+    Numeric(f64),
+    Enum(i32),
+    String(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NiagaraDailyInterval {
+    pub start_ms: u32,
+    pub finish_ms: u32,
+    pub value: NiagaraScheduleScalar,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NiagaraScheduleTransition {
+    pub time_ms: u32,
+    pub value: Option<NiagaraScheduleScalar>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NiagaraScheduleNormalizeError {
+    InvalidTime,
+    EmptyOrReversedInterval,
+    OverlappingIntervals,
+}
+
+/// Mirrors ScheduleSupport0/4.makeDay(): each interval contributes its start
+/// value; a gap contributes the prior interval's finish/default value; a
+/// non-midnight final finish contributes the default. TimeValue ordering is
+/// by milliseconds since midnight only, so duplicate times keep the first
+/// inserted transition (TreeSet comparator equality).
+pub fn normalize_niagara_daily_schedule(
+    default_value: Option<NiagaraScheduleScalar>,
+    intervals: &[NiagaraDailyInterval],
+) -> Result<Vec<NiagaraScheduleTransition>, NiagaraScheduleNormalizeError> {
+    const DAY_MS: u32 = 86_400_000;
+    let mut ordered = intervals.to_vec();
+    for interval in &ordered {
+        if interval.start_ms > DAY_MS || interval.finish_ms > DAY_MS {
+            return Err(NiagaraScheduleNormalizeError::InvalidTime);
+        }
+        if interval.start_ms >= interval.finish_ms {
+            return Err(NiagaraScheduleNormalizeError::EmptyOrReversedInterval);
+        }
+    }
+    ordered.sort_by_key(|interval| interval.start_ms);
+    for pair in ordered.windows(2) {
+        if pair[0].finish_ms > pair[1].start_ms {
+            return Err(NiagaraScheduleNormalizeError::OverlappingIntervals);
+        }
+    }
+
+    let mut transitions = Vec::new();
+    if let Some(first) = ordered.first() {
+        if first.start_ms > 0 {
+            transitions.push(NiagaraScheduleTransition {
+                time_ms: 0,
+                value: default_value.clone(),
+            });
+        }
+    } else {
+        transitions.push(NiagaraScheduleTransition {
+            time_ms: 0,
+            value: default_value.clone(),
+        });
+    }
+
+    let mut previous_finish: Option<u32> = None;
+    for interval in &ordered {
+        if let Some(finish_ms) = previous_finish {
+            if finish_ms != interval.start_ms {
+                transitions.push(NiagaraScheduleTransition {
+                    time_ms: finish_ms,
+                    value: default_value.clone(),
+                });
+            }
+        }
+        transitions.push(NiagaraScheduleTransition {
+            time_ms: interval.start_ms,
+            value: Some(interval.value.clone()),
+        });
+        previous_finish = Some(interval.finish_ms);
+    }
+    if let Some(finish_ms) = previous_finish {
+        if finish_ms > 0 {
+            transitions.push(NiagaraScheduleTransition {
+                time_ms: finish_ms,
+                value: default_value,
+            });
+        }
+    }
+
+    transitions.sort_by_key(|transition| transition.time_ms);
+    transitions.dedup_by_key(|transition| transition.time_ms);
+    Ok(transitions)
+}
+
 pub const BACNET_PROPERTY_EFFECTIVE_PERIOD: u32 = 32;
 pub const BACNET_PROPERTY_PRIORITY_FOR_WRITING: u32 = 88;
 
@@ -1421,6 +1521,84 @@ mod tests {
         );
         assert!(schedule_export_write_plan(2, 4, true, true, true, 0).is_none());
         assert!(schedule_export_write_plan(17, 4, true, true, false, 513).is_none());
+    }
+
+    #[test]
+    fn niagara_schedule_day_normalization_inserts_default_and_gap_transitions() {
+        let default = NiagaraScheduleScalar::Boolean(false);
+        let intervals = vec![
+            NiagaraDailyInterval {
+                start_ms: 8 * 3_600_000,
+                finish_ms: 10 * 3_600_000,
+                value: NiagaraScheduleScalar::Boolean(true),
+            },
+            NiagaraDailyInterval {
+                start_ms: 13 * 3_600_000,
+                finish_ms: 17 * 3_600_000,
+                value: NiagaraScheduleScalar::Boolean(true),
+            },
+        ];
+        let result = normalize_niagara_daily_schedule(Some(default.clone()), &intervals).unwrap();
+        assert_eq!(
+            result.iter().map(|t| t.time_ms).collect::<Vec<_>>(),
+            vec![0, 8 * 3_600_000, 10 * 3_600_000, 13 * 3_600_000, 17 * 3_600_000]
+        );
+        assert_eq!(result[0].value, Some(default.clone()));
+        assert_eq!(result[1].value, Some(NiagaraScheduleScalar::Boolean(true)));
+        assert_eq!(result[2].value, Some(default.clone()));
+        assert_eq!(result[3].value, Some(NiagaraScheduleScalar::Boolean(true)));
+        assert_eq!(result[4].value, Some(default));
+    }
+
+    #[test]
+    fn niagara_schedule_day_normalization_sorts_and_deduplicates_time_values() {
+        let intervals = vec![
+            NiagaraDailyInterval {
+                start_ms: 12 * 3_600_000,
+                finish_ms: 14 * 3_600_000,
+                value: NiagaraScheduleScalar::Enum(2),
+            },
+            NiagaraDailyInterval {
+                start_ms: 8 * 3_600_000,
+                finish_ms: 12 * 3_600_000,
+                value: NiagaraScheduleScalar::Enum(1),
+            },
+        ];
+        let result = normalize_niagara_daily_schedule(None, &intervals).unwrap();
+        assert_eq!(
+            result.iter().map(|t| t.time_ms).collect::<Vec<_>>(),
+            vec![0, 8 * 3_600_000, 12 * 3_600_000, 14 * 3_600_000]
+        );
+        assert_eq!(result[2].value, Some(NiagaraScheduleScalar::Enum(2)));
+    }
+
+    #[test]
+    fn niagara_schedule_day_normalization_rejects_invalid_intervals() {
+        let reversed = [NiagaraDailyInterval {
+            start_ms: 10,
+            finish_ms: 10,
+            value: NiagaraScheduleScalar::Numeric(1.0),
+        }];
+        assert_eq!(
+            normalize_niagara_daily_schedule(None, &reversed),
+            Err(NiagaraScheduleNormalizeError::EmptyOrReversedInterval)
+        );
+        let overlapping = [
+            NiagaraDailyInterval {
+                start_ms: 10,
+                finish_ms: 30,
+                value: NiagaraScheduleScalar::Numeric(1.0),
+            },
+            NiagaraDailyInterval {
+                start_ms: 20,
+                finish_ms: 40,
+                value: NiagaraScheduleScalar::Numeric(2.0),
+            },
+        ];
+        assert_eq!(
+            normalize_niagara_daily_schedule(None, &overlapping),
+            Err(NiagaraScheduleNormalizeError::OverlappingIntervals)
+        );
     }
 
     #[test]
