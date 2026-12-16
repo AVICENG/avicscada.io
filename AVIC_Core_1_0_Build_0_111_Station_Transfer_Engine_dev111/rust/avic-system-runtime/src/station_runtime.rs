@@ -1402,6 +1402,66 @@ impl StationRuntime {
 mod tests {
     use super::*;
 
+    fn bacnet_poll_list(device_instance: u32, point_id: &str) -> NiagaraPollList {
+        NiagaraPollList {
+            device_instance,
+            network_number: 7,
+            entries: vec![avic_engineering_core::bacnet_manager_contract::NiagaraPollEntry {
+                point_id: point_id.into(),
+                device_instance,
+                network_number: 7,
+                estimated_data_size: 20,
+            }],
+            estimated_data_size: 20,
+        }
+    }
+
+    #[test]
+    fn station_runtime_owns_niagara_bacnet_poll_queues_and_dibs_priority() {
+        let mut runtime = StationRuntime::new("station-a", 3).unwrap();
+        runtime
+            .configure_bacnet_poll_bucket(
+                NiagaraPollFrequency::Normal,
+                vec![bacnet_poll_list(1001, "normal-point")],
+            )
+            .unwrap();
+        runtime.start().unwrap();
+        runtime
+            .queue_bacnet_poll_now(bacnet_poll_list(1002, "forced-point"))
+            .unwrap();
+
+        let due = runtime.take_due_bacnet_poll_lists(0).unwrap();
+        assert_eq!(due.len(), 2);
+        assert_eq!(due[0].0, None);
+        assert_eq!(due[0].1.device_instance, 1002);
+        assert_eq!(due[0].1.entries[0].point_id, "forced-point");
+        assert_eq!(due[1].0, Some(NiagaraPollFrequency::Normal));
+        assert_eq!(due[1].1.device_instance, 1001);
+        assert_eq!(due[1].1.entries[0].point_id, "normal-point");
+
+        runtime
+            .record_bacnet_poll_duration(NiagaraPollFrequency::Normal, 125)
+            .unwrap();
+    }
+
+    #[test]
+    fn station_runtime_rejects_mixed_device_poll_list() {
+        let mut runtime = StationRuntime::new("station-a", 3).unwrap();
+        let mut invalid = bacnet_poll_list(1001, "point-a");
+        invalid.entries.push(
+            avic_engineering_core::bacnet_manager_contract::NiagaraPollEntry {
+                point_id: "point-b".into(),
+                device_instance: 1002,
+                network_number: 7,
+                estimated_data_size: 20,
+            },
+        );
+        assert_eq!(
+            runtime.configure_bacnet_poll_bucket(NiagaraPollFrequency::Fast, vec![invalid]),
+            Err(StationFbdError::InvalidOutputBinding)
+        );
+    }
+
     fn point(generation: u64, sequence: u64) -> PointValue {
         PointValue {
             value: Value::from(21.5),
