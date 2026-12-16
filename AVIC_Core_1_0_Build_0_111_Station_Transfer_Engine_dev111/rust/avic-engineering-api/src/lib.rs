@@ -1672,6 +1672,33 @@ async fn import_bacnet_history(
             if worker_records.len() > usize::from(request.count) {
                 return Err(ApiError::Unavailable);
             }
+            let declared_item_count = worker_payload
+                .get("item_count")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| usize::try_from(value).ok())
+                .ok_or(ApiError::Unavailable)?;
+            if declared_item_count != worker_records.len() {
+                return Err(ApiError::Unavailable);
+            }
+            let declared_first_sequence = worker_payload
+                .get("first_sequence")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .filter(|value| *value > 0)
+                .ok_or(ApiError::Unavailable)?;
+            let page_sequences = worker_records
+                .iter()
+                .map(|item| {
+                    item.get("sequence")
+                        .and_then(serde_json::Value::as_u64)
+                        .and_then(|value| u32::try_from(value).ok())
+                        .filter(|value| *value > 0)
+                        .ok_or(ApiError::Unavailable)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            if !bacnet_history_sequences_are_contiguous(&page_sequences, declared_first_sequence) {
+                return Err(ApiError::Unavailable);
+            }
             let mut page_last_sequence = None;
             let mut page_last_record = None;
             for item in worker_records {
@@ -2541,6 +2568,20 @@ fn bacnet_history_next_sequence(last_sequence: u32) -> u32 {
     }
 }
 
+fn bacnet_history_sequences_are_contiguous(sequences: &[u32], first: u32) -> bool {
+    if first == 0 {
+        return false;
+    }
+    let mut expected = first;
+    for sequence in sequences {
+        if *sequence == 0 || *sequence != expected {
+            return false;
+        }
+        expected = bacnet_history_next_sequence(*sequence);
+    }
+    true
+}
+
 /// Mirrors Niagara BAbstractBacnetHistory.determineNextIndex() after the
 /// caller has advanced the last durably archived sequence.
 /// BACnet sequence numbers use 1..=u32::MAX; zero is never a valid sequence.
@@ -3365,6 +3406,17 @@ mod tests {
             }
         });
         assert!(bacnet_history_reference_time_from_record(&wildcard).is_none());
+    }
+
+    #[test]
+    fn bacnet_history_pages_require_contiguous_nonzero_sequences() {
+        assert!(bacnet_history_sequences_are_contiguous(&[10, 11, 12], 10));
+        assert!(bacnet_history_sequences_are_contiguous(&[u32::MAX, 1, 2], u32::MAX));
+        assert!(bacnet_history_sequences_are_contiguous(&[], 10));
+        assert!(!bacnet_history_sequences_are_contiguous(&[10, 12], 10));
+        assert!(!bacnet_history_sequences_are_contiguous(&[10, 10], 10));
+        assert!(!bacnet_history_sequences_are_contiguous(&[0], 1));
+        assert!(!bacnet_history_sequences_are_contiguous(&[1], 0));
     }
 
     #[test]
