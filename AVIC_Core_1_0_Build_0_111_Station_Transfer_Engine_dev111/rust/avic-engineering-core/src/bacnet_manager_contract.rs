@@ -808,6 +808,66 @@ pub fn resolve_history_value_type(evidence: &[HistoryTypeEvidence]) -> Option<Hi
     None
 }
 
+/// BACnet Device Manager discovery filter reconstructed from
+/// bacnet-rt.jar: BBacnetDiscoverDevicesJob.run/receiveIAm.
+///
+/// Niagara sends global Who-Is when all networks are selected; otherwise it
+/// sends Who-Is on each selected network. An optional Device Instance range
+/// is inclusive and is applied again to received I-Am announcements.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BacnetDeviceDiscoveryFilter {
+    pub all_networks: bool,
+    pub network_numbers: Vec<u16>,
+    /// Inclusive BACnet Device Instance bounds; None means Niagara default range.
+    pub device_instance_range: Option<(u32, u32)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetDeviceDiscoveryFilterError {
+    ExplicitNetworksRequired,
+    NetworksMustBeUnique,
+    NetworkNumberOutOfRange,
+    InvalidDeviceInstanceRange,
+    DeviceInstanceOutOfRange,
+}
+
+impl BacnetDeviceDiscoveryFilter {
+    pub fn validate(&self) -> Result<(), BacnetDeviceDiscoveryFilterError> {
+        if self.all_networks && !self.network_numbers.is_empty() {
+            return Err(BacnetDeviceDiscoveryFilterError::ExplicitNetworksRequired);
+        }
+        if !self.all_networks && self.network_numbers.is_empty() {
+            return Err(BacnetDeviceDiscoveryFilterError::ExplicitNetworksRequired);
+        }
+        for (index, network) in self.network_numbers.iter().enumerate() {
+            if *network == u16::MAX {
+                return Err(BacnetDeviceDiscoveryFilterError::NetworkNumberOutOfRange);
+            }
+            if self.network_numbers[..index].contains(network) {
+                return Err(BacnetDeviceDiscoveryFilterError::NetworksMustBeUnique);
+            }
+        }
+        if let Some((low, high)) = self.device_instance_range {
+            if low > high || high > 4_194_303 {
+                return Err(BacnetDeviceDiscoveryFilterError::InvalidDeviceInstanceRange);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn accepts_i_am(&self, network_number: u16, device_instance: u32) -> bool {
+        if self.validate().is_err() || device_instance > 4_194_303 {
+            return false;
+        }
+        let network_matches = self.all_networks || self.network_numbers.contains(&network_number);
+        let instance_matches = self
+            .device_instance_range
+            .map(|(low, high)| (low..=high).contains(&device_instance))
+            .unwrap_or(true);
+        network_matches && instance_matches
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1212,6 +1272,49 @@ mod tests {
             resolve_history_value_type(&evidence),
             Some(HistoryValueType::Unsigned)
         );
+    }
+
+    #[test]
+    fn niagara_device_discovery_filter_applies_network_and_instance_ranges_to_i_am() {
+        let filter = BacnetDeviceDiscoveryFilter {
+            all_networks: false,
+            network_numbers: vec![10, 120],
+            device_instance_range: Some((100, 200)),
+        };
+        assert_eq!(filter.validate(), Ok(()));
+        assert!(filter.accepts_i_am(10, 100));
+        assert!(filter.accepts_i_am(120, 200));
+        assert!(!filter.accepts_i_am(11, 150));
+        assert!(!filter.accepts_i_am(10, 99));
+        assert!(!filter.accepts_i_am(10, 201));
+    }
+
+    #[test]
+    fn niagara_global_discovery_accepts_any_network_with_default_instance_range() {
+        let filter = BacnetDeviceDiscoveryFilter {
+            all_networks: true,
+            network_numbers: vec![],
+            device_instance_range: None,
+        };
+        assert!(filter.accepts_i_am(0, 4_194_303));
+        assert!(filter.accepts_i_am(65_534, 0));
+        assert!(!filter.accepts_i_am(65_534, 4_194_304));
+    }
+
+    #[test]
+    fn niagara_discovery_filter_rejects_ambiguous_network_and_instance_ranges() {
+        let mut filter = BacnetDeviceDiscoveryFilter {
+            all_networks: true,
+            network_numbers: vec![10],
+            device_instance_range: None,
+        };
+        assert_eq!(filter.validate(), Err(BacnetDeviceDiscoveryFilterError::ExplicitNetworksRequired));
+        filter.all_networks = false;
+        filter.network_numbers = vec![10, 10];
+        assert_eq!(filter.validate(), Err(BacnetDeviceDiscoveryFilterError::NetworksMustBeUnique));
+        filter.network_numbers = vec![10];
+        filter.device_instance_range = Some((200, 100));
+        assert_eq!(filter.validate(), Err(BacnetDeviceDiscoveryFilterError::InvalidDeviceInstanceRange));
     }
 
     #[test]
