@@ -18,6 +18,7 @@ extern "C" {
 
 typedef struct avic_mstp_dlmstp_port {
     intptr_t inherited_handle;
+    uint64_t generation;
     avic_mstp_config config;
     struct mstp_port_struct_t port;
     struct dlmstp_user_data_t user;
@@ -37,18 +38,21 @@ typedef struct avic_mstp_dlmstp_port {
 avic_mstp_serial_status avic_mstp_dlmstp_port_start(
     avic_mstp_dlmstp_port *session,
     intptr_t inherited_handle,
+    uint64_t generation,
     const avic_mstp_config *config);
 
 /* Call from a monotonic service loop at least every 1 ms (<=5 ms jitter).
  * Returns one decoded BACnet NPDU length, or zero when no NPDU is ready. */
 uint16_t avic_mstp_dlmstp_port_poll(
     avic_mstp_dlmstp_port *session,
+    uint64_t generation,
     BACNET_ADDRESS *source,
     uint8_t *npdu,
     uint16_t capacity);
 
 int avic_mstp_dlmstp_port_send(
     avic_mstp_dlmstp_port *session,
+    uint64_t generation,
     const BACNET_ADDRESS *destination,
     BACNET_NPDU_DATA *npdu_data,
     uint8_t *npdu,
@@ -57,10 +61,12 @@ int avic_mstp_dlmstp_port_send(
 /* Reconfigure the active session without changing physical-port identity. */
 avic_mstp_serial_status avic_mstp_dlmstp_port_reconfigure(
     avic_mstp_dlmstp_port *session,
+    uint64_t generation,
     const avic_mstp_config *config);
 
 /* Invalidates the stack session; does not close/release Supervisor's handle. */
-void avic_mstp_dlmstp_port_stop(avic_mstp_dlmstp_port *session);
+void avic_mstp_dlmstp_port_stop(avic_mstp_dlmstp_port *session,
+                                 uint64_t generation);
 bool avic_mstp_dlmstp_port_faulted(const avic_mstp_dlmstp_port *session);
 
 #ifdef __cplusplus
