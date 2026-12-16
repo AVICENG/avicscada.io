@@ -588,7 +588,7 @@ async function readBacnetHistoryArchiveFromManager(managerNode,form,notice,curso
   const objectType=Number(form.querySelector("[name=object_type]").value);
   const objectInstance=Number(form.querySelector("[name=object_instance]").value);
   const query=new URLSearchParams({device_instance:String(context.deviceInstance),object_type:String(objectType),object_instance:String(objectInstance),limit:"200"});
-  if(cursor) { query.set("before_generation",String(cursor.before_generation)); query.set("before_sequence",String(cursor.before_sequence)); }
+  if(cursor) query.set("before_order",String(cursor.before_order));
   const result=await getJson("/api/v1/projects/"+encodeURIComponent(context.projectId)
     +"/applications/"+encodeURIComponent(context.appId)+"/stations/"+encodeURIComponent(context.stationId)
     +"/drivers/"+encodeURIComponent(context.driverId)+"/history/records?"+query.toString());
