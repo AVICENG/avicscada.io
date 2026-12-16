@@ -27,10 +27,12 @@ int main(int argc, char **argv)
     }
 
     /* Handle ownership is already held by Rust Supervisor. Until the matching
-       lifecycle IPC, BACnet stack adapter and RX/FSM/TX pump are connected, do
-       not configure the UART or announce RUNNING. */
+       lifecycle IPC, upstream dlmstp inherited-handle adapter, NPDU queue
+       bridge and bounded service loop are connected, do not configure the
+       UART or announce RUNNING. Upstream BACnet Stack is the sole MS/TP MAC;
+       AVIC must not add a parallel token/FSM/frame parser. */
     (void)serial_handle;
-    fputs("BACnet MS/TP Worker has validated the inherited serial handle, but is not operational: Supervisor lifecycle IPC, shared BACnet stack/APDU adapter, and RX/FSM/TX runtime are still pending.\n",
+    fputs("BACnet MS/TP Worker has validated the inherited serial handle, but is not operational: Supervisor lifecycle IPC, upstream dlmstp inherited-handle adapter, NPDU queue bridge, and bounded runtime loop are still pending.\n",
           stderr);
     return 78;
 }
