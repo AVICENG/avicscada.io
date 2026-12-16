@@ -989,7 +989,11 @@ pub fn resolve_history_record_category(
     if let Some(asn_type) = referenced_property_asn {
         return history_record_category_from_asn(asn_type);
     }
-    if reference.is_some() {\n        HistoryRecordCategory::String\n    } else {\n        HistoryRecordCategory::Unknown\n    }\n}\n\n/// BACnet Device Manager discovery filter reconstructed from
+    if reference.is_some() {
+        HistoryRecordCategory::String
+    } else {
+        HistoryRecordCategory::Unknown
+    }\n}\n\n/// BACnet Device Manager discovery filter reconstructed from
 /// bacnet-rt.jar: BBacnetDiscoverDevicesJob.run/receiveIAm.
 ///
 /// Niagara sends global Who-Is when all networks are selected; otherwise it
