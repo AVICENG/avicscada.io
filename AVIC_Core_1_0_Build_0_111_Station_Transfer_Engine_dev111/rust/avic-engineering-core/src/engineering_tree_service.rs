@@ -345,6 +345,7 @@ mod tests {
                     access: PointAccess::ReadOnly,
                     owner: PointOwner::Virtual,
                     quality_semantics: QualitySemantics::NotProvidedBySource,
+                    bacnet_proxy: None,
                 }],
             }],
             discovery_inbox: vec![],
@@ -551,6 +552,7 @@ mod tests {
                 source_binding: "analog-input,1/present-value".into(),
             },
             quality_semantics: QualitySemantics::ReportedBySource,
+            bacnet_proxy: None,
         });
         store
             .create_station_domain(document, "engineer-a", &registry)
