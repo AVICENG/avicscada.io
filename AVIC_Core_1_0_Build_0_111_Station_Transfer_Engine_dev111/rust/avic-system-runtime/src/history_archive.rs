@@ -112,15 +112,12 @@ impl HistoryArchiveRecord {
             object_type: self.object_type,
             object_instance: self.object_instance,
             sequence: self.sequence,
-            timestamp: self.timestamp.clone(),
+            timestamp: self.timestamp.to_string(),
         }
     }
 }
 
-fn same_history_sample(
-    existing: &HistoryArchiveRecord,
-    incoming: &HistoryArchiveRecord,
-) -> bool {
+fn same_history_sample(existing: &HistoryArchiveRecord, incoming: &HistoryArchiveRecord) -> bool {
     if existing == incoming {
         return true;
     }
@@ -137,7 +134,7 @@ struct HistoryArchiveKey {
     object_type: u32,
     object_instance: u32,
     sequence: u32,
-    timestamp: serde_json::Value,
+    timestamp: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -495,7 +492,7 @@ impl HistoryArchiveFileStore {
                     });
                 }
                 None => {
-                    pending.insert(key.clone(), record);
+                    pending.insert(key.clone(), record.clone());
                     pending_order.push(key);
                 }
             }
@@ -529,8 +526,8 @@ impl HistoryArchiveFileStore {
             self.file_bytes = next_len;
             for key in pending_order {
                 if let Some(record) = pending.remove(&key) {
-                    self.records.insert(key, (*record).clone());
-                    self.ordered_records.push((*record).clone());
+                    self.records.insert(key, record.clone());
+                    self.ordered_records.push(record);
                 }
             }
         }
