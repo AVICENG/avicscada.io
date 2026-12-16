@@ -1812,12 +1812,12 @@ pub enum BacnetPointRpmFallbackReason {
 
 /// Per-object RPM result disposition. A property-level access error is kept as
 /// a discovery row; it is not silently converted into a value or whole-job
-/// failure. ALL (id 8) access error triggers required-property reads.
+/// failure. Any RPM result with property ID ALL (8) triggers required-property reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BacnetPointRpmDisposition {
     UseIndividualRequiredPropertyReads(BacnetPointRpmFallbackReason),
     PreserveRpmResults,
-    RetryRequiredPropertiesAfterAllPropertyError,
+    RetryRequiredPropertiesAfterAllPropertyResult,
 }
 
 pub const BACNET_PROPERTY_ALL: u32 = 8;
@@ -1827,7 +1827,7 @@ pub fn point_discovery_rpm_disposition(
     service_advertised: bool,
     request_failed: bool,
     response_is_null: bool,
-    all_property_access_error: bool,
+    all_property_result_seen: bool,
 ) -> BacnetPointRpmDisposition {
     if !service_advertised {
         return BacnetPointRpmDisposition::UseIndividualRequiredPropertyReads(
@@ -1844,8 +1844,8 @@ pub fn point_discovery_rpm_disposition(
             BacnetPointRpmFallbackReason::NullResponse,
         );
     }
-    if all_property_access_error {
-        return BacnetPointRpmDisposition::RetryRequiredPropertiesAfterAllPropertyError;
+    if all_property_result_seen {
+        return BacnetPointRpmDisposition::RetryRequiredPropertiesAfterAllPropertyResult;
     }
     BacnetPointRpmDisposition::PreserveRpmResults
 }
@@ -1935,7 +1935,7 @@ mod niagara_point_discovery_contract_tests {
         );
         assert_eq!(
             point_discovery_rpm_disposition(true, false, false, true),
-            BacnetPointRpmDisposition::RetryRequiredPropertiesAfterAllPropertyError
+            BacnetPointRpmDisposition::RetryRequiredPropertiesAfterAllPropertyResult
         );
         assert_eq!(
             point_discovery_rpm_disposition(true, false, false, false),
