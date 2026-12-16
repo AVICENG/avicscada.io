@@ -2756,18 +2756,6 @@ impl HostControlRequest {
                     timeout_ms,
                 }
             }
-                    installation_id: identifier("installation_id")?,
-                    project_id: identifier("project_id")?,
-                    station_id: identifier("station_id")?,
-                    driver_instance_id: identifier("driver_instance_id")?,
-                    device_instance,
-                    object_type,
-                    object_instance,
-                    first_sequence,
-                    count,
-                    timeout_ms,
-                }
-            }
             "discover_bacnet_point_facets" | "check_bacnet_priority_array"
                 if version == HOST_CONTROL_MUTATION_VERSION
                     && payload.len() == 8
