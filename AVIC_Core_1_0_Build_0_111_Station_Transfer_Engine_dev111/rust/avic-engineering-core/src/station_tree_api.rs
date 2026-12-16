@@ -861,7 +861,7 @@ mod tests {
                             device_id: "device-a".into(),
                             source_binding: "analog-input:1/present-value".into(),
                         },
-                        quality_semantics: QualitySemantics::ReportedBySource,
+                        quality_semantics: QualitySemantics::ReportedBySource,                        bacnet_proxy: None,
                     },
                     Point {
                         id: "virtual-mode".into(),
@@ -875,7 +875,7 @@ mod tests {
                         direction: PointDirection::Bidirectional,
                         access: PointAccess::ReadWrite,
                         owner: PointOwner::Virtual,
-                        quality_semantics: QualitySemantics::NotProvidedBySource,
+                        quality_semantics: QualitySemantics::NotProvidedBySource,                        bacnet_proxy: None,
                     },
                     Point {
                         id: "derived-setpoint".into(),
@@ -893,7 +893,7 @@ mod tests {
                             block_id: "setpoint".into(),
                             port_id: "out".into(),
                         },
-                        quality_semantics: QualitySemantics::DerivedFromInputs,
+                        quality_semantics: QualitySemantics::DerivedFromInputs,                        bacnet_proxy: None,
                     },
                 ],
             }],
