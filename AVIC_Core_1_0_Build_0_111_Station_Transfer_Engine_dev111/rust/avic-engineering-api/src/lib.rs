@@ -1529,8 +1529,14 @@ async fn import_bacnet_history(
         // for sequence mode; explicit/reference-time mode bypasses that path.
         let (mut total_record_count, mut record_count) = if initial_mode == "sequence" {
             (
-                Some(bacnet_history_unsigned_property(&read_history_metadata(145)?, 145)?),
-                Some(bacnet_history_unsigned_property(&read_history_metadata(141)?, 141)?),
+                Some(bacnet_history_unsigned_property(
+                    &read_history_metadata(145)?,
+                    145,
+                )?),
+                Some(bacnet_history_unsigned_property(
+                    &read_history_metadata(141)?,
+                    141,
+                )?),
             )
         } else {
             (None, None)
@@ -1599,14 +1605,10 @@ async fn import_bacnet_history(
             // If the next cursor has fallen out of the retained window, abort
             // the whole in-memory import; never persist a partial/gapped run.
             if pages_read > 0 && active_mode == "sequence" {
-                let fresh_total = bacnet_history_unsigned_property(
-                    &read_history_metadata(145)?,
-                    145,
-                )?;
-                let fresh_count = bacnet_history_unsigned_property(
-                    &read_history_metadata(141)?,
-                    141,
-                )?;
+                let fresh_total =
+                    bacnet_history_unsigned_property(&read_history_metadata(145)?, 145)?;
+                let fresh_count =
+                    bacnet_history_unsigned_property(&read_history_metadata(141)?, 141)?;
                 let last_sequence = if next_sequence == 1 {
                     u32::MAX
                 } else {
@@ -1716,9 +1718,13 @@ async fn import_bacnet_history(
             if declared_item_count != worker_records.len() {
                 return Err(ApiError::Unavailable);
             }
-            if worker_payload.get("object_type").and_then(serde_json::Value::as_u64)
+            if worker_payload
+                .get("object_type")
+                .and_then(serde_json::Value::as_u64)
                 != Some(u64::from(request.object_type))
-                || worker_payload.get("object_instance").and_then(serde_json::Value::as_u64)
+                || worker_payload
+                    .get("object_instance")
+                    .and_then(serde_json::Value::as_u64)
                     != Some(u64::from(request.object_instance))
             {
                 return Err(ApiError::Unavailable);
@@ -2650,10 +2656,8 @@ fn bacnet_history_reconcile_next_sequence(
     } else {
         // Niagara uses MAX_SEQ_NUM - Record_Count - Total_Record_Count + 1
         // for the circular window spanning the sequence-number rollover.
-        let oldest = i64::from(u32::MAX)
-            - i64::from(record_count)
-            - i64::from(total_record_count)
-            + 1;
+        let oldest =
+            i64::from(u32::MAX) - i64::from(record_count) - i64::from(total_record_count) + 1;
         if i64::from(next) < oldest && next > total_record_count {
             if !(1..=i64::from(u32::MAX)).contains(&oldest) {
                 return None;
@@ -2672,9 +2676,13 @@ fn bacnet_history_unsigned_property(
         .get("result")
         .and_then(serde_json::Value::as_object)
         .ok_or(ApiError::Unavailable)?;
-    if worker_result.get("property_id").and_then(serde_json::Value::as_u64)
+    if worker_result
+        .get("property_id")
+        .and_then(serde_json::Value::as_u64)
         != Some(u64::from(property_id))
-        || worker_result.get("array_index").and_then(serde_json::Value::as_u64)
+        || worker_result
+            .get("array_index")
+            .and_then(serde_json::Value::as_u64)
             != Some(u64::from(u32::MAX))
     {
         return Err(ApiError::Unavailable);
@@ -3457,7 +3465,10 @@ mod tests {
     #[test]
     fn bacnet_history_pages_require_contiguous_nonzero_sequences() {
         assert!(bacnet_history_sequences_are_contiguous(&[10, 11, 12], 10));
-        assert!(bacnet_history_sequences_are_contiguous(&[u32::MAX, 1, 2], u32::MAX));
+        assert!(bacnet_history_sequences_are_contiguous(
+            &[u32::MAX, 1, 2],
+            u32::MAX
+        ));
         assert!(bacnet_history_sequences_are_contiguous(&[], 10));
         assert!(!bacnet_history_sequences_are_contiguous(&[10, 12], 10));
         assert!(!bacnet_history_sequences_are_contiguous(&[10, 10], 10));
