@@ -265,3 +265,18 @@ Upstream stock port functions that open/close a serial path directly (including 
 Do not restore the deleted AVIC FSM, codec, parser, bridge, or action encoder. If upstream stack behavior needs adaptation, add it at the narrow inherited-handle callback/NPDU boundary and test it against upstream behavior and Niagara contracts—not as another MAC implementation.
 
 **Completion status:** duplicate implementation removed; production inherited-handle `dlmstp` adapter, Supervisor lifecycle IPC, NPDU bridge, bounded service loop and simulator-backed integration tests remain outstanding. `main.c` intentionally stays fail-closed.
+
+
+## Upstream generic dlmstp adapter implementation (2026-12-16)
+
+The worker build now selects the pinned stack's generic single-thread `src/bacnet/datalink/dlmstp.c` implementation and excludes platform `ports/linux|win32/{dlmstp,rs485}.c` sources. Those stock platform ports create their own threads, open a configured serial path and close it during cleanup; they violate the Supervisor single-owner descriptor lease and must not be linked into this worker.
+
+Added:
+- `native-workers/bacnet-mstp-c-worker/src/mstp_dlmstp_port.{h,c}`
+- `tests/test_mstp_dlmstp_port.c`
+
+The adapter owns the upstream `mstp_port_struct_t`, `dlmstp_user_data_t`, and `dlmstp_rs485_driver` objects. It supplies the stack's byte-oriented `read` callback (including non-consuming `read(NULL)` availability check), bounded send callback, transmit-state callback, baud callbacks and monotonic silence timer. The serial HAL now exposes bounded byte-span `write_all`; it no longer includes or calls the deleted AVIC frame codec. Linux reads poll with zero timeout before reading, so the stack's 1-ms polling loop cannot block waiting for a byte.
+
+The public adapter API carries a nonzero runtime generation on start, poll, send, reconfigure and stop; stale generations are rejected. Port identity changes are rejected for stop/revoke/reacquire/start. Sends to the local station MAC are rejected, matching Niagara `BBacnetMstpLinkLayer.sendRequest()` behavior. The inherited descriptor is never closed by the adapter.
+
+**Remaining integration gates:** this is a link-layer adapter library, not yet an operational Worker. The Supervisor lifecycle IPC must authenticate the generation/lease before calling start; a bounded service loop must call `dlmstp_receive()` at least every 1 ms (no more than 5 ms jitter), forward received NPDUs to the Rust-owned BACnet Network, and drain Rust-authorized NPDU sends into `dlmstp_send_pdu()`. `main.c` therefore remains fail-closed. Current adapter tests cover invalid/inactive calls only; no pseudo-terminal, simulator, real UART, or full lifecycle test is claimed.
