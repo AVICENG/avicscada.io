@@ -161,3 +161,19 @@ BBacnetDeviceManager наследует общий BDeviceManager и созда�
 - [ ] Schedule import/export, history import и command write workflow проверены отдельно, не по наличию manager descriptor.
 
 Никакой процент готовности не выставляется по одному наличию типов/файлов. Каждый gate закрывается проверяемым кодом и тестовым evidence.
+
+
+### BBacnetPoll / BBacnetMultiPoll: Rust scheduler contract
+
+По bytecode BBacnetPoll, BBacnetBalancedPollOrder, BBacnetMultiPoll добавлен нативный Rust contract в avic-engineering-core/src/bacnet_manager_contract.rs:
+
+- TuningPolicy defaults: Fast 1 s, Normal 5 s, Slow 30 s.
+- PollList не смешивает BACnet Device Instances; payload budget — negotiated min(local_max_apdu, remote_max_apdu) - 5.
+- Каждый проход проверяет Fast → Normal → Slow; из каждой due-очереди выбирается не более одного PollList, round-robin cursor двигается на следующий список. Время следующего прохода рассчитывается из rate / queue_size с вычетом времени предыдущего интервала; используется Niagara look-ahead 5 ms.
+- pollNow представлен отдельным DIBS LIFO stack, чтобы принудительные чтения имели приоритет над обычными очередями.
+- Опциональный BalancedPollOrder перемежает PollList по BACnet network number round-robin.
+- При splitCount=0 первая неудачная многоточечная PollList делится на две меньшие группы для retry.
+
+Добавлены unit tests для ставок, группировки по Device Instance/APDU budget, balanced order, DIBS LIFO, порядка bucket и split policy.
+
+**Граница готовности:** это проверяемый Rust scheduling contract, но пока не подключён к живому Station Runtime timer/queue lifecycle. C Worker ещё не предоставляет завершённый Niagara-equivalent poll_batch/RPM execution path; поэтому этот коммит не означает, что периодический polling или ReadPropertyMultiple уже работает end-to-end. Следующий шаг — связать scheduler с tuning policy/ProxyExt и добавить C batch command с проверкой каждого returned object/property/index, RPM fallback и APDU adaptation.
