@@ -212,6 +212,7 @@ pub struct HistoryArchiveFileStore {
     file: File,
     identity: (String, String, String, String),
     records: BTreeMap<HistoryArchiveKey, HistoryArchiveRecord>,
+    ordered_records: Vec<HistoryArchiveRecord>,
     file_bytes: u64,
     poisoned: bool,
 }
@@ -357,6 +358,7 @@ impl HistoryArchiveFileStore {
             file.seek(SeekFrom::Start(0))?;
             file.read_to_end(&mut bytes)?;
             let mut records = BTreeMap::new();
+            let mut ordered_records = Vec::new();
             let mut valid_len = 0usize;
             let mut incomplete = false;
             let mut line_number = 0usize;
@@ -383,9 +385,10 @@ impl HistoryArchiveFileStore {
                 ) {
                     return Err(HistoryArchiveError::ArchiveIdentityMismatch);
                 }
-                if records.insert(record.key(), record).is_some() {
+                if records.insert(record.key(), record.clone()).is_some() {
                     return Err(HistoryArchiveError::CorruptRecord { line: line_number });
                 }
+                ordered_records.push(record);
                 if records.len() > HISTORY_ARCHIVE_MAX_RECORDS {
                     return Err(HistoryArchiveError::RecordLimitExceeded);
                 }
@@ -409,6 +412,7 @@ impl HistoryArchiveFileStore {
                     file,
                     identity,
                     records,
+                    ordered_records,
                     file_bytes,
                     poisoned: false,
                 },
@@ -432,6 +436,7 @@ impl HistoryArchiveFileStore {
             return Ok(0);
         }
         let mut pending = BTreeMap::new();
+        let mut pending_order = Vec::new();
         for record in records {
             record.validate()?;
             if (
@@ -465,7 +470,8 @@ impl HistoryArchiveFileStore {
                     });
                 }
                 None => {
-                    pending.insert(key, record);
+                    pending.insert(key.clone(), record);
+                    pending_order.push(key);
                 }
             }
         }
@@ -473,8 +479,10 @@ impl HistoryArchiveFileStore {
             return Err(HistoryArchiveError::RecordLimitExceeded);
         }
         let mut encoded = Vec::new();
-        for record in pending.values() {
-            encoded.extend_from_slice(&encode_line(record)?);
+        for key in &pending_order {
+            if let Some(record) = pending.get(key) {
+                encoded.extend_from_slice(&encode_line(record)?);
+            }
         }
         let next_len = self
             .file_bytes
@@ -494,8 +502,11 @@ impl HistoryArchiveFileStore {
                 return Err(HistoryArchiveError::Io(error.to_string()));
             }
             self.file_bytes = next_len;
-            for (key, record) in pending {
-                self.records.insert(key, (*record).clone());
+            for key in pending_order {
+                if let Some(record) = pending.remove(&key) {
+                    self.records.insert(key, (*record).clone());
+                    self.ordered_records.push((*record).clone());
+                }
             }
         }
         Ok(appended_count)
@@ -510,35 +521,36 @@ impl HistoryArchiveFileStore {
     }
 
     pub fn read_records(&self, limit: usize) -> Vec<HistoryArchiveRecord> {
-        self.records
-            .values()
+        self.ordered_records
+            .iter()
             .rev()
             .take(limit.min(10_000))
             .cloned()
             .collect()
     }
 
-    /// Reads one TrendLog object in descending generation/sequence order.
-    /// The cursor is exclusive, so a page can be followed without duplicates.
+    /// Reads one TrendLog object in append order. The cursor is the stable,
+    /// one-based archive order, not the BACnet sequence (which can wrap).
     pub fn read_records_for_object(
         &self,
         device_instance: u32,
         object_type: u32,
         object_instance: u32,
-        before: Option<(u64, u32)>,
+        before_order: Option<u64>,
         limit: usize,
-    ) -> Vec<HistoryArchiveRecord> {
-        self.records
+    ) -> Vec<(u64, HistoryArchiveRecord)> {
+        self.ordered_records
             .iter()
+            .enumerate()
             .rev()
-            .filter(|(key, _)| {
-                key.device_instance == device_instance
-                    && key.object_type == object_type
-                    && key.object_instance == object_instance
-                    && before.is_none_or(|cursor| (key.runtime_generation, key.sequence) < cursor)
+            .filter(|(index, record)| {
+                record.device_instance == device_instance
+                    && record.object_type == object_type
+                    && record.object_instance == object_instance
+                    && before_order.is_none_or(|cursor| (*index as u64 + 1) < cursor)
             })
             .take(limit.clamp(1, 10_000))
-            .map(|(_, record)| record.clone())
+            .map(|(index, record)| (index as u64 + 1, record.clone()))
             .collect()
     }
 }
@@ -615,16 +627,38 @@ mod tests {
         assert_eq!(store.read_records(10).len(), 2);
         let page = store.read_records_for_object(123, 20, 7, None, 1);
         assert_eq!(page.len(), 1);
-        assert_eq!(page[0].sequence, 2);
-        let next = store.read_records_for_object(
-            123,
-            20,
-            7,
-            Some((page[0].runtime_generation, page[0].sequence)),
-            10,
-        );
+        assert_eq!(page[0].1.sequence, 2);
+        let next = store.read_records_for_object(123, 20, 7, Some(page[0].0), 10);
         assert_eq!(next.len(), 1);
-        assert_eq!(next[0].sequence, 1);
+        assert_eq!(next[0].1.sequence, 1);
+        drop(store);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn archive_pagination_preserves_sequence_wrap_append_order() {
+        let path = path("sequence-wrap");
+        let (mut store, _) = HistoryArchiveFileStore::open(
+            &path,
+            "project-a",
+            "application-a",
+            "station-a",
+            "driver-bacnet",
+        )
+        .unwrap();
+        store
+            .append_page(&[
+                record(u32::MAX, 1),
+                record(1, 2),
+                record(2, 3),
+            ])
+            .unwrap();
+        let first = store.read_records_for_object(123, 20, 7, None, 1);
+        assert_eq!(first[0].1.sequence, 2);
+        let second = store.read_records_for_object(123, 20, 7, Some(first[0].0), 1);
+        assert_eq!(second[0].1.sequence, 1);
+        let third = store.read_records_for_object(123, 20, 7, Some(second[0].0), 1);
+        assert_eq!(third[0].1.sequence, u32::MAX);
         drop(store);
         let _ = fs::remove_file(path);
     }
