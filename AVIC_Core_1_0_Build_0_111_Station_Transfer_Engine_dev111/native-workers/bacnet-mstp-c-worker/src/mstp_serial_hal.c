@@ -71,6 +71,8 @@ avic_mstp_serial_status avic_mstp_serial_configure_inherited(
         COMMTIMEOUTS timeouts;
         DWORD baud = baud_constant(config->baud_rate);
         HANDLE handle = serial_handle(native_handle);
+        if (config->direction_control != AVIC_MSTP_DIRECTION_NONE)
+            return AVIC_MSTP_SERIAL_UNSUPPORTED_RS485;
         if (baud == 0u || !GetCommState(handle, &dcb))
             return AVIC_MSTP_SERIAL_CONFIG_FAILED;
         dcb.DCBlength = sizeof(dcb);
@@ -87,8 +89,7 @@ avic_mstp_serial_status avic_mstp_serial_configure_inherited(
         dcb.fTXContinueOnXoff = TRUE;
         dcb.fOutX = FALSE;
         dcb.fInX = FALSE;
-        dcb.fRtsControl = config->direction_control == AVIC_MSTP_DIRECTION_RTS_ACTIVE_LOW
-            ? RTS_CONTROL_TOGGLE : RTS_CONTROL_ENABLE;
+        dcb.fRtsControl = RTS_CONTROL_DISABLE;
         if (!SetCommState(handle, &dcb)) return AVIC_MSTP_SERIAL_CONFIG_FAILED;
         timeouts.ReadIntervalTimeout = MAXDWORD;
         timeouts.ReadTotalTimeoutMultiplier = 0;
@@ -96,8 +97,6 @@ avic_mstp_serial_status avic_mstp_serial_configure_inherited(
         timeouts.WriteTotalTimeoutMultiplier = 0;
         timeouts.WriteTotalTimeoutConstant = 1000;
         if (!SetCommTimeouts(handle, &timeouts)) return AVIC_MSTP_SERIAL_CONFIG_FAILED;
-        if (config->direction_control == AVIC_MSTP_DIRECTION_KERNEL_RS485)
-            return AVIC_MSTP_SERIAL_UNSUPPORTED_RS485;
     }
 #else
     {
