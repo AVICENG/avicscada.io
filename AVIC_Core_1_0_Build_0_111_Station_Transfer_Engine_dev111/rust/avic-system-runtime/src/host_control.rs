@@ -1856,11 +1856,13 @@ fn run_bacnet_point_worker_command(
         "read_result" => {
             let (property_id, array_index, device_instance) =
                 expected_read.ok_or("bacnet_read_expectation_missing")?;
+            let (object_type, object_instance) =
+                expected_object.ok_or("bacnet_read_target_missing")?;
             if payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
+                || payload.get("object_type").and_then(Value::as_u64) != Some(object_type)
+                || payload.get("object_instance").and_then(Value::as_u64) != Some(object_instance)
                 || payload.get("property_id").and_then(Value::as_u64) != Some(property_id)
                 || payload.get("array_index").and_then(Value::as_u64) != Some(array_index)
-                || payload.get("object_type").and_then(Value::as_u64).is_none()
-                || payload.get("object_instance").and_then(Value::as_u64).is_none()
                 || payload
                     .get("application_data_length")
                     .and_then(Value::as_u64)
