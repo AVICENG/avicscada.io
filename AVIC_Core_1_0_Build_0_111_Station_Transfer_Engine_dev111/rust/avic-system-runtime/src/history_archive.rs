@@ -11,8 +11,9 @@ use std::fs::File;
 #[cfg(not(windows))]
 use std::fs::{self, OpenOptions};
 use std::io;
+use std::io::Write;
 #[cfg(not(windows))]
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 pub const HISTORY_ARCHIVE_MAX_RECORD_BYTES: usize = 256 * 1024;
