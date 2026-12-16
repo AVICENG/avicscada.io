@@ -2553,26 +2553,29 @@ pub fn niagara_build_poll_lists(
     let budget = negotiated.checked_sub(5).filter(|value| *value > 0)
         .ok_or(NiagaraPollPlanError::InvalidApdu)?;
     let mut result: Vec<NiagaraPollList> = Vec::new();
+    let mut last_list_by_device: std::collections::BTreeMap<(u32, u16), usize> =
+        std::collections::BTreeMap::new();
     for entry in entries {
         if entry.point_id.is_empty() || entry.device_instance > 4_194_302 {
             return Err(NiagaraPollPlanError::InvalidEntry);
         }
-        let append = result.last().map(|list| {
-            list.device_instance == entry.device_instance
-                && list.network_number == entry.network_number
-                && list.estimated_data_size.saturating_add(entry.estimated_data_size) <= budget
-        }).unwrap_or(false);
-        if append {
-            let list = result.last_mut().expect("checked non-empty");
+        let key = (entry.device_instance, entry.network_number);
+        let append_index = last_list_by_device.get(&key).copied().filter(|index| {
+            result[*index].estimated_data_size.saturating_add(entry.estimated_data_size) <= budget
+        });
+        if let Some(index) = append_index {
+            let list = &mut result[index];
             list.estimated_data_size = list.estimated_data_size.saturating_add(entry.estimated_data_size);
             list.entries.push(entry.clone());
         } else {
+            let index = result.len();
             result.push(NiagaraPollList {
                 device_instance: entry.device_instance,
                 network_number: entry.network_number,
                 entries: vec![entry.clone()],
                 estimated_data_size: entry.estimated_data_size,
             });
+            last_list_by_device.insert(key, index);
         }
     }
     Ok(result)
@@ -2759,11 +2762,12 @@ mod niagara_poll_scheduler_contract_tests {
             entry("d", 10, 1, 20),
         ];
         let lists = niagara_build_poll_lists(&entries, 55, 60).unwrap();
-        assert_eq!(lists.len(), 3);
-        assert_eq!(lists[0].entries.len(), 2);
-        assert_eq!(lists[0].estimated_data_size, 40);
+        assert_eq!(lists.len(), 2);
+        assert_eq!(lists[0].entries.len(), 3);
+        assert_eq!(lists[0].estimated_data_size, 60);
+        assert_eq!(lists[0].device_instance, 10);
         assert_eq!(lists[1].device_instance, 11);
-        assert_eq!(lists[2].device_instance, 10);
+        assert_eq!(lists[1].estimated_data_size, 20);
     }
 
     #[test]
