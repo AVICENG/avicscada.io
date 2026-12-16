@@ -174,3 +174,21 @@ AVIC should preserve these manager responsibilities and visible engineering fiel
 5. Implement Windows History Archive only after trusted Host identity, open-handle ACL validation, reparse-point protection, exclusive locking, and durable flush semantics are implemented and tested.
 
 No Modbus, KNX, HTML5-wide, or unrelated driver work is included in this task.
+
+
+## AVIC MS/TP Platform Service adapter (2026-12-16)
+
+The Niagara `BBacnetMstpLinkLayer` lifecycle is now represented by a lease-bound C adapter in `native-workers/bacnet-mstp-c-worker/src/mstp_platform_service.{h,c}`.
+
+- `start()` requires a pre-existing inherited serial handle, a non-zero runtime generation, and a valid Niagara-derived MS/TP configuration. It configures the supplied handle through the serial HAL; it never opens or duplicates a device.
+- `send_frame()` validates the complete encoded MS/TP frame (including CRC/length) before passing it to the bounded HAL write-and-drain operation.
+- `poll_rx()` performs one bounded 256-byte read and incrementally feeds the RX parser. A decoded frame is delivered synchronously with the session generation attached.
+- `reconfigure()` applies same-port changes in place. A serial-port identity change is rejected and requires stop/start, matching Niagara's stop/restart behavior for port changes.
+- `stop()` invalidates the session and parser state but does not close the handle; Supervisor remains the sole physical-port owner.
+- Every send, receive poll, reconfigure and stop is fenced by the current generation. I/O failures fault the service and prevent further operations until it is stopped.
+
+The adapter exposes injectable I/O callbacks for deterministic tests; production defaults call `avic_mstp_serial_configure_inherited`, `avic_mstp_serial_read` and `avic_mstp_serial_write_frame`.
+
+**Current boundary / not yet complete:** this is the Niagara-like Platform Service and leased-serial transport adapter, not yet the full BACnet stack/APDU integration. The receive callback currently emits validated MS/TP frames to its caller; it does not yet invoke the BACnet NPDU indication path. The adapter is not yet started by `main.c`, because Supervisor lifecycle IPC/session authentication and the stack-facing queue/APDU bridge remain outstanding. Therefore `main.c` remains fail-closed and the worker is not operational. No physical UART, BACnet simulator or current-head CI pass is claimed by this increment.
+
+Tests added: `avic_bacnet_mstp_platform_service_tests` exercises generation fencing, leased-handle configure/send/read, frame callback delivery, same-port reconfigure, port-change rejection, stop/restart callback retention and fail-closed TX error handling.
