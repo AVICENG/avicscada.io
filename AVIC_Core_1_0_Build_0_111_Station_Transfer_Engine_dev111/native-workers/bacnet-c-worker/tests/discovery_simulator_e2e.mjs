@@ -360,6 +360,29 @@ try {
     + expectedFacetIds.length + " type-mapped facet properties)");
   console.log("Niagara priPV / Check Priority Array: PASS (property 87 probe)");
 
+  response = await request("read", {
+    device_instance: 123,
+    object_type: selectedPoint.object_type,
+    object_instance: selectedPoint.object_instance,
+    property_id: 85,
+    array_index: 4294967295,
+    timeout_ms: 10000
+  }, 10);
+  if (response.kind !== "read_result"
+      || response.payload?.device_instance !== 123
+      || response.payload?.object_type !== selectedPoint.object_type
+      || response.payload?.object_instance !== selectedPoint.object_instance
+      || response.payload?.property_id !== 85
+      || response.payload?.array_index !== 4294967295
+      || !Number.isInteger(response.payload?.application_data_length)
+      || response.payload.application_data_length <= 0
+      || !response.payload?.typed_value
+      || typeof response.payload?.telemetry_delivery !== "string") {
+    throw new Error("Niagara ProxyExt ReadProperty result mismatch: "
+      + JSON.stringify(response));
+  }
+  console.log("Niagara ProxyExt ReadProperty: PASS (device-scoped typed value)");
+
   response = await request("read_history", {
     device_instance: 123,
     object_type: 20,
@@ -367,7 +390,7 @@ try {
     first_sequence: 0,
     count: 10,
     timeout_ms: 10000
-  }, 10);
+  }, 11);
   if (response.kind !== "history_read_error"
       || response.payload?.code !== "INVALID_HISTORY_RANGE") {
     throw new Error("Trend Log ReadRange accepted reserved sequence zero: "
@@ -378,7 +401,7 @@ try {
   response = await request("stop", {
     stop_version: 1,
     lifecycle_attempt_id: randomUUID()
-  }, 11);
+  }, 12);
   if (response.kind !== "stop_ack") throw new Error("Worker STOP acknowledgement failed");
   workerStopped = true;
   worker.stdin.end();
