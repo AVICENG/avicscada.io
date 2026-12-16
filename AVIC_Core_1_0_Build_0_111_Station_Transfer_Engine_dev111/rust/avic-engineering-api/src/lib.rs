@@ -475,6 +475,17 @@ struct BacnetHistoryImportCommand {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BacnetHistoryRecordsQuery {
+    device_instance: u32,
+    object_type: u32,
+    object_instance: u32,
+    limit: Option<usize>,
+    before_generation: Option<u64>,
+    before_sequence: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AcceptDiscoveredDeviceCommand {
     transaction_id: String,
     device_id: String,
@@ -791,6 +802,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/history/read-range",
                 post(import_bacnet_history),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/history/records",
+                get(read_bacnet_history_records),
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/priority-array/check",
@@ -1503,6 +1518,123 @@ async fn import_bacnet_history(
         }))
     });
     match time::timeout(Duration::from_secs(20), task).await {
+        Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+async fn read_bacnet_history_records(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Query(request): Query<BacnetHistoryRecordsQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
+    if !principal.scopes.contains(DRIVER_READ_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if request.device_instance > 4_194_303
+        || !matches!(request.object_type, 20 | 27)
+        || request.object_instance > 4_194_302
+        || request.before_generation.is_some() != request.before_sequence.is_some()
+        || request.before_generation == Some(0)
+        || request.before_sequence == Some(0)
+    {
+        return Err(ApiError::BadRequest("Invalid BACnet History query"));
+    }
+    let limit = request.limit.unwrap_or(200);
+    if !(1..=2_000).contains(&limit) {
+        return Err(ApiError::BadRequest("History page limit must be 1..2000"));
+    }
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+        return Err(ApiError::Forbidden);
+    }
+    let store = command.store.clone();
+    let installation_id = supervisor_entry.installation_id;
+    let task = task::spawn_blocking(move || {
+        let batch = current_discovery_batch(
+            &store,
+            &command.registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
+        )?;
+        if batch.protocol != "bacnet" {
+            return Err(ApiError::BadRequest(
+                "History query is available only for BACnet/IP drivers",
+            ));
+        }
+        let archive_path = store.root_dir().join("station-history").join(format!(
+            "{}-{}-{}-{}.jsonl",
+            history_archive_component(&project_id),
+            history_archive_component(&application_id),
+            history_archive_component(&station_id),
+            history_archive_component(&driver_id)
+        ));
+        let (archive, _) = HistoryArchiveFileStore::open(
+            archive_path,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
+        )
+        .map_err(|_| ApiError::Unavailable)?;
+        let cursor = request
+            .before_generation
+            .zip(request.before_sequence);
+        let records = archive.read_records_for_object(
+            request.device_instance,
+            request.object_type,
+            request.object_instance,
+            cursor,
+            limit,
+        );
+        let next_cursor = if records.len() == limit {
+            records.last().map(|record| serde_json::json!({
+                "before_generation": record.runtime_generation,
+                "before_sequence": record.sequence
+            }))
+        } else {
+            None
+        };
+        Ok::<_, ApiError>(serde_json::json!({
+            "project_id": project_id,
+            "application_id": application_id,
+            "station_id": station_id,
+            "driver_id": driver_id,
+            "device_instance": request.device_instance,
+            "object_type": request.object_type,
+            "object_instance": request.object_instance,
+            "records": records,
+            "next_cursor": next_cursor,
+            "durable_archive": true,
+            "archive_platform": "host_verified"
+        }))
+    });
+    match time::timeout(Duration::from_secs(10), task).await {
         Ok(Ok(Ok(result))) => Ok(Json(result)),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
