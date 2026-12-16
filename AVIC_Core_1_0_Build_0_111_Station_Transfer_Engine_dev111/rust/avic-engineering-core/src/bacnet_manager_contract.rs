@@ -1105,11 +1105,8 @@ pub fn niagara_history_import_plan(
             uses_reference_time: false,
         });
     }
-    let first_sequence = niagara_history_next_sequence(
-        last_sequence_processed,
-        total_record_count,
-        record_count,
-    )?;
+    let first_sequence =
+        niagara_history_next_sequence(last_sequence_processed, total_record_count, record_count)?;
     Some(NiagaraHistoryImportPlan {
         range_type: NIAGARA_READ_RANGE_BY_SEQUENCE,
         first_sequence: Some(first_sequence),
@@ -1252,8 +1249,7 @@ impl BacnetDeviceDiscoveryFilter {
         if self.validate().is_err() || device_instance > 4_194_303 {
             return false;
         }
-        let network_matches =
-            self.all_networks || self.network_numbers.contains(&network_number);
+        let network_matches = self.all_networks || self.network_numbers.contains(&network_number);
         let instance_matches = self
             .device_instance_range
             .map(|(low, high)| (low..=high).contains(&device_instance))
@@ -1541,7 +1537,13 @@ mod tests {
         let result = normalize_niagara_daily_schedule(Some(default.clone()), &intervals).unwrap();
         assert_eq!(
             result.iter().map(|t| t.time_ms).collect::<Vec<_>>(),
-            vec![0, 8 * 3_600_000, 10 * 3_600_000, 13 * 3_600_000, 17 * 3_600_000]
+            vec![
+                0,
+                8 * 3_600_000,
+                10 * 3_600_000,
+                13 * 3_600_000,
+                17 * 3_600_000
+            ]
         );
         assert_eq!(result[0].value, Some(default.clone()));
         assert_eq!(result[1].value, Some(NiagaraScheduleScalar::Boolean(true)));
@@ -1652,17 +1654,23 @@ mod tests {
         };
         let writes = schedule_export_complete_write_plan(17, options).unwrap();
         assert_eq!(writes[0].property_id, BACNET_PROPERTY_SCHEDULE_DEFAULT);
-        assert_eq!(writes[1], ScheduleExportWrite {
-            property_id: BACNET_PROPERTY_WEEKLY_SCHEDULE,
-            array_index: None,
-        });
+        assert_eq!(
+            writes[1],
+            ScheduleExportWrite {
+                property_id: BACNET_PROPERTY_WEEKLY_SCHEDULE,
+                array_index: None,
+            }
+        );
         assert_eq!(writes[2].array_index, Some(0));
         assert_eq!(writes[4].property_id, BACNET_PROPERTY_PRIORITY_FOR_WRITING);
         let calendar = schedule_export_complete_write_plan(6, options).unwrap();
-        assert_eq!(calendar, vec![ScheduleExportWrite {
-            property_id: BACNET_PROPERTY_DATE_LIST,
-            array_index: None,
-        }]);
+        assert_eq!(
+            calendar,
+            vec![ScheduleExportWrite {
+                property_id: BACNET_PROPERTY_DATE_LIST,
+                array_index: None,
+            }]
+        );
     }
 
     #[test]
@@ -1856,19 +1864,18 @@ mod tests {
             niagara_history_next_sequence(4_294_967_294, 5, 10),
             Some(4_294_967_295)
         );
-        assert_eq!(
-            niagara_history_next_sequence(4_294_967_295, 5, 10),
-            Some(1)
-        );
+        assert_eq!(niagara_history_next_sequence(4_294_967_295, 5, 10), Some(1));
     }
 
     #[test]
     fn niagara_history_discovery_uses_present_value_object_type_rules_first() {
-        let reference = |object_type| Some(HistoryDiscoveryReference {
-            object_type,
-            object_instance: 17,
-            property_id: BACNET_PROPERTY_PRESENT_VALUE,
-        });
+        let reference = |object_type| {
+            Some(HistoryDiscoveryReference {
+                object_type,
+                object_instance: 17,
+                property_id: BACNET_PROPERTY_PRESENT_VALUE,
+            })
+        };
         assert_eq!(
             resolve_history_record_category(reference(0), Some(4), Some(9)),
             HistoryRecordCategory::Numeric
@@ -2147,7 +2154,6 @@ mod tests {
     }
 }
 
-
 // ---------------------------------------------------------------------------
 // Niagara BBacnetDiscoverPointsJob response semantics (verified with javap -c).
 // ---------------------------------------------------------------------------
@@ -2221,9 +2227,7 @@ impl BacnetPointPropertyRead {
 /// Niagara's element discovery requests each array child using the child's
 /// exact BACnet array index (not its row ordinal). BACnet array index zero is
 /// the element-count read and is therefore not a discovered child.
-pub fn point_array_element_read_indices(
-    child_array_indices: &[u32],
-) -> Option<Vec<u32>> {
+pub fn point_array_element_read_indices(child_array_indices: &[u32]) -> Option<Vec<u32>> {
     if child_array_indices.iter().any(|index| *index == 0) {
         return None;
     }
@@ -2315,7 +2319,10 @@ mod niagara_point_discovery_contract_tests {
 
     #[test]
     fn array_children_use_their_bacnet_indices_and_exclude_count_index() {
-        assert_eq!(point_array_element_read_indices(&[1, 2, 3]), Some(vec![1, 2, 3]));
+        assert_eq!(
+            point_array_element_read_indices(&[1, 2, 3]),
+            Some(vec![1, 2, 3])
+        );
         assert_eq!(point_array_element_read_indices(&[]), Some(vec![]));
         assert_eq!(point_array_element_read_indices(&[0, 1]), None);
     }
