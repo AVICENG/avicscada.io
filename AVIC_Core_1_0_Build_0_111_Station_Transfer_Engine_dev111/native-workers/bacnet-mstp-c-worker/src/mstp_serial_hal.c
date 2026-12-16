@@ -251,7 +251,9 @@ avic_mstp_serial_status avic_mstp_serial_write_all(
 {
     size_t offset = 0u;
     unsigned attempts = 0u;
+#ifndef _WIN32
     int waited_for_writable = 0;
+#endif
     if (buffer == NULL || length == 0u ||
         length > AVIC_MSTP_SERIAL_MAX_TRANSFER)
         return AVIC_MSTP_SERIAL_INVALID_ARGUMENT;
