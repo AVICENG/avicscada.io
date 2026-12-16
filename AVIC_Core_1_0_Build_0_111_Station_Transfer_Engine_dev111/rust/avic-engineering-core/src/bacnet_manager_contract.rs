@@ -6,6 +6,7 @@
 //! commands, and promotion of accepted discovery results into the Station model.
 
 use serde::{Deserialize, Serialize};
+use crate::bacnet_port_contract::{dispatch_for_port, BacnetNetworkPort, BacnetPortConfigError, BacnetPortDispatch};
 
 /// Stable AVIC identity for a manager instance in the engineering tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -249,6 +250,54 @@ pub const BACNET_MANAGER_CATALOG: &[BacnetManagerDescriptor] = &[
         operations: FDT_OPS,
     },
 ];
+
+/// A manager command routed through one selected BACnet Network port.
+/// Manager identity remains transport-independent; only the C backend changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetManagerPortDispatch {
+    pub manager: BacnetManagerId,
+    pub owner: BacnetManagerOwner,
+    pub operation: BacnetManagerOperation,
+    pub port: BacnetPortDispatch,
+    /// None means the manager operation is modeled but not yet wired to a
+    /// versioned C Worker IPC command. Callers must not invent a command.
+    pub worker_ipc_kind: Option<&'static str>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BacnetManagerDispatchError {
+    ManagerNotAttached,
+    OperationNotSupported,
+    Port(BacnetPortConfigError),
+    DisabledPort,
+}
+
+/// Resolve a Niagara-registered manager operation against a Network port.
+/// This validates manager ownership first, then resolves the transport worker.
+pub fn resolve_manager_port_dispatch(
+    manager: BacnetManagerId,
+    owner: BacnetManagerOwner,
+    operation: BacnetManagerOperation,
+    port: &BacnetNetworkPort,
+) -> Result<BacnetManagerPortDispatch, BacnetManagerDispatchError> {
+    let descriptor = BACNET_MANAGER_CATALOG
+        .iter()
+        .find(|entry| entry.id == manager && entry.is_attached_to(owner))
+        .ok_or(BacnetManagerDispatchError::ManagerNotAttached)?;
+    if !descriptor.supports(operation) {
+        return Err(BacnetManagerDispatchError::OperationNotSupported);
+    }
+    let port = dispatch_for_port(port)
+        .map_err(BacnetManagerDispatchError::Port)?
+        .ok_or(BacnetManagerDispatchError::DisabledPort)?;
+    Ok(BacnetManagerPortDispatch {
+        manager,
+        owner,
+        operation,
+        port,
+        worker_ipc_kind: worker_ipc_kind_for_operation(operation),
+    })
+}
 
 pub fn manager_descriptors_for(owner: BacnetManagerOwner) -> Vec<&'static BacnetManagerDescriptor> {
     BACNET_MANAGER_CATALOG
@@ -1253,6 +1302,93 @@ mod tests {
         assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverConfiguration),
             None
+        );
+    }
+
+    #[test]
+    fn device_manager_discovery_uses_selected_link_backend_without_new_manager() {
+        use crate::bacnet_port_contract::{
+            BacnetNetworkPort, BacnetPortIdentity, BacnetPortTransport, MstpNodeRole,
+            MstpPortConfig, Rs485DirectionControl,
+        };
+
+        let port = BacnetNetworkPort {
+            identity: BacnetPortIdentity {
+                network_id: "plant/bacnet".into(),
+                port_id: "mstp/level-1".into(),
+                network_number: 120,
+            },
+            transport: BacnetPortTransport::Mstp,
+            enabled: true,
+            mstp: Some(MstpPortConfig {
+                serial_port: "/dev/ttyUSB0".into(),
+                baud_rate: 38_400,
+                node_role: MstpNodeRole::Master,
+                station_mac: 10,
+                max_master: 127,
+                max_info_frames: 1,
+                direction_control: Rs485DirectionControl::KernelManaged,
+            }),
+        };
+        let dispatch = resolve_manager_port_dispatch(
+            BacnetManagerId::Device,
+            BacnetManagerOwner::BacnetNetwork,
+            BacnetManagerOperation::DiscoverDevices,
+            &port,
+        )
+        .unwrap();
+        assert_eq!(dispatch.port.network_id, "plant/bacnet");
+        assert_eq!(dispatch.port.port_id, "mstp/level-1");
+        assert_eq!(
+            dispatch.port.backend,
+            crate::bacnet_port_contract::BacnetPortWorkerBackend::BacnetMstpCWorker
+        );
+        assert_eq!(dispatch.worker_ipc_kind, Some("discover"));
+        assert_eq!(dispatch.manager, BacnetManagerId::Device);
+    }
+
+    #[test]
+    fn manager_port_dispatch_rejects_wrong_owner_unsupported_operation_and_disabled_port() {
+        use crate::bacnet_port_contract::{
+            BacnetNetworkPort, BacnetPortIdentity, BacnetPortTransport,
+        };
+        let mut port = BacnetNetworkPort {
+            identity: BacnetPortIdentity {
+                network_id: "plant/bacnet".into(),
+                port_id: "ip/main".into(),
+                network_number: 10,
+            },
+            transport: BacnetPortTransport::Ip,
+            enabled: true,
+            mstp: None,
+        };
+        assert_eq!(
+            resolve_manager_port_dispatch(
+                BacnetManagerId::Point,
+                BacnetManagerOwner::BacnetNetwork,
+                BacnetManagerOperation::LearnPoints,
+                &port,
+            ),
+            Err(BacnetManagerDispatchError::ManagerNotAttached)
+        );
+        assert_eq!(
+            resolve_manager_port_dispatch(
+                BacnetManagerId::Device,
+                BacnetManagerOwner::BacnetNetwork,
+                BacnetManagerOperation::LearnPoints,
+                &port,
+            ),
+            Err(BacnetManagerDispatchError::OperationNotSupported)
+        );
+        port.enabled = false;
+        assert_eq!(
+            resolve_manager_port_dispatch(
+                BacnetManagerId::Device,
+                BacnetManagerOwner::BacnetNetwork,
+                BacnetManagerOperation::DiscoverDevices,
+                &port,
+            ),
+            Err(BacnetManagerDispatchError::DisabledPort)
         );
     }
 
