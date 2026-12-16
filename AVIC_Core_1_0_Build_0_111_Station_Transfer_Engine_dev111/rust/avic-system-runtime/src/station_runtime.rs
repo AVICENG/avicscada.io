@@ -1431,18 +1431,30 @@ mod tests {
             )
             .unwrap();
         runtime.start().unwrap();
-        runtime
-            .queue_bacnet_poll_now(bacnet_poll_list(1002, "forced-point"))
-            .unwrap();
+        for index in 0..7 {
+            runtime
+                .queue_bacnet_poll_now(bacnet_poll_list(
+                    1002 + index,
+                    &format!("forced-point-{index}"),
+                ))
+                .unwrap();
+        }
 
         let due = runtime.take_due_bacnet_poll_lists(0).unwrap();
-        assert_eq!(due.len(), 2);
+        assert_eq!(due.len(), 6);
         assert_eq!(due[0].0, None);
-        assert_eq!(due[0].1.device_instance, 1002);
-        assert_eq!(due[0].1.entries[0].point_id, "forced-point");
-        assert_eq!(due[1].0, Some(NiagaraPollFrequency::Normal));
-        assert_eq!(due[1].1.device_instance, 1001);
-        assert_eq!(due[1].1.entries[0].point_id, "normal-point");
+        assert_eq!(due[0].1.entries[0].point_id, "forced-point-6");
+        assert_eq!(due[4].0, None);
+        assert_eq!(due[4].1.entries[0].point_id, "forced-point-2");
+        assert_eq!(due[5].0, Some(NiagaraPollFrequency::Normal));
+        assert_eq!(due[5].1.device_instance, 1001);
+        assert_eq!(due[5].1.entries[0].point_id, "normal-point");
+
+        // Two DIBS entries remain queued for the next Station Runtime pass.
+        let remaining = runtime.take_due_bacnet_poll_lists(0).unwrap();
+        assert_eq!(remaining.len(), 2);
+        assert_eq!(remaining[0].1.entries[0].point_id, "forced-point-1");
+        assert_eq!(remaining[1].1.entries[0].point_id, "forced-point-0");
 
         runtime
             .record_bacnet_poll_duration(NiagaraPollFrequency::Normal, 125)
