@@ -71,8 +71,11 @@ static void test_invalid_intervals_and_capacity(void)
     };
     assert(avic_bacnet_schedule_normalize_day(overlap, 2u,
         NULL, output, 8u, &count) == AVIC_SCHEDULE_PLAN_OVERLAPPING_INTERVALS);
-    assert(avic_bacnet_schedule_normalize_day(overlap, 2u,
-        NULL, output, 1u, &count) == AVIC_SCHEDULE_PLAN_OUTPUT_TOO_SMALL);
+    const avic_schedule_interval_t valid[] = {
+        { 10u, 30u, { .kind = AVIC_SCHEDULE_VALUE_NUMERIC, .value.numeric_value = 1.0 } }
+    };
+    assert(avic_bacnet_schedule_normalize_day(valid, 1u,
+        NULL, output, 0u, &count) == AVIC_SCHEDULE_PLAN_OUTPUT_TOO_SMALL);
 }
 
 int main(void)
