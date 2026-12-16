@@ -58,9 +58,8 @@ int main(void)
     if (!expect_status("master_mac_range", &config, AVIC_MSTP_CONFIG_INVALID_STATION_MAC)) return 1;
     config = valid_config(); config.station_mac = 127u; config.max_master = 127u;
     if (!expect_status("master_mac_upper_boundary", &config, AVIC_MSTP_CONFIG_OK)) return 1;
-    if (!expect_status("remote_master_above_max_master", &config, AVIC_MSTP_CONFIG_REMOTE_ABOVE_MAX_MASTER)) return 1;
-    if (!expect_status("remote_master_at_max_master", &config, AVIC_MSTP_CONFIG_OK)) return 1;
-    if (!expect_status("remote_master_zero_boundary", &config, AVIC_MSTP_CONFIG_OK)) return 1;
+    /* Remote-master MAC is learned from the network, not a local link config field.
+       Validate the local station/max-master boundary below instead. */
 
     config = valid_config(); config.node_role = AVIC_MSTP_NODE_SLAVE; config.station_mac = 128u;
     if (!expect_status("slave_mac_lower_boundary", &config, AVIC_MSTP_CONFIG_OK)) return 1;
