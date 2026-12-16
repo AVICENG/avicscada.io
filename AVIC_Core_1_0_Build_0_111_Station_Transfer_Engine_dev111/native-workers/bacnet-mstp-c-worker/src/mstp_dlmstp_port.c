@@ -175,6 +175,11 @@ avic_mstp_serial_status avic_mstp_dlmstp_port_start(
     dlmstp_set_mac_address(config->station_mac);
     dlmstp_set_max_master(config->max_master);
     dlmstp_set_max_info_frames(config->max_info_frames);
+    /* Upstream MSTP_Init clamps Tframe_abort to its conservative 95 ms
+     * default. Its baud setter recalculates the bit-time value only when
+     * Tframe_abort <= 7, so seed that sentinel after init and let the pinned
+     * upstream formula derive 60 bit times for this actual UART speed. */
+    session->port.Tframe_abort = 1u;
     dlmstp_set_baud_rate(config->baud_rate);
     driver_silence_reset();
     return AVIC_MSTP_SERIAL_OK;
@@ -244,6 +249,9 @@ avic_mstp_serial_status avic_mstp_dlmstp_port_reconfigure(
                                                    config);
     if (status != AVIC_MSTP_SERIAL_OK) return status;
     session->config = *config;
+    /* Keep upstream's baud-derived 60-bit Tframe_abort instead of its
+     * conservative startup default when baud changes at runtime. */
+    session->port.Tframe_abort = 1u;
     dlmstp_set_baud_rate(config->baud_rate);
     dlmstp_set_mac_address(config->station_mac);
     dlmstp_set_max_master(config->max_master);
