@@ -27,6 +27,7 @@ static DWORD baud_constant(uint32_t baud)
 #include <termios.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
+#include <poll.h>
 #if defined(__linux__)
 #include <linux/serial.h>
 #endif
@@ -248,8 +249,30 @@ avic_mstp_serial_status avic_mstp_serial_write_frame(
         status = avic_mstp_serial_write(native_handle, frame + offset,
                                         frame_length - offset, &written);
         if (status != AVIC_MSTP_SERIAL_OK) return status;
-        if (written == 0u || written > frame_length - offset)
+        if (written > frame_length - offset)
             return AVIC_MSTP_SERIAL_IO_FAILED;
+        if (written == 0u) {
+#ifdef _WIN32
+            /* A synchronous Windows serial write that reports zero progress
+             * has timed out; do not spin or replay an uncertain partial frame. */
+            return AVIC_MSTP_SERIAL_IO_FAILED;
+#else
+            {
+                struct pollfd descriptor;
+                int ready;
+                descriptor.fd = serial_fd(native_handle);
+                descriptor.events = POLLOUT;
+                descriptor.revents = 0;
+                do { ready = poll(&descriptor, 1u, 1000); }
+                while (ready < 0 && errno == EINTR);
+                if (ready <= 0 || (descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0)
+                    return AVIC_MSTP_SERIAL_IO_FAILED;
+                if ((descriptor.revents & POLLOUT) == 0)
+                    return AVIC_MSTP_SERIAL_IO_FAILED;
+            }
+#endif
+            continue;
+        }
         offset += written;
     }
     return avic_mstp_serial_drain(native_handle);
