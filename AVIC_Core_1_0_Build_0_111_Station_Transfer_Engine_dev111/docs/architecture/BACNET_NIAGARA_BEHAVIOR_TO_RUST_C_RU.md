@@ -32,12 +32,13 @@
 
 ## Реализованный в этой итерации контракт маршрутизации
 
-В `bacnet_port_contract.rs` добавлены:
+В `bacnet_port_contract.rs` и `bacnet_manager_contract.rs` добавлены:
 
 - `BacnetPortWorkerBackend::{BacnetIpCWorker, BacnetMstpCWorker}`;
 - `BacnetPortDispatch` с `network_id`, `port_id`, `network_number` и выбранным backend;
 - `dispatch_for_port()`: отключённый порт не диспетчеризуется; некорректная конфигурация отклоняется; IP и MS/TP выбирают разные C transport workers;
 - тесты, доказывающие, что два разных порта одной Network направляются в разные C backends, сохраняя общий `network_id`, а disabled/invalid port fail closed.
+- `resolve_manager_port_dispatch()`: проверяет, что manager действительно зарегистрирован на Niagara-владельце и поддерживает операцию, затем связывает её с выбранным port/backend; например общий Device Manager + DiscoverDevices + MS/TP port → MS/TP C backend, IPC command kind остаётся `discover`.
 
 Это контракт выбора транспорта, а не утверждение о завершённом запуске MS/TP worker. Он ещё должен быть подключён к Station Model, Supervisor provisioning, IPC scope, API и HTML tree.
 
