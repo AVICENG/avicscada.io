@@ -1658,13 +1658,21 @@ static json_t *do_read(worker_t *w, json_t *payload, const char **kind)
             "ReadProperty requires a previously discovered, unambiguous BACnet device");
     }
 
-    json_t *decoded = read_object_property(
-        entry, (uint32_t)type_value, (uint32_t)instance_value,
-        (uint32_t)property_value, array_index, (unsigned)timeout_value);
-    if (!decoded) {
+    uint8_t raw[MAX_VALUE_BYTES];
+    size_t raw_length = 0u;
+    if (!read_object_property_raw(
+            entry, (uint32_t)type_value, (uint32_t)instance_value,
+            (uint32_t)property_value, array_index, (unsigned)timeout_value,
+            raw, sizeof(raw), &raw_length)) {
         *kind = "read_error";
         return error_payload("READ_PROPERTY_FAILED",
-            "BACnet ReadProperty failed, timed out, or returned unsupported application data");
+            "BACnet ReadProperty failed, timed out, or returned no application data");
+    }
+    json_t *decoded = avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
+    if (!decoded) {
+        *kind = "read_error";
+        return error_payload("UNSUPPORTED_OR_MALFORMED_APPLICATION_DATA",
+            "ReadProperty ACK did not contain supported BACnet application data");
     }
 
     int delivery = avic_bacnet_telemetry_publish_read(
@@ -1684,7 +1692,7 @@ static json_t *do_read(worker_t *w, json_t *payload, const char **kind)
         "object_instance", (int)instance_value,
         "property_id", (int)property_value,
         "array_index", (json_int_t)array_index,
-        "application_data_length", 0,
+        "application_data_length", (int)raw_length,
         "typed_value", decoded,
         "telemetry_delivery",
         delivery == 1 ? "ingress_admitted" : (delivery == 2 ? "disabled" : "unmapped"));
