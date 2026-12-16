@@ -16,22 +16,22 @@ int main(void)
     memset(&npdu_data, 0, sizeof(npdu_data));
     memset(&config, 0, sizeof(config));
 
-    if (avic_mstp_dlmstp_port_start(NULL, (intptr_t)-1, &config) !=
+    if (avic_mstp_dlmstp_port_start(NULL, (intptr_t)-1, 1u, &config) !=
         AVIC_MSTP_SERIAL_INVALID_ARGUMENT) {
         (void)fprintf(stderr, "null session must fail closed\n");
         return 1;
     }
-    if (avic_mstp_dlmstp_port_start(&session, (intptr_t)-1, &config) !=
+    if (avic_mstp_dlmstp_port_start(&session, (intptr_t)-1, 1u, &config) !=
         AVIC_MSTP_SERIAL_INVALID_ARGUMENT) {
         (void)fprintf(stderr, "invalid config must fail closed\n");
         return 1;
     }
-    if (avic_mstp_dlmstp_port_poll(&session, &source, npdu,
+    if (avic_mstp_dlmstp_port_poll(&session, 1u, &source, npdu,
                                     (uint16_t)sizeof(npdu)) != 0u) {
         (void)fprintf(stderr, "inactive poll must return no NPDU\n");
         return 1;
     }
-    if (avic_mstp_dlmstp_port_send(&session, NULL, &npdu_data, npdu,
+    if (avic_mstp_dlmstp_port_send(&session, 1u, NULL, &npdu_data, npdu,
                                     sizeof(npdu)) != 0) {
         (void)fprintf(stderr, "inactive send must fail closed\n");
         return 1;
@@ -40,6 +40,6 @@ int main(void)
         (void)fprintf(stderr, "null session must report faulted\n");
         return 1;
     }
-    avic_mstp_dlmstp_port_stop(NULL);
+    avic_mstp_dlmstp_port_stop(NULL, 1u);
     return 0;
 }
