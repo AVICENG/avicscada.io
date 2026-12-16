@@ -87,7 +87,8 @@ avic_schedule_plan_result_t avic_bacnet_schedule_normalize_day(
     }
 
     avic_schedule_plan_result_t result;
-    if (interval_count == 0u || ordered[0].start_ms > 0u) {
+    if (interval_count == 0u ||
+        (ordered[0].start_ms > 0u && default_value != NULL)) {
         result = append_transition(output, output_capacity, output_count,
             0u, default_value);
         if (result != AVIC_SCHEDULE_PLAN_OK) {
