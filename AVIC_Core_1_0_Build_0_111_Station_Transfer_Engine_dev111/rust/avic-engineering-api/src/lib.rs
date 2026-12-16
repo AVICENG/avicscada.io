@@ -1411,8 +1411,13 @@ async fn import_bacnet_history(
         || request.first_sequence == 0
         || request.count == 0
         || request.count > 512
-        || request.range_mode.as_deref().is_some_and(|mode| mode != "sequence" && mode != "time")
-        || request.reference_time.is_some_and(|time| !time.is_valid())
+        || request
+            .range_mode
+            .as_deref()
+            .is_some_and(|mode| mode != "sequence" && mode != "time")
+        || request
+            .reference_time
+            .is_some_and(|time| !time.is_valid())
     {
         return Err(ApiError::BadRequest("Invalid BACnet History Import range"));
     }
@@ -1445,18 +1450,34 @@ async fn import_bacnet_history(
         )?;
         if batch.protocol != "bacnet" {
             return Err(ApiError::BadRequest(
-                "History Import is available only for BACnet/IP drivers",
+                "History Import is available only for BACnet drivers",
             ));
         }
-        let reference_time = if let Some(explicit) = request.reference_time {
-            explicit.to_json()
-        } else if let Some((_, previous)) = archive.read_records_for_object(
+        let archive_path = store.root_dir().join("station-history").join(format!(
+            "{}-{}-{}-{}.jsonl",
+            history_archive_component(&project_id),
+            history_archive_component(&application_id),
+            history_archive_component(&station_id),
+            history_archive_component(&driver_id)
+        ));
+        let (mut archive, _) = HistoryArchiveFileStore::open(
+            archive_path,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
+        )
+        .map_err(|_| ApiError::Unavailable)?;
+        let previous_records = archive.read_records_for_object(
             request.device_instance,
             request.object_type,
             request.object_instance,
             None,
             1,
-        ).first() {
+        );
+        let reference_time = if let Some(explicit) = request.reference_time {
+            explicit.to_json()
+        } else if let Some((_, previous)) = previous_records.first() {
             serde_json::json!({
                 "year": previous.timestamp.get("year").and_then(serde_json::Value::as_u64).ok_or(ApiError::Unavailable)?,
                 "month": previous.timestamp.get("month").and_then(serde_json::Value::as_u64).ok_or(ApiError::Unavailable)?,
@@ -1489,7 +1510,7 @@ async fn import_bacnet_history(
                 "first_sequence": request.first_sequence,
                 "count": request.count,
                 "range_mode": initial_mode,
-                "reference_time": reference_time,
+                "reference_time": reference_time.clone(),
                 "timeout_ms": 10000
             }),
         )?;
