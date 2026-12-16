@@ -2761,7 +2761,7 @@ mod niagara_poll_scheduler_contract_tests {
             entry("c", 11, 1, 20),
             entry("d", 10, 1, 20),
         ];
-        let lists = niagara_build_poll_lists(&entries, 55, 60).unwrap();
+        let lists = niagara_build_poll_lists(&entries, 75, 80).unwrap();
         assert_eq!(lists.len(), 2);
         assert_eq!(lists[0].entries.len(), 3);
         assert_eq!(lists[0].estimated_data_size, 60);
