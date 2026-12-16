@@ -2668,7 +2668,7 @@ impl HostControlRequest {
                     driver_instance_id: identifier("driver_instance_id")?,
                     device_instance,
                     use_rpm,
-                    items: items.clone(),
+                    items: items.to_vec(),
                     timeout_ms,
                 }
             }
