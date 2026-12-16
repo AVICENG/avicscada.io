@@ -632,6 +632,14 @@ pub fn standard_logic_block_registry() -> Result<BlockTypeRegistry, TypeSystemEr
         stateful: false,
         ports: vec![bool_output("OUT")],
     })?;
+    // External output blocks are sinks. Station Runtime surfaces their values
+    // as intents; physical writes remain exclusively under Command Engine.
+    registry.register(BlockTypeDescriptor {
+        type_id: "avic.io.bool_output".into(),
+        version: 1,
+        stateful: false,
+        ports: vec![bool_input("IN")],
+    })?;
 
     // Initial F64 numeric FBD contracts are deliberately dimensionless. The
     // Rust Station Runtime executes this arithmetic/comparison subset with
@@ -669,6 +677,12 @@ pub fn standard_logic_block_registry() -> Result<BlockTypeRegistry, TypeSystemEr
         version: 1,
         stateful: false,
         ports: vec![float64_output("OUT")],
+    })?;
+    registry.register(BlockTypeDescriptor {
+        type_id: "avic.io.float64_output".into(),
+        version: 1,
+        stateful: false,
+        ports: vec![float64_input("IN")],
     })?;
     for type_id in [
         "avic.math.add",
