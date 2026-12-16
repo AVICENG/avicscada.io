@@ -1828,11 +1828,17 @@ fn run_bacnet_point_worker_command(
         .map_err(|_| "driver_instance_runtime_binding_unavailable")?;
     let expected_read = if expected_kind == "read_result" {
         Some((
-            worker_payload.get("property_id").and_then(Value::as_u64)
+            worker_payload
+                .get("property_id")
+                .and_then(Value::as_u64)
                 .ok_or("bacnet_read_property_missing")?,
-            worker_payload.get("array_index").and_then(Value::as_u64)
+            worker_payload
+                .get("array_index")
+                .and_then(Value::as_u64)
                 .ok_or("bacnet_read_array_index_missing")?,
-            worker_payload.get("device_instance").and_then(Value::as_u64)
+            worker_payload
+                .get("device_instance")
+                .and_then(Value::as_u64)
                 .ok_or("bacnet_read_device_missing")?,
         ))
     } else {
@@ -1867,7 +1873,9 @@ fn run_bacnet_point_worker_command(
                     .get("application_data_length")
                     .and_then(Value::as_u64)
                     .is_none_or(|length| length == 0 || length > 65_535)
-                || payload.get("typed_value").is_none_or(|value| !value.is_object())
+                || payload
+                    .get("typed_value")
+                    .is_none_or(|value| !value.is_object())
                 || !matches!(
                     payload.get("telemetry_delivery").and_then(Value::as_str),
                     Some("ingress_admitted" | "disabled" | "unmapped")
