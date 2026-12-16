@@ -202,3 +202,8 @@ The Rust manager contract now models Niagara's device-scoped RPM degradation:
 - The RPM capability is per remote Device, not global to the BACnet network.
 
 **Boundary:** Rust policy/unit coverage and C `poll_batch` typed Reject/Error/Abort metadata now exist; Host Control preserves typed RPM batch errors for the caller. Reject 9/1 recovery is not yet applied by a live Station Runtime polling loop, and per-device capability/APDU persistence, automatic PollList splitting/retry and periodic queue lifecycle remain open.
+
+
+### Проверка полного CI — 2026-12-16
+
+Последний полный прогон подтвердил BACnet/IP Worker, BACnet MS/TP Worker, Architecture Gate, Rust-only Release Guard и HTML5 Engineering Tree CI. Выявленные ошибки Rust-компиляции и форматирования исправлены в последующих коммитах; результат повторного CI на исправленном HEAD должен быть подтверждён отдельно. MS/TP аппаратный UART/RS-485 и end-to-end обмен остаются отдельным аппаратным критерием приёмки.
