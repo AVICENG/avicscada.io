@@ -3,6 +3,12 @@
 #include <stdio.h>
 #include <string.h>
 
+#if defined(__linux__)
+#include <fcntl.h>
+#include <stdlib.h>
+#include <unistd.h>
+#endif
+
 int main(void)
 {
     avic_mstp_dlmstp_port session;
@@ -26,6 +32,11 @@ int main(void)
         (void)fprintf(stderr, "invalid config must fail closed\n");
         return 1;
     }
+    if (avic_mstp_dlmstp_port_start(&session, (intptr_t)-1, 0u, &config) !=
+        AVIC_MSTP_SERIAL_INVALID_ARGUMENT) {
+        (void)fprintf(stderr, "zero generation must fail closed\n");
+        return 1;
+    }
     if (avic_mstp_dlmstp_port_poll(&session, 1u, &source, npdu,
                                     (uint16_t)sizeof(npdu)) != 0u) {
         (void)fprintf(stderr, "inactive poll must return no NPDU\n");
@@ -41,5 +52,88 @@ int main(void)
         return 1;
     }
     avic_mstp_dlmstp_port_stop(NULL, 1u);
+
+#if defined(__linux__)
+    {
+        int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC | O_NONBLOCK);
+        int slave;
+        char *slave_path;
+        if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0) {
+            (void)fprintf(stderr, "unable to create PTY pair\n");
+            if (master >= 0) (void)close(master);
+            return 1;
+        }
+        slave_path = ptsname(master);
+        if (slave_path == NULL) {
+            (void)fprintf(stderr, "unable to resolve PTY slave path\n");
+            (void)close(master);
+            return 1;
+        }
+        slave = open(slave_path, O_RDWR | O_NOCTTY | O_NONBLOCK);
+        if (slave < 0) {
+            (void)fprintf(stderr, "unable to open PTY slave\n");
+            (void)close(master);
+            return 1;
+        }
+        (void)snprintf(config.serial_port, sizeof(config.serial_port), "%s",
+                       slave_path);
+        config.baud_rate = 38400u;
+        config.node_role = AVIC_MSTP_NODE_MASTER;
+        config.station_mac = 5u;
+        config.max_master = 127u;
+        config.max_info_frames = 1u;
+        config.data_bits = 8u;
+        config.stop_bits = 1u;
+        config.parity = 'N';
+        config.direction_control = AVIC_MSTP_DIRECTION_NONE;
+
+        if (avic_mstp_dlmstp_port_start(&session, (intptr_t)slave, 41u,
+                                         &config) != AVIC_MSTP_SERIAL_OK) {
+            (void)fprintf(stderr, "upstream dlmstp failed to start on inherited PTY\n");
+            (void)close(slave);
+            (void)close(master);
+            return 1;
+        }
+        if (avic_mstp_dlmstp_port_poll(&session, 42u, &source, npdu,
+                                        (uint16_t)sizeof(npdu)) != 0u ||
+            avic_mstp_dlmstp_port_send(&session, 42u, NULL, &npdu_data, npdu,
+                                        sizeof(npdu)) != 0 ||
+            avic_mstp_dlmstp_port_reconfigure(&session, 42u, &config) !=
+                AVIC_MSTP_SERIAL_INVALID_ARGUMENT) {
+            (void)fprintf(stderr, "stale generation was not fenced\n");
+            avic_mstp_dlmstp_port_stop(&session, 41u);
+            (void)close(slave);
+            (void)close(master);
+            return 1;
+        }
+        avic_mstp_dlmstp_port_stop(&session, 42u);
+        if (avic_mstp_dlmstp_port_poll(&session, 41u, &source, npdu,
+                                        (uint16_t)sizeof(npdu)) != 0u ||
+            avic_mstp_dlmstp_port_faulted(&session)) {
+            (void)fprintf(stderr, "stale stop changed the active generation\n");
+            avic_mstp_dlmstp_port_stop(&session, 41u);
+            (void)close(slave);
+            (void)close(master);
+            return 1;
+        }
+        avic_mstp_dlmstp_port_stop(&session, 41u);
+        if (avic_mstp_dlmstp_port_poll(&session, 41u, &source, npdu,
+                                        (uint16_t)sizeof(npdu)) != 0u) {
+            (void)fprintf(stderr, "stopped session remained active\n");
+            (void)close(slave);
+            (void)close(master);
+            return 1;
+        }
+        /* The adapter must not close the Supervisor-owned inherited handle. */
+        if (fcntl(slave, F_GETFD) < 0) {
+            (void)fprintf(stderr, "adapter closed the inherited handle\n");
+            (void)close(slave);
+            (void)close(master);
+            return 1;
+        }
+        (void)close(slave);
+        (void)close(master);
+    }
+#endif
     return 0;
 }
