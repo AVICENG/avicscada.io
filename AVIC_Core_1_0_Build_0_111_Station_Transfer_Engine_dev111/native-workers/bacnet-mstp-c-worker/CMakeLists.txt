@@ -62,6 +62,9 @@ target_link_libraries(avic-bacnet-mstp-c-worker PRIVATE
   bacnet-stack)
 
 if(MSVC)
+  # The pinned upstream platform.h uses getenv() for its Windows timer
+  # initialization; silence only that CRT deprecation in the adapter TU.
+  target_compile_definitions(avic_bacnet_mstp_dlmstp_port PRIVATE _CRT_SECURE_NO_WARNINGS)
   target_compile_options(avic_bacnet_mstp_config PRIVATE /W4 /WX)
   target_compile_options(avic_bacnet_mstp_serial_hal PRIVATE /W4 /WX)
   target_compile_options(avic_bacnet_mstp_dlmstp_port PRIVATE /W4 /WX)
