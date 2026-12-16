@@ -1,4 +1,5 @@
 #include "mstp_serial_hal.h"
+#include "mstp_frame.h"
 #include <stdint.h>
 #include <stdio.h>
 
