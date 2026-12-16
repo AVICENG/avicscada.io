@@ -184,7 +184,7 @@ impl PreparedWorkerInstance {
                         .and_then(serde_json::Value::as_u64)
                         .filter(|value| *value <= 65535)
                         .ok_or_else(|| invalid("Modbus point binding address is invalid"))?;
-                    (unit_id, function, address, 0)
+                    (unit_id, function, address, 0, 0)
                 } else if is_knx {
                     let group_address = object
                         .get("group_address")
@@ -196,7 +196,7 @@ impl PreparedWorkerInstance {
                         .and_then(serde_json::Value::as_str)
                         .filter(|value| matches!(*value, "1.001" | "5.001" | "9.001" | "14.000"))
                         .ok_or_else(|| invalid("KNX point binding DPT is unsupported"))?;
-                    (group_address, 0, 0, 0)
+                    (group_address, 0, 0, 0, 0)
                 } else {
                     let device_instance = object
                         .get("device_instance")
