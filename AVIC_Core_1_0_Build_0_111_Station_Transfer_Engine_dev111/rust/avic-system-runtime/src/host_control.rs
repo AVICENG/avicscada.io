@@ -1619,6 +1619,16 @@ pub enum HostControlOperation {
         array_index: u64,
         timeout_ms: u64,
     },
+    PollBacnetBatch {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        device_instance: u64,
+        use_rpm: bool,
+        items: Vec<Value>,
+        timeout_ms: u64,
+    },
     DiscoverBacnetPointArrayElements {
         installation_id: String,
         project_id: String,
@@ -1844,6 +1854,18 @@ fn run_bacnet_point_worker_command(
     } else {
         None
     };
+    let expected_poll = if expected_kind == "poll_batch_result" {
+        Some((
+            worker_payload.get("device_instance").and_then(Value::as_u64)
+                .ok_or("bacnet_poll_device_missing")?,
+            worker_payload.get("use_rpm").and_then(Value::as_bool)
+                .ok_or("bacnet_poll_strategy_missing")?,
+            worker_payload.get("items").and_then(Value::as_array).cloned()
+                .ok_or("bacnet_poll_items_missing")?,
+        ))
+    } else {
+        None
+    };
     let frame = supervisor
         .request_worker_command(
             &worker_id,
@@ -1882,6 +1904,46 @@ fn run_bacnet_point_worker_command(
                 )
             {
                 return Err("bacnet_read_result_invalid");
+            }
+        }
+        "poll_batch_result" => {
+            let (device_instance, use_rpm, expected_items) =
+                expected_poll.ok_or("bacnet_poll_expectation_missing")?;
+            let items = payload.get("items").and_then(Value::as_array);
+            if payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
+                || payload.get("item_count").and_then(Value::as_u64)
+                    != Some(expected_items.len() as u64)
+                || payload.get("used_rpm").and_then(Value::as_bool) != Some(use_rpm)
+                || items.is_none_or(|rows| rows.len() != expected_items.len())
+            {
+                return Err("bacnet_poll_batch_result_invalid");
+            }
+            for (expected, actual) in expected_items.iter().zip(items.unwrap().iter()) {
+                let matches_identity = ["point_id", "object_type", "object_instance",
+                    "property_id", "array_index"].iter().all(|key| {
+                    expected.get(*key) == actual.get(*key)
+                });
+                let status = actual.get("status").and_then(Value::as_str);
+                let valid_status = matches!(
+                    status,
+                    Some("success" | "property_error" | "read_error" | "decode_error" | "telemetry_error")
+                );
+                let successful_value = status != Some("success") || (
+                    actual.get("typed_value").is_some_and(Value::is_object)
+                    && actual.get("application_data_length").and_then(Value::as_u64)
+                        .is_some_and(|length| length > 0 && length <= 65_535)
+                    && matches!(
+                        actual.get("telemetry_delivery").and_then(Value::as_str),
+                        Some("ingress_admitted" | "disabled" | "unmapped")
+                    )
+                );
+                let property_error_has_cause = status != Some("property_error") || (
+                    actual.get("error_class").and_then(Value::as_u64).is_some()
+                    && actual.get("error_code").and_then(Value::as_u64).is_some()
+                );
+                if !matches_identity || !valid_status || !successful_value || !property_error_has_cause {
+                    return Err("bacnet_poll_batch_item_invalid");
+                }
             }
         }
         "point_object_enumeration_result" => {
@@ -2510,6 +2572,106 @@ impl HostControlRequest {
                     timeout_ms,
                 }
             }
+            "poll_bacnet_batch"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 8
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "device_instance",
+                        "use_rpm",
+                        "items",
+                        "timeout_ms",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let number = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_u64)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let device_instance = number("device_instance")?;
+                let timeout_ms = number("timeout_ms")?;
+                let use_rpm = payload
+                    .get("use_rpm")
+                    .and_then(Value::as_bool)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let items = payload
+                    .get("items")
+                    .and_then(Value::as_array)
+                    .filter(|items| !items.is_empty() && items.len() <= 128)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                validate_bacnet_point_probe(device_instance, timeout_ms, None, None)?;
+                if device_instance > 4_194_302 {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                let mut point_ids = std::collections::BTreeSet::new();
+                for item in items {
+                    let fields = item.as_object().ok_or(HostControlError::InvalidPayload)?;
+                    if fields.len() != 5 {
+                        return Err(HostControlError::InvalidPayload);
+                    }
+                    let point_id = item
+                        .get("point_id")
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .ok_or(HostControlError::InvalidPayload)?;
+                    let object_type = item
+                        .get("object_type")
+                        .and_then(Value::as_u64)
+                        .ok_or(HostControlError::InvalidPayload)?;
+                    let object_instance = item
+                        .get("object_instance")
+                        .and_then(Value::as_u64)
+                        .ok_or(HostControlError::InvalidPayload)?;
+                    let property_id = item
+                        .get("property_id")
+                        .and_then(Value::as_u64)
+                        .ok_or(HostControlError::InvalidPayload)?;
+                    let array_index = item
+                        .get("array_index")
+                        .and_then(Value::as_u64)
+                        .ok_or(HostControlError::InvalidPayload)?;
+                    if object_type >= 64
+                        || object_instance > 4_194_302
+                        || property_id > 4_194_303
+                        || array_index > u64::from(u32::MAX)
+                        || !point_ids.insert(point_id.to_owned())
+                    {
+                        return Err(HostControlError::InvalidPayload);
+                    }
+                }
+                HostControlOperation::PollBacnetBatch {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    device_instance,
+                    use_rpm,
+                    items: items.clone(),
+                    timeout_ms,
+                }
+            }
             "read_bacnet_history"
                 if version == HOST_CONTROL_MUTATION_VERSION
                     && payload.len() == 10
@@ -2566,7 +2728,29 @@ impl HostControlRequest {
                 {
                     return Err(HostControlError::InvalidPayload);
                 }
-                HostControlOperation::ReadBacnetHistory {
+                HostControlOperation::PollBacnetBatch {
+                installation_id, project_id, station_id, driver_instance_id,
+                device_instance, use_rpm, items, timeout_ms,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, _)) = instance_state.as_ref() {
+                    run_bacnet_point_worker_command(
+                        supervisor, table, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, "poll_batch", "poll_batch_result",
+                        serde_json::json!({
+                            "device_instance": device_instance,
+                            "use_rpm": use_rpm,
+                            "items": items,
+                            "timeout_ms": timeout_ms
+                        }),
+                        None,
+                    )
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
+            HostControlOperation::ReadBacnetHistory {
                     installation_id: identifier("installation_id")?,
                     project_id: identifier("project_id")?,
                     station_id: identifier("station_id")?,
