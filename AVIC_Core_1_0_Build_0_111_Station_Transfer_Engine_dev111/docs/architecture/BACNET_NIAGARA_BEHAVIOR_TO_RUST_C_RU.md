@@ -134,7 +134,13 @@ BBacnetDeviceManager наследует общий BDeviceManager и созда�
 - Rust продолжает ReadRange по `MoreItems || !IncludesLastItem`, обновляет sequence с циклическим переходом 1..UINT32_MAX и ReferenceTime по timestamp последней записи. Повтор идентичного ACK останавливает цикл, чтобы не зациклиться.
 - За один API вызов выполняется не более трёх страниц; если устройство сообщает, что данные продолжаются, ответ возвращает `has_more_pages`, `next_first_sequence` и `next_reference_time`. Все страницы должны иметь одну runtime generation; архивное продвижение выполняется после проверки и сбора страниц.
 
-Оставшиеся отличия от Niagara: `alwaysRequestByReferenceTime` пока не сохраняется как постоянная настройка объекта между отдельными запусками импорта; предел в три страницы — AVIC safety bound, а не Niagara property. Возобновление после `has_more_pages` должно передавать возвращённые курсоры. Поэтому parity по History Import остаётся частичной.
+Оставшиеся отличия от Niagara:
+- `alwaysRequestByReferenceTime` пока не сохраняется как постоянная настройка TrendLog между отдельными запусками импорта.
+- Niagara `determineNextIndex()` сначала читает `Total_Record_Count` (145) и `Record_Count` (141), затем корректирует ожидаемый sequence с учётом кругового буфера и уже перезаписанных записей. AVIC пока продолжает от последнего sequence, возвращённого ReadRange, с rollover 1..UINT32_MAX; начальная ring-buffer reconciliation по 145/141 ещё не подключена.
+- Для protocol revision ниже 3 Niagara использует legacy range-by-position (range type 4). AVIC сейчас реализует sequence/time modes, но не legacy position mode.
+- Предел в три страницы — AVIC safety bound, а не Niagara property. Возобновление после `has_more_pages` должно передавать возвращённые курсоры.
+
+Поэтому parity по History Import остаётся частичной.
 
 ### MS/TP link layer
 - RX parser валидирует preamble, frame length, header/data CRC до подачи события в MAC FSM.
