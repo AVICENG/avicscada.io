@@ -27,7 +27,6 @@ static avic_mstp_config valid_config(void)
     config.baud_rate = 38400u;
     config.node_role = AVIC_MSTP_NODE_MASTER;
     config.station_mac = 10u;
-    config.remote_station_mac = 20u;
     config.max_master = 127u;
     config.max_info_frames = 1u;
     config.data_bits = 8u;
@@ -57,13 +56,10 @@ int main(void)
     if (!expect_status("unsupported_baud", &config, AVIC_MSTP_CONFIG_UNSUPPORTED_BAUD)) return 1;
     config = valid_config(); config.station_mac = 128u;
     if (!expect_status("master_mac_range", &config, AVIC_MSTP_CONFIG_INVALID_STATION_MAC)) return 1;
-    config = valid_config(); config.station_mac = 127u; config.remote_station_mac = 127u; config.max_master = 127u;
+    config = valid_config(); config.station_mac = 127u; config.max_master = 127u;
     if (!expect_status("master_mac_upper_boundary", &config, AVIC_MSTP_CONFIG_OK)) return 1;
-    config = valid_config(); config.remote_station_mac = 127u; config.max_master = 126u;
     if (!expect_status("remote_master_above_max_master", &config, AVIC_MSTP_CONFIG_REMOTE_ABOVE_MAX_MASTER)) return 1;
-    config = valid_config(); config.remote_station_mac = 64u; config.max_master = 64u;
     if (!expect_status("remote_master_at_max_master", &config, AVIC_MSTP_CONFIG_OK)) return 1;
-    config = valid_config(); config.station_mac = 1u; config.remote_station_mac = 0u; config.max_master = 1u;
     if (!expect_status("remote_master_zero_boundary", &config, AVIC_MSTP_CONFIG_OK)) return 1;
 
     config = valid_config(); config.node_role = AVIC_MSTP_NODE_SLAVE; config.station_mac = 128u;
