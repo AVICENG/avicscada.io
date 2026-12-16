@@ -2743,29 +2743,19 @@ impl HostControlRequest {
                 {
                     return Err(HostControlError::InvalidPayload);
                 }
-                HostControlOperation::PollBacnetBatch {
-                installation_id, project_id, station_id, driver_instance_id,
-                device_instance, use_rpm, items, timeout_ms,
-            } => {
-                if version != HOST_CONTROL_MUTATION_VERSION {
-                    Err("unsupported_version")
-                } else if let Some((table, _)) = instance_state.as_ref() {
-                    run_bacnet_point_worker_command(
-                        supervisor, table, &installation_id, &project_id,
-                        &station_id, &driver_instance_id, "poll_batch", "poll_batch_result",
-                        serde_json::json!({
-                            "device_instance": device_instance,
-                            "use_rpm": use_rpm,
-                            "items": items,
-                            "timeout_ms": timeout_ms
-                        }),
-                        None,
-                    )
-                } else {
-                    Err("durable_instance_state_unavailable")
+                HostControlOperation::ReadBacnetHistory {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    device_instance,
+                    object_type,
+                    object_instance,
+                    first_sequence,
+                    count,
+                    timeout_ms,
                 }
             }
-            HostControlOperation::ReadBacnetHistory {
                     installation_id: identifier("installation_id")?,
                     project_id: identifier("project_id")?,
                     station_id: identifier("station_id")?,
@@ -4047,6 +4037,28 @@ impl HostControlRequest {
                             "timeout_ms": timeout_ms
                         }),
                         Some((object_type, object_instance)),
+                    )
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
+            HostControlOperation::PollBacnetBatch {
+                installation_id, project_id, station_id, driver_instance_id,
+                device_instance, use_rpm, items, timeout_ms,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, _)) = instance_state.as_ref() {
+                    run_bacnet_point_worker_command(
+                        supervisor, table, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, "poll_batch", "poll_batch_result",
+                        serde_json::json!({
+                            "device_instance": device_instance,
+                            "use_rpm": use_rpm,
+                            "items": items,
+                            "timeout_ms": timeout_ms
+                        }),
+                        None,
                     )
                 } else {
                     Err("durable_instance_state_unavailable")
