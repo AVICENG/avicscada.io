@@ -625,6 +625,111 @@ pub fn schedule_export_write_plan(
     Some(writes)
 }
 
+pub const BACNET_PROPERTY_EFFECTIVE_PERIOD: u32 = 32;
+pub const BACNET_PROPERTY_PRIORITY_FOR_WRITING: u32 = 88;
+
+/// Niagara BBacnetScheduleDeviceExt.sendSchedule() ordered write controls.
+/// The worker/manager retries a bulk weekly or exception write as indexed
+/// writes when the bulk attempt fails; this plan describes the chosen path
+/// before transport execution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScheduleExportWritePlanOptions {
+    pub protocol_revision: u32,
+    pub exception_count: u32,
+    pub include_schedule_default: bool,
+    pub include_effective_period: bool,
+    pub include_priority_for_writing: bool,
+    pub weekly_bulk_allowed: bool,
+    pub exception_bulk_allowed: bool,
+    pub skip_date_list: bool,
+    pub skip_schedule_default: bool,
+    pub skip_weekly_schedule: bool,
+    pub skip_weekly_schedule_entire: bool,
+    pub skip_exception_schedule: bool,
+    pub skip_exception_schedule_entire: bool,
+    pub skip_effective_period: bool,
+    pub skip_priority_for_writing: bool,
+}
+
+pub fn schedule_export_complete_write_plan(
+    object_type: u32,
+    options: ScheduleExportWritePlanOptions,
+) -> Option<Vec<ScheduleExportWrite>> {
+    let mut writes = Vec::new();
+    if object_type == BACNET_OBJECT_TYPE_CALENDAR {
+        if !options.skip_date_list {
+            writes.push(ScheduleExportWrite {
+                property_id: BACNET_PROPERTY_DATE_LIST,
+                array_index: None,
+            });
+        }
+        return Some(writes);
+    }
+    if object_type != BACNET_OBJECT_TYPE_SCHEDULE || options.exception_count > 512 {
+        return None;
+    }
+
+    if options.protocol_revision >= 4
+        && options.include_schedule_default
+        && !options.skip_schedule_default
+    {
+        writes.push(ScheduleExportWrite {
+            property_id: BACNET_PROPERTY_SCHEDULE_DEFAULT,
+            array_index: None,
+        });
+    }
+
+    if !options.skip_weekly_schedule {
+        if options.weekly_bulk_allowed && !options.skip_weekly_schedule_entire {
+            writes.push(ScheduleExportWrite {
+                property_id: BACNET_PROPERTY_WEEKLY_SCHEDULE,
+                array_index: None,
+            });
+        } else {
+            for index in 1..=7 {
+                writes.push(ScheduleExportWrite {
+                    property_id: BACNET_PROPERTY_WEEKLY_SCHEDULE,
+                    array_index: Some(index),
+                });
+            }
+        }
+    }
+
+    if !options.skip_exception_schedule {
+        if options.exception_bulk_allowed && !options.skip_exception_schedule_entire {
+            writes.push(ScheduleExportWrite {
+                property_id: BACNET_PROPERTY_EXCEPTION_SCHEDULE,
+                array_index: None,
+            });
+        } else {
+            writes.push(ScheduleExportWrite {
+                property_id: BACNET_PROPERTY_EXCEPTION_SCHEDULE,
+                array_index: Some(0),
+            });
+            for index in 1..=options.exception_count {
+                writes.push(ScheduleExportWrite {
+                    property_id: BACNET_PROPERTY_EXCEPTION_SCHEDULE,
+                    array_index: Some(index),
+                });
+            }
+        }
+    }
+
+    if options.include_effective_period && !options.skip_effective_period {
+        writes.push(ScheduleExportWrite {
+            property_id: BACNET_PROPERTY_EFFECTIVE_PERIOD,
+            array_index: None,
+        });
+    }
+    if options.include_priority_for_writing && !options.skip_priority_for_writing {
+        writes.push(ScheduleExportWrite {
+            property_id: BACNET_PROPERTY_PRIORITY_FOR_WRITING,
+            array_index: None,
+        });
+    }
+    Some(writes)
+}
+
 /// A bounded BACnet ReadRange-by-sequence request for a Trend Log buffer.
 /// The C Worker performs transport and decodes BACnetLogRecord; Rust owns
 /// page bounds, cursor progression and durable history ingestion.
@@ -1316,6 +1421,70 @@ mod tests {
         );
         assert!(schedule_export_write_plan(2, 4, true, true, true, 0).is_none());
         assert!(schedule_export_write_plan(17, 4, true, true, false, 513).is_none());
+    }
+
+    #[test]
+    fn schedule_export_complete_plan_includes_all_niagara_schedule_properties_in_order() {
+        let options = ScheduleExportWritePlanOptions {
+            protocol_revision: 4,
+            exception_count: 2,
+            include_schedule_default: true,
+            include_effective_period: true,
+            include_priority_for_writing: true,
+            weekly_bulk_allowed: false,
+            exception_bulk_allowed: false,
+            skip_date_list: false,
+            skip_schedule_default: false,
+            skip_weekly_schedule: false,
+            skip_weekly_schedule_entire: false,
+            skip_exception_schedule: false,
+            skip_exception_schedule_entire: false,
+            skip_effective_period: false,
+            skip_priority_for_writing: false,
+        };
+        let writes = schedule_export_complete_write_plan(17, options).unwrap();
+        assert_eq!(writes[0].property_id, BACNET_PROPERTY_SCHEDULE_DEFAULT);
+        assert_eq!(writes[1].array_index, Some(1));
+        assert_eq!(writes[7].array_index, Some(7));
+        assert_eq!(writes[8].property_id, BACNET_PROPERTY_EXCEPTION_SCHEDULE);
+        assert_eq!(writes[8].array_index, Some(0));
+        assert_eq!(writes[10].array_index, Some(2));
+        assert_eq!(writes[11].property_id, BACNET_PROPERTY_EFFECTIVE_PERIOD);
+        assert_eq!(writes[12].property_id, BACNET_PROPERTY_PRIORITY_FOR_WRITING);
+    }
+
+    #[test]
+    fn schedule_export_complete_plan_honors_bulk_skip_and_calendar_rules() {
+        let options = ScheduleExportWritePlanOptions {
+            protocol_revision: 4,
+            exception_count: 1,
+            include_schedule_default: true,
+            include_effective_period: true,
+            include_priority_for_writing: true,
+            weekly_bulk_allowed: true,
+            exception_bulk_allowed: true,
+            skip_date_list: false,
+            skip_schedule_default: false,
+            skip_weekly_schedule: false,
+            skip_weekly_schedule_entire: false,
+            skip_exception_schedule: false,
+            skip_exception_schedule_entire: true,
+            skip_effective_period: true,
+            skip_priority_for_writing: false,
+        };
+        let writes = schedule_export_complete_write_plan(17, options).unwrap();
+        assert_eq!(writes[0].property_id, BACNET_PROPERTY_SCHEDULE_DEFAULT);
+        assert_eq!(writes[1], ScheduleExportWrite {
+            property_id: BACNET_PROPERTY_WEEKLY_SCHEDULE,
+            array_index: None,
+        });
+        assert_eq!(writes[2].array_index, Some(0));
+        assert_eq!(writes[4].property_id, BACNET_PROPERTY_PRIORITY_FOR_WRITING);
+        let calendar = schedule_export_complete_write_plan(6, options).unwrap();
+        assert_eq!(calendar, vec![ScheduleExportWrite {
+            property_id: BACNET_PROPERTY_DATE_LIST,
+            array_index: None,
+        }]);
     }
 
     #[test]
