@@ -850,6 +850,84 @@ pub fn niagara_history_next_sequence(
     }
 }
 
+/// Niagara BBacnetHistoryImport ReadRange selection values observed in bytecode.
+pub const NIAGARA_READ_RANGE_LEGACY_MODE: u8 = 4;
+pub const NIAGARA_READ_RANGE_BY_SEQUENCE: u8 = 6;
+pub const NIAGARA_READ_RANGE_BY_REFERENCE_TIME: u8 = 7;
+pub const NIAGARA_HISTORY_DEFAULT_MAX_RECORDS: u16 = 10;
+pub const NIAGARA_REJECT_REASON_UNRECOGNIZED_SERVICE: u8 = 6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NiagaraHistoryImportPlan {
+    pub range_type: u8,
+    pub first_sequence: Option<u32>,
+    pub max_records_per_request: u16,
+    pub uses_reference_time: bool,
+}
+
+/// Mirrors BBacnetHistoryImport.importHistoryData() initial request selection.
+/// Protocol revisions below 3 use range type 4; revision 3+ starts by
+/// sequence unless the user has selected reference-time mode.
+pub fn niagara_history_import_plan(
+    protocol_revision: u32,
+    always_request_by_reference_time: bool,
+    configured_max_records: u16,
+    last_sequence_processed: i64,
+    total_record_count: u32,
+    record_count: u32,
+) -> Option<NiagaraHistoryImportPlan> {
+    let max_records_per_request = if configured_max_records == 0 {
+        NIAGARA_HISTORY_DEFAULT_MAX_RECORDS
+    } else {
+        configured_max_records
+    };
+    if max_records_per_request > HistoryReadRangeRequest::MAX_PAGE_ITEMS {
+        return None;
+    }
+    if always_request_by_reference_time {
+        return Some(NiagaraHistoryImportPlan {
+            range_type: NIAGARA_READ_RANGE_BY_REFERENCE_TIME,
+            first_sequence: None,
+            max_records_per_request,
+            uses_reference_time: true,
+        });
+    }
+    if protocol_revision < 3 {
+        return Some(NiagaraHistoryImportPlan {
+            range_type: NIAGARA_READ_RANGE_LEGACY_MODE,
+            first_sequence: None,
+            max_records_per_request,
+            uses_reference_time: false,
+        });
+    }
+    let first_sequence = niagara_history_next_sequence(
+        last_sequence_processed,
+        total_record_count,
+        record_count,
+    )?;
+    Some(NiagaraHistoryImportPlan {
+        range_type: NIAGARA_READ_RANGE_BY_SEQUENCE,
+        first_sequence: Some(first_sequence),
+        max_records_per_request,
+        uses_reference_time: false,
+    })
+}
+
+/// Niagara switches a rejected sequence-mode request to reference-time mode
+/// only for RejectException reason 6 (unrecognized service).
+pub fn niagara_history_range_reject_fallback(
+    current_range_type: u8,
+    reject_reason: u8,
+) -> Option<u8> {
+    if current_range_type == NIAGARA_READ_RANGE_BY_SEQUENCE
+        && reject_reason == NIAGARA_REJECT_REASON_UNRECOGNIZED_SERVICE
+    {
+        Some(NIAGARA_READ_RANGE_BY_REFERENCE_TIME)
+    } else {
+        None
+    }
+}
+
 /// Niagara's TrendLog discovery record category. This mirrors
 /// BBacnetDiscoverTrendLogsJob.findHistoryType(), whose direct Present_Value
 /// heuristics precede record and referenced-property type inference.
@@ -1378,6 +1456,41 @@ mod tests {
         assert_eq!(
             resolve_history_value_type(&evidence),
             Some(HistoryValueType::Unsigned)
+        );
+    }
+
+    #[test]
+    fn niagara_history_import_selects_sequence_or_reference_time_as_in_niagara() {
+        let sequence = niagara_history_import_plan(3, false, 0, 90, 100, 10).unwrap();
+        assert_eq!(sequence.range_type, NIAGARA_READ_RANGE_BY_SEQUENCE);
+        assert_eq!(sequence.first_sequence, Some(91));
+        assert_eq!(sequence.max_records_per_request, 10);
+        let legacy = niagara_history_import_plan(2, false, 25, 0, 100, 10).unwrap();
+        assert_eq!(legacy.range_type, NIAGARA_READ_RANGE_LEGACY_MODE);
+        assert_eq!(legacy.first_sequence, None);
+        assert_eq!(legacy.max_records_per_request, 25);
+        let by_time = niagara_history_import_plan(5, true, 20, 0, 100, 10).unwrap();
+        assert_eq!(by_time.range_type, NIAGARA_READ_RANGE_BY_REFERENCE_TIME);
+        assert!(by_time.uses_reference_time);
+        assert!(niagara_history_import_plan(3, false, 513, 0, 100, 10).is_none());
+    }
+
+    #[test]
+    fn niagara_history_only_falls_back_on_unrecognized_service_reject() {
+        assert_eq!(
+            niagara_history_range_reject_fallback(
+                NIAGARA_READ_RANGE_BY_SEQUENCE,
+                NIAGARA_REJECT_REASON_UNRECOGNIZED_SERVICE
+            ),
+            Some(NIAGARA_READ_RANGE_BY_REFERENCE_TIME)
+        );
+        assert_eq!(
+            niagara_history_range_reject_fallback(NIAGARA_READ_RANGE_BY_SEQUENCE, 5),
+            None
+        );
+        assert_eq!(
+            niagara_history_range_reject_fallback(NIAGARA_READ_RANGE_BY_REFERENCE_TIME, 6),
+            None
         );
     }
 
