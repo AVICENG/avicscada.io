@@ -60,8 +60,55 @@ pub struct ResolvedPointManifest {
     pub point_bindings: Value,
     /// Signed Station Artifact mapping from protocol Points to FBD external inputs.
     pub fbd_input_bindings: Vec<FbdInputBinding>,
-    /// Signed transport parameters; present only for Modbus RTU.
+    /// Signed physical serial transport parameters for Modbus RTU or BACnet MS/TP.
     pub serial_config: Option<Value>,
+}
+
+fn merge_signed_mstp_config(
+    worker_config: &mut serde_json::Map<String, Value>,
+    serial: &Value,
+) -> Result<String, &'static str> {
+    let serial = serial
+        .as_object()
+        .ok_or("driver_instance_serial_config_invalid")?;
+    let endpoint = serial
+        .get("endpoint")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or("driver_instance_serial_endpoint_missing")?;
+    for (worker_key, signed_key) in [
+        ("serial_port", "endpoint"),
+        ("baud_rate", "baud_rate"),
+        ("node_role", "node_role"),
+        ("station_mac", "station_mac"),
+        ("max_master", "max_master"),
+        ("max_info_frames", "max_info_frames"),
+        ("data_bits", "data_bits"),
+        ("stop_bits", "stop_bits"),
+        ("parity", "parity"),
+        ("direction_control", "direction_control"),
+    ] {
+        let signed_value = serial
+            .get(signed_key)
+            .ok_or("driver_instance_serial_config_invalid")?;
+        if worker_config
+            .get(worker_key)
+            .is_some_and(|existing| existing != signed_value)
+        {
+            return Err("driver_instance_serial_config_mismatch");
+        }
+        worker_config.insert(worker_key.to_owned(), signed_value.clone());
+    }
+    if let Some(remote_mac) = serial.get("remote_station_mac") {
+        if worker_config
+            .get("remote_station_mac")
+            .is_some_and(|existing| existing != remote_mac)
+        {
+            return Err("driver_instance_serial_config_mismatch");
+        }
+        worker_config.insert("remote_station_mac".to_owned(), remote_mac.clone());
+    }
+    Ok(endpoint.to_owned())
 }
 
 fn merge_signed_serial_config(
@@ -603,6 +650,15 @@ pub fn provision_driver_instance_transaction(
         "modbus-tcp" => Some(DriverProtocol::ModbusTcp),
         "modbus-rtu" => Some(DriverProtocol::ModbusRtu),
         "bacnet-ip" => Some(DriverProtocol::BacnetIp),
+        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
+        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
+        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
+        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
+        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
+        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
+        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
+        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
+        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
         "knxnet-ip" => Some(DriverProtocol::KnxNetIp),
         _ => None,
     };
@@ -610,8 +666,8 @@ pub fn provision_driver_instance_transaction(
         return Err("driver_instance_protocol_profile_mismatch");
     }
     match (&resolved.protocol, &resolved.serial_config) {
-        (DriverProtocol::ModbusRtu, Some(config)) if config.is_object() => {}
-        (DriverProtocol::ModbusRtu, _) => return Err("driver_instance_serial_config_missing"),
+        (DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp, Some(config)) if config.is_object() => {}
+        (DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp, _) => return Err("driver_instance_serial_config_missing"),
         (_, None) => {}
         (_, Some(_)) => return Err("driver_instance_unexpected_serial_config"),
     }
@@ -890,6 +946,7 @@ impl StagedStartDriverInstance {
         };
         let protocol_name = match protocol {
             DriverProtocol::BacnetIp => "bacnet-ip",
+            DriverProtocol::BacnetMstp => "bacnet-mstp",
             DriverProtocol::KnxNetIp => "knxnet-ip",
             DriverProtocol::ModbusTcp => "modbus-tcp",
             DriverProtocol::ModbusRtu => "modbus-rtu",
@@ -914,7 +971,7 @@ impl StagedStartDriverInstance {
             return Err("driver_instance_admission_scope_mismatch");
         }
 
-        let serial_endpoint = if protocol == DriverProtocol::ModbusRtu {
+        let serial_endpoint = if matches!(protocol, DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp) {
             let serial = manifest
                 .serial_config
                 .as_ref()
@@ -925,7 +982,12 @@ impl StagedStartDriverInstance {
                 .as_mut()
                 .and_then(Value::as_object_mut)
                 .ok_or("driver_instance_staged_start_input_invalid")?;
-            Some(merge_signed_serial_config(config, serial)?)
+            let endpoint = if protocol == DriverProtocol::BacnetMstp {
+                merge_signed_mstp_config(config, serial)?
+            } else {
+                merge_signed_serial_config(config, serial)?
+            };
+            Some(endpoint)
         } else {
             if manifest.serial_config.is_some() {
                 return Err("driver_instance_unexpected_serial_config");
