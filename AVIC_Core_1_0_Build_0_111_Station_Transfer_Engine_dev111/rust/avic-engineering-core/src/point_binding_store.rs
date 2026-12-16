@@ -798,6 +798,7 @@ mod tests {
                     access: crate::station_model::PointAccess::ReadOnly,
                     owner: crate::station_model::PointOwner::Virtual,
                     quality_semantics: crate::station_model::QualitySemantics::NotProvidedBySource,
+                    bacnet_proxy: None,
                 }],
             }],
             discovery_inbox: vec![],
