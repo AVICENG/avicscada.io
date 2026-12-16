@@ -1668,6 +1668,7 @@ fn is_approved_read_only_worker_command(kind: &str) -> bool {
     matches!(
         kind,
         "discover"
+            | "read"
             | "enumerate_point_objects"
             | "discover_point_properties"
             | "discover_point_array_elements"
@@ -1685,6 +1686,7 @@ mod worker_command_contract_tests {
     fn permits_only_explicit_non_mutating_discovery_and_history_commands() {
         for kind in [
             "discover",
+            "read",
             "enumerate_point_objects",
             "discover_point_properties",
             "discover_point_array_elements",
