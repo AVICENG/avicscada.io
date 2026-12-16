@@ -1307,7 +1307,6 @@ mod tests {
                 },
                 source_binding: "holding_register:40001".into(),
                 quality_semantics: QualitySemantics::ReportedBySource,
-                bacnet_proxy: None,
             }],
         }
     }
