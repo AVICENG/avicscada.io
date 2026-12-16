@@ -251,7 +251,8 @@ try {
   }
 
   const selectedPoint = pointObjects.find((object) => object.object_type === 0)
-    ?? pointObjects.find((object) => object.object_type !== 8);
+    ?? pointObjects.find((object) => object.object_type !== 8
+      && object.object_type !== 20 && object.object_type !== 27);
   if (!selectedPoint) throw new Error("Simulator Object_List has no non-Device point object");
   response = await request("discover_point_properties", {
     device_instance: 123,
