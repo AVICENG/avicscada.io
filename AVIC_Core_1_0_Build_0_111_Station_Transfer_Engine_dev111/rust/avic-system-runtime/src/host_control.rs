@@ -1815,6 +1815,21 @@ fn bacnet_rpm_unrecognized_service(result: &Value) -> bool {
             == Some(9)
 }
 
+fn run_niagara_rpm_with_reject9_fallback<F>(
+    use_rpm: bool,
+    mut poll: F,
+) -> Result<Value, &'static str>
+where
+    F: FnMut(bool) -> Result<Value, &'static str>,
+{
+    let first = poll(use_rpm)?;
+    if use_rpm && bacnet_rpm_unrecognized_service(&first) {
+        poll(false)
+    } else {
+        Ok(first)
+    }
+}
+
 // Keep the full scoped IPC contract explicit at this trust boundary: each
 // identifier and expected response kind is independently validated below.
 #[allow(clippy::too_many_arguments)]
@@ -3298,6 +3313,40 @@ mod tests {
     }
 
     #[test]
+    fn niagara_rpm_retry_replays_same_batch_without_rpm_only_on_reject_nine() {
+        let mut modes = Vec::new();
+        let result = run_niagara_rpm_with_reject9_fallback(true, |use_rpm| {
+            modes.push(use_rpm);
+            if use_rpm {
+                Ok(serde_json::json!({
+                    "batch_error": { "code": "BACNET_REJECT", "reject_reason": 9 }
+                }))
+            } else {
+                Ok(serde_json::json!({ "results": [{ "point_id": "p1", "status": "ok" }] }))
+            }
+        }).expect("ReadProperty fallback succeeds");
+        assert_eq!(modes, vec![true, false]);
+        assert_eq!(result["results"][0]["point_id"], "p1");
+
+        let mut no_retry_modes = Vec::new();
+        let result = run_niagara_rpm_with_reject9_fallback(true, |use_rpm| {
+            no_retry_modes.push(use_rpm);
+            Ok(serde_json::json!({
+                "batch_error": { "code": "BACNET_REJECT", "reject_reason": 1 }
+            }))
+        }).expect("Reject 1 is returned for adaptive APDU handling");
+        assert_eq!(no_retry_modes, vec![true]);
+        assert_eq!(result["batch_error"]["reject_reason"], 1);
+
+        let mut disabled_modes = Vec::new();
+        let _ = run_niagara_rpm_with_reject9_fallback(false, |use_rpm| {
+            disabled_modes.push(use_rpm);
+            Ok(serde_json::json!({ "results": [] }))
+        }).expect("ReadProperty batch succeeds");
+        assert_eq!(disabled_modes, vec![false]);
+    }
+
+    #[test]
     fn niagara_rpm_fallback_only_triggers_for_reject_reason_nine() {
         assert!(bacnet_rpm_unrecognized_service(&serde_json::json!({
             "batch_error": { "code": "BACNET_REJECT", "reject_reason": 9 }
@@ -4096,43 +4145,22 @@ impl HostControlRequest {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
                 } else if let Some((table, _)) = instance_state.as_ref() {
-                    let first = run_bacnet_point_worker_command(
-                        supervisor, table, &installation_id, &project_id,
-                        &station_id, &driver_instance_id, "poll_batch", "poll_batch_result",
-                        serde_json::json!({
-                            "device_instance": device_instance,
-                            "use_rpm": use_rpm,
-                            "items": items.clone(),
-                            "timeout_ms": timeout_ms
-                        }),
-                        None,
-                    );
-                    // Niagara BBacnetDevice.poll(): Reject reason 9 means the
-                    // remote Device does not support RPM. Retry this same
-                    // device-scoped PollList using ReadProperty immediately.
-                    // The long-lived per-device capability cache remains owned
-                    // by Station Runtime; this Host fallback is fail-closed and
-                    // never changes another Device's RPM strategy.
-                    match first {
-                        Ok(result)
-                            if use_rpm
-                                && bacnet_rpm_unrecognized_service(&result) =>
-                        {
-                            run_bacnet_point_worker_command(
-                                supervisor, table, &installation_id, &project_id,
-                                &station_id, &driver_instance_id, "poll_batch",
-                                "poll_batch_result",
-                                serde_json::json!({
-                                    "device_instance": device_instance,
-                                    "use_rpm": false,
-                                    "items": items,
-                                    "timeout_ms": timeout_ms
-                                }),
-                                None,
-                            )
-                        }
-                        other => other,
-                    }
+                    // Niagara BBacnetDevice.poll(): retry the same device-scoped
+                    // PollList with ReadProperty only for Reject reason 9.
+                    run_niagara_rpm_with_reject9_fallback(use_rpm, |rpm| {
+                        run_bacnet_point_worker_command(
+                            supervisor, table, &installation_id, &project_id,
+                            &station_id, &driver_instance_id, "poll_batch",
+                            "poll_batch_result",
+                            serde_json::json!({
+                                "device_instance": device_instance,
+                                "use_rpm": rpm,
+                                "items": items.clone(),
+                                "timeout_ms": timeout_ms
+                            }),
+                            None,
+                        )
+                    })
                 } else {
                     Err("durable_instance_state_unavailable")
                 }
