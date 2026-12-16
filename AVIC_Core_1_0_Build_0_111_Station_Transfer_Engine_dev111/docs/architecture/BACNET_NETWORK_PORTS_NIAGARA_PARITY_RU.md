@@ -46,6 +46,12 @@ rust/avic-engineering-core/src/bacnet_port_contract.rs — единая моде
 
 BACnetManagerId намеренно не получает отдельный MS/TP manager: менеджеры остаются транспортно-независимыми.
 
+### Проверка набора портов
+
+В `bacnet_port_contract.rs` добавлен `validate_bacnet_port_set`: он проверяет непустой набор портов одного BACnet Network, уникальность `port_id` и BACnet network number, а также индивидуальную валидность каждого IP/MS/TP профиля. Это закрывает ошибку, при которой корректные по отдельности порты могли бы быть ошибочно объединены в один Network с конфликтующими идентификаторами.
+
+Проверки покрывают смешанный IP + MS/TP набор, пустой набор, несовпадающий `network_id`, повторный `port_id` и повторный network number. Эти тесты добавлены в исходники, но их выполнение на текущем HEAD ещё не подтверждено CI.
+
 ## Важный текущий integration gap
 
 Новый port contract пока является отдельным валидируемым engineering contract, а не завершённой миграцией Station model. Текущий `station_model::DriverInstance` всё ещё хранит один `TransportBinding`; существующие BACnet/IP API и HTML5 discovery path выбирают драйвер по transport kind. Поэтому нельзя считать, что IP и MS/TP уже представлены как несколько портов одного сохранённого BACnet Network.
