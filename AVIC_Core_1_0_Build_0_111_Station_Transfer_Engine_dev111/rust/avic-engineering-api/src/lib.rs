@@ -1601,9 +1601,7 @@ async fn read_bacnet_history_records(
             &driver_id,
         )
         .map_err(|_| ApiError::Unavailable)?;
-        let cursor = request
-            .before_generation
-            .zip(request.before_sequence);
+        let cursor = request.before_generation.zip(request.before_sequence);
         let records = archive.read_records_for_object(
             request.device_instance,
             request.object_type,
@@ -1612,10 +1610,12 @@ async fn read_bacnet_history_records(
             limit,
         );
         let next_cursor = if records.len() == limit {
-            records.last().map(|record| serde_json::json!({
-                "before_generation": record.runtime_generation,
-                "before_sequence": record.sequence
-            }))
+            records.last().map(|record| {
+                serde_json::json!({
+                    "before_generation": record.runtime_generation,
+                    "before_sequence": record.sequence
+                })
+            })
         } else {
             None
         };
