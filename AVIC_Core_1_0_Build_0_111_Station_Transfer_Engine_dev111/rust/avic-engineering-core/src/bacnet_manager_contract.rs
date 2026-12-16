@@ -1430,15 +1430,18 @@ mod tests {
             worker_ipc_kind_for_operation(BacnetManagerOperation::ReadPoint),
             Some("read")
         );
-        let port = test_bacnet_port();
-        let dispatch = resolve_manager_port_dispatch(
-            BacnetManagerId::Point,
-            BacnetManagerOwner::BacnetPointDeviceExtension,
-            BacnetManagerOperation::ReadPoint,
-            &port,
-        )
-        .unwrap();
-        assert_eq!(dispatch.worker_ipc_kind, Some("read"));
+        assert_eq!(
+            job_for_operation(BacnetManagerOperation::ReadPoint),
+            Some(BacnetDiscoveryJob::PointRead)
+        );
+        let point_manager = BACNET_MANAGER_CATALOG
+            .iter()
+            .find(|manager| {
+                manager.id == BacnetManagerId::Point
+                    && manager.is_attached_to(BacnetManagerOwner::BacnetPointDeviceExtension)
+            })
+            .unwrap();
+        assert!(point_manager.supports(BacnetManagerOperation::ReadPoint));
     }
 
     #[test]
