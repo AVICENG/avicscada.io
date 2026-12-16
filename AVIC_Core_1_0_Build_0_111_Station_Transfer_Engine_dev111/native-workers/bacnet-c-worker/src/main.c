@@ -895,9 +895,10 @@ static json_t *read_object_values_rpm_group(
             BACNET_PROPERTY_REFERENCE *property =
                 &properties[property_offset + emitted];
             property->propertyIdentifier = property_id;
-            property->propertyArrayIndex = property_mode == 3
+            uint32_t requested_array_index = property_mode == 3
                 ? (uint32_t)json_integer_value(json_object_get(object, "array_index"))
                 : BACNET_ARRAY_ALL;
+            property->propertyArrayIndex = requested_array_index;
             property->value = NULL;
             property->next = emitted + 1u < property_counts[i]
                 ? &properties[property_offset + emitted + 1u] : NULL;
@@ -906,7 +907,7 @@ static json_t *read_object_values_rpm_group(
                 rpm_expected[expected_offset].object_type = object_type;
                 rpm_expected[expected_offset].object_instance = object_instance;
                 rpm_expected[expected_offset].property_id = property_id;
-                rpm_expected[expected_offset].array_index = BACNET_ARRAY_ALL;
+                rpm_expected[expected_offset].array_index = requested_array_index;
                 expected_offset++;
             }
             emitted++;
