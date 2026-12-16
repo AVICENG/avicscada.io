@@ -2292,6 +2292,7 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
         !intval(payload, "first_sequence", &first_value) ||
         !intval(payload, "count", &count_value) ||
         !intval(payload, "timeout_ms", &timeout_value) ||
+        (mode_json != NULL && !json_is_string(mode_json)) ||
         (range_mode && strcmp(range_mode, "sequence") != 0 && !by_reference_time) ||
         (by_reference_time
             ? !parse_history_reference_time(reference_json, &reference_time)
