@@ -12,7 +12,7 @@ Reference: `reference/niagara-materials-archive/niagara/modules/bacnet-rt.jar`, 
 | BACnet/IP C worker lifecycle, strict IPC, discovery, ReadProperty | `native-workers/bacnet-c-worker/src/main.c` | Implemented code paths; exact-head CI and hardware acceptance must be separately evidenced |
 | Device discovery observations and conflict detection | same `main.c`, `do_discover` | Implemented bounded observation path; Rust manager promotion/tree E2E must be proven |
 | Object_List enumeration and Niagara Learn behavior | same `main.c`, `do_enumerate_point_objects` | Implemented code path; verify all object/property cases against archive |
-| RPM planning and adaptive group fallback | `bacnet_rpm_plan.c`, `main.c` | Implemented code path; complete negative/simulator matrix still required |
+| RPM planning and adaptive group fallback | `bacnet_rpm_plan.c`, `main.c`, Rust Host Control | Implemented code path; Host Control now retries the same device-scoped PollList with ReadProperty on Niagara Reject 9; Reject 1 APDU reduction/split retry and persistent per-device capability cache remain open |
 | Selected point property discovery, facets, array elements, priority array check | same `main.c` | Implemented code paths; verify complete Niagara class/property semantics |
 | Typed application values | `value_codec.c` | Scalar/sequence codec exists; complex constructed BACnet values (including schedules) need dedicated codecs |
 | TrendLog ReadRange | same `main.c`; Rust `bacnet_manager_contract.rs` | ReadRange path exists; import, timestamp/status fidelity, paging and Station Historian E2E remain gates |
@@ -31,8 +31,8 @@ Reference: `reference/niagara-materials-archive/niagara/modules/bacnet-rt.jar`, 
 - [ ] Device candidate preview/accept creates canonical Rust device/network objects with RBAC and audit.
 - [ ] Object_List, object identifiers, object names, required properties, facets, array elements and priority-array inspection are parity-tested.
 - [ ] Point Learn creates canonical Rust points; no parallel driver-local point store.
-- [ ] ReadPropertyMultiple negotiation, segmented/single/grouped request strategy and per-property fallback tested with ACK/Error/Abort/Reject/timeout and malformed/late replies.
-- [ ] Poll scheduler is bounded, fair, cancellable and isolated per device; no full Object_List scan on each poll.
+- [ ] ReadPropertyMultiple negotiation, segmented/single/grouped request strategy and per-property fallback tested with ACK/Error/Abort/Reject/timeout and malformed/late replies. (Reject 9 immediate ReadProperty retry is implemented in Host Control; persistent per-device disable and Reject 1 adaptive APDU/split remain open.)
+- [ ] Poll scheduler is bounded, fair, cancellable and isolated per device; no full Object_List scan on each poll. (Station Runtime timer → bounded PollList outbox and pollNow/DIBS enqueue exist; the production Host dispatcher still needs to drain the outbox, map canonical ProxyExt bindings, and return correlated results.)
 - [ ] BACnet Status_Flags (in_alarm, fault, overridden, out_of_service) remain separate protocol facts and are mapped by Rust Point Runtime policy; communication failure is not confused with a device status flag.
 
 ### B. BACnet history
