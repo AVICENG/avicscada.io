@@ -93,10 +93,18 @@ int main(void)
         size_t split = length / 2u;
         memset(&fragmented_result, 0, sizeof(fragmented_result));
         if (!check("fragmented_frame_waits_for_completion",
-            avic_mstp_rx_fsm_bridge_feed(&fragmented_bridge, wire, split,
-                &context, on_transition, &fragmented_result) == 0u &&
+            avic_mstp_rx_fsm_bridge_feed_at(&fragmented_bridge, wire, split,
+                100u, &context, on_transition, &fragmented_result) == 0u &&
             fragmented_result.count == 0u &&
             fragmented_bridge.fsm.state == AVIC_MSTP_MAC_IDLE)) return 1;
+        {
+            uint32_t silence = UINT32_MAX;
+            uint32_t request_elapsed = UINT32_MAX;
+            if (!check("partial_rx_octets_reset_silence_clock",
+                avic_mstp_clock_snapshot(&fragmented_bridge.clock, 100u,
+                    &silence, &request_elapsed) == AVIC_MSTP_CLOCK_OK &&
+                silence == 0u && request_elapsed == 0u)) return 1;
+        }
         if (!check("fragmented_frame_completes_once",
             avic_mstp_rx_fsm_bridge_feed(&fragmented_bridge, wire + split,
                 length - split, &context, on_transition,
@@ -177,11 +185,19 @@ int main(void)
     before = bridge.fsm;
     wire[7] ^= 0x01u;
     if (!check("bad_crc_never_reaches_fsm",
-        avic_mstp_rx_fsm_bridge_feed(&bridge, wire, length, &context,
-                                    on_transition, &result) == 0u &&
+        avic_mstp_rx_fsm_bridge_feed_at(&bridge, wire, length, 200u,
+            &context, on_transition, &result) == 0u &&
         memcmp(&bridge.fsm, &before, sizeof(before)) == 0 &&
         result.count == 1u && bridge.transitions_ok == 1u &&
         bridge.parser.bad_header_crc == 1u)) return 1;
+    {
+        uint32_t silence = UINT32_MAX;
+        uint32_t request_elapsed = UINT32_MAX;
+        if (!check("crc_invalid_rx_still_resets_physical_silence",
+            avic_mstp_clock_snapshot(&bridge.clock, 200u,
+                &silence, &request_elapsed) == AVIC_MSTP_CLOCK_OK &&
+            silence == 0u)) return 1;
+    }
 
     if (!check("null_arguments_fail_closed",
         avic_mstp_rx_fsm_bridge_feed(NULL, wire, length, &context,
