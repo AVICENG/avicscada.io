@@ -46,6 +46,19 @@ int main(void)
     CHECK_STATUS("write invalid handle",
                  avic_mstp_serial_write((intptr_t)-1, &byte, 1u, &count),
                  AVIC_MSTP_SERIAL_INVALID_HANDLE);
+    CHECK_STATUS("frame write rejects null frame",
+                 avic_mstp_serial_write_frame((intptr_t)-1, NULL, 8u),
+                 AVIC_MSTP_SERIAL_INVALID_ARGUMENT);
+    CHECK_STATUS("frame write rejects empty frame",
+                 avic_mstp_serial_write_frame((intptr_t)-1, &byte, 0u),
+                 AVIC_MSTP_SERIAL_INVALID_ARGUMENT);
+    CHECK_STATUS("frame write rejects oversized frame",
+                 avic_mstp_serial_write_frame((intptr_t)-1, &byte,
+                     AVIC_MSTP_MAX_FRAME_LENGTH + 1u),
+                 AVIC_MSTP_SERIAL_INVALID_ARGUMENT);
+    CHECK_STATUS("frame write rejects invalid handle",
+                 avic_mstp_serial_write_frame((intptr_t)-1, &byte, 1u),
+                 AVIC_MSTP_SERIAL_INVALID_HANDLE);
     CHECK_STATUS("drain invalid handle",
                  avic_mstp_serial_drain((intptr_t)-1),
                  AVIC_MSTP_SERIAL_INVALID_HANDLE);
