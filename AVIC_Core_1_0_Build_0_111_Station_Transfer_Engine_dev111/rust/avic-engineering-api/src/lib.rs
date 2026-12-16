@@ -3176,6 +3176,48 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_history_reference_time_uses_only_fully_specified_archived_timestamps() {
+        let record = serde_json::json!({
+            "timestamp": {
+                "year": 2024,
+                "month": 2,
+                "day": 29,
+                "hour": 23,
+                "minute": 59,
+                "second": 58,
+                "hundredths": 99
+            }
+        });
+        let reference_time = bacnet_history_reference_time_from_record(&record)
+            .expect("valid archived BACnet DateTime");
+        assert_eq!(
+            reference_time.to_json(),
+            serde_json::json!({
+                "year": 2024,
+                "month": 2,
+                "day": 29,
+                "hour": 23,
+                "minute": 59,
+                "second": 58,
+                "hundredths": 99
+            })
+        );
+
+        let wildcard = serde_json::json!({
+            "timestamp": {
+                "year": 2024,
+                "month": 255,
+                "day": 255,
+                "hour": 255,
+                "minute": 255,
+                "second": 255,
+                "hundredths": 255
+            }
+        });
+        assert!(bacnet_history_reference_time_from_record(&wildcard).is_none());
+    }
+
+    #[test]
     fn bacnet_history_pagination_follows_niagara_result_flags_and_sequence_wrap() {
         assert!(bacnet_history_page_requires_next(5, true, true));
         assert!(bacnet_history_page_requires_next(5, false, false));
