@@ -3486,23 +3486,50 @@ mod tests {
         assert_eq!(bacnet_history_next_sequence(u32::MAX), 1);
         // Niagara determineNextIndex(): normal retained window clamps stale
         // and future cursors to its oldest sequence.
-        assert_eq!(bacnet_history_reconcile_next_sequence(81, Some(80), 100, 20), Some(81));
-        assert_eq!(bacnet_history_reconcile_next_sequence(12, Some(11), 100, 20), Some(81));
-        assert_eq!(bacnet_history_reconcile_next_sequence(102, Some(101), 100, 20), Some(81));
+        assert_eq!(
+            bacnet_history_reconcile_next_sequence(81, Some(80), 100, 20),
+            Some(81)
+        );
+        assert_eq!(
+            bacnet_history_reconcile_next_sequence(12, Some(11), 100, 20),
+            Some(81)
+        );
+        assert_eq!(
+            bacnet_history_reconcile_next_sequence(102, Some(101), 100, 20),
+            Some(81)
+        );
         // Empty logs and a cursor already at Total_Record_Count are complete.
         assert_eq!(bacnet_history_reconcile_next_sequence(1, None, 0, 0), None);
-        assert_eq!(bacnet_history_reconcile_next_sequence(101, Some(100), 100, 20), None);
-        assert_eq!(bacnet_history_reconcile_next_sequence(101, Some(100), 100, 0), None);
+        assert_eq!(
+            bacnet_history_reconcile_next_sequence(101, Some(100), 100, 20),
+            None
+        );
+        assert_eq!(
+            bacnet_history_reconcile_next_sequence(101, Some(100), 100, 0),
+            None
+        );
         // Niagara's initial cursor is -1, not UINT32_MAX. Do not mistake the
         // initial sequence 1 for an already processed wrapped sequence.
-        assert_eq!(bacnet_history_reconcile_next_sequence(1, None, u32::MAX, 20), Some(1));
+        assert_eq!(
+            bacnet_history_reconcile_next_sequence(1, None, u32::MAX, 20),
+            Some(1)
+        );
         // Exact Niagara branches: when Record_Count exceeds Total_Record_Count,
         // do not clamp a cursor that is at/below Total_Record_Count.
-        assert_eq!(bacnet_history_reconcile_next_sequence(1, None, 2, 5), Some(1));
-        assert_eq!(bacnet_history_reconcile_next_sequence(2, Some(1), 2, 5), Some(2));
+        assert_eq!(
+            bacnet_history_reconcile_next_sequence(1, None, 2, 5),
+            Some(1)
+        );
+        assert_eq!(
+            bacnet_history_reconcile_next_sequence(2, Some(1), 2, 5),
+            Some(2)
+        );
         // A cursor already processed through Total_Record_Count is complete,
         // even when the circular buffer still retains older records.
-        assert_eq!(bacnet_history_reconcile_next_sequence(101, Some(100), 100, 20), None);
+        assert_eq!(
+            bacnet_history_reconcile_next_sequence(101, Some(100), 100, 20),
+            None
+        );
         // Circular window crossing UINT32_MAX uses Niagara's MAX_SEQ formula.
         assert_eq!(
             bacnet_history_reconcile_next_sequence(4, Some(3), 2, 5),
@@ -3515,7 +3542,10 @@ mod tests {
                 "typed_value": {"value_type": "unsigned", "value": 123}
             }
         });
-        assert!(matches!(bacnet_history_unsigned_property(&unsigned_property, 145), Ok(123)));
+        assert!(matches!(
+            bacnet_history_unsigned_property(&unsigned_property, 145),
+            Ok(123)
+        ));
         assert!(bacnet_history_unsigned_property(&unsigned_property, 141).is_err());
         let malformed_metadata = serde_json::json!({
             "result": {
