@@ -17,13 +17,11 @@ use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::station_runtime::{
     PointValue, RuntimeControlError, RuntimeControlOutcome, StationRuntime, StationRuntimeState,
 };
-use avic_engineering_core::bacnet_manager_contract::{
-    NiagaraPollFrequency, NiagaraPollList,
-};
 use crate::worker_ingress::{
     TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerIngressLimits,
     WorkerIngressStats, WorkerPoint, WorkerPublishOutcome,
 };
+use avic_engineering_core::bacnet_manager_contract::{NiagaraPollFrequency, NiagaraPollList};
 use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, Read, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
@@ -1087,9 +1085,7 @@ fn run_owner(
     mut ingress: WorkerIngressHub,
     receiver: Receiver<Command>,
     clock: StationMonotonicClock,
-    pending_bacnet_polls: Arc<
-        Mutex<VecDeque<(Option<NiagaraPollFrequency>, NiagaraPollList)>>,
-    >,
+    pending_bacnet_polls: Arc<Mutex<VecDeque<(Option<NiagaraPollFrequency>, NiagaraPollList)>>>,
 ) {
     loop {
         let wait = runtime
