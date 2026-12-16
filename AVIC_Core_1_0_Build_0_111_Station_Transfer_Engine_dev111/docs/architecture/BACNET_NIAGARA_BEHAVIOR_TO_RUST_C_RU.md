@@ -168,7 +168,7 @@ BBacnetDeviceManager наследует общий BDeviceManager и созда�
 По bytecode BBacnetPoll, BBacnetBalancedPollOrder, BBacnetMultiPoll добавлен нативный Rust contract в avic-engineering-core/src/bacnet_manager_contract.rs:
 
 - TuningPolicy defaults: Fast 1 s, Normal 5 s, Slow 30 s.
-- PollList не смешивает BACnet Device Instances; payload budget — negotiated min(local_max_apdu, remote_max_apdu) - 5.
+- PollList группируется по BACnet Device Instance даже если точки одного устройства перемежаются точками других устройств; разные Device Instances не смешиваются. При превышении negotiated payload budget создаётся следующий PollList того же устройства; budget — min(local_max_apdu, remote_max_apdu) - 5.
 - Каждый проход проверяет Fast → Normal → Slow; из каждой due-очереди выбирается не более одного PollList, round-robin cursor двигается на следующий список. Время следующего прохода рассчитывается как now + max(rate / queue_size - measured_poll_duration, 0); измеренная длительность обработки PollList передаётся через record_poll_duration(). Это не elapsed wall-clock с предыдущего запуска. Используется Niagara look-ahead 5 ms.
 - pollNow представлен отдельным DIBS LIFO stack, чтобы принудительные чтения имели приоритет над обычными очередями.
 - Опциональный BalancedPollOrder перемежает PollList по BACnet network number round-robin.
