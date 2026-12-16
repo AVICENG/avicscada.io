@@ -49,14 +49,14 @@ int main(void)
     CHECK_STATUS("bounded write rejects null frame",
                  avic_mstp_serial_write_all((intptr_t)-1, NULL, 8u),
                  AVIC_MSTP_SERIAL_INVALID_ARGUMENT);
-    CHECK_STATUS("frame write rejects empty frame",
-                 avic_mstp_serial_write_frame((intptr_t)-1, &byte, 0u),
+    CHECK_STATUS("bounded write rejects empty buffer",
+                 avic_mstp_serial_write_all((intptr_t)-1, &byte, 0u),
                  AVIC_MSTP_SERIAL_INVALID_ARGUMENT);
-    CHECK_STATUS("frame write rejects oversized frame",
+    CHECK_STATUS("bounded write rejects oversized buffer",
                  avic_mstp_serial_write_frame((intptr_t)-1, &byte,
                      AVIC_MSTP_SERIAL_MAX_TRANSFER + 1u),
                  AVIC_MSTP_SERIAL_INVALID_ARGUMENT);
-    CHECK_STATUS("frame write rejects invalid handle",
+    CHECK_STATUS("bounded write rejects invalid handle",
                  avic_mstp_serial_write_frame((intptr_t)-1, &byte, 1u),
                  AVIC_MSTP_SERIAL_INVALID_HANDLE);
     CHECK_STATUS("drain invalid handle",
