@@ -60,6 +60,7 @@ pub enum BacnetManagerOperation {
     DiscoverPointFacets,
     DiscoverPointArrayElements,
     CheckPriorityArray,
+    ReadPoint,
     ImportPoints,
     DiscoverConfiguration,
     ReadConfiguration,
@@ -89,6 +90,7 @@ pub enum BacnetDiscoveryJob {
     PointFacets,
     PointArrayElements,
     PriorityArray,
+    PointRead,
     Configuration,
     Schedules,
     TrendLogs,
@@ -142,6 +144,7 @@ const POINT_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::DiscoverPointFacets,
     BacnetManagerOperation::DiscoverPointArrayElements,
     BacnetManagerOperation::CheckPriorityArray,
+    BacnetManagerOperation::ReadPoint,
     BacnetManagerOperation::ImportPoints,
 ];
 const CONFIG_OPS: &[BacnetManagerOperation] = &[
@@ -318,6 +321,7 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
         BacnetDiscoveryJob::PointFacets => Some("discover_point_facets"),
         BacnetDiscoveryJob::PointArrayElements => Some("discover_point_array_elements"),
         BacnetDiscoveryJob::PriorityArray => Some("check_point_priority_array"),
+        BacnetDiscoveryJob::PointRead => Some("read"),
         BacnetDiscoveryJob::TrendLogs => Some("read_history"),
         BacnetDiscoveryJob::Configuration | BacnetDiscoveryJob::Schedules => None,
     }
@@ -333,6 +337,7 @@ pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDisc
             Some(BacnetDiscoveryJob::PointArrayElements)
         }
         BacnetManagerOperation::CheckPriorityArray => Some(BacnetDiscoveryJob::PriorityArray),
+        BacnetManagerOperation::ReadPoint => Some(BacnetDiscoveryJob::PointRead),
         BacnetManagerOperation::ImportHistory => Some(BacnetDiscoveryJob::TrendLogs),
         _ => None,
     }
@@ -1417,6 +1422,23 @@ mod tests {
             assert_eq!(property.array_size(), (asn == -2).then_some(16));
             assert_eq!(property.priority, 4);
         }
+    }
+
+    #[test]
+    fn point_manager_read_uses_the_bounded_read_property_worker_command() {
+        assert_eq!(
+            worker_ipc_kind_for_operation(BacnetManagerOperation::ReadPoint),
+            Some("read")
+        );
+        let port = test_bacnet_port();
+        let dispatch = resolve_manager_port_dispatch(
+            BacnetManagerId::Point,
+            BacnetManagerOwner::BacnetPointDeviceExtension,
+            BacnetManagerOperation::ReadPoint,
+            &port,
+        )
+        .unwrap();
+        assert_eq!(dispatch.worker_ipc_kind, Some("read"));
     }
 
     #[test]
