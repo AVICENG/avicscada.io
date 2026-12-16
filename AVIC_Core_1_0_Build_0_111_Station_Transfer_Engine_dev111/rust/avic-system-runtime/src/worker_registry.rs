@@ -134,6 +134,7 @@ impl PreparedWorkerInstance {
                 &["group_address", "dpt", "point_id"]
             } else {
                 &[
+                    "device_instance",
                     "object_type",
                     "object_instance",
                     "property_id",
@@ -197,6 +198,13 @@ impl PreparedWorkerInstance {
                         .ok_or_else(|| invalid("KNX point binding DPT is unsupported"))?;
                     (group_address, 0, 0, 0)
                 } else {
+                    let device_instance = object
+                        .get("device_instance")
+                        .and_then(serde_json::Value::as_u64)
+                        .filter(|value| *value <= 4_194_302)
+                        .ok_or_else(|| {
+                            invalid("Data Plane point binding device_instance is invalid")
+                        })?;
                     let object_type = object
                         .get("object_type")
                         .and_then(serde_json::Value::as_u64)
@@ -230,7 +238,7 @@ impl PreparedWorkerInstance {
                         })
                         .transpose()?
                         .unwrap_or(u32::MAX as u64);
-                    (object_type, object_instance, property_id, array_index)
+                    (device_instance, object_type, object_instance, property_id, array_index)
                 };
                 if !tuples.insert(tuple) {
                     return Err(invalid("Data Plane point binding tuples must be unique"));
