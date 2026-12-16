@@ -299,7 +299,7 @@ static int valid_bacnet_ip_config_keys(json_t *payload) {
 /* Read requests are a narrow, versioned surface: reject unreviewed options. */
 static int valid_bacnet_read_keys(json_t *payload) {
     static const char *const allowed[] = {
-        "host", "device_instance", "object_type", "object_instance",
+        "device_instance", "object_type", "object_instance",
         "property_id", "array_index", "timeout_ms"
     };
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
@@ -1604,116 +1604,97 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
         "complete", !discovery_overflow, "overflow", discovery_overflow != 0);
 }
 
-static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
-    json_int_t dev,obj,inst,prop,timeout,array_index_value;
+static json_t *do_read(worker_t *w, json_t *payload, const char **kind)
+{
+    json_int_t device_value, type_value, instance_value, property_value, timeout_value;
+    json_int_t array_index_value = (json_int_t)BACNET_ARRAY_ALL;
     BACNET_ARRAY_INDEX array_index = BACNET_ARRAY_ALL;
-    BACNET_ADDRESS target={0};
-    const char *host=strval(p,"host");
-    json_t *array_index_json = json_object_get(p, "array_index");
+    const discovery_entry_t *entry = NULL;
+    json_t *array_index_json = json_object_get(payload, "array_index");
     if (array_index_json) {
         if (!json_is_integer(array_index_json)) {
-            *kind="read_error";
-            return error_payload("INVALID_READ","array_index must be an integer in the BACnet unsigned 32-bit range");
+            *kind = "read_error";
+            return error_payload("INVALID_READ",
+                "array_index must be an integer in the BACnet unsigned 32-bit range");
         }
         array_index_value = json_integer_value(array_index_json);
         if (array_index_value < 0 || (uint64_t)array_index_value > UINT32_MAX) {
-            *kind="read_error";
-            return error_payload("INVALID_READ","array_index is outside the BACnet unsigned 32-bit range");
+            *kind = "read_error";
+            return error_payload("INVALID_READ",
+                "array_index is outside the BACnet unsigned 32-bit range");
         }
         array_index = (BACNET_ARRAY_INDEX)(uint32_t)array_index_value;
     }
-    if(!valid_bacnet_read_keys(p)||!host||strcmp(host,w->host)||!intval(p,"device_instance",&dev)||dev!=(json_int_t)w->device_instance||
-       !intval(p,"object_type",&obj)||obj<0||obj>=MAX_BACNET_OBJECT_TYPE||
-       !intval(p,"object_instance",&inst)||inst<0||inst>BACNET_MAX_INSTANCE||
-       !intval(p,"property_id",&prop)||prop<0||prop>=MAX_BACNET_PROPERTY_ID||
-       !intval(p,"timeout_ms",&timeout)||timeout<100||timeout>30000||(unsigned)timeout!=w->timeout_ms||
-       !parse_ipv4(w->host,w->port,&target)){
-        *kind="read_error";return error_payload("INVALID_READ","BACnet ReadProperty parameters are invalid or outside worker scope");
+    if (!valid_bacnet_read_keys(payload)
+        || !intval(payload, "device_instance", &device_value)
+        || device_value < 0 || device_value > BACNET_MAX_INSTANCE
+        || !intval(payload, "object_type", &type_value)
+        || type_value < 0 || type_value >= MAX_BACNET_OBJECT_TYPE
+        || !intval(payload, "object_instance", &instance_value)
+        || instance_value < 0 || instance_value > BACNET_MAX_INSTANCE
+        || !intval(payload, "property_id", &property_value)
+        || property_value < 0 || property_value >= MAX_BACNET_PROPERTY_ID
+        || !intval(payload, "timeout_ms", &timeout_value)
+        || timeout_value < 100 || timeout_value > 30000
+        || (unsigned)timeout_value != w->timeout_ms) {
+        *kind = "read_error";
+        return error_payload("INVALID_READ",
+            "BACnet ReadProperty parameters are invalid or outside worker scope");
     }
-    read_target=target; read_state=0; read_data_length=0; read_invoke_id=0;
-    expected_object_type=(uint32_t)obj; expected_object_instance=(uint32_t)inst;
-    expected_property_id=(uint32_t)prop; expected_array_index=(uint32_t)array_index;
-    read_error_class=read_error_code=read_abort_reason=read_reject_reason=0;
-    address_add(w->device_instance,MAX_APDU,&target);
-    address_set_device_TTL(w->device_instance,0u,true);
-    read_invoke_id=Send_Read_Property_Request(w->device_instance,(BACNET_OBJECT_TYPE)obj,
-        (uint32_t)inst,(BACNET_PROPERTY_ID)prop,array_index);
-    if(!read_invoke_id){*kind="read_error";return error_payload("SEND_FAILED","BACnet stack could not allocate or send ReadProperty");}
-    uint64_t start_ms = 0, previous_ms = 0, now_ms = 0;
-    uint64_t maintenance_ms = 0;
-    if (!monotonic_milliseconds(&start_ms)) {
-        read_state = -6;
-    } else {
-        previous_ms = start_ms;
-        while (read_state == 0) {
-            if (!monotonic_milliseconds(&now_ms) || now_ms < start_ms || now_ms < previous_ms) {
-                read_state = -6;
-                break;
+
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry) {
+                *kind = "read_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "ReadProperty requires one unambiguous BACnet source address");
             }
-            uint64_t elapsed = now_ms - start_ms;
-            if (elapsed >= (uint64_t)timeout) break;
-            uint64_t remaining = (uint64_t)timeout - elapsed;
-            uint16_t receive_timeout = (uint16_t)(remaining < 100u ? remaining : 100u);
-            BACNET_ADDRESS source={0};uint8_t rx[MAX_MPDU]={0};
-            uint16_t n=datalink_receive(&source,rx,MAX_MPDU,receive_timeout);
-            if(n>0)npdu_handler(&source,rx,n);
-            if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
-                read_state = -6;
-                break;
-            }
-            uint64_t delta_ms = now_ms - previous_ms;
-            tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
-            maintenance_ms += delta_ms;
-            while (maintenance_ms >= 1000u) {
-                datalink_maintenance_timer(1u);
-                maintenance_ms -= 1000u;
-            }
-            previous_ms = now_ms;
-            if(tsm_invoke_id_failed(read_invoke_id)&&read_state==0)read_state=-5;
+            entry = &discovery_entries[i];
         }
     }
-    if(read_state==1){
-        json_t *decoded = avic_bacnet_decode_application_value_or_sequence(read_data, read_data_length);
-        if (!decoded) {
-            *kind = "read_error";
-            if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) tsm_free_invoke_id(read_invoke_id);
-            read_invoke_id = 0;
-            return error_payload("UNSUPPORTED_OR_MALFORMED_APPLICATION_DATA",
-                "ReadProperty ACK did not contain exactly one supported BACnet application value");
-        }
-        int delivery = avic_bacnet_telemetry_publish_read(
-            w->telemetry, (uint32_t)obj, (uint32_t)inst, (uint32_t)prop,
-            (uint32_t)array_index, decoded, 0u);
-        if (delivery != 1) {
-            json_decref(decoded);
-            *kind = "read_error";
-            if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) tsm_free_invoke_id(read_invoke_id);
-            read_invoke_id = 0;
-            return delivery == 0
-                ? error_payload("POINT_BINDING_NOT_FOUND",
-                    "No configured BACnet point binding matched the successful ReadProperty result")
-                : error_payload("TELEMETRY_INGRESS_REJECTED",
-                    "BACnet value decoded but trusted Station Runtime did not admit the telemetry batch");
-        }
-        json_t *v=json_pack("{s:i,s:i,s:i,s:i,s:i,s:i,s:o,s:s}",
-            "device_instance",(int)w->device_instance,"object_type",(int)obj,
-            "object_instance",(int)inst,"property_id",(int)prop,
-            "array_index",(json_int_t)array_index,
-            "application_data_length",(int)read_data_length,
-            "typed_value",decoded,
-            "telemetry_delivery", delivery == 1 ? "ingress_admitted" : (delivery == 2 ? "disabled" : "unmapped"));
-        *kind="read_result";
-        if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) tsm_free_invoke_id(read_invoke_id);
-        read_invoke_id=0;return v;
+    if (!entry || entry->address_conflict) {
+        *kind = "read_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "ReadProperty requires a previously discovered, unambiguous BACnet device");
     }
-    if(read_invoke_id&&!tsm_invoke_id_free(read_invoke_id))tsm_free_invoke_id(read_invoke_id);
-    read_invoke_id=0;*kind="read_error";
-    if(read_state==-2)return json_pack("{s:s,s:i,s:i}","code","BACNET_ERROR","error_class",(int)read_error_class,"error_code",(int)read_error_code);
-    if(read_state==-3)return json_pack("{s:s,s:i}","code","BACNET_ABORT","abort_reason",(int)read_abort_reason);
-    if(read_state==-4)return json_pack("{s:s,s:i}","code","BACNET_REJECT","reject_reason",(int)read_reject_reason);
-    if(read_state==-6)return error_payload("MONOTONIC_CLOCK_FAILED","Unable to maintain a monotonic ReadProperty deadline");
-    if(read_state==-5)return error_payload("BACNET_TSM_TIMEOUT","BACnet transaction timed out in TSM");
-    return error_payload("BACNET_TIMEOUT_OR_MALFORMED_ACK","No valid ReadProperty ACK before deadline");
+
+    json_t *decoded = read_object_property(
+        entry, (uint32_t)type_value, (uint32_t)instance_value,
+        (uint32_t)property_value, array_index, (unsigned)timeout_value);
+    if (!decoded) {
+        *kind = "read_error";
+        return error_payload("READ_PROPERTY_FAILED",
+            "BACnet ReadProperty failed, timed out, or returned unsupported application data");
+    }
+
+    int delivery = avic_bacnet_telemetry_publish_read(
+        w->telemetry, (uint32_t)device_value, (uint32_t)type_value,
+        (uint32_t)instance_value, (uint32_t)property_value,
+        (uint32_t)array_index, decoded, 0u);
+    if (delivery < 0) {
+        json_decref(decoded);
+        *kind = "read_error";
+        return error_payload("TELEMETRY_INGRESS_REJECTED",
+            "BACnet value decoded but trusted Station Runtime rejected the telemetry batch");
+    }
+
+    json_t *result = json_pack("{s:i,s:i,s:i,s:i,s:I,s:i,s:o,s:s}",
+        "device_instance", (int)device_value,
+        "object_type", (int)type_value,
+        "object_instance", (int)instance_value,
+        "property_id", (int)property_value,
+        "array_index", (json_int_t)array_index,
+        "application_data_length", 0,
+        "typed_value", decoded,
+        "telemetry_delivery",
+        delivery == 1 ? "ingress_admitted" : (delivery == 2 ? "disabled" : "unmapped"));
+    if (!result) {
+        json_decref(decoded);
+        *kind = "read_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build ReadProperty result");
+    }
+    *kind = "read_result";
+    return result;
 }
 
 /* Stage 1 of Niagara Point Manager discovery: enumerate Device.Object_List.
