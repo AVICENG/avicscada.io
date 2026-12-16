@@ -45,3 +45,16 @@ Station
 rust/avic-engineering-core/src/bacnet_port_contract.rs — единая модель IP/MS/TP port под BacnetNetwork, с валидацией network number, transport/config consistency, MS/TP serial path, baud, station MAC, Max Master, Max Info Frames и 8N1 framing assumption. Это инженерная валидация, не подтверждение доступа к физическому UART.
 
 BACnetManagerId намеренно не получает отдельный MS/TP manager: менеджеры остаются транспортно-независимыми.
+
+## Важный текущий integration gap
+
+Новый port contract пока является отдельным валидируемым engineering contract, а не завершённой миграцией Station model. Текущий `station_model::DriverInstance` всё ещё хранит один `TransportBinding`; существующие BACnet/IP API и HTML5 discovery path выбирают драйвер по transport kind. Поэтому нельзя считать, что IP и MS/TP уже представлены как несколько портов одного сохранённого BACnet Network.
+
+Следующий обязательный кодовый переход:
+1. Добавить порты в canonical Station Network/driver model с обратной совместимостью сериализации и явным schema migration.
+2. Привязать каждое устройство и discovery observation к конкретному `port_id`, сохранив общий BACnet driver/network identity.
+3. Передавать port binding в Rust Supervisor; IP и MS/TP выбирают разные C transport workers, но один BACnet manager dispatch и общую модель устройств/точек.
+4. Обновить Engineering API, canonical tree API и HTML5 tree так, чтобы Ports были дочерними элементами BacnetNetwork, а менеджеры не размножались.
+5. Только после этого подключать MS/TP C worker lifecycle: RS-485 HAL, exclusive serial lease, RX→FSM→TX, BACnet datalink/APDU, authenticated Data Plane, simulator и hardware acceptance.
+
+До завершения этих пунктов данный документ фиксирует целевую структуру и валидационный контракт; он не утверждает, что полная Niagara-подобная multi-port runtime уже подключена.
