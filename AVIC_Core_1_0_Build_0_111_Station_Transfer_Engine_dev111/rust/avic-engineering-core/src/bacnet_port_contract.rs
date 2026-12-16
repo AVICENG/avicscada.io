@@ -82,6 +82,7 @@ pub enum BacnetPortConfigError {
     PortNetworkMismatch,
     DuplicatePortId,
     DuplicateNetworkNumber,
+    DuplicateSerialPort,
 }
 
 fn valid_identity(value: &str) -> bool {
@@ -130,6 +131,7 @@ pub fn validate_bacnet_port_set(
     let network_id = ports[0].identity.network_id.as_str();
     let mut port_ids = BTreeSet::new();
     let mut network_numbers = BTreeSet::new();
+    let mut serial_ports = BTreeSet::new();
 
     for port in ports {
         port.validate()?;
@@ -141,6 +143,11 @@ pub fn validate_bacnet_port_set(
         }
         if !network_numbers.insert(port.identity.network_number) {
             return Err(BacnetPortConfigError::DuplicateNetworkNumber);
+        }
+        if let Some(config) = port.mstp.as_ref() {
+            if !serial_ports.insert(config.serial_port.as_str()) {
+                return Err(BacnetPortConfigError::DuplicateSerialPort);
+            }
         }
     }
     Ok(())
@@ -312,6 +319,17 @@ mod tests {
         assert_eq!(
             validate_bacnet_port_set(&[ip, duplicate_network]),
             Err(BacnetPortConfigError::DuplicateNetworkNumber)
+        );
+
+        let mut mstp_a = base(BacnetPortTransport::Mstp, Some(valid_mstp()));
+        mstp_a.identity.port_id = "mstp/a".into();
+        mstp_a.identity.network_number = 300;
+        let mut mstp_b = mstp_a.clone();
+        mstp_b.identity.port_id = "mstp/b".into();
+        mstp_b.identity.network_number = 301;
+        assert_eq!(
+            validate_bacnet_port_set(&[mstp_a, mstp_b]),
+            Err(BacnetPortConfigError::DuplicateSerialPort)
         );
     }
 
