@@ -80,6 +80,7 @@ pub struct PhysicalPointCandidate {
     /// Protocol-native object/register/property reference, never a live value.
     pub source_binding: String,
     pub quality_semantics: QualitySemantics,
+    bacnet_proxy: None,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1169,6 +1170,7 @@ mod tests {
             access: PointAccess::ReadOnly,
             owner: PointOwner::Virtual,
             quality_semantics: QualitySemantics::NotProvidedBySource,
+            bacnet_proxy: None,
         };
         let derived = Point {
             id: "calc.temp".into(),
@@ -1187,6 +1189,7 @@ mod tests {
                 port_id: "OUT".into(),
             },
             quality_semantics: QualitySemantics::NotProvidedBySource,
+            bacnet_proxy: None,
         };
         let station = StationDomainDocument {
             schema_version: STATION_MODEL_SCHEMA_VERSION,
@@ -1305,6 +1308,7 @@ mod tests {
                 },
                 source_binding: "holding_register:40001".into(),
                 quality_semantics: QualitySemantics::ReportedBySource,
+                bacnet_proxy: None,
             }],
         }
     }
