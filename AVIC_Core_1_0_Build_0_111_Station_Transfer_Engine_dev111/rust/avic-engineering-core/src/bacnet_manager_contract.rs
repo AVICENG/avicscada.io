@@ -808,6 +808,48 @@ pub fn resolve_history_value_type(evidence: &[HistoryTypeEvidence]) -> Option<Hi
     None
 }
 
+/// Niagara's sequence number ceiling from BacnetTrendLogUtil.MAX_SEQ_NUM.
+pub const BACNET_TREND_LOG_MAX_SEQUENCE: u32 = u32::MAX;
+
+/// Mirrors BAbstractBacnetHistory.determineNextIndex(): compare the last
+/// imported sequence with Total_Record_Count (145) and Record_Count (141),
+/// then skip overwritten records in the circular buffer.
+pub fn niagara_history_next_sequence(
+    last_sequence_processed: i64,
+    total_record_count: u32,
+    record_count: u32,
+) -> Option<u32> {
+    if record_count == 0 || last_sequence_processed == i64::from(total_record_count) {
+        return None;
+    }
+
+    let expected = if last_sequence_processed < 0
+        || last_sequence_processed >= i64::from(BACNET_TREND_LOG_MAX_SEQUENCE)
+    {
+        1
+    } else {
+        (last_sequence_processed as u32) + 1
+    };
+
+    if record_count <= total_record_count {
+        let oldest = total_record_count - record_count + 1;
+        if expected < oldest || expected > total_record_count {
+            return Some(oldest);
+        }
+        return Some(expected);
+    }
+
+    let oldest = BACNET_TREND_LOG_MAX_SEQUENCE
+        .saturating_sub(record_count)
+        .saturating_add(total_record_count)
+        .saturating_add(1);
+    if expected < oldest && expected > total_record_count {
+        Some(oldest)
+    } else {
+        Some(expected)
+    }
+}
+
 /// Niagara's TrendLog discovery record category. This mirrors
 /// BBacnetDiscoverTrendLogsJob.findHistoryType(), whose direct Present_Value
 /// heuristics precede record and referenced-property type inference.
@@ -1336,6 +1378,23 @@ mod tests {
         assert_eq!(
             resolve_history_value_type(&evidence),
             Some(HistoryValueType::Unsigned)
+        );
+    }
+
+    #[test]
+    fn niagara_history_next_sequence_matches_linear_and_wrapped_buffers() {
+        assert_eq!(niagara_history_next_sequence(-1, 100, 10), Some(1));
+        assert_eq!(niagara_history_next_sequence(90, 100, 10), Some(91));
+        assert_eq!(niagara_history_next_sequence(10, 100, 10), Some(91));
+        assert_eq!(niagara_history_next_sequence(100, 100, 10), None);
+        assert_eq!(niagara_history_next_sequence(0, 100, 0), None);
+        assert_eq!(
+            niagara_history_next_sequence(4_294_967_294, 5, 10),
+            Some(4_294_967_295)
+        );
+        assert_eq!(
+            niagara_history_next_sequence(4_294_967_295, 5, 10),
+            Some(1)
         );
     }
 
