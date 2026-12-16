@@ -137,6 +137,17 @@ fn merge_signed_serial_config(
     Ok(endpoint.to_owned())
 }
 
+fn driver_protocol_for_id(driver_id: &str) -> Option<DriverProtocol> {
+    match driver_id {
+        "bacnet-ip" => Some(DriverProtocol::BacnetIp),
+        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
+        "knxnet-ip" => Some(DriverProtocol::KnxNetIp),
+        "modbus-tcp" => Some(DriverProtocol::ModbusTcp),
+        "modbus-rtu" => Some(DriverProtocol::ModbusRtu),
+        _ => None,
+    }
+}
+
 /// Resolves and verifies the exact immutable Station Artifact before any Host
 /// resource or Runtime lane is mutated.
 pub trait TrustedManifestResolver: Send + Sync {
@@ -923,13 +934,10 @@ impl StagedStartDriverInstance {
         {
             return Err("driver_instance_staged_start_input_invalid");
         }
-        let protocol = match prepared.spec.expected_identity.driver_id.as_str() {
-            "bacnet-ip" => DriverProtocol::BacnetIp,
-            "knxnet-ip" => DriverProtocol::KnxNetIp,
-            "modbus-tcp" => DriverProtocol::ModbusTcp,
-            "modbus-rtu" => DriverProtocol::ModbusRtu,
-            _ => return Err("driver_instance_protocol_profile_mismatch"),
-        };
+        let protocol = driver_protocol_for_id(
+            prepared.spec.expected_identity.driver_id.as_str(),
+        )
+        .ok_or("driver_instance_protocol_profile_mismatch")?;
         let protocol_name = match protocol {
             DriverProtocol::BacnetIp => "bacnet-ip",
             DriverProtocol::BacnetMstp => "bacnet-mstp",
@@ -7339,6 +7347,18 @@ mod discovery_provenance_tests {
 #[cfg(test)]
 mod bacnet_mstp_serial_manifest_tests {
     use super::*;
+
+    #[test]
+    fn staged_start_resolves_bacnet_mstp_to_its_own_protocol_identity() {
+        assert_eq!(
+            driver_protocol_for_id("bacnet-mstp"),
+            Some(DriverProtocol::BacnetMstp)
+        );
+        assert_ne!(
+            driver_protocol_for_id("bacnet-mstp"),
+            driver_protocol_for_id("bacnet-ip")
+        );
+    }
 
     #[test]
     fn signed_mstp_serial_settings_are_injected_into_the_worker_config() {
