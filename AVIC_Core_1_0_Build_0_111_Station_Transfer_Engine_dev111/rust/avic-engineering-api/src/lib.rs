@@ -3695,10 +3695,12 @@ mod tests {
         assert_eq!(observations[0].source_driver_id, "driver-bacnet");
     }
 
+    #[cfg(unix)]
     struct FakeBacnetHistoryImportHostClient {
         requests: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
     }
 
+    #[cfg(unix)]
     impl HostControlRequestClient for FakeBacnetHistoryImportHostClient {
         fn request(&self, body: Vec<u8>, _timeout: Duration) -> io::Result<Vec<u8>> {
             let request: serde_json::Value = serde_json::from_slice(&body)
