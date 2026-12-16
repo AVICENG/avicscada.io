@@ -14,10 +14,10 @@
 
 int main(void)
 {
-    size_t count = 99u;
+    intptr_t parsed_handle = 0;\n    size_t count = 99u;
     uint8_t byte = 0u;
 
-    CHECK_STATUS("null config",
+    CHECK_STATUS("missing inherited handle",\n                 avic_mstp_serial_parse_inherited_handle(NULL, &parsed_handle),\n                 AVIC_MSTP_SERIAL_INVALID_ARGUMENT);\n    CHECK_STATUS("empty inherited handle",\n                 avic_mstp_serial_parse_inherited_handle("", &parsed_handle),\n                 AVIC_MSTP_SERIAL_INVALID_ARGUMENT);\n    CHECK_STATUS("non-decimal inherited handle",\n                 avic_mstp_serial_parse_inherited_handle("12x", &parsed_handle),\n                 AVIC_MSTP_SERIAL_INVALID_ARGUMENT);\n    CHECK_STATUS("zero inherited handle",\n                 avic_mstp_serial_parse_inherited_handle("0", &parsed_handle),\n                 AVIC_MSTP_SERIAL_INVALID_HANDLE);\n    CHECK_STATUS("invalid inherited handle",\n                 avic_mstp_serial_parse_inherited_handle("2147483647", &parsed_handle),\n                 AVIC_MSTP_SERIAL_INVALID_HANDLE);\n    CHECK_STATUS("null config",
                  avic_mstp_serial_configure_inherited((intptr_t)-1, NULL),
                  AVIC_MSTP_SERIAL_INVALID_ARGUMENT);
     CHECK_STATUS("read invalid handle",
