@@ -535,9 +535,7 @@ impl HistoryArchiveFileStore {
                 key.device_instance == device_instance
                     && key.object_type == object_type
                     && key.object_instance == object_instance
-                    && before.is_none_or(|cursor| {
-                        (key.runtime_generation, key.sequence) < cursor
-                    })
+                    && before.is_none_or(|cursor| (key.runtime_generation, key.sequence) < cursor)
             })
             .take(limit.clamp(1, 10_000))
             .map(|(_, record)| record.clone())
