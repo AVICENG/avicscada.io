@@ -2401,7 +2401,6 @@ mod niagara_point_discovery_contract_tests {
     }
 }
 
-
 // ---------------------------------------------------------------------------
 // Niagara BBacnetPoll / BBacnetMultiPoll scheduling semantics.
 // Verified against bacnet-rt.jar bytecode; this is a Rust-owned scheduler
