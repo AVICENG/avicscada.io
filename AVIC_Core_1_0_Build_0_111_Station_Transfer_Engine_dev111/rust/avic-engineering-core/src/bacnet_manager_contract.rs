@@ -61,6 +61,7 @@ pub enum BacnetManagerOperation {
     DiscoverPointArrayElements,
     CheckPriorityArray,
     ReadPoint,
+    PollPoints,
     ImportPoints,
     DiscoverConfiguration,
     ReadConfiguration,
@@ -91,6 +92,7 @@ pub enum BacnetDiscoveryJob {
     PointArrayElements,
     PriorityArray,
     PointRead,
+    PointPoll,
     Configuration,
     Schedules,
     TrendLogs,
@@ -145,6 +147,7 @@ const POINT_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::DiscoverPointArrayElements,
     BacnetManagerOperation::CheckPriorityArray,
     BacnetManagerOperation::ReadPoint,
+    BacnetManagerOperation::PollPoints,
     BacnetManagerOperation::ImportPoints,
 ];
 const CONFIG_OPS: &[BacnetManagerOperation] = &[
@@ -322,6 +325,7 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
         BacnetDiscoveryJob::PointArrayElements => Some("discover_point_array_elements"),
         BacnetDiscoveryJob::PriorityArray => Some("check_point_priority_array"),
         BacnetDiscoveryJob::PointRead => Some("read"),
+        BacnetDiscoveryJob::PointPoll => Some("poll_batch"),
         BacnetDiscoveryJob::TrendLogs => Some("read_history"),
         BacnetDiscoveryJob::Configuration | BacnetDiscoveryJob::Schedules => None,
     }
@@ -338,6 +342,7 @@ pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDisc
         }
         BacnetManagerOperation::CheckPriorityArray => Some(BacnetDiscoveryJob::PriorityArray),
         BacnetManagerOperation::ReadPoint => Some(BacnetDiscoveryJob::PointRead),
+        BacnetManagerOperation::PollPoints => Some(BacnetDiscoveryJob::PointPoll),
         BacnetManagerOperation::ImportHistory => Some(BacnetDiscoveryJob::TrendLogs),
         _ => None,
     }
@@ -1442,6 +1447,26 @@ mod tests {
             })
             .unwrap();
         assert!(point_manager.supports(BacnetManagerOperation::ReadPoint));
+    }
+
+    #[test]
+    fn point_manager_poll_routes_to_the_device_scoped_batch_worker_command() {
+        assert_eq!(
+            worker_ipc_kind_for_operation(BacnetManagerOperation::PollPoints),
+            Some("poll_batch")
+        );
+        assert_eq!(
+            job_for_operation(BacnetManagerOperation::PollPoints),
+            Some(BacnetDiscoveryJob::PointPoll)
+        );
+        let point_manager = BACNET_MANAGER_CATALOG
+            .iter()
+            .find(|manager| {
+                manager.id == BacnetManagerId::Point
+                    && manager.is_attached_to(BacnetManagerOwner::BacnetPointDeviceExtension)
+            })
+            .unwrap();
+        assert!(point_manager.supports(BacnetManagerOperation::PollPoints));
     }
 
     #[test]
