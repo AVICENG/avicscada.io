@@ -1801,6 +1801,20 @@ fn validate_bacnet_point_probe(
     }
 }
 
+/// Niagara Reject reason 9 is the one automatic RPM-to-ReadProperty fallback.
+fn bacnet_rpm_unrecognized_service(result: &Value) -> bool {
+    result
+        .get("batch_error")
+        .and_then(|error| error.get("code"))
+        .and_then(Value::as_str)
+        == Some("BACNET_REJECT")
+        && result
+            .get("batch_error")
+            .and_then(|error| error.get("reject_reason"))
+            .and_then(Value::as_u64)
+            == Some(9)
+}
+
 // Keep the full scoped IPC contract explicit at this trust boundary: each
 // identifier and expected response kind is independently validated below.
 #[allow(clippy::too_many_arguments)]
@@ -3284,6 +3298,22 @@ mod tests {
     }
 
     #[test]
+    fn niagara_rpm_fallback_only_triggers_for_reject_reason_nine() {
+        assert!(bacnet_rpm_unrecognized_service(&serde_json::json!({
+            "batch_error": { "code": "BACNET_REJECT", "reject_reason": 9 }
+        })));
+        assert!(!bacnet_rpm_unrecognized_service(&serde_json::json!({
+            "batch_error": { "code": "BACNET_REJECT", "reject_reason": 1 }
+        })));
+        assert!(!bacnet_rpm_unrecognized_service(&serde_json::json!({
+            "batch_error": { "code": "BACNET_ABORT", "reject_reason": 9 }
+        })));
+        assert!(!bacnet_rpm_unrecognized_service(&serde_json::json!({
+            "batch_error": { "code": "BACNET_REJECT" }
+        })));
+    }
+
+    #[test]
     fn v2_bacnet_point_manager_commands_accept_only_bounded_targets() {
         let learn = serde_json::json!({
             "contract": HOST_CONTROL_CONTRACT,
@@ -4086,16 +4116,7 @@ impl HostControlRequest {
                     match first {
                         Ok(result)
                             if use_rpm
-                                && result
-                                    .get("batch_error")
-                                    .and_then(|error| error.get("code"))
-                                    .and_then(Value::as_str)
-                                    == Some("BACNET_REJECT")
-                                && result
-                                    .get("batch_error")
-                                    .and_then(|error| error.get("reject_reason"))
-                                    .and_then(Value::as_u64)
-                                    == Some(9) =>
+                                && bacnet_rpm_unrecognized_service(&result) =>
                         {
                             run_bacnet_point_worker_command(
                                 supervisor, table, &installation_id, &project_id,
