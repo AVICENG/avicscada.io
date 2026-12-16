@@ -477,7 +477,8 @@ struct BacnetHistoryReferenceTime {
 
 impl BacnetHistoryReferenceTime {
     fn is_valid(self) -> bool {
-        let leap_year = self.year % 4 == 0 && (self.year % 100 != 0 || self.year % 400 == 0);
+        let leap_year = self.year.is_multiple_of(4)
+            && (!self.year.is_multiple_of(100) || self.year.is_multiple_of(400));
         let max_day = match self.month {
             1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
             4 | 6 | 9 | 11 => 30,
@@ -1506,7 +1507,7 @@ async fn import_bacnet_history(
         let mut final_result: Option<serde_json::Value> = None;
         let mut generation: Option<u64> = None;
         let mut pages_read = 0usize;
-        let mut has_more_pages = false;
+        let mut has_more_pages;
         let mut duplicate_ack = false;
         let mut used_reference_time_fallback = false;
         const MAX_HISTORY_PAGES_PER_IMPORT: usize = 3;
@@ -2474,6 +2475,7 @@ fn bacnet_history_reject_requires_reference_time_fallback(result: &serde_json::V
         })
 }
 
+#[allow(clippy::too_many_arguments)] // Mirrors the authenticated supervisor command envelope.
 fn request_supervisor_bacnet_point_command(
     client: Arc<dyn HostControlRequestClient>,
     installation_id: String,
