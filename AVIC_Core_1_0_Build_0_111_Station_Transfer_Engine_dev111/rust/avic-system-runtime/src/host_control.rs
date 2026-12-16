@@ -3322,9 +3322,12 @@ mod tests {
                     "batch_error": { "code": "BACNET_REJECT", "reject_reason": 9 }
                 }))
             } else {
-                Ok(serde_json::json!({ "results": [{ "point_id": "p1", "status": "ok" }] }))
+                Ok(serde_json::json!({
+                    "results": [{ "point_id": "p1", "status": "ok" }]
+                }))
             }
-        }).expect("ReadProperty fallback succeeds");
+        })
+        .expect("ReadProperty fallback succeeds");
         assert_eq!(modes, vec![true, false]);
         assert_eq!(result["results"][0]["point_id"], "p1");
 
@@ -3334,15 +3337,17 @@ mod tests {
             Ok(serde_json::json!({
                 "batch_error": { "code": "BACNET_REJECT", "reject_reason": 1 }
             }))
-        }).expect("Reject 1 is returned for adaptive APDU handling");
+        })
+        .expect("Reject 1 is returned for adaptive APDU handling");
         assert_eq!(no_retry_modes, vec![true]);
         assert_eq!(result["batch_error"]["reject_reason"], 1);
 
         let mut disabled_modes = Vec::new();
-        let _ = run_niagara_rpm_with_reject9_fallback(false, |use_rpm| {
+        run_niagara_rpm_with_reject9_fallback(false, |use_rpm| {
             disabled_modes.push(use_rpm);
             Ok(serde_json::json!({ "results": [] }))
-        }).expect("ReadProperty batch succeeds");
+        })
+        .expect("ReadProperty batch succeeds");
         assert_eq!(disabled_modes, vec![false]);
     }
 
