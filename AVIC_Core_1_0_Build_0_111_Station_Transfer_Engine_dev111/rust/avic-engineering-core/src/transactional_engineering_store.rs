@@ -80,7 +80,6 @@ pub struct PhysicalPointCandidate {
     /// Protocol-native object/register/property reference, never a live value.
     pub source_binding: String,
     pub quality_semantics: QualitySemantics,
-    bacnet_proxy: None,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
