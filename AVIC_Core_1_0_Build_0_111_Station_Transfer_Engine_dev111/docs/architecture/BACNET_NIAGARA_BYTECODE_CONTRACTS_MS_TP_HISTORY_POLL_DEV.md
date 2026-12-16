@@ -232,3 +232,36 @@ The ZIP does not contain the implementation of `com.tridium.platMstp.BBacnetMstp
 - Keep `main.c` fail-closed until Supervisor IPC, lease/generation authentication, upstream stack initialization, NPDU enqueue/dequeue, bounded RX/TX service loop, timer cadence, orderly stop/revoke and deterministic integration tests all exist.
 
 This bytecode-derived review supersedes assumptions that the Niagara platform service is itself just a raw serial read/write wrapper: the visible contract includes session start/stop, runtime reconfiguration, NPDU submission and receive indication.
+
+
+## Superseding decision: remove the duplicate AVIC MS/TP MAC path (2026-12-16)
+
+**This section supersedes earlier implementation notes in this document that describe `avic_mstp_fsm`, `avic_mstp_mac`, `avic_mstp_rx_fsm_bridge`, `avic_mstp_tx_action`, `avic_mstp_clock`, `avic_mstp_rx_parser`, `avic_mstp_frame` or `avic_mstp_platform_service` as components to integrate into the production MS/TP worker. Those components have been deleted from the active branch and must not be recreated as a second protocol engine.**
+
+Reason: the Niagara bytecode shows the MS/TP Link Layer delegates to a platform driver session and submits/receives NPDU; it does not define a second AVIC MAC. The pinned upstream BACnet Stack already owns MS/TP frame parsing/encoding, token MAC state machine, PFM scans, retries, timing, and NPDU data-link queue. Reimplementing those pieces in parallel creates two competing MAC authorities and risks duplicate token ownership and inconsistent timer behavior.
+
+### Active MS/TP worker source set
+
+Retained:
+- `src/mstp_config.{h,c}`: AVIC configuration validation.
+- `src/mstp_serial_hal.{h,c}`: inherited Supervisor handle validation, UART configuration, bounded read/write/drain primitives.
+- `src/main.c`: fail-closed executable entry point; no RUNNING announcement until integration is complete.
+- Configuration and serial HAL unit tests.
+
+Deleted from the active branch:
+- AVIC MAC timing/state modules (`mstp_mac`, `mstp_fsm`, `mstp_clock`).
+- AVIC raw MS/TP frame codec/parser (`mstp_frame`, `mstp_rx_parser`).
+- AVIC RX-to-MAC bridge and TX action encoder (`mstp_rx_fsm_bridge`, `mstp_tx_action`).
+- AVIC raw-frame platform service and its tests (`mstp_platform_service`).
+
+### Non-duplication rule
+
+The production data path must be:
+
+`Rust Supervisor lease/session → AVIC inherited-handle port adapter → upstream BACnet Stack dlmstp/MSTP → NPDU indication/queue → Rust BACnet Network`
+
+Upstream stock port functions that open/close a serial path directly (including standard `RS485_Initialize`/`RS485_Cleanup`) must not be used. The AVIC adapter must bind upstream port callbacks to the inherited handle and HAL while preserving Supervisor as the only port owner.
+
+Do not restore the deleted AVIC FSM, codec, parser, bridge, or action encoder. If upstream stack behavior needs adaptation, add it at the narrow inherited-handle callback/NPDU boundary and test it against upstream behavior and Niagara contracts—not as another MAC implementation.
+
+**Completion status:** duplicate implementation removed; production inherited-handle `dlmstp` adapter, Supervisor lifecycle IPC, NPDU bridge, bounded service loop and simulator-backed integration tests remain outstanding. `main.c` intentionally stays fail-closed.
