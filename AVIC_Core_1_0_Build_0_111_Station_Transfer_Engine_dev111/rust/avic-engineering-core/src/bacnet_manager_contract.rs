@@ -1878,10 +1878,10 @@ pub fn point_array_element_read_indices(
     Some(child_array_indices.to_vec())
 }
 
-/// Niagara's facet probe is restricted to Analog Output (2), Binary Output
-/// (5), and Multi-state Output (19). Priority_Array is probed at index zero;
-/// this is only evidence that the property can be read, not proof that writes
-/// are permitted or that the point is currently commandable.
+/// Exact facet-property lookup table from BacnetDiscoveryUtil's static
+/// initializer. doDiscoverFacets separately adds `priPV` only for object
+/// types 2, 5 and 19 after a Priority_Array index-zero read. That probe is
+/// not proof that writes are permitted or that the point is commandable.
 pub fn point_facet_probe_property_ids(object_type: u32) -> &'static [u32] {
     const ANALOG: &[u32] = &[106, 69, 65, 117];
     const BINARY_AND_MULTI_STATE: &[u32] = &[4, 46];
