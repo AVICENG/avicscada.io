@@ -196,7 +196,12 @@ int main(void)
             avic_mstp_rx_fsm_bridge_init_at(&scan_bridge, 5u, 127u, 4u, 35u, now) ==
                 AVIC_MSTP_MAC_OK)) return 1;
         now = 550u;
-        if (!check("no_token_timer_starts_first_probe",
+        if (!check("idle_timer_enters_no_token",
+            avic_mstp_rx_fsm_bridge_tick_at(&scan_bridge, now, &scan_context,
+                on_tick, &scan_result) &&
+            scan_result.action == AVIC_MSTP_FSM_ACTION_NONE &&
+            scan_result.next_state == AVIC_MSTP_MAC_NO_TOKEN)) return 1;
+        if (!check("no_token_slot_starts_first_probe",
             avic_mstp_rx_fsm_bridge_tick_at(&scan_bridge, now, &scan_context,
                 on_tick, &scan_result) &&
             scan_result.action == AVIC_MSTP_FSM_ACTION_SEND_POLL_FOR_MASTER &&
