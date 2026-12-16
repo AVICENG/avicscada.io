@@ -2739,8 +2739,6 @@ fn parse_bacnet_binding(
         || object_instance > 4_194_302
         || property_id > 4_194_303
         || array_index > u32::MAX as u64
-        || property_id > u32::MAX as u64
-        || array_index > u32::MAX as u64
     {
         return Err(ArtifactResolveError::InvalidPointBindings(
             "invalid_bacnet_binding_range",
