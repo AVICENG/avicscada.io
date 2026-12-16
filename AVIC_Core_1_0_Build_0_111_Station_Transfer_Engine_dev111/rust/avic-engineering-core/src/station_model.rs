@@ -208,6 +208,28 @@ impl BacnetProxyExt {
             && self.array_index.is_none_or(|index| index <= 4_194_303)
             && (1..=16).contains(&self.write_priority)
     }
+
+    /// Build the signed Worker Data Plane address for this ProxyExt.
+    /// Write priority stays in the engineering model and is never delegated
+    /// to the telemetry publisher.
+    pub fn to_worker_binding(&self, point_id: &str) -> serde_json::Value {
+        let mut binding = serde_json::Map::new();
+        binding.insert(
+            "device_instance".into(),
+            serde_json::json!(self.device_instance),
+        );
+        binding.insert("object_type".into(), serde_json::json!(self.object_type));
+        binding.insert(
+            "object_instance".into(),
+            serde_json::json!(self.object_instance),
+        );
+        binding.insert("property_id".into(), serde_json::json!(self.property_id));
+        if let Some(array_index) = self.array_index {
+            binding.insert("array_index".into(), serde_json::json!(array_index));
+        }
+        binding.insert("point_id".into(), serde_json::json!(point_id));
+        serde_json::Value::Object(binding)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -617,9 +639,28 @@ pub fn validate_station_document(
                 if !proxy.is_valid() {
                     return Err(StationModelError::InvalidBacnetProxyExt(point.id.clone()));
                 }
-                let PointOwner::Physical { driver_id, .. } = &point.owner else {
+                let PointOwner::Physical {
+                    driver_id,
+                    device_id,
+                    ..
+                } = &point.owner
+                else {
                     return Err(StationModelError::InvalidBacnetProxyExt(point.id.clone()));
                 };
+                let (_, _, device) = device_index
+                    .get(device_id.as_str())
+                    .copied()
+                    .ok_or_else(|| {
+                        StationModelError::InvalidBacnetProxyExt(point.id.clone())
+                    })?;
+                if device
+                    .protocol_address
+                    .strip_prefix("device:")
+                    .and_then(|value| value.parse::<u32>().ok())
+                    .is_some_and(|instance| instance != proxy.device_instance)
+                {
+                    return Err(StationModelError::InvalidBacnetProxyExt(point.id.clone()));
+                }
                 let driver_is_bacnet = station
                     .networks
                     .iter()
@@ -1045,6 +1086,34 @@ mod tests {
         assert_eq!(
             validate_station_document(&virtual_document),
             Err(StationModelError::InvalidBacnetProxyExt("point-virtual".into()))
+        );
+    }
+
+    #[test]
+    fn bacnet_proxy_ext_compiles_to_device_scoped_worker_binding() {
+        let document = fixture();
+        let point = &document.stations[0].points[0];
+        let binding = point
+            .bacnet_proxy
+            .as_ref()
+            .unwrap()
+            .to_worker_binding(&point.id);
+        assert_eq!(binding["device_instance"], 1001);
+        assert_eq!(binding["object_type"], 0);
+        assert_eq!(binding["object_instance"], 1);
+        assert_eq!(binding["property_id"], 85);
+        assert!(binding.get("array_index").is_none());
+        assert_eq!(binding["point_id"], "point-a");
+
+        let mut invalid = document;
+        invalid.stations[0].points[0]
+            .bacnet_proxy
+            .as_mut()
+            .unwrap()
+            .device_instance = 1002;
+        assert_eq!(
+            validate_station_document(&invalid),
+            Err(StationModelError::InvalidBacnetProxyExt("point-a".into()))
         );
     }
 
