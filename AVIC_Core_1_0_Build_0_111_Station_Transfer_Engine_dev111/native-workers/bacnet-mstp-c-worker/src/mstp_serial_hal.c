@@ -1,6 +1,8 @@
 #include "mstp_serial_hal.h"
 
 #include <limits.h>
+#include <errno.h>
+#include <stdlib.h>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -56,6 +58,34 @@ static int valid_handle(intptr_t value)
 #else
     return serial_fd(value) >= 0 && isatty(serial_fd(value)) == 1;
 #endif
+}
+
+
+avic_mstp_serial_status avic_mstp_serial_parse_inherited_handle(
+    const char *text, intptr_t *native_handle)
+{
+    uintmax_t parsed = 0u;
+    const char *cursor;
+    char *end = NULL;
+
+    if (native_handle != NULL) *native_handle = (intptr_t)-1;
+    if (text == NULL || native_handle == NULL || text[0] == '\\0')
+        return AVIC_MSTP_SERIAL_INVALID_ARGUMENT;
+    for (cursor = text; *cursor != '\\0'; ++cursor) {
+        if (*cursor < '0' || *cursor > '9')
+            return AVIC_MSTP_SERIAL_INVALID_ARGUMENT;
+    }
+    errno = 0;
+    parsed = strtoumax(text, &end, 10);
+    if (errno == ERANGE || end == text || end == NULL || *end != '\\0' ||
+        parsed == 0u || parsed > (uintmax_t)INTPTR_MAX)
+        return AVIC_MSTP_SERIAL_INVALID_HANDLE;
+    *native_handle = (intptr_t)parsed;
+    if (!valid_handle(*native_handle)) {
+        *native_handle = (intptr_t)-1;
+        return AVIC_MSTP_SERIAL_INVALID_HANDLE;
+    }
+    return AVIC_MSTP_SERIAL_OK;
 }
 
 avic_mstp_serial_status avic_mstp_serial_configure_inherited(
