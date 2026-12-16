@@ -17,11 +17,14 @@ use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::station_runtime::{
     PointValue, RuntimeControlError, RuntimeControlOutcome, StationRuntime, StationRuntimeState,
 };
+use avic_engineering_core::bacnet_manager_contract::{
+    NiagaraPollFrequency, NiagaraPollList,
+};
 use crate::worker_ingress::{
     TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerIngressLimits,
     WorkerIngressStats, WorkerPoint, WorkerPublishOutcome,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, Read, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
@@ -213,6 +216,7 @@ pub struct StationRuntimeControlClient {
     sender: SyncSender<Command>,
     clock: StationMonotonicClock,
     accepting: Arc<Mutex<bool>>,
+    pending_bacnet_polls: Arc<Mutex<VecDeque<(Option<NiagaraPollFrequency>, NiagaraPollList)>>>,
 }
 
 /// Adapter used by Rust Host provisioning. It exposes only bounded
@@ -354,6 +358,24 @@ impl From<RuntimeControlError> for StationControlServiceError {
 }
 
 impl StationRuntimeControlClient {
+    /// Drain the bounded Niagara PollList outbox. The Host Control runtime
+    /// dispatches these batches to the BACnet Worker using the active fenced
+    /// Worker session; Station Runtime itself never performs Worker I/O.
+    pub fn take_due_bacnet_poll_lists(
+        &self,
+        max_items: usize,
+    ) -> Result<Vec<(Option<NiagaraPollFrequency>, NiagaraPollList)>, StationDataPlaneError> {
+        if max_items == 0 || max_items > 64 {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let mut pending = self
+            .pending_bacnet_polls
+            .lock()
+            .map_err(|_| StationDataPlaneError::Stopped)?;
+        let count = max_items.min(pending.len());
+        Ok(pending.drain(..count).collect())
+    }
+
     fn enqueue_command(&self, command: Command) -> Result<(), StationDataPlaneError> {
         let accepting = self
             .accepting
@@ -931,14 +953,25 @@ impl StationRuntimeControlService {
         let (sender, receiver) = mpsc::sync_channel(STATION_CONTROL_QUEUE_CAPACITY);
         let thread_clock = clock.clone();
         let accepting = Arc::new(Mutex::new(true));
+        let pending_bacnet_polls = Arc::new(Mutex::new(VecDeque::new()));
+        let thread_pending_bacnet_polls = Arc::clone(&pending_bacnet_polls);
         let join = thread::Builder::new()
             .name("avic-station-runtime-control".to_owned())
-            .spawn(move || run_owner(runtime, ingress, receiver, thread_clock))?;
+            .spawn(move || {
+                run_owner(
+                    runtime,
+                    ingress,
+                    receiver,
+                    thread_clock,
+                    thread_pending_bacnet_polls,
+                )
+            })?;
         Ok(Self {
             client: StationRuntimeControlClient {
                 sender,
                 clock,
                 accepting,
+                pending_bacnet_polls,
             },
             join: Some(join),
         })
@@ -1019,6 +1052,9 @@ fn run_owner(
     mut ingress: WorkerIngressHub,
     receiver: Receiver<Command>,
     clock: StationMonotonicClock,
+    pending_bacnet_polls: Arc<
+        Mutex<VecDeque<(Option<NiagaraPollFrequency>, NiagaraPollList)>>,
+    >,
 ) {
     loop {
         let wait = runtime
@@ -1032,6 +1068,7 @@ fn run_owner(
             Err(RecvTimeoutError::Timeout) => {
                 drain_automatic_telemetry(&mut ingress, &mut runtime, clock.now_ms());
                 run_due_fbd_scan(&mut runtime);
+                pump_due_bacnet_polls(&mut runtime, &pending_bacnet_polls, clock.now_ms());
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => break,
@@ -1306,6 +1343,39 @@ fn run_owner(
         }
         drain_automatic_telemetry(&mut ingress, &mut runtime, clock.now_ms());
         run_due_fbd_scan(&mut runtime);
+        pump_due_bacnet_polls(&mut runtime, &pending_bacnet_polls, clock.now_ms());
+    }
+}
+
+fn pump_due_bacnet_polls(
+    runtime: &mut StationRuntime,
+    pending: &Arc<Mutex<VecDeque<(Option<NiagaraPollFrequency>, NiagaraPollList)>>>,
+    now_monotonic_ms: u64,
+) {
+    let Ok(mut queue) = pending.lock() else {
+        eprintln!("AVIC BACnet PollList outbox lock poisoned; refusing to dispatch further polls");
+        runtime.fault_owner();
+        return;
+    };
+    // Leave headroom for the largest single pump (five DIBS plus three buckets).
+    if queue.len() > 248 {
+        return;
+    }
+    drop(queue);
+    match runtime.take_due_bacnet_poll_lists(now_monotonic_ms) {
+        Ok(due) => {
+            if let Ok(mut queue) = pending.lock() {
+                queue.extend(due);
+            } else {
+                eprintln!("AVIC BACnet PollList outbox lock poisoned; faulting Station");
+                runtime.fault_owner();
+            }
+        }
+        Err(crate::station_runtime::StationFbdError::InvalidRuntimeState(_)) => {}
+        Err(error) => {
+            eprintln!("AVIC BACnet PollList scheduler failed; faulting Station: {error:?}");
+            runtime.fault_owner();
+        }
     }
 }
 
