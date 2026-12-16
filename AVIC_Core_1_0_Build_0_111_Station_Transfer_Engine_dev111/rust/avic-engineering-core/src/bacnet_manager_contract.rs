@@ -1825,6 +1825,7 @@ pub enum BacnetPointRpmDisposition {
 }
 
 pub const BACNET_PROPERTY_ALL: u32 = 8;
+pub const BACNET_PROPERTY_LIST: u32 = 371;
 
 /// Mirrors BBacnetDiscoverPointsJob.discoverProperties().
 pub fn point_discovery_rpm_disposition(
@@ -1919,6 +1920,8 @@ mod niagara_point_discovery_contract_tests {
 
     #[test]
     fn rpm_fallback_conditions_match_niagara_initial_discovery() {
+        assert_eq!(BACNET_PROPERTY_ALL, 8);
+        assert_eq!(BACNET_PROPERTY_LIST, 371);
         assert_eq!(
             point_discovery_rpm_disposition(false, false, false, false),
             BacnetPointRpmDisposition::UseIndividualRequiredPropertyReads(
