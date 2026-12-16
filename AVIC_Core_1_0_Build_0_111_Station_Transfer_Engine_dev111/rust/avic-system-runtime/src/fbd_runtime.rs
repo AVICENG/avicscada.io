@@ -148,7 +148,12 @@ pub struct FbdTickResult {
     pub tick_sequence: u64,
     pub generation: u64,
     pub artifact_id: String,
+    /// Internal block outputs, keyed by (block_id, port_id).
     pub outputs: BTreeMap<(String, String), FbdSignal>,
+    /// External output blocks expose proposals only. Station Runtime must pass
+    /// them through Command Engine authority, lease, arbitration, validation,
+    /// interlocks, audit and readback before any physical write is possible.
+    pub external_outputs: BTreeMap<String, FbdSignal>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -319,6 +324,8 @@ impl FbdExecutionEngine {
                     | "avic.logic.delay"
                     | "avic.io.bool_input"
                     | "avic.io.float64_input"
+                    | "avic.io.bool_output"
+                    | "avic.io.float64_output"
                     | "avic.math.add"
                     | "avic.math.subtract"
                     | "avic.math.multiply"
@@ -723,8 +730,30 @@ impl FbdExecutionEngine {
                 .blocks
                 .get(block_id)
                 .ok_or(FbdExecutionError::InvalidCombinationalOrder)?;
+            if matches!(
+                block.descriptor.type_id.as_str(),
+                "avic.io.bool_output" | "avic.io.float64_output"
+            ) {
+                // Sink blocks execute after their upstream producers and do
+                // not fabricate an internal OUT port.
+                continue;
+            }
             let signal = self.evaluate_block(block_id, &block.descriptor.type_id, &outputs);
             outputs.insert((block_id.clone(), "OUT".to_owned()), signal);
+        }
+
+        // Snapshot typed external outputs. This is not a physical command.
+        let mut external_outputs = BTreeMap::new();
+        for (block_id, block) in &self.blocks {
+            if matches!(
+                block.descriptor.type_id.as_str(),
+                "avic.io.bool_output" | "avic.io.float64_output"
+            ) {
+                external_outputs.insert(
+                    block_id.clone(),
+                    self.input_signal(block_id, "IN", &outputs),
+                );
+            }
         }
 
         // Stage all DELAY inputs, then commit together only after a full scan.
@@ -757,6 +786,7 @@ impl FbdExecutionEngine {
             generation: self.generation,
             artifact_id: self.artifact_id.clone(),
             outputs,
+            external_outputs,
         })
     }
 
@@ -773,6 +803,16 @@ impl FbdExecutionEngine {
         self.blocks
             .get(block_id)
             .is_some_and(|block| block.output_ports.contains(port_id))
+    }
+
+    /// Identifies a typed Station Runtime sink; does not grant command authority.
+    pub fn has_external_output(&self, block_id: &str) -> bool {
+        self.blocks.get(block_id).is_some_and(|block| {
+            matches!(
+                block.descriptor.type_id.as_str(),
+                "avic.io.bool_output" | "avic.io.float64_output"
+            ) && block.ports.contains("IN")
+        })
     }
 
     pub fn artifact_id(&self) -> &str {
@@ -1224,6 +1264,57 @@ mod tests {
         assert_eq!(value("ge"), Some(FbdValue::Bool(true)));
         assert_eq!(value("lt"), Some(FbdValue::Bool(false)));
         assert_eq!(value("le"), Some(FbdValue::Bool(true)));
+    }
+
+    #[test]
+    fn typed_external_output_exposes_good_value_as_runtime_intent() {
+        let mut engine = engine(
+            FbdGraph {
+                blocks: vec![
+                    block("source", "avic.io.float64_input"),
+                    block("scale", "avic.math.multiply"),
+                    block("output", "avic.io.float64_output"),
+                ],
+                connections: vec![
+                    wire("w1", "source", "OUT", "scale", "A"),
+                    wire("w2", "source", "OUT", "scale", "B"),
+                    wire("w3", "scale", "OUT", "output", "IN"),
+                ],
+            },
+            10,
+        );
+        engine
+            .set_external_input(
+                "source",
+                FbdSignal::good_f64(3.0, Some(123), 1, 7, "artifact-7"),
+            )
+            .unwrap();
+        assert!(engine.has_external_output("output"));
+        let result = engine.tick().unwrap();
+        let signal = &result.external_outputs["output"];
+        assert_eq!(signal.value, Some(FbdValue::F64(9.0)));
+        assert_eq!(signal.quality, FbdQuality::Good);
+        assert_eq!(signal.generation, 7);
+        assert_eq!(signal.artifact_id, "artifact-7");
+        assert!(!result.outputs.contains_key(&("output".into(), "OUT".into())));
+    }
+
+    #[test]
+    fn external_output_preserves_comm_lost_without_fabricating_a_value() {
+        let mut engine = engine(
+            FbdGraph {
+                blocks: vec![
+                    block("source", "avic.io.float64_input"),
+                    block("output", "avic.io.float64_output"),
+                ],
+                connections: vec![wire("w1", "source", "OUT", "output", "IN")],
+            },
+            10,
+        );
+        let result = engine.tick().unwrap();
+        let signal = &result.external_outputs["output"];
+        assert_eq!(signal.value, None);
+        assert_eq!(signal.quality, FbdQuality::CommLost);
     }
 
     #[test]
