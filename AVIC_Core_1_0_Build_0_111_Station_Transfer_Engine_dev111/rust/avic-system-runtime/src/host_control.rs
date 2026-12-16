@@ -4066,7 +4066,7 @@ impl HostControlRequest {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
                 } else if let Some((table, _)) = instance_state.as_ref() {
-                    run_bacnet_point_worker_command(
+                    let first = run_bacnet_point_worker_command(
                         supervisor, table, &installation_id, &project_id,
                         &station_id, &driver_instance_id, "poll_batch", "poll_batch_result",
                         serde_json::json!({
@@ -4076,7 +4076,42 @@ impl HostControlRequest {
                             "timeout_ms": timeout_ms
                         }),
                         None,
-                    )
+                    );
+                    // Niagara BBacnetDevice.poll(): Reject reason 9 means the
+                    // remote Device does not support RPM. Retry this same
+                    // device-scoped PollList using ReadProperty immediately.
+                    // The long-lived per-device capability cache remains owned
+                    // by Station Runtime; this Host fallback is fail-closed and
+                    // never changes another Device's RPM strategy.
+                    match first {
+                        Ok(result)
+                            if use_rpm
+                                && result
+                                    .get("batch_error")
+                                    .and_then(|error| error.get("code"))
+                                    .and_then(Value::as_str)
+                                    == Some("BACNET_REJECT")
+                                && result
+                                    .get("batch_error")
+                                    .and_then(|error| error.get("reject_reason"))
+                                    .and_then(Value::as_u64)
+                                    == Some(9) =>
+                        {
+                            run_bacnet_point_worker_command(
+                                supervisor, table, &installation_id, &project_id,
+                                &station_id, &driver_instance_id, "poll_batch",
+                                "poll_batch_result",
+                                serde_json::json!({
+                                    "device_instance": device_instance,
+                                    "use_rpm": false,
+                                    "items": items,
+                                    "timeout_ms": timeout_ms
+                                }),
+                                None,
+                            )
+                        }
+                        other => other,
+                    }
                 } else {
                     Err("durable_instance_state_unavailable")
                 }
