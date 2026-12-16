@@ -2328,12 +2328,20 @@ mod niagara_point_discovery_contract_tests {
     }
 
     #[test]
-    fn facet_probe_is_limited_to_output_object_types() {
-        assert_eq!(point_facet_probe_property_ids(2), &[117, 104, 117]);
-        assert_eq!(point_facet_probe_property_ids(5), &[117, 104, 117]);
-        assert_eq!(point_facet_probe_property_ids(19), &[117, 104, 117]);
-        assert!(point_facet_probe_property_ids(0).is_empty());
-        assert!(point_facet_probe_property_ids(1).is_empty());
+    fn facet_probe_matches_niagara_discovery_util_property_table() {
+        let analog = &[106, 69, 65, 117];
+        let binary = &[4, 46];
+        let multi_state = &[110];
+        for object_type in [0, 1, 2, 45, 46, 48] {
+            assert_eq!(point_facet_probe_property_ids(object_type), analog);
+        }
+        for object_type in [3, 4, 5] {
+            assert_eq!(point_facet_probe_property_ids(object_type), binary);
+        }
+        for object_type in [13, 14, 19] {
+            assert_eq!(point_facet_probe_property_ids(object_type), multi_state);
+        }
+        assert!(point_facet_probe_property_ids(6).is_empty());
     }
 
     #[test]
