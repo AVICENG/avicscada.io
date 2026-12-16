@@ -1680,12 +1680,22 @@ async fn import_bacnet_history(
             if declared_item_count != worker_records.len() {
                 return Err(ApiError::Unavailable);
             }
+            if worker_payload.get("object_type").and_then(serde_json::Value::as_u64)
+                != Some(u64::from(request.object_type))
+                || worker_payload.get("object_instance").and_then(serde_json::Value::as_u64)
+                    != Some(u64::from(request.object_instance))
+            {
+                return Err(ApiError::Unavailable);
+            }
             let declared_first_sequence = worker_payload
                 .get("first_sequence")
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|value| u32::try_from(value).ok())
                 .filter(|value| *value > 0)
                 .ok_or(ApiError::Unavailable)?;
+            if active_mode == "sequence" && declared_first_sequence != next_sequence {
+                return Err(ApiError::Unavailable);
+            }
             let page_sequences = worker_records
                 .iter()
                 .map(|item| {
