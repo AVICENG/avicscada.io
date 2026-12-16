@@ -1571,7 +1571,6 @@ async fn read_bacnet_history_records(
         return Err(ApiError::Forbidden);
     }
     let store = command.store.clone();
-    let installation_id = supervisor_entry.installation_id;
     let task = task::spawn_blocking(move || {
         let batch = current_discovery_batch(
             &store,
