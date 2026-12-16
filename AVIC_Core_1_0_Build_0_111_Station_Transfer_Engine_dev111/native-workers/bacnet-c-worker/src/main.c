@@ -537,6 +537,12 @@ static void error_handler(BACNET_ADDRESS *src, uint8_t invoke,
         rpm_error_code = (unsigned)e;
         rpm_state = -2;
     }
+    if (src && address_match(&history_target, src) &&
+        invoke == history_invoke_id && history_state == 0) {
+        history_error_class = (unsigned)c;
+        history_error_code = (unsigned)e;
+        history_state = -2;
+    }
 }
 
 static void abort_handler(BACNET_ADDRESS *src, uint8_t invoke,
@@ -551,6 +557,11 @@ static void abort_handler(BACNET_ADDRESS *src, uint8_t invoke,
         rpm_abort_reason = reason;
         rpm_state = -3;
     }
+    if (src && address_match(&history_target, src) &&
+        invoke == history_invoke_id && history_state == 0) {
+        history_abort_reason = reason;
+        history_state = -3;
+    }
 }
 
 static void reject_handler(BACNET_ADDRESS *src, uint8_t invoke, uint8_t reason)
@@ -562,6 +573,11 @@ static void reject_handler(BACNET_ADDRESS *src, uint8_t invoke, uint8_t reason)
     if (src && address_match(&rpm_target, src) && invoke == rpm_invoke_id) {
         rpm_reject_reason = reason;
         rpm_state = -4;
+    }
+    if (src && address_match(&history_target, src) &&
+        invoke == history_invoke_id && history_state == 0) {
+        history_reject_reason = reason;
+        history_state = -4;
     }
 }
 static int start_stack(worker_t *w) {
