@@ -94,6 +94,30 @@ int main(void)
             (void)close(master);
             return 1;
         }
+        {
+            BACNET_ADDRESS own_address;
+            BACNET_ADDRESS peer_address;
+            memset(&own_address, 0, sizeof(own_address));
+            memset(&peer_address, 0, sizeof(peer_address));
+            own_address.mac_len = 1u;
+            own_address.mac[0] = config.station_mac;
+            peer_address.mac_len = 1u;
+            peer_address.mac[0] = (uint8_t)(config.station_mac + 1u);
+            npdu_data.data_expecting_reply = false;
+            npdu[0] = 0x01u;
+            if (avic_mstp_dlmstp_port_send(&session, 41u, &own_address,
+                                            &npdu_data, npdu, 1u) != 0 ||
+                avic_mstp_dlmstp_port_send(&session, 41u, &peer_address,
+                                            &npdu_data, npdu, 1u) != 1 ||
+                avic_mstp_dlmstp_port_send(&session, 41u, NULL,
+                                            &npdu_data, npdu, 1u) != 1) {
+                (void)fprintf(stderr, "own-MAC rejection or NPDU queueing failed\\n");
+                avic_mstp_dlmstp_port_stop(&session, 41u);
+                (void)close(slave);
+                (void)close(master);
+                return 1;
+            }
+        }
         if (avic_mstp_dlmstp_port_poll(&session, 42u, &source, npdu,
                                         (uint16_t)sizeof(npdu)) != 0u ||
             avic_mstp_dlmstp_port_send(&session, 42u, NULL, &npdu_data, npdu,
