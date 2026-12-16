@@ -93,7 +93,7 @@ avic_mstp_serial_status avic_mstp_platform_service_start(
     }
     status = service->io.configure(inherited_handle, config);
     if (status != AVIC_MSTP_SERIAL_OK) {
-        service->state = AVIC_MSTP_PLATFORM_FAULTED;
+        service->state = AVIC_MSTP_PLATFORM_STOPPED;
         service->inherited_handle = (intptr_t)-1;
         service->generation = 0u;
         return status;
@@ -201,8 +201,6 @@ avic_mstp_serial_status avic_mstp_platform_service_stop(
          service->state != AVIC_MSTP_PLATFORM_FAULTED)) {
         return AVIC_MSTP_SERIAL_INVALID_ARGUMENT;
     }
-    service->frame_callback = NULL;
-    service->callback_context = NULL;
     service->inherited_handle = (intptr_t)-1;
     service->generation = 0u;
     memset(&service->config, 0, sizeof(service->config));
