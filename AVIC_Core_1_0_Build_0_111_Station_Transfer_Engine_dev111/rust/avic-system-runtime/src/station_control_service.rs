@@ -249,6 +249,15 @@ impl HostStationRuntimeControlAdapter {
 }
 
 impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeControlAdapter {
+    fn take_due_bacnet_poll_lists(
+        &self,
+        max_items: usize,
+    ) -> Result<Vec<(Option<NiagaraPollFrequency>, NiagaraPollList)>, &'static str> {
+        self.client
+            .take_due_bacnet_poll_lists(max_items)
+            .map_err(|_| "station_runtime_bacnet_poll_drain_failed")
+    }
+
     fn register_worker_lane(
         &self,
         approval: DriverAdmissionApproval,
