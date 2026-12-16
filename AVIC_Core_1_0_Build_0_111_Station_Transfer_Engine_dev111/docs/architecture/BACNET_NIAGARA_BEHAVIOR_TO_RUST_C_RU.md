@@ -169,7 +169,7 @@ BBacnetDeviceManager наследует общий BDeviceManager и созда�
 
 - TuningPolicy defaults: Fast 1 s, Normal 5 s, Slow 30 s.
 - PollList не смешивает BACnet Device Instances; payload budget — negotiated min(local_max_apdu, remote_max_apdu) - 5.
-- Каждый проход проверяет Fast → Normal → Slow; из каждой due-очереди выбирается не более одного PollList, round-robin cursor двигается на следующий список. Время следующего прохода рассчитывается из rate / queue_size с вычетом времени предыдущего интервала; используется Niagara look-ahead 5 ms.
+- Каждый проход проверяет Fast → Normal → Slow; из каждой due-очереди выбирается не более одного PollList, round-robin cursor двигается на следующий список. Время следующего прохода рассчитывается как now + max(rate / queue_size - measured_poll_duration, 0); измеренная длительность обработки PollList передаётся через record_poll_duration(). Это не elapsed wall-clock с предыдущего запуска. Используется Niagara look-ahead 5 ms.
 - pollNow представлен отдельным DIBS LIFO stack, чтобы принудительные чтения имели приоритет над обычными очередями.
 - Опциональный BalancedPollOrder перемежает PollList по BACnet network number round-robin.
 - При splitCount=0 первая неудачная многоточечная PollList делится на две меньшие группы для retry.
@@ -177,3 +177,16 @@ BBacnetDeviceManager наследует общий BDeviceManager и созда�
 Добавлены unit tests для ставок, группировки по Device Instance/APDU budget, balanced order, DIBS LIFO, порядка bucket и split policy.
 
 **Граница готовности:** это проверяемый Rust scheduling contract, но пока не подключён к живому Station Runtime timer/queue lifecycle. C Worker ещё не предоставляет завершённый Niagara-equivalent poll_batch/RPM execution path; поэтому этот коммит не означает, что периодический polling или ReadPropertyMultiple уже работает end-to-end. Следующий шаг — связать scheduler с tuning policy/ProxyExt и добавить C batch command с проверкой каждого returned object/property/index, RPM fallback и APDU adaptation.
+
+
+### BBacnetProxyExt: COV subscription state contract
+
+По bytecode BBacnetProxyExt.doSubscribeCov() и BBacnetTuningPolicy добавлен нативный Rust state contract:
+
+- Default policy: useCov=false, useConfirmedCov=true, covSubscriptionLifetime=15 min.
+- Numeric state mapping сохранён: 0 Unsubscribed, 1 Polled, 2 COV, 3 COV_PENDING, 4 PolledAfterCovFailure, 5 COV renewal/pending.
+- При включённом COV состояния 0/1 переходят в pending и ставят SubscribeCOV в очередь; состояние 2 переходит в renewal-pending; уже ожидающий запрос не дублируется.
+- Успешная подписка переводит состояние в COV и назначает renewal через половину lifetime, но не раньше 5 минут; lifetime <= 0 использует 24 часа.
+- Ошибка подписки переводит точку обратно на polling и назначает retry через 10 секунд.
+
+**Граница готовности:** реализованы Rust policy/state-transition contract и unit tests. C Worker пока не выполняет полноценные SubscribeCOV/ConfirmedCOV/UnconfirmedCOV/CancelCOV транзакции; runtime timer, renewal fencing, COV notification decode, process-restart recovery и simulator coverage остаются открытыми gates. Это не production COV.
