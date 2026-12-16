@@ -470,10 +470,71 @@ try {
   }
   console.log("Niagara Trend Log ReadRange bounds: PASS (count 0/513 and non-TrendLog rejected)");
 
+  // Expanded fail-closed matrix: malformed sequence/time references and unreviewed fields
+  // must be rejected before any ReadRange APDU is sent.
+  const invalidHistoryCases = [
+    {
+      name: "unsupported object type",
+      payload: { device_instance: 123, object_type: 19, object_instance: 0,
+        first_sequence: 1, count: 10, timeout_ms: 10000 }
+    },
+    {
+      name: "sequence above uint32",
+      payload: { device_instance: 123, object_type: 20, object_instance: 0,
+        first_sequence: 4294967296, count: 10, timeout_ms: 10000 }
+    },
+    {
+      name: "unknown range mode",
+      payload: { device_instance: 123, object_type: 20, object_instance: 0,
+        first_sequence: 1, count: 10, timeout_ms: 10000, range_mode: "date" }
+    },
+    {
+      name: "time mode without reference time",
+      payload: { device_instance: 123, object_type: 20, object_instance: 0,
+        first_sequence: 1, count: 10, timeout_ms: 10000, range_mode: "time" }
+    },
+    {
+      name: "invalid calendar date",
+      payload: { device_instance: 123, object_type: 20, object_instance: 0,
+        first_sequence: 1, count: 10, timeout_ms: 10000, range_mode: "time",
+        reference_time: { year: 2026, month: 2, day: 31, hour: 12,
+          minute: 0, second: 0, hundredths: 0 } }
+    },
+    {
+      name: "unreviewed reference-time field",
+      payload: { device_instance: 123, object_type: 20, object_instance: 0,
+        first_sequence: 1, count: 10, timeout_ms: 10000, range_mode: "time",
+        reference_time: { year: 2026, month: 12, day: 16, hour: 12,
+          minute: 0, second: 0, hundredths: 0, timezone: "UTC" } }
+    },
+    {
+      name: "timeout differs from configured worker timeout",
+      payload: { device_instance: 123, object_type: 20, object_instance: 0,
+        first_sequence: 1, count: 10, timeout_ms: 9999 }
+    },
+    {
+      name: "unreviewed top-level field",
+      payload: { device_instance: 123, object_type: 20, object_instance: 0,
+        first_sequence: 1, count: 10, timeout_ms: 10000, allow_partial: true }
+    }
+  ];
+  let invalidHistorySequence = 16;
+  for (const testCase of invalidHistoryCases) {
+    response = await request("read_history", testCase.payload, invalidHistorySequence++);
+    if (response.kind !== "history_read_error"
+        || response.payload?.code !== "INVALID_HISTORY_RANGE") {
+      throw new Error("TrendLog ReadRange accepted " + testCase.name + ": "
+        + JSON.stringify(response));
+    }
+  }
+  console.log("Niagara TrendLog ReadRange fail-closed matrix: PASS ("
+    + invalidHistoryCases.length + " malformed/unsupported request variants rejected)");
+
+
   response = await request("stop", {
     stop_version: 1,
     lifecycle_attempt_id: randomUUID()
-  }, 16);
+  }, invalidHistorySequence);
   if (response.kind !== "stop_ack") throw new Error("Worker STOP acknowledgement failed");
   workerStopped = true;
   worker.stdin.end();
