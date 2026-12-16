@@ -5,6 +5,8 @@
 #include "mstp_serial_hal.h"
 #include "bacnet/bacaddr.h"
 #include "bacnet/npdu.h"
+#include "bacnet/datalink/dlmstp.h"
+#include "bacnet/datalink/mstp.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -12,7 +14,23 @@
 extern "C" {
 #endif
 
-typedef struct avic_mstp_dlmstp_port avic_mstp_dlmstp_port;
+#define AVIC_MSTP_RX_BUFFER_SIZE DLMSTP_MPDU_MAX
+
+typedef struct avic_mstp_dlmstp_port {
+    intptr_t inherited_handle;
+    avic_mstp_config config;
+    struct mstp_port_struct_t port;
+    struct dlmstp_user_data_t user;
+    struct dlmstp_rs485_driver driver;
+    uint8_t rx_buffer[AVIC_MSTP_RX_BUFFER_SIZE];
+    uint8_t tx_buffer[DLMSTP_MPDU_MAX];
+    uint8_t pending_rx_byte;
+    bool pending_rx_valid;
+    bool transmitting;
+    bool started;
+    bool faulted;
+    uint32_t last_activity_ms;
+} avic_mstp_dlmstp_port;
 
 /* One MS/TP link per worker process, matching the upstream dlmstp singleton.
  * The serial handle remains owned by the Rust Supervisor and is never closed here. */
