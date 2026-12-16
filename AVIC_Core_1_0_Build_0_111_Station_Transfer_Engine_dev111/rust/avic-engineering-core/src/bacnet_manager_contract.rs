@@ -2436,7 +2436,10 @@ pub struct NiagaraRpmCapability {
 
 impl NiagaraRpmCapability {
     pub fn new(max_apdu: u32) -> Self {
-        Self { enabled: true, max_apdu }
+        Self {
+            enabled: true,
+            max_apdu,
+        }
     }
 }
 
@@ -2575,10 +2578,7 @@ pub fn niagara_cov_resubscribe_delay_ms(error: bool, lifetime_ms: i64) -> u64 {
 
 /// Apply the result of an asynchronous SubscribeCOV request. A failed
 /// subscription falls back to polling while preserving a bounded retry delay.
-pub fn niagara_cov_subscribe_result(
-    success: bool,
-    lifetime_ms: i64,
-) -> NiagaraCovTransition {
+pub fn niagara_cov_subscribe_result(success: bool, lifetime_ms: i64) -> NiagaraCovTransition {
     if success {
         NiagaraCovTransition {
             state: NiagaraCovState::Cov,
@@ -2629,7 +2629,9 @@ pub fn niagara_build_poll_lists(
     remote_max_apdu: u32,
 ) -> Result<Vec<NiagaraPollList>, NiagaraPollPlanError> {
     let negotiated = local_max_apdu.min(remote_max_apdu);
-    let budget = negotiated.checked_sub(5).filter(|value| *value > 0)
+    let budget = negotiated
+        .checked_sub(5)
+        .filter(|value| *value > 0)
         .ok_or(NiagaraPollPlanError::InvalidApdu)?;
     let mut result: Vec<NiagaraPollList> = Vec::new();
     let mut last_list_by_device: std::collections::BTreeMap<(u32, u16), usize> =
@@ -2640,7 +2642,10 @@ pub fn niagara_build_poll_lists(
         }
         let key = (entry.device_instance, entry.network_number);
         let append_index = last_list_by_device.get(&key).copied().filter(|index| {
-            result[*index].estimated_data_size.saturating_add(entry.estimated_data_size) <= budget
+            result[*index]
+                .estimated_data_size
+                .saturating_add(entry.estimated_data_size)
+                <= budget
         });
         if let Some(index) = append_index {
             let list = &mut result[index];
@@ -2668,7 +2673,10 @@ pub fn niagara_balance_poll_order(lists: &[NiagaraPollList]) -> Vec<NiagaraPollL
     let mut networks: std::collections::BTreeMap<u16, std::collections::VecDeque<NiagaraPollList>> =
         std::collections::BTreeMap::new();
     for list in lists {
-        networks.entry(list.network_number).or_default().push_back(list.clone());
+        networks
+            .entry(list.network_number)
+            .or_default()
+            .push_back(list.clone());
     }
     let mut ordered = Vec::with_capacity(lists.len());
     while networks.values().any(|queue| !queue.is_empty()) {
@@ -2744,19 +2752,31 @@ impl NiagaraPollScheduler {
     pub fn poll_due(&mut self, now_ticks: u64) -> Vec<(NiagaraPollFrequency, NiagaraPollList)> {
         let mut due = Vec::with_capacity(3);
         Self::take_due(
-            NiagaraPollFrequency::Fast, &self.fast, &mut self.fast_cursor,
-            &mut self.fast_next_ticks, &mut self.fast_last_poll_duration_ms, now_ticks, &mut due,
+            NiagaraPollFrequency::Fast,
+            &self.fast,
+            &mut self.fast_cursor,
+            &mut self.fast_next_ticks,
+            &mut self.fast_last_poll_duration_ms,
+            now_ticks,
+            &mut due,
         );
         Self::take_due(
-            NiagaraPollFrequency::Normal, &self.normal, &mut self.normal_cursor,
+            NiagaraPollFrequency::Normal,
+            &self.normal,
+            &mut self.normal_cursor,
             &mut self.normal_next_ticks,
             &mut self.normal_last_poll_duration_ms,
             now_ticks,
             &mut due,
         );
         Self::take_due(
-            NiagaraPollFrequency::Slow, &self.slow, &mut self.slow_cursor,
-            &mut self.slow_next_ticks, &mut self.slow_last_poll_duration_ms, now_ticks, &mut due,
+            NiagaraPollFrequency::Slow,
+            &self.slow,
+            &mut self.slow_cursor,
+            &mut self.slow_next_ticks,
+            &mut self.slow_last_poll_duration_ms,
+            now_ticks,
+            &mut due,
         );
         due
     }
@@ -2776,8 +2796,8 @@ impl NiagaraPollScheduler {
         *cursor %= queue.len();
         let list = queue[*cursor].clone();
         *cursor = (*cursor + 1) % queue.len();
-        let spacing = (frequency.interval_ms() / queue.len() as u64)
-            .saturating_sub(*last_poll_duration_ms);
+        let spacing =
+            (frequency.interval_ms() / queue.len() as u64).saturating_sub(*last_poll_duration_ms);
         *next_ticks = now_ticks.saturating_add(spacing);
         output.push((frequency, list));
     }
@@ -2868,10 +2888,18 @@ mod niagara_poll_scheduler_contract_tests {
 
     #[test]
     fn balanced_order_round_robins_network_queues() {
-        let lists = vec![list(1, 7, "a"), list(2, 7, "b"), list(3, 8, "c"), list(4, 9, "d")];
+        let lists = vec![
+            list(1, 7, "a"),
+            list(2, 7, "b"),
+            list(3, 8, "c"),
+            list(4, 9, "d"),
+        ];
         let ordered = niagara_balance_poll_order(&lists);
         assert_eq!(
-            ordered.iter().map(|item| item.network_number).collect::<Vec<_>>(),
+            ordered
+                .iter()
+                .map(|item| item.network_number)
+                .collect::<Vec<_>>(),
             vec![7, 8, 9, 7]
         );
     }
@@ -2886,7 +2914,10 @@ mod niagara_poll_scheduler_contract_tests {
         scheduler.replace_bucket(NiagaraPollFrequency::Normal, vec![list(2, 1, "normal")]);
         scheduler.replace_bucket(NiagaraPollFrequency::Fast, vec![list(1, 1, "fast")]);
         let due = scheduler.poll_due(0);
-        assert_eq!(due.iter().map(|(frequency, _)| *frequency).collect::<Vec<_>>(),
+        assert_eq!(
+            due.iter()
+                .map(|(frequency, _)| *frequency)
+                .collect::<Vec<_>>(),
             vec![
                 NiagaraPollFrequency::Fast,
                 NiagaraPollFrequency::Normal,
@@ -2919,10 +2950,7 @@ mod niagara_poll_scheduler_contract_tests {
     fn rpm_reject_nine_disables_only_the_device_rpm_path() {
         let mut capability = NiagaraRpmCapability::new(1_476);
         assert_eq!(
-            niagara_apply_rpm_reject(
-                &mut capability,
-                NiagaraRpmReject::UnrecognizedService
-            ),
+            niagara_apply_rpm_reject(&mut capability, NiagaraRpmReject::UnrecognizedService),
             NiagaraRpmRecovery::UseReadPropertyFallback
         );
         assert!(!capability.enabled);
@@ -3013,7 +3041,11 @@ mod niagara_poll_scheduler_contract_tests {
         let batch = NiagaraPollList {
             device_instance: 22,
             network_number: 4,
-            entries: vec![entry("a", 22, 4, 10), entry("b", 22, 4, 11), entry("c", 22, 4, 12)],
+            entries: vec![
+                entry("a", 22, 4, 10),
+                entry("b", 22, 4, 11),
+                entry("c", 22, 4, 12),
+            ],
             estimated_data_size: 33,
         };
         let (left, right) = niagara_split_failed_poll_list(&batch, 1, 0).unwrap();
