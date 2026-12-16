@@ -13,6 +13,7 @@ use crate::session_auth::VerifiedSession;
 use crate::station_control_service::StationMonotonicClock;
 use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding};
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
+use avic_engineering_core::bacnet_manager_contract::{NiagaraPollFrequency, NiagaraPollList};
 use avic_engineering_core::station_model::DeviceOrigin;
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
@@ -415,6 +416,16 @@ impl DataPlaneEndpointManager for HostPlatformEndpointAdapter {
 /// Narrow adapter over the single Station Runtime owner. No mutable Runtime or
 /// WorkerIngressHub reference is exposed to Host Control.
 pub trait StationRuntimeControlClient: Send + Sync {
+    /// Drain due Niagara BACnet PollLists from the Station-owned bounded outbox.
+    /// The Host owner remains responsible for resolving an exact active Worker
+    /// session and dispatching each batch; Station Runtime never performs I/O.
+    fn take_due_bacnet_poll_lists(
+        &self,
+        _max_items: usize,
+    ) -> Result<Vec<(Option<NiagaraPollFrequency>, NiagaraPollList)>, &'static str> {
+        Err("station_runtime_bacnet_poll_drain_not_implemented")
+    }
+
     /// Registration is atomic: Err guarantees that no lane was installed.
     fn register_worker_lane(
         &self,
