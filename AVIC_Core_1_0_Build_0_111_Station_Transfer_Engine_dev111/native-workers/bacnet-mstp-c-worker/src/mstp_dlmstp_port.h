@@ -15,6 +15,7 @@ extern "C" {
 #endif
 
 #define AVIC_MSTP_RX_BUFFER_SIZE DLMSTP_MPDU_MAX
+#define AVIC_MSTP_POLL_BYTE_BUDGET 64u
 
 typedef struct avic_mstp_dlmstp_port {
     intptr_t inherited_handle;
@@ -31,6 +32,7 @@ typedef struct avic_mstp_dlmstp_port {
     bool started;
     bool faulted;
     uint32_t last_activity_ms;
+    uint16_t poll_bytes_consumed;
 } avic_mstp_dlmstp_port;
 
 /* One MS/TP link per worker process, matching the upstream dlmstp singleton.
