@@ -5,6 +5,7 @@
 //! Device/Point/History/Schedule managers; transport ports select C backends.
 //! This module contains engineering configuration only, never serial I/O.
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 pub const BACNET_MAX_NETWORK_NUMBER: u16 = 65_534;
 pub const BACNET_MAX_SERIAL_PATH_BYTES: usize = 255;
@@ -77,6 +78,10 @@ pub enum BacnetPortConfigError {
     InvalidMaxMaster,
     StationMacAboveMaxMaster,
     InvalidMaxInfoFrames,
+    EmptyPortSet,
+    PortNetworkMismatch,
+    DuplicatePortId,
+    DuplicateNetworkNumber,
 }
 
 fn valid_identity(value: &str) -> bool {
@@ -107,6 +112,38 @@ impl BacnetNetworkPort {
             (BacnetPortTransport::Mstp, Some(config)) => validate_mstp_config(config),
         }
     }
+}
+
+/// Validate the complete port collection owned by one BACnet Network.
+///
+/// Port IDs and BACnet network numbers are unique within the network. Every
+/// port must point back to the same canonical Network identity. This keeps
+/// routing and discovery scoped to a port without creating transport-specific
+/// Device or Point managers.
+pub fn validate_bacnet_port_set(
+    ports: &[BacnetNetworkPort],
+) -> Result<(), BacnetPortConfigError> {
+    if ports.is_empty() {
+        return Err(BacnetPortConfigError::EmptyPortSet);
+    }
+
+    let network_id = ports[0].identity.network_id.as_str();
+    let mut port_ids = BTreeSet::new();
+    let mut network_numbers = BTreeSet::new();
+
+    for port in ports {
+        port.validate()?;
+        if port.identity.network_id != network_id {
+            return Err(BacnetPortConfigError::PortNetworkMismatch);
+        }
+        if !port_ids.insert(port.identity.port_id.as_str()) {
+            return Err(BacnetPortConfigError::DuplicatePortId);
+        }
+        if !network_numbers.insert(port.identity.network_number) {
+            return Err(BacnetPortConfigError::DuplicateNetworkNumber);
+        }
+    }
+    Ok(())
 }
 
 fn validate_mstp_config(config: &MstpPortConfig) -> Result<(), BacnetPortConfigError> {
@@ -232,6 +269,49 @@ mod tests {
         assert_eq!(
             port.validate(),
             Err(BacnetPortConfigError::InvalidNetworkNumber)
+        );
+    }
+
+    #[test]
+    fn mixed_ip_and_mstp_ports_share_one_network_and_keep_distinct_ids() {
+        let mut ip = base(BacnetPortTransport::Ip, None);
+        ip.identity.port_id = "ip/uplink".into();
+        ip.identity.network_number = 100;
+        let mut mstp = base(BacnetPortTransport::Mstp, Some(valid_mstp()));
+        mstp.identity.port_id = "mstp/floor-1".into();
+        mstp.identity.network_number = 200;
+        assert!(validate_bacnet_port_set(&[ip, mstp]).is_ok());
+    }
+
+    #[test]
+    fn port_set_rejects_empty_sets_mixed_networks_and_duplicate_identity() {
+        assert_eq!(
+            validate_bacnet_port_set(&[]),
+            Err(BacnetPortConfigError::EmptyPortSet)
+        );
+
+        let mut ip = base(BacnetPortTransport::Ip, None);
+        ip.identity.port_id = "ip/uplink".into();
+        let mut mstp = base(BacnetPortTransport::Mstp, Some(valid_mstp()));
+        mstp.identity.network_id = "other-network".into();
+        mstp.identity.port_id = "mstp/floor-1".into();
+        assert_eq!(
+            validate_bacnet_port_set(&[ip.clone(), mstp]),
+            Err(BacnetPortConfigError::PortNetworkMismatch)
+        );
+
+        let mut duplicate_id = ip.clone();
+        duplicate_id.identity.network_number = 200;
+        assert_eq!(
+            validate_bacnet_port_set(&[ip.clone(), duplicate_id]),
+            Err(BacnetPortConfigError::DuplicatePortId)
+        );
+
+        let mut duplicate_network = ip.clone();
+        duplicate_network.identity.port_id = "ip/secondary".into();
+        assert_eq!(
+            validate_bacnet_port_set(&[ip, duplicate_network]),
+            Err(BacnetPortConfigError::DuplicateNetworkNumber)
         );
     }
 
