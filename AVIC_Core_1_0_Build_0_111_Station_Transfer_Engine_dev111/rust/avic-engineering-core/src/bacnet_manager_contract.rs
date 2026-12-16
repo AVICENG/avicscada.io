@@ -1540,10 +1540,10 @@ pub enum BacnetPointRpmFallbackReason {
 pub enum BacnetPointRpmDisposition {
     UseIndividualRequiredPropertyReads(BacnetPointRpmFallbackReason),
     PreserveRpmResults,
-    RetryRequiredPropertiesAfterPropertyListError,
+    RetryRequiredPropertiesAfterAllPropertyError,
 }
 
-pub const BACNET_PROPERTY_LIST: u32 = 8;
+pub const BACNET_PROPERTY_ALL: u32 = 8;
 
 /// Mirrors BBacnetDiscoverPointsJob.discoverProperties().
 pub fn point_discovery_rpm_disposition(
