@@ -1,5 +1,8 @@
 #include "bacnet_schedule_plan.h"
 
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <assert.h>
 #include <stdio.h>
 
