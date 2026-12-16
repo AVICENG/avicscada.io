@@ -514,6 +514,7 @@ mod tests {
             access: PointAccess::ReadOnly,
             owner: PointOwner::Virtual,
             quality_semantics: QualitySemantics::NotProvidedBySource,
+            bacnet_proxy: None,
         };
         let derived = Point {
             id: "calc.temp".into(),
@@ -532,6 +533,7 @@ mod tests {
                 port_id: "OUT".into(),
             },
             quality_semantics: QualitySemantics::NotProvidedBySource,
+            bacnet_proxy: None,
         };
         let station = StationDomainDocument {
             schema_version: STATION_MODEL_SCHEMA_VERSION,
