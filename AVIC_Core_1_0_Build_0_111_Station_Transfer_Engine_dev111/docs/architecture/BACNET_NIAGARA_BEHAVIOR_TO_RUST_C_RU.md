@@ -4,7 +4,7 @@
 
 Эталон: предоставленные Niagara 4.7 module XML `bacnet-rt`, `bacnet-wb`, `bacnet-ux` (версии в архиве 4.7.110.26/4.7.110.32). XML подтверждает типы, слои, менеджеры, владельцев менеджеров и разделение runtime/Workbench/UX. Он не является разрешением переносить Niagara Java runtime или создавать Java-совместимую среду. AVIC реализует независимые Rust-контракты и C protocol workers.
 
-В доступных индексированных материалах сейчас подтверждены XML-фрагменты; байткод JAR/.class для проверки внутренней последовательности Java-методов этим документом не объявляется проверенным. Алгоритм, который нельзя доказать XML или уже проверенным BACnet behavior fixture, помечается как открытая сверка, а не как Niagara parity.
+Для этой итерации дополнительно распакованы и проверены bacnet-rt.jar и bacnet-wb.jar из пользовательского niagara.zip (42,7 MB). Сверены сигнатуры и bytecode методов BBacnetDiscoverDevicesJob, BBacnetDiscoverPointsJob, BBacnetDeviceManager, BacnetDeviceLearn, BBacnetPointManager, BBacnetMstpLinkLayer, BBacnetScheduleImportExt, BBacnetScheduleExport и BBacnetHistoryImport. Ниже разделены подтверждённые действия классов и ещё не перенесённые детали.
 
 ## Подтверждённая модель Niagara
 
@@ -41,6 +41,52 @@
 - `resolve_manager_port_dispatch()`: проверяет, что manager действительно зарегистрирован на Niagara-владельце и поддерживает операцию, затем связывает её с выбранным port/backend; например общий Device Manager + DiscoverDevices + MS/TP port → MS/TP C backend, IPC command kind остаётся `discover`.
 
 Это контракт выбора транспорта, а не утверждение о завершённом запуске MS/TP worker. Он ещё должен быть подключён к Station Model, Supervisor provisioning, IPC scope, API и HTML tree.
+
+## Результаты сверки JAR/.class: Device Discovery и Point Discovery
+
+### BBacnetDiscoverDevicesJob (bacnet-rt.jar)
+
+Подтверждено байткодом run(), receiveIAm() и addDevice():
+
+- Job должен запускаться через BacnetNetwork.submitDeviceManagerJob(); прямой запуск без network context завершается ошибкой.
+- На время discovery регистрируется IAmListener.
+- Для режима all-networks отправляется global-broadcast Who-Is; при заданном диапазоне Device Instance Who-Is включает inclusive low/high.
+- Для выбранных network numbers отправляется Who-Is по каждому выбранному network; входящий I-Am повторно фильтруется одновременно по Device Instance и network number.
+- При принятом I-Am Niagara находит NetworkPort по BACnet network number и определяет тип link address из реального link layer (IP/Ethernet/MS/TP). Выбор транспорта — свойство порта, а не отдельного Device Manager.
+- Во время сбора I-Am дубликат определяется по Device Instance; повторный ответ помечается duplicate. Learn table отдельно показывает network и address, поэтому AVIC сохраняет оба значения и не сливает адреса без диагностики.
+- После сбора discovery читает метаданные устройства отдельными свойствами: object name, vendor/model, vendor id, max APDU, segmentation, object-list size, character set, firmware revision и application software version. Ошибки чтения не превращаются в выдуманные значения.
+- BacnetDeviceLearn предоставляет таблицу кандидатов и match/existing checks; discovery не равен автоматическому принятию в Station.
+
+AVIC: Rust BacnetDeviceDiscoveryFilter реализует all-networks/selected-networks и inclusive instance range; C worker выполняет Who-Is/I-Am и чтение свойств; Supervisor инжектирует network_id/port_id/generation; Rust сохраняет duplicate/address evidence и управляет отдельным Accept.
+
+### BBacnetDiscoverPointsJob (bacnet-rt.jar)
+
+Подтверждено байткодом discoverProperties(), doDiscoverFacets() и doCheckForPriorityArray():
+
+- Перед чтением свойств проверяется ReadPropertyMultiple в Protocol Services Supported.
+- Если RPM не поддерживается, RPM завершается исключением, ответ отсутствует или ответ содержит error для required property list, Niagara переходит к чтению required properties по отдельности.
+- При успешном RPM результаты обрабатываются по каждому property: ошибки доступа представлены в Learn result как error/status, а не как валидное значение.
+- Facets вычисляются через BACnet property metadata; если PropertyInfo.facetControl равно no, facet не назначается.
+- Отдельная проверка Priority_Array запускается для output object types; точный перечень необходимо зафиксировать после сверки enum constants, не выводить writable из одного наличия объекта.
+- Array properties раскрываются в дочерние элементы с индексом; type/shape/metadata должны сохраняться в Point binding.
+
+AVIC уже имеет C RPM plan, typed codec и Rust property metadata. Нужно проверить fallback не только при неподдерживаемом RPM, но и при error/null/partial result; сохранять property-level error и array-index semantics.
+
+### BBacnetMstpLinkLayer (bacnet-rt.jar)
+
+.class подтверждает свойства portName, mstpTrunk, baudRate, mstpAddress, maxMaster, maxInfoFrames, supportExtendedFrames, usageTimeout и lifecycle started/stopped/linkCommStart/linkCommStop. Класс использует Niagara platform MSTP service и listener callback receiveFrame. MS/TP — link-layer backend внутри BACnet stack/network. AVIC реализует настройки и lifecycle в C/HAL + Rust Supervisor, не создаёт MS/TP Device/Point managers.
+
+### Менеджеры Workbench (bacnet-wb.jar)
+
+BBacnetDeviceManager наследует общий BDeviceManager и создаёт Model/Controller/Learn/State; BBacnetPointManager наследует общий BPointManager. Это подтверждает единый manager lifecycle с BACnet-специфичными таблицами и контроллерами, а не отдельную страницу discovery или отдельные managers для IP/MS/TP.
+
+### Что ещё требует bytecode-level сверки
+
+- Полный набор BBacnetDiscoverPointsJob array/constructed/choice branches и правила facets для каждого ASN type.
+- Точные state transitions, retry/timeout и table columns BBacnetDeviceManager / BBacnetPointManager.
+- Schedule import/export constructed-value semantics (Weekly_Schedule, Exception_Schedule, TimeValue, SpecialEvent, CalendarEntry) и revision gates.
+- TrendLog/TrendLogMultiple ReadRange pagination, rollover, timestamp/status interpretation.
+- Полный MS/TP frame timing/CRC and platform-service contract.
 
 ## Поведенческие сценарии, обязательные для parity
 
