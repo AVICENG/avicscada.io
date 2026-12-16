@@ -105,6 +105,8 @@ static uint32_t rpm_device_instance;
 static rpm_expected_result_t rpm_expected[BACNET_RPM_MAX_VALUES];
 static unsigned rpm_expected_count, rpm_result_count, rpm_next_expected_index;
 static unsigned rpm_error_class, rpm_error_code, rpm_abort_reason, rpm_reject_reason;
+static int rpm_last_state;
+static unsigned rpm_last_error_class, rpm_last_error_code, rpm_last_abort_reason, rpm_last_reject_reason;
 static int rpm_all_mode, rpm_all_saw_all;
 static uint32_t rpm_all_object_type, rpm_all_object_instance;
 static json_t *rpm_all_results;
@@ -484,6 +486,8 @@ static void rpm_property_callback(uint32_t device_id, BACNET_READ_PROPERTY_DATA 
         rpm_state = -1;
         return;
     }
+    json_object_set_new(record, "application_data_length",
+        json_integer(data->application_data_len > 0 ? data->application_data_len : 0));
     if (data->error_class == ERROR_CLASS_PROPERTY &&
         data->error_code == ERROR_CODE_SUCCESS &&
         data->application_data && data->application_data_len > 0) {
@@ -864,6 +868,8 @@ static json_t *read_object_values_rpm_group(
     rpm_device_instance = entry->device_instance;
     rpm_target = entry->source;
     rpm_error_class = rpm_error_code = rpm_abort_reason = rpm_reject_reason = 0u;
+    rpm_last_state = 0;
+    rpm_last_error_class = rpm_last_error_code = rpm_last_abort_reason = rpm_last_reject_reason = 0u;
 
     size_t property_offset = 0u;
     unsigned expected_offset = 0u;
@@ -991,6 +997,11 @@ static json_t *read_object_values_rpm_group(
             }
         }
     }
+    rpm_last_state = rpm_state;
+    rpm_last_error_class = rpm_error_class;
+    rpm_last_error_code = rpm_error_code;
+    rpm_last_abort_reason = rpm_abort_reason;
+    rpm_last_reject_reason = rpm_reject_reason;
     if (rpm_invoke_id && !tsm_invoke_id_free(rpm_invoke_id))
         tsm_free_invoke_id(rpm_invoke_id);
     rpm_invoke_id = 0u;
@@ -1802,12 +1813,12 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
             (unsigned)count, (unsigned)timeout_value, 3);
         if (!rows) {
             json_t *failure = json_pack("{s:s,s:i,s:i,s:i}",
-                "code", rpm_state == -4 ? "BACNET_REJECT" :
-                    (rpm_state == -2 ? "BACNET_ERROR" :
-                    (rpm_state == -3 ? "BACNET_ABORT" : "RPM_BATCH_FAILED")),
-                "reject_reason", (int)rpm_reject_reason,
-                "error_class", (int)rpm_error_class,
-                "error_code", (int)rpm_error_code);
+                "code", rpm_last_state == -4 ? "BACNET_REJECT" :
+                    (rpm_last_state == -2 ? "BACNET_ERROR" :
+                    (rpm_last_state == -3 ? "BACNET_ABORT" : "RPM_BATCH_FAILED")),
+                "reject_reason", (int)rpm_last_reject_reason,
+                "error_class", (int)rpm_last_error_class,
+                "error_code", (int)rpm_last_error_code);
             *kind = "poll_batch_error";
             return failure ? failure : error_payload("RPM_BATCH_FAILED",
                 "ReadPropertyMultiple did not return a valid PollList response");
@@ -1841,7 +1852,10 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
             if (json_is_string(rpm_status) &&
                 strcmp(json_string_value(rpm_status), "success") == 0 && rpm_value) {
                 typed = json_deep_copy(rpm_value);
-                raw_length = 1u; /* RPM callback already validated non-empty application data. */
+                json_t *length_json = json_object_get(rpm_row, "application_data_length");
+                raw_length = json_is_integer(length_json) &&
+                    json_integer_value(length_json) > 0
+                    ? (unsigned)json_integer_value(length_json) : 0u;
                 if (!typed) status = "decode_error";
             } else {
                 status = "property_error";
