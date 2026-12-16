@@ -2669,6 +2669,26 @@ mod niagara_poll_scheduler_contract_tests {
     }
 
     #[test]
+    fn bucket_spacing_uses_previous_poll_duration_and_round_robins_lists() {
+        let mut scheduler = NiagaraPollScheduler::default();
+        scheduler.replace_bucket(
+            NiagaraPollFrequency::Fast,
+            vec![list(1, 1, "first"), list(2, 1, "second")],
+        );
+        let first = scheduler.poll_due(0);
+        assert_eq!(first[0].1.device_instance, 1);
+        scheduler.record_poll_duration(NiagaraPollFrequency::Fast, 100);
+
+        let second = scheduler.poll_due(500);
+        assert_eq!(second[0].1.device_instance, 2);
+        scheduler.record_poll_duration(NiagaraPollFrequency::Fast, 50);
+
+        assert!(scheduler.poll_due(899).is_empty());
+        let third = scheduler.poll_due(900);
+        assert_eq!(third[0].1.device_instance, 1);
+    }
+
+    #[test]
     fn failed_batch_splits_after_first_failure_by_default() {
         let batch = NiagaraPollList {
             device_instance: 22,
