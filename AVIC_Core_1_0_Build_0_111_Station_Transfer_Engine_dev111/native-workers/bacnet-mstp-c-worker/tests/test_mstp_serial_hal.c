@@ -1,33 +1,41 @@
 #include "mstp_serial_hal.h"
 #include <stdint.h>
+#include <stdio.h>
+
+#define CHECK_STATUS(label, actual, expected) do { \
+    avic_mstp_serial_status observed = (actual); \
+    if (observed != (expected)) { \
+        (void)fprintf(stderr, "%s: expected %d, got %d (%s)\\n", \
+                      (label), (int)(expected), (int)observed, \
+                      avic_mstp_serial_status_string(observed)); \
+        return __LINE__; \
+    } \
+} while (0)
 
 int main(void)
 {
-    avic_mstp_config config = {0};
     size_t count = 99u;
     uint8_t byte = 0u;
 
-    if (avic_mstp_serial_configure_inherited((intptr_t)-1, &config) !=
-        AVIC_MSTP_SERIAL_INVALID_ARGUMENT) {
-        return 1;
-    }
-    if (avic_mstp_serial_read((intptr_t)-1, &byte, 1u, &count) !=
-        AVIC_MSTP_SERIAL_INVALID_HANDLE) {
-        return 2;
-    }
+    CHECK_STATUS("null config",
+                 avic_mstp_serial_configure_inherited((intptr_t)-1, NULL),
+                 AVIC_MSTP_SERIAL_INVALID_ARGUMENT);
+    CHECK_STATUS("read invalid handle",
+                 avic_mstp_serial_read((intptr_t)-1, &byte, 1u, &count),
+                 AVIC_MSTP_SERIAL_INVALID_HANDLE);
     if (count != 0u) {
-        return 3;
+        (void)fprintf(stderr, "read must clear byte count, got %zu\\n", count);
+        return __LINE__;
     }
-    if (avic_mstp_serial_write((intptr_t)-1, &byte, 1u, &count) !=
-        AVIC_MSTP_SERIAL_INVALID_HANDLE) {
-        return 4;
-    }
-    if (avic_mstp_serial_drain((intptr_t)-1) !=
-        AVIC_MSTP_SERIAL_INVALID_HANDLE) {
-        return 5;
-    }
+    CHECK_STATUS("write invalid handle",
+                 avic_mstp_serial_write((intptr_t)-1, &byte, 1u, &count),
+                 AVIC_MSTP_SERIAL_INVALID_HANDLE);
+    CHECK_STATUS("drain invalid handle",
+                 avic_mstp_serial_drain((intptr_t)-1),
+                 AVIC_MSTP_SERIAL_INVALID_HANDLE);
     if (avic_mstp_serial_status_string(AVIC_MSTP_SERIAL_OK)[0] != 'o') {
-        return 6;
+        (void)fprintf(stderr, "OK status string is invalid\\n");
+        return __LINE__;
     }
     return 0;
 }
