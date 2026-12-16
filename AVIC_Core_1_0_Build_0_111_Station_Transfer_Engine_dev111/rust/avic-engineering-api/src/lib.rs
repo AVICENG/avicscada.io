@@ -3953,6 +3953,7 @@ mod tests {
                                 access: PointAccess::ReadOnly,
                                 owner: PointOwner::Virtual,
                                 quality_semantics: QualitySemantics::NotProvidedBySource,
+                                bacnet_proxy: None,
                             }],
                         }],
                         discovery_inbox: vec![],
