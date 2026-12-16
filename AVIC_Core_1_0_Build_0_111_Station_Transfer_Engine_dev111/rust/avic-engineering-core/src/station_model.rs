@@ -472,16 +472,15 @@ pub fn validate_station_document(
                     });
                 }
                 validate_transport(&driver.transport, &driver.id)?;
-                if !driver.bacnet_ports.is_empty() {
-                    if manifest.protocol.0 != "bacnet"
+                if !driver.bacnet_ports.is_empty()
+                    && (manifest.protocol.0 != "bacnet"
                         || driver
                             .bacnet_ports
                             .iter()
                             .any(|port| port.identity.network_id != network.id)
-                        || validate_bacnet_port_set(&driver.bacnet_ports).is_err()
-                    {
-                        return Err(StationModelError::InvalidBacnetPortSet(driver.id.clone()));
-                    }
+                        || validate_bacnet_port_set(&driver.bacnet_ports).is_err())
+                {
+                    return Err(StationModelError::InvalidBacnetPortSet(driver.id.clone()));
                 }
                 let mut addresses = BTreeSet::new();
                 for device in &driver.devices {
