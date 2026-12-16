@@ -1475,25 +1475,30 @@ async fn import_bacnet_history(
             None,
             1,
         );
-        let reference_time = if let Some(explicit) = request.reference_time {
-            explicit.to_json()
-        } else if let Some((_, previous)) = previous_records.first() {
-            serde_json::json!({
-                "year": previous.timestamp.get("year").and_then(serde_json::Value::as_u64).ok_or(ApiError::Unavailable)?,
-                "month": previous.timestamp.get("month").and_then(serde_json::Value::as_u64).ok_or(ApiError::Unavailable)?,
-                "day": previous.timestamp.get("day").and_then(serde_json::Value::as_u64).ok_or(ApiError::Unavailable)?,
-                "hour": previous.timestamp.get("hour").and_then(serde_json::Value::as_u64).ok_or(ApiError::Unavailable)?,
-                "minute": previous.timestamp.get("minute").and_then(serde_json::Value::as_u64).ok_or(ApiError::Unavailable)?,
-                "second": previous.timestamp.get("second").and_then(serde_json::Value::as_u64).ok_or(ApiError::Unavailable)?,
-                "hundredths": previous.timestamp.get("hundredths").and_then(serde_json::Value::as_u64).ok_or(ApiError::Unavailable)?
-            })
-        } else {
-            // Niagara BAbstractBacnetHistory initializes ReferenceTime to UTC epoch.
-            serde_json::json!({
-                "year": 1970, "month": 1, "day": 1,
-                "hour": 0, "minute": 0, "second": 0, "hundredths": 0
-            })
-        };
+        let archived_reference_time = previous_records.first().and_then(|(_, previous)| {
+            let timestamp = &previous.timestamp;
+            let value = BacnetHistoryReferenceTime {
+                year: u16::try_from(timestamp.get("year")?.as_u64()?).ok()?,
+                month: u8::try_from(timestamp.get("month")?.as_u64()?).ok()?,
+                day: u8::try_from(timestamp.get("day")?.as_u64()?).ok()?,
+                hour: u8::try_from(timestamp.get("hour")?.as_u64()?).ok()?,
+                minute: u8::try_from(timestamp.get("minute")?.as_u64()?).ok()?,
+                second: u8::try_from(timestamp.get("second")?.as_u64()?).ok()?,
+                hundredths: u8::try_from(timestamp.get("hundredths")?.as_u64()?).ok()?,
+            };
+            value.is_valid().then_some(value)
+        });
+        let reference_time = request
+            .reference_time
+            .or(archived_reference_time)
+            .map(BacnetHistoryReferenceTime::to_json)
+            .unwrap_or_else(|| {
+                // Niagara BAbstractBacnetHistory initializes ReferenceTime to UTC epoch.
+                serde_json::json!({
+                    "year": 1970, "month": 1, "day": 1,
+                    "hour": 0, "minute": 0, "second": 0, "hundredths": 0
+                })
+            });
         let initial_mode = request.range_mode.as_deref().unwrap_or("sequence");
         let mut result = request_supervisor_bacnet_point_command(
             client.clone(),
@@ -3006,7 +3011,7 @@ mod tests {
         assert_eq!(parsed.first_sequence, 100);
         assert_eq!(parsed.count, 10);
         assert_eq!(parsed.range_mode, None);
-        assert_eq!(parsed.reference_time, None);
+        assert!(parsed.reference_time.is_none());
 
         let time_request = serde_json::json!({
             "device_instance": 123,
