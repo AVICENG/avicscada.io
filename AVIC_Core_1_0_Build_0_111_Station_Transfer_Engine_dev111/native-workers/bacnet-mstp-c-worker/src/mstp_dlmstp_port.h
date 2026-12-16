@@ -1,0 +1,51 @@
+#ifndef AVIC_MSTP_DLMSTP_PORT_H
+#define AVIC_MSTP_DLMSTP_PORT_H
+
+#include "mstp_config.h"
+#include "mstp_serial_hal.h"
+#include "bacnet/bacaddr.h"
+#include "bacnet/npdu.h"
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct avic_mstp_dlmstp_port avic_mstp_dlmstp_port;
+
+/* One MS/TP link per worker process, matching the upstream dlmstp singleton.
+ * The serial handle remains owned by the Rust Supervisor and is never closed here. */
+avic_mstp_serial_status avic_mstp_dlmstp_port_start(
+    avic_mstp_dlmstp_port *session,
+    intptr_t inherited_handle,
+    const avic_mstp_config *config);
+
+/* Call from a monotonic service loop at least every 1 ms (<=5 ms jitter).
+ * Returns one decoded BACnet NPDU length, or zero when no NPDU is ready. */
+uint16_t avic_mstp_dlmstp_port_poll(
+    avic_mstp_dlmstp_port *session,
+    BACNET_ADDRESS *source,
+    uint8_t *npdu,
+    uint16_t capacity);
+
+int avic_mstp_dlmstp_port_send(
+    avic_mstp_dlmstp_port *session,
+    const BACNET_ADDRESS *destination,
+    BACNET_NPDU_DATA *npdu_data,
+    uint8_t *npdu,
+    unsigned npdu_length);
+
+/* Reconfigure the active session without changing physical-port identity. */
+avic_mstp_serial_status avic_mstp_dlmstp_port_reconfigure(
+    avic_mstp_dlmstp_port *session,
+    const avic_mstp_config *config);
+
+/* Invalidates the stack session; does not close/release Supervisor's handle. */
+void avic_mstp_dlmstp_port_stop(avic_mstp_dlmstp_port *session);
+bool avic_mstp_dlmstp_port_faulted(const avic_mstp_dlmstp_port *session);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
