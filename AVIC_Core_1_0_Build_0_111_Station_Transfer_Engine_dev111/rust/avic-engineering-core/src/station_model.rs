@@ -650,7 +650,7 @@ pub fn validate_station_document(
                 let (_, _, device) = device_index
                     .get(device_id.as_str())
                     .copied()
-                    .ok_or_else(|| StationModelError::InvalidBacnetProxyExt(point.id.clone()))?;
+                    .ok_or_else(|| StationModelError::UnknownPointDevice(device_id.clone()))?;
                 if device
                     .protocol_address
                     .strip_prefix("device:")
