@@ -1,0 +1,104 @@
+# BACnet Niagara Schedule и TrendLog: bytecode сверка
+
+Статус: классы из `bacnet-rt.jar` декомпилированы через `javap -p -c`; Rust contracts добавлены. Текущий HEAD пока не имеет подтверждённых CI runs.
+
+## Schedule discovery
+
+Проверенные классы:
+- `BBacnetDiscoverSchedulesJob`
+- `BBacnetScheduleImportExt`
+- `BBacnetScheduleExport`
+- `ScheduleSupport0`
+- `ScheduleSupport4`
+
+### Discovery scope и свойства
+
+- Discovery принимает только BACnet object types 17 (Schedule) и 6 (Calendar).
+- Calendar запрашивает только Description (28).
+- Schedule до protocol revision 4 запрашивает Present_Value (85), List_Of_Object_Property_References (54), Description (28).
+- Schedule revision 4+ запрашивает Schedule_Default (174), Present_Value (85), List_Of_Object_Property_References (54), Description (28).
+- Для discovery row сохраняются object name, object identifier, Schedule data type, schedule type и Description.
+
+### Schedule type inference
+
+- Calendar напрямую классифицируется как Calendar Schedule.
+- Для Schedule сначала анализируется Schedule_Default (174), если revision >= 4.
+- Затем Present_Value (85).
+- Затем List_Of_Object_Property_References (54): ссылки обходятся до первой ссылки, по которой удаётся определить тип.
+- Если эти источники не определили тип, Niagara читает Weekly_Schedule (123) по индексам 1..7 и пытается разобрать расписание через ScheduleSupport0.
+- Для ASN decoded values Niagara разворачивает BBacnetAny; null даёт отсутствие типа; BBacnetListOf перебирает DeviceObjectPropertyReference.
+- ASN mapping: Boolean (1) → Boolean Schedule; Real/Double (4/5) → Numeric Schedule; Unsigned/Integer/Enumerated (2/3/9) → Enum Schedule; прочие поддержанные значения → String Schedule.
+- Если определить тип не удалось, Niagara сообщает об ошибке и по умолчанию создаёт String Schedule.
+
+### Schedule import/export boundary
+
+`BBacnetScheduleImportExt` наследует стандартный Niagara Schedule Import extension и добавляет BACnet object ID и priority-for-writing. `BBacnetScheduleExport` имеет отдельные действия Read From Device, Read Change Type Parameters и Change Type, а также поля skipWrites, writeEnumAs и outOfService. Физические записи AVIC не должны включаться только на основании этих UI полей: они требуют Rust Command Engine authority, LEASE/ARB/VALID, audit и readback.
+
+## TrendLog discovery
+
+Проверенный класс: `BBacnetDiscoverTrendLogsJob`.
+
+- Discovery scope: TrendLog object type 20 и TrendLogMultiple object type 27.
+- Discovery property list: Log_DeviceObject_Property (132) и Description (28).
+- Если reference (132) указывает на конкретный объект и Present_Value (85), Niagara сначала использует object-type heuristic:
+  - object types 0, 1, 2 → Numeric;
+  - object types 3, 4, 5 → Boolean;
+  - object types 13, 14, 19 → Enum.
+- Wildcard object instance 4194303 не считается конкретной ссылкой.
+- Если heuristic не сработал, Niagara пробует определить тип по фактическим log records через `BacnetTrendLogUtil.findHistoryTypeByRecords`.
+- Последний fallback — ASN type referenced PropertyInfo; unknown/missing metadata приводит к String.
+- ASN category mapping: 1 Boolean; 2/3/9 Enum; 4/5 Numeric; 6..8 и 10..12 String; 0 — нет определённого типа.
+
+## TrendLog History Import
+
+Проверенные классы:
+- `BBacnetHistoryImport`
+- `BAbstractBacnetHistory`
+- `BacnetTrendLogUtil`
+
+### Initial ReadRange selection
+
+- ReadRange property: Log_Buffer (131); array index = -1 (whole property).
+- По умолчанию max records per request = 10, если configured value = 0.
+- Если пользователь включил alwaysRequestByReferenceTime, Niagara использует внутренний range type 7.
+- Для protocol revision ниже 3 Niagara использует внутренний range type 4.
+- Для revision 3+ по умолчанию используется range type 6 (sequence number).
+- Если sequence request получает RejectException reason 6 (unrecognized service), Niagara включает alwaysRequestByReferenceTime и повторяет запрос с range type 7.
+- Null response, повторившийся ответ, отсутствие item data или пустой buffer завершает текущий импорт.
+
+### Circular sequence selection
+
+`BAbstractBacnetHistory.determineNextIndex()` читает:
+- Total_Record_Count (145);
+- Record_Count (141).
+
+Если Record_Count равен нулю или last processed sequence совпадает с Total_Record_Count, новых записей нет. Иначе Niagara начинает с lastSequence + 1, учитывая wrap на `BacnetTrendLogUtil.MAX_SEQ_NUM = 4294967295` и oldest sequence в кольцевом буфере. `incrementSequenceNumber` всегда пропускает sequence 0 и возвращает 1 после максимума.
+
+### Page progression and archive
+
+- После ReadRange Niagara разбирает BACnet LogRecord entries.
+- Если FirstSequenceNumber не задан (-1), начальная последовательность выводится из last processed sequence.
+- LastSequenceNumberProcessed обновляется на first sequence + количество возвращённых записей - 1.
+- Каждый LogRecord преобразуется в Niagara history record, корректируется timestamp по timezone history device extension и append-ится в HistorySpace.
+- Ошибка преобразования/append отдельной записи логируется как Ignore trend record; общая ошибка ReadRange превращается в ArchiveException.
+- Следующая страница запрашивается, если MoreItems=true или IncludesLastItem=false; следующий sequence вычисляется через Niagara sequence increment.
+
+## AVIC native contracts added
+
+В `avic-engineering-core/src/bacnet_manager_contract.rs` добавлены:
+- TrendLog category resolution с Niagara object-type heuristic и fallback order;
+- circular buffer next-sequence calculation на основе Total_Record_Count / Record_Count;
+- ReadRange initial plan (range types 4/6/7, default batch size 10);
+- fallback только для RejectException reason 6 из sequence mode в reference-time mode.
+
+Это Rust contracts, а не утверждение о полной end-to-end интеграции. C Worker текущей ветки реализует ReadRange-by-sequence; reference-time fallback и protocol revision <3 range mode ещё нужно провести через C IPC/API и simulator. Schedule Import C decoding/promotion также остаётся отдельным gap.
+
+## Обязательная валидация
+
+- `cargo fmt --check`, `cargo test`, clippy;
+- Linux и Windows CI;
+- simulator tests для Schedule revision 3/4, Calendar, Schedule_Default, Present_Value, List_Of_Object_Property_References, Weekly_Schedule fallback;
+- TrendLog/TrendLogMultiple sequence, circular wrap, RejectException 6 → reference-time fallback, timezone correction и mixed LogRecord types;
+- hardware acceptance на реальном BACnet устройстве.
+
+До прохождения этих проверок статус Niagara BACnet parity остаётся неполным.
