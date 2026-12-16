@@ -27,6 +27,7 @@
 #include "bacnet/rp.h"
 #include "bacnet/rpm.h"
 #include "bacnet/readrange.h"
+#include "bacnet/datetime.h"
 #include "bacnet/baclog.h"
 #include "bacnet/apdu.h"
 #include "bacnet/basic/binding/address.h"
@@ -2237,6 +2238,36 @@ static json_t *history_record_json(const BACNET_LOG_RECORD *record,
     return result;
 }
 
+static int parse_history_reference_time(json_t *value, BACNET_DATE_TIME *out)
+{
+    static const char *const allowed[] = {
+        "year", "month", "day", "hour", "minute", "second", "hundredths"
+    };
+    json_int_t year, month, day, hour, minute, second, hundredths;
+    if (!out || !object_has_only_keys(value, allowed,
+            sizeof(allowed) / sizeof(allowed[0])) ||
+        !intval(value, "year", &year) ||
+        !intval(value, "month", &month) ||
+        !intval(value, "day", &day) ||
+        !intval(value, "hour", &hour) ||
+        !intval(value, "minute", &minute) ||
+        !intval(value, "second", &second) ||
+        !intval(value, "hundredths", &hundredths) ||
+        year < 1900 || year > 2155 ||
+        month < 1 || month > 12 ||
+        day < 1 || day > 31 ||
+        hour < 0 || hour > 23 ||
+        minute < 0 || minute > 59 ||
+        second < 0 || second > 59 ||
+        hundredths < 0 || hundredths > 99) {
+        return 0;
+    }
+    datetime_set_values(out, (uint16_t)year, (uint8_t)month, (uint8_t)day,
+        (uint8_t)hour, (uint8_t)minute, (uint8_t)second,
+        (uint8_t)hundredths);
+    return datetime_is_valid(&out->date, &out->time) ? 1 : 0;
+}
+
 static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
 {
     const discovery_entry_t *entry = NULL;
@@ -2245,9 +2276,15 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
     json_int_t device_value, type_value, instance_value, first_value, count_value, timeout_value;
     static const char *const allowed[] = {
         "device_instance", "object_type", "object_instance",
-        "first_sequence", "count", "timeout_ms"
+        "first_sequence", "count", "timeout_ms", "range_mode", "reference_time"
     };
     json_t *error = NULL;
+    json_t *mode_json = json_object_get(payload, "range_mode");
+    json_t *reference_json = json_object_get(payload, "reference_time");
+    const char *range_mode = json_is_string(mode_json)
+        ? json_string_value(mode_json) : "sequence";
+    int by_reference_time = range_mode && strcmp(range_mode, "time") == 0;
+    BACNET_DATE_TIME reference_time = { 0 };
     if (!object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0])) ||
         !intval(payload, "device_instance", &device_value) ||
         !intval(payload, "object_type", &type_value) ||
@@ -2255,6 +2292,10 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
         !intval(payload, "first_sequence", &first_value) ||
         !intval(payload, "count", &count_value) ||
         !intval(payload, "timeout_ms", &timeout_value) ||
+        (range_mode && strcmp(range_mode, "sequence") != 0 && !by_reference_time) ||
+        (by_reference_time
+            ? !parse_history_reference_time(reference_json, &reference_time)
+            : reference_json != NULL) ||
         device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
         (type_value != 20 && type_value != 27) ||
         instance_value < 0 || instance_value > BACNET_MAX_INSTANCE ||
@@ -2264,7 +2305,7 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
         (unsigned)timeout_value != w->timeout_ms) {
         *kind = "history_read_error";
         return error_payload("INVALID_HISTORY_RANGE",
-            "ReadRange requires a TrendLog/TrendLogMultiple, sequence cursor, 1..512 records and configured timeout");
+            "ReadRange requires TrendLog/TrendLogMultiple, a valid sequence fallback cursor, a valid optional reference-time range, 1..512 records and configured timeout");
     }
 
     json_t *target_payload = json_pack("{s:I,s:i,s:I,s:i}",
@@ -2306,8 +2347,12 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
     request.object_instance = object_instance;
     request.object_property = PROP_LOG_BUFFER;
     request.array_index = BACNET_ARRAY_ALL;
-    request.RequestType = RR_BY_SEQUENCE;
-    request.Range.RefSeqNum = (uint32_t)first_value;
+    request.RequestType = by_reference_time ? RR_BY_TIME : RR_BY_SEQUENCE;
+    if (by_reference_time) {
+        request.Range.RefTime = reference_time;
+    } else {
+        request.Range.RefSeqNum = (uint32_t)first_value;
+    }
     request.Count = (int32_t)count_value;
     history_invoke_id = Send_ReadRange_Request(entry->device_instance, &request);
     if (!history_invoke_id) {
