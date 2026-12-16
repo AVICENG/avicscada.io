@@ -142,3 +142,8 @@ Rust `normalize_niagara_daily_schedule` и тесты добавлены для 
 Модуль реализует ту же нормализацию дневных переходов, что Rust contract, с typed values (Boolean/Numeric/Enum/String), stable sort по времени, default transitions, проверкой пересечений и ограничением 512 интервалов. CMake подключает модуль к worker target и добавляет отдельный CTest target `bacnet-schedule-plan`.
 
 Важно: planner пока не является ASN.1 Schedule encoder и ещё не вызывается из команды физического Schedule write. До появления полноценного encoder и command-authority path нельзя считать Schedule Export реализованным end-to-end.
+
+
+## ReadRange C callback correctness
+
+Проверка текущего C worker выявила отдельный дефект: handlers ReadRange были зарегистрированы, но `error_handler`, `abort_handler` и `reject_handler` не связывали ответы с активной history transaction. В результате RejectException 6 не доходил до результата `history_read_error`, и worker мог завершать запрос только по TSM timeout. Добавлена проверка `history_target + history_invoke_id + history_state == 0`, после чего сохраняются error class/code, abort reason или reject reason и завершается history state соответствующим кодом. Это обеспечивает передачу RejectException 6 в Rust, но автоматический повтор ReadRange по времени ещё не реализован.
