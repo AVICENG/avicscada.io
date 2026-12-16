@@ -179,6 +179,35 @@ pub struct Point {
     pub access: PointAccess,
     pub owner: PointOwner,
     pub quality_semantics: QualitySemantics,
+    /// BACnet ProxyExt binding. None for non-BACnet and virtual points.
+    #[serde(default)]
+    pub bacnet_proxy: Option<BacnetProxyExt>,
+}
+
+/// Native equivalent of Niagara BacnetProxyExt's protocol object/property
+/// binding. Runtime value and quality remain in Point Runtime, not here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetProxyExt {
+    pub device_instance: u32,
+    pub object_type: u32,
+    pub object_instance: u32,
+    pub property_id: u32,
+    /// None means BACNET_ARRAY_ALL; Some(0) is the array-length element.
+    pub array_index: Option<u32>,
+    /// BACnet command priority, 1..=16. Default for SCADA writes is 16.
+    pub write_priority: u8,
+}
+
+impl BacnetProxyExt {
+    pub fn is_valid(&self) -> bool {
+        self.device_instance <= 4_194_302
+            && self.object_type < 64
+            && self.object_instance <= 4_194_302
+            && self.property_id <= 4_194_303
+            && self.array_index.is_none_or(|index| index <= 4_194_303)
+            && (1..=16).contains(&self.write_priority)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -350,6 +379,7 @@ pub enum StationModelError {
     InvalidPointType(String),
     InvalidPointAccess(String),
     InvalidPointOwner(String),
+    InvalidBacnetProxyExt(String),
     UnknownPointNetwork(String),
     UnknownPointDriver(String),
     UnknownPointDevice(String),
@@ -582,6 +612,27 @@ pub fn validate_station_document(
             };
             if !access_valid {
                 return Err(StationModelError::InvalidPointAccess(point.id.clone()));
+            }
+            if let Some(proxy) = &point.bacnet_proxy {
+                if !proxy.is_valid() {
+                    return Err(StationModelError::InvalidBacnetProxyExt(point.id.clone()));
+                }
+                let PointOwner::Physical { driver_id, .. } = &point.owner else {
+                    return Err(StationModelError::InvalidBacnetProxyExt(point.id.clone()));
+                };
+                let driver_is_bacnet = station
+                    .networks
+                    .iter()
+                    .flat_map(|network| network.drivers.iter())
+                    .find(|driver| driver.id == *driver_id)
+                    .and_then(|driver| {
+                        driver_catalog
+                            .get(&(driver.manifest_id.as_str(), driver.manifest_version))
+                    })
+                    .is_some_and(|manifest| manifest.protocol.0 == "bacnet");
+                if !driver_is_bacnet {
+                    return Err(StationModelError::InvalidBacnetProxyExt(point.id.clone()));
+                }
             }
             match &point.owner {
                 PointOwner::Physical {
@@ -908,6 +959,14 @@ mod tests {
                             source_binding: "analog-input:1/present-value".into(),
                         },
                         quality_semantics: QualitySemantics::ReportedBySource,
+                        bacnet_proxy: Some(BacnetProxyExt {
+                            device_instance: 1001,
+                            object_type: 0,
+                            object_instance: 1,
+                            property_id: 85,
+                            array_index: None,
+                            write_priority: 16,
+                        }),
                     },
                     Point {
                         id: "point-virtual".into(),
@@ -922,6 +981,7 @@ mod tests {
                         access: PointAccess::ReadWrite,
                         owner: PointOwner::Virtual,
                         quality_semantics: QualitySemantics::NotProvidedBySource,
+                        bacnet_proxy: None,
                     },
                     Point {
                         id: "point-derived".into(),
@@ -940,11 +1000,52 @@ mod tests {
                             port_id: "out".into(),
                         },
                         quality_semantics: QualitySemantics::DerivedFromInputs,
+                        bacnet_proxy: None,
                     },
                 ],
             }],
             discovery_inbox: vec![],
         }
+    }
+
+    #[test]
+    fn bacnet_proxy_ext_is_typed_bounded_and_only_allowed_on_bacnet_physical_points() {
+        let mut document = fixture();
+        assert_eq!(validate_station_document(&document), Ok(()));
+        let proxy = document.stations[0].points[0]
+            .bacnet_proxy
+            .as_ref()
+            .unwrap();
+        assert_eq!(proxy.device_instance, 1001);
+        assert_eq!(proxy.object_type, 0);
+        assert_eq!(proxy.object_instance, 1);
+        assert_eq!(proxy.property_id, 85);
+        assert_eq!(proxy.write_priority, 16);
+
+        document.stations[0].points[0]
+            .bacnet_proxy
+            .as_mut()
+            .unwrap()
+            .write_priority = 17;
+        assert_eq!(
+            validate_station_document(&document),
+            Err(StationModelError::InvalidBacnetProxyExt("point-a".into()))
+        );
+
+        let mut virtual_document = fixture();
+        virtual_document.stations[0].points[1].bacnet_proxy =
+            Some(BacnetProxyExt {
+                device_instance: 1001,
+                object_type: 0,
+                object_instance: 1,
+                property_id: 85,
+                array_index: None,
+                write_priority: 16,
+            });
+        assert_eq!(
+            validate_station_document(&virtual_document),
+            Err(StationModelError::InvalidBacnetProxyExt("point-virtual".into()))
+        );
     }
 
     #[test]
