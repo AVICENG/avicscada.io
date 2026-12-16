@@ -3244,7 +3244,11 @@ mod tests {
                                     bacnet_proxy: None,
                                 },
                                 Point {
-                                    id: format!("{protocol}.point.40001"),
+                                    id: if protocol == "modbus" {
+                                        "modbus.holding.40001".into()
+                                    } else {
+                                        format!("{protocol}.point.40001")
+                                    },
                                     name: "Supply Air Temperature".into(),
                                     revision: 1,
                                     value_type: PointValueType {
@@ -3838,10 +3842,15 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let first: serde_json::Value =
-            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
-                .unwrap();
+        let first_status = response.status();
+        let first_body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(
+            first_status,
+            StatusCode::OK,
+            "History Import response: {}",
+            String::from_utf8_lossy(&first_body)
+        );
+        let first: serde_json::Value = serde_json::from_slice(&first_body).unwrap();
         assert_eq!(first["archive"]["appended_records"], 2);
         assert_eq!(first["archive"]["total_records"], 2);
         assert_eq!(first["archive"]["runtime_generation"], 41);
