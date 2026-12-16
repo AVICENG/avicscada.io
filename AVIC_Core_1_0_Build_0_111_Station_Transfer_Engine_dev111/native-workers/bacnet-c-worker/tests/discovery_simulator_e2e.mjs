@@ -426,10 +426,53 @@ try {
   }
   console.log("Niagara Trend Log ReadRange sequence validation: PASS (zero rejected)");
 
+  response = await request("read_history", {
+    device_instance: 123,
+    object_type: 20,
+    object_instance: 0,
+    first_sequence: 1,
+    count: 0,
+    timeout_ms: 10000
+  }, 13);
+  if (response.kind !== "history_read_error"
+      || response.payload?.code !== "INVALID_HISTORY_RANGE") {
+    throw new Error("Trend Log ReadRange accepted an empty record count: "
+      + JSON.stringify(response));
+  }
+
+  response = await request("read_history", {
+    device_instance: 123,
+    object_type: 20,
+    object_instance: 0,
+    first_sequence: 1,
+    count: 513,
+    timeout_ms: 10000
+  }, 14);
+  if (response.kind !== "history_read_error"
+      || response.payload?.code !== "INVALID_HISTORY_RANGE") {
+    throw new Error("Trend Log ReadRange accepted a count above the 512-record bound: "
+      + JSON.stringify(response));
+  }
+
+  response = await request("read_history", {
+    device_instance: 123,
+    object_type: selectedPoint.object_type,
+    object_instance: selectedPoint.object_instance,
+    first_sequence: 1,
+    count: 10,
+    timeout_ms: 10000
+  }, 15);
+  if (response.kind !== "history_read_error"
+      || response.payload?.code !== "INVALID_HISTORY_RANGE") {
+    throw new Error("Trend Log ReadRange accepted a non-TrendLog object: "
+      + JSON.stringify(response));
+  }
+  console.log("Niagara Trend Log ReadRange bounds: PASS (count 0/513 and non-TrendLog rejected)");
+
   response = await request("stop", {
     stop_version: 1,
     lifecycle_attempt_id: randomUUID()
-  }, 13);
+  }, 16);
   if (response.kind !== "stop_ack") throw new Error("Worker STOP acknowledgement failed");
   workerStopped = true;
   worker.stdin.end();
