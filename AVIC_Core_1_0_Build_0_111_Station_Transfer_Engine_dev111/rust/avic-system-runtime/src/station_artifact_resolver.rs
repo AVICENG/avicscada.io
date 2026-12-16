@@ -3168,6 +3168,39 @@ mod tests {
     }
 
     #[test]
+    fn manifest_parser_allows_same_object_tuple_on_distinct_bacnet_devices() {
+        let value = manifest(
+            "bacnet-ip",
+            json!([
+                {
+                    "device_instance": 2001,
+                    "object_type": 2,
+                    "object_instance": 1001,
+                    "property_id": 85,
+                    "point_id": "ahu1_supply_temp"
+                },
+                {
+                    "device_instance": 2002,
+                    "object_type": 2,
+                    "object_instance": 1001,
+                    "property_id": 85,
+                    "point_id": "ahu2_supply_temp"
+                }
+            ]),
+        );
+        let parsed = parse_and_validate_station_manifest_v1(
+            value.to_string().as_bytes(),
+            &scope(),
+            "bacnet-profile-v1",
+            12,
+        )
+        .unwrap();
+        assert_eq!(parsed.point_bindings.len(), 2);
+        assert_eq!(parsed.point_bindings[0]["device_instance"], 2001);
+        assert_eq!(parsed.point_bindings[1]["device_instance"], 2002);
+    }
+
+    #[test]
     fn manifest_parser_rejects_unknown_fields_and_wrong_schema_version() {
         let mut unknown = manifest(
             "modbus-tcp",
