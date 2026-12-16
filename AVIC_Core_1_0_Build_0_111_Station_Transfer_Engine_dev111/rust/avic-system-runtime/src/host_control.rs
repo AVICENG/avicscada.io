@@ -2482,7 +2482,11 @@ impl HostControlRequest {
                     Some(object_type),
                     Some(object_instance),
                 )?;
-                if property_id > 4_194_303 || array_index > u64::from(u32::MAX) {
+                if device_instance > 4_194_302
+                    || object_instance > 4_194_302
+                    || property_id > 4_194_303
+                    || array_index > u64::from(u32::MAX)
+                {
                     return Err(HostControlError::InvalidPayload);
                 }
                 HostControlOperation::ReadBacnetPoint {
