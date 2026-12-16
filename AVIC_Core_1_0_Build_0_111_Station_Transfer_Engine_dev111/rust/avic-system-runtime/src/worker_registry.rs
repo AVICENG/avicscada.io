@@ -238,7 +238,13 @@ impl PreparedWorkerInstance {
                         })
                         .transpose()?
                         .unwrap_or(u32::MAX as u64);
-                    (device_instance, object_type, object_instance, property_id, array_index)
+                    (
+                        device_instance,
+                        object_type,
+                        object_instance,
+                        property_id,
+                        array_index,
+                    )
                 };
                 if !tuples.insert(tuple) {
                     return Err(invalid("Data Plane point binding tuples must be unique"));
