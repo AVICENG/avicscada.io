@@ -471,7 +471,10 @@ pub fn validate_station_document(
                 validate_transport(&driver.transport, &driver.id)?;
                 if !driver.bacnet_ports.is_empty() {
                     if manifest.protocol.0 != "bacnet"
-                        || driver.bacnet_ports.iter().any(|port| port.identity.network_id != network.id)
+                        || driver
+                            .bacnet_ports
+                            .iter()
+                            .any(|port| port.identity.network_id != network.id)
                         || validate_bacnet_port_set(&driver.bacnet_ports).is_err()
                     {
                         return Err(StationModelError::InvalidBacnetPortSet(driver.id.clone()));
@@ -484,8 +487,15 @@ pub fn validate_station_document(
                         return Err(StationModelError::InvalidDeviceAddress(device.id.clone()));
                     }
                     if let Some(port_id) = device.port_id.as_deref() {
-                        if !driver.bacnet_ports.iter().any(|port| port.identity.port_id == port_id) {
-                            return Err(StationModelError::UnknownBacnetPort { entity_id: device.id.clone(), port_id: port_id.to_owned() });
+                        if !driver
+                            .bacnet_ports
+                            .iter()
+                            .any(|port| port.identity.port_id == port_id)
+                        {
+                            return Err(StationModelError::UnknownBacnetPort {
+                                entity_id: device.id.clone(),
+                                port_id: port_id.to_owned(),
+                            });
                         }
                     }
                     if !addresses.insert(device.protocol_address.as_str()) {
@@ -648,8 +658,15 @@ pub fn validate_station_document(
             ));
         }
         if let Some(port_id) = observation.port_id.as_deref() {
-            if !source_driver.bacnet_ports.iter().any(|port| port.identity.port_id == port_id) {
-                return Err(StationModelError::UnknownBacnetPort { entity_id: observation.id.clone(), port_id: port_id.to_owned() });
+            if !source_driver
+                .bacnet_ports
+                .iter()
+                .any(|port| port.identity.port_id == port_id)
+            {
+                    return Err(StationModelError::UnknownBacnetPort {
+                    entity_id: observation.id.clone(),
+                    port_id: port_id.to_owned(),
+                });
             }
         }
         let mut evidence_ids = BTreeSet::new();
@@ -1129,7 +1146,8 @@ mod tests {
                     station_mac: 10,
                     max_master: 127,
                     max_info_frames: 1,
-                    direction_control: crate::bacnet_port_contract::Rs485DirectionControl::KernelManaged,
+                    direction_control:
+                        crate::bacnet_port_contract::Rs485DirectionControl::KernelManaged,
                 }),
             },
         ];
