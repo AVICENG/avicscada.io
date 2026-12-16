@@ -3713,9 +3713,14 @@ mod tests {
                     let property_id = payload
                         .get("property_id")
                         .and_then(serde_json::Value::as_u64)
-                        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing property"))?;
+                        .ok_or_else(|| {
+                            io::Error::new(io::ErrorKind::InvalidData, "missing property")
+                        })?;
                     if property_id != 145 && property_id != 141 {
-                        return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected property"));
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "unexpected property",
+                        ));
                     }
                     serde_json::json!({
                         "property_id": property_id,
@@ -3727,14 +3732,21 @@ mod tests {
                     let first_sequence = payload
                         .get("first_sequence")
                         .and_then(serde_json::Value::as_u64)
-                        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing cursor"))?;
+                        .ok_or_else(|| {
+                            io::Error::new(io::ErrorKind::InvalidData, "missing cursor")
+                        })?;
                     if first_sequence != 1 {
-                        return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected history cursor"));
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "unexpected history cursor",
+                        ));
                     }
-                    let timestamp = |second| serde_json::json!({
-                        "year": 2026, "month": 12, "day": 16,
-                        "hour": 8, "minute": 0, "second": second, "hundredths": 0
-                    });
+                    let timestamp = |second| {
+                        serde_json::json!({
+                            "year": 2026, "month": 12, "day": 16,
+                            "hour": 8, "minute": 0, "second": second, "hundredths": 0
+                        })
+                    };
                     serde_json::json!({
                         "object_type": 20,
                         "object_instance": 7,
@@ -3756,7 +3768,12 @@ mod tests {
                         "includes_last_item": true
                     })
                 }
-                _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected operation")),
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "unexpected operation",
+                    ))
+                }
             };
             let request_id = request
                 .get("request_id")
@@ -3881,7 +3898,10 @@ mod tests {
                     == Some("read_bacnet_history")
             })
             .count();
-        assert_eq!(history_requests, 1, "restart must resume from the durable cursor");
+        assert_eq!(
+            history_requests, 1,
+            "restart must resume from the durable cursor"
+        );
     }
 
     fn authorized(router: Router) -> Router {
