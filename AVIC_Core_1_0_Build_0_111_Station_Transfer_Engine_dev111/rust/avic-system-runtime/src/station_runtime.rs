@@ -459,7 +459,11 @@ impl StationRuntime {
             return Err(StationFbdError::InvalidRuntimeState(self.state));
         }
         let mut due = Vec::new();
-        while let Some(list) = self.bacnet_poll_scheduler.pop_dibs() {
+        // Niagara BBacnetMultiPoll defaults maxDibsPolls to five per pass.
+        for _ in 0..5 {
+            let Some(list) = self.bacnet_poll_scheduler.pop_dibs() else {
+                break;
+            };
             due.push((None, list));
         }
         due.extend(
@@ -759,6 +763,7 @@ impl StationRuntime {
         self.points.clear();
         self.fbd_engine = None;
         self.fbd_scheduler = None;
+        self.bacnet_poll_scheduler = NiagaraPollScheduler::default();
         self.fbd_output_bindings.clear();
         // A new Artifact Generation must load its own signed dependency policy.
         self.startup_readiness = None;
