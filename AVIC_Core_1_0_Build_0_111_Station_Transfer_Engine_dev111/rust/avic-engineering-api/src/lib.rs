@@ -1651,17 +1651,17 @@ async fn import_bacnet_history(
                 .get("includes_last_item")
                 .and_then(serde_json::Value::as_bool)
                 .ok_or(ApiError::Unavailable)?;
-            let needs_more = more_items || !includes_last_item;
-            if worker_records.is_empty() || !needs_more {
+            let needs_more = bacnet_history_page_requires_next(
+                worker_records.len(),
+                more_items,
+                includes_last_item,
+            );
+            if !needs_more {
                 has_more_pages = false;
                 break;
             }
             if let Some(last_sequence) = page_last_sequence {
-                next_sequence = if last_sequence == u32::MAX {
-                    1
-                } else {
-                    last_sequence + 1
-                };
+                next_sequence = bacnet_history_next_sequence(last_sequence);
             } else {
                 has_more_pages = true;
                 break;
@@ -2442,6 +2442,22 @@ fn bacnet_history_reference_time_from_record(
     value.is_valid().then_some(value)
 }
 
+fn bacnet_history_page_requires_next(
+    record_count: usize,
+    more_items: bool,
+    includes_last_item: bool,
+) -> bool {
+    record_count > 0 && (more_items || !includes_last_item)
+}
+
+fn bacnet_history_next_sequence(last_sequence: u32) -> u32 {
+    if last_sequence == u32::MAX {
+        1
+    } else {
+        last_sequence + 1
+    }
+}
+
 fn bacnet_history_reject_requires_reference_time_fallback(result: &serde_json::Value) -> bool {
     result
         .get("result")
@@ -3151,6 +3167,16 @@ mod tests {
         let mut extra = request;
         extra["priority"] = serde_json::json!(8);
         assert!(serde_json::from_value::<BacnetHistoryImportCommand>(extra).is_err());
+    }
+
+    #[test]
+    fn bacnet_history_pagination_follows_niagara_result_flags_and_sequence_wrap() {
+        assert!(bacnet_history_page_requires_next(5, true, true));
+        assert!(bacnet_history_page_requires_next(5, false, false));
+        assert!(!bacnet_history_page_requires_next(5, false, true));
+        assert!(!bacnet_history_page_requires_next(0, true, false));
+        assert_eq!(bacnet_history_next_sequence(41), 42);
+        assert_eq!(bacnet_history_next_sequence(u32::MAX), 1);
     }
 
     #[test]
