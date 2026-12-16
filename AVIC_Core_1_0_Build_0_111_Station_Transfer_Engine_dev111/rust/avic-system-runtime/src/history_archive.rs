@@ -693,7 +693,7 @@ mod tests {
         )
         .unwrap();
         let original = record(17, 42);
-        assert_eq!(store.append_page(&[original.clone()]).unwrap(), 1);
+        assert_eq!(store.append_page(std::slice::from_ref(&original)).unwrap(), 1);
 
         let mut replay_after_restart = original.clone();
         replay_after_restart.runtime_generation = 10;
