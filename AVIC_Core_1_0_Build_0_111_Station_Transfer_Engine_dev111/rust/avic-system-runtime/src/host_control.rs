@@ -1607,6 +1607,18 @@ pub enum HostControlOperation {
         object_instance: u64,
         timeout_ms: u64,
     },
+    ReadBacnetPoint {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        device_instance: u64,
+        object_type: u64,
+        object_instance: u64,
+        property_id: u64,
+        array_index: u64,
+        timeout_ms: u64,
+    },
     DiscoverBacnetPointArrayElements {
         installation_id: String,
         project_id: String,
@@ -1814,6 +1826,18 @@ fn run_bacnet_point_worker_command(
     let binding = supervisor
         .runtime_binding(&worker_id)
         .map_err(|_| "driver_instance_runtime_binding_unavailable")?;
+    let expected_read = if expected_kind == "read_result" {
+        Some((
+            worker_payload.get("property_id").and_then(Value::as_u64)
+                .ok_or("bacnet_read_property_missing")?,
+            worker_payload.get("array_index").and_then(Value::as_u64)
+                .ok_or("bacnet_read_array_index_missing")?,
+            worker_payload.get("device_instance").and_then(Value::as_u64)
+                .ok_or("bacnet_read_device_missing")?,
+        ))
+    } else {
+        None
+    };
     let frame = supervisor
         .request_worker_command(
             &worker_id,
@@ -1829,6 +1853,27 @@ fn run_bacnet_point_worker_command(
     }
     let payload = response.payload;
     match expected_kind {
+        "read_result" => {
+            let (property_id, array_index, device_instance) =
+                expected_read.ok_or("bacnet_read_expectation_missing")?;
+            if payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
+                || payload.get("property_id").and_then(Value::as_u64) != Some(property_id)
+                || payload.get("array_index").and_then(Value::as_u64) != Some(array_index)
+                || payload.get("object_type").and_then(Value::as_u64).is_none()
+                || payload.get("object_instance").and_then(Value::as_u64).is_none()
+                || payload
+                    .get("application_data_length")
+                    .and_then(Value::as_u64)
+                    .is_none_or(|length| length == 0 || length > 65_535)
+                || payload.get("typed_value").is_none_or(|value| !value.is_object())
+                || !matches!(
+                    payload.get("telemetry_delivery").and_then(Value::as_str),
+                    Some("ingress_admitted" | "disabled" | "unmapped")
+                )
+            {
+                return Err("bacnet_read_result_invalid");
+            }
+        }
         "point_object_enumeration_result" => {
             let objects = payload.get("objects").and_then(Value::as_array);
             let names = payload.get("object_names").and_then(Value::as_array);
@@ -2384,6 +2429,70 @@ impl HostControlRequest {
                     object_type,
                     object_instance,
                     property_id,
+                    timeout_ms,
+                }
+            }
+            "read_bacnet_point"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 10
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "device_instance",
+                        "object_type",
+                        "object_instance",
+                        "property_id",
+                        "array_index",
+                        "timeout_ms",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let number = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_u64)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let device_instance = number("device_instance")?;
+                let object_type = number("object_type")?;
+                let object_instance = number("object_instance")?;
+                let property_id = number("property_id")?;
+                let array_index = number("array_index")?;
+                let timeout_ms = number("timeout_ms")?;
+                validate_bacnet_point_probe(
+                    device_instance,
+                    timeout_ms,
+                    Some(object_type),
+                    Some(object_instance),
+                )?;
+                if property_id > 4_194_303 || array_index > u64::from(u32::MAX) {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                HostControlOperation::ReadBacnetPoint {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    device_instance,
+                    object_type,
+                    object_instance,
+                    property_id,
+                    array_index,
                     timeout_ms,
                 }
             }
@@ -3059,6 +3168,45 @@ mod tests {
             }
         ));
 
+        let read_point = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "bacnet-point-read-01",
+            "operation": "read_bacnet_point",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-ip-main",
+                "device_instance": 123,
+                "object_type": 0,
+                "object_instance": 7,
+                "property_id": 85,
+                "array_index": u32::MAX,
+                "timeout_ms": 10000
+            }
+        });
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&read_point).unwrap())
+            .expect("bounded BACnet ProxyExt ReadProperty request");
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::ReadBacnetPoint {
+                device_instance: 123,
+                object_type: 0,
+                object_instance: 7,
+                property_id: 85,
+                array_index,
+                timeout_ms: 10000,
+                ..
+            } if array_index == u64::from(u32::MAX)
+        ));
+        let mut invalid_read = read_point;
+        invalid_read["payload"]["array_index"] = Value::from(u64::from(u32::MAX) + 1);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&invalid_read).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
         let array_elements = serde_json::json!({
             "contract": HOST_CONTROL_CONTRACT,
             "version": HOST_CONTROL_MUTATION_VERSION,
@@ -3616,6 +3764,31 @@ impl HostControlRequest {
                             "device_instance": device_instance,
                             "object_type": object_type,
                             "object_instance": object_instance,
+                            "timeout_ms": timeout_ms
+                        }),
+                        Some((object_type, object_instance)),
+                    )
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
+            HostControlOperation::ReadBacnetPoint {
+                installation_id, project_id, station_id, driver_instance_id,
+                device_instance, object_type, object_instance, property_id,
+                array_index, timeout_ms,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, _)) = instance_state.as_ref() {
+                    run_bacnet_point_worker_command(
+                        supervisor, table, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, "read", "read_result",
+                        serde_json::json!({
+                            "device_instance": device_instance,
+                            "object_type": object_type,
+                            "object_instance": object_instance,
+                            "property_id": property_id,
+                            "array_index": array_index,
                             "timeout_ms": timeout_ms
                         }),
                         Some((object_type, object_instance)),
