@@ -495,7 +495,7 @@ pub fn validate_station_document(
                             .iter()
                             .any(|port| port.identity.port_id == port_id)
                         {
-                        return Err(StationModelError::UnknownBacnetPort {
+                            return Err(StationModelError::UnknownBacnetPort {
                                 entity_id: device.id.clone(),
                                 port_id: port_id.to_owned(),
                             });
@@ -666,7 +666,7 @@ pub fn validate_station_document(
                 .iter()
                 .any(|port| port.identity.port_id == port_id)
             {
-                    return Err(StationModelError::UnknownBacnetPort {
+                return Err(StationModelError::UnknownBacnetPort {
                     entity_id: observation.id.clone(),
                     port_id: port_id.to_owned(),
                 });
