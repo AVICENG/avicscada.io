@@ -1527,7 +1527,7 @@ async fn import_bacnet_history(
         };
         // Niagara determineNextIndex() reads properties 145 and 141 only
         // for sequence mode; explicit/reference-time mode bypasses that path.
-        let (total_record_count, record_count) = if initial_mode == "sequence" {
+        let (mut total_record_count, mut record_count) = if initial_mode == "sequence" {
             (
                 Some(bacnet_history_unsigned_property(&read_history_metadata(145)?, 145)?),
                 Some(bacnet_history_unsigned_property(&read_history_metadata(141)?, 141)?),
@@ -1593,6 +1593,42 @@ async fn import_bacnet_history(
             if pages_read >= MAX_HISTORY_PAGES_PER_IMPORT {
                 has_more_pages = true;
                 break;
+            }
+            // TrendLogs may advance while a multi-page import is in progress.
+            // Refresh the retention window before every continuation page.
+            // If the next cursor has fallen out of the retained window, abort
+            // the whole in-memory import; never persist a partial/gapped run.
+            if pages_read > 0 && active_mode == "sequence" {
+                let fresh_total = bacnet_history_unsigned_property(
+                    &read_history_metadata(145)?,
+                    145,
+                )?;
+                let fresh_count = bacnet_history_unsigned_property(
+                    &read_history_metadata(141)?,
+                    141,
+                )?;
+                let last_sequence = if next_sequence == 1 {
+                    u32::MAX
+                } else {
+                    next_sequence - 1
+                };
+                match bacnet_history_reconcile_next_sequence(
+                    next_sequence,
+                    Some(last_sequence),
+                    fresh_total,
+                    fresh_count,
+                ) {
+                    Some(reconciled) if reconciled == next_sequence => {}
+                    Some(_) => return Err(ApiError::Unavailable),
+                    None => {
+                        total_record_count = Some(fresh_total);
+                        record_count = Some(fresh_count);
+                        has_more_pages = false;
+                        break;
+                    }
+                }
+                total_record_count = Some(fresh_total);
+                record_count = Some(fresh_count);
             }
             let mut result = request_supervisor_bacnet_point_command(
                 client.clone(),
