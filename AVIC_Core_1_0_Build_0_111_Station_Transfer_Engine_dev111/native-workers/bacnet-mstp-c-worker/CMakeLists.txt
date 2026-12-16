@@ -52,19 +52,24 @@ target_include_directories(avic_bacnet_mstp_config PUBLIC ${CMAKE_CURRENT_SOURCE
 add_library(avic_bacnet_mstp_serial_hal STATIC src/mstp_serial_hal.c)
 target_include_directories(avic_bacnet_mstp_serial_hal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(avic_bacnet_mstp_serial_hal PUBLIC avic_bacnet_mstp_config)
+add_library(avic_bacnet_mstp_dlmstp_port STATIC src/mstp_dlmstp_port.c)
+target_include_directories(avic_bacnet_mstp_dlmstp_port PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(avic_bacnet_mstp_dlmstp_port PUBLIC avic_bacnet_mstp_serial_hal bacnet-stack)
 
 add_executable(avic-bacnet-mstp-c-worker src/main.c)
 target_link_libraries(avic-bacnet-mstp-c-worker PRIVATE
-  avic_bacnet_mstp_serial_hal
+  avic_bacnet_mstp_dlmstp_port
   bacnet-stack)
 
 if(MSVC)
   target_compile_options(avic_bacnet_mstp_config PRIVATE /W4 /WX)
   target_compile_options(avic_bacnet_mstp_serial_hal PRIVATE /W4 /WX)
+  target_compile_options(avic_bacnet_mstp_dlmstp_port PRIVATE /W4 /WX)
   target_compile_options(avic-bacnet-mstp-c-worker PRIVATE /W4 /WX)
 else()
   target_compile_options(avic_bacnet_mstp_config PRIVATE -Wall -Wextra -Wpedantic -Werror)
   target_compile_options(avic_bacnet_mstp_serial_hal PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  target_compile_options(avic_bacnet_mstp_dlmstp_port PRIVATE -Wall -Wextra -Wpedantic -Werror)
   target_compile_options(avic-bacnet-mstp-c-worker PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
@@ -95,7 +100,7 @@ endif()
 option(AVIC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 if(AVIC_ENABLE_SANITIZERS)
   if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    foreach(target bacnet-stack avic_bacnet_mstp_config avic_bacnet_mstp_serial_hal avic-bacnet-mstp-c-worker)
+    foreach(target bacnet-stack avic_bacnet_mstp_config avic_bacnet_mstp_serial_hal avic_bacnet_mstp_dlmstp_port avic-bacnet-mstp-c-worker)
       target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
       target_link_options(${target} PRIVATE -fsanitize=address,undefined)
     endforeach()
