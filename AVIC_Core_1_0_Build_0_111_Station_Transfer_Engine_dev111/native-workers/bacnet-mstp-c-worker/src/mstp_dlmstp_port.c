@@ -232,6 +232,7 @@ avic_mstp_serial_status avic_mstp_dlmstp_port_reconfigure(
     avic_mstp_serial_status status;
     if (session == NULL || config == NULL || session != active_session ||
         generation == 0u || generation != session->generation ||
+        generation == 0u || generation != session->generation ||
         !session->started || session->faulted ||
         strcmp(session->config.serial_port, config->serial_port) != 0) {
         return AVIC_MSTP_SERIAL_INVALID_ARGUMENT;
