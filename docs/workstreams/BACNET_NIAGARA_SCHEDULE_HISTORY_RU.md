@@ -113,3 +113,20 @@
 - hardware acceptance на реальном BACnet устройстве.
 
 До прохождения этих проверок статус Niagara BACnet parity остаётся неполным.
+
+
+## ScheduleSupport0 / ScheduleSupport4: дневные переходы и ASN-кодирование
+
+Дополнительно проверены bytecode `ScheduleSupport0`, `ScheduleSupport4`, вложенные `TimeValue` и компараторы.
+
+- `TimeValue` хранит hour/minute/second/millisecond; сравнение выполняется только по миллисекундам от начала суток.
+- Поэтому TreeSet устраняет повторные переходы с одинаковым временем, сохраняя первый добавленный элемент для этого времени.
+- Для каждого дневного интервала Niagara добавляет значение на Start.
+- Если первый интервал начинается позже 00:00, добавляется переход в 00:00 со Schedule Default.
+- Между неприкасающимися интервалами Niagara добавляет default на Finish предыдущего интервала.
+- На Finish последнего интервала добавляется default, если Finish не равен нулю.
+- ScheduleSupport0 использует упорядоченные `getTimesInOrder()`; ScheduleSupport4 отдельно сортирует TimeValue по времени и затем строит дневное расписание. AVIC normalizer теперь сортирует интервалы, формирует те же start/default transitions и устраняет дубликаты времени по правилу «первый переход побеждает».
+- Для Weekly Schedule значения кодируются в контекстном BACnet ASN tag 0; Special Event daily values — в tag 2; priority Special Event — в tag 3. Внутри `encodeTimeValues` каждый TimeValue записывает BACnet Time и значение в зависимости от типа Schedule: Boolean, Numeric, Enum или String. Конкретное приложение-значение выбирается из Schedule type (Boolean/Unsigned/Signed/Real/Double/OctetString/CharacterString/Enumerated), а не угадывается из JSON.
+- `Schedule_Default` encoder имеет отдельные ветви Boolean, Numeric, Enum и String; неизвестный тип приводит к IllegalArgumentException.
+
+Rust `normalize_niagara_daily_schedule` и тесты добавлены для gaps, начала дня, окончания дня, сортировки, duplicate time и invalid/overlapping intervals. Это модель семантики расписания, не готовый ASN encoder: следующий шаг — C codec golden vectors для каждого Schedule type и для Weekly/SpecialEvent/Calendar.
