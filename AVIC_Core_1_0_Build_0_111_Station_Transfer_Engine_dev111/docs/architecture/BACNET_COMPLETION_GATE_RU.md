@@ -76,3 +76,7 @@ Reference: `reference/niagara-materials-archive/niagara/modules/bacnet-rt.jar`, 
 ## Reporting rule
 
 Do not publish a completion percentage from code presence, manager descriptors or unit tests alone. Report each row as: `implemented`, `unit-tested`, `simulator-tested`, `runtime-integrated`, `hardware-accepted`. Overall BACnet completion is reached only when all required rows have the evidence appropriate to their risk. Read-only BACnet/IP and BACnet MS/TP are separate readiness states; Schedule Export and physical commands must not be described as ready while they remain fail-closed.
+
+### Последний CI-разбор — 2026-12-16
+
+На HEAD `ba77b389695ec1769698457d36e7ad727b62dd7e` Linux/Windows Rust jobs и BACnet/IP integration jobs остановились на ошибке компиляции `E0573` в `transactional_engineering_store.rs:83`: поле `bacnet_proxy: None` ошибочно попало в объявление `PhysicalPointCandidate` как поле-типа. Поле удалено из объявления; реальные `Point` fixtures сохраняют `bacnet_proxy: None`. На том же HEAD нативные BACnet/IP C tests прошли 9/9, BACnet MS/TP foundation прошёл Linux и Windows, Architecture Gate, Rust-only Release Guard, Worker Data Plane SDK и HTML5 Engineering Tree прошли. После исправления требуется новый подтверждённый CI на актуальном HEAD; предыдущие compile failures не считать устранёнными до повторного прогона.
