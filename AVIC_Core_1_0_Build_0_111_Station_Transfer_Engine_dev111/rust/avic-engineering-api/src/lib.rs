@@ -1583,7 +1583,7 @@ async fn import_bacnet_history(
                 .and_then(serde_json::Value::as_object)
                 .ok_or(ApiError::Unavailable)?;
             let page_value = serde_json::Value::Object(worker_payload.clone());
-            if previous_page.as_ref() == Some(&page_value) {
+            if bacnet_history_ack_is_duplicate(previous_page.as_ref(), &page_value) {
                 duplicate_ack = true;
                 has_more_pages = true;
                 break;
@@ -2441,6 +2441,13 @@ fn bacnet_history_reference_time_from_record(
     value.is_valid().then_some(value)
 }
 
+fn bacnet_history_ack_is_duplicate(
+    previous: Option<&serde_json::Value>,
+    current: &serde_json::Value,
+) -> bool {
+    previous == Some(current)
+}
+
 fn bacnet_history_page_requires_next(
     record_count: usize,
     more_items: bool,
@@ -3176,6 +3183,12 @@ mod tests {
         assert!(!bacnet_history_page_requires_next(0, true, false));
         assert_eq!(bacnet_history_next_sequence(41), 42);
         assert_eq!(bacnet_history_next_sequence(u32::MAX), 1);
+        let ack = serde_json::json!({"first_sequence": 10, "item_count": 2});
+        assert!(bacnet_history_ack_is_duplicate(Some(&ack), &ack));
+        assert!(!bacnet_history_ack_is_duplicate(
+            Some(&ack),
+            &serde_json::json!({"first_sequence": 12, "item_count": 2})
+        ));
     }
 
     #[test]
