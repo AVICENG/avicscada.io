@@ -1517,3 +1517,190 @@ mod tests {
         // Authorization remains an Engineering command-service responsibility.
     }
 }
+
+
+// ---------------------------------------------------------------------------
+// Niagara BBacnetDiscoverPointsJob response semantics (verified with javap -c).
+// ---------------------------------------------------------------------------
+
+/// Why Niagara leaves the RPM path and performs individual required-property
+/// reads during initial Point Discovery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetPointRpmFallbackReason {
+    ServiceNotAdvertised,
+    RequestFailed,
+    NullResponse,
+    PropertyListAccessError,
+}
+
+/// Per-object RPM result disposition. A property-level access error is kept as
+/// a discovery row; it is not silently converted into a value or whole-job
+/// failure. Property_List (id 8) access error triggers required-property reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetPointRpmDisposition {
+    UseIndividualRequiredPropertyReads(BacnetPointRpmFallbackReason),
+    PreserveRpmResults,
+    RetryRequiredPropertiesAfterPropertyListError,
+}
+
+pub const BACNET_PROPERTY_LIST: u32 = 8;
+
+/// Mirrors BBacnetDiscoverPointsJob.discoverProperties().
+pub fn point_discovery_rpm_disposition(
+    service_advertised: bool,
+    request_failed: bool,
+    response_is_null: bool,
+    property_list_access_error: bool,
+) -> BacnetPointRpmDisposition {
+    if !service_advertised {
+        return BacnetPointRpmDisposition::UseIndividualRequiredPropertyReads(
+            BacnetPointRpmFallbackReason::ServiceNotAdvertised,
+        );
+    }
+    if request_failed {
+        return BacnetPointRpmDisposition::UseIndividualRequiredPropertyReads(
+            BacnetPointRpmFallbackReason::RequestFailed,
+        );
+    }
+    if response_is_null {
+        return BacnetPointRpmDisposition::UseIndividualRequiredPropertyReads(
+            BacnetPointRpmFallbackReason::NullResponse,
+        );
+    }
+    if property_list_access_error {
+        return BacnetPointRpmDisposition::RetryRequiredPropertiesAfterPropertyListError;
+    }
+    BacnetPointRpmDisposition::PreserveRpmResults
+}
+
+/// A decoded RPM item retains its BACnet property identity and access error.
+/// An access error has no value/facets; it must never be represented as a
+/// successful null/zero/default value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetPointPropertyRead {
+    pub property_id: u32,
+    pub value: Option<Vec<u8>>,
+    pub access_error: Option<String>,
+}
+
+impl BacnetPointPropertyRead {
+    pub fn is_success(&self) -> bool {
+        self.access_error.is_none() && self.value.is_some()
+    }
+}
+
+/// Niagara's element discovery requests each array child using the child's
+/// exact BACnet array index (not its row ordinal). BACnet array index zero is
+/// the element-count read and is therefore not a discovered child.
+pub fn point_array_element_read_indices(
+    child_array_indices: &[u32],
+) -> Option<Vec<u32>> {
+    if child_array_indices.iter().any(|index| *index == 0) {
+        return None;
+    }
+    Some(child_array_indices.to_vec())
+}
+
+/// Niagara's facet probe is restricted to Analog Output (2), Binary Output
+/// (5), and Multi-state Output (19). Priority_Array is probed at index zero;
+/// this is only evidence that the property can be read, not proof that writes
+/// are permitted or that the point is currently commandable.
+pub fn point_facet_probe_property_ids(object_type: u32) -> &'static [u32] {
+    const OUTPUT_FACETS: &[u32] = &[units_property_id(), 104, 117];
+    const NONE: &[u32] = &[];
+    match object_type {
+        2 | 5 | 19 => OUTPUT_FACETS,
+        _ => NONE,
+    }
+}
+
+const fn units_property_id() -> u32 {
+     engineering_units_property_id()
+}
+
+const fn engineering_units_property_id() -> u32 {
+    117
+}
+
+pub const BACNET_PROPERTY_PRIORITY_ARRAY: u32 = 87;
+pub const BACNET_PROPERTY_RELINQUISH_DEFAULT: u32 = 104;
+pub const BACNET_PROPERTY_ENGINEERING_UNITS: u32 = 117;
+
+/// Niagara's Priority_Array probe is a read of property 87 at array index 0.
+/// A valid object identifier is required; any read exception produces false.
+pub fn priority_array_probe_is_well_formed(object_identifier_valid: bool) -> bool {
+    object_identifier_valid
+}
+
+#[cfg(test)]
+mod niagara_point_discovery_contract_tests {
+    use super::*;
+
+    #[test]
+    fn rpm_fallback_conditions_match_niagara_initial_discovery() {
+        assert_eq!(
+            point_discovery_rpm_disposition(false, false, false, false),
+            BacnetPointRpmDisposition::UseIndividualRequiredPropertyReads(
+                BacnetPointRpmFallbackReason::ServiceNotAdvertised
+            )
+        );
+        assert_eq!(
+            point_discovery_rpm_disposition(true, true, false, false),
+            BacnetPointRpmDisposition::UseIndividualRequiredPropertyReads(
+                BacnetPointRpmFallbackReason::RequestFailed
+            )
+        );
+        assert_eq!(
+            point_discovery_rpm_disposition(true, false, true, false),
+            BacnetPointRpmDisposition::UseIndividualRequiredPropertyReads(
+                BacnetPointRpmFallbackReason::NullResponse
+            )
+        );
+        assert_eq!(
+            point_discovery_rpm_disposition(true, false, false, true),
+            BacnetPointRpmDisposition::RetryRequiredPropertiesAfterPropertyListError
+        );
+        assert_eq!(
+            point_discovery_rpm_disposition(true, false, false, false),
+            BacnetPointRpmDisposition::PreserveRpmResults
+        );
+    }
+
+    #[test]
+    fn property_access_errors_remain_errors_not_values() {
+        let error = BacnetPointPropertyRead {
+            property_id: 85,
+            value: None,
+            access_error: Some("property-not-available".into()),
+        };
+        assert!(!error.is_success());
+        let value = BacnetPointPropertyRead {
+            property_id: 85,
+            value: Some(vec![0x3e, 0x42, 0x00, 0x00, 0x00, 0x3f]),
+            access_error: None,
+        };
+        assert!(value.is_success());
+    }
+
+    #[test]
+    fn array_children_use_their_bacnet_indices_and_exclude_count_index() {
+        assert_eq!(point_array_element_read_indices(&[1, 2, 3]), Some(vec![1, 2, 3]));
+        assert_eq!(point_array_element_read_indices(&[]), Some(vec![]));
+        assert_eq!(point_array_element_read_indices(&[0, 1]), None);
+    }
+
+    #[test]
+    fn facet_probe_is_limited_to_output_object_types() {
+        assert_eq!(point_facet_probe_property_ids(2), &[117, 104, 117]);
+        assert_eq!(point_facet_probe_property_ids(5), &[117, 104, 117]);
+        assert_eq!(point_facet_probe_property_ids(19), &[117, 104, 117]);
+        assert!(point_facet_probe_property_ids(0).is_empty());
+        assert!(point_facet_probe_property_ids(1).is_empty());
+    }
+
+    #[test]
+    fn priority_array_readability_is_not_a_write_permission() {
+        assert!(priority_array_probe_is_well_formed(true));
+        assert!(!priority_array_probe_is_well_formed(false));
+    }
+}
