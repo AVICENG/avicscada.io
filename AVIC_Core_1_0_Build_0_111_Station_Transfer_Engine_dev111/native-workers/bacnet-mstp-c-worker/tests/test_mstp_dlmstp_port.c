@@ -177,6 +177,21 @@ int main(void)
                 (void)close(master);
                 return 1;
             }
+            {
+                uint16_t first_pass = session.poll_bytes_consumed;
+                (void)avic_mstp_dlmstp_port_poll(&session, 42u, &source, npdu,
+                                                  (uint16_t)sizeof(npdu));
+                if (session.poll_bytes_consumed == 0u ||
+                    session.poll_bytes_consumed > AVIC_MSTP_POLL_BYTE_BUDGET ||
+                    (uint32_t)first_pass + session.poll_bytes_consumed >
+                        (uint32_t)sizeof(burst)) {
+                    (void)fprintf(stderr, "MS/TP poll budget or deferred-byte handling failed\\n");
+                    avic_mstp_dlmstp_port_stop(&session, 42u);
+                    (void)close(slave);
+                    (void)close(master);
+                    return 1;
+                }
+            }
         }
         npdu[0] = 0x01u;
         if (avic_mstp_dlmstp_port_send(&session, 42u, NULL, &npdu_data,
