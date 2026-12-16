@@ -89,6 +89,8 @@ if(BUILD_TESTING)
   add_executable(avic_bacnet_mstp_dlmstp_port_tests tests/test_mstp_dlmstp_port.c)
   target_link_libraries(avic_bacnet_mstp_dlmstp_port_tests PRIVATE avic_bacnet_mstp_dlmstp_port)
   if(MSVC)
+    # The test includes upstream BACnet headers that reach platform.h/getenv().
+    target_compile_definitions(avic_bacnet_mstp_dlmstp_port_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_options(avic_bacnet_mstp_dlmstp_port_tests PRIVATE /W4 /WX)
   else()
     target_compile_options(avic_bacnet_mstp_dlmstp_port_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
