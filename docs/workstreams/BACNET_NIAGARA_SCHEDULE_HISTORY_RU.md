@@ -130,3 +130,15 @@
 - `Schedule_Default` encoder имеет отдельные ветви Boolean, Numeric, Enum и String; неизвестный тип приводит к IllegalArgumentException.
 
 Rust `normalize_niagara_daily_schedule` и тесты добавлены для gaps, начала дня, окончания дня, сортировки, duplicate time и invalid/overlapping intervals. Это модель семантики расписания, не готовый ASN encoder: следующий шаг — C codec golden vectors для каждого Schedule type и для Weekly/SpecialEvent/Calendar.
+
+
+## Native C Schedule planner
+
+В BACnet C worker добавлен отдельный C11 модуль:
+- `src/bacnet_schedule_plan.h`
+- `src/bacnet_schedule_plan.c`
+- `tests/test_bacnet_schedule_plan.c`
+
+Модуль реализует ту же нормализацию дневных переходов, что Rust contract, с typed values (Boolean/Numeric/Enum/String), stable sort по времени, default transitions, проверкой пересечений и ограничением 512 интервалов. CMake подключает модуль к worker target и добавляет отдельный CTest target `bacnet-schedule-plan`.
+
+Важно: planner пока не является ASN.1 Schedule encoder и ещё не вызывается из команды физического Schedule write. До появления полноценного encoder и command-authority path нельзя считать Schedule Export реализованным end-to-end.
