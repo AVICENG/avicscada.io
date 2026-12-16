@@ -192,3 +192,10 @@ The adapter exposes injectable I/O callbacks for deterministic tests; production
 **Current boundary / not yet complete:** this is the Niagara-like Platform Service and leased-serial transport adapter, not yet the full BACnet stack/APDU integration. The receive callback currently emits validated MS/TP frames to its caller; it does not yet invoke the BACnet NPDU indication path. The adapter is not yet started by `main.c`, because Supervisor lifecycle IPC/session authentication and the stack-facing queue/APDU bridge remain outstanding. Therefore `main.c` remains fail-closed and the worker is not operational. No physical UART, BACnet simulator or current-head CI pass is claimed by this increment.
 
 Tests added: `avic_bacnet_mstp_platform_service_tests` exercises generation fencing, leased-handle configure/send/read, frame callback delivery, same-port reconfigure, port-change rejection, stop/restart callback retention and fail-closed TX error handling.
+
+
+### MS/TP MAC address correction
+
+The adapter increment also corrected an address-range defect found during review of the new service: MS/TP unicast MAC addresses 0..127 are master addresses; 128..254 are slave-only addresses; 255 is broadcast and is never a source address. The frame codec now accepts slave source/destination addresses for data/test frames while keeping Token, Poll-For-Master, Reply-To-Poll and Reply-Postponed control frames restricted to master addresses. The master FSM accepts slave-addressed data frames and rejects slave addresses on master-only control frames. Regression coverage was updated in `test_mstp_frame.c` and `test_mstp_fsm.c`.
+
+This corrects the former blanket 0..127 validation; it does **not** claim that AVIC's separate slave-node state machine/runtime is implemented yet.
