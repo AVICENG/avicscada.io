@@ -3508,11 +3508,12 @@ mod tests {
             bacnet_history_reconcile_next_sequence(101, Some(100), 100, 0),
             None
         );
-        // Niagara's initial cursor is -1, not UINT32_MAX. Do not mistake the
-        // initial sequence 1 for an already processed wrapped sequence.
+        // Niagara's initial cursor is -1, not UINT32_MAX. The initial
+        // expected sequence is 1, but determineNextIndex still clamps it to
+        // the oldest retained sequence when the unsigned total has wrapped.
         assert_eq!(
             bacnet_history_reconcile_next_sequence(1, None, u32::MAX, 20),
-            Some(1)
+            Some(u32::MAX - 19)
         );
         // Exact Niagara branches: when Record_Count exceeds Total_Record_Count,
         // do not clamp a cursor that is at/below Total_Record_Count.
