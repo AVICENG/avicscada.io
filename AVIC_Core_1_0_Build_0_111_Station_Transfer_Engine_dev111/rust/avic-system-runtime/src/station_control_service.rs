@@ -148,6 +148,10 @@ enum Command {
         point_ids: Vec<String>,
         response: SyncSender<StationPointSnapshotBatch>,
     },
+    QueueBacnetPollNow {
+        list: NiagaraPollList,
+        response: SyncSender<Result<(), crate::station_runtime::StationFbdError>>,
+    },
     RuntimeIdentity {
         response: SyncSender<StationRuntimeIdentitySnapshot>,
     },
@@ -358,6 +362,35 @@ impl From<RuntimeControlError> for StationControlServiceError {
 }
 
 impl StationRuntimeControlClient {
+    /// Niagara forceRead/pollNow entry point. The Station owner validates and
+    /// queues the complete device-scoped PollList on its priority DIBS stack.
+    pub fn queue_bacnet_poll_now(
+        &self,
+        list: NiagaraPollList,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        if timeout.is_zero()
+            || list.device_instance > 4_194_302
+            || list.entries.is_empty()
+            || list.entries.len() > 128
+            || list.entries.iter().any(|entry| {
+                entry.point_id.trim().is_empty()
+                    || entry.point_id.len() > 128
+                    || entry.device_instance != list.device_instance
+                    || entry.network_number != list.network_number
+            })
+        {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::QueueBacnetPollNow {
+            list,
+            response: response_tx,
+        })?;
+        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+            .map_err(|_| StationDataPlaneError::InvalidRequest)
+    }
+
     /// Drain the bounded Niagara PollList outbox. The Host Control runtime
     /// dispatches these batches to the BACnet Worker using the active fenced
     /// Worker session; Station Runtime itself never performs Worker I/O.
@@ -1272,6 +1305,10 @@ fn run_owner(
             }
             Command::PointSnapshot { point_id, response } => {
                 let _ = response.send(runtime.point_snapshot(&point_id));
+            }
+            Command::QueueBacnetPollNow { list, response } => {
+                let result = runtime.queue_bacnet_poll_now(list);
+                let _ = response.send(result);
             }
             Command::PointSnapshots {
                 point_ids,
