@@ -181,6 +181,40 @@ int main(void)
                 AVIC_MSTP_CLOCK_OK)) return 1;
     }
 
+    /* Niagara MAC recovery scans every possible master address using timer
+       ticks alone; no RX frame is required to advance the PFM scan. */
+    {
+        avic_mstp_rx_fsm_bridge scan_bridge;
+        avic_mstp_fsm_input scan_context;
+        capture scan_result;
+        uint64_t now = 0u;
+        unsigned probes = 0u;
+        memset(&scan_context, 0, sizeof(scan_context));
+        scan_context.frame_type = AVIC_MSTP_FSM_UNKNOWN;
+        memset(&scan_result, 0, sizeof(scan_result));
+        if (!check("pfm_scan_bridge_init",
+            avic_mstp_rx_fsm_bridge_init_at(&scan_bridge, 5u, 127u, 4u, 35u, now) ==
+                AVIC_MSTP_MAC_OK)) return 1;
+        now = 550u;
+        if (!check("no_token_timer_starts_first_probe",
+            avic_mstp_rx_fsm_bridge_tick_at(&scan_bridge, now, &scan_context,
+                on_tick, &scan_result) &&
+            scan_result.action == AVIC_MSTP_FSM_ACTION_SEND_POLL_FOR_MASTER &&
+            scan_result.tx_destination == 6u &&
+            scan_result.next_state == AVIC_MSTP_MAC_POLL_FOR_MASTER)) return 1;
+        while (scan_bridge.fsm.state == AVIC_MSTP_MAC_POLL_FOR_MASTER &&
+               probes < 127u) {
+            now += 35u;
+            if (!check("pfm_timeout_advances_scan_without_rx",
+                avic_mstp_rx_fsm_bridge_tick_at(&scan_bridge, now, &scan_context,
+                    on_tick, &scan_result))) return 1;
+            ++probes;
+        }
+        if (!check("full_pfm_scan_finds_sole_master",
+            probes == 127u && scan_bridge.fsm.sole_master &&
+            scan_bridge.fsm.state == AVIC_MSTP_MAC_USE_TOKEN)) return 1;
+    }
+
     /* A CRC-invalid frame is counted by the parser and must not reach/mutate FSM. */
     before = bridge.fsm;
     wire[7] ^= 0x01u;
