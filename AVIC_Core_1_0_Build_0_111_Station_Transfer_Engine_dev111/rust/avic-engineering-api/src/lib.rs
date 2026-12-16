@@ -871,7 +871,6 @@ async fn record_discovery_inbox(
     }
 
     let client = supervisor_entry.client;
-    let installation_id = supervisor_entry.installation_id;
     let request_id = next_supervisor_request_id();
     let transaction_id = request.transaction_id;
     let probe = request.probe;
