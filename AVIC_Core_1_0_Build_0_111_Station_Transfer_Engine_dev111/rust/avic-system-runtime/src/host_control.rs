@@ -934,10 +934,8 @@ impl StagedStartDriverInstance {
         {
             return Err("driver_instance_staged_start_input_invalid");
         }
-        let protocol = driver_protocol_for_id(
-            prepared.spec.expected_identity.driver_id.as_str(),
-        )
-        .ok_or("driver_instance_protocol_profile_mismatch")?;
+        let protocol = driver_protocol_for_id(prepared.spec.expected_identity.driver_id.as_str())
+            .ok_or("driver_instance_protocol_profile_mismatch")?;
         let protocol_name = match protocol {
             DriverProtocol::BacnetIp => "bacnet-ip",
             DriverProtocol::BacnetMstp => "bacnet-mstp",
