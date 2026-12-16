@@ -251,6 +251,7 @@ avic_mstp_serial_status avic_mstp_serial_write_all(
 {
     size_t offset = 0u;
     unsigned attempts = 0u;
+    int waited_for_writable = 0;
     if (buffer == NULL || length == 0u ||
         length > AVIC_MSTP_SERIAL_MAX_TRANSFER)
         return AVIC_MSTP_SERIAL_INVALID_ARGUMENT;
@@ -272,6 +273,9 @@ avic_mstp_serial_status avic_mstp_serial_write_all(
             {
                 struct pollfd descriptor;
                 int ready;
+                if (waited_for_writable != 0)
+                    return AVIC_MSTP_SERIAL_IO_FAILED;
+                waited_for_writable = 1;
                 descriptor.fd = serial_fd(native_handle);
                 descriptor.events = POLLOUT;
                 descriptor.revents = 0;
