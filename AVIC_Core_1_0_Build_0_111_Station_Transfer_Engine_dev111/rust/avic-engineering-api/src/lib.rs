@@ -1641,7 +1641,7 @@ async fn import_bacnet_history(
                 page_last_record = Some(serde_json::json!({"timestamp": timestamp}));
             }
             pages_read += 1;
-            final_result = Some(result);
+            final_result = Some(result.clone());
 
             let more_items = worker_payload
                 .get("more_items")
@@ -1654,10 +1654,6 @@ async fn import_bacnet_history(
             let needs_more = more_items || !includes_last_item;
             if worker_records.is_empty() || !needs_more {
                 has_more_pages = false;
-                break;
-            }
-            if pages_read >= MAX_HISTORY_PAGES_PER_IMPORT {
-                has_more_pages = true;
                 break;
             }
             if let Some(last_sequence) = page_last_sequence {
@@ -1680,6 +1676,10 @@ async fn import_bacnet_history(
                 };
                 reference_time = next_time.to_json();
             }
+            if pages_read >= MAX_HISTORY_PAGES_PER_IMPORT {
+                has_more_pages = true;
+                break;
+            }
         }
 
         let generation = generation.ok_or(ApiError::Unavailable)?;
@@ -1696,6 +1696,14 @@ async fn import_bacnet_history(
             "object_type": request.object_type,
             "object_instance": request.object_instance,
             "first_sequence": request.first_sequence,
+            "history_import": {
+                "pages_read": pages_read,
+                "has_more_pages": has_more_pages,
+                "duplicate_ack": duplicate_ack,
+                "active_range_mode": active_mode,
+                "next_first_sequence": next_sequence,
+                "next_reference_time": reference_time
+            },
             "used_reference_time_fallback": used_reference_time_fallback,
             "archive": {
                 "appended_records": appended,
