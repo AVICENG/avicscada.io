@@ -2497,9 +2497,9 @@ pub struct NiagaraPollScheduler {
     fast_next_ticks: u64,
     normal_next_ticks: u64,
     slow_next_ticks: u64,
-    fast_last_poll_ticks: u64,
-    normal_last_poll_ticks: u64,
-    slow_last_poll_ticks: u64,
+    fast_last_poll_duration_ms: u64,
+    normal_last_poll_duration_ms: u64,
+    slow_last_poll_duration_ms: u64,
     dibs: Vec<NiagaraPollList>,
 }
 
@@ -2530,15 +2530,15 @@ impl NiagaraPollScheduler {
         let mut due = Vec::with_capacity(3);
         Self::take_due(
             NiagaraPollFrequency::Fast, &self.fast, &mut self.fast_cursor,
-            &mut self.fast_next_ticks, &mut self.fast_last_poll_ticks, now_ticks, &mut due,
+            &mut self.fast_next_ticks, &mut self.fast_last_poll_duration_ms, now_ticks, &mut due,
         );
         Self::take_due(
             NiagaraPollFrequency::Normal, &self.normal, &mut self.normal_cursor,
-            &mut self.normal_next_ticks, &mut self.normal_last_poll_ticks, now_ticks, &mut due,
+            &mut self.normal_next_ticks, &mut self.normal_last_poll_duration_ms, now_ticks, &mut due,
         );
         Self::take_due(
             NiagaraPollFrequency::Slow, &self.slow, &mut self.slow_cursor,
-            &mut self.slow_next_ticks, &mut self.slow_last_poll_ticks, now_ticks, &mut due,
+            &mut self.slow_next_ticks, &mut self.slow_last_poll_duration_ms, now_ticks, &mut due,
         );
         due
     }
@@ -2548,7 +2548,7 @@ impl NiagaraPollScheduler {
         queue: &[NiagaraPollList],
         cursor: &mut usize,
         next_ticks: &mut u64,
-        last_poll_ticks: &mut u64,
+        last_poll_duration_ms: &mut u64,
         now_ticks: u64,
         output: &mut Vec<(NiagaraPollFrequency, NiagaraPollList)>,
     ) {
@@ -2558,11 +2558,21 @@ impl NiagaraPollScheduler {
         *cursor %= queue.len();
         let list = queue[*cursor].clone();
         *cursor = (*cursor + 1) % queue.len();
-        let elapsed = now_ticks.saturating_sub(*last_poll_ticks);
-        let spacing = (frequency.interval_ms() / queue.len() as u64).saturating_sub(elapsed);
+        let spacing = (frequency.interval_ms() / queue.len() as u64)
+            .saturating_sub(*last_poll_duration_ms);
         *next_ticks = now_ticks.saturating_add(spacing);
-        *last_poll_ticks = now_ticks;
         output.push((frequency, list));
+    }
+
+    /// Record the measured duration of the most recently completed PollList.
+    /// Niagara subtracts this processing time from the per-list bucket spacing.
+    pub fn record_poll_duration(&mut self, frequency: NiagaraPollFrequency, duration_ms: u64) {
+        let slot = match frequency {
+            NiagaraPollFrequency::Fast => &mut self.fast_last_poll_duration_ms,
+            NiagaraPollFrequency::Normal => &mut self.normal_last_poll_duration_ms,
+            NiagaraPollFrequency::Slow => &mut self.slow_last_poll_duration_ms,
+        };
+        *slot = duration_ms;
     }
 
     pub fn dibs_len(&self) -> usize {
@@ -2585,7 +2595,9 @@ pub fn niagara_split_failed_poll_list(
         device_instance: list.device_instance,
         network_number: list.network_number,
         entries: entries.to_vec(),
-        estimated_data_size: entries.iter().map(|entry| entry.estimated_data_size).sum(),
+        estimated_data_size: entries.iter().fold(0_u32, |total, entry| {
+            total.saturating_add(entry.estimated_data_size)
+        }),
     };
     Some((make(&list.entries[..middle]), make(&list.entries[middle..])))
 }
