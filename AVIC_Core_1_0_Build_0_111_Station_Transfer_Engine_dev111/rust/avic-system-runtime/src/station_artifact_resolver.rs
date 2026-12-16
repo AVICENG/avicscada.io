@@ -3201,7 +3201,7 @@ mod tests {
             12,
         )
         .unwrap();
-        assert_eq!(parsed.point_bindings.len(), 2);
+        assert_eq!(parsed.point_bindings.as_array().unwrap().len(), 2);
         assert_eq!(parsed.point_bindings[0]["device_instance"], 2001);
         assert_eq!(parsed.point_bindings[1]["device_instance"], 2002);
     }
