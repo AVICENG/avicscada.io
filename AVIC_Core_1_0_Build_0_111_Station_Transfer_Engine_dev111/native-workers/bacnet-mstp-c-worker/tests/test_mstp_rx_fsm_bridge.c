@@ -94,6 +94,47 @@ int main(void)
             fragmented_bridge.transitions_ok == 1u)) return 1;
     }
 
+    /* End-to-end control path: validated RX Poll-For-Master -> FSM reply action -> TX encoder. */
+    {
+        avic_mstp_rx_fsm_bridge control_bridge;
+        avic_mstp_fsm_input control_context;
+        capture control_result;
+        avic_mstp_fsm_output tx_action;
+        avic_mstp_frame decoded;
+        uint8_t tx_wire[AVIC_MSTP_MAX_FRAME_LENGTH];
+        uint8_t tx_storage[AVIC_MSTP_MAX_DATA_LENGTH];
+        size_t tx_length = 0u;
+        memset(&control_context, 0, sizeof(control_context));
+        control_context.frame_type = AVIC_MSTP_FSM_UNKNOWN;
+        memset(&control_result, 0, sizeof(control_result));
+        if (!check("control_bridge_init",
+            avic_mstp_rx_fsm_bridge_init(&control_bridge, 5u, 127u, 4u, 35u) ==
+            AVIC_MSTP_MAC_OK)) return 1;
+        length = encode(wire, AVIC_MSTP_FRAME_POLL_FOR_MASTER, 5u, 9u);
+        if (!check("poll_for_master_fixture", length > 0u)) return 1;
+        if (!check("rx_to_fsm_poll_reply",
+            avic_mstp_rx_fsm_bridge_feed(&control_bridge, wire, length,
+                &control_context, on_transition, &control_result) == 1u &&
+            control_result.action == AVIC_MSTP_FSM_ACTION_SEND_REPLY_TO_POLL &&
+            control_result.next_state == AVIC_MSTP_MAC_IDLE &&
+            control_result.tx_source == 5u &&
+            control_result.tx_destination == 9u &&
+            control_result.tx_type == AVIC_MSTP_FSM_REPLY_TO_POLL)) return 1;
+        memset(&tx_action, 0, sizeof(tx_action));
+        tx_action.action = control_result.action;
+        tx_action.source_address = control_result.tx_source;
+        tx_action.destination_address = control_result.tx_destination;
+        tx_action.outbound_frame_type = control_result.tx_type;
+        if (!check("fsm_action_to_tx_frame",
+            avic_mstp_tx_encode_action(&tx_action, NULL, 0u, tx_wire,
+                sizeof(tx_wire), &tx_length) == AVIC_MSTP_TX_OK &&
+            avic_mstp_frame_decode(tx_wire, tx_length, &decoded, tx_storage,
+                sizeof(tx_storage)) == AVIC_MSTP_FRAME_OK &&
+            decoded.type == AVIC_MSTP_FRAME_REPLY_TO_POLL_FOR_MASTER &&
+            decoded.source == 5u && decoded.destination == 9u &&
+            decoded.data_length == 0u)) return 1;
+    }
+
     /* A CRC-invalid frame is counted by the parser and must not reach/mutate FSM. */
     before = bridge.fsm;
     wire[7] ^= 0x01u;
