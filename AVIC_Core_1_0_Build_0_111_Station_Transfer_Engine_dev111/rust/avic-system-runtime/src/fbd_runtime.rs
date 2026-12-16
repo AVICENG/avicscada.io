@@ -1296,7 +1296,9 @@ mod tests {
         assert_eq!(signal.quality, FbdQuality::Good);
         assert_eq!(signal.generation, 7);
         assert_eq!(signal.artifact_id, "artifact-7");
-        assert!(!result.outputs.contains_key(&("output".into(), "OUT".into())));
+        assert!(!result
+            .outputs
+            .contains_key(&("output".into(), "OUT".into())));
     }
 
     #[test]
