@@ -2401,6 +2401,60 @@ impl NiagaraPollFrequency {
     }
 }
 
+/// Per-device ReadPropertyMultiple capability. Niagara keeps RPM support
+/// on the remote Device and degrades it independently for each device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NiagaraRpmCapability {
+    pub enabled: bool,
+    pub max_apdu: u32,
+}
+
+impl NiagaraRpmCapability {
+    pub fn new(max_apdu: u32) -> Self {
+        Self { enabled: true, max_apdu }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NiagaraRpmReject {
+    UnrecognizedService,
+    BufferOverflow,
+    Other(u8),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NiagaraRpmRecovery {
+    UseReadPropertyFallback,
+    ReduceApduAndRetry,
+    SplitPollList,
+    NoAutomaticFallback,
+}
+
+/// Apply the BBacnetDevice.poll() reject handling verified in Niagara bytecode.
+/// Reject 9 disables RPM for this device; reject 1 lowers its APDU ceiling by
+/// five bytes and requests a smaller retry, disabling RPM at 50 bytes or less.
+pub fn niagara_apply_rpm_reject(
+    capability: &mut NiagaraRpmCapability,
+    reject: NiagaraRpmReject,
+) -> NiagaraRpmRecovery {
+    match reject {
+        NiagaraRpmReject::UnrecognizedService => {
+            capability.enabled = false;
+            NiagaraRpmRecovery::UseReadPropertyFallback
+        }
+        NiagaraRpmReject::BufferOverflow => {
+            capability.max_apdu = capability.max_apdu.saturating_sub(5);
+            if capability.max_apdu <= 50 {
+                capability.enabled = false;
+                NiagaraRpmRecovery::UseReadPropertyFallback
+            } else {
+                NiagaraRpmRecovery::ReduceApduAndRetry
+            }
+        }
+        NiagaraRpmReject::Other(_) => NiagaraRpmRecovery::NoAutomaticFallback,
+    }
+}
+
 /// Niagara BBacnetProxyExt subscription state. Numeric values are kept
 /// stable for compatibility with the reference component's state encoding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2809,6 +2863,32 @@ mod niagara_poll_scheduler_contract_tests {
         assert!(scheduler.poll_due(899).is_empty());
         let third = scheduler.poll_due(900);
         assert_eq!(third[0].1.device_instance, 1);
+    }
+
+    #[test]
+    fn rpm_reject_nine_disables_only_the_device_rpm_path() {
+        let mut capability = NiagaraRpmCapability::new(1_476);
+        assert_eq!(niagara_apply_rpm_reject(&mut capability, NiagaraRpmReject::UnrecognizedService), NiagaraRpmRecovery::UseReadPropertyFallback);
+        assert!(!capability.enabled);
+        assert_eq!(capability.max_apdu, 1_476);
+    }
+
+    #[test]
+    fn rpm_buffer_overflow_reduces_apdu_by_five_then_disables_at_fifty() {
+        let mut capability = NiagaraRpmCapability::new(480);
+        assert_eq!(niagara_apply_rpm_reject(&mut capability, NiagaraRpmReject::BufferOverflow), NiagaraRpmRecovery::ReduceApduAndRetry);
+        assert_eq!(capability.max_apdu, 475);
+        let mut edge = NiagaraRpmCapability::new(55);
+        assert_eq!(niagara_apply_rpm_reject(&mut edge, NiagaraRpmReject::BufferOverflow), NiagaraRpmRecovery::UseReadPropertyFallback);
+        assert_eq!(edge.max_apdu, 50);
+        assert!(!edge.enabled);
+    }
+
+    #[test]
+    fn unknown_rpm_reject_does_not_change_device_capability() {
+        let mut capability = NiagaraRpmCapability::new(1_024);
+        assert_eq!(niagara_apply_rpm_reject(&mut capability, NiagaraRpmReject::Other(7)), NiagaraRpmRecovery::NoAutomaticFallback);
+        assert_eq!(capability, NiagaraRpmCapability::new(1_024));
     }
 
     #[test]
