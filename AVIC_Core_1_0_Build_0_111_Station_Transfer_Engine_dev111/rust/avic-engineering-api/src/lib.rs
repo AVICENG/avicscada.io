@@ -1499,6 +1499,13 @@ async fn import_bacnet_history(
                 })
             });
         let initial_mode = request.range_mode.as_deref().unwrap_or("sequence");
+        // Niagara persists lastSequenceNumberProcessed with the history. The
+        // latest durable AVIC archive record is that cursor; first_sequence is
+        // only the initial cursor when this TrendLog has no archived records.
+        let resume_sequence = previous_records
+            .first()
+            .map(|(_, previous)| bacnet_history_next_sequence(previous.sequence))
+            .unwrap_or(request.first_sequence);
         let read_history_metadata = |property_id: u32| {
             request_supervisor_bacnet_point_command(
                 client.clone(),
@@ -1531,7 +1538,7 @@ async fn import_bacnet_history(
         let mut active_mode = initial_mode.to_owned();
         let mut next_sequence = if active_mode == "sequence" {
             match bacnet_history_reconcile_next_sequence(
-                request.first_sequence,
+                resume_sequence,
                 total_record_count.ok_or(ApiError::Unavailable)?,
                 record_count.ok_or(ApiError::Unavailable)?,
             ) {
@@ -1550,7 +1557,7 @@ async fn import_bacnet_history(
                             "has_more_pages": false,
                             "duplicate_ack": false,
                             "active_range_mode": active_mode,
-                            "next_first_sequence": request.first_sequence,
+                            "next_first_sequence": resume_sequence,
                             "next_reference_time": reference_time,
                             "total_record_count": total_record_count,
                             "record_count": record_count,
@@ -2530,8 +2537,8 @@ fn bacnet_history_next_sequence(last_sequence: u32) -> u32 {
     }
 }
 
-/// Mirrors Niagara BAbstractBacnetHistory.determineNextIndex() using the
-/// caller's requested next sequence as increment(last processed sequence).
+/// Mirrors Niagara BAbstractBacnetHistory.determineNextIndex() after the
+/// caller has advanced the last durably archived sequence.
 /// BACnet sequence numbers use 1..=u32::MAX; zero is never a valid sequence.
 fn bacnet_history_reconcile_next_sequence(
     expected_sequence: u32,
