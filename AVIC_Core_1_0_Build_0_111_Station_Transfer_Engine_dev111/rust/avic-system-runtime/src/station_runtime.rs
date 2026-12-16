@@ -13,9 +13,6 @@ pub mod ingress_journal;
 #[path = "ingress_journal_store.rs"]
 pub mod ingress_journal_store;
 
-use avic_engineering_core::bacnet_manager_contract::{
-    NiagaraPollFrequency, NiagaraPollList, NiagaraPollScheduler,
-};
 use crate::command_channel::{CommandDispatchFrame, TrustedCommandBinding};
 use crate::command_ledger::{CommandLedgerError, CommandLedgerRecovery, CommandLedgerStore};
 use crate::control_protocol::{
@@ -36,6 +33,9 @@ use crate::startup_grace::{
 };
 use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::worker_ingress::TrustedWorkerIngressBinding;
+use avic_engineering_core::bacnet_manager_contract::{
+    NiagaraPollFrequency, NiagaraPollList, NiagaraPollScheduler,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -430,10 +430,7 @@ impl StationRuntime {
     }
 
     /// Niagara pollNow(): enqueue a device-scoped PollList on the DIBS LIFO stack.
-    pub fn queue_bacnet_poll_now(
-        &mut self,
-        list: NiagaraPollList,
-    ) -> Result<(), StationFbdError> {
+    pub fn queue_bacnet_poll_now(&mut self, list: NiagaraPollList) -> Result<(), StationFbdError> {
         if self.state != StationRuntimeState::Running {
             return Err(StationFbdError::InvalidRuntimeState(self.state));
         }
