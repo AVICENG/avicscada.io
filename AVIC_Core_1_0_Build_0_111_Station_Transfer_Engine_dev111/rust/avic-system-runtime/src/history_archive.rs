@@ -122,8 +122,8 @@ struct HistoryArchiveKey {
     device_instance: u32,
     object_type: u32,
     object_instance: u32,
-    sequence: u32,
     runtime_generation: u64,
+    sequence: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -517,6 +517,32 @@ impl HistoryArchiveFileStore {
             .cloned()
             .collect()
     }
+
+    /// Reads one TrendLog object in descending generation/sequence order.
+    /// The cursor is exclusive, so a page can be followed without duplicates.
+    pub fn read_records_for_object(
+        &self,
+        device_instance: u32,
+        object_type: u32,
+        object_instance: u32,
+        before: Option<(u64, u32)>,
+        limit: usize,
+    ) -> Vec<HistoryArchiveRecord> {
+        self.records
+            .iter()
+            .rev()
+            .filter(|(key, _)| {
+                key.device_instance == device_instance
+                    && key.object_type == object_type
+                    && key.object_instance == object_instance
+                    && before.is_none_or(|cursor| {
+                        (key.runtime_generation, key.sequence) < cursor
+                    })
+            })
+            .take(limit.clamp(1, 10_000))
+            .map(|(_, record)| record.clone())
+            .collect()
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -589,6 +615,18 @@ mod tests {
         .unwrap();
         assert_eq!(recovery.record_count, 2);
         assert_eq!(store.read_records(10).len(), 2);
+        let page = store.read_records_for_object(123, 20, 7, None, 1);
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].sequence, 2);
+        let next = store.read_records_for_object(
+            123,
+            20,
+            7,
+            Some((page[0].runtime_generation, page[0].sequence)),
+            10,
+        );
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].sequence, 1);
         drop(store);
         let _ = fs::remove_file(path);
     }
