@@ -1891,7 +1891,11 @@ fn run_bacnet_point_worker_command(
                 Some("BACNET_REJECT" | "BACNET_ERROR" | "BACNET_ABORT" | "RPM_BATCH_FAILED")
             ) {
                 if code == Some("BACNET_REJECT")
-                    && response.payload.get("reject_reason").and_then(Value::as_u64).is_none()
+                    && response
+                        .payload
+                        .get("reject_reason")
+                        .and_then(Value::as_u64)
+                        .is_none()
                 {
                     return Err("bacnet_poll_reject_metadata_invalid");
                 }
@@ -3459,8 +3463,7 @@ mod tests {
             } if items.len() == 1
         ));
         let mut invalid_poll = poll_batch;
-        invalid_poll["payload"]["items"][0]["array_index"] =
-            Value::from(u64::from(u32::MAX) + 1);
+        invalid_poll["payload"]["items"][0]["array_index"] = Value::from(u64::from(u32::MAX) + 1);
         assert_eq!(
             HostControlRequest::parse(&serde_json::to_vec(&invalid_poll).unwrap()),
             Err(HostControlError::InvalidPayload)
