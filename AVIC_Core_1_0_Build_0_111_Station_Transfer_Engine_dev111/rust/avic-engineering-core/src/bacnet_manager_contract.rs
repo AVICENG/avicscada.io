@@ -1884,7 +1884,7 @@ pub fn point_array_element_read_indices(
 
 /// Exact facet-property lookup table from BacnetDiscoveryUtil's static
 /// initializer. doDiscoverFacets separately adds `priPV` only for object
-/// types 2, 5 and 19 after a Priority_Array index-zero read. That probe is
+/// types 2 (Analog Value), 5 (Binary Value) and 19 (Multi-state Value) after a Priority_Array index-zero read. That probe is
 /// not proof that writes are permitted or that the point is commandable.
 pub fn point_facet_probe_property_ids(object_type: u32) -> &'static [u32] {
     const ANALOG: &[u32] = &[106, 69, 65, 117];
