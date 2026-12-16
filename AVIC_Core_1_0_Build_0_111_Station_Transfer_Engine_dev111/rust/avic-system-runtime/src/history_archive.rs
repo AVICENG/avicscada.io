@@ -244,9 +244,9 @@ impl HistoryArchiveFileStore {
         #[cfg(windows)]
         {
             let _ = (path, project_id, application_id, station_id, driver_id);
-            return Err(HistoryArchiveError::Security(
+            Err(HistoryArchiveError::Security(
                 "Windows History archive is disabled until trusted Host identity and handle-based ACL verification are enforced",
-            ));
+            ))
         }
         #[cfg(not(windows))]
         {
