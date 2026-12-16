@@ -647,11 +647,7 @@ mod tests {
         )
         .unwrap();
         store
-            .append_page(&[
-                record(u32::MAX, 1),
-                record(1, 2),
-                record(2, 3),
-            ])
+            .append_page(&[record(u32::MAX, 1), record(1, 2), record(2, 3)])
             .unwrap();
         let first = store.read_records_for_object(123, 20, 7, None, 1);
         assert_eq!(first[0].1.sequence, 2);
