@@ -19,6 +19,7 @@ int avic_bacnet_telemetry_publisher_configure(
  * 2 = Data Plane publisher is not configured, -1 = matched binding delivery failed. */
 int avic_bacnet_telemetry_publish_read(
     avic_bacnet_telemetry_publisher *publisher,
+    uint32_t device_instance,
     uint32_t object_type,
     uint32_t object_instance,
     uint32_t property_id,
