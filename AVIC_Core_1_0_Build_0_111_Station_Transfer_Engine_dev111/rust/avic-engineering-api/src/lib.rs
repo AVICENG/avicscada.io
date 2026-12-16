@@ -1498,9 +1498,76 @@ async fn import_bacnet_history(
                     "hour": 0, "minute": 0, "second": 0, "hundredths": 0
                 })
             });
+        // Niagara determineNextIndex() reads Total_Record_Count (145) and
+        // Record_Count (141) before selecting a sequence ReadRange window.
+        // BACNET_ARRAY_ALL is UINT32_MAX; the C worker echoes it in read_result.
+        let read_history_metadata = |property_id: u32| {
+            request_supervisor_bacnet_point_command(
+                client.clone(),
+                installation_id.clone(),
+                project_id.clone(),
+                station_id.clone(),
+                driver_id.clone(),
+                next_supervisor_request_id(),
+                "read_bacnet_point",
+                serde_json::json!({
+                    "device_instance": request.device_instance,
+                    "object_type": request.object_type,
+                    "object_instance": request.object_instance,
+                    "property_id": property_id,
+                    "array_index": u32::MAX,
+                    "timeout_ms": 10000
+                }),
+            )
+        };
+        let total_record_count = bacnet_history_unsigned_property(
+            &read_history_metadata(145)?,
+            145,
+        )?;
+        let record_count = bacnet_history_unsigned_property(
+            &read_history_metadata(141)?,
+            141,
+        )?;
         let initial_mode = request.range_mode.as_deref().unwrap_or("sequence");
         let mut active_mode = initial_mode.to_owned();
-        let mut next_sequence = request.first_sequence;
+        let mut next_sequence = if active_mode == "sequence" {
+            match bacnet_history_reconcile_next_sequence(
+                request.first_sequence,
+                total_record_count,
+                record_count,
+            ) {
+                Some(sequence) => sequence,
+                None => {
+                    return Ok::<_, ApiError>(serde_json::json!({
+                        "project_id": project_id,
+                        "station_id": station_id,
+                        "driver_id": driver_id,
+                        "device_instance": request.device_instance,
+                        "object_type": request.object_type,
+                        "object_instance": request.object_instance,
+                        "first_sequence": request.first_sequence,
+                        "history_import": {
+                            "pages_read": 0,
+                            "has_more_pages": false,
+                            "duplicate_ack": false,
+                            "active_range_mode": active_mode,
+                            "next_first_sequence": request.first_sequence,
+                            "next_reference_time": reference_time,
+                            "total_record_count": total_record_count,
+                            "record_count": record_count,
+                            "no_new_records": true
+                        },
+                        "archive": {
+                            "appended_records": 0,
+                            "total_records": archive.record_count(),
+                            "durable": true
+                        }
+                    }));
+                }
+            }
+        } else {
+            request.first_sequence
+        };
         let mut reference_time = reference_time;
         let mut archive_records = Vec::new();
         let mut previous_page: Option<serde_json::Value> = None;
@@ -1699,7 +1766,9 @@ async fn import_bacnet_history(
                 "duplicate_ack": duplicate_ack,
                 "active_range_mode": active_mode,
                 "next_first_sequence": next_sequence,
-                "next_reference_time": reference_time
+                "next_reference_time": reference_time,
+                "total_record_count": total_record_count,
+                "record_count": record_count
             },
             "used_reference_time_fallback": used_reference_time_fallback,
             "archive": {
@@ -2460,6 +2529,78 @@ fn bacnet_history_next_sequence(last_sequence: u32) -> u32 {
     } else {
         last_sequence + 1
     }
+}
+
+/// Mirrors Niagara BAbstractBacnetHistory.determineNextIndex() using the
+/// caller's requested next sequence as increment(last processed sequence).
+/// BACnet sequence numbers use 1..=u32::MAX; zero is never a valid sequence.
+fn bacnet_history_reconcile_next_sequence(
+    expected_sequence: u32,
+    total_record_count: u32,
+    record_count: u32,
+) -> Option<u32> {
+    if record_count == 0 {
+        return None;
+    }
+    let last_processed = if expected_sequence == 1 {
+        u32::MAX
+    } else {
+        expected_sequence - 1
+    };
+    if last_processed == total_record_count {
+        return None;
+    }
+
+    let mut next = expected_sequence;
+    if record_count <= total_record_count {
+        let oldest = total_record_count - record_count + 1;
+        if next < oldest || next > total_record_count {
+            next = oldest;
+        }
+    } else {
+        // Niagara uses MAX_SEQ_NUM - Record_Count - Total_Record_Count + 1
+        // for the circular window spanning the sequence-number rollover.
+        let oldest = i64::from(u32::MAX)
+            - i64::from(record_count)
+            - i64::from(total_record_count)
+            + 1;
+        if i64::from(next) < oldest && next > total_record_count {
+            if !(1..=i64::from(u32::MAX)).contains(&oldest) {
+                return None;
+            }
+            next = oldest as u32;
+        }
+    }
+    Some(next)
+}
+
+fn bacnet_history_unsigned_property(
+    response: &serde_json::Value,
+    property_id: u32,
+) -> Result<u32, ApiError> {
+    let worker_result = response
+        .get("result")
+        .and_then(serde_json::Value::as_object)
+        .ok_or(ApiError::Unavailable)?;
+    if worker_result.get("property_id").and_then(serde_json::Value::as_u64)
+        != Some(u64::from(property_id))
+        || worker_result.get("array_index").and_then(serde_json::Value::as_u64)
+            != Some(u64::from(u32::MAX))
+    {
+        return Err(ApiError::Unavailable);
+    }
+    let typed = worker_result
+        .get("typed_value")
+        .and_then(serde_json::Value::as_object)
+        .ok_or(ApiError::Unavailable)?;
+    if typed.get("value_type").and_then(serde_json::Value::as_str) != Some("unsigned") {
+        return Err(ApiError::Unavailable);
+    }
+    typed
+        .get("value")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok())
+        .ok_or(ApiError::Unavailable)
 }
 
 fn bacnet_history_reject_requires_reference_time_fallback(result: &serde_json::Value) -> bool {
