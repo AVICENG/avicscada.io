@@ -69,15 +69,15 @@ avic_mstp_serial_status avic_mstp_serial_parse_inherited_handle(
     char *end = NULL;
 
     if (native_handle != NULL) *native_handle = (intptr_t)-1;
-    if (text == NULL || native_handle == NULL || text[0] == '\\0')
+    if (text == NULL || native_handle == NULL || text[0] == '\0')
         return AVIC_MSTP_SERIAL_INVALID_ARGUMENT;
-    for (cursor = text; *cursor != '\\0'; ++cursor) {
+    for (cursor = text; *cursor != '\0'; ++cursor) {
         if (*cursor < '0' || *cursor > '9')
             return AVIC_MSTP_SERIAL_INVALID_ARGUMENT;
     }
     errno = 0;
     parsed = strtoumax(text, &end, 10);
-    if (errno == ERANGE || end == text || end == NULL || *end != '\\0' ||
+    if (errno == ERANGE || end == text || end == NULL || *end != '\0' ||
         parsed == 0u || parsed > (uintmax_t)INTPTR_MAX)
         return AVIC_MSTP_SERIAL_INVALID_HANDLE;
     *native_handle = (intptr_t)parsed;
