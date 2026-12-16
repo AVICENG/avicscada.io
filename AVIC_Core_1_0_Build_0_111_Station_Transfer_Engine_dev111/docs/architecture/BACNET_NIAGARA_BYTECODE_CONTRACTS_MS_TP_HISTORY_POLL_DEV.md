@@ -1,0 +1,147 @@
+# BACnet Niagara bytecode contracts: MS/TP, History Import, Polling
+
+Status: source-derived implementation contract. This document records behavior inspected from `niagara.zip`, specifically `bacnet-rt.jar` and `bacnet-wb.jar`. It is not a claim that AVIC already implements every item.
+
+## Source classes inspected
+
+Runtime:
+- `com.tridium.bacnet.stack.link.mstp.BBacnetMstpLinkLayer`
+- `com.tridium.bacnet.history.BBacnetHistoryImport`
+- `com.tridium.bacnet.stack.BBacnetPoll`
+- `com.tridium.bacnet.stack.BBacnetMultiPoll`
+- `com.tridium.bacnet.stack.BBacnetPollOrder`
+- `com.tridium.bacnet.stack.poll.BBacnetBalancedPollOrder`
+- `com.tridium.bacnet.job.BBacnetDiscoverDevicesJob`
+- `com.tridium.bacnet.job.BBacnetDiscoverPointsJob`
+
+Workbench:
+- `com.tridium.bacnet.ui.device.BBacnetDeviceManager`
+- `com.tridium.bacnet.ui.point.BBacnetPointManager`
+- `com.tridium.bacnet.ui.history.BBacnetHistoryImportManager`
+- `com.tridium.bacnet.ui.schedule.BBacnetScheduleImportManager`
+- `com.tridium.bacnet.ui.schedule.BBacnetScheduleExportManager`
+
+## 1. MS/TP is a BACnet Link Layer, not a separate device manager
+
+`BBacnetMstpLinkLayer` extends `BBacnetLinkLayer` and implements `MstpListener`. It is part of the shared BACnet network stack. The Niagara Workbench has one BACnet Device Manager and one BACnet Point Manager; transport selection belongs below them in the network/link layer.
+
+The MS/TP link configuration surface is:
+- `portName`
+- `mstpTrunk`
+- `baudRate`
+- `mstpAddress`
+- `maxMaster`
+- `maxInfoFrames`
+- `supportExtendedFrames`
+- `usageTimeout`
+
+It exposes a `resetCounters` action and platform-service access. The runtime keeps a platform handle and a `commStarted` state.
+
+### Lifecycle and property-change behavior observed in bytecode
+
+- `started()` first invokes the base BACnet link-layer start and then selects a trunk-specific logger.
+- `stopped()` invokes the base stop and releases the allocated trunk slot.
+- When the component is running, changing `portName` stops and restarts link communication if the BACnet network port is enabled.
+- Changing `mstpTrunk` updates the trunk-specific logger and similarly restarts link communication when enabled.
+- Changing `baudRate`, `mstpAddress`, `maxMaster`, and `maxInfoFrames` updates the corresponding setting on the platform service using the current platform handle, when communication is started.
+- Link communication start/stop is implemented by dedicated `linkCommStart()` and `linkCommStop()` methods; it is not equivalent to starting/stopping the entire BACnet network component.
+- The link layer supplies MAC address and maximum accepted APDU length to the shared stack.
+- Outbound network requests pass through `sendRequest(byte[], NetworkPdu)`; inbound platform frames arrive through `receiveFrame(byte, byte[], boolean)`.
+
+### AVIC implementation contract
+
+1. Keep one BACnet network, Device Manager, Point Manager, discovery pipeline, poll scheduler, and object model for IP and MS/TP.
+2. Model MS/TP as a configured link/port owned by the BACnet network. The port carries the Niagara properties above plus AVIC-specific explicit serial direction-control configuration.
+3. Rust Supervisor owns the exclusive serial-port lease and passes an already-open inherited descriptor/handle to the C BACnet Worker. The C worker must not independently discover or open arbitrary host ports.
+4. C worker lifecycle must implement prepare/configure/start/stop/fault and acknowledge each transition to Rust. Never announce READY/RUNNING before the serial port, BACnet MS/TP link state machine, and receive/transmit path are actually active.
+5. The receive path must deliver complete validated MS/TP frames to the shared BACnet stack adapter; the transmit path must serialize stack frames through the MS/TP state machine and serial HAL. Partial writes, timeouts, framing errors, token loss, and port removal must be explicit fault/counter events.
+6. Changing port or trunk while active must use a controlled stop/release/reconfigure/start sequence. Other mutable MS/TP settings should update the live platform/link state only where the underlying stack supports it; otherwise restart safely.
+7. Do not create a second MS/TP Device Manager or duplicate BACnet device/point identity by transport.
+
+### Current AVIC gap recorded during repository inspection
+
+The current `native-workers/bacnet-mstp-c-worker/src/main.c` validates the inherited serial handle but deliberately exits with status 78. Its comment identifies the missing Supervisor lifecycle IPC, shared BACnet stack/APDU adapter, and RX/FSM/TX pump. The existing serial HAL has handle validation, UART configuration, read/write and drain primitives, but these primitives alone do not constitute an operational MS/TP link layer.
+
+## 2. Niagara History Import: exact request selection and continuation behavior
+
+`BBacnetHistoryImport.importHistoryData()` performs ReadRange against TrendLog `Log_Buffer` property identifier 131.
+
+Observed request selection:
+- Default range mode is sequence-number range (BACnet Range By Sequence Number).
+- If `alwaysRequestByReferenceTime` is true, Niagara selects Range By Time (range selector value 7).
+- If the remote Device Protocol Revision is below 3, Niagara selects Range By Position (selector value 4).
+- Otherwise it calls `determineNextIndex()` to find the next sequence index.
+- `maxRecordsPerRequest=0` is normalized to 10.
+- If the first sequence index cannot be determined (negative result), import completes without issuing ReadRange.
+
+Observed fallback and page processing:
+- A BACnet Reject with reason 6 switches the import setting `alwaysRequestByReferenceTime` to true and retries using the time-reference selector.
+- A null ReadRange response ends the import attempt.
+- An ACK identical to the immediately preceding ACK is detected as a duplicate response/possible loop and terminates continuation.
+- Empty or absent item data ends continuation.
+- Continuation remains active when `MoreItems` is true OR `IncludesLastItem` is false.
+- The first sequence number is taken from the ACK. If the ACK reports -1, Niagara derives the next sequence from the last processed sequence using its TrendLog sequence increment helper.
+- Log records are decoded from the ACK item data into BACnet LogRecord values.
+
+### AVIC implementation contract
+
+1. Persist the per-object `alwaysRequestByReferenceTime` fallback choice in the engineering model/archive configuration; do not make it an ephemeral local variable.
+2. Select sequence mode only when the device revision and available metadata support it. For protocol revision below 3, implement the Niagara position-based selector rather than treating it as sequence mode.
+3. On Reject reason 6, persist the reference-time fallback and retry using the reference-time cursor.
+4. Validate every ReadRange ACK completely: expected object identity, ACK decode length, item count/data bounds, timestamps, sequence continuity, MoreItems and IncludesLastItem semantics.
+5. Detect repeated ACK/page responses and fail closed rather than looping indefinitely.
+6. Resume after restart using durable per-object cursor state, while retaining idempotent physical-sample identity across Runtime generations.
+7. Preserve the existing AVIC stronger safety rule: collect and validate the full page/import transaction before durable append; generation changes abort the staged import.
+
+### Current AVIC gaps
+
+- The Rust importer already implements sequence metadata reads, reference-time fallback support, continuation checks, duplicate detection, and durable archive recovery.
+- Persistent per-object storage of `alwaysRequestByReferenceTime` is still missing.
+- Legacy Protocol Revision below 3 Range By Position remains unimplemented.
+- The current API restart/recovery test uses a deterministic fake Supervisor response; it is not yet a physical BACnet simulator → API → C Worker → archive restart E2E test.
+- Windows durable archive remains fail-closed pending trusted Host identity and handle-based ACL enforcement. Do not weaken this gate to make a test pass.
+
+## 3. PollScheduler is shared by BACnet transports
+
+`BBacnetPoll` extends Niagara's abstract poll service and runs a scheduler thread. Its public configuration includes three frequency buckets:
+- Fast
+- Normal
+- Slow
+
+It also exposes scheduler statistics, queue rebuild, and immediate-poll actions. The bytecode confirms separate DIBS/immediate work and periodic bucket queues, plus PollList redistribution/repacking helpers. PollList is the scheduling unit; it is not a separate scheduler per BACnet transport.
+
+Other runtime classes confirm separate poll-order strategies, including balanced network ordering, and a multi-poll service with configurable worker count.
+
+### AVIC implementation contract
+
+1. Keep a single Rust-owned BACnet scheduler for devices reached over IP and MS/TP.
+2. Maintain fast/normal/slow buckets, immediate/DIBS work, fair PollList selection, bounded concurrency, and observable scheduler statistics.
+3. Keep PollList grouping and APDU payload sizing in the Rust policy/control plane; C remains the BACnet protocol/transport worker.
+4. Preserve per-point tuning frequency and per-device batch limits. When a batch fails, split/retry according to typed failure policy; do not silently discard individual point failures.
+5. Scheduler output must be routed to the currently fenced worker session and the correct BACnet network/link port. Generation/epoch and worker-session identity must be validated before dispatch.
+
+### Current AVIC gap
+
+The Rust Station Runtime can produce due BACnet PollLists, and Host Control has an adapter for retrieving them. The Host Control owner loop does not yet consume that outbox and dispatch batches to the active BACnet Worker. Therefore periodic end-to-end BACnet polling is not complete and must not be reported as implemented.
+
+## 4. Workbench manager contract
+
+The Niagara Workbench class hierarchy confirms:
+- BACnet Device Manager derives from the generic driver Device Manager.
+- BACnet Point Manager derives from the generic driver Point Manager.
+- BACnet History Import, Schedule Import, and Schedule Export are manager workflows, not independent protocol stacks.
+
+The BACnet Point Manager columns observed in the class include:
+Path, Name, Type, Value, Object ID, Property, Index, Tuning, ASN Type, Read Status, Write Status, Device Facets, Facets, Conversion, Enabled, Read Value, Write Value, Fault Cause.
+
+AVIC should preserve these manager responsibilities and visible engineering fields in its Rust-owned manager contracts and HTML5 Workbench UI. UI actions must route through authenticated Rust APIs and audited commands; no UI-only fake state.
+
+## 5. Work sequence (BACnet only)
+
+1. Complete the common BACnet network/link abstraction and MS/TP C Worker lifecycle + RX/FSM/TX integration.
+2. Wire Rust PollScheduler outbox consumption to the fenced active BACnet Worker.
+3. Implement persisted per-object History Import mode and legacy revision<3 Range By Position.
+4. Add physical simulator-backed API-to-archive restart/resume coverage.
+5. Implement Windows History Archive only after trusted Host identity, open-handle ACL validation, reparse-point protection, exclusive locking, and durable flush semantics are implemented and tested.
+
+No Modbus, KNX, HTML5-wide, or unrelated driver work is included in this task.
