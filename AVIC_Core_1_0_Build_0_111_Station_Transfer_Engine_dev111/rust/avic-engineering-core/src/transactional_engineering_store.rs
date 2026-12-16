@@ -576,6 +576,7 @@ impl TransactionalEngineeringStore {
             name: request.device_name.clone(),
             revision: 1,
             protocol_address: observation.protocol_address.clone(),
+            port_id: observation.port_id.clone(),
             origin: observation.origin,
             verified_identity: None,
         });
