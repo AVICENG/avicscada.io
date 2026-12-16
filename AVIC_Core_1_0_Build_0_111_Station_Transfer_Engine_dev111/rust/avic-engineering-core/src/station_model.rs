@@ -1100,6 +1100,51 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_ip_and_mstp_ports_share_one_driver_and_keep_device_provenance() {
+        let mut document = fixture();
+        let driver = &mut document.stations[0].networks[0].drivers[0];
+        driver.bacnet_ports = vec![
+            BacnetNetworkPort {
+                identity: crate::bacnet_port_contract::BacnetPortIdentity {
+                    network_id: "network-a".into(),
+                    port_id: "ip/uplink".into(),
+                    network_number: 100,
+                },
+                transport: crate::bacnet_port_contract::BacnetPortTransport::Ip,
+                enabled: true,
+                mstp: None,
+            },
+            BacnetNetworkPort {
+                identity: crate::bacnet_port_contract::BacnetPortIdentity {
+                    network_id: "network-a".into(),
+                    port_id: "mstp/floor-1".into(),
+                    network_number: 200,
+                },
+                transport: crate::bacnet_port_contract::BacnetPortTransport::Mstp,
+                enabled: true,
+                mstp: Some(crate::bacnet_port_contract::MstpPortConfig {
+                    serial_port: "/dev/ttyUSB0".into(),
+                    baud_rate: 38_400,
+                    node_role: crate::bacnet_port_contract::MstpNodeRole::Master,
+                    station_mac: 10,
+                    max_master: 127,
+                    max_info_frames: 1,
+                    direction_control: crate::bacnet_port_contract::Rs485DirectionControl::KernelManaged,
+                }),
+            },
+        ];
+        driver.devices[0].port_id = Some("mstp/floor-1".into());
+        assert_eq!(validate_station_document(&document), Ok(()));
+
+        document.stations[0].networks[0].drivers[0].devices[0].port_id =
+            Some("mstp/missing".into());
+        assert!(matches!(
+            validate_station_document(&document),
+            Err(StationModelError::UnknownBacnetPort { .. })
+        ));
+    }
+
+    #[test]
     fn rejects_transport_that_does_not_match_network_kind() {
         let mut document = fixture();
         document.stations[0].networks[0].kind = NetworkKind::Serial;
