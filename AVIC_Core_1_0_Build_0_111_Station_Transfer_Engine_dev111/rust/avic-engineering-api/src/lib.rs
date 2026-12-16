@@ -3372,6 +3372,29 @@ mod tests {
         assert!(!bacnet_history_page_requires_next(0, true, false));
         assert_eq!(bacnet_history_next_sequence(41), 42);
         assert_eq!(bacnet_history_next_sequence(u32::MAX), 1);
+        // Niagara determineNextIndex(): normal retained window clamps stale
+        // and future cursors to its oldest sequence.
+        assert_eq!(bacnet_history_reconcile_next_sequence(81, 100, 20), Some(81));
+        assert_eq!(bacnet_history_reconcile_next_sequence(12, 100, 20), Some(81));
+        assert_eq!(bacnet_history_reconcile_next_sequence(101, 100, 20), Some(81));
+        // Empty logs and a cursor already at Total_Record_Count are complete.
+        assert_eq!(bacnet_history_reconcile_next_sequence(1, 0, 0), None);
+        assert_eq!(bacnet_history_reconcile_next_sequence(101, 100, 20), Some(81));
+        assert_eq!(bacnet_history_reconcile_next_sequence(101, 100, 0), None);
+        // Circular window crossing UINT32_MAX uses Niagara's MAX_SEQ formula.
+        assert_eq!(
+            bacnet_history_reconcile_next_sequence(2, 2, 5),
+            Some(4_294_967_290)
+        );
+        let unsigned_property = serde_json::json!({
+            "result": {
+                "property_id": 145,
+                "array_index": u32::MAX,
+                "typed_value": {"value_type": "unsigned", "value": 123}
+            }
+        });
+        assert_eq!(bacnet_history_unsigned_property(&unsigned_property, 145), Ok(123));
+        assert!(bacnet_history_unsigned_property(&unsigned_property, 141).is_err());
         let ack = serde_json::json!({"first_sequence": 10, "item_count": 2});
         assert!(bacnet_history_ack_is_duplicate(Some(&ack), &ack));
         assert!(!bacnet_history_ack_is_duplicate(
