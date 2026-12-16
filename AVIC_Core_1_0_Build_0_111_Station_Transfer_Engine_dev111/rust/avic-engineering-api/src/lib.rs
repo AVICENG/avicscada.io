@@ -1507,7 +1507,7 @@ async fn import_bacnet_history(
         let mut final_result: Option<serde_json::Value> = None;
         let mut generation: Option<u64> = None;
         let mut pages_read = 0usize;
-        let mut has_more_pages;
+        let has_more_pages;
         let mut duplicate_ack = false;
         let mut used_reference_time_fallback = false;
         const MAX_HISTORY_PAGES_PER_IMPORT: usize = 3;
