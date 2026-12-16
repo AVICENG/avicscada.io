@@ -1484,19 +1484,11 @@ async fn import_bacnet_history(
             None,
             1,
         );
-        let archived_reference_time = previous_records.first().and_then(|(_, previous)| {
-            let timestamp = &previous.timestamp;
-            let value = BacnetHistoryReferenceTime {
-                year: u16::try_from(timestamp.get("year")?.as_u64()?).ok()?,
-                month: u8::try_from(timestamp.get("month")?.as_u64()?).ok()?,
-                day: u8::try_from(timestamp.get("day")?.as_u64()?).ok()?,
-                hour: u8::try_from(timestamp.get("hour")?.as_u64()?).ok()?,
-                minute: u8::try_from(timestamp.get("minute")?.as_u64()?).ok()?,
-                second: u8::try_from(timestamp.get("second")?.as_u64()?).ok()?,
-                hundredths: u8::try_from(timestamp.get("hundredths")?.as_u64()?).ok()?,
-            };
-            value.is_valid().then_some(value)
-        });
+        let archived_reference_time = previous_records
+            .first()
+            .and_then(|(_, previous)| bacnet_history_reference_time_from_record(&serde_json::json!({
+                "timestamp": previous.timestamp
+            })));
         let reference_time = request
             .reference_time
             .or(archived_reference_time)
@@ -1509,119 +1501,189 @@ async fn import_bacnet_history(
                 })
             });
         let initial_mode = request.range_mode.as_deref().unwrap_or("sequence");
-        let mut result = request_supervisor_bacnet_point_command(
-            client.clone(),
-            installation_id.clone(),
-            project_id.clone(),
-            station_id.clone(),
-            driver_id.clone(),
-            request_id.clone(),
-            "read_bacnet_history",
-            serde_json::json!({
-                "device_instance": request.device_instance,
-                "object_type": request.object_type,
-                "object_instance": request.object_instance,
-                "first_sequence": request.first_sequence,
-                "count": request.count,
-                "range_mode": initial_mode,
-                "reference_time": reference_time.clone(),
-                "timeout_ms": 10000
-            }),
-        )?;
-        let rejected_sequence_range = initial_mode == "sequence"
-            && bacnet_history_reject_requires_reference_time_fallback(&result);
-        let used_reference_time_fallback = rejected_sequence_range;
-        if rejected_sequence_range {
-            result = request_supervisor_bacnet_point_command(
-                client,
-                installation_id,
+        let mut active_mode = initial_mode.to_owned();
+        let mut next_sequence = request.first_sequence;
+        let mut reference_time = reference_time;
+        let mut archive_records = Vec::new();
+        let mut previous_page: Option<serde_json::Value> = None;
+        let mut final_result: Option<serde_json::Value> = None;
+        let mut generation: Option<u64> = None;
+        let mut pages_read = 0usize;
+        let mut has_more_pages = false;
+        let mut duplicate_ack = false;
+        let mut used_reference_time_fallback = false;
+        const MAX_HISTORY_PAGES_PER_IMPORT: usize = 3;
+
+        loop {
+            if pages_read >= MAX_HISTORY_PAGES_PER_IMPORT {
+                has_more_pages = true;
+                break;
+            }
+            let mut result = request_supervisor_bacnet_point_command(
+                client.clone(),
+                installation_id.clone(),
                 project_id.clone(),
                 station_id.clone(),
                 driver_id.clone(),
-                next_supervisor_request_id(),
+                if pages_read == 0 {
+                    request_id.clone()
+                } else {
+                    next_supervisor_request_id()
+                },
                 "read_bacnet_history",
                 serde_json::json!({
                     "device_instance": request.device_instance,
                     "object_type": request.object_type,
                     "object_instance": request.object_instance,
-                    "first_sequence": request.first_sequence,
+                    "first_sequence": next_sequence,
                     "count": request.count,
-                    "range_mode": "time",
-                    "reference_time": reference_time,
+                    "range_mode": active_mode,
+                    "reference_time": reference_time.clone(),
                     "timeout_ms": 10000
                 }),
             )?;
-        }
-        let generation = result
-            .get("runtime_generation")
-            .and_then(serde_json::Value::as_u64)
-            .filter(|value| *value > 0)
-            .ok_or(ApiError::Unavailable)?;
-        let worker_payload = result
-            .get("result")
-            .and_then(serde_json::Value::as_object)
-            .ok_or(ApiError::Unavailable)?;
-        let worker_records = worker_payload
-            .get("records")
-            .and_then(serde_json::Value::as_array)
-            .ok_or(ApiError::Unavailable)?;
-        if worker_records.len() > usize::from(request.count) {
-            return Err(ApiError::Unavailable);
-        }
-        let mut archive_records = Vec::with_capacity(worker_records.len());
-        for item in worker_records {
-            let sequence = item
-                .get("sequence")
+            if active_mode == "sequence"
+                && bacnet_history_reject_requires_reference_time_fallback(&result)
+            {
+                active_mode = "time".to_owned();
+                used_reference_time_fallback = true;
+                result = request_supervisor_bacnet_point_command(
+                    client.clone(),
+                    installation_id.clone(),
+                    project_id.clone(),
+                    station_id.clone(),
+                    driver_id.clone(),
+                    next_supervisor_request_id(),
+                    "read_bacnet_history",
+                    serde_json::json!({
+                        "device_instance": request.device_instance,
+                        "object_type": request.object_type,
+                        "object_instance": request.object_instance,
+                        "first_sequence": next_sequence,
+                        "count": request.count,
+                        "range_mode": "time",
+                        "reference_time": reference_time.clone(),
+                        "timeout_ms": 10000
+                    }),
+                )?;
+            }
+
+            let page_generation = result
+                .get("runtime_generation")
                 .and_then(serde_json::Value::as_u64)
-                .and_then(|value| u32::try_from(value).ok())
                 .filter(|value| *value > 0)
                 .ok_or(ApiError::Unavailable)?;
-            let datum_tag = item
-                .get("datum_tag")
-                .and_then(serde_json::Value::as_u64)
-                .and_then(|value| u8::try_from(value).ok())
-                .filter(|value| *value <= 10)
+            if generation.is_some_and(|expected| expected != page_generation) {
+                return Err(ApiError::Unavailable);
+            }
+            generation = Some(page_generation);
+
+            let worker_payload = result
+                .get("result")
+                .and_then(serde_json::Value::as_object)
                 .ok_or(ApiError::Unavailable)?;
-            let status_flags = item
-                .get("status_flags")
-                .and_then(serde_json::Value::as_u64)
-                .and_then(|value| u32::try_from(value).ok())
+            let page_value = serde_json::Value::Object(worker_payload.clone());
+            if previous_page.as_ref() == Some(&page_value) {
+                duplicate_ack = true;
+                has_more_pages = true;
+                break;
+            }
+            previous_page = Some(page_value);
+
+            let worker_records = worker_payload
+                .get("records")
+                .and_then(serde_json::Value::as_array)
                 .ok_or(ApiError::Unavailable)?;
-            archive_records.push(HistoryArchiveRecord {
-                project_id: project_id.clone(),
-                application_id: application_id.clone(),
-                station_id: station_id.clone(),
-                driver_id: driver_id.clone(),
-                runtime_generation: generation,
-                device_instance: request.device_instance,
-                object_type: request.object_type,
-                object_instance: request.object_instance,
-                sequence,
-                datum_tag,
-                status_flags,
-                timestamp: item
+            if worker_records.len() > usize::from(request.count) {
+                return Err(ApiError::Unavailable);
+            }
+            let mut page_last_sequence = None;
+            let mut page_last_record = None;
+            for item in worker_records {
+                let sequence = item
+                    .get("sequence")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .filter(|value| *value > 0)
+                    .ok_or(ApiError::Unavailable)?;
+                let datum_tag = item
+                    .get("datum_tag")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|value| u8::try_from(value).ok())
+                    .filter(|value| *value <= 10)
+                    .ok_or(ApiError::Unavailable)?;
+                let status_flags = item
+                    .get("status_flags")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .ok_or(ApiError::Unavailable)?;
+                let timestamp = item
                     .get("timestamp")
                     .filter(|value| value.is_object())
                     .cloned()
-                    .ok_or(ApiError::Unavailable)?,
-                value: item.get("value").cloned().ok_or(ApiError::Unavailable)?,
-            });
+                    .ok_or(ApiError::Unavailable)?;
+                archive_records.push(HistoryArchiveRecord {
+                    project_id: project_id.clone(),
+                    application_id: application_id.clone(),
+                    station_id: station_id.clone(),
+                    driver_id: driver_id.clone(),
+                    runtime_generation: page_generation,
+                    device_instance: request.device_instance,
+                    object_type: request.object_type,
+                    object_instance: request.object_instance,
+                    sequence,
+                    datum_tag,
+                    status_flags,
+                    timestamp: timestamp.clone(),
+                    value: item.get("value").cloned().ok_or(ApiError::Unavailable)?,
+                });
+                page_last_sequence = Some(sequence);
+                page_last_record = Some(serde_json::json!({"timestamp": timestamp}));
+            }
+            pages_read += 1;
+            final_result = Some(result);
+
+            let more_items = worker_payload
+                .get("more_items")
+                .and_then(serde_json::Value::as_bool)
+                .ok_or(ApiError::Unavailable)?;
+            let includes_last_item = worker_payload
+                .get("includes_last_item")
+                .and_then(serde_json::Value::as_bool)
+                .ok_or(ApiError::Unavailable)?;
+            let needs_more = more_items || !includes_last_item;
+            if worker_records.is_empty() || !needs_more {
+                has_more_pages = false;
+                break;
+            }
+            if pages_read >= MAX_HISTORY_PAGES_PER_IMPORT {
+                has_more_pages = true;
+                break;
+            }
+            if let Some(last_sequence) = page_last_sequence {
+                next_sequence = if last_sequence == u32::MAX {
+                    1
+                } else {
+                    last_sequence + 1
+                };
+            } else {
+                has_more_pages = true;
+                break;
+            }
+            if active_mode == "time" {
+                let Some(next_time) = page_last_record
+                    .as_ref()
+                    .and_then(bacnet_history_reference_time_from_record)
+                else {
+                    has_more_pages = true;
+                    break;
+                };
+                reference_time = next_time.to_json();
+            }
         }
-        let archive_path = store.root_dir().join("station-history").join(format!(
-            "{}-{}-{}-{}.jsonl",
-            history_archive_component(&project_id),
-            history_archive_component(&application_id),
-            history_archive_component(&station_id),
-            history_archive_component(&driver_id)
-        ));
-        let (mut archive, _) = HistoryArchiveFileStore::open(
-            archive_path,
-            &project_id,
-            &application_id,
-            &station_id,
-            &driver_id,
-        )
-        .map_err(|_| ApiError::Unavailable)?;
+
+        let generation = generation.ok_or(ApiError::Unavailable)?;
+        let result = final_result.ok_or(ApiError::Unavailable)?;
         let appended = archive
             .append_page(&archive_records)
             .map_err(|_| ApiError::Unavailable)?;
@@ -1644,8 +1706,8 @@ async fn import_bacnet_history(
             "worker": result
         }))
     });
-    // A RejectException fallback can perform a second bounded ReadRange request.
-    match time::timeout(Duration::from_secs(35), task).await {
+    // Three bounded ReadRange pages plus one possible RejectException fallback.
+    match time::timeout(Duration::from_secs(50), task).await {
         Ok(Ok(Ok(result))) => Ok(Json(result)),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
@@ -2356,6 +2418,22 @@ struct SupervisorDiscoveryRequest {
 // The supervisor command envelope deliberately carries the complete scoped identity,
 // request correlation and operation payload in one boundary helper.
 #[allow(clippy::too_many_arguments)]
+fn bacnet_history_reference_time_from_record(
+    record: &serde_json::Value,
+) -> Option<BacnetHistoryReferenceTime> {
+    let timestamp = record.get("timestamp")?;
+    let value = BacnetHistoryReferenceTime {
+        year: u16::try_from(timestamp.get("year")?.as_u64()?).ok()?,
+        month: u8::try_from(timestamp.get("month")?.as_u64()?).ok()?,
+        day: u8::try_from(timestamp.get("day")?.as_u64()?).ok()?,
+        hour: u8::try_from(timestamp.get("hour")?.as_u64()?).ok()?,
+        minute: u8::try_from(timestamp.get("minute")?.as_u64()?).ok()?,
+        second: u8::try_from(timestamp.get("second")?.as_u64()?).ok()?,
+        hundredths: u8::try_from(timestamp.get("hundredths")?.as_u64()?).ok()?,
+    };
+    value.is_valid().then_some(value)
+}
+
 fn bacnet_history_reject_requires_reference_time_fallback(result: &serde_json::Value) -> bool {
     result
         .get("result")
