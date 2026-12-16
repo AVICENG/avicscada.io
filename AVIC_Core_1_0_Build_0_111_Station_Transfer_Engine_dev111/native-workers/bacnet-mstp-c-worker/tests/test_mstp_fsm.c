@@ -64,8 +64,13 @@ int main(void) {
     if (!ck("pfm_scans_next_mac_address",
         step(&f,&i,AVIC_MSTP_FSM_ACTION_SEND_POLL_FOR_MASTER,AVIC_MSTP_MAC_POLL_FOR_MASTER))) return 1;
     f.state=AVIC_MSTP_MAC_WAIT_FOR_REPLY;
-    i=blank(); i.silence_ms=255;
-    if (!ck("reply_timeout",step(&f,&i,AVIC_MSTP_FSM_ACTION_REQUEST_FAILED,AVIC_MSTP_MAC_DONE_WITH_TOKEN))) return 1;
+    i=blank(); i.silence_ms=255u; i.request_elapsed_ms=254u;
+    if (!ck("reply_timeout_not_derived_from_bus_silence",
+        step(&f,&i,AVIC_MSTP_FSM_ACTION_NONE,AVIC_MSTP_MAC_WAIT_FOR_REPLY))) return 1;
+    f.state=AVIC_MSTP_MAC_WAIT_FOR_REPLY;
+    i=blank(); i.silence_ms=0u; i.request_elapsed_ms=255u;
+    if (!ck("reply_timeout_measured_from_request_tx",
+        step(&f,&i,AVIC_MSTP_FSM_ACTION_REQUEST_FAILED,AVIC_MSTP_MAC_DONE_WITH_TOKEN))) return 1;
     f.state=AVIC_MSTP_MAC_IDLE;
     i=blank(); i.received_valid_frame=true; i.destination_address=255; i.frame_type=AVIC_MSTP_FSM_DATA_EXPECTING_REPLY;
     if (!ck("broadcast_der_delivered_without_reply_state",step(&f,&i,AVIC_MSTP_FSM_ACTION_DELIVER_FRAME,AVIC_MSTP_MAC_IDLE))) return 1;
