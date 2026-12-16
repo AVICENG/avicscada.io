@@ -1644,7 +1644,8 @@ async fn import_bacnet_history(
             "worker": result
         }))
     });
-    match time::timeout(Duration::from_secs(20), task).await {
+    // A RejectException fallback can perform a second bounded ReadRange request.
+    match time::timeout(Duration::from_secs(35), task).await {
         Ok(Ok(Ok(result))) => Ok(Json(result)),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
