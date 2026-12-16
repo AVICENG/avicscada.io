@@ -1487,7 +1487,7 @@ async fn import_bacnet_history(
         let archived_reference_time = previous_records
             .first()
             .and_then(|(_, previous)| bacnet_history_reference_time_from_record(&serde_json::json!({
-                "timestamp": previous.timestamp
+                "timestamp": previous.timestamp.clone()
             })));
         let reference_time = request
             .reference_time
@@ -1666,15 +1666,14 @@ async fn import_bacnet_history(
                 has_more_pages = true;
                 break;
             }
-            if active_mode == "time" {
-                let Some(next_time) = page_last_record
-                    .as_ref()
-                    .and_then(bacnet_history_reference_time_from_record)
-                else {
-                    has_more_pages = true;
-                    break;
-                };
+            if let Some(next_time) = page_last_record
+                .as_ref()
+                .and_then(bacnet_history_reference_time_from_record)
+            {
                 reference_time = next_time.to_json();
+            } else if active_mode == "time" {
+                has_more_pages = true;
+                break;
             }
             if pages_read >= MAX_HISTORY_PAGES_PER_IMPORT {
                 has_more_pages = true;
