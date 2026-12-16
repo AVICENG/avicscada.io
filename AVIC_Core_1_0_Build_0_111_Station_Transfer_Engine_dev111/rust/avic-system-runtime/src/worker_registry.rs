@@ -1798,7 +1798,7 @@ mod registry_load_tests {
             "point_id": "ahu.supply_temp"
         }]);
         let runtime_allowlist = provisioned
-            .inject_data_plane_provisioning(descriptor_for_manifest, point_manifest.clone())
+            .inject_data_plane_provisioning(descriptor_for_manifest.clone(), point_manifest.clone())
             .unwrap();
         assert_eq!(runtime_allowlist, vec!["ahu.supply_temp"]);
         assert_eq!(
