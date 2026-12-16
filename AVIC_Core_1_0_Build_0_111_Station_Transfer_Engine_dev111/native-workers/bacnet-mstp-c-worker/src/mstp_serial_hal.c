@@ -261,7 +261,7 @@ avic_mstp_serial_status avic_mstp_serial_write_all(
         status = avic_mstp_serial_write(native_handle, buffer + offset,
                                         length - offset, &written);
         if (status != AVIC_MSTP_SERIAL_OK) return status;
-        if (written > frame_length - offset)
+        if (written > length - offset)
             return AVIC_MSTP_SERIAL_IO_FAILED;
         if (written == 0u) {
 #ifdef _WIN32
