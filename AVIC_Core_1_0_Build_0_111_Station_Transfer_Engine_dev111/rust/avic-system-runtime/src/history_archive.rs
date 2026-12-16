@@ -190,6 +190,7 @@ fn encode_line(record: &HistoryArchiveRecord) -> Result<Vec<u8>, HistoryArchiveE
     Ok(bytes)
 }
 
+#[cfg(not(windows))]
 fn decode_line(
     line: &[u8],
     line_number: usize,
