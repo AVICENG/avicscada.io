@@ -43,11 +43,12 @@ static void test_sort_adjacency_and_empty_day(void)
     size_t count = 0u;
     assert(avic_bacnet_schedule_normalize_day(intervals, 2u,
         NULL, output, 8u, &count) == AVIC_SCHEDULE_PLAN_OK);
-    assert(count == 3u);
-    assert(output[0].time_ms == 8u * 3600000u);
-    assert(output[1].time_ms == 12u * 3600000u);
-    assert(output[1].value.value.enum_value == 2);
-    assert(output[2].time_ms == 14u * 3600000u && !output[2].has_value);
+    assert(count == 4u);
+    assert(output[0].time_ms == 0u && !output[0].has_value);
+    assert(output[1].time_ms == 8u * 3600000u);
+    assert(output[2].time_ms == 12u * 3600000u);
+    assert(output[2].value.value.enum_value == 2);
+    assert(output[3].time_ms == 14u * 3600000u && !output[3].has_value);
 
     assert(avic_bacnet_schedule_normalize_day(NULL, 0u,
         NULL, output, 8u, &count) == AVIC_SCHEDULE_PLAN_OK);
