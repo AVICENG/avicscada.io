@@ -1514,12 +1514,8 @@ async fn import_bacnet_history(
                 "timeout_ms": 10000
             }),
         )?;
-        let worker_error = result.get("result").and_then(serde_json::Value::as_object);
         let rejected_sequence_range = initial_mode == "sequence"
-            && worker_error.is_some_and(|error| {
-                error.get("code").and_then(serde_json::Value::as_str) == Some("BACNET_REJECT")
-                    && error.get("reject_reason").and_then(serde_json::Value::as_u64) == Some(6)
-            });
+            && bacnet_history_reject_requires_reference_time_fallback(&result);
         let used_reference_time_fallback = rejected_sequence_range;
         if rejected_sequence_range {
             result = request_supervisor_bacnet_point_command(
@@ -2345,6 +2341,16 @@ struct SupervisorDiscoveryRequest {
 // The supervisor command envelope deliberately carries the complete scoped identity,
 // request correlation and operation payload in one boundary helper.
 #[allow(clippy::too_many_arguments)]
+fn bacnet_history_reject_requires_reference_time_fallback(result: &serde_json::Value) -> bool {
+    result
+        .get("result")
+        .and_then(serde_json::Value::as_object)
+        .is_some_and(|error| {
+            error.get("code").and_then(serde_json::Value::as_str) == Some("BACNET_REJECT")
+                && error.get("reject_reason").and_then(serde_json::Value::as_u64) == Some(6)
+        })
+}
+
 fn request_supervisor_bacnet_point_command(
     client: Arc<dyn HostControlRequestClient>,
     installation_id: String,
@@ -2999,10 +3005,48 @@ mod tests {
         assert_eq!(parsed.object_instance, 7);
         assert_eq!(parsed.first_sequence, 100);
         assert_eq!(parsed.count, 10);
+        assert_eq!(parsed.range_mode, None);
+        assert_eq!(parsed.reference_time, None);
+
+        let time_request = serde_json::json!({
+            "device_instance": 123,
+            "object_type": 20,
+            "object_instance": 7,
+            "first_sequence": 100,
+            "count": 10,
+            "range_mode": "time",
+            "reference_time": {
+                "year": 2026, "month": 12, "day": 16,
+                "hour": 8, "minute": 30, "second": 0, "hundredths": 0
+            }
+        });
+        let parsed_time: BacnetHistoryImportCommand =
+            serde_json::from_value(time_request).expect("valid reference-time import request");
+        assert_eq!(parsed_time.range_mode.as_deref(), Some("time"));
+        assert!(parsed_time.reference_time.is_some_and(BacnetHistoryReferenceTime::is_valid));
 
         let mut extra = request;
         extra["priority"] = serde_json::json!(8);
         assert!(serde_json::from_value::<BacnetHistoryImportCommand>(extra).is_err());
+    }
+
+    #[test]
+    fn bacnet_history_fallback_is_only_for_reject_parameter_out_of_range() {
+        assert!(bacnet_history_reject_requires_reference_time_fallback(
+            &serde_json::json!({
+                "result": {"code": "BACNET_REJECT", "reject_reason": 6}
+            })
+        ));
+        assert!(!bacnet_history_reject_requires_reference_time_fallback(
+            &serde_json::json!({
+                "result": {"code": "BACNET_REJECT", "reject_reason": 5}
+            })
+        ));
+        assert!(!bacnet_history_reject_requires_reference_time_fallback(
+            &serde_json::json!({
+                "result": {"code": "BACNET_ABORT", "abort_reason": 6}
+            })
+        ));
     }
 
     #[test]
