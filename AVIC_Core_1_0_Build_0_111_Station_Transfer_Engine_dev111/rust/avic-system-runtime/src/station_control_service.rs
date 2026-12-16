@@ -2421,6 +2421,35 @@ mod tests {
         assert_eq!(due[0].0, Some(NiagaraPollFrequency::Normal));
         assert_eq!(due[0].1.device_instance, 1001);
         assert_eq!(due[0].1.entries[0].point_id, "normal-point");
+        client
+            .queue_bacnet_poll_now(
+                NiagaraPollList {
+                    device_instance: 1002,
+                    network_number: 7,
+                    entries: vec![
+                        avic_engineering_core::bacnet_manager_contract::NiagaraPollEntry {
+                            point_id: "forced-point".into(),
+                            device_instance: 1002,
+                            network_number: 7,
+                            estimated_data_size: 20,
+                        },
+                    ],
+                    estimated_data_size: 20,
+                },
+                Duration::from_secs(1),
+            )
+            .unwrap();
+        let forced_deadline = Instant::now() + Duration::from_secs(1);
+        let forced = loop {
+            let forced = client.take_due_bacnet_poll_lists(8).unwrap();
+            if !forced.is_empty() || Instant::now() >= forced_deadline {
+                break forced;
+            }
+            thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(forced.len(), 1);
+        assert_eq!(forced[0].0, None);
+        assert_eq!(forced[0].1.entries[0].point_id, "forced-point");
         service.shutdown().unwrap();
     }
 
