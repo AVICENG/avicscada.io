@@ -188,7 +188,10 @@ mod tests {
 
     #[test]
     fn bacnet_mstp_has_its_own_signed_transport_admission_identity() {
-        assert_eq!(parse_protocol("bacnet-mstp"), Some(DriverProtocol::BacnetMstp));
+        assert_eq!(
+            parse_protocol("bacnet-mstp"),
+            Some(DriverProtocol::BacnetMstp)
+        );
         assert_ne!(parse_protocol("bacnet-mstp"), parse_protocol("bacnet-ip"));
     }
 
