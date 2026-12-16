@@ -1408,12 +1408,14 @@ mod tests {
         NiagaraPollList {
             device_instance,
             network_number: 7,
-            entries: vec![avic_engineering_core::bacnet_manager_contract::NiagaraPollEntry {
-                point_id: point_id.into(),
-                device_instance,
-                network_number: 7,
-                estimated_data_size: 20,
-            }],
+            entries: vec![
+                avic_engineering_core::bacnet_manager_contract::NiagaraPollEntry {
+                    point_id: point_id.into(),
+                    device_instance,
+                    network_number: 7,
+                    estimated_data_size: 20,
+                },
+            ],
             estimated_data_size: 20,
         }
     }
