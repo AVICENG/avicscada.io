@@ -1856,11 +1856,18 @@ fn run_bacnet_point_worker_command(
     };
     let expected_poll = if expected_kind == "poll_batch_result" {
         Some((
-            worker_payload.get("device_instance").and_then(Value::as_u64)
+            worker_payload
+                .get("device_instance")
+                .and_then(Value::as_u64)
                 .ok_or("bacnet_poll_device_missing")?,
-            worker_payload.get("use_rpm").and_then(Value::as_bool)
+            worker_payload
+                .get("use_rpm")
+                .and_then(Value::as_bool)
                 .ok_or("bacnet_poll_strategy_missing")?,
-            worker_payload.get("items").and_then(Value::as_array).cloned()
+            worker_payload
+                .get("items")
+                .and_then(Value::as_array)
+                .cloned()
                 .ok_or("bacnet_poll_items_missing")?,
         ))
     } else {
@@ -1879,7 +1886,10 @@ fn run_bacnet_point_worker_command(
     if response.kind != expected_kind {
         if expected_kind == "poll_batch_result" && response.kind == "poll_batch_error" {
             let code = response.payload.get("code").and_then(Value::as_str);
-            if matches!(code, Some("BACNET_REJECT" | "BACNET_ERROR" | "BACNET_ABORT" | "RPM_BATCH_FAILED")) {
+            if matches!(
+                code,
+                Some("BACNET_REJECT" | "BACNET_ERROR" | "BACNET_ABORT" | "RPM_BATCH_FAILED")
+            ) {
                 if code == Some("BACNET_REJECT")
                     && response.payload.get("reject_reason").and_then(Value::as_u64).is_none()
                 {
@@ -1933,30 +1943,46 @@ fn run_bacnet_point_worker_command(
             {
                 return Err("bacnet_poll_batch_result_invalid");
             }
-            for (expected, actual) in expected_items.iter().zip(items.unwrap().iter()) {
-                let matches_identity = ["point_id", "object_type", "object_instance",
-                    "property_id", "array_index"].iter().all(|key| {
-                    expected.get(*key) == actual.get(*key)
-                });
+            let items = items.ok_or("bacnet_poll_batch_items_missing")?;
+            for (expected, actual) in expected_items.iter().zip(items.iter()) {
+                let matches_identity = [
+                    "point_id",
+                    "object_type",
+                    "object_instance",
+                    "property_id",
+                    "array_index",
+                ]
+                .iter()
+                .all(|key| expected.get(*key) == actual.get(*key));
                 let status = actual.get("status").and_then(Value::as_str);
                 let valid_status = matches!(
                     status,
-                    Some("success" | "property_error" | "read_error" | "decode_error" | "telemetry_error")
-                );
-                let successful_value = status != Some("success") || (
-                    actual.get("typed_value").is_some_and(Value::is_object)
-                    && actual.get("application_data_length").and_then(Value::as_u64)
-                        .is_some_and(|length| length > 0 && length <= 65_535)
-                    && matches!(
-                        actual.get("telemetry_delivery").and_then(Value::as_str),
-                        Some("ingress_admitted" | "disabled" | "unmapped")
+                    Some(
+                        "success"
+                            | "property_error"
+                            | "read_error"
+                            | "decode_error"
+                            | "telemetry_error"
                     )
                 );
-                let property_error_has_cause = status != Some("property_error") || (
-                    actual.get("error_class").and_then(Value::as_u64).is_some()
-                    && actual.get("error_code").and_then(Value::as_u64).is_some()
-                );
-                if !matches_identity || !valid_status || !successful_value || !property_error_has_cause {
+                let successful_value = status != Some("success")
+                    || (actual.get("typed_value").is_some_and(Value::is_object)
+                        && actual
+                            .get("application_data_length")
+                            .and_then(Value::as_u64)
+                            .is_some_and(|length| length > 0 && length <= 65_535)
+                        && matches!(
+                            actual.get("telemetry_delivery").and_then(Value::as_str),
+                            Some("ingress_admitted" | "disabled" | "unmapped")
+                        ));
+                let property_error_has_cause = status != Some("property_error")
+                    || (actual.get("error_class").and_then(Value::as_u64).is_some()
+                        && actual.get("error_code").and_then(Value::as_u64).is_some());
+                if !matches_identity
+                    || !valid_status
+                    || !successful_value
+                    || !property_error_has_cause
+                {
                     return Err("bacnet_poll_batch_item_invalid");
                 }
             }
