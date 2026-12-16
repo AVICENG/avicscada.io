@@ -112,9 +112,23 @@ impl HistoryArchiveRecord {
             object_type: self.object_type,
             object_instance: self.object_instance,
             sequence: self.sequence,
-            runtime_generation: self.runtime_generation,
+            timestamp: self.timestamp.clone(),
         }
     }
+}
+
+fn same_history_sample(
+    existing: &HistoryArchiveRecord,
+    incoming: &HistoryArchiveRecord,
+) -> bool {
+    if existing == incoming {
+        return true;
+    }
+    // Runtime generation is provenance, not physical sample identity. A
+    // Station restart must not duplicate the same retained TrendLog sample.
+    let mut comparable = incoming.clone();
+    comparable.runtime_generation = existing.runtime_generation;
+    existing == &comparable
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -122,8 +136,8 @@ struct HistoryArchiveKey {
     device_instance: u32,
     object_type: u32,
     object_instance: u32,
-    runtime_generation: u64,
     sequence: u32,
+    timestamp: serde_json::Value,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -455,7 +469,7 @@ impl HistoryArchiveFileStore {
             }
             let key = record.key();
             match self.records.get(&key) {
-                Some(existing) if existing == record => continue,
+                Some(existing) if same_history_sample(existing, record) => continue,
                 Some(_) => {
                     return Err(HistoryArchiveError::ConflictingDuplicate {
                         sequence: record.sequence,
@@ -464,7 +478,7 @@ impl HistoryArchiveFileStore {
                 None => {}
             }
             match pending.get(&key) {
-                Some(existing) if *existing == record => continue,
+                Some(existing) if same_history_sample(existing, record) => continue,
                 Some(_) => {
                     return Err(HistoryArchiveError::ConflictingDuplicate {
                         sequence: record.sequence,
@@ -656,6 +670,36 @@ mod tests {
         assert_eq!(second[0].1.sequence, 1);
         let third = store.read_records_for_object(123, 20, 7, Some(second[0].0), 1);
         assert_eq!(third[0].1.sequence, u32::MAX);
+        drop(store);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn archive_replay_is_idempotent_across_runtime_generations() {
+        let path = path("generation-replay");
+        let (mut store, _) = HistoryArchiveFileStore::open(
+            &path,
+            "project-a",
+            "application-a",
+            "station-a",
+            "driver-bacnet",
+        )
+        .unwrap();
+        let original = record(17, 42);
+        assert_eq!(store.append_page(&[original.clone()]).unwrap(), 1);
+
+        let mut replay_after_restart = original.clone();
+        replay_after_restart.runtime_generation = 10;
+        assert_eq!(store.append_page(&[replay_after_restart]).unwrap(), 0);
+        assert_eq!(store.record_count(), 1);
+        assert_eq!(store.read_records(1)[0].runtime_generation, 9);
+
+        let mut wrapped_sequence_sample = original;
+        wrapped_sequence_sample.timestamp["second"] = serde_json::json!(1);
+        wrapped_sequence_sample.runtime_generation = 10;
+        assert_eq!(store.append_page(&[wrapped_sequence_sample]).unwrap(), 1);
+        assert_eq!(store.record_count(), 2);
+
         drop(store);
         let _ = fs::remove_file(path);
     }
