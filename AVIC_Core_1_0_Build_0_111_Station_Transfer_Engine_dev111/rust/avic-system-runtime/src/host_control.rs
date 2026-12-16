@@ -4102,7 +4102,7 @@ impl HostControlRequest {
                         serde_json::json!({
                             "device_instance": device_instance,
                             "use_rpm": use_rpm,
-                            "items": items,
+                            "items": items.clone(),
                             "timeout_ms": timeout_ms
                         }),
                         None,
