@@ -32,7 +32,18 @@
 
 ### Schedule import/export boundary
 
-`BBacnetScheduleImportExt` наследует стандартный Niagara Schedule Import extension и добавляет BACnet object ID и priority-for-writing. `BBacnetScheduleExport` имеет отдельные действия Read From Device, Read Change Type Parameters и Change Type, а также поля skipWrites, writeEnumAs и outOfService. Физические записи AVIC не должны включаться только на основании этих UI полей: они требуют Rust Command Engine authority, LEASE/ARB/VALID, audit и readback.
+`BBacnetScheduleImportExt` наследует стандартный Niagara Schedule Import extension и добавляет BACnet object ID и priority-for-writing. `BBacnetScheduleExport` имеет отдельные действия Read From Device, Read Change Type Parameters и Change Type, а также поля skipWrites, writeEnumAs и outOfService.
+
+Проверенный порядок записи Schedule (из `BBacnetScheduleDeviceExt.sendSchedule`):
+1. Schedule_Default (174), только protocol revision >= 4 и если не skipped.
+2. Weekly_Schedule (123): сначала попытка bulk array; если не разрешена/не удалась — индексы 1..7.
+3. Exception_Schedule (38): сначала bulk array; если не разрешена/не удалась — индекс 0 (count), затем 1..N.
+4. Effective_Period (32), если не skipped.
+5. Priority_For_Writing (88), если не skipped.
+
+Для Calendar выполняется только Date_List (23). Bulk и indexed записи кодируются разными ScheduleSupport encoder paths. При ошибках bulk Niagara может перейти к indexed writes; при per-element error поведение зависит от skipWriteOnError и skipWrites. Перед отправкой schedule проверяются ссылки на Calendar objects. Rust contract `schedule_export_complete_write_plan` теперь моделирует полный порядок и skip/bulk варианты; dynamic retry/error policy остаётся на execution layer.
+
+Физические записи AVIC не должны включаться только на основании этих UI полей: они требуют Rust Command Engine authority, LEASE/ARB/VALID, audit и readback.
 
 ## TrendLog discovery
 
