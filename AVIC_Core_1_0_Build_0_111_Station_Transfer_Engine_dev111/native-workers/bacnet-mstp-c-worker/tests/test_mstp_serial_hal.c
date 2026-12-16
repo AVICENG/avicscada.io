@@ -57,7 +57,7 @@ int main(void)
                      AVIC_MSTP_SERIAL_MAX_TRANSFER + 1u),
                  AVIC_MSTP_SERIAL_INVALID_ARGUMENT);
     CHECK_STATUS("bounded write rejects invalid handle",
-                 avic_mstp_serial_write_frame((intptr_t)-1, &byte, 1u),
+                 avic_mstp_serial_write_all((intptr_t)-1, &byte, 1u),
                  AVIC_MSTP_SERIAL_INVALID_HANDLE);
     CHECK_STATUS("drain invalid handle",
                  avic_mstp_serial_drain((intptr_t)-1),
