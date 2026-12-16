@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
+const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryArchiveResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
@@ -583,6 +583,79 @@ function addBacnetHistoryTable(managerNode,host,entry) {
     host.append(next);
   }
 }
+async function readBacnetHistoryArchiveFromManager(managerNode,form,notice,cursor=null) {
+  const context=await resolveBacnetDeviceContext(managerNode);
+  const objectType=Number(form.querySelector("[name=object_type]").value);
+  const objectInstance=Number(form.querySelector("[name=object_instance]").value);
+  const query=new URLSearchParams({device_instance:String(context.deviceInstance),object_type:String(objectType),object_instance:String(objectInstance),limit:"200"});
+  if(cursor) { query.set("before_generation",String(cursor.before_generation)); query.set("before_sequence",String(cursor.before_sequence)); }
+  const result=await getJson("/api/v1/projects/"+encodeURIComponent(context.projectId)
+    +"/applications/"+encodeURIComponent(context.appId)+"/stations/"+encodeURIComponent(context.stationId)
+    +"/drivers/"+encodeURIComponent(context.driverId)+"/history/records?"+query.toString());
+  if(state.projectId!==context.projectId) return;
+  state.bacnetHistoryArchiveResults.set(managerNode.node_id,{context,request:{objectType,objectInstance},result});
+  notice.textContent="Station History: загружено "+String(result.records?.length||0)+" архивных записей.";
+  if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+}
+function addBacnetHistoryArchiveView(managerNode,host,entry) {
+  const records=entry.result.records||[];
+  const title=document.createElement("h3"); title.className="section-title"; title.textContent="Station History · Trend Log"; host.append(title);
+  const numeric=records.map(record=>{
+    const raw=record.value;
+    const value=typeof raw==="number"?raw:(typeof raw?.value==="number"?raw.value:NaN);
+    return {record,value};
+  }).filter(item=>Number.isFinite(item.value));
+  if(numeric.length>1) {
+    const width=640,height=180,pad=18;
+    const values=numeric.map(item=>item.value),min=Math.min(...values),max=Math.max(...values),range=max-min||1;
+    const points=numeric.map((item,index)=>{
+      const x=pad+(width-2*pad)*(index/(numeric.length-1));
+      const y=height-pad-(height-2*pad)*((item.value-min)/range);
+      return [x,y];
+    });
+    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 "+width+" "+height); svg.setAttribute("role","img");
+    svg.setAttribute("aria-label","Trend Log numeric history plot"); svg.classList.add("history-trend-plot");
+    const axis=document.createElementNS(svg.namespaceURI,"path");
+    axis.setAttribute("d","M"+pad+" "+pad+" V"+(height-pad)+" H"+(width-pad));
+    axis.setAttribute("fill","none"); axis.setAttribute("stroke","currentColor"); axis.setAttribute("stroke-width","1");
+    const line=document.createElementNS(svg.namespaceURI,"polyline");
+    line.setAttribute("points",points.map(point=>point.join(",")).join(" "));
+    line.setAttribute("fill","none"); line.setAttribute("stroke","#333b44"); line.setAttribute("stroke-width","2");
+    svg.append(axis,line); host.append(svg);
+    const rangeNote=document.createElement("p"); rangeNote.className="notice";
+    rangeNote.textContent="Numeric values · min "+min+" · max "+max+" · "+numeric.length+" samples"; host.append(rangeNote);
+  } else {
+    const note=document.createElement("p"); note.className="notice";
+    note.textContent="В архиве недостаточно числовых значений для графика; табличные записи доступны ниже."; host.append(note);
+  }
+  const table=document.createElement("table"); table.className="data-table";
+  const head=document.createElement("thead"),row=document.createElement("tr");
+  for(const label of ["Generation","Sequence","Timestamp","Value","Status"]) { const th=document.createElement("th"); th.textContent=label; row.append(th); }
+  head.append(row); table.append(head);
+  const body=document.createElement("tbody");
+  for(const record of records) {
+    const tr=document.createElement("tr"),timestamp=record.timestamp||{};
+    const date=[timestamp.year,timestamp.month,timestamp.day].join("-")+" "+[timestamp.hour,timestamp.minute,timestamp.second].map(value=>String(value??0).padStart(2,"0")).join(":");
+    for(const value of [record.runtime_generation,record.sequence,date,JSON.stringify(record.value),record.status_flags]) {
+      const td=document.createElement("td"); td.textContent=String(value??"—"); tr.append(td);
+    }
+    body.append(tr);
+  }
+  table.append(body); host.append(table);
+  if(entry.result.next_cursor) {
+    const next=document.createElement("button"); next.type="button"; next.className="secondary-button"; next.textContent="Read older archived records";
+    next.addEventListener("click",async()=>{
+      const form=host.querySelector("form.manager-command-form"),notice=host.querySelector(".notice");
+      if(!form||!notice)return;
+      next.disabled=true;
+      try { await readBacnetHistoryArchiveFromManager(managerNode,form,notice,entry.result.next_cursor); }
+      catch(error) { if(!isAbortError(error)) notice.textContent="Archive query failed: "+error.message; }
+      finally { next.disabled=false; }
+    });
+    host.append(next);
+  }
+}
 function addBacnetManagerDetails(node,host) {
   const title=document.createElement("h3"); title.className="section-title"; title.textContent="Niagara BACnet Manager"; host.append(title);
   const note=document.createElement("p"); note.className="notice";
@@ -617,7 +690,7 @@ function addBacnetManagerDetails(node,host) {
     note.textContent="Schedule Export follows Niagara WriteProperty targets (Schedule_Default, Weekly_Schedule, Exception_Schedule; Calendar Date_List). Physical writes remain disabled until Rust Supervisor enforces LEASE/ARB/VALID authority and audit for every export.";
     host.append(note);
   } else if(node.node_id.endsWith("/manager/bacnet-history-import")) {
-    note.textContent="ReadRange читает BACnet Log_Buffer по sequence number. Результат показывается как проверочная выборка; запись в долговременный Station History Archive пока не подключена.";
+    note.textContent="Niagara TrendLog: C Worker читает Log_Buffer через ReadRange, Rust проверяет sequence/generation и сохраняет записи в Station History. Ниже доступны импорт и чтение архива.";
     const form=document.createElement("form");form.className="manager-command-form";
     const fields=[
       ["object_type","BACnet Object Type","select"],
@@ -649,8 +722,19 @@ function addBacnetManagerDetails(node,host) {
       catch(error) { if(!isAbortError(error)) {note.textContent="History ReadRange failed: "+error.message;setStatus("BACnet History: "+error.message);} }
       finally {button.disabled=false;button.textContent="Import Trend Log page";}
     });
+    const archiveButton=document.createElement("button"); archiveButton.type="button";
+    archiveButton.className="secondary-button"; archiveButton.textContent="Read archived Trend Log";
+    archiveButton.addEventListener("click",async()=>{
+      archiveButton.disabled=true; archiveButton.textContent="Loading archive…";
+      try { await readBacnetHistoryArchiveFromManager(node,form,note); }
+      catch(error) { if(!isAbortError(error)) note.textContent="Archive query failed: "+error.message; }
+      finally { archiveButton.disabled=false; archiveButton.textContent="Read archived Trend Log"; }
+    });
+    host.append(archiveButton);
     const cached=state.bacnetHistoryResults.get(node.node_id);
     if(cached) addBacnetHistoryTable(node,host,cached);
+    const archived=state.bacnetHistoryArchiveResults.get(node.node_id);
+    if(archived) addBacnetHistoryArchiveView(node,host,archived);
   } else {
     note.textContent="Менеджер отображён по Niagara XML; соответствующая операция пока не подключена.";
     host.append(note);
