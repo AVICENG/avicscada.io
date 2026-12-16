@@ -1809,16 +1809,20 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
     json_t *rows = NULL;
     int use_rpm = json_is_true(use_rpm_json);
     if (use_rpm) {
+        rpm_last_state = 0;
+        rpm_last_error_class = rpm_last_error_code = rpm_last_abort_reason = rpm_last_reject_reason = 0u;
         rows = read_object_values_rpm_group(entry, items, 0u,
             (unsigned)count, (unsigned)timeout_value, 3);
         if (!rows) {
-            json_t *failure = json_pack("{s:s,s:i,s:i,s:i}",
+            json_t *failure = json_pack("{s:s,s:i,s:i,s:i,s:i,s:i}",
                 "code", rpm_last_state == -4 ? "BACNET_REJECT" :
                     (rpm_last_state == -2 ? "BACNET_ERROR" :
                     (rpm_last_state == -3 ? "BACNET_ABORT" : "RPM_BATCH_FAILED")),
                 "reject_reason", (int)rpm_last_reject_reason,
                 "error_class", (int)rpm_last_error_class,
-                "error_code", (int)rpm_last_error_code);
+                "error_code", (int)rpm_last_error_code,
+                "abort_reason", (int)rpm_last_abort_reason,
+                "protocol_state", rpm_last_state);
             *kind = "poll_batch_error";
             return failure ? failure : error_payload("RPM_BATCH_FAILED",
                 "ReadPropertyMultiple did not return a valid PollList response");
