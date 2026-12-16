@@ -1,3 +1,7 @@
+#if defined(__linux__)
+#define _XOPEN_SOURCE 700
+#endif
+
 #include "mstp_dlmstp_port.h"
 
 #include <stdio.h>
