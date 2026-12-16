@@ -1530,7 +1530,6 @@ pub enum BacnetPointRpmFallbackReason {
     ServiceNotAdvertised,
     RequestFailed,
     NullResponse,
-    AllPropertyAccessError,
 }
 
 /// Per-object RPM result disposition. A property-level access error is kept as
