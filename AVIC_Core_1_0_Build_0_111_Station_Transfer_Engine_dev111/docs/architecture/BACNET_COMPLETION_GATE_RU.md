@@ -1,0 +1,78 @@
+# BACnet completion gate — AVIC
+
+Статус: **IN PROGRESS — не объявлять завершённым до прохождения всех acceptance gates**.  
+Рабочая ветка: `work/bacnet-manager-contracts`; PR #271.  
+Reference: `reference/niagara-materials-archive/niagara/modules/bacnet-rt.jar`, `bacnet-wb.jar`, `bacnet-ux.jar` и связанные Niagara XML/classes.  
+Реализация: Rust owns engineering/runtime/control; C owns BACnet protocol I/O; HTML5 presents the canonical Rust tree. No Java runtime and no Python runtime/test/CI dependencies.
+
+## Verified code inventory at the audit point
+
+| Capability | Source evidence | Current status |
+|---|---|---|
+| BACnet/IP C worker lifecycle, strict IPC, discovery, ReadProperty | `native-workers/bacnet-c-worker/src/main.c` | Implemented code paths; exact-head CI and hardware acceptance must be separately evidenced |
+| Device discovery observations and conflict detection | same `main.c`, `do_discover` | Implemented bounded observation path; Rust manager promotion/tree E2E must be proven |
+| Object_List enumeration and Niagara Learn behavior | same `main.c`, `do_enumerate_point_objects` | Implemented code path; verify all object/property cases against archive |
+| RPM planning and adaptive group fallback | `bacnet_rpm_plan.c`, `main.c` | Implemented code path; complete negative/simulator matrix still required |
+| Selected point property discovery, facets, array elements, priority array check | same `main.c` | Implemented code paths; verify complete Niagara class/property semantics |
+| Typed application values | `value_codec.c` | Scalar/sequence codec exists; complex constructed BACnet values (including schedules) need dedicated codecs |
+| TrendLog ReadRange | same `main.c`; Rust `bacnet_manager_contract.rs` | ReadRange path exists; import, timestamp/status fidelity, paging and Station Historian E2E remain gates |
+| BACnet manager descriptors and Niagara operation/property plans | Rust `bacnet_manager_contract.rs` | Contracts and unit tests exist; not proof of complete executable manager workflows |
+| BACnet Schedule Import/Export | Rust `bacnet_manager_contract.rs` | Property selection, type probes, detail-read plan and export write plan exist; C protocol schedule decode/read and authorized write workflow are not yet integrated |
+| Physical WriteProperty / priority commands | C worker currently returns `WRITE_DISABLED` | Intentionally closed; no physical write until Command Engine, RBAC, LEASE→ARB→VALID, audit, interlocks, timeout ambiguity and physical readback are end-to-end proven |
+| BACnet MS/TP | `native-workers/bacnet-mstp-c-worker/src/mstp_*.c` | Frame/FSM/MAC modules and tests exist; executable `main.c` is explicitly not operational pending license/HAL/serial lease/supervisor/data-plane integration |
+| Rust Station Runtime telemetry | common Worker Data Plane + BACnet telemetry publisher | Publisher exists; exact end-to-end BACnet worker → authenticated ingress → canonical Point Runtime proof is a required gate |
+| HTML5 BACnet managers/tree | Rust manager contracts describe Niagara manager roles | Must prove live manager operations bind to canonical Rust objects; descriptors alone are not a completed UI |
+
+## Completion sequence — do not skip
+
+### A. BACnet/IP device and point manager
+- [ ] Exact Niagara reference members identified for Device Manager, Point Manager, discovery jobs, property metadata and inbox promotion.
+- [ ] Discovery result provenance, duplicate Device Instance conflicts and address changes are retained.
+- [ ] Device candidate preview/accept creates canonical Rust device/network objects with RBAC and audit.
+- [ ] Object_List, object identifiers, object names, required properties, facets, array elements and priority-array inspection are parity-tested.
+- [ ] Point Learn creates canonical Rust points; no parallel driver-local point store.
+- [ ] ReadPropertyMultiple negotiation, segmented/single/grouped request strategy and per-property fallback tested with ACK/Error/Abort/Reject/timeout and malformed/late replies.
+- [ ] Poll scheduler is bounded, fair, cancellable and isolated per device; no full Object_List scan on each poll.
+- [ ] BACnet Status_Flags (in_alarm, fault, overridden, out_of_service) remain separate protocol facts and are mapped by Rust Point Runtime policy; communication failure is not confused with a device status flag.
+
+### B. BACnet history
+- [ ] TrendLog and TrendLogMultiple discovery matches Niagara manager behavior.
+- [ ] ReadRange by sequence/time/position has bounded page sizes, no gaps/duplicates, and deterministic continuation.
+- [ ] LogRecord timestamp, datum, status flags and error markers decode without loss.
+- [ ] Runtime history admission, archive persistence and UI history view are tested end-to-end.
+
+### C. BACnet Schedule Import
+- [ ] Discover Schedule and Calendar candidates; apply Niagara protocol-revision property selection.
+- [ ] Read Schedule_Default (where supported), Weekly_Schedule indices 1..7, Exception_Schedule count index 0 and entries 1..N.
+- [ ] Decode constructed BACnet TimeValue, DailySchedule, SpecialEvent, CalendarEntry and date/date-range/weekday-range forms; reject malformed, unsupported and oversized encodings.
+- [ ] Infer schedule value/reference type using Niagara probe order; retain priority, event period, calendar references, time/value pairs and default value.
+- [ ] Preview imported schedule before promotion; validate timezone, date ranges, duplicate events, out-of-range times and unsupported values.
+- [ ] Promote to canonical Rust Schedule model and Scheduler with provenance and audit; no direct C ownership of schedules.
+
+### D. BACnet Schedule Export and command safety
+- [ ] Export planning matches Niagara property and array ordering.
+- [ ] WriteProperty encoding for supported schedule/calendar structures is golden-vector tested against the reference semantics and independent BACnet simulator.
+- [ ] Write path is implemented only through Rust Command Engine; C worker receives a narrowly scoped, authorized, fenced operation.
+- [ ] BACnet priority array, relinquish default, NULL relinquish, priority 1..16, arbitration, write ACK vs physical readback, uncertain outcome and safe retry policy are tested.
+- [ ] Audit records actor, object/property, requested value, priority, authorization, protocol result and readback.
+- [ ] Until all previous gates pass, physical write remains disabled.
+
+### E. BACnet MS/TP
+- [ ] Resolve approved stack/license profile; no GPL/Apache incompatibility is guessed.
+- [ ] Implement actual RS-485 HAL and exclusive Rust serial port lease.
+- [ ] Connect existing frame parser, MAC and FSM to real RX/TX, token timing, poll-for-master, reply timeout, retry and bus recovery.
+- [ ] Integrate Supervisor lifecycle, generation/epoch fencing and common authenticated Data Plane.
+- [ ] Linux/Windows supported hardware path and physical RS-485 acceptance pass; unsupported host/adapter combinations fail closed.
+
+### F. Whole-driver acceptance
+- [ ] Niagara XML/JAR/classes evidence linked to each behavior row.
+- [ ] Rust/C golden vectors, negative/fuzz tests and simulator E2E pass.
+- [ ] Exact HEAD Linux and Windows format/build/test/lint CI pass.
+- [ ] Runtime restart, stale generation, worker crash, network loss, queue overflow, reconnect and duplicate/out-of-order responses pass.
+- [ ] HTML5 tree shows the same canonical Station objects and manager states as Rust; discovery candidates are not silently auto-accepted.
+- [ ] No Java/Python runtime, fallback, harness, config, CI or release dependency.
+- [ ] Hardware soak/field acceptance recorded separately from simulator results.
+
+## Reporting rule
+
+Do not publish a completion percentage from code presence, manager descriptors or unit tests alone. Report each row as: `implemented`, `unit-tested`, `simulator-tested`, `runtime-integrated`, `hardware-accepted`. Overall BACnet completion is reached only when all required rows have the evidence appropriate to their risk. Read-only BACnet/IP and BACnet MS/TP are separate readiness states; Schedule Export and physical commands must not be described as ready while they remain fail-closed.
