@@ -786,6 +786,7 @@ impl TransactionalEngineeringStore {
                     source_binding: candidate.source_binding.clone(),
                 },
                 quality_semantics: candidate.quality_semantics,
+                bacnet_proxy: None,
             });
         }
         let expected_station_revision = station.revision;
