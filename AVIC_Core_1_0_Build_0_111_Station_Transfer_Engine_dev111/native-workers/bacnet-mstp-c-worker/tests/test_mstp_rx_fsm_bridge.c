@@ -2,6 +2,7 @@
 #include "mstp_tx_action.h"
 
 #include <stdio.h>
+#include <stdint.h>
 #include <string.h>
 
 typedef struct capture {
@@ -25,6 +26,17 @@ static void on_transition(const avic_mstp_frame *frame,
     result->next_state = output->next_state;
     result->source = frame->source;
     result->destination = frame->destination;
+    result->tx_source = output->source_address;
+    result->tx_destination = output->destination_address;
+    result->tx_type = output->outbound_frame_type;
+}
+
+static void on_tick(const avic_mstp_fsm_output *output, void *context)
+{
+    capture *result = (capture *)context;
+    ++result->count;
+    result->action = output->action;
+    result->next_state = output->next_state;
     result->tx_source = output->source_address;
     result->tx_destination = output->destination_address;
     result->tx_type = output->outbound_frame_type;
@@ -133,6 +145,32 @@ int main(void)
             decoded.type == AVIC_MSTP_FRAME_REPLY_TO_POLL_FOR_MASTER &&
             decoded.source == 5u && decoded.destination == 9u &&
             decoded.data_length == 0u)) return 1;
+    }
+
+    /* Monotonic clock drives MAC recovery without requiring an RX frame. */
+    {
+        avic_mstp_rx_fsm_bridge timed_bridge;
+        avic_mstp_fsm_input tick_context;
+        capture tick_result;
+        memset(&tick_context, 0, sizeof(tick_context));
+        tick_context.frame_type = AVIC_MSTP_FSM_UNKNOWN;
+        memset(&tick_result, 0, sizeof(tick_result));
+        if (!check("timed_bridge_init",
+            avic_mstp_rx_fsm_bridge_init_at(&timed_bridge, 5u, 127u, 4u, 35u, 1000u) ==
+            AVIC_MSTP_MAC_OK)) return 1;
+        if (!check("idle_timer_tick_enters_no_token",
+            avic_mstp_rx_fsm_bridge_tick_at(&timed_bridge, 1550u, &tick_context,
+                on_tick, &tick_result) &&
+            tick_result.count == 1u &&
+            tick_result.next_state == AVIC_MSTP_MAC_NO_TOKEN)) return 1;
+        if (!check("monotonic_regression_rejected",
+            !avic_mstp_rx_fsm_bridge_tick_at(&timed_bridge, 1549u, &tick_context,
+                on_tick, &tick_result))) return 1;
+        if (!check("request_clock_start_and_clear",
+            avic_mstp_rx_fsm_bridge_request_started_at(&timed_bridge, 1550u) ==
+                AVIC_MSTP_CLOCK_OK &&
+            avic_mstp_rx_fsm_bridge_request_cleared(&timed_bridge) ==
+                AVIC_MSTP_CLOCK_OK)) return 1;
     }
 
     /* A CRC-invalid frame is counted by the parser and must not reach/mutate FSM. */
