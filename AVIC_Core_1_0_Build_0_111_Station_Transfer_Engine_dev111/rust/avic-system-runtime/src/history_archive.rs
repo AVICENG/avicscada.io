@@ -734,6 +734,47 @@ mod tests {
     }
 
     #[test]
+    fn archive_page_validation_is_atomic_before_durable_append() {
+        let path = path("atomic-page");
+        let (mut store, _) = HistoryArchiveFileStore::open(
+            &path,
+            "project-a",
+            "application-a",
+            "station-a",
+            "driver-bacnet",
+        )
+        .unwrap();
+        store.append_page(&[record(7, 42)]).unwrap();
+        let before_bytes = store.file_bytes();
+
+        // The first item is new, but the second conflicts with an existing
+        // physical sample. The entire page must be rejected before any bytes
+        // are appended; otherwise a failed import could leave a partial page.
+        let result = store.append_page(&[record(8, 43), record(7, 99)]);
+        assert_eq!(
+            result,
+            Err(HistoryArchiveError::ConflictingDuplicate { sequence: 7 })
+        );
+        assert_eq!(store.record_count(), 1);
+        assert_eq!(store.file_bytes(), before_bytes);
+
+        drop(store);
+        let (store, recovery) = HistoryArchiveFileStore::open(
+            &path,
+            "project-a",
+            "application-a",
+            "station-a",
+            "driver-bacnet",
+        )
+        .unwrap();
+        assert_eq!(recovery.record_count, 1);
+        assert_eq!(store.record_count(), 1);
+        assert_eq!(store.read_records(1)[0].sequence, 7);
+        drop(store);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn archive_rejects_conflicting_sequence_replay_and_foreign_station() {
         let path = path("conflict");
         let (mut store, _) = HistoryArchiveFileStore::open(
