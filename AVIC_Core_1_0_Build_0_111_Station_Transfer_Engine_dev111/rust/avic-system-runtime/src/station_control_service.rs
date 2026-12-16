@@ -29,6 +29,9 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+type PendingBacnetPoll = (Option<NiagaraPollFrequency>, NiagaraPollList);
+type PendingBacnetPollQueue = Arc<Mutex<VecDeque<PendingBacnetPoll>>>;
+
 pub const STATION_CONTROL_QUEUE_CAPACITY: usize = 128;
 pub const DEFAULT_CONTROL_REPLY_TTL_NS: u64 = 2_000_000_000;
 pub const MAX_TELEMETRY_DRAIN_BATCH: usize = 4_096;
@@ -218,7 +221,7 @@ pub struct StationRuntimeControlClient {
     sender: SyncSender<Command>,
     clock: StationMonotonicClock,
     accepting: Arc<Mutex<bool>>,
-    pending_bacnet_polls: Arc<Mutex<VecDeque<(Option<NiagaraPollFrequency>, NiagaraPollList)>>>,
+    pending_bacnet_polls: PendingBacnetPollQueue,
 }
 
 /// Adapter used by Rust Host provisioning. It exposes only bounded
@@ -1085,7 +1088,7 @@ fn run_owner(
     mut ingress: WorkerIngressHub,
     receiver: Receiver<Command>,
     clock: StationMonotonicClock,
-    pending_bacnet_polls: Arc<Mutex<VecDeque<(Option<NiagaraPollFrequency>, NiagaraPollList)>>>,
+    pending_bacnet_polls: PendingBacnetPollQueue,
 ) {
     loop {
         let wait = runtime
@@ -1384,7 +1387,7 @@ fn run_owner(
 
 fn pump_due_bacnet_polls(
     runtime: &mut StationRuntime,
-    pending: &Arc<Mutex<VecDeque<(Option<NiagaraPollFrequency>, NiagaraPollList)>>>,
+    pending: &PendingBacnetPollQueue,
     now_monotonic_ms: u64,
 ) {
     let Ok(queue) = pending.lock() else {
