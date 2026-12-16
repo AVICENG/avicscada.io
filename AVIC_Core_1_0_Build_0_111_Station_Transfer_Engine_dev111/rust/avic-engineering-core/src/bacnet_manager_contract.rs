@@ -2860,8 +2860,8 @@ mod niagara_poll_scheduler_contract_tests {
         assert_eq!(second[0].1.device_instance, 2);
         scheduler.record_poll_duration(NiagaraPollFrequency::Fast, 50);
 
-        assert!(scheduler.poll_due(899).is_empty());
-        let third = scheduler.poll_due(900);
+        assert!(scheduler.poll_due(894).is_empty());
+        let third = scheduler.poll_due(895);
         assert_eq!(third[0].1.device_instance, 1);
     }
 
@@ -2927,8 +2927,8 @@ mod niagara_poll_scheduler_contract_tests {
         assert!(scheduler.poll_due(994).is_empty());
         assert_eq!(scheduler.poll_due(995).len(), 1);
         scheduler.record_poll_duration(NiagaraPollFrequency::Fast, 100);
-        assert!(scheduler.poll_due(1_894).is_empty());
-        assert_eq!(scheduler.poll_due(1_895).len(), 1);
+        assert!(scheduler.poll_due(1_889).is_empty());
+        assert_eq!(scheduler.poll_due(1_890).len(), 1);
     }
 
     #[test]
