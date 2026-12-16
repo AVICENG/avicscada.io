@@ -2761,7 +2761,13 @@ fn parse_bacnet_binding(
     Ok((
         point_id.to_owned(),
         Value::Object(normalized),
-        (device_instance, object_type, object_instance, property_id, array_index),
+        (
+            device_instance,
+            object_type,
+            object_instance,
+            property_id,
+            array_index,
+        ),
     ))
 }
 
