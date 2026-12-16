@@ -2619,7 +2619,9 @@ pub fn niagara_build_poll_lists(
         });
         if let Some(index) = append_index {
             let list = &mut result[index];
-            list.estimated_data_size = list.estimated_data_size.saturating_add(entry.estimated_data_size);
+            list.estimated_data_size = list
+                .estimated_data_size
+                .saturating_add(entry.estimated_data_size);
             list.entries.push(entry.clone());
         } else {
             let index = result.len();
@@ -2677,9 +2679,21 @@ pub struct NiagaraPollScheduler {
 impl NiagaraPollScheduler {
     pub fn replace_bucket(&mut self, frequency: NiagaraPollFrequency, lists: Vec<NiagaraPollList>) {
         let (queue, cursor, next) = match frequency {
-            NiagaraPollFrequency::Fast => (&mut self.fast, &mut self.fast_cursor, &mut self.fast_next_ticks),
-            NiagaraPollFrequency::Normal => (&mut self.normal, &mut self.normal_cursor, &mut self.normal_next_ticks),
-            NiagaraPollFrequency::Slow => (&mut self.slow, &mut self.slow_cursor, &mut self.slow_next_ticks),
+            NiagaraPollFrequency::Fast => (
+                &mut self.fast,
+                &mut self.fast_cursor,
+                &mut self.fast_next_ticks,
+            ),
+            NiagaraPollFrequency::Normal => (
+                &mut self.normal,
+                &mut self.normal_cursor,
+                &mut self.normal_next_ticks,
+            ),
+            NiagaraPollFrequency::Slow => (
+                &mut self.slow,
+                &mut self.slow_cursor,
+                &mut self.slow_next_ticks,
+            ),
         };
         *queue = lists;
         *cursor = 0;
@@ -2710,7 +2724,10 @@ impl NiagaraPollScheduler {
         );
         Self::take_due(
             NiagaraPollFrequency::Normal, &self.normal, &mut self.normal_cursor,
-            &mut self.normal_next_ticks, &mut self.normal_last_poll_duration_ms, now_ticks, &mut due,
+            &mut self.normal_next_ticks,
+            &mut self.normal_last_poll_duration_ms,
+            now_ticks,
+            &mut due,
         );
         Self::take_due(
             NiagaraPollFrequency::Slow, &self.slow, &mut self.slow_cursor,
@@ -2828,7 +2845,10 @@ mod niagara_poll_scheduler_contract_tests {
     fn balanced_order_round_robins_network_queues() {
         let lists = vec![list(1, 7, "a"), list(2, 7, "b"), list(3, 8, "c"), list(4, 9, "d")];
         let ordered = niagara_balance_poll_order(&lists);
-        assert_eq!(ordered.iter().map(|item| item.network_number).collect::<Vec<_>>(), vec![7, 8, 9, 7]);
+        assert_eq!(
+            ordered.iter().map(|item| item.network_number).collect::<Vec<_>>(),
+            vec![7, 8, 9, 7]
+        );
     }
 
     #[test]
@@ -2842,7 +2862,12 @@ mod niagara_poll_scheduler_contract_tests {
         scheduler.replace_bucket(NiagaraPollFrequency::Fast, vec![list(1, 1, "fast")]);
         let due = scheduler.poll_due(0);
         assert_eq!(due.iter().map(|(frequency, _)| *frequency).collect::<Vec<_>>(),
-            vec![NiagaraPollFrequency::Fast, NiagaraPollFrequency::Normal, NiagaraPollFrequency::Slow]);
+            vec![
+                NiagaraPollFrequency::Fast,
+                NiagaraPollFrequency::Normal,
+                NiagaraPollFrequency::Slow
+            ]
+        );
     }
 
     #[test]
@@ -2868,7 +2893,13 @@ mod niagara_poll_scheduler_contract_tests {
     #[test]
     fn rpm_reject_nine_disables_only_the_device_rpm_path() {
         let mut capability = NiagaraRpmCapability::new(1_476);
-        assert_eq!(niagara_apply_rpm_reject(&mut capability, NiagaraRpmReject::UnrecognizedService), NiagaraRpmRecovery::UseReadPropertyFallback);
+        assert_eq!(
+            niagara_apply_rpm_reject(
+                &mut capability,
+                NiagaraRpmReject::UnrecognizedService
+            ),
+            NiagaraRpmRecovery::UseReadPropertyFallback
+        );
         assert!(!capability.enabled);
         assert_eq!(capability.max_apdu, 1_476);
     }
@@ -2876,10 +2907,16 @@ mod niagara_poll_scheduler_contract_tests {
     #[test]
     fn rpm_buffer_overflow_reduces_apdu_by_five_then_disables_at_fifty() {
         let mut capability = NiagaraRpmCapability::new(480);
-        assert_eq!(niagara_apply_rpm_reject(&mut capability, NiagaraRpmReject::BufferOverflow), NiagaraRpmRecovery::ReduceApduAndRetry);
+        assert_eq!(
+            niagara_apply_rpm_reject(&mut capability, NiagaraRpmReject::BufferOverflow),
+            NiagaraRpmRecovery::ReduceApduAndRetry
+        );
         assert_eq!(capability.max_apdu, 475);
         let mut edge = NiagaraRpmCapability::new(55);
-        assert_eq!(niagara_apply_rpm_reject(&mut edge, NiagaraRpmReject::BufferOverflow), NiagaraRpmRecovery::UseReadPropertyFallback);
+        assert_eq!(
+            niagara_apply_rpm_reject(&mut edge, NiagaraRpmReject::BufferOverflow),
+            NiagaraRpmRecovery::UseReadPropertyFallback
+        );
         assert_eq!(edge.max_apdu, 50);
         assert!(!edge.enabled);
     }
@@ -2887,7 +2924,10 @@ mod niagara_poll_scheduler_contract_tests {
     #[test]
     fn unknown_rpm_reject_does_not_change_device_capability() {
         let mut capability = NiagaraRpmCapability::new(1_024);
-        assert_eq!(niagara_apply_rpm_reject(&mut capability, NiagaraRpmReject::Other(7)), NiagaraRpmRecovery::NoAutomaticFallback);
+        assert_eq!(
+            niagara_apply_rpm_reject(&mut capability, NiagaraRpmReject::Other(7)),
+            NiagaraRpmRecovery::NoAutomaticFallback
+        );
         assert_eq!(capability, NiagaraRpmCapability::new(1_024));
     }
 
@@ -2897,10 +2937,22 @@ mod niagara_poll_scheduler_contract_tests {
         assert!(!policy.use_cov);
         assert!(policy.use_confirmed_cov);
         assert_eq!(policy.subscription_lifetime_ms, 900_000);
-        let initial = niagara_cov_request(NiagaraCovState::Polled, NiagaraCovPolicy { use_cov: true, ..policy });
+        let initial = niagara_cov_request(
+            NiagaraCovState::Polled,
+            NiagaraCovPolicy {
+                use_cov: true,
+                ..policy
+            },
+        );
         assert_eq!(initial.state, NiagaraCovState::CovPending);
         assert_eq!(initial.action, NiagaraCovAction::QueueSubscribe);
-        let active = niagara_cov_request(NiagaraCovState::Cov, NiagaraCovPolicy { use_cov: true, ..policy });
+        let active = niagara_cov_request(
+            NiagaraCovState::Cov,
+            NiagaraCovPolicy {
+                use_cov: true,
+                ..policy
+            },
+        );
         assert_eq!(active.state, NiagaraCovState::CovRenewalPending);
         assert_eq!(active.action, NiagaraCovAction::QueueRenewal);
         let failed = niagara_cov_subscribe_result(false, policy.subscription_lifetime_ms as i64);
