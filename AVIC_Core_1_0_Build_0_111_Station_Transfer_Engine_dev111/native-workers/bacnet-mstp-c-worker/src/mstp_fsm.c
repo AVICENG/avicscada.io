@@ -250,11 +250,14 @@ bool avic_mstp_fsm_step(
 
     case AVIC_MSTP_MAC_NO_TOKEN: {
         const uint32_t start = avic_mstp_mac_token_slot_start_ms(&f->timing);
-        const uint32_t end = avic_mstp_mac_token_slot_end_ms(&f->timing);
         if (i->silence_ms < start &&
             i->event_count > f->timing.min_activity_octets) {
             move(f, o, AVIC_MSTP_MAC_IDLE, AVIC_MSTP_FSM_ACTION_NONE);
-        } else if (i->silence_ms >= start && i->silence_ms < end) {
+        } else if (i->silence_ms >= start) {
+            /* Tslot is a not-before threshold, not a narrow execution window.
+               A delayed worker tick must still recover the token; otherwise
+               a missed [start,end) interval would strand this station in
+               NO_TOKEN indefinitely. */
             f->poll_station = next_address(f);
             f->next_station = f->timing.station_address;
             f->retry_count = 0u;
