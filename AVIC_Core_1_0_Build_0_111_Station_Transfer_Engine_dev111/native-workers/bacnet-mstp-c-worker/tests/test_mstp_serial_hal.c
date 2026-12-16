@@ -12,7 +12,7 @@ int main(void)
         return 1;
     }
     if (avic_mstp_serial_read((intptr_t)-1, &byte, 1u, &count) !=
-        AVIC_MSTP_SERIAL_INVALID_ARGUMENT) {
+        AVIC_MSTP_SERIAL_INVALID_HANDLE) {
         return 2;
     }
     if (count != 0u) {
