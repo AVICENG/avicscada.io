@@ -2296,7 +2296,8 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
         (range_mode && strcmp(range_mode, "sequence") != 0 && !by_reference_time) ||
         (by_reference_time
             ? !parse_history_reference_time(reference_json, &reference_time)
-            : reference_json != NULL) ||
+            : (reference_json != NULL &&
+                !parse_history_reference_time(reference_json, &reference_time))) ||
         device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
         (type_value != 20 && type_value != 27) ||
         instance_value < 0 || instance_value > BACNET_MAX_INSTANCE ||
