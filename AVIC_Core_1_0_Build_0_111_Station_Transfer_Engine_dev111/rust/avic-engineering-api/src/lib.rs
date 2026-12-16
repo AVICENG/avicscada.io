@@ -3376,15 +3376,15 @@ mod tests {
         // and future cursors to its oldest sequence.
         assert_eq!(bacnet_history_reconcile_next_sequence(81, 100, 20), Some(81));
         assert_eq!(bacnet_history_reconcile_next_sequence(12, 100, 20), Some(81));
-        assert_eq!(bacnet_history_reconcile_next_sequence(101, 100, 20), Some(81));
+        assert_eq!(bacnet_history_reconcile_next_sequence(102, 100, 20), Some(81));
         // Empty logs and a cursor already at Total_Record_Count are complete.
         assert_eq!(bacnet_history_reconcile_next_sequence(1, 0, 0), None);
-        assert_eq!(bacnet_history_reconcile_next_sequence(101, 100, 20), Some(81));
+        assert_eq!(bacnet_history_reconcile_next_sequence(101, 100, 20), None);
         assert_eq!(bacnet_history_reconcile_next_sequence(101, 100, 0), None);
         // Circular window crossing UINT32_MAX uses Niagara's MAX_SEQ formula.
         assert_eq!(
-            bacnet_history_reconcile_next_sequence(2, 2, 5),
-            Some(4_294_967_290)
+            bacnet_history_reconcile_next_sequence(4, 2, 5),
+            Some(4_294_967_289)
         );
         let unsigned_property = serde_json::json!({
             "result": {
