@@ -27,7 +27,7 @@ target_include_directories(avic_bacnet_mstp_rx_fsm_bridge PUBLIC ${CMAKE_CURRENT
 target_include_directories(avic_bacnet_mstp_tx_action PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 add_executable(avic-bacnet-mstp-c-worker src/main.c)
-target_link_libraries(avic-bacnet-mstp-c-worker PRIVATE avic_bacnet_mstp_config)
+target_link_libraries(avic-bacnet-mstp-c-worker PRIVATE avic_bacnet_mstp_serial_hal)
 
 if(MSVC)
   target_compile_options(avic_bacnet_mstp_config PRIVATE /W4 /WX)
