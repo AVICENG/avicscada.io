@@ -2942,11 +2942,13 @@ mod tests {
                                         host: "127.0.0.1".into(),
                                         port: 15020,
                                     },
+                                    bacnet_ports: vec![],
                                     devices: vec![Device {
                                         id: "device-simulator".into(),
                                         name: "AVIC Modbus Simulator".into(),
                                         revision: 1,
                                         protocol_address: "127.0.0.1:15020/unit/7".into(),
+                                        port_id: None,
                                         origin: avic_engineering_core::station_model::DeviceOrigin::Unknown,
                                         verified_identity: None,
                                     }],
