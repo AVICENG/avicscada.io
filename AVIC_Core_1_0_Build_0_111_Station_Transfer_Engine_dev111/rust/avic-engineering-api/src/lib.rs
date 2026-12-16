@@ -3152,6 +3152,13 @@ mod tests {
     }
 
     fn fixture_router_with_supervisors(supervisors: SupervisorWorkerRegistry) -> (Router, TempDir) {
+        fixture_router_with_protocol(supervisors, "modbus")
+    }
+
+    fn fixture_router_with_protocol(
+        supervisors: SupervisorWorkerRegistry,
+        protocol: &str,
+    ) -> (Router, TempDir) {
         let root = tempdir().unwrap();
         let registry = standard_logic_block_registry().unwrap();
         let project = SystemProject {
@@ -3184,9 +3191,9 @@ mod tests {
                         application_revision: 1,
                         revision: 1,
                         driver_catalog: vec![DriverManifest {
-                            id: "modbus-tcp".into(),
+                            id: format!("{protocol}-tcp"),
                             version: 1,
-                            protocol: ProtocolId("modbus".into()),
+                            protocol: ProtocolId(protocol.to_owned()),
                             supported_transports: vec![TransportKind::Ip],
                         }],
                         stations: vec![Station {
@@ -3194,15 +3201,15 @@ mod tests {
                             name: "Main Station".into(),
                             revision: 1,
                             networks: vec![Network {
-                                id: "network-modbus".into(),
-                                name: "Modbus LAN".into(),
+                                id: format!("network-{protocol}"),
+                                name: format!("{protocol} LAN"),
                                 revision: 1,
                                 kind: NetworkKind::Ip,
                                 drivers: vec![DriverInstance {
-                                    id: "driver-modbus".into(),
-                                    name: "Modbus TCP".into(),
+                                    id: format!("driver-{protocol}"),
+                                    name: format!("{protocol} TCP"),
                                     revision: 1,
-                                    manifest_id: "modbus-tcp".into(),
+                                    manifest_id: format!("{protocol}-tcp"),
                                     manifest_version: 1,
                                     transport: TransportBinding::Ip {
                                         host: "127.0.0.1".into(),
@@ -3237,7 +3244,7 @@ mod tests {
                                     bacnet_proxy: None,
                                 },
                                 Point {
-                                    id: "modbus.holding.40001".into(),
+                                    id: format!("{protocol}.point.40001"),
                                     name: "Supply Air Temperature".into(),
                                     revision: 1,
                                     value_type: PointValueType {
@@ -3248,8 +3255,8 @@ mod tests {
                                     direction: PointDirection::Input,
                                     access: PointAccess::ReadOnly,
                                     owner: PointOwner::Physical {
-                                        network_id: "network-modbus".into(),
-                                        driver_id: "driver-modbus".into(),
+                                        network_id: format!("network-{protocol}"),
+                                        driver_id: format!("driver-{protocol}"),
                                         device_id: "device-simulator".into(),
                                         source_binding: "holding_register:40001".into(),
                                     },
@@ -3682,6 +3689,199 @@ mod tests {
         assert_eq!(observations.len(), 1);
         assert_eq!(observations[0].protocol.0, "bacnet");
         assert_eq!(observations[0].source_driver_id, "driver-bacnet");
+    }
+
+    struct FakeBacnetHistoryImportHostClient {
+        requests: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    }
+
+    impl HostControlRequestClient for FakeBacnetHistoryImportHostClient {
+        fn request(&self, body: Vec<u8>, _timeout: Duration) -> io::Result<Vec<u8>> {
+            let request: serde_json::Value = serde_json::from_slice(&body)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            self.requests.lock().unwrap().push(request.clone());
+            let operation = request
+                .get("operation")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing operation"))?;
+            let payload = request
+                .get("payload")
+                .and_then(serde_json::Value::as_object)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing payload"))?;
+            let worker_result = match operation {
+                "read_bacnet_point" => {
+                    let property_id = payload
+                        .get("property_id")
+                        .and_then(serde_json::Value::as_u64)
+                        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing property"))?;
+                    if property_id != 145 && property_id != 141 {
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected property"));
+                    }
+                    serde_json::json!({
+                        "property_id": property_id,
+                        "array_index": u32::MAX,
+                        "typed_value": {"value_type": "unsigned", "value": 2}
+                    })
+                }
+                "read_bacnet_history" => {
+                    let first_sequence = payload
+                        .get("first_sequence")
+                        .and_then(serde_json::Value::as_u64)
+                        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing cursor"))?;
+                    if first_sequence != 1 {
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected history cursor"));
+                    }
+                    let timestamp = |second| serde_json::json!({
+                        "year": 2026, "month": 12, "day": 16,
+                        "hour": 8, "minute": 0, "second": second, "hundredths": 0
+                    });
+                    serde_json::json!({
+                        "object_type": 20,
+                        "object_instance": 7,
+                        "first_sequence": 1,
+                        "item_count": 2,
+                        "records": [
+                            {
+                                "sequence": 1, "datum_tag":  0,
+                                "status_flags": 0, "timestamp": timestamp(1),
+                                "value": {"value_type": "real", "value": 21.5}
+                            },
+                            {
+                                "sequence": 2, "datum_tag": 0,
+                                "status_flags": 0, "timestamp": timestamp(2),
+                                "value": {"value_type": "real", "value": 21.6}
+                            }
+                        ],
+                        "more_items": false,
+                        "includes_last_item": true
+                    })
+                }
+                _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected operation")),
+            };
+            let request_id = request
+                .get("request_id")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing request_id"))?;
+            serde_json::to_vec(&serde_json::json!({
+                "contract": HOST_CONTROL_CONTRACT,
+                "version": HOST_CONTROL_MUTATION_VERSION,
+                "request_id": request_id,
+                "ok": true,
+                "result": {
+                    "worker_id": "bacnet-history-worker",
+                    "runtime_generation": 41,
+                    "result": worker_result
+                }
+            }))
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+        }
+    }
+
+    #[tokio::test]
+    async fn bacnet_history_import_api_recovers_archive_and_resumes_after_router_restart() {
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let supervisors = SupervisorWorkerRegistry::new();
+        supervisors
+            .register(
+                SupervisorStationKey {
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    station_id: "station-a".into(),
+                },
+                "host-a",
+                std::sync::Arc::new(FakeBacnetHistoryImportHostClient {
+                    requests: requests.clone(),
+                }),
+            )
+            .unwrap();
+        let (app, root) = fixture_router_with_protocol(supervisors, "bacnet");
+        let principal = EngineeringPrincipal::new_scoped(
+            "history-engineer",
+            [DRIVER_CONFIGURE_SCOPE.to_owned()],
+            ["host-a".to_owned()],
+            ["site-a".to_owned()],
+            [("site-a".to_owned(), "station-a".to_owned())],
+        );
+        let body = serde_json::json!({
+            "device_instance": 1234,
+            "object_type": 20,
+            "object_instance": 7,
+            "first_sequence": 1,
+            "count": 10
+        });
+        let response = app
+            .layer(Extension(principal.clone()))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-bacnet/history/read-range")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let first: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert_eq!(first["archive"]["appended_records"], 2);
+        assert_eq!(first["archive"]["total_records"], 2);
+        assert_eq!(first["archive"]["runtime_generation"], 41);
+        assert_eq!(first["history_import"]["pages_read"], 1);
+
+        // Recreate the API composition root and reopen the same durable store.
+        // This exercises archive recovery rather than reusing the first handle.
+        let registry = standard_logic_block_registry().unwrap();
+        let store = TransactionalEngineeringStore::open(root.path()).unwrap();
+        let restarted_supervisors = SupervisorWorkerRegistry::new();
+        restarted_supervisors
+            .register(
+                SupervisorStationKey {
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    station_id: "station-a".into(),
+                },
+                "host-a",
+                std::sync::Arc::new(FakeBacnetHistoryImportHostClient {
+                    requests: requests.clone(),
+                }),
+            )
+            .unwrap();
+        let restarted = router_with_transactional_store_and_supervisor_registry(
+            store,
+            registry,
+            RuntimeStationRegistry::new(),
+            restarted_supervisors,
+        );
+        let response = restarted
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-bacnet/history/read-range")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let resumed: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert_eq!(resumed["history_import"]["no_new_records"], true);
+        assert_eq!(resumed["archive"]["total_records"], 2);
+        let history_requests = requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| {
+                request.get("operation").and_then(serde_json::Value::as_str)
+                    == Some("read_bacnet_history")
+            })
+            .count();
+        assert_eq!(history_requests, 1, "restart must resume from the durable cursor");
     }
 
     fn authorized(router: Router) -> Router {
