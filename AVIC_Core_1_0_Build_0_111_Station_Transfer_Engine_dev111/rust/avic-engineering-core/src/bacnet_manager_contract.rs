@@ -5,8 +5,10 @@
 //! operations; Rust owns manager routing, authorization, durable engineering
 //! commands, and promotion of accepted discovery results into the Station model.
 
+use crate::bacnet_port_contract::{
+    dispatch_for_port, BacnetNetworkPort, BacnetPortConfigError, BacnetPortDispatch,
+};
 use serde::{Deserialize, Serialize};
-use crate::bacnet_port_contract::{dispatch_for_port, BacnetNetworkPort, BacnetPortConfigError, BacnetPortDispatch};
 
 /// Stable AVIC identity for a manager instance in the engineering tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
