@@ -1,6 +1,7 @@
 #include "mstp_serial_hal.h"
 
 #include <limits.h>
+#include <inttypes.h>
 #include <errno.h>
 #include <stdlib.h>
 
@@ -22,7 +23,6 @@ static DWORD baud_constant(uint32_t baud)
     }
 }
 #else
-#include <errno.h>
 #include <termios.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
