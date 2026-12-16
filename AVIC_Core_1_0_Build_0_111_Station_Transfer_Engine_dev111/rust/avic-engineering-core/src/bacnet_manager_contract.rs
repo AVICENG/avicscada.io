@@ -1175,8 +1175,8 @@ pub fn resolve_history_record_category(
             && reference.property_id == BACNET_PROPERTY_PRESENT_VALUE
         {
             match reference.object_type {
-                0 | 1 | 2 => return HistoryRecordCategory::Numeric,
-                3 | 4 | 5 => return HistoryRecordCategory::Boolean,
+                0..=2 => return HistoryRecordCategory::Numeric,
+                3..=5 => return HistoryRecordCategory::Boolean,
                 13 | 14 | 19 => return HistoryRecordCategory::Enum,
                 _ => {}
             }
@@ -2228,7 +2228,7 @@ impl BacnetPointPropertyRead {
 /// exact BACnet array index (not its row ordinal). BACnet array index zero is
 /// the element-count read and is therefore not a discovered child.
 pub fn point_array_element_read_indices(child_array_indices: &[u32]) -> Option<Vec<u32>> {
-    if child_array_indices.iter().any(|index| *index == 0) {
+    if child_array_indices.contains(&0) {
         return None;
     }
     Some(child_array_indices.to_vec())
@@ -2245,7 +2245,7 @@ pub fn point_facet_probe_property_ids(object_type: u32) -> &'static [u32] {
     const NONE: &[u32] = &[];
     match object_type {
         0 | 1 | 2 | 45 | 46 | 48 => ANALOG,
-        3 | 4 | 5 => BINARY_AND_MULTI_STATE,
+        3..=5 => BINARY_AND_MULTI_STATE,
         13 | 14 | 19 => MULTI_STATE_OUTPUT,
         _ => NONE,
     }
