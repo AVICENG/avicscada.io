@@ -192,6 +192,12 @@ BBacnetDeviceManager наследует общий BDeviceManager и созда�
 **Граница готовности:** реализованы Rust policy/state-transition contract и unit tests. C Worker пока не выполняет полноценные SubscribeCOV/ConfirmedCOV/UnconfirmedCOV/CancelCOV транзакции; runtime timer, renewal fencing, COV notification decode, process-restart recovery и simulator coverage остаются открытыми gates. Это не production COV.
 
 
+### Host Control: Reject 9 immediate fallback
+
+При операции poll_bacnet_batch Rust Host Control теперь распознаёт только сочетание BACNET_REJECT + reject reason 9 и повторяет тот же device-scoped PollList с use_rpm=false (ReadProperty по отдельным точкам). Reject reason 1 не подменяется этим fallback: он остаётся отдельным путём уменьшения APDU на 5 байт и повторного разбиения списка по Niagara bytecode. Проверка discriminator покрывает Reject 9, Reject 1, Abort и отсутствие reject metadata.
+
+Граница: немедленный retry Reject 9 реализован; сохранение rpmOk=false для конкретного Device Instance между периодическими циклами и Rust-owned Reject 1 APDU/split retry ещё требуют подключения к Station Runtime capability state. Scheduler outbox пока не имеет production dispatcher, который преобразует canonical BacnetProxyExt в worker batch и применяет результат к Point Runtime.
+
 ### BBacnetDevice.poll(): per-device RPM reject recovery
 
 The Rust manager contract now models Niagara's device-scoped RPM degradation:
