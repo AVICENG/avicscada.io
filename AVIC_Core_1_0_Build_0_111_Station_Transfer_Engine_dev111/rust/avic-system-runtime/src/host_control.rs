@@ -1877,6 +1877,21 @@ fn run_bacnet_point_worker_command(
     let response = crate::ipc::IpcEnvelope::parse(&frame)
         .map_err(|_| "bacnet_point_worker_response_invalid")?;
     if response.kind != expected_kind {
+        if expected_kind == "poll_batch_result" && response.kind == "poll_batch_error" {
+            let code = response.payload.get("code").and_then(Value::as_str);
+            if matches!(code, Some("BACNET_REJECT" | "BACNET_ERROR" | "BACNET_ABORT" | "RPM_BATCH_FAILED")) {
+                if code == Some("BACNET_REJECT")
+                    && response.payload.get("reject_reason").and_then(Value::as_u64).is_none()
+                {
+                    return Err("bacnet_poll_reject_metadata_invalid");
+                }
+                return Ok(serde_json::json!({
+                    "worker_id": worker_id,
+                    "runtime_generation": binding.generation,
+                    "batch_error": response.payload
+                }));
+            }
+        }
         return Err("bacnet_point_worker_rejected");
     }
     let payload = response.payload;
