@@ -1498,9 +1498,7 @@ async fn import_bacnet_history(
                     "hour": 0, "minute": 0, "second": 0, "hundredths": 0
                 })
             });
-        // Niagara determineNextIndex() reads Total_Record_Count (145) and
-        // Record_Count (141) before selecting a sequence ReadRange window.
-        // BACNET_ARRAY_ALL is UINT32_MAX; the C worker echoes it in read_result.
+        let initial_mode = request.range_mode.as_deref().unwrap_or("sequence");
         let read_history_metadata = |property_id: u32| {
             request_supervisor_bacnet_point_command(
                 client.clone(),
@@ -1520,21 +1518,22 @@ async fn import_bacnet_history(
                 }),
             )
         };
-        let total_record_count = bacnet_history_unsigned_property(
-            &read_history_metadata(145)?,
-            145,
-        )?;
-        let record_count = bacnet_history_unsigned_property(
-            &read_history_metadata(141)?,
-            141,
-        )?;
-        let initial_mode = request.range_mode.as_deref().unwrap_or("sequence");
+        // Niagara determineNextIndex() reads properties 145 and 141 only
+        // for sequence mode; explicit/reference-time mode bypasses that path.
+        let (total_record_count, record_count) = if initial_mode == "sequence" {
+            (
+                Some(bacnet_history_unsigned_property(&read_history_metadata(145)?, 145)?),
+                Some(bacnet_history_unsigned_property(&read_history_metadata(141)?, 141)?),
+            )
+        } else {
+            (None, None)
+        };
         let mut active_mode = initial_mode.to_owned();
         let mut next_sequence = if active_mode == "sequence" {
             match bacnet_history_reconcile_next_sequence(
                 request.first_sequence,
-                total_record_count,
-                record_count,
+                total_record_count.ok_or(ApiError::Unavailable)?,
+                record_count.ok_or(ApiError::Unavailable)?,
             ) {
                 Some(sequence) => sequence,
                 None => {
@@ -3393,7 +3392,7 @@ mod tests {
                 "typed_value": {"value_type": "unsigned", "value": 123}
             }
         });
-        assert_eq!(bacnet_history_unsigned_property(&unsigned_property, 145), Ok(123));
+        assert!(matches!(bacnet_history_unsigned_property(&unsigned_property, 145), Ok(123)));
         assert!(bacnet_history_unsigned_property(&unsigned_property, 141).is_err());
         let ack = serde_json::json!({"first_sequence": 10, "item_count": 2});
         assert!(bacnet_history_ack_is_duplicate(Some(&ack), &ack));
