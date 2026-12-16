@@ -21,7 +21,7 @@ int main(int argc, char **argv)
         avic_mstp_serial_parse_inherited_handle(handle_text, &serial_handle);
     if (serial_status != AVIC_MSTP_SERIAL_OK) {
         fprintf(stderr,
-                "BACnet MS/TP Worker requires a valid Supervisor-inherited serial handle: %s\\n",
+                "BACnet MS/TP Worker requires a valid Supervisor-inherited serial handle: %s\n",
                 avic_mstp_serial_status_string(serial_status));
         return 78;
     }
@@ -30,7 +30,7 @@ int main(int argc, char **argv)
        lifecycle IPC, BACnet stack adapter and RX/FSM/TX pump are connected, do
        not configure the UART or announce RUNNING. */
     (void)serial_handle;
-    fputs("BACnet MS/TP Worker has validated the inherited serial handle, but is not operational: Supervisor lifecycle IPC, shared BACnet stack/APDU adapter, and RX/FSM/TX runtime are still pending.\\n",
+    fputs("BACnet MS/TP Worker has validated the inherited serial handle, but is not operational: Supervisor lifecycle IPC, shared BACnet stack/APDU adapter, and RX/FSM/TX runtime are still pending.\n",
           stderr);
     return 78;
 }
