@@ -1662,6 +1662,51 @@ pub struct WatchdogEvent {
     pub detail: Option<String>,
 }
 
+/// Only bounded, non-mutating protocol operations may cross this path.
+/// Physical writes are intentionally absent and remain Command Engine-owned.
+fn is_approved_read_only_worker_command(kind: &str) -> bool {
+    matches!(
+        kind,
+        "discover"
+            | "enumerate_point_objects"
+            | "discover_point_properties"
+            | "discover_point_array_elements"
+            | "discover_point_facets"
+            | "check_point_priority_array"
+            | "read_history"
+    )
+}
+
+#[cfg(test)]
+mod worker_command_contract_tests {
+    use super::is_approved_read_only_worker_command;
+
+    #[test]
+    fn permits_only_explicit_non_mutating_discovery_and_history_commands() {
+        for kind in [
+            "discover",
+            "enumerate_point_objects",
+            "discover_point_properties",
+            "discover_point_array_elements",
+            "discover_point_facets",
+            "check_point_priority_array",
+            "read_history",
+        ] {
+            assert!(is_approved_read_only_worker_command(kind), "{kind}");
+        }
+        for kind in [
+            "",
+            "write_property",
+            "write_point",
+            "schedule_export",
+            "reinitialize_device",
+            "unknown",
+        ] {
+            assert!(!is_approved_read_only_worker_command(kind), "{kind}");
+        }
+    }
+}
+
 /// Owns isolated child processes. It never interprets protocol payloads.
 pub struct WorkerSupervisor {
     workers: BTreeMap<String, ManagedWorker>,
@@ -2518,7 +2563,7 @@ impl WorkerSupervisor {
         payload: serde_json::Value,
         timeout: Duration,
     ) -> Result<Vec<u8>, SupervisorError> {
-        if kind != "discover"
+        if !is_approved_read_only_worker_command(kind)
             || !payload.is_object()
             || timeout.is_zero()
             || timeout > Duration::from_secs(30)
