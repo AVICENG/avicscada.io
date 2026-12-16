@@ -2419,9 +2419,18 @@ mod tests {
         let service =
             StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
         let client = service.client();
+        let host_adapter = HostStationRuntimeControlAdapter::new(
+            client.clone(),
+            Duration::from_secs(1),
+        )
+        .unwrap();
         let deadline = Instant::now() + Duration::from_secs(1);
         let due = loop {
-            let due = client.take_due_bacnet_poll_lists(8).unwrap();
+            let due = crate::host_control::StationRuntimeControlClient::take_due_bacnet_poll_lists(
+                &host_adapter,
+                8,
+            )
+            .unwrap();
             if !due.is_empty() || Instant::now() >= deadline {
                 break due;
             }
@@ -2451,7 +2460,11 @@ mod tests {
             .unwrap();
         let forced_deadline = Instant::now() + Duration::from_secs(1);
         let forced = loop {
-            let forced = client.take_due_bacnet_poll_lists(8).unwrap();
+            let forced = crate::host_control::StationRuntimeControlClient::take_due_bacnet_poll_lists(
+                &host_adapter,
+                8,
+            )
+            .unwrap();
             if !forced.is_empty() || Instant::now() >= forced_deadline {
                 break forced;
             }
