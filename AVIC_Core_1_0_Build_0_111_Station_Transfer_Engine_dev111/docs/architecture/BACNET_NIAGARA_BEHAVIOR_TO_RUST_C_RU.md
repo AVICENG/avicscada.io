@@ -67,7 +67,7 @@ AVIC: Rust BacnetDeviceDiscoveryFilter реализует all-networks/selected-
 - Если RPM не поддерживается, RPM завершается исключением, ответ отсутствует или ответ содержит error для required property list, Niagara переходит к чтению required properties по отдельности.
 - При успешном RPM результаты обрабатываются по каждому property: ошибки доступа представлены в Learn result как error/status, а не как валидное значение.
 - Facets вычисляются через BACnet property metadata; если PropertyInfo.facetControl равно no, facet не назначается.
-- Отдельная проверка Priority_Array запускается для output object types; точный перечень необходимо зафиксировать после сверки enum constants, не выводить writable из одного наличия объекта.
+- Отдельная проверка Priority_Array запускается для object type 2 (Analog Output), 5 (Binary Output) и 19 (Multi-state Output). Это наличие приоритизированного командного массива, но само по себе не заменяет проверку Present_Value, Out_Of_Service, права записи и успешного readback.
 - Array properties раскрываются в дочерние элементы с индексом; type/shape/metadata должны сохраняться в Point binding.
 
 AVIC уже имеет C RPM plan, typed codec и Rust property metadata. Нужно проверить fallback не только при неподдерживаемом RPM, но и при error/null/partial result; сохранять property-level error и array-index semantics.
