@@ -163,9 +163,7 @@ impl BacnetNetworkPort {
 /// port must point back to the same canonical Network identity. This keeps
 /// routing and discovery scoped to a port without creating transport-specific
 /// Device or Point managers.
-pub fn validate_bacnet_port_set(
-    ports: &[BacnetNetworkPort],
-) -> Result<(), BacnetPortConfigError> {
+pub fn validate_bacnet_port_set(ports: &[BacnetNetworkPort]) -> Result<(), BacnetPortConfigError> {
     if ports.is_empty() {
         return Err(BacnetPortConfigError::EmptyPortSet);
     }
@@ -387,7 +385,10 @@ mod tests {
         assert_eq!(ip_route.network_id, mstp_route.network_id);
         assert_ne!(ip_route.port_id, mstp_route.port_id);
         assert_eq!(ip_route.backend, BacnetPortWorkerBackend::BacnetIpCWorker);
-        assert_eq!(mstp_route.backend, BacnetPortWorkerBackend::BacnetMstpCWorker);
+        assert_eq!(
+            mstp_route.backend,
+            BacnetPortWorkerBackend::BacnetMstpCWorker
+        );
     }
 
     #[test]
