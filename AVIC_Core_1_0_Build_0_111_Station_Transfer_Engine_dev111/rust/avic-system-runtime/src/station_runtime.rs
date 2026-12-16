@@ -13,6 +13,9 @@ pub mod ingress_journal;
 #[path = "ingress_journal_store.rs"]
 pub mod ingress_journal_store;
 
+use avic_engineering_core::bacnet_manager_contract::{
+    NiagaraPollFrequency, NiagaraPollList, NiagaraPollScheduler,
+};
 use crate::command_channel::{CommandDispatchFrame, TrustedCommandBinding};
 use crate::command_ledger::{CommandLedgerError, CommandLedgerRecovery, CommandLedgerStore};
 use crate::control_protocol::{
@@ -235,6 +238,8 @@ pub struct StationRuntime {
     /// Single-writer FBD scan engine and its canonical Station Point bindings.
     fbd_engine: Option<FbdExecutionEngine>,
     fbd_scheduler: Option<FbdScanScheduler>,
+    /// Niagara-compatible BACnet PollList queues; the Station Runtime is the single owner.
+    bacnet_poll_scheduler: NiagaraPollScheduler,
     fbd_output_bindings: BTreeMap<String, (String, String)>,
     /// Artifact-declared Worker Point → FBD external input bindings.
     fbd_input_bindings: BTreeMap<String, String>,
@@ -284,6 +289,7 @@ impl StationRuntime {
             startup_readiness: None,
             fbd_engine: None,
             fbd_scheduler: None,
+            bacnet_poll_scheduler: NiagaraPollScheduler::default(),
             fbd_output_bindings: BTreeMap::new(),
             fbd_input_bindings: BTreeMap::new(),
             control_session_keys: BTreeMap::new(),
@@ -397,6 +403,86 @@ impl StationRuntime {
         }
         self.execute_fbd_tick(now_unix_ns)
             .map(|result| Some((decision.skipped_periods, result)))
+    }
+
+    /// Replace one Niagara BACnet polling bucket while the Station is prepared.
+    /// PollList identity is already device-scoped and validated by the compiler.
+    pub fn configure_bacnet_poll_bucket(
+        &mut self,
+        frequency: NiagaraPollFrequency,
+        lists: Vec<NiagaraPollList>,
+    ) -> Result<(), StationFbdError> {
+        if self.state != StationRuntimeState::Prepared {
+            return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        if lists.iter().any(|list| {
+            list.device_instance > 4_194_302
+                || list.entries.is_empty()
+                || list.entries.iter().any(|entry| {
+                    entry.point_id.trim().is_empty()
+                        || entry.device_instance != list.device_instance
+                })
+        }) {
+            return Err(StationFbdError::InvalidOutputBinding);
+        }
+        self.bacnet_poll_scheduler.replace_bucket(frequency, lists);
+        Ok(())
+    }
+
+    /// Niagara pollNow(): enqueue a device-scoped PollList on the DIBS LIFO stack.
+    pub fn queue_bacnet_poll_now(
+        &mut self,
+        list: NiagaraPollList,
+    ) -> Result<(), StationFbdError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        if list.device_instance > 4_194_302
+            || list.entries.is_empty()
+            || list.entries.iter().any(|entry| {
+                entry.point_id.trim().is_empty() || entry.device_instance != list.device_instance
+            })
+        {
+            return Err(StationFbdError::InvalidOutputBinding);
+        }
+        self.bacnet_poll_scheduler.poll_now(list);
+        Ok(())
+    }
+
+    /// Drain DIBS first, then take at most one due PollList per Fast/Normal/Slow
+    /// bucket. The caller dispatches each returned list through Rust Host Control.
+    pub fn take_due_bacnet_poll_lists(
+        &mut self,
+        now_monotonic_ms: u64,
+    ) -> Result<Vec<(Option<NiagaraPollFrequency>, NiagaraPollList)>, StationFbdError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        let mut due = Vec::new();
+        while let Some(list) = self.bacnet_poll_scheduler.pop_dibs() {
+            due.push((None, list));
+        }
+        due.extend(
+            self.bacnet_poll_scheduler
+                .poll_due(now_monotonic_ms)
+                .into_iter()
+                .map(|(frequency, list)| (Some(frequency), list)),
+        );
+        Ok(due)
+    }
+
+    /// Feed measured C Worker round-trip duration back into Niagara bucket spacing.
+    pub fn record_bacnet_poll_duration(
+        &mut self,
+        frequency: NiagaraPollFrequency,
+        duration_ms: u64,
+    ) -> Result<(), StationFbdError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        self.bacnet_poll_scheduler
+            .record_poll_duration(frequency, duration_ms);
+        Ok(())
     }
 
     /// Bind one compiled FBD output to one canonical Station Point before start.
