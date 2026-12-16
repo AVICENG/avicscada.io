@@ -18,6 +18,10 @@ typedef enum avic_mstp_serial_status {
     AVIC_MSTP_SERIAL_UNSUPPORTED_RS485
 } avic_mstp_serial_status;
 
+/* Parse a decimal inherited FD/HANDLE and verify it is an open serial character device. */
+avic_mstp_serial_status avic_mstp_serial_parse_inherited_handle(
+    const char *text, intptr_t *native_handle);
+
 /* The handle must be inherited from the Rust Supervisor lease. This API never opens a device. */
 avic_mstp_serial_status avic_mstp_serial_configure_inherited(
     intptr_t native_handle, const avic_mstp_config *config);
