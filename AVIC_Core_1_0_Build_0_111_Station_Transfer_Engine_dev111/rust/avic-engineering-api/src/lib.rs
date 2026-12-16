@@ -463,6 +463,42 @@ struct BacnetPointArrayDiscoverCommand {
     property_id: u32,
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BacnetHistoryReferenceTime {
+    year: u16,
+    month: u8,
+    day: u8,
+    hour: u8,
+    minute: u8,
+    second: u8,
+    hundredths: u8,
+}
+
+impl BacnetHistoryReferenceTime {
+    fn is_valid(self) -> bool {
+        (1900..=2155).contains(&self.year)
+            && (1..=12).contains(&self.month)
+            && (1..=31).contains(&self.day)
+            && self.hour <= 23
+            && self.minute <= 59
+            && self.second <= 59
+            && self.hundredths <= 99
+    }
+
+    fn to_json(self) -> serde_json::Value {
+        serde_json::json!({
+            "year": self.year,
+            "month": self.month,
+            "day": self.day,
+            "hour": self.hour,
+            "minute": self.minute,
+            "second": self.second,
+            "hundredths": self.hundredths
+        })
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BacnetHistoryImportCommand {
@@ -471,6 +507,8 @@ struct BacnetHistoryImportCommand {
     object_instance: u32,
     first_sequence: u32,
     count: u16,
+    range_mode: Option<String>,
+    reference_time: Option<BacnetHistoryReferenceTime>,
 }
 
 #[derive(Deserialize)]
@@ -1373,6 +1411,8 @@ async fn import_bacnet_history(
         || request.first_sequence == 0
         || request.count == 0
         || request.count > 512
+        || request.range_mode.as_deref().is_some_and(|mode| mode != "sequence" && mode != "time")
+        || request.reference_time.is_some_and(|time| !time.is_valid())
     {
         return Err(ApiError::BadRequest("Invalid BACnet History Import range"));
     }
@@ -1408,13 +1448,39 @@ async fn import_bacnet_history(
                 "History Import is available only for BACnet/IP drivers",
             ));
         }
-        let result = request_supervisor_bacnet_point_command(
-            client,
-            installation_id,
+        let reference_time = if let Some(explicit) = request.reference_time {
+            explicit.to_json()
+        } else if let Some((_, previous)) = archive.read_records_for_object(
+            request.device_instance,
+            request.object_type,
+            request.object_instance,
+            None,
+            1,
+        ).first() {
+            serde_json::json!({
+                "year": previous.timestamp.get("year").and_then(serde_json::Value::as_u64).ok_or(ApiError::Unavailable)?,
+                "month": previous.timestamp.get("month").and_then(serde_json::Value::as_u64).ok_or(ApiError::Unavailable)?,
+                "day": previous.timestamp.get("day").and_then(serde_json::Value::as_u64).ok_or(ApiError::Unavailable)?,
+                "hour": previous.timestamp.get("hour").and_then(serde_json::Value::as_u64).ok_or(ApiError::Unavailable)?,
+                "minute": previous.timestamp.get("minute").and_then(serde_json::Value::as_u64).ok_or(ApiError::Unavailable)?,
+                "second": previous.timestamp.get("second").and_then(serde_json::Value::as_u64).ok_or(ApiError::Unavailable)?,
+                "hundredths": previous.timestamp.get("hundredths").and_then(serde_json::Value::as_u64).ok_or(ApiError::Unavailable)?
+            })
+        } else {
+            // Niagara BAbstractBacnetHistory initializes ReferenceTime to UTC epoch.
+            serde_json::json!({
+                "year": 1970, "month": 1, "day": 1,
+                "hour": 0, "minute": 0, "second": 0, "hundredths": 0
+            })
+        };
+        let initial_mode = request.range_mode.as_deref().unwrap_or("sequence");
+        let mut result = request_supervisor_bacnet_point_command(
+            client.clone(),
+            installation_id.clone(),
             project_id.clone(),
             station_id.clone(),
             driver_id.clone(),
-            request_id,
+            request_id.clone(),
             "read_bacnet_history",
             serde_json::json!({
                 "device_instance": request.device_instance,
@@ -1422,9 +1488,39 @@ async fn import_bacnet_history(
                 "object_instance": request.object_instance,
                 "first_sequence": request.first_sequence,
                 "count": request.count,
+                "range_mode": initial_mode,
+                "reference_time": reference_time,
                 "timeout_ms": 10000
             }),
         )?;
+        let worker_error = result.get("result").and_then(serde_json::Value::as_object);
+        let rejected_sequence_range = initial_mode == "sequence"
+            && worker_error.is_some_and(|error| {
+                error.get("code").and_then(serde_json::Value::as_str) == Some("BACNET_REJECT")
+                    && error.get("reject_reason").and_then(serde_json::Value::as_u64) == Some(6)
+            });
+        let used_reference_time_fallback = rejected_sequence_range;
+        if rejected_sequence_range {
+            result = request_supervisor_bacnet_point_command(
+                client,
+                installation_id,
+                project_id.clone(),
+                station_id.clone(),
+                driver_id.clone(),
+                next_supervisor_request_id(),
+                "read_bacnet_history",
+                serde_json::json!({
+                    "device_instance": request.device_instance,
+                    "object_type": request.object_type,
+                    "object_instance": request.object_instance,
+                    "first_sequence": request.first_sequence,
+                    "count": request.count,
+                    "range_mode": "time",
+                    "reference_time": reference_time,
+                    "timeout_ms": 10000
+                }),
+            )?;
+        }
         let generation = result
             .get("runtime_generation")
             .and_then(serde_json::Value::as_u64)
@@ -1507,6 +1603,7 @@ async fn import_bacnet_history(
             "object_type": request.object_type,
             "object_instance": request.object_instance,
             "first_sequence": request.first_sequence,
+            "used_reference_time_fallback": used_reference_time_fallback,
             "archive": {
                 "appended_records": appended,
                 "total_records": archive_count,
