@@ -387,7 +387,9 @@ impl StationRuntimeControlClient {
             list,
             response: response_tx,
         })?;
-        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(map_owner_timeout)?
             .map_err(|_| StationDataPlaneError::InvalidRequest)
     }
 
