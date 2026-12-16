@@ -42,7 +42,7 @@ AVIC должен сохранять различие между fallback при
 
 Для каждого facet property Niagara выполняет отдельный ReadProperty и передаёт декодированные данные в `addFacet`. Ошибка transaction-level чтения прерывает обработку оставшихся facet properties для этого объекта; отдельные ASN / decoding ошибки журналируются и не должны превращаться в выдуманные facet значения.
 
-Дополнительно `BBacnetDiscoverPointsJob.doDiscoverFacets` добавляет `priPV` только для object types 2 (Analog Output), 5 (Binary Output), 19 (Multi-state Output). Проверка вызывает ReadProperty для Priority_Array (property ID 87), array index 0. Валидный Object Identifier обязателен; исключение даёт false.
+Дополнительно `BBacnetDiscoverPointsJob.doDiscoverFacets` добавляет `priPV` только для object types 2 (Analog Value), 5 (Binary Value), 19 (Multi-state Value). Проверка вызывает ReadProperty для Priority_Array (property ID 87), array index 0. Валидный Object Identifier обязателен; исключение даёт false.
 
 **Важно:** успешное чтение Priority_Array не означает, что команда разрешена. Для commandability AVIC отдельно проверяет свойства, права, Out_Of_Service, priority ownership, command write result и readback.
 
