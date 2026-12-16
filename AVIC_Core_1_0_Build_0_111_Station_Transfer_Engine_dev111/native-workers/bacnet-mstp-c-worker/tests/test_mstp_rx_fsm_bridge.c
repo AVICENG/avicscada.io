@@ -202,9 +202,9 @@ int main(void)
             scan_result.action == AVIC_MSTP_FSM_ACTION_NONE &&
             scan_result.next_state == AVIC_MSTP_MAC_NO_TOKEN)) return 1;
         /* Tno_token + Tslot * stationAddress = 500 + 10 * 5 = 550;
-           the FSM enters NO_TOKEN at 550 ms and the slot opens at 600 ms
-           for this station (address 5). */
-        now = 600u;
+           the FSM enters NO_TOKEN on the first tick at 550 ms. Its slot
+           [550, 560) is already open on the second tick at the same time. */
+        now = 550u;
         if (!check("no_token_slot_starts_first_probe",
             avic_mstp_rx_fsm_bridge_tick_at(&scan_bridge, now, &scan_context,
                 on_tick, &scan_result) &&
