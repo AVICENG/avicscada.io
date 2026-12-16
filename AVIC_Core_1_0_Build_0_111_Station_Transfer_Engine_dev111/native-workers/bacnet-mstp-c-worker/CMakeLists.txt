@@ -36,9 +36,9 @@ if(TARGET bacnet-stack)
   # Sources are generator expressions in upstream CMake, so filter by the
   # resolved relative source path rather than trying to remove absolute paths.
   list(FILTER _bacnet_stack_sources EXCLUDE REGEX
-    "ports/(linux|win32)/(dlmstp|rs485)\\.(c|h)$")
+    "ports/(linux|win32)/(dlmstp|rs485)\\.(c|h)")
   list(FILTER _bacnet_stack_sources EXCLUDE REGEX
-    "ports/linux/termios2\\.h$")
+    "ports/linux/termios2\\.h")
   set_property(TARGET bacnet-stack PROPERTY SOURCES "${_bacnet_stack_sources}")
   target_sources(bacnet-stack PRIVATE
     "${bacnet_stack_SOURCE_DIR}/src/bacnet/datalink/dlmstp.c")
