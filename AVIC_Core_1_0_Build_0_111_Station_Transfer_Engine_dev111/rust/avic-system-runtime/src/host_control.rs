@@ -3405,6 +3405,48 @@ mod tests {
             Err(HostControlError::InvalidPayload)
         );
 
+        let poll_batch = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "bacnet-poll-batch-01",
+            "operation": "poll_bacnet_batch",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-ip-main",
+                "device_instance": 123,
+                "use_rpm": true,
+                "timeout_ms": 10000,
+                "items": [{
+                    "point_id": "ai-7-pv",
+                    "object_type": 0,
+                    "object_instance": 7,
+                    "property_id": 85,
+                    "array_index": u32::MAX
+                }]
+            }
+        });
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&poll_batch).unwrap())
+            .expect("bounded device-scoped BACnet PollList");
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::PollBacnetBatch {
+                device_instance: 123,
+                use_rpm: true,
+                items,
+                timeout_ms: 10000,
+                ..
+            } if items.len() == 1
+        ));
+        let mut invalid_poll = poll_batch;
+        invalid_poll["payload"]["items"][0]["array_index"] =
+            Value::from(u64::from(u32::MAX) + 1);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&invalid_poll).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
         let array_elements = serde_json::json!({
             "contract": HOST_CONTROL_CONTRACT,
             "version": HOST_CONTROL_MUTATION_VERSION,
