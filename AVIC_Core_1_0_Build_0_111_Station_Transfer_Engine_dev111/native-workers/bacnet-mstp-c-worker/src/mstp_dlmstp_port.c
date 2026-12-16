@@ -39,7 +39,24 @@ static bool driver_read(uint8_t *byte)
     size_t count = 0u;
 
     if (s == NULL || !s->started || s->faulted) return false;
+    if (byte == NULL) {
+        /* dlmstp_receive() calls read(NULL) to ask whether another byte is
+         * immediately available. Never prefetch beyond this poll's budget. */
+        if (s->pending_rx_valid) return true;
+        if (s->poll_bytes_consumed >= AVIC_MSTP_POLL_BYTE_BUDGET) return false;
+        if (avic_mstp_serial_read(s->inherited_handle, &next, 1u, &count)
+                != AVIC_MSTP_SERIAL_OK) {
+            s->faulted = true;
+            return false;
+        }
+        if (count == 0u) return false;
+        s->pending_rx_byte = next;
+        s->pending_rx_valid = true;
+        s->last_activity_ms = monotonic_ms();
+        return true;
+    }
     if (!s->pending_rx_valid) {
+        if (s->poll_bytes_consumed >= AVIC_MSTP_POLL_BYTE_BUDGET) return false;
         if (avic_mstp_serial_read(s->inherited_handle, &next, 1u, &count)
                 != AVIC_MSTP_SERIAL_OK) {
             s->faulted = true;
@@ -50,11 +67,9 @@ static bool driver_read(uint8_t *byte)
         s->pending_rx_valid = true;
         s->last_activity_ms = monotonic_ms();
     }
-    if (byte == NULL) {
-        return true;
-    }
     *byte = s->pending_rx_byte;
     s->pending_rx_valid = false;
+    s->poll_bytes_consumed++;
     return true;
 }
 
@@ -197,6 +212,10 @@ uint16_t avic_mstp_dlmstp_port_poll(
         session->faulted || source == NULL || npdu == NULL || capacity == 0u) {
         return 0u;
     }
+    /* Upstream dlmstp_receive() runs the receive and node FSMs synchronously.
+     * Bound byte work per call so continuous line traffic cannot starve the
+     * Supervisor IPC loop; a prefetched byte remains pending for next poll. */
+    session->poll_bytes_consumed = 0u;
     return dlmstp_receive(source, npdu, capacity, 0u);
 }
 
