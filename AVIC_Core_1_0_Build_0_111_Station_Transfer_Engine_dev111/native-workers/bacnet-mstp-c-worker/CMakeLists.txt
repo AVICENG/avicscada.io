@@ -26,6 +26,27 @@ FetchContent_Declare(
   GIT_SHALLOW FALSE
 )
 FetchContent_MakeAvailable(bacnet_stack)
+
+# The upstream Linux/Windows port dlmstp.c and rs485.c own/open a device path,
+# spawn their own threads, and close the descriptor. AVIC must not link them:
+# Rust Supervisor is the sole serial-port owner. Use upstream's generic
+# single-thread dlmstp.c and supply the RS485 callbacks from the AVIC adapter.
+if(TARGET bacnet-stack)
+  get_target_property(_bacnet_stack_sources bacnet-stack SOURCES)
+  foreach(_stock_port_source
+      "${bacnet_stack_SOURCE_DIR}/ports/linux/dlmstp.c"
+      "${bacnet_stack_SOURCE_DIR}/ports/linux/rs485.c"
+      "${bacnet_stack_SOURCE_DIR}/ports/linux/rs485.h"
+      "${bacnet_stack_SOURCE_DIR}/ports/linux/termios2.h"
+      "${bacnet_stack_SOURCE_DIR}/ports/win32/dlmstp.c"
+      "${bacnet_stack_SOURCE_DIR}/ports/win32/rs485.c"
+      "${bacnet_stack_SOURCE_DIR}/ports/win32/rs485.h")
+    list(REMOVE_ITEM _bacnet_stack_sources "${_stock_port_source}")
+  endforeach()
+  set_property(TARGET bacnet-stack PROPERTY SOURCES "${_bacnet_stack_sources}")
+  target_sources(bacnet-stack PRIVATE
+    "${bacnet_stack_SOURCE_DIR}/src/bacnet/datalink/dlmstp.c")
+endif()
 if(UNIX AND NOT APPLE AND TARGET bacnet-stack)
   target_compile_definitions(bacnet-stack PRIVATE _DEFAULT_SOURCE)
 endif()
