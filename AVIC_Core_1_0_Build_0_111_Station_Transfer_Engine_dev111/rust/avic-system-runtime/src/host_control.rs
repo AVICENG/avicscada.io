@@ -1987,6 +1987,20 @@ where
 
 // Keep the full scoped IPC contract explicit at this trust boundary: each
 // identifier and expected response kind is independently validated below.
+fn bacnet_schedule_worker_command_timeout(worker_payload: &Value) -> Duration {
+    const MAX_SCHEDULE_READS: u64 = 270;
+    const WORKER_TIMEOUT_GRACE_MS: u64 = 5_000;
+    let per_property_timeout_ms = worker_payload
+        .get("timeout_ms")
+        .and_then(Value::as_u64)
+        .unwrap_or(1_000);
+    Duration::from_millis(
+        per_property_timeout_ms
+            .saturating_mul(MAX_SCHEDULE_READS)
+            .saturating_add(WORKER_TIMEOUT_GRACE_MS),
+    )
+}
+
 fn bacnet_worker_command_timeout(worker_payload: &Value) -> Duration {
     const MINIMUM_COMMAND_TIMEOUT_MS: u64 = 17_000;
     const WORKER_TIMEOUT_GRACE_MS: u64 = 5_000;
@@ -2052,6 +2066,33 @@ fn run_bacnet_point_worker_command(
     } else {
         None
     };
+    let expected_schedule = if expected_kind == "read_schedule_result" {
+        Some((
+            worker_payload
+                .get("device_instance")
+                .and_then(Value::as_u64)
+                .ok_or("bacnet_schedule_device_missing")?,
+            worker_payload
+                .get("object_type")
+                .and_then(Value::as_u64)
+                .ok_or("bacnet_schedule_object_type_missing")?,
+            worker_payload
+                .get("object_instance")
+                .and_then(Value::as_u64)
+                .ok_or("bacnet_schedule_object_instance_missing")?,
+            worker_payload
+                .get("protocol_revision")
+                .and_then(Value::as_u64)
+                .ok_or("bacnet_schedule_protocol_revision_missing")?,
+            worker_payload
+                .get("schedule_kind")
+                .and_then(Value::as_str)
+                .ok_or("bacnet_schedule_kind_missing")?
+                .to_owned(),
+        ))
+    } else {
+        None
+    };
     let expected_array_property = if expected_kind == "point_array_elements_result" {
         Some(
             worker_payload
@@ -2084,7 +2125,11 @@ fn run_bacnet_point_worker_command(
     // The IPC deadline must outlive the C Worker's configured BACnet
     // transaction deadline. History ReadRange permits up to 30 seconds;
     // a fixed 17-second Host timeout would cancel valid slow responses.
-    let command_timeout = bacnet_worker_command_timeout(&worker_payload);
+    let command_timeout = if expected_kind == "read_schedule_result" {
+        bacnet_schedule_worker_command_timeout(&worker_payload)
+    } else {
+        bacnet_worker_command_timeout(&worker_payload)
+    };
     let frame = supervisor
         .request_worker_command(&worker_id, command_kind, worker_payload, command_timeout)
         .map_err(|_| "bacnet_point_worker_command_failed")?;
@@ -2245,6 +2290,79 @@ fn run_bacnet_point_worker_command(
                 || payload.get("strategy").and_then(Value::as_str) != Some("read_property_probe")
             {
                 return Err("bacnet_priority_array_result_invalid");
+            }
+        }
+        "read_schedule_result" => {
+            let (device_instance, object_type, object_instance, protocol_revision, schedule_kind) =
+                expected_schedule.ok_or("bacnet_schedule_expectation_missing")?;
+            let weekly = payload.get("weekly_schedule").and_then(Value::as_array);
+            let exceptions = payload.get("exception_schedule").and_then(Value::as_array);
+            let calendars = payload.get("calendars").and_then(Value::as_array);
+            let warnings = payload.get("warnings").and_then(Value::as_array);
+            let exception_count = payload.get("exception_schedule_count").and_then(Value::as_u64);
+            let complete = payload.get("complete").and_then(Value::as_bool);
+            let weekly_valid = weekly.is_some_and(|days| {
+                days.len() == 7 && days.iter().enumerate().all(|(index, day)| {
+                    day.get("day_index").and_then(Value::as_u64) == Some(index as u64 + 1)
+                        && day.get("schedule_kind").and_then(Value::as_str) == Some(schedule_kind.as_str())
+                        && day.get("time_values").and_then(Value::as_array).is_some_and(|values| {
+                            values.len() <= 512 && values.iter().all(|item| {
+                                item.get("time").is_some_and(Value::is_object)
+                                    && item.get("typed_value").is_some_and(Value::is_object)
+                                    && item.get("value").is_some()
+                            })
+                        })
+                })
+            });
+            let exceptions_valid = exceptions.is_some_and(|events| {
+                exception_count == Some(events.len() as u64)
+                    && events.len() <= 128
+                    && events.iter().enumerate().all(|(index, event)| {
+                        event.get("source_index").and_then(Value::as_u64) == Some(index as u64)
+                            && event.get("priority").and_then(Value::as_u64).is_some_and(|value| (1..=16).contains(&value))
+                            && matches!(
+                                event.get("period_kind").and_then(Value::as_str),
+                                Some("calendar_entry" | "calendar_reference")
+                            )
+                            && event.get("period").is_some_and(Value::is_object)
+                            && event.get("time_values").and_then(Value::as_array).is_some_and(|values| {
+                                values.len() <= 512 && values.iter().all(|item| {
+                                    item.get("time").is_some_and(Value::is_object)
+                                        && item.get("typed_value").is_some_and(Value::is_object)
+                                        && item.get("value").is_some()
+                                })
+                            })
+                    })
+            });
+            let calendars_valid = calendars.is_some_and(|items| {
+                items.len() <= 128 && items.iter().all(|calendar| {
+                    calendar.get("object_type").and_then(Value::as_u64) == Some(6)
+                        && calendar.get("instance").and_then(Value::as_u64).is_some_and(|value| value <= 4_194_302)
+                        && calendar.get("date_list").and_then(Value::as_object).is_some_and(|date_list| {
+                            date_list.get("entries").and_then(Value::as_array).is_some_and(|entries| entries.len() <= 1024)
+                        })
+                })
+            });
+            let warnings_valid = warnings.is_some_and(|items| items.len() <= 300 && items.iter().all(Value::is_object));
+            let optional_object = |key: &str| {
+                payload.get(key).is_some_and(|value| value.is_object() || value.is_null())
+            };
+            if payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
+                || payload.get("object_type").and_then(Value::as_u64) != Some(object_type)
+                || payload.get("object_instance").and_then(Value::as_u64) != Some(object_instance)
+                || payload.get("protocol_revision").and_then(Value::as_u64) != Some(protocol_revision)
+                || payload.get("schedule_kind").and_then(Value::as_str) != Some(schedule_kind.as_str())
+                || payload.get("present_value").is_none_or(|value| !value.is_object())
+                || !optional_object("status_flags")
+                || !optional_object("schedule_default")
+                || !optional_object("effective_period")
+                || !weekly_valid
+                || !exceptions_valid
+                || !calendars_valid
+                || !warnings_valid
+                || complete != warnings.map(|items| items.is_empty())
+            {
+                return Err("bacnet_schedule_import_result_invalid");
             }
         }
         "history_read_result" => {
