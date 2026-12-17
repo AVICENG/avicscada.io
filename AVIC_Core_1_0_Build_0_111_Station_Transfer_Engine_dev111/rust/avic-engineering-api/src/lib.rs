@@ -1264,23 +1264,24 @@ async fn import_bacnet_points(
         }
         // Re-run the complete paged BACnet Learn through the authenticated
         // Supervisor. The collector validates every page and worker generation.
-        let learned_objects = collect_bacnet_learn_objects(request.device_instance, |offset, limit| {
-            request_supervisor_bacnet_point_command(
-                supervisor_client.clone(),
-                installation_id.clone(),
-                project_id.clone(),
-                station_id.clone(),
-                driver_id.clone(),
-                next_supervisor_request_id(),
-                "learn_bacnet_points",
-                serde_json::json!({
-                    "device_instance": request.device_instance,
-                    "timeout_ms": 10000,
-                    "offset": offset,
-                    "limit": limit
-                }),
-            )
-        })?;
+        let learned_objects =
+            collect_bacnet_learn_objects(request.device_instance, |offset, limit| {
+                request_supervisor_bacnet_point_command(
+                    supervisor_client.clone(),
+                    installation_id.clone(),
+                    project_id.clone(),
+                    station_id.clone(),
+                    driver_id.clone(),
+                    next_supervisor_request_id(),
+                    "learn_bacnet_points",
+                    serde_json::json!({
+                        "device_instance": request.device_instance,
+                        "timeout_ms": 10000,
+                        "offset": offset,
+                        "limit": limit
+                    }),
+                )
+            })?;
         for candidate in &request.points {
             let object_exists = learned_objects.iter().any(|object| {
                 object
@@ -1503,10 +1504,7 @@ where
             .ok_or(ApiError::Unavailable)?;
         let expected_page_count = page_size.min(page_total.saturating_sub(offset));
 
-        if result
-            .get("complete")
-            .and_then(serde_json::Value::as_bool)
-            != Some(true)
+        if result.get("complete").and_then(serde_json::Value::as_bool) != Some(true)
             || result
                 .get("device_instance")
                 .and_then(serde_json::Value::as_u64)
@@ -5957,12 +5955,18 @@ mod tests {
         assert_eq!(
             requested,
             vec![
-                (0, 40), (0, 20),
-                (20, 40), (20, 20),
-                (40, 40), (40, 20),
-                (60, 40), (60, 20),
-                (80, 40), (80, 20),
-                (100, 40), (100, 20),
+                (0, 40),
+                (0, 20),
+                (20, 40),
+                (20, 20),
+                (40, 40),
+                (40, 20),
+                (60, 40),
+                (60, 20),
+                (80, 40),
+                (80, 20),
+                (100, 40),
+                (100, 20),
             ]
         );
     }
