@@ -490,6 +490,19 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows) {
   });
   host.append(note,form);
 }
+function bacnetLearnPrimaryValuePropertyId(objectType) {
+  switch(Number(objectType)) {
+    case 8: return 112;
+    case 9: return 36;
+    case 10: return 42;
+    case 15: return 17;
+    case 16: return 92;
+    case 18: return 125;
+    case 20: case 25: case 27: return 141;
+    case 29: return 208;
+    default: return 85;
+  }
+}
 function addBacnetPointLearnTable(managerNode,host,entry) {
   const payload=entry.result.worker?.result;
   const objects=payload?.objects||[];
@@ -510,7 +523,7 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
       item.object?.object_type===objectType
       && item.object?.object_instance===objectInstance
       && item.property_id===propertyId);
-    const name=matches(names,77), present=matches(properties,85), description=matches(properties,28);
+    const name=matches(names,77), present=matches(properties,bacnetLearnPrimaryValuePropertyId(objectType)), description=matches(properties,28);
     const tr=document.createElement("tr");
     for(const value of [String(objectType),String(objectInstance),
       bacnetResultValue(name),bacnetResultValue(present),bacnetResultValue(description)]) {
