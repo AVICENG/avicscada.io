@@ -101,6 +101,23 @@ static void test_seven_day_boolean_schedule(void)
     json_decref(decoded);
 }
 
+
+static void test_single_indexed_daily_schedule_decoder(void)
+{
+    uint8_t raw[8];
+    size_t length = append_day_boolean(raw, 0u, 14u, 0);
+    json_t *decoded = avic_bacnet_decode_daily_schedule(
+        raw, length, 7u, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN);
+    assert(decoded);
+    assert(json_integer_value(json_object_get(decoded, "day_index")) == 7);
+    assert(json_integer_value(json_object_get(decoded, "time_value_count")) == 1);
+    json_t *entry = json_array_get(json_object_get(decoded, "time_values"), 0);
+    assert(json_is_false(json_object_get(entry, "value")));
+    json_decref(decoded);
+    assert(avic_bacnet_decode_daily_schedule(
+        raw, length, 0u, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN) == NULL);
+}
+
 static void test_boolean_schedule_accepts_binary_enumerated(void)
 {
     uint8_t raw[7u * 9u];
@@ -422,6 +439,7 @@ static void test_accepts_fully_unspecified_time(void)
 int main(void)
 {
     test_seven_day_boolean_schedule();
+    test_single_indexed_daily_schedule_decoder();
     test_boolean_schedule_accepts_binary_enumerated();
     test_numeric_schedule_real_values();
     test_enum_schedule_accepts_unsigned_and_signed_values();
