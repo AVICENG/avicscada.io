@@ -327,6 +327,7 @@ mod tests {
         let mut ctx = context();
         ctx.epoch = 12;
         assert!(validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err());
+        assert!(validate_credential_scope(&context(), &scope, &prepared, "different-artifact", 11, &[1; 32]).is_err());
     }
 
     #[test]
