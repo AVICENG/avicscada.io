@@ -1499,10 +1499,11 @@ async fn learn_bacnet_points(
 
     let client = supervisor_entry.client;
     let installation_id = supervisor_entry.installation_id;
-    let request_id = next_supervisor_request_id();
     let store = command.store.clone();
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
+        const LEARN_PAGE_SIZE: u64 = 40;
+        const MAX_LEARN_OBJECTS: u64 = 4096;
         let batch = current_discovery_batch(
             &store,
             &registry,
@@ -1516,28 +1517,139 @@ async fn learn_bacnet_points(
                 "Point Learn is available only for BACnet/IP drivers",
             ));
         }
-        let result = request_supervisor_bacnet_point_command(
-            client,
-            installation_id,
-            project_id.clone(),
-            station_id.clone(),
-            driver_id.clone(),
-            request_id,
-            "learn_bacnet_points",
-            serde_json::json!({
-                "device_instance": request.device_instance,
-                "timeout_ms": 10000
-            }),
-        )?;
+
+        let mut offset = 0u64;
+        let mut total_count = None;
+        let mut worker_id: Option<String> = None;
+        let mut runtime_generation = None;
+        let mut aggregate: Option<serde_json::Value> = None;
+        let mut all_objects = Vec::new();
+        let mut all_names = Vec::new();
+        let mut all_properties = Vec::new();
+
+        loop {
+            let page = request_supervisor_bacnet_point_command(
+                client.clone(),
+                installation_id.clone(),
+                project_id.clone(),
+                station_id.clone(),
+                driver_id.clone(),
+                next_supervisor_request_id(),
+                "learn_bacnet_points",
+                serde_json::json!({
+                    "device_instance": request.device_instance,
+                    "timeout_ms": 10000,
+                    "offset": offset,
+                    "limit": LEARN_PAGE_SIZE
+                }),
+            )?;
+            let page_worker_id = page.get("worker_id").and_then(serde_json::Value::as_str)
+                .filter(|value| !value.is_empty()).ok_or(ApiError::Unavailable)?;
+            let page_generation = page.get("runtime_generation").and_then(serde_json::Value::as_u64)
+                .filter(|value| *value > 0).ok_or(ApiError::Unavailable)?;
+            let page_result = page.get("result").cloned().ok_or(ApiError::Unavailable)?;
+            let page_objects = page_result.get("objects").and_then(serde_json::Value::as_array)
+                .ok_or(ApiError::Unavailable)?;
+            let page_names = page_result.get("object_names").and_then(serde_json::Value::as_array)
+                .ok_or(ApiError::Unavailable)?;
+            let page_properties = page_result.get("object_properties").and_then(serde_json::Value::as_array)
+                .ok_or(ApiError::Unavailable)?;
+            let page_total = page_result.get("object_count").and_then(serde_json::Value::as_u64)
+                .filter(|value| *value > 0 && *value <= MAX_LEARN_OBJECTS)
+                .ok_or(ApiError::Unavailable)?;
+            let page_count = page_result.get("page_count").and_then(serde_json::Value::as_u64)
+                .ok_or(ApiError::Unavailable)?;
+            let has_more = page_result.get("has_more").and_then(serde_json::Value::as_bool)
+                .ok_or(ApiError::Unavailable)?;
+            let next_offset = page_result.get("next_offset").and_then(serde_json::Value::as_u64)
+                .ok_or(ApiError::Unavailable)?;
+
+            if page_result.get("complete").and_then(serde_json::Value::as_bool) != Some(true)
+                || page_result.get("offset").and_then(serde_json::Value::as_u64) != Some(offset)
+                || page_count != page_objects.len() as u64
+                || page_objects.is_empty()
+                || page_objects.len() > LEARN_PAGE_SIZE as usize
+                || next_offset != offset + page_count
+                || has_more != (next_offset < page_total)
+                || page_names.len() > LEARN_PAGE_SIZE as usize
+                || page_properties.len() > (LEARN_PAGE_SIZE * 2) as usize
+                || page_objects.iter().enumerate().any(|(index, object)| {
+                    object.get("array_index").and_then(serde_json::Value::as_u64)
+                        != Some(offset + index as u64 + 1)
+                })
+                || total_count.is_some_and(|expected| expected != page_total)
+                || worker_id.as_deref().is_some_and(|expected| expected != page_worker_id)
+                || runtime_generation.is_some_and(|expected| expected != page_generation)
+            {
+                return Err(ApiError::Unavailable);
+            }
+
+            total_count = Some(page_total);
+            worker_id.get_or_insert_with(|| page_worker_id.to_owned());
+            runtime_generation.get_or_insert(page_generation);
+            all_objects.extend(page_objects.iter().cloned());
+            all_names.extend(page_names.iter().cloned());
+            all_properties.extend(page_properties.iter().cloned());
+
+            if let Some(first) = aggregate.as_mut() {
+                for key in [
+                    "read_property_multiple_supported",
+                    "segmentation_transmit_supported",
+                    "remote_max_apdu",
+                    "local_max_apdu",
+                    "negotiated_max_apdu",
+                    "rpm_initial_group_size",
+                    "rpm_plan_mode",
+                    "object_name_strategy",
+                    "learn_properties_strategy",
+                ] {
+                    if first.get(key) != page_result.get(key) {
+                        return Err(ApiError::Unavailable);
+                    }
+                }
+            } else {
+                aggregate = Some(page_result.clone());
+            }
+
+            if !has_more {
+                if next_offset != page_total || all_objects.len() as u64 != page_total {
+                    return Err(ApiError::Unavailable);
+                }
+                break;
+            }
+            if next_offset <= offset || next_offset >= page_total {
+                return Err(ApiError::Unavailable);
+            }
+            offset = next_offset;
+        }
+
+        let mut result = aggregate.ok_or(ApiError::Unavailable)?;
+        let result_object = result.as_object_mut().ok_or(ApiError::Unavailable)?;
+        result_object.insert("objects".to_owned(), serde_json::Value::Array(all_objects));
+        result_object.insert("object_names".to_owned(), serde_json::Value::Array(all_names));
+        result_object.insert("object_properties".to_owned(), serde_json::Value::Array(all_properties));
+        result_object.insert("complete".to_owned(), serde_json::Value::Bool(true));
+        result_object.insert("paged".to_owned(), serde_json::Value::Bool(true));
+        result_object.insert("page_size".to_owned(), serde_json::Value::from(LEARN_PAGE_SIZE));
+        result_object.insert("page_count".to_owned(), serde_json::Value::from(
+            total_count.unwrap_or(0).div_ceil(LEARN_PAGE_SIZE)
+        ));
+        result_object.insert("has_more".to_owned(), serde_json::Value::Bool(false));
+        result_object.insert("next_offset".to_owned(), serde_json::Value::from(total_count.unwrap_or(0)));
+
         Ok::<_, ApiError>(serde_json::json!({
             "project_id": project_id,
             "station_id": station_id,
             "driver_id": driver_id,
             "device_instance": request.device_instance,
-            "worker": result
+            "worker": {
+                "worker_id": worker_id.ok_or(ApiError::Unavailable)?,
+                "runtime_generation": runtime_generation.ok_or(ApiError::Unavailable)?,
+                "result": result
+            }
         }))
     });
-    match time::timeout(Duration::from_secs(20), task).await {
+    match time::timeout(Duration::from_secs(1800), task).await {
         Ok(Ok(Ok(result))) => Ok(Json(result)),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
