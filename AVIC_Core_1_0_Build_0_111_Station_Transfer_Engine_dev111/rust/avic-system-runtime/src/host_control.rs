@@ -2010,12 +2010,12 @@ fn bacnet_learn_property_record_matches(
     object: &Value,
     expected_property_id: u64,
 ) -> bool {
+    let status = record.get("status").and_then(Value::as_str);
     record.get("object") == Some(object)
         && record.get("property_id").and_then(Value::as_u64) == Some(expected_property_id)
-        && matches!(
-            record.get("status").and_then(Value::as_str),
-            Some("success" | "read_error")
-        )
+        && matches!(status, Some("success" | "read_error"))
+        && (status == Some("read_error")
+            || record.get("typed_value").is_some_and(Value::is_object))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -7841,6 +7841,20 @@ mod bacnet_mstp_serial_manifest_tests {
             "typed_value": {"type": "string", "value": "AVIC Learn 000"}
         });
         assert!(bacnet_learn_property_record_matches(&name, &object, 77));
+        let missing_typed_value = serde_json::json!({
+            "object": object,
+            "property_id": 77,
+            "array_index": 0,
+            "status": "success"
+        });
+        assert!(!bacnet_learn_property_record_matches(&missing_typed_value, &object, 77));
+        let read_error_without_value = serde_json::json!({
+            "object": object,
+            "property_id": 77,
+            "array_index": 0,
+            "status": "read_error"
+        });
+        assert!(bacnet_learn_property_record_matches(&read_error_without_value, &object, 77));
 
         let wrong_object = serde_json::json!({
             "array_index": 1,
