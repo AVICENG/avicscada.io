@@ -7,10 +7,14 @@
 //! before staged activation is allowed to reach READY.
 
 use crate::control_sync::ProcessIdentity;
-use crate::host_control::SessionHandshakeAuthority;
+use crate::host_control::{
+    DriverAdmissionAuthority, HostControlProvisioningDeps, HostPlatformEndpointAdapter,
+    SessionHandshakeAuthority,
+};
 use crate::ipc::WorkerScope;
 use crate::station_control_handshake::StationControlSecretStore;
 use crate::station_control_secret_store_linux::LinuxStationControlSecretStore;
+use crate::station_control_service::HostStationRuntimeControlAdapter;
 use crate::supervisor_session_authority::{
     LiveWorkerIdentityVerifier, SupervisorProcessIdentityVerifier, SupervisorSessionCredential,
     SupervisorSessionCredentialSource, SupervisorSessionHandshakeAuthority,
@@ -19,11 +23,60 @@ use crate::supervisor_station_transport_linux::{
     LinuxStationRuntimeTransportConfig, LinuxStationRuntimeTransportConnector,
 };
 use crate::worker_registry::PreparedWorkerInstance;
+use crate::worker_uds::{
+    WorkerUdsDataPlaneEndpointAdapter, WorkerUdsEndpointManager, WorkerUdsRuntimeDirectory,
+};
+use crate::station_artifact_resolver::TrustStoreConfig;
 use sha2::{Digest, Sha256};
 use std::io;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use zeroize::Zeroize;
+
+/// Immutable startup inputs for a complete Linux Host provisioning composition.
+/// All filesystem roots and peer identities must be resolved by the service
+/// launcher; none of these values may come from Host Control request bodies.
+pub struct LinuxHostProvisioningConfig {
+    pub trust_store: TrustStoreConfig,
+    pub secret_store_root: PathBuf,
+    pub secret_store_owner_uid: u32,
+    pub runtime_transport: LinuxStationRuntimeTransportConfig,
+    pub worker_runtime_directory: WorkerUdsRuntimeDirectory,
+    pub lease_duration_ms: u64,
+}
+
+/// Compose the signed Station Artifact resolver, service-owned credential
+/// source, OS-verified Runtime handshake, UDS endpoint manager and the exact
+/// Station Runtime owner client into the production Host dependency bundle.
+pub fn build_linux_host_control_provisioning_deps(
+    config: LinuxHostProvisioningConfig,
+    admission_authority: Box<dyn DriverAdmissionAuthority>,
+    runtime_client: HostStationRuntimeControlAdapter,
+) -> io::Result<HostControlProvisioningDeps> {
+    let handshake_authority = build_linux_supervisor_session_handshake_authority(
+        &config.secret_store_root,
+        config.secret_store_owner_uid,
+        config.runtime_transport,
+        config.lease_duration_ms,
+    )?;
+    let endpoint_registry = Arc::new(Mutex::new(
+        WorkerUdsEndpointManager::new_with_runtime_directory(
+            config.worker_runtime_directory,
+        ),
+    ));
+    let endpoint_manager = Box::new(HostPlatformEndpointAdapter::with_runtime_client(
+        Box::new(WorkerUdsDataPlaneEndpointAdapter::new(endpoint_registry)),
+        &runtime_client,
+    ));
+    HostControlProvisioningDeps::with_filesystem_manifest_trust(
+        config.trust_store,
+        admission_authority,
+        handshake_authority,
+        endpoint_manager,
+        Box::new(runtime_client),
+    )
+    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
+}
 
 /// Derive the opaque SecretStore selector for one exact Worker Artifact epoch.
 /// The digest prevents path characters or user-controlled identifiers from
