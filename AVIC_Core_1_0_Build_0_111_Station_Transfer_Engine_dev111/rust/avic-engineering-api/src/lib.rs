@@ -5914,6 +5914,59 @@ mod tests {
         assert_eq!(next_bacnet_learn_page_size(7), None);
     }
 
+    #[test]
+    fn bacnet_point_import_collects_all_learn_pages_with_stable_worker_generation() {
+        let mut requested = Vec::new();
+        let objects = collect_bacnet_learn_objects(123, |offset, limit| {
+            requested.push((offset, limit));
+            if limit > 20 {
+                return Err(ApiError::LearnPageTooLarge);
+            }
+            let total = 120u64;
+            let count = limit.min(total - offset);
+            let page_objects = (0..count)
+                .map(|index| {
+                    let object_index = offset + index + 1;
+                    serde_json::json!({
+                        "object_type": 0,
+                        "object_instance": object_index,
+                        "array_index": object_index
+                    })
+                })
+                .collect::<Vec<_>>();
+            Ok(serde_json::json!({
+                "worker_id": "bacnet-worker-1",
+                "runtime_generation": 7,
+                "result": {
+                    "complete": true,
+                    "device_instance": 123,
+                    "offset": offset,
+                    "object_count": total,
+                    "page_count": count,
+                    "has_more": offset + count < total,
+                    "next_offset": offset + count,
+                    "objects": page_objects
+                }
+            }))
+        })
+        .expect("all 120 Object_List entries should be collected");
+
+        assert_eq!(objects.len(), 120);
+        assert_eq!(objects[0]["array_index"], 1);
+        assert_eq!(objects[119]["array_index"], 120);
+        assert_eq!(
+            requested,
+            vec![
+                (0, 40), (0, 20),
+                (20, 40), (20, 20),
+                (40, 40), (40, 20),
+                (60, 40), (60, 20),
+                (80, 40), (80, 20),
+                (100, 40), (100, 20),
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn invalid_pagination_is_rejected_at_http_boundary() {
         let (app, _root) = fixture_router();
