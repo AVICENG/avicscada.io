@@ -236,13 +236,18 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
         })
         .expect("Rust-hosted C Worker must discover the BACnet simulator");
 
+    let minimum_objects = std::env::var("AVIC_BACNET_MIN_OBJECTS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(100);
+    assert!(minimum_objects >= 100, "paging fixture must exercise at least 100 objects");
     let expected_count = device
         .get("properties")
         .and_then(|properties| properties.get("object_list_count"))
         .and_then(|count| count.get("value"))
         .and_then(Value::as_u64)
-        .filter(|count| *count >= 100 && *count <= 4096)
-        .expect("test simulator must expose at least 100 BACnet objects");
+        .filter(|count| *count >= minimum_objects && *count <= 4096)
+        .expect("test simulator did not expose the configured BACnet object count");
 
     let mut offset = 0u64;
     let mut pages = 0usize;
