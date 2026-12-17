@@ -1486,8 +1486,7 @@ where
         match request_page(page_size) {
             Ok(page) => return Ok((page, page_size)),
             Err(ApiError::LearnPageTooLarge) => {
-                page_size = next_bacnet_learn_page_size(page_size)
-                    .ok_or(ApiError::Unavailable)?;
+                page_size = next_bacnet_learn_page_size(page_size).ok_or(ApiError::Unavailable)?;
             }
             Err(error) => return Err(error),
         }
