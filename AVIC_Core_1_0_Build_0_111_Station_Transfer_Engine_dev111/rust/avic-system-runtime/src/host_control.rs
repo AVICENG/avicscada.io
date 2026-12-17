@@ -583,7 +583,9 @@ pub(crate) fn fence_worker_data_plane(
     // Runtime owner is unavailable.
     let disarm_result = deps.endpoint_manager.disarm(worker_id);
     let release_result = deps.endpoint_manager.release_endpoint_config(worker_id);
-    let credential_result = deps.handshake_authority.revoke_worker_credentials(worker_id);
+    let credential_result = deps
+        .handshake_authority
+        .revoke_worker_credentials(worker_id);
     revoke_result?;
     disarm_result?;
     release_result?;
