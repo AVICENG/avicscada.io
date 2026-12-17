@@ -1951,6 +1951,16 @@ fn run_bacnet_point_worker_command(
     } else {
         None
     };
+    let expected_array_property = if expected_kind == "point_array_elements_result" {
+        Some(
+            worker_payload
+                .get("property_id")
+                .and_then(Value::as_u64)
+                .ok_or("bacnet_array_property_missing")?,
+        )
+    } else {
+        None
+    };
     let expected_poll = if expected_kind == "poll_batch_result" {
         Some((
             worker_payload
@@ -2187,6 +2197,40 @@ fn run_bacnet_point_worker_command(
                 || !records_valid
             {
                 return Err("bacnet_history_read_result_invalid");
+            }
+        }
+        "point_array_elements_result" => {
+            let (object_type, object_instance) =
+                expected_object.ok_or("bacnet_array_target_missing")?;
+            let property_id =
+                expected_array_property.ok_or("bacnet_array_property_expectation_missing")?;
+            let elements = payload.get("elements").and_then(Value::as_array);
+            let element_count = payload.get("element_count").and_then(Value::as_u64);
+            let elements_valid = elements.is_some_and(|rows| {
+                element_count == Some(rows.len() as u64)
+                    && rows.iter().enumerate().all(|(index, row)| {
+                        let status = row.get("status").and_then(Value::as_str);
+                        row.get("object_type").and_then(Value::as_u64) == Some(object_type)
+                            && row.get("object_instance").and_then(Value::as_u64)
+                                == Some(object_instance)
+                            && row.get("array_index").and_then(Value::as_u64)
+                                == Some(index as u64 + 1)
+                            && matches!(
+                                status,
+                                Some("success" | "read_error" | "decode_error")
+                            )
+                            && (status != Some("success")
+                                || row.get("typed_value").is_some_and(Value::is_object))
+                    })
+            });
+            if payload.get("object_type").and_then(Value::as_u64) != Some(object_type)
+                || payload.get("object_instance").and_then(Value::as_u64)
+                    != Some(object_instance)
+                || payload.get("property_id").and_then(Value::as_u64) != Some(property_id)
+                || element_count.is_none_or(|count| count > 1024)
+                || !elements_valid
+            {
+                return Err("bacnet_point_array_elements_result_invalid");
             }
         }
         "point_property_discovery_result" => {
