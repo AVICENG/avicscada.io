@@ -1766,6 +1766,18 @@ pub enum HostControlOperation {
         reference_time: Option<Value>,
         timeout_ms: u64,
     },
+    ReadBacnetSchedule {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        device_instance: u64,
+        object_type: u64,
+        object_instance: u64,
+        schedule_kind: String,
+        protocol_revision: u64,
+        timeout_ms: u64,
+    },
     StartDriverInstance {
         installation_id: String,
         project_id: String,
@@ -2942,6 +2954,79 @@ impl HostControlRequest {
                     device_instance,
                     use_rpm,
                     items: items.to_vec(),
+                    timeout_ms,
+                }
+            }
+            "read_bacnet_schedule"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 10
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "device_instance",
+                        "object_type",
+                        "object_instance",
+                        "schedule_kind",
+                        "protocol_revision",
+                        "timeout_ms",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let number = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_u64)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let device_instance = number("device_instance")?;
+                let object_type = number("object_type")?;
+                let object_instance = number("object_instance")?;
+                let protocol_revision = number("protocol_revision")?;
+                let timeout_ms = number("timeout_ms")?;
+                let schedule_kind = payload
+                    .get("schedule_kind")
+                    .and_then(Value::as_str)
+                    .filter(|kind| matches!(*kind, "boolean" | "numeric" | "enum" | "string"))
+                    .ok_or(HostControlError::InvalidPayload)?
+                    .to_owned();
+                validate_bacnet_point_probe(
+                    device_instance,
+                    timeout_ms,
+                    Some(object_type),
+                    Some(object_instance),
+                )?;
+                if object_type != 17
+                    || object_instance > 4_194_302
+                    || !(1..=255).contains(&protocol_revision)
+                    || !(100..=2_000).contains(&timeout_ms)
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                HostControlOperation::ReadBacnetSchedule {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    device_instance,
+                    object_type,
+                    object_instance,
+                    schedule_kind,
+                    protocol_revision,
                     timeout_ms,
                 }
             }
@@ -4433,6 +4518,32 @@ impl HostControlRequest {
                             None,
                         )
                     })
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
+            HostControlOperation::ReadBacnetSchedule {
+                installation_id, project_id, station_id, driver_instance_id,
+                device_instance, object_type, object_instance, schedule_kind,
+                protocol_revision, timeout_ms,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, _)) = instance_state.as_ref() {
+                    run_bacnet_point_worker_command(
+                        supervisor, table, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, "read_schedule",
+                        "read_schedule_result",
+                        serde_json::json!({
+                            "device_instance": device_instance,
+                            "object_type": object_type,
+                            "object_instance": object_instance,
+                            "schedule_kind": schedule_kind,
+                            "protocol_revision": protocol_revision,
+                            "timeout_ms": timeout_ms
+                        }),
+                        Some((object_type, object_instance)),
+                    )
                 } else {
                     Err("durable_instance_state_unavailable")
                 }
