@@ -111,6 +111,22 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
     await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=alpha`);
+
+    const primaryValueProperties = await page.evaluate(() => [
+      window.bacnetLearnPrimaryValuePropertyId(8),
+      window.bacnetLearnPrimaryValuePropertyId(9),
+      window.bacnetLearnPrimaryValuePropertyId(10),
+      window.bacnetLearnPrimaryValuePropertyId(15),
+      window.bacnetLearnPrimaryValuePropertyId(16),
+      window.bacnetLearnPrimaryValuePropertyId(18),
+      window.bacnetLearnPrimaryValuePropertyId(20),
+      window.bacnetLearnPrimaryValuePropertyId(25),
+      window.bacnetLearnPrimaryValuePropertyId(27),
+      window.bacnetLearnPrimaryValuePropertyId(29),
+      window.bacnetLearnPrimaryValuePropertyId(0),
+    ]);
+    assert.deepEqual(primaryValueProperties, [112,36,42,17,92,125,141,141,141,208,85],
+      "Workbench Learn table must use Niagara's object-type-specific primary property IDs");
     await page.locator("#project-id").fill("beta");
     await page.locator("#project-form button[type=submit]").click();
     await page.waitForFunction(() => document.querySelector("#status-message")?.textContent.includes("Project beta"));
