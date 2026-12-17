@@ -156,13 +156,14 @@ static json_t *decode_daily_schedule(
             "hundredths", (int)time.hundredths,
             "unspecified", unspecified);
         json_t *entry = json_object();
-        if (!typed_value || !canonical_value || !time_json || !entry ||
-            json_object_set_new(entry, "time", time_json) != 0 ||
-            json_object_set_new(entry, "value", canonical_value) != 0 ||
-            json_object_set_new(entry, "typed_value", typed_value) != 0) {
-            if (typed_value) json_decref(typed_value);
-            if (canonical_value) json_decref(canonical_value);
-            if (time_json) json_decref(time_json);
+        int entry_ok = typed_value && canonical_value && time_json && entry &&
+            json_object_set(entry, "time", time_json) == 0 &&
+            json_object_set(entry, "value", canonical_value) == 0 &&
+            json_object_set(entry, "typed_value", typed_value) == 0;
+        if (typed_value) json_decref(typed_value);
+        if (canonical_value) json_decref(canonical_value);
+        if (time_json) json_decref(time_json);
+        if (!entry_ok) {
             if (entry) json_decref(entry);
             json_decref(values);
             return NULL;
@@ -186,11 +187,12 @@ static json_t *decode_daily_schedule(
         return NULL;
     }
     day = json_pack("{s:i}", "day_index", day_index);
-    if (!day || json_object_set_new(day, "time_values", values) != 0) {
+    if (!day || json_object_set(day, "time_values", values) != 0) {
         if (day) json_decref(day);
-        else json_decref(values);
+        json_decref(values);
         return NULL;
     }
+    json_decref(values);
     *consumed = offset;
     return day;
 }
