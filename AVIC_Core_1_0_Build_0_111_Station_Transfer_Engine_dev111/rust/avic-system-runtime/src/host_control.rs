@@ -1738,6 +1738,8 @@ pub enum HostControlOperation {
         object_instance: u64,
         first_sequence: u64,
         count: u64,
+        range_mode: String,
+        reference_time: Option<Value>,
         timeout_ms: u64,
     },
     StartDriverInstance {
@@ -1870,6 +1872,49 @@ fn validate_bacnet_point_probe(
 }
 
 /// Niagara Reject reason 9 is the one automatic RPM-to-ReadProperty fallback.
+fn validate_bacnet_history_reference_time(value: &Value) -> Result<(), HostControlError> {
+    let object = value.as_object().ok_or(HostControlError::InvalidPayload)?;
+    let fields = [
+        "year", "month", "day", "hour", "minute", "second", "hundredths",
+    ];
+    if object.len() != fields.len() || fields.iter().any(|field| !object.contains_key(*field)) {
+        return Err(HostControlError::InvalidPayload);
+    }
+    let number = |field: &str| {
+        object
+            .get(field)
+            .and_then(Value::as_u64)
+            .ok_or(HostControlError::InvalidPayload)
+    };
+    let year = number("year")?;
+    let month = number("month")?;
+    let day = number("day")?;
+    let hour = number("hour")?;
+    let minute = number("minute")?;
+    let second = number("second")?;
+    let hundredths = number("hundredths")?;
+    let leap_year = year.is_multiple_of(4)
+        && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let maximum_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap_year => 29,
+        2 => 28,
+        _ => 0,
+    };
+    if !(1900..=2155).contains(&year)
+        || day == 0
+        || day > maximum_day
+        || hour > 23
+        || minute > 59
+        || second > 59
+        || hundredths > 99
+    {
+        return Err(HostControlError::InvalidPayload);
+    }
+    Ok(())
+}
+
 fn bacnet_rpm_unrecognized_service(result: &Value) -> bool {
     result
         .get("batch_error")
@@ -2859,7 +2904,7 @@ impl HostControlRequest {
             }
             "read_bacnet_history"
                 if version == HOST_CONTROL_MUTATION_VERSION
-                    && payload.len() == 10
+                    && (10..=12).contains(&payload.len())
                     && [
                         "installation_id",
                         "project_id",
@@ -2873,7 +2918,24 @@ impl HostControlRequest {
                         "timeout_ms",
                     ]
                     .iter()
-                    .all(|key| payload.contains_key(*key)) =>
+                    .all(|key| payload.contains_key(*key))
+                    && payload.keys().all(|key| {
+                        matches!(
+                            key.as_str(),
+                            "installation_id"
+                                | "project_id"
+                                | "station_id"
+                                | "driver_instance_id"
+                                | "device_instance"
+                                | "object_type"
+                                | "object_instance"
+                                | "first_sequence"
+                                | "count"
+                                | "range_mode"
+                                | "reference_time"
+                                | "timeout_ms"
+                        )
+                    }) =>
             {
                 let identifier = |key: &str| {
                     payload
@@ -2898,7 +2960,21 @@ impl HostControlRequest {
                 let object_instance = number("object_instance")?;
                 let first_sequence = number("first_sequence")?;
                 let count = number("count")?;
+                let range_mode = payload
+                    .get("range_mode")
+                    .map(|value| value.as_str().ok_or(HostControlError::InvalidPayload))
+                    .transpose()?
+                    .unwrap_or("sequence");
+                let reference_time = payload.get("reference_time").cloned();
                 let timeout_ms = number("timeout_ms")?;
+                if !matches!(range_mode, "sequence" | "time")
+                    || (range_mode == "time" && reference_time.is_none())
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                if let Some(reference_time) = reference_time.as_ref() {
+                    validate_bacnet_history_reference_time(reference_time)?;
+                }
                 validate_bacnet_point_probe(
                     device_instance,
                     timeout_ms,
@@ -2923,6 +2999,8 @@ impl HostControlRequest {
                     object_instance,
                     first_sequence,
                     count,
+                    range_mode: range_mode.to_owned(),
+                    reference_time,
                     timeout_ms,
                 }
             }
@@ -3742,6 +3820,16 @@ mod tests {
                 "object_instance": 7,
                 "first_sequence": 100,
                 "count": 128,
+                "range_mode": "sequence",
+                "reference_time": {
+                    "year": 2026,
+                    "month": 12,
+                    "day": 17,
+                    "hour": 5,
+                    "minute": 0,
+                    "second": 0,
+                    "hundredths": 0
+                },
                 "timeout_ms": 10000
             }
         });
@@ -3755,10 +3843,35 @@ mod tests {
                 object_instance: 7,
                 first_sequence: 100,
                 count: 128,
+                range_mode,
+                reference_time: Some(_),
                 timeout_ms: 10000,
                 ..
             }
         ));
+
+        let time_mode = {
+            let mut request = request.clone();
+            request["payload"]["range_mode"] = Value::from("time");
+            request
+        };
+        assert!(HostControlRequest::parse(&serde_json::to_vec(&time_mode).unwrap()).is_ok());
+        for invalid_mode in ["date", ""] {
+            let mut invalid = request.clone();
+            invalid["payload"]["range_mode"] = Value::from(invalid_mode);
+            assert_eq!(
+                HostControlRequest::parse(&serde_json::to_vec(&invalid).unwrap()),
+                Err(HostControlError::InvalidPayload),
+                "History Import must reject invalid range mode"
+            );
+        }
+        let mut invalid_time = request.clone();
+        invalid_time["payload"]["reference_time"]["day"] = Value::from(32u64);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&invalid_time).unwrap()),
+            Err(HostControlError::InvalidPayload),
+            "History Import must reject invalid reference time"
+        );
 
         for (field, value) in [
             ("object_type", Value::from(2u64)),
@@ -4283,23 +4396,29 @@ impl HostControlRequest {
             }
             HostControlOperation::ReadBacnetHistory {
                 installation_id, project_id, station_id, driver_instance_id,
-                device_instance, object_type, object_instance, first_sequence, count, timeout_ms,
+                device_instance, object_type, object_instance, first_sequence, count,
+                range_mode, reference_time, timeout_ms,
             } => {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
                 } else if let Some((table, _)) = instance_state.as_ref() {
+                    let mut worker_payload = serde_json::json!({
+                        "device_instance": device_instance,
+                        "object_type": object_type,
+                        "object_instance": object_instance,
+                        "first_sequence": first_sequence,
+                        "count": count,
+                        "range_mode": range_mode,
+                        "timeout_ms": timeout_ms
+                    });
+                    if let Some(reference_time) = reference_time {
+                        worker_payload["reference_time"] = reference_time;
+                    }
                     run_bacnet_point_worker_command(
                         supervisor, table, &installation_id, &project_id,
                         &station_id, &driver_instance_id, "read_history",
                         "history_read_result",
-                        serde_json::json!({
-                            "device_instance": device_instance,
-                            "object_type": object_type,
-                            "object_instance": object_instance,
-                            "first_sequence": first_sequence,
-                            "count": count,
-                            "timeout_ms": timeout_ms
-                        }),
+                        worker_payload,
                         Some((object_type, object_instance)),
                     )
                 } else {
