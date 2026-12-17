@@ -12,8 +12,15 @@ use crate::session_auth::SessionContext;
 use crate::station_control_secret_store_linux::LinuxStationControlSecretStore;
 use crate::station_control_handshake::StationControlSecretStore;
 use crate::supervisor_session_authority::{
+    LiveWorkerIdentityVerifier, SessionHandshakeAuthority, SupervisorProcessIdentityVerifier,
     SupervisorSessionCredential, SupervisorSessionCredentialSource,
+    SupervisorSessionHandshakeAuthority,
 };
+use crate::supervisor_station_transport_linux::{
+    LinuxStationRuntimeTransportConfig, LinuxStationRuntimeTransportConnector,
+};
+use std::io;
+use std::path::Path;
 use crate::worker_registry::PreparedWorkerInstance;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -67,6 +74,36 @@ impl LinuxSupervisorSessionCredentialSource {
     pub fn new(store: Arc<LinuxStationControlSecretStore>) -> Self {
         Self { store }
     }
+}
+
+/// Construct the complete Linux Supervisor-side mutual-authentication
+/// authority from service-pinned SecretStore and Runtime peer identity inputs.
+/// The matching Station Runtime SecretStore must contain the same provisioned
+/// key record; absent or mismatched records fail closed during READY.
+pub fn build_linux_supervisor_session_handshake_authority(
+    secret_store_root: impl AsRef<Path>,
+    owner_uid: u32,
+    transport_config: LinuxStationRuntimeTransportConfig,
+    lease_duration_ms: u64,
+) -> io::Result<Arc<dyn SessionHandshakeAuthority>> {
+    let store = Arc::new(LinuxStationControlSecretStore::open(
+        secret_store_root,
+        owner_uid,
+    )?);
+    let credentials = Arc::new(LinuxSupervisorSessionCredentialSource::new(store));
+    let identity: Arc<dyn LiveWorkerIdentityVerifier> =
+        Arc::new(SupervisorProcessIdentityVerifier);
+    let transport = Arc::new(
+        LinuxStationRuntimeTransportConnector::new(transport_config)?,
+    );
+    let authority = SupervisorSessionHandshakeAuthority::new(
+        credentials,
+        identity,
+        transport,
+        lease_duration_ms,
+    )
+    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    Ok(Arc::new(authority))
 }
 
 impl SupervisorSessionCredentialSource for LinuxSupervisorSessionCredentialSource {
