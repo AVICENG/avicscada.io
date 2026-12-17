@@ -1256,7 +1256,9 @@ async fn import_bacnet_points(
                 || candidate.object_type >= 64
                 || candidate.object_instance > 4_194_302
                 || candidate.property_id > 4_194_303
-                || candidate.array_index.is_some_and(|index| index == 0 || index > 4_194_303)
+                || candidate
+                    .array_index
+                    .is_some_and(|index| index == 0 || index > 4_194_303)
                 || candidate.unit_code.trim().is_empty()
                 || candidate.unit_code.len() > 64
             {
@@ -1376,7 +1378,9 @@ async fn import_bacnet_points(
                 || candidate.object_type >= 64
                 || candidate.object_instance > 4_194_302
                 || candidate.property_id > 4_194_303
-                || candidate.array_index.is_some_and(|index| index == 0 || index > 4_194_303)
+                || candidate
+                    .array_index
+                    .is_some_and(|index| index == 0 || index > 4_194_303)
                 || candidate.unit_code.trim().is_empty()
                 || candidate.unit_code.len() > 64
             {
