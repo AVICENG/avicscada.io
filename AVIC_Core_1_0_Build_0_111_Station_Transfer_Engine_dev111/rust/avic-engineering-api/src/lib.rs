@@ -1916,7 +1916,7 @@ async fn import_bacnet_schedule(
         || !(100..=2_000).contains(&request.timeout_ms)
         || !matches!(
             request.schedule_kind.as_str(),
-            "boolean" | "numeric" | "enum" | "string"
+            "auto" | "boolean" | "numeric" | "enum" | "string"
         )
     {
         return Err(ApiError::BadRequest(
