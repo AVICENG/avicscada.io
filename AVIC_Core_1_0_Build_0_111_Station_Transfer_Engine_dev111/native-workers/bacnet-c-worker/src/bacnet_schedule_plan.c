@@ -1,5 +1,6 @@
 #include "bacnet_schedule_plan.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -71,6 +72,11 @@ avic_schedule_plan_result_t avic_bacnet_schedule_normalize_day(
         }
         if (ordered[i].value.kind < AVIC_SCHEDULE_VALUE_BOOLEAN ||
             ordered[i].value.kind > AVIC_SCHEDULE_VALUE_STRING ||
+            (ordered[i].value.kind == AVIC_SCHEDULE_VALUE_BOOLEAN &&
+             ordered[i].value.value.boolean_value != 0 &&
+             ordered[i].value.value.boolean_value != 1) ||
+            (ordered[i].value.kind == AVIC_SCHEDULE_VALUE_NUMERIC &&
+             !isfinite(ordered[i].value.value.numeric_value)) ||
             (ordered[i].value.kind == AVIC_SCHEDULE_VALUE_STRING &&
              !ordered[i].value.value.string_value)) {
             free(ordered);
