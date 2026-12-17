@@ -5,8 +5,6 @@
 //! handshake, then submits bounded AVCS v1 frames through the Runtime owner.
 //! The legacy serve_one_control_stream path is intentionally not used here.
 
-#![cfg(target_os = "linux")]
-
 use crate::session_auth::SessionReplayGuard;
 use crate::station_control_handshake::{
     serve_authenticated_control_stream_until, StationControlCredentialProvider,
