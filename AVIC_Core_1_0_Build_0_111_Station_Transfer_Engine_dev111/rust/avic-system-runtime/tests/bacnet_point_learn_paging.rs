@@ -4,6 +4,9 @@
 //! 64 KiB response boundary.
 
 use avic_system_runtime::driver_instance::DriverInstanceDescriptor;
+use avic_system_runtime::host_control::{
+    HOST_CONTROL_CONTRACT, HOST_CONTROL_MUTATION_VERSION,
+};
 use avic_system_runtime::ipc::IpcEnvelope;
 use avic_system_runtime::worker_registry::WorkerRegistry;
 use avic_system_runtime::{WorkerSupervisor, MAX_IPC_FRAME_BYTES};
@@ -302,9 +305,9 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
         }
 
         let host_response = json!({
-            "contract": "avic.runtime.host",
-            "version": 2,
-            "request_id": format!("learn-page-{pages}"),
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "11111111-2222-4333-8444-555555555555",
             "ok": true,
             "result": {
                 "worker_id": worker_id.clone(),
