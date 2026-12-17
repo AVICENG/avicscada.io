@@ -7,24 +7,24 @@
 //! before staged activation is allowed to reach READY.
 
 use crate::control_sync::ProcessIdentity;
+use crate::host_control::SessionHandshakeAuthority;
 use crate::ipc::WorkerScope;
-use crate::session_auth::SessionContext;
-use crate::station_control_secret_store_linux::LinuxStationControlSecretStore;
 use crate::station_control_handshake::StationControlSecretStore;
+use crate::station_control_secret_store_linux::LinuxStationControlSecretStore;
 use crate::supervisor_session_authority::{
-    LiveWorkerIdentityVerifier, SessionHandshakeAuthority, SupervisorProcessIdentityVerifier,
+    LiveWorkerIdentityVerifier, SupervisorProcessIdentityVerifier,
     SupervisorSessionCredential, SupervisorSessionCredentialSource,
     SupervisorSessionHandshakeAuthority,
 };
 use crate::supervisor_station_transport_linux::{
     LinuxStationRuntimeTransportConfig, LinuxStationRuntimeTransportConnector,
 };
-use std::io;
-use std::path::Path;
-use zeroize::Zeroize;
 use crate::worker_registry::PreparedWorkerInstance;
 use sha2::{Digest, Sha256};
+use std::io;
+use std::path::Path;
 use std::sync::Arc;
+use zeroize::Zeroize;
 
 /// Derive the opaque SecretStore selector for one exact Worker Artifact epoch.
 /// The digest prevents path characters or user-controlled identifiers from
@@ -58,8 +58,7 @@ pub fn station_control_credential_key_id(
     let mut encoded = String::with_capacity(64);
     for byte in digest {
         use std::fmt::Write as _;
-        write!(&mut encoded, "{byte:02x}")
-            .map_err(|_| "supervisor_credential_selector_invalid")?;
+        write!(&mut encoded, "{byte:02x}").map_err(|_| "supervisor_credential_selector_invalid")?;
     }
     Ok(format!("sctl-{encoded}"))
 }
@@ -92,11 +91,10 @@ pub fn build_linux_supervisor_session_handshake_authority(
         owner_uid,
     )?);
     let credentials = Arc::new(LinuxSupervisorSessionCredentialSource::new(store));
-    let identity: Arc<dyn LiveWorkerIdentityVerifier> =
-        Arc::new(SupervisorProcessIdentityVerifier);
-    let transport = Arc::new(
-        LinuxStationRuntimeTransportConnector::new(transport_config)?,
-    );
+    let identity: Arc<dyn LiveWorkerIdentityVerifier> = Arc::new(SupervisorProcessIdentityVerifier);
+    let transport = Arc::new(LinuxStationRuntimeTransportConnector::new(
+        transport_config,
+    )?);
     let authority = SupervisorSessionHandshakeAuthority::new(
         credentials,
         identity,
@@ -137,8 +135,7 @@ impl SupervisorSessionCredentialSource for LinuxSupervisorSessionCredentialSourc
             .store
             .load(&key_id)
             .map_err(|_| "supervisor_credential_not_provisioned")?;
-        let (stored_key_id, context, mut capability_digest, mut secret) =
-            stored.into_parts();
+        let (stored_key_id, context, mut capability_digest, mut secret) = stored.into_parts();
         if stored_key_id != key_id
             || context.station_id != scope.station_id
             || context.worker_id != scope.worker_id
@@ -248,12 +245,7 @@ mod tests {
         )
         .unwrap();
         store
-            .provision(
-                &key_id,
-                context.clone(),
-                [0xA5; 32],
-                vec![0x5A; 32],
-            )
+            .provision(&key_id, context.clone(), [0xA5; 32], vec![0x5A; 32])
             .unwrap();
         let source = LinuxSupervisorSessionCredentialSource::new(Arc::clone(&store));
         let identity = ProcessIdentity {
