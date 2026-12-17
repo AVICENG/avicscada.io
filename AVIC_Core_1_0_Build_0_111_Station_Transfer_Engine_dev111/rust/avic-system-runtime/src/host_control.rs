@@ -2372,6 +2372,47 @@ fn run_bacnet_point_worker_command(
                                 })
                     })
             });
+            let total_schedule_time_values = weekly
+                .map(|days| {
+                    days.iter()
+                        .map(|day| {
+                            day.get("time_values")
+                                .and_then(Value::as_array)
+                                .map_or(usize::MAX, Vec::len)
+                        })
+                        .sum::<usize>()
+                })
+                .unwrap_or(usize::MAX)
+                .saturating_add(
+                    exceptions
+                        .map(|events| {
+                            events
+                                .iter()
+                                .map(|event| {
+                                    event
+                                        .get("time_values")
+                                        .and_then(Value::as_array)
+                                        .map_or(usize::MAX, Vec::len)
+                                })
+                                .sum::<usize>()
+                        })
+                        .unwrap_or(usize::MAX),
+                );
+            let total_calendar_entries = calendars
+                .map(|items| {
+                    items
+                        .iter()
+                        .map(|calendar| {
+                            calendar
+                                .get("date_list")
+                                .and_then(Value::as_object)
+                                .and_then(|date_list| date_list.get("entries"))
+                                .and_then(Value::as_array)
+                                .map_or(usize::MAX, Vec::len)
+                        })
+                        .sum::<usize>()
+                })
+                .unwrap_or(usize::MAX);
             let warnings_valid = warnings
                 .is_some_and(|items| items.len() <= 300 && items.iter().all(Value::is_object));
             let optional_object = |key: &str| {
@@ -2396,6 +2437,8 @@ fn run_bacnet_point_worker_command(
                 || !exceptions_valid
                 || !calendars_valid
                 || !warnings_valid
+                || total_schedule_time_values > 512
+                || total_calendar_entries > 1024
                 || complete != warnings.map(|items| items.is_empty())
             {
                 return Err("bacnet_schedule_import_result_invalid");
