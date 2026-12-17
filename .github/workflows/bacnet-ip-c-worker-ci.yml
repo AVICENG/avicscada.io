@@ -212,6 +212,29 @@ jobs:
             cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --test bacnet_point_learn_paging -- --ignored --nocapture
 
 
+      - name: Make simulator reject oversized RPM groups for adaptive fallback test
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          rpm_src="build/bacnet-ip-worker/_deps/bacnet_stack-src/src/bacnet/basic/service/h_rpm.c"
+          grep -q 'if (service_data->segmented_message)' "$rpm_src"
+          perl -0pi -e 's/\} else if \(service_data->segmented_message\) \{([^}]+)\} else \{\n            \/\* decode apdu request/} else if (service_data->segmented_message) {$1} else if (service_len > 180u) {\n            rpmdata.error_code = ERROR_CODE_ABORT_SEGMENTATION_NOT_SUPPORTED;\n            error = BACNET_STATUS_ABORT;\n        } else {\n            \/\* decode apdu request/' "$rpm_src"
+          grep -q 'service_len > 180u' "$rpm_src"
+
+      - name: Build BACnet simulator with bounded RPM request size
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          cmake -S build/bacnet-ip-worker/_deps/bacnet_stack-src -B build/bacnet-ip-simulator-limited-rpm \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS=-DAVIC_TEST_ABORT_LARGE_RPM \
+            -DBACNET_STACK_BUILD_APPS=ON \
+            -DBAC_ROUTING=OFF \
+            -DBACDL_BIP=ON -DBACDL_BIP6=OFF -DBACDL_MSTP=OFF \
+            -DBACDL_BSC=OFF -DBACDL_ZIGBEE=OFF -DBACDL_ETHERNET=OFF -DBACDL_ARCNET=OFF \
+            -DBACNET_BUILD_SERVER_MINI_APP=OFF -DBACNET_BUILD_SERVER_BASIC_APP=OFF \
+            -DBACNET_BUILD_BACPOLL_APP=OFF -DBACNET_BUILD_BACDISCOVER_APP=OFF
+          cmake --build build/bacnet-ip-simulator-limited-rpm --target server --parallel 2
       - name: Set up Node.js for BACnet simulator harness
         if: runner.os == 'Linux'
         uses: actions/setup-node@v4
@@ -227,6 +250,16 @@ jobs:
           interface_name="$(ip -o route get 1.1.1.1 | awk '{print $5; exit}')"
           test -n "$interface_name"
           AVIC_BACNET_EXPECT_NO_RPM=1 node native-workers/bacnet-c-worker/tests/discovery_simulator_e2e.mjs \
+            build/bacnet-ip-worker/avic-bacnet-c-worker "$simulator" "$interface_name"
+      - name: Verify Learn halves oversized RPM groups
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          simulator="$(find build/bacnet-ip-simulator-limited-rpm -type f -name bacserv -perm -111 -print -quit)"
+          test -n "$simulator"
+          interface_name="$(ip -o route get 1.1.1.1 | awk '{print $5; exit}')"
+          test -n "$interface_name"
+          AVIC_BACNET_EXPECT_RPM_GROUP_FALLBACK=1 node native-workers/bacnet-c-worker/tests/discovery_simulator_e2e.mjs \
             build/bacnet-ip-worker/avic-bacnet-c-worker "$simulator" "$interface_name"
       - name: Run BACnet/IP Discovery and TrendLog ReadRange against pinned simulator
         if: runner.os == 'Linux'
