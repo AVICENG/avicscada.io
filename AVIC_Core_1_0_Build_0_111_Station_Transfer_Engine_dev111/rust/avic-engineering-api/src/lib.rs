@@ -4517,7 +4517,6 @@ mod tests {
         );
     }
 
-
     #[cfg(unix)]
     struct FakeBacnetTimeHistoryHostClient {
         requests: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
@@ -4544,7 +4543,11 @@ mod tests {
                 .get("payload")
                 .and_then(serde_json::Value::as_object)
                 .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing payload"))?;
-            if payload.get("range_mode").and_then(serde_json::Value::as_str) != Some("time") {
+            if payload
+                .get("range_mode")
+                .and_then(serde_json::Value::as_str)
+                != Some("time")
+            {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "expected RR_BY_TIME",
@@ -4685,11 +4688,13 @@ mod tests {
         let requests = requests.lock().unwrap();
         assert_eq!(requests.len(), 2);
         assert_eq!(
-            requests[0]["payload"]["first_sequence"],
-            1,
+            requests[0]["payload"]["first_sequence"], 1,
             "first RR_BY_TIME request keeps the caller's initial cursor"
         );
-        assert_eq!(requests[0]["payload"]["reference_time"], initial_reference_time);
+        assert_eq!(
+            requests[0]["payload"]["reference_time"],
+            initial_reference_time
+        );
         assert_eq!(requests[1]["payload"]["first_sequence"], 12);
         assert_eq!(
             requests[1]["payload"]["reference_time"],
