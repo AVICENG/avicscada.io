@@ -2299,60 +2299,96 @@ fn run_bacnet_point_worker_command(
             let exceptions = payload.get("exception_schedule").and_then(Value::as_array);
             let calendars = payload.get("calendars").and_then(Value::as_array);
             let warnings = payload.get("warnings").and_then(Value::as_array);
-            let exception_count = payload.get("exception_schedule_count").and_then(Value::as_u64);
+            let exception_count = payload
+                .get("exception_schedule_count")
+                .and_then(Value::as_u64);
             let complete = payload.get("complete").and_then(Value::as_bool);
             let weekly_valid = weekly.is_some_and(|days| {
-                days.len() == 7 && days.iter().enumerate().all(|(index, day)| {
-                    day.get("day_index").and_then(Value::as_u64) == Some(index as u64 + 1)
-                        && day.get("schedule_kind").and_then(Value::as_str) == Some(schedule_kind.as_str())
-                        && day.get("time_values").and_then(Value::as_array).is_some_and(|values| {
-                            values.len() <= 512 && values.iter().all(|item| {
-                                item.get("time").is_some_and(Value::is_object)
-                                    && item.get("typed_value").is_some_and(Value::is_object)
-                                    && item.get("value").is_some()
-                            })
-                        })
-                })
+                days.len() == 7
+                    && days.iter().enumerate().all(|(index, day)| {
+                        day.get("day_index").and_then(Value::as_u64) == Some(index as u64 + 1)
+                            && day.get("schedule_kind").and_then(Value::as_str)
+                                == Some(schedule_kind.as_str())
+                            && day
+                                .get("time_values")
+                                .and_then(Value::as_array)
+                                .is_some_and(|values| {
+                                    values.len() <= 512
+                                        && values.iter().all(|item| {
+                                            item.get("time").is_some_and(Value::is_object)
+                                                && item
+                                                    .get("typed_value")
+                                                    .is_some_and(Value::is_object)
+                                                && item.get("value").is_some()
+                                        })
+                                })
+                    })
             });
             let exceptions_valid = exceptions.is_some_and(|events| {
                 exception_count == Some(events.len() as u64)
                     && events.len() <= 128
                     && events.iter().enumerate().all(|(index, event)| {
                         event.get("source_index").and_then(Value::as_u64) == Some(index as u64)
-                            && event.get("priority").and_then(Value::as_u64).is_some_and(|value| (1..=16).contains(&value))
+                            && event
+                                .get("priority")
+                                .and_then(Value::as_u64)
+                                .is_some_and(|value| (1..=16).contains(&value))
                             && matches!(
                                 event.get("period_kind").and_then(Value::as_str),
                                 Some("calendar_entry" | "calendar_reference")
                             )
                             && event.get("period").is_some_and(Value::is_object)
-                            && event.get("time_values").and_then(Value::as_array).is_some_and(|values| {
-                                values.len() <= 512 && values.iter().all(|item| {
-                                    item.get("time").is_some_and(Value::is_object)
-                                        && item.get("typed_value").is_some_and(Value::is_object)
-                                        && item.get("value").is_some()
+                            && event
+                                .get("time_values")
+                                .and_then(Value::as_array)
+                                .is_some_and(|values| {
+                                    values.len() <= 512
+                                        && values.iter().all(|item| {
+                                            item.get("time").is_some_and(Value::is_object)
+                                                && item
+                                                    .get("typed_value")
+                                                    .is_some_and(Value::is_object)
+                                                && item.get("value").is_some()
+                                        })
                                 })
-                            })
                     })
             });
             let calendars_valid = calendars.is_some_and(|items| {
-                items.len() <= 128 && items.iter().all(|calendar| {
-                    calendar.get("object_type").and_then(Value::as_u64) == Some(6)
-                        && calendar.get("instance").and_then(Value::as_u64).is_some_and(|value| value <= 4_194_302)
-                        && calendar.get("date_list").and_then(Value::as_object).is_some_and(|date_list| {
-                            date_list.get("entries").and_then(Value::as_array).is_some_and(|entries| entries.len() <= 1024)
-                        })
-                })
+                items.len() <= 128
+                    && items.iter().all(|calendar| {
+                        calendar.get("object_type").and_then(Value::as_u64) == Some(6)
+                            && calendar
+                                .get("instance")
+                                .and_then(Value::as_u64)
+                                .is_some_and(|value| value <= 4_194_302)
+                            && calendar
+                                .get("date_list")
+                                .and_then(Value::as_object)
+                                .is_some_and(|date_list| {
+                                    date_list
+                                        .get("entries")
+                                        .and_then(Value::as_array)
+                                        .is_some_and(|entries| entries.len() <= 1024)
+                                })
+                    })
             });
-            let warnings_valid = warnings.is_some_and(|items| items.len() <= 300 && items.iter().all(Value::is_object));
+            let warnings_valid = warnings
+                .is_some_and(|items| items.len() <= 300 && items.iter().all(Value::is_object));
             let optional_object = |key: &str| {
-                payload.get(key).is_some_and(|value| value.is_object() || value.is_null())
+                payload
+                    .get(key)
+                    .is_some_and(|value| value.is_object() || value.is_null())
             };
             if payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
                 || payload.get("object_type").and_then(Value::as_u64) != Some(object_type)
                 || payload.get("object_instance").and_then(Value::as_u64) != Some(object_instance)
-                || payload.get("protocol_revision").and_then(Value::as_u64) != Some(protocol_revision)
-                || payload.get("schedule_kind").and_then(Value::as_str) != Some(schedule_kind.as_str())
-                || payload.get("present_value").is_none_or(|value| !value.is_object())
+                || payload.get("protocol_revision").and_then(Value::as_u64)
+                    != Some(protocol_revision)
+                || payload.get("schedule_kind").and_then(Value::as_str)
+                    != Some(schedule_kind.as_str())
+                || payload
+                    .get("present_value")
+                    .is_none_or(|value| !value.is_object())
                 || !optional_object("status_flags")
                 || !optional_object("schedule_default")
                 || !optional_object("effective_period")
