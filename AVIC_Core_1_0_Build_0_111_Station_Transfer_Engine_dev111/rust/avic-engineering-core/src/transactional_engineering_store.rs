@@ -2358,6 +2358,7 @@ mod tests {
         );
         fs::remove_dir_all(root).unwrap();
     }
+
     #[test]
     fn bacnet_schedule_import_is_persisted_and_survives_engineering_commit() {
         use crate::bacnet_schedule::{
@@ -2440,5 +2441,4 @@ mod tests {
         );
         fs::remove_dir_all(root).unwrap();
     }
-
 }
