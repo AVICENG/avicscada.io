@@ -2684,10 +2684,15 @@ impl WorkerSupervisor {
                     if is_startup_running_ack || response.kind == "heartbeat_ack" {
                         continue;
                     }
-                    return Err(SupervisorError::Ipc(
-                        "Worker returned an unexpected response while Discovery was outstanding"
-                            .to_owned(),
-                    ));
+                    return Err(SupervisorError::Ipc(format!(
+                        "Worker returned unexpected frame while {kind} was outstanding: kind={}, message_id={}, correlation_id={:?}, expected_correlation_id={}, startup_phase={:?}, startup_correlation_id={:?}",
+                        response.kind,
+                        response.message_id,
+                        response.correlation_id,
+                        message_id,
+                        self.workers.get(id).map(|worker| worker.startup_phase),
+                        self.workers.get(id).and_then(|worker| worker.startup_correlation_id.clone())
+                    )));
                 }
                 None => {
                     let events = self.watchdog_tick();
