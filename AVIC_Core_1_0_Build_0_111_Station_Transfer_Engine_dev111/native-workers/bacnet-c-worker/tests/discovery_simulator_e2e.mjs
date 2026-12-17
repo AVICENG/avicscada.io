@@ -77,7 +77,9 @@ worker.on("exit", (code, signal) => {
   pending.clear();
 });
 
-async function request(kind, payload, sequence, timeoutMs = 5000) {
+let nextWorkerSequence = 1;
+async function request(kind, payload, _sequence, timeoutMs = 5000) {
+  const sequence = nextWorkerSequence++;
   const messageId = randomUUID();
   const message = {
     contract: "avic.driver.ipc",
@@ -182,7 +184,7 @@ try {
       timeout_ms: 10000,
       offset: learnOffset,
       limit: learnPageSize
-    }, 500 + learnPages, 12000);
+    }, learnPages, 12000);
     if (response.kind !== "point_object_enumeration_result") {
       throw new Error("Niagara Object_List page failed at offset " + learnOffset + ": "
         + JSON.stringify(response.payload));
