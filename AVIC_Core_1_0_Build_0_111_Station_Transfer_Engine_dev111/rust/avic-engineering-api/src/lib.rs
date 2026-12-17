@@ -462,12 +462,7 @@ struct BacnetPointDiscoverCommand {
 #[serde(deny_unknown_fields)]
 struct BacnetPointImportCommand {
     transaction_id: String,
-    device_id: String,
     device_instance: u32,
-    expected_generation: String,
-    expected_application_revision: u64,
-    expected_document_revision: u64,
-    expected_station_revision: u64,
     points: Vec<BacnetPointImportCandidate>,
 }
 
@@ -1067,7 +1062,6 @@ async fn import_bacnet_points(
         &application_id,
         &station_id,
         &driver_id,
-        &request.device_id,
     ] {
         validate_id(id)?;
     }
@@ -1081,7 +1075,6 @@ async fn import_bacnet_points(
             .transaction_id
             .bytes()
             .any(|byte| byte.is_ascii_control())
-        || request.expected_generation.trim().is_empty()
         || request.device_instance > 4_194_302
         || request.points.is_empty()
         || request.points.len() > 512
@@ -1120,7 +1113,7 @@ async fn import_bacnet_points(
             .load_current(&registry)
             .map_err(|_| ApiError::Unavailable)?
             .ok_or(ApiError::NotFound)?;
-        if generation != request.expected_generation || snapshot.project.id != project_id {
+        if snapshot.project.id != project_id {
             return Err(ApiError::Conflict);
         }
         let application = snapshot
@@ -1129,17 +1122,12 @@ async fn import_bacnet_points(
             .iter()
             .find(|item| item.id == application_id)
             .ok_or(ApiError::NotFound)?;
-        if application.revision != request.expected_application_revision {
-            return Err(ApiError::Conflict);
-        }
         let document = snapshot
             .stations
             .iter()
             .find(|item| item.project_id == project_id && item.application_id == application_id)
             .ok_or(ApiError::NotFound)?;
-        if document.revision != request.expected_document_revision
-            || document.application_revision != application.revision
-        {
+        if document.application_revision != application.revision {
             return Err(ApiError::Conflict);
         }
         let station = document
@@ -1147,9 +1135,6 @@ async fn import_bacnet_points(
             .iter()
             .find(|item| item.id == station_id)
             .ok_or(ApiError::NotFound)?;
-        if station.revision != request.expected_station_revision {
-            return Err(ApiError::Conflict);
-        }
         let (network, driver) = station
             .networks
             .iter()
@@ -1171,13 +1156,13 @@ async fn import_bacnet_points(
                 "Point Import is available only for BACnet drivers",
             ));
         }
-        let device = driver
+        let expected_address_suffix = format!("/device-instance/{}", request.device_instance);
+        let mut matching_devices = driver
             .devices
             .iter()
-            .find(|item| item.id == request.device_id)
-            .ok_or(ApiError::NotFound)?;
-        let expected_address_suffix = format!("/device-instance/{}", request.device_instance);
-        if !device.protocol_address.ends_with(&expected_address_suffix) {
+            .filter(|item| item.protocol_address.ends_with(&expected_address_suffix));
+        let device = matching_devices.next().ok_or(ApiError::NotFound)?;
+        if matching_devices.next().is_some() {
             return Err(ApiError::Conflict);
         }
 
