@@ -29,6 +29,15 @@ FetchContent_Declare(
   GIT_SHALLOW FALSE
 )
 FetchContent_MakeAvailable(bacnet_stack)
+
+# The upstream fixed-size BACNET_CHARACTER_STRING defaults to MAX_APDU - 6
+# (1470 bytes for BACnet/IP). Learn must also decode longer Object_Name and
+# Description values returned by segmented RPM responses. Keep the definition
+# PUBLIC so the worker and the stack compile the shared structure identically.
+if(TARGET bacnet-stack)
+  target_compile_definitions(bacnet-stack PUBLIC MAX_CHARACTER_STRING_BYTES=4096)
+endif()
+
 if(UNIX AND NOT APPLE AND TARGET bacnet-stack)
   # Steve Karg's Linux port uses timezone and tm_gmtoff from glibc misc APIs.
   target_compile_definitions(bacnet-stack PRIVATE _DEFAULT_SOURCE)
