@@ -7,3 +7,8 @@ members = [
     "avic-engineering-host",
     "avic-security-core",
 ]
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
