@@ -529,7 +529,7 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
   if(objects.length===0) {
     const tr=document.createElement("tr");
     const td=document.createElement("td");
-    td.colSpan=6;
+    td.colSpan=7;
     td.textContent="Device Object_List пуст — Niagara Learn не обнаружил объектов.";
     tr.append(td);tbody.append(tr);
   }

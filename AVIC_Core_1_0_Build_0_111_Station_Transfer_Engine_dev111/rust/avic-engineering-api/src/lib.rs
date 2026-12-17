@@ -15,7 +15,7 @@ use avic_engineering_core::{
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
     station_model::{
         BacnetProxyExt, DiscoveryObservation, DriverInstance, DriverManifest, NetworkKind, Point,
-        PointValueType, QualitySemantics, ScalarType, UnitDimension,
+        PointOwner, PointValueType, QualitySemantics, ScalarType, UnitDimension,
     },
     transactional_engineering_store::{
         DiscoveredDeviceAcceptance, DiscoveryInboxBatch, PhysicalPointAcceptanceBatch,
@@ -1855,7 +1855,12 @@ async fn learn_bacnet_points(
             .iter()
             .filter_map(|point| {
                 let proxy = point.bacnet_proxy.as_ref()?;
-                (proxy.device_instance == request.device_instance).then(|| {
+                let belongs_to_driver = matches!(
+                    &point.owner,
+                    PointOwner::Physical { driver_id: owner_driver_id, .. }
+                        if owner_driver_id == &driver_id
+                );
+                (belongs_to_driver && proxy.device_instance == request.device_instance).then(|| {
                     serde_json::json!({
                         "point_id": point.id,
                         "name": point.name,
