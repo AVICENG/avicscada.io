@@ -794,12 +794,19 @@ impl TransactionalEngineeringStore {
         }
 
         let mut candidate_ids = BTreeSet::new();
+        let mut candidate_bindings = BTreeSet::new();
         for candidate in &batch.points {
             if candidate.id.trim().is_empty()
                 || candidate.name.trim().is_empty()
                 || candidate.source_binding.trim().is_empty()
                 || !candidate_ids.insert(candidate.id.clone())
-                || station.points.iter().any(|point| point.id == candidate.id)
+                || !candidate_bindings.insert(candidate.source_binding.clone())
+                || station.points.iter().any(|point| {
+                    point.id == candidate.id
+                        || candidate.bacnet_proxy.as_ref().is_some_and(|proxy| {
+                            point.bacnet_proxy.as_ref() == Some(proxy)
+                        })
+                })
                 || !physical_candidate_binding_matches_protocol(&batch.protocol, candidate)
             {
                 return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
@@ -1319,6 +1326,79 @@ mod tests {
         });
     }
 
+    fn add_bacnet_device(snapshot: &mut EngineeringConfigurationSnapshot) {
+        let document = &mut snapshot.stations[0];
+        document.driver_catalog.push(DriverManifest {
+            id: "bacnet-ip".into(),
+            version: 1,
+            protocol: ProtocolId("bacnet".into()),
+            supported_transports: vec![TransportKind::Ip],
+        });
+        document.stations[0].networks.push(Network {
+            id: "bacnet-network".into(),
+            name: "BACnet/IP".into(),
+            revision: 1,
+            kind: NetworkKind::Ip,
+            drivers: vec![DriverInstance {
+                id: "bacnet-driver".into(),
+                name: "BACnet/IP".into(),
+                revision: 1,
+                manifest_id: "bacnet-ip".into(),
+                manifest_version: 1,
+                transport: TransportBinding::Ip {
+                    host: "192.0.2.10".into(),
+                    port: 47808,
+                },
+                bacnet_ports: vec![],
+                devices: vec![Device {
+                    id: "bacnet-device".into(),
+                    name: "BACnet Device 1001".into(),
+                    revision: 1,
+                    protocol_address: "192.0.2.10:47808/device-instance/1001".into(),
+                    port_id: None,
+                    origin: crate::station_model::DeviceOrigin::Unknown,
+                    verified_identity: None,
+                }],
+            }],
+        });
+    }
+
+    fn bacnet_acceptance(generation: &str) -> PhysicalPointAcceptanceBatch {
+        PhysicalPointAcceptanceBatch {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            network_id: "bacnet-network".into(),
+            driver_id: "bacnet-driver".into(),
+            device_id: "bacnet-device".into(),
+            device_protocol_address: "192.0.2.10:47808/device-instance/1001".into(),
+            protocol: "bacnet".into(),
+            expected_generation: generation.into(),
+            expected_application_revision: 1,
+            expected_document_revision: 1,
+            expected_station_revision: 1,
+            points: vec![PhysicalPointCandidate {
+                id: "bacnet.ai.7".into(),
+                name: "Supply Air Temperature".into(),
+                value_type: PointValueType {
+                    scalar: StationScalar::F64,
+                    dimension: UnitDimension::Temperature,
+                    unit_code: "degC".into(),
+                },
+                source_binding: "bacnet://device/1001/object/0:7/property/85".into(),
+                quality_semantics: QualitySemantics::ReportedBySource,
+                bacnet_proxy: Some(BacnetProxyExt {
+                    device_instance: 1001,
+                    object_type: 0,
+                    object_instance: 7,
+                    property_id: 85,
+                    array_index: None,
+                    write_priority: 16,
+                }),
+            }],
+        }
+    }
+
     fn modbus_acceptance(generation: &str) -> PhysicalPointAcceptanceBatch {
         PhysicalPointAcceptanceBatch {
             project_id: "p".into(),
@@ -1389,6 +1469,60 @@ mod tests {
             "modbus_tcp",
             &candidate
         ));
+    }
+
+    #[test]
+    fn accepts_bacnet_point_with_proxy_ext_and_rejects_duplicate_object_binding() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_bacnet_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
+
+        let committed = store
+            .accept_physical_input_points(
+                "generation-2",
+                &bacnet_acceptance("generation-1"),
+                "engineer",
+                &registry,
+            )
+            .unwrap();
+        assert_eq!(committed.transaction_id, "generation-2");
+
+        let (generation, loaded, _) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-2");
+        let point = loaded.stations[0].stations[0]
+            .points
+            .iter()
+            .find(|point| point.id == "bacnet.ai.7")
+            .unwrap();
+        assert_eq!(point.access, PointAccess::ReadOnly);
+        assert_eq!(
+            point.bacnet_proxy,
+            Some(BacnetProxyExt {
+                device_instance: 1001,
+                object_type: 0,
+                object_instance: 7,
+                property_id: 85,
+                array_index: None,
+                write_priority: 16,
+            })
+        );
+
+        let mut duplicate = bacnet_acceptance("generation-2");
+        duplicate.expected_document_revision = 2;
+        duplicate.expected_station_revision = 2;
+        duplicate.points[0].id = "bacnet.ai.7.duplicate".into();
+        assert!(store
+            .accept_physical_input_points("generation-3", &duplicate, "engineer", &registry)
+            .is_err());
+        assert_eq!(
+            store.load_current(&registry).unwrap().unwrap().0,
+            "generation-2"
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
