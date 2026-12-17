@@ -10,6 +10,7 @@ use crate::point_dependency_index::{
     StationFbdCompileError,
 };
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
+use crate::bacnet_schedule::BacnetScheduleImportSnapshot;
 use crate::station_model::{
     decode_station_document, encode_station_document, validate_station_write, BacnetProxyExt,
     Device, DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner, PointValueType,
@@ -26,6 +27,17 @@ use std::path::PathBuf;
 const SNAPSHOT_SCHEMA_VERSION: u16 = 1;
 const PROJECT_RESOURCE: &str = "project";
 const MAX_BINDINGS: usize = 100_000;
+const BACNET_SCHEDULE_RESOURCE_PREFIX: &str = "bacnet-schedules/";
+const BACNET_SCHEDULE_RESOURCE_SCHEMA_VERSION: u16 = 1;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BacnetScheduleResourceDocument {
+    schema_version: u16,
+    revision: u64,
+    imported_by: String,
+    schedules: BTreeMap<String, BacnetScheduleImportSnapshot>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -201,7 +213,23 @@ impl TransactionalEngineeringStore {
         if actor.trim().is_empty() {
             return Err(EngineeringSnapshotStoreError::InvalidActor);
         }
-        let resources = encode_snapshot(snapshot, actor, registry)?;
+        let mut resources = encode_snapshot(snapshot, actor, registry)?;
+        // Schedule imports are separate immutable resources in the same
+        // transaction manifest. Preserve them when the Project/Station model
+        // is committed by an unrelated engineering edit.
+        if let Some(current) = self
+            .inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+        {
+            for (resource_id, resource) in current.resources {
+                if resource_id.starts_with(BACNET_SCHEDULE_RESOURCE_PREFIX)
+                    && !resources.iter().any(|item| item.resource_id == resource_id)
+                {
+                    resources.push(resource);
+                }
+            }
+        }
         self.inner
             .commit(transaction_id, expected_parent, resources)
             .map_err(EngineeringSnapshotStoreError::Transaction)?;
@@ -236,6 +264,129 @@ impl TransactionalEngineeringStore {
             ));
         }
         self.commit(transaction_id, None, snapshot, actor, registry)
+    }
+
+    /// Persist one validated BACnet Schedule import as an immutable
+    /// Station-scoped resource in the same CAS manifest as Project/Station.
+    /// The C Worker never writes this resource; only the Rust API may promote
+    /// its validated result. A normal engineering commit preserves these
+    /// resources until a dedicated delete/replace operation is introduced.
+    #[allow(clippy::too_many_arguments)]
+    pub fn persist_bacnet_schedule_import(
+        &self,
+        transaction_id: &str,
+        project_id: &str,
+        application_id: &str,
+        station_id: &str,
+        driver_id: &str,
+        actor: &str,
+        schedule: BacnetScheduleImportSnapshot,
+        registry: &BlockTypeRegistry,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        if actor.trim().is_empty() || transaction_id.trim().is_empty() {
+            return Err(EngineeringSnapshotStoreError::InvalidActor);
+        }
+        let (generation, configuration, _) = self
+            .load_current(registry)?
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("configuration.current".into()))?;
+        if configuration.project.id != project_id {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule import Project does not match the committed configuration".into(),
+            ));
+        }
+        let station_document = configuration
+            .stations
+            .iter()
+            .find(|document| {
+                document.project_id == project_id && document.application_id == application_id
+            })
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("station".into()))?;
+        let station = station_document
+            .stations
+            .iter()
+            .find(|station| station.id == station_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("station".into()))?;
+        let driver = station
+            .networks
+            .iter()
+            .flat_map(|network| network.drivers.iter())
+            .find(|driver| driver.id == driver_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("BACnet driver".into()))?;
+        let protocol = station_document
+            .driver_catalog
+            .iter()
+            .find(|manifest| manifest.id == driver.manifest_id)
+            .map(|manifest| manifest.protocol.0.as_str());
+        if protocol != Some("bacnet") {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule import target is not a configured BACnet driver".into(),
+            ));
+        }
+
+        let resource_id = format!(
+            "{BACNET_SCHEDULE_RESOURCE_PREFIX}{project_id}/{application_id}/{station_id}/{driver_id}"
+        );
+        let current_manifest = self
+            .inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("configuration.current".into()))?;
+        if current_manifest.transaction_id != generation {
+            return Err(EngineeringSnapshotStoreError::Transaction(
+                TransactionStoreError::Conflict {
+                    expected: Some(generation),
+                    actual: Some(current_manifest.transaction_id),
+                },
+            ));
+        }
+        let mut document = match current_manifest.resources.get(&resource_id) {
+            Some(resource) => {
+                let parsed: BacnetScheduleResourceDocument = serde_json::from_slice(&resource.bytes)
+                    .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+                if parsed.schema_version != BACNET_SCHEDULE_RESOURCE_SCHEMA_VERSION
+                    || parsed.revision != resource.revision
+                {
+                    return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                        "BACnet Schedule resource revision/schema mismatch".into(),
+                    ));
+                }
+                parsed
+            }
+            None => BacnetScheduleResourceDocument {
+                schema_version: BACNET_SCHEDULE_RESOURCE_SCHEMA_VERSION,
+                revision: 0,
+                imported_by: actor.to_owned(),
+                schedules: BTreeMap::new(),
+            },
+        };
+        let schedule_key = format!(
+            "{}:17:{}",
+            schedule.device_instance, schedule.object_instance
+        );
+        document.schedules.insert(schedule_key, schedule);
+        document.revision = document.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Schedule resource revision overflow".into(),
+            )
+        })?;
+        document.imported_by = actor.to_owned();
+        let bytes = serde_json::to_vec(&document)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+
+        let mut resources: Vec<ResourceSnapshot> =
+            current_manifest.resources.values().cloned().collect();
+        resources.retain(|resource| resource.resource_id != resource_id);
+        resources.push(ResourceSnapshot {
+            resource_id,
+            revision: document.revision,
+            bytes,
+        });
+        self.inner
+            .commit(transaction_id, Some(&generation), resources)
+            .map_err(EngineeringSnapshotStoreError::Transaction)?;
+        self.inner
+            .load_transaction(transaction_id)
+            .map_err(EngineeringSnapshotStoreError::Transaction)
     }
 
     pub fn load_current(
