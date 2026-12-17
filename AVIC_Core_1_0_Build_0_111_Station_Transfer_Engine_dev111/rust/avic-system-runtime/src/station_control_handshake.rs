@@ -170,9 +170,9 @@ impl EphemeralStationControlSecretStore {
     ) -> io::Result<()> {
         if key_id.trim().is_empty()
             || key_id.len() > 128
-            || key_id.bytes().any(|byte| {
-                !byte.is_ascii_alphanumeric() && !matches!(byte, b'-' | b'_' | b'.')
-            })
+            || key_id
+                .bytes()
+                .any(|byte| !byte.is_ascii_alphanumeric() && !matches!(byte, b'-' | b'_' | b'.'))
             || context.validate().is_err()
             || !(32..=4096).contains(&secret.len())
             || capability_digest.iter().all(|byte| *byte == 0)
@@ -209,9 +209,10 @@ impl EphemeralStationControlSecretStore {
     }
 
     pub fn revoke(&self, key_id: &str) -> io::Result<()> {
-        let mut records = self.records.lock().map_err(|_| {
-            io::Error::other("ephemeral credential store poisoned")
-        })?;
+        let mut records = self
+            .records
+            .lock()
+            .map_err(|_| io::Error::other("ephemeral credential store poisoned"))?;
         if records.remove(key_id).is_none() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -231,9 +232,10 @@ impl EphemeralStationControlSecretStore {
 
 impl StationControlSecretStore for EphemeralStationControlSecretStore {
     fn load(&self, key_id: &str) -> io::Result<StoredStationControlCredential> {
-        let records = self.records.lock().map_err(|_| {
-            io::Error::other("ephemeral credential store poisoned")
-        })?;
+        let records = self
+            .records
+            .lock()
+            .map_err(|_| io::Error::other("ephemeral credential store poisoned"))?;
         let record = records.get(key_id).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
