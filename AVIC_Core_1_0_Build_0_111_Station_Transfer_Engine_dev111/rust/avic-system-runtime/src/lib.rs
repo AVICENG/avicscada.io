@@ -69,6 +69,8 @@ pub mod station_transfer_preflight;
 pub mod supervisor_session_authority;
 #[cfg(target_os = "linux")]
 pub mod supervisor_station_transport_linux;
+#[cfg(target_os = "linux")]
+pub mod supervisor_session_credentials_linux;
 #[cfg(windows)]
 pub mod supervisor_station_transport_windows;
 pub mod worker_contract;
