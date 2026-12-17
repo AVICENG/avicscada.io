@@ -1957,7 +1957,7 @@ fn bacnet_worker_command_timeout(worker_payload: &Value) -> Duration {
     let worker_timeout_ms = worker_payload
         .get("timeout_ms")
         .and_then(Value::as_u64)
-        .unwrap_or(MINIMUM_COMMAND_TIMEOUT_MS);
+        .unwrap_or(MINIMUM_COMMAND_TIMEOUT_MS.saturating_sub(WORKER_TIMEOUT_GRACE_MS));
     Duration::from_millis(
         worker_timeout_ms
             .saturating_add(WORKER_TIMEOUT_GRACE_MS)
