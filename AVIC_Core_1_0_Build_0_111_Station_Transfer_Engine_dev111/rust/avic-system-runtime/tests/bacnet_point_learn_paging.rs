@@ -5,7 +5,7 @@
 
 use avic_system_runtime::driver_instance::DriverInstanceDescriptor;
 use avic_system_runtime::host_control::{
-    HOST_CONTROL_CONTRACT, HOST_CONTROL_MUTATION_VERSION,
+    HOST_CONTROL_CONTRACT, HOST_CONTROL_MUTATION_VERSION, MAX_HOST_CONTROL_RESPONSE_BYTES,
 };
 use avic_system_runtime::ipc::IpcEnvelope;
 use avic_system_runtime::worker_registry::WorkerRegistry;
@@ -19,7 +19,7 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const HOST_RESPONSE_LIMIT: usize = 64 * 1024;
+const HOST_RESPONSE_LIMIT: usize = MAX_HOST_CONTROL_RESPONSE_BYTES;
 const PAGE_SIZE: u64 = 40;
 const DEVICE_INSTANCE: u64 = 123;
 
