@@ -1772,6 +1772,45 @@ static const char *schedule_kind_from_name(const char *name,
     return NULL;
 }
 
+static const char *schedule_kind_name(avic_bacnet_schedule_kind_t kind)
+{
+    switch (kind) {
+        case AVIC_BACNET_SCHEDULE_KIND_BOOLEAN: return "boolean";
+        case AVIC_BACNET_SCHEDULE_KIND_NUMERIC: return "numeric";
+        case AVIC_BACNET_SCHEDULE_KIND_ENUM: return "enum";
+        case AVIC_BACNET_SCHEDULE_KIND_STRING: return "string";
+    }
+    return NULL;
+}
+
+static int schedule_kind_from_present_value(
+    const uint8_t *raw, size_t raw_length,
+    avic_bacnet_schedule_kind_t *kind)
+{
+    BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
+    if (!raw || raw_length == 0u || raw_length > UINT32_MAX || !kind) return 0;
+    int consumed = bacapp_decode_application_data(
+        raw, (uint32_t)raw_length, &decoded);
+    if (consumed <= 0 || (size_t)consumed != raw_length ||
+        decoded.context_specific) return 0;
+    switch (decoded.tag) {
+        case BACNET_APPLICATION_TAG_BOOLEAN:
+            *kind = AVIC_BACNET_SCHEDULE_KIND_BOOLEAN;
+            return 1;
+        case BACNET_APPLICATION_TAG_REAL:
+            *kind = AVIC_BACNET_SCHEDULE_KIND_NUMERIC;
+            return 1;
+        case BACNET_APPLICATION_TAG_ENUMERATED:
+            *kind = AVIC_BACNET_SCHEDULE_KIND_ENUM;
+            return 1;
+        case BACNET_APPLICATION_TAG_CHARACTER_STRING:
+            *kind = AVIC_BACNET_SCHEDULE_KIND_STRING;
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 static int schedule_value_matches_kind(
     avic_bacnet_schedule_kind_t kind,
     const BACNET_APPLICATION_DATA_VALUE *value)
@@ -1819,6 +1858,8 @@ static json_t *do_read_schedule(worker_t *w, json_t *payload, const char **kind)
     json_int_t device_value, object_type_value, object_instance_value;
     json_int_t protocol_revision_value, timeout_value;
     const char *schedule_kind_text = strval(payload, "schedule_kind");
+    int infer_schedule_kind = schedule_kind_text &&
+        strcmp(schedule_kind_text, "auto") == 0;
     avic_bacnet_schedule_kind_t schedule_kind;
     if (!valid_bacnet_schedule_read_keys(payload) ||
         !intval(payload, "device_instance", &device_value) ||
@@ -1832,10 +1873,11 @@ static json_t *do_read_schedule(worker_t *w, json_t *payload, const char **kind)
         !intval(payload, "timeout_ms", &timeout_value) ||
         timeout_value < 100 || timeout_value > 30000 ||
         (unsigned)timeout_value > w->timeout_ms ||
-        !schedule_kind_from_name(schedule_kind_text, &schedule_kind)) {
+        (!infer_schedule_kind &&
+            !schedule_kind_from_name(schedule_kind_text, &schedule_kind))) {
         *kind = "read_schedule_error";
         return error_payload("INVALID_SCHEDULE_READ",
-            "Expected Schedule object identity, Niagara schedule_kind, protocol_revision and configured timeout_ms");
+            "Expected Schedule object identity, auto or explicit Niagara schedule_kind, protocol_revision and configured timeout_ms");
     }
 
     const discovery_entry_t *entry =
@@ -1854,6 +1896,19 @@ static json_t *do_read_schedule(worker_t *w, json_t *payload, const char **kind)
         *kind = "read_schedule_error";
         return error_payload("SCHEDULE_PRESENT_VALUE_READ_FAILED",
             "Unable to read Schedule Present_Value for type validation");
+    }
+    if (infer_schedule_kind) {
+        if (!schedule_kind_from_present_value(raw, raw_length, &schedule_kind)) {
+            *kind = "read_schedule_error";
+            return error_payload("SCHEDULE_TYPE_INFERENCE_FAILED",
+                "Present_Value application tag is not a supported Niagara Schedule type");
+        }
+        schedule_kind_text = schedule_kind_name(schedule_kind);
+        if (!schedule_kind_text) {
+            *kind = "read_schedule_error";
+            return error_payload("SCHEDULE_TYPE_INFERENCE_FAILED",
+                "Unable to map BACnet Present_Value tag to a Niagara Schedule type");
+        }
     }
     json_t *present_value = decode_schedule_typed_scalar(
         raw, raw_length, schedule_kind);
