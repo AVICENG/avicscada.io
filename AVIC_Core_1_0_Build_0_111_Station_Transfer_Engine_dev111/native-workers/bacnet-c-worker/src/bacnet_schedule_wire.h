@@ -12,6 +12,13 @@ typedef enum {
     AVIC_BACNET_SCHEDULE_KIND_STRING = 4
 } avic_bacnet_schedule_kind_t;
 
+/* Decode one indexed DailySchedule value (BACnet array index 1..7). */
+json_t *avic_bacnet_decode_daily_schedule(
+    const uint8_t *raw,
+    size_t raw_length,
+    uint8_t day_index,
+    avic_bacnet_schedule_kind_t schedule_kind);
+
 /* Decode Weekly_Schedule: exactly seven ordered DailySchedule values. */
 json_t *avic_bacnet_decode_weekly_schedule(
     const uint8_t *raw,
