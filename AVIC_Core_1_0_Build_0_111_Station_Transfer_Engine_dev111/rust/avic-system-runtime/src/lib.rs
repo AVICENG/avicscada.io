@@ -587,8 +587,8 @@ impl ManagedWorker {
         let startup_ack_correlation = (!is_stop_ack
             && self.startup_phase != StartupPhase::Complete
             && matches!(envelope.kind.as_str(), "ready" | "configured" | "status"))
-            .then(|| envelope.correlation_id.clone())
-            .flatten();
+        .then(|| envelope.correlation_id.clone())
+        .flatten();
         if is_stop_ack {
             let expected = self
                 .pending_stop_ack
@@ -2644,13 +2644,10 @@ impl WorkerSupervisor {
                 let Ok(envelope) = IpcEnvelope::parse(frame) else {
                     return true;
                 };
-                let is_completed_startup_reply = envelope
-                    .correlation_id
-                    .as_ref()
-                    .is_some_and(|correlation| {
+                let is_completed_startup_reply =
+                    envelope.correlation_id.as_ref().is_some_and(|correlation| {
                         worker.completed_startup_correlations.contains(correlation)
-                    })
-                    && matches!(envelope.kind.as_str(), "ready" | "configured" | "status");
+                    }) && matches!(envelope.kind.as_str(), "ready" | "configured" | "status");
                 !is_completed_startup_reply
             });
             worker.inbound_mailbox_bytes = worker.inbound_mailbox.iter().map(Vec::len).sum();
