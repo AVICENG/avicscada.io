@@ -517,6 +517,13 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
   }
   thead.append(head); table.append(thead);
   const tbody=document.createElement("tbody");
+  if(objects.length===0) {
+    const tr=document.createElement("tr");
+    const td=document.createElement("td");
+    td.colSpan=6;
+    td.textContent="Device Object_List пуст — Niagara Learn не обнаружил объектов.";
+    tr.append(td);tbody.append(tr);
+  }
   for(const object of objects) {
     const objectType=object.object_type, objectInstance=object.object_instance;
     const matches=(rows,propertyId)=>rows.find(item=>
