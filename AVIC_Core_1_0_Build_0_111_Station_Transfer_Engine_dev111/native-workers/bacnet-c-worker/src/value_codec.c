@@ -8,7 +8,7 @@
 #include "bacnet/bacapp.h"
 #include "bacnet/bacstr.h"
 
-#define MAX_VALUE_BYTES 1024u
+#define MAX_VALUE_BYTES 4096u
 
 static void bytes_to_hex(const uint8_t *bytes, size_t length, char *out)
 {
