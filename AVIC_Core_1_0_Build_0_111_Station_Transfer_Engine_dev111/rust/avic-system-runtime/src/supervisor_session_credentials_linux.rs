@@ -35,7 +35,7 @@ use zeroize::Zeroize;
 /// Build the Runtime-side credential provider over the same ephemeral
 /// in-process store used by the Supervisor. Worker processes never receive
 /// the session secret and no session credential is written to disk.
-pub fn build_linux_station_control_credential_provider(
+fn build_linux_station_control_credential_provider(
     store: Arc<EphemeralStationControlSecretStore>,
 ) -> Arc<dyn StationControlCredentialProvider> {
     let store: Arc<dyn StationControlSecretStore> = store;
@@ -55,7 +55,7 @@ pub struct LinuxHostProvisioningConfig {
 /// Compose the signed Station Artifact resolver, ephemeral credential source,
 /// OS-verified Runtime handshake, UDS endpoint manager and the exact Station
 /// Runtime owner client into the production Host dependency bundle.
-pub fn build_linux_host_control_provisioning_deps(
+fn build_linux_host_control_provisioning_deps(
     config: LinuxHostProvisioningConfig,
     admission_authority: Box<dyn DriverAdmissionAuthority>,
     runtime_client: HostStationRuntimeControlAdapter,
@@ -212,19 +212,19 @@ pub fn station_control_credential_key_id(
 /// Ephemeral session credential lookup. It accepts only the key selector
 /// derived from the verified Worker scope and checks every identity field in
 /// the stored SessionContext before releasing any secret material.
-pub struct LinuxSupervisorSessionCredentialSource {
+struct LinuxSupervisorSessionCredentialSource {
     store: Arc<EphemeralStationControlSecretStore>,
 }
 
 impl LinuxSupervisorSessionCredentialSource {
-    pub fn new(store: Arc<EphemeralStationControlSecretStore>) -> Self {
+    fn new(store: Arc<EphemeralStationControlSecretStore>) -> Self {
         Self { store }
     }
 }
 
 /// Construct the complete Linux Supervisor-side mutual-authentication
 /// authority from the shared ephemeral session store and pinned Runtime peer.
-pub fn build_linux_supervisor_session_handshake_authority(
+fn build_linux_supervisor_session_handshake_authority(
     store: Arc<EphemeralStationControlSecretStore>,
     transport_config: LinuxStationRuntimeTransportConfig,
     lease_duration_ms: u64,
