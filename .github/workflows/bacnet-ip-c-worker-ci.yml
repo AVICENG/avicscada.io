@@ -192,25 +192,6 @@ jobs:
       - name: Build pinned BACnet/IP simulator
         if: runner.os == 'Linux'
         run: cmake --build build/bacnet-ip-simulator --target server --parallel 2
-      - name: Verify paged Learn through Rust Supervisor, C Worker and simulator
-        if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          simulator="$(find build/bacnet-ip-simulator -type f -name bacserv -perm -111 -print -quit)"
-          test -n "$simulator"
-          simulator="$(realpath "$simulator")"
-          test -x "$simulator"
-          interface_name="$(ip -o route get 1.1.1.1 | awk '{print $5; exit}')"
-          test -n "$interface_name"
-          export BACNET_IFACE="$interface_name"
-          echo "Running actual Rust Supervisor + C Worker Learn against 100+ BACnet objects"
-          echo "BACnet simulator: $simulator"
-          AVIC_BACNET_C_WORKER_PATH="$GITHUB_WORKSPACE/AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/build/bacnet-ip-worker/avic-bacnet-c-worker" \
-          AVIC_BACNET_SIMULATOR_PATH="$simulator" \
-          AVIC_BACNET_INTERFACE="$interface_name" \
-          AVIC_BACNET_MIN_OBJECTS=100 \
-            cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --test bacnet_point_learn_paging -- --ignored --nocapture
-
 
       - name: Make simulator reject oversized RPM groups for adaptive fallback test
         if: runner.os == 'Linux'
@@ -235,6 +216,26 @@ jobs:
             -DBACNET_BUILD_SERVER_MINI_APP=OFF -DBACNET_BUILD_SERVER_BASIC_APP=OFF \
             -DBACNET_BUILD_BACPOLL_APP=OFF -DBACNET_BUILD_BACDISCOVER_APP=OFF
           cmake --build build/bacnet-ip-simulator-limited-rpm --target server --parallel 2
+      - name: Verify paged Learn through Rust Supervisor, C Worker and simulator
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          simulator="$(find build/bacnet-ip-simulator -type f -name bacserv -perm -111 -print -quit)"
+          test -n "$simulator"
+          simulator="$(realpath "$simulator")"
+          test -x "$simulator"
+          interface_name="$(ip -o route get 1.1.1.1 | awk '{print $5; exit}')"
+          test -n "$interface_name"
+          export BACNET_IFACE="$interface_name"
+          echo "Running actual Rust Supervisor + C Worker Learn against 100+ BACnet objects"
+          echo "BACnet simulator: $simulator"
+          AVIC_BACNET_C_WORKER_PATH="$GITHUB_WORKSPACE/AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/build/bacnet-ip-worker/avic-bacnet-c-worker" \
+          AVIC_BACNET_SIMULATOR_PATH="$simulator" \
+          AVIC_BACNET_INTERFACE="$interface_name" \
+          AVIC_BACNET_MIN_OBJECTS=100 \
+            cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --test bacnet_point_learn_paging -- --ignored --nocapture
+
+
       - name: Set up Node.js for BACnet simulator harness
         if: runner.os == 'Linux'
         uses: actions/setup-node@v4
