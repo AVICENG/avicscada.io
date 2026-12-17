@@ -3593,6 +3593,140 @@ mod tests {
     use tempfile::{tempdir, TempDir};
     use tower::ServiceExt;
 
+    fn bacnet_import_candidate(array_index: Option<u32>) -> BacnetPointImportCandidate {
+        BacnetPointImportCandidate {
+            id: "space.temp".into(),
+            name: "Space Temperature".into(),
+            object_type: 0,
+            object_instance: 7,
+            property_id: 85,
+            array_index,
+            scalar: ScalarType::F64,
+            dimension: UnitDimension::Temperature,
+            unit_code: "degC".into(),
+        }
+    }
+
+    #[test]
+    fn bacnet_import_requires_a_successfully_read_property() {
+        let candidate = bacnet_import_candidate(None);
+        let discovered = serde_json::json!({
+            "object_type": 0,
+            "object_instance": 7,
+            "properties": [{
+                "property_id": 85,
+                "status": "success",
+                "property_metadata": {"is_array": false}
+            }]
+        });
+        assert!(validate_bacnet_import_property(&candidate, &discovered, None).is_ok());
+
+        let unreadable = serde_json::json!({
+            "object_type": 0,
+            "object_instance": 7,
+            "properties": [{
+                "property_id": 85,
+                "status": "read_error",
+                "property_metadata": {"is_array": false}
+            }]
+        });
+        assert!(validate_bacnet_import_property(&candidate, &unreadable, None).is_err());
+
+        let missing = serde_json::json!({
+            "object_type": 0,
+            "object_instance": 7,
+            "properties": [{
+                "property_id": 111,
+                "status": "success",
+                "property_metadata": {"is_array": false}
+            }]
+        });
+        assert!(validate_bacnet_import_property(&candidate, &missing, None).is_err());
+    }
+
+    #[test]
+    fn bacnet_import_rejects_property_from_another_object() {
+        let candidate = bacnet_import_candidate(None);
+        let discovered = serde_json::json!({
+            "object_type": 0,
+            "object_instance": 8,
+            "properties": [{
+                "property_id": 85,
+                "status": "success",
+                "property_metadata": {"is_array": false}
+            }]
+        });
+        assert!(validate_bacnet_import_property(&candidate, &discovered, None).is_err());
+    }
+
+    #[test]
+    fn bacnet_import_requires_the_selected_array_element_to_be_readable() {
+        let candidate = bacnet_import_candidate(Some(2));
+        let discovered = serde_json::json!({
+            "object_type": 0,
+            "object_instance": 7,
+            "properties": [{
+                "property_id": 85,
+                "status": "success",
+                "property_metadata": {"is_array": true}
+            }]
+        });
+        let readable = serde_json::json!({
+            "property_id": 85,
+            "element_count": 3,
+            "elements": [
+                {"array_index": 1, "status": "success"},
+                {"array_index": 2, "status": "success"},
+                {"array_index": 3, "status": "success"}
+            ]
+        });
+        assert!(
+            validate_bacnet_import_property(&candidate, &discovered, Some(&readable)).is_ok()
+        );
+
+        let unreadable = serde_json::json!({
+            "property_id": 85,
+            "element_count": 3,
+            "elements": [
+                {"array_index": 1, "status": "success"},
+                {"array_index": 2, "status": "read_error"},
+                {"array_index": 3, "status": "success"}
+            ]
+        });
+        assert!(
+            validate_bacnet_import_property(&candidate, &discovered, Some(&unreadable)).is_err()
+        );
+
+        let out_of_range = serde_json::json!({
+            "property_id": 85,
+            "element_count": 1,
+            "elements": [{"array_index": 1, "status": "success"}]
+        });
+        assert!(
+            validate_bacnet_import_property(&candidate, &discovered, Some(&out_of_range)).is_err()
+        );
+    }
+
+    #[test]
+    fn bacnet_import_accepts_array_index_zero_as_length_read() {
+        let candidate = bacnet_import_candidate(Some(0));
+        let discovered = serde_json::json!({
+            "object_type": 0,
+            "object_instance": 7,
+            "properties": [{
+                "property_id": 85,
+                "status": "success",
+                "property_metadata": {"is_array": true}
+            }]
+        });
+        let array = serde_json::json!({
+            "property_id": 85,
+            "element_count": 3,
+            "elements": []
+        });
+        assert!(validate_bacnet_import_property(&candidate, &discovered, Some(&array)).is_ok());
+    }
+
     fn fixture_router() -> (Router, TempDir) {
         fixture_router_with_supervisors(SupervisorWorkerRegistry::new())
     }
