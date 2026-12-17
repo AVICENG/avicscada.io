@@ -265,7 +265,7 @@ static size_t append_exception_calendar_date(uint8_t *raw, size_t offset,
     BACNET_SPECIAL_EVENT event = { 0 };
     event.periodTag = BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_ENTRY;
     event.period.calendarEntry.tag = BACNET_CALENDAR_DATE;
-    event.period.calendarEntry.type.Date.year = 126u;
+    event.period.calendarEntry.type.Date.year = 2026u;
     event.period.calendarEntry.type.Date.month = 12u;
     event.period.calendarEntry.type.Date.day = 17u;
     event.period.calendarEntry.type.Date.wday = 4u;
@@ -321,7 +321,7 @@ static void test_exception_schedule_calendar_period_and_priority(void)
         "calendar_entry") == 0);
     assert(json_integer_value(json_object_get(first, "priority")) == 8);
     json_t *date = json_object_get(json_object_get(first, "period"), "date");
-    assert(json_integer_value(json_object_get(date, "year")) == 126);
+    assert(json_integer_value(json_object_get(date, "year")) == 2026);
     assert(json_integer_value(json_object_get(date, "month")) == 12);
     assert(json_integer_value(json_object_get(date, "day")) == 17);
 
@@ -353,7 +353,7 @@ static void test_calendar_date_list_choices(void)
     BACNET_CALENDAR_ENTRY entry = { 0 };
 
     entry.tag = BACNET_CALENDAR_DATE;
-    entry.type.Date.year = 126u;
+    entry.type.Date.year = 2026u;
     entry.type.Date.month = 12u;
     entry.type.Date.day = 17u;
     entry.type.Date.wday = 4u;
@@ -363,11 +363,11 @@ static void test_calendar_date_list_choices(void)
 
     memset(&entry, 0, sizeof(entry));
     entry.tag = BACNET_CALENDAR_DATE_RANGE;
-    entry.type.DateRange.startdate.year = 126u;
+    entry.type.DateRange.startdate.year = 2026u;
     entry.type.DateRange.startdate.month = 1u;
     entry.type.DateRange.startdate.day = 1u;
     entry.type.DateRange.startdate.wday = 4u;
-    entry.type.DateRange.enddate.year = 126u;
+    entry.type.DateRange.enddate.year = 2026u;
     entry.type.DateRange.enddate.month = 12u;
     entry.type.DateRange.enddate.day = 31u;
     entry.type.DateRange.enddate.wday = 4u;
@@ -401,8 +401,8 @@ static void test_calendar_date_list_choices(void)
 static void test_effective_period_application_date_range(void)
 {
     uint8_t raw[16];
-    BACNET_DATE start = { 126u, 1u, 1u, 4u };
-    BACNET_DATE end = { 126u, 12u, 31u, 4u };
+    BACNET_DATE start = { 2026u, 1u, 1u, 4u };
+    BACNET_DATE end = { 2026u, 12u, 31u, 4u };
     int start_length = bacnet_date_application_encode(raw, sizeof(raw), &start);
     assert(start_length > 0);
     int end_length = bacnet_date_application_encode(
