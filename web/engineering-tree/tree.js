@@ -993,7 +993,7 @@ function addBacnetScheduleImportView(managerNode,host,entry) {
       for(const value of [
         calendar.object_type,
         calendar.instance,
-        (calendar.date_list?.entries||[]).map(entry=>JSON.stringify(entry)).join(" · ")
+        (calendar.entries||[]).map(entry=>JSON.stringify(entry)).join(" · ")
       ]) {
         const td=document.createElement("td");td.textContent=String(value??"—");tr.append(td);
       }
