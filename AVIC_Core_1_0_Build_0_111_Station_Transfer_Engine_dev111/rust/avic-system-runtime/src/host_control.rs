@@ -3673,6 +3673,14 @@ mod tests {
                 ..
             }
         ));
+        let mut single_object_page = learn.clone();
+        single_object_page["payload"]["limit"] = Value::from(1);
+        assert!(HostControlRequest::parse(&serde_json::to_vec(&single_object_page).unwrap()).is_ok());
+
+        let mut zero_limit_page = learn.clone();
+        zero_limit_page["payload"]["limit"] = Value::from(0);
+        assert!(HostControlRequest::parse(&serde_json::to_vec(&zero_limit_page).unwrap()).is_err());
+
         let mut oversized_page = learn.clone();
         oversized_page["payload"]["limit"] = Value::from(41);
         assert!(HostControlRequest::parse(&serde_json::to_vec(&oversized_page).unwrap()).is_err());
