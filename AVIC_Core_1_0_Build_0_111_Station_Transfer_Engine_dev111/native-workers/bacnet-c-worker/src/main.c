@@ -802,7 +802,8 @@ static unsigned adaptive_rpm_group_size(
     unsigned property_count = object_name_only ? 1u : 2u;
     unsigned fallback_average = property_count * 12u;
     uint64_t average = completed_objects > 0u
-        ? (rpm_last_response_data_bytes + completed_objects - 1u) / completed_objects
+        ? rpm_last_response_data_bytes / completed_objects
+            + (rpm_last_response_data_bytes % completed_objects != 0u)
         : fallback_average;
     if (average < fallback_average) average = fallback_average;
     /* Niagara's next-group estimate reserves roughly 3x the observed average
