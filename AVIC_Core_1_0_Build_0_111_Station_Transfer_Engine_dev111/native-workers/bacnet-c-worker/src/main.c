@@ -45,7 +45,7 @@
 #include "bacnet/datalink/dlenv.h"
 
 #define MAX_FRAME (1024u * 1024u)
-#define MAX_VALUE_BYTES 1024u
+#define MAX_VALUE_BYTES 4096u
 
 /* Protocol deadlines use a monotonic clock, never loop-count estimates or wall time. */
 static int monotonic_milliseconds(uint64_t *value) {
