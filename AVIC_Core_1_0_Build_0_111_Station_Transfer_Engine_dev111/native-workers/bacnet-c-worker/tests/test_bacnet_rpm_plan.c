@@ -18,7 +18,7 @@ int main(void)
     CHECK(plan.initial_group_size == 0u);
 
     CHECK(avic_bacnet_rpm_plan_create(true, true, 1476u, 1476u, &plan));
-    CHECK(plan.mode == AVIC_BACNET_RPM_SEGMENTED_SINGLE_THEN_GROUPED);
+    CHECK(plan.mode == AVIC_BACNET_RPM_UNSEGMENTED_SINGLE_THEN_GROUPED);
     CHECK(plan.negotiated_max_apdu == 1476u);
     CHECK(plan.initial_group_size == 29u);
 
