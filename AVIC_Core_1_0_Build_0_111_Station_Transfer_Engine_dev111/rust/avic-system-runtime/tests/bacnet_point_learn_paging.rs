@@ -320,7 +320,7 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
         .expect("test simulator did not expose the configured BACnet object count");
 
     let expect_long_description =
-        std::env::var("AVIC_BACNET_EXPECT_LONG_DESCRIPTION").as_deref() == Ok("1");
+        matches!(std::env::var("AVIC_BACNET_EXPECT_LONG_DESCRIPTION").as_deref(), Ok("1"));
     let mut offset = 0u64;
     let mut page_size = PAGE_SIZE;
     let mut oversized_retries = 0usize;
@@ -438,8 +438,11 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
                 && object_type == 0
                 && (1000..1120).contains(&object_instance)
             {
+                let expected_description = "D".repeat(1200);
                 assert!(
-                    description_property.to_string().contains(&"D".repeat(1200)),
+                    description_property
+                        .to_string()
+                        .contains(expected_description.as_str()),
                     "long Description fixture was truncated or not returned for object {object_instance}"
                 );
             }
