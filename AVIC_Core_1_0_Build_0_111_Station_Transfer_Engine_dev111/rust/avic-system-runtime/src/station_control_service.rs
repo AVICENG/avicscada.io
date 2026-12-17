@@ -1428,9 +1428,9 @@ fn pump_due_bacnet_polls(
 
 fn run_due_fbd_scan(runtime: &mut StationRuntime) {
     let now = Instant::now();
-    if !runtime
+    if runtime
         .next_fbd_deadline()
-        .is_some_and(|deadline| deadline <= now)
+        .is_none_or(|deadline| deadline > now)
     {
         return;
     }
