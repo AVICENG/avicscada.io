@@ -143,7 +143,9 @@ static json_t *decode_daily_schedule(
             raw + offset, (size_t)value_length);
         json_t *canonical_value = NULL;
         if (typed_value) {
-            if (schedule_kind == AVIC_BACNET_SCHEDULE_KIND_BOOLEAN &&
+            if (decoded.tag == BACNET_APPLICATION_TAG_NULL) {
+                canonical_value = json_null();
+            } else if (schedule_kind == AVIC_BACNET_SCHEDULE_KIND_BOOLEAN &&
                 decoded.tag == BACNET_APPLICATION_TAG_ENUMERATED) {
                 canonical_value = json_boolean(decoded.type.Enumerated != 0u);
             } else {
