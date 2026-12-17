@@ -4517,6 +4517,190 @@ mod tests {
         );
     }
 
+
+    #[cfg(unix)]
+    struct FakeBacnetTimeHistoryHostClient {
+        requests: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    }
+
+    #[cfg(unix)]
+    impl HostControlRequestClient for FakeBacnetTimeHistoryHostClient {
+        fn request(&self, body: Vec<u8>, _timeout: Duration) -> io::Result<Vec<u8>> {
+            let request: serde_json::Value = serde_json::from_slice(&body)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            let request_id = request
+                .get("request_id")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing request_id"))?;
+            if request.get("operation").and_then(serde_json::Value::as_str)
+                != Some("read_bacnet_history")
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "time-range import must not request sequence metadata",
+                ));
+            }
+            let payload = request
+                .get("payload")
+                .and_then(serde_json::Value::as_object)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing payload"))?;
+            if payload.get("range_mode").and_then(serde_json::Value::as_str) != Some("time") {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "expected RR_BY_TIME",
+                ));
+            }
+
+            let mut requests = self.requests.lock().unwrap();
+            requests.push(request.clone());
+            let page = requests.len();
+            let (first_sequence, first_second, more_items, includes_last_item) = match page {
+                1 => (10u32, 10u32, true, false),
+                2 => (12u32, 12u32, false, true),
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "unexpected extra history page",
+                    ))
+                }
+            };
+            drop(requests);
+
+            let timestamp = |second| {
+                serde_json::json!({
+                    "year": 2026, "month": 12, "day": 16, "weekday": 3,
+                    "hour": 8, "minute": 0, "second": second, "hundredths": 0
+                })
+            };
+            let records = (0..2u32)
+                .map(|offset| {
+                    let sequence = first_sequence + offset;
+                    serde_json::json!({
+                        "sequence": sequence,
+                        "datum_tag": 0,
+                        "status_flags": 0,
+                        "timestamp": timestamp(first_second + offset),
+                        "value": {"value_type": "real", "value": 20.0 + f64::from(sequence) / 100.0}
+                    })
+                })
+                .collect::<Vec<_>>();
+            let worker_result = serde_json::json!({
+                "object_type": 20,
+                "object_instance": 7,
+                "first_sequence": first_sequence,
+                "item_count": records.len(),
+                "records": records,
+                "more_items": more_items,
+                "includes_last_item": includes_last_item
+            });
+            serde_json::to_vec(&serde_json::json!({
+                "contract": HOST_CONTROL_CONTRACT,
+                "version": HOST_CONTROL_MUTATION_VERSION,
+                "request_id": request_id,
+                "ok": true,
+                "result": {
+                    "worker_id": "bacnet-history-worker",
+                    "runtime_generation": 41,
+                    "result": worker_result
+                }
+            }))
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bacnet_history_import_continues_multiple_rr_by_time_pages() {
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let supervisors = SupervisorWorkerRegistry::new();
+        supervisors
+            .register(
+                SupervisorStationKey {
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    station_id: "station-a".into(),
+                },
+                "host-a",
+                std::sync::Arc::new(FakeBacnetTimeHistoryHostClient {
+                    requests: requests.clone(),
+                }),
+            )
+            .unwrap();
+        let (app, _root) = fixture_router_with_protocol(supervisors, "bacnet");
+        let principal = EngineeringPrincipal::new_scoped(
+            "history-engineer",
+            [DRIVER_CONFIGURE_SCOPE.to_owned()],
+            ["host-a".to_owned()],
+            ["site-a".to_owned()],
+            [("site-a".to_owned(), "station-a".to_owned())],
+        );
+        let initial_reference_time = serde_json::json!({
+            "year": 2026, "month": 12, "day": 16,
+            "hour": 8, "minute": 0, "second": 0, "hundredths": 0
+        });
+        let body = serde_json::json!({
+            "device_instance": 1234,
+            "object_type": 20,
+            "object_instance": 7,
+            "first_sequence": 1,
+            "count": 2,
+            "range_mode": "time",
+            "reference_time": initial_reference_time
+        });
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-bacnet/history/read-range")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let payload = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "RR_BY_TIME import response: {}",
+            String::from_utf8_lossy(&payload)
+        );
+        let result: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(result["history_import"]["active_range_mode"], "time");
+        assert_eq!(result["history_import"]["pages_read"], 2);
+        assert_eq!(result["history_import"]["has_more_pages"], false);
+        assert_eq!(result["history_import"]["next_first_sequence"], 14);
+        assert_eq!(
+            result["history_import"]["next_reference_time"],
+            serde_json::json!({
+                "year": 2026, "month": 12, "day": 16,
+                "hour": 8, "minute": 0, "second": 13, "hundredths": 0
+            })
+        );
+        assert_eq!(result["archive"]["appended_records"], 4);
+        assert_eq!(result["archive"]["total_records"], 4);
+
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(
+            requests[0]["payload"]["first_sequence"],
+            1,
+            "first RR_BY_TIME request keeps the caller's initial cursor"
+        );
+        assert_eq!(requests[0]["payload"]["reference_time"], initial_reference_time);
+        assert_eq!(requests[1]["payload"]["first_sequence"], 12);
+        assert_eq!(
+            requests[1]["payload"]["reference_time"],
+            serde_json::json!({
+                "year": 2026, "month": 12, "day": 16,
+                "hour": 8, "minute": 0, "second": 11, "hundredths": 0
+            }),
+            "continuation must anchor to the last timestamp returned by page one"
+        );
+    }
+
     fn authorized(router: Router) -> Router {
         let principal = EngineeringPrincipal::new(
             "test-engineer",
