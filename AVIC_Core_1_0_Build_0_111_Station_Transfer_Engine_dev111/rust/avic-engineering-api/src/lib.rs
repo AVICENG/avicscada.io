@@ -1259,8 +1259,8 @@ async fn import_bacnet_points(
             }
         }
         let learned = request_supervisor_bacnet_point_command(
-            supervisor_client,
-            installation_id,
+            supervisor_client.clone(),
+            installation_id.clone(),
             project_id.clone(),
             station_id.clone(),
             driver_id.clone(),
