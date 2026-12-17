@@ -2011,7 +2011,12 @@ fn bacnet_learn_property_record_matches(
     expected_property_id: u64,
 ) -> bool {
     let status = record.get("status").and_then(Value::as_str);
-    record.get("object") == Some(object)
+    let record_object = record.get("object");
+    let object_identity_matches = record_object.is_some_and(|record_object| {
+        record_object.get("object_type") == object.get("object_type")
+            && record_object.get("object_instance") == object.get("object_instance")
+    });
+    object_identity_matches
         && record.get("property_id").and_then(Value::as_u64) == Some(expected_property_id)
         && matches!(status, Some("success" | "read_error"))
         && (status == Some("read_error")
