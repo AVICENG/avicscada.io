@@ -12,6 +12,7 @@ use crate::host_control::{RuntimeHandshakeAttestation, SessionHandshakeAuthority
 use crate::ipc::WorkerScope;
 use crate::session_auth::{SessionContext, SessionReplayGuard, VerifiedSession};
 use crate::worker_registry::PreparedWorkerInstance;
+use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroize;
@@ -69,6 +70,10 @@ pub trait SupervisorSessionCredentialSource: Send + Sync {
         runtime_epoch: u64,
         process_identity: &ProcessIdentity,
     ) -> Result<SupervisorSessionCredential, &'static str>;
+
+    fn revoke(&self, _key_id: &str) -> Result<(), &'static str> {
+        Ok(())
+    }
 }
 
 /// Verifies that the measured process identity still refers to the live Worker
@@ -134,6 +139,7 @@ pub struct SupervisorSessionHandshakeAuthority {
     identity: Arc<dyn LiveWorkerIdentityVerifier>,
     transport: Arc<dyn StationRuntimeTransportConnector>,
     replay_guard: Mutex<SessionReplayGuard>,
+    active_credentials: Mutex<BTreeMap<String, String>>,
     lease_duration_ms: u64,
 }
 
@@ -154,6 +160,7 @@ impl SupervisorSessionHandshakeAuthority {
             identity,
             transport,
             replay_guard: Mutex::new(replay_guard),
+            active_credentials: Mutex::new(BTreeMap::new()),
             lease_duration_ms,
         })
     }
@@ -274,10 +281,34 @@ impl SessionHandshakeAuthority for SupervisorSessionHandshakeAuthority {
             protocol_version: context.protocol_version,
             lease_duration_ms: self.lease_duration_ms,
         };
+        let worker_id = context.worker_id.clone();
+        let key_id = credential.key_id.clone();
+        let mut active = self
+            .active_credentials
+            .lock()
+            .map_err(|_| "supervisor_handshake_credential_registry_poisoned")?;
+        if let Some(previous) = active.get(&worker_id) {
+            if previous != &key_id {
+                self.credentials.revoke(previous)?;
+            }
+        }
+        active.insert(worker_id, key_id);
         Ok(RuntimeHandshakeAttestation {
             descriptor,
             verified_session,
         })
+    }
+
+    fn revoke_worker_credentials(&self, worker_id: &str) -> Result<(), &'static str> {
+        let key_id = self
+            .active_credentials
+            .lock()
+            .map_err(|_| "supervisor_handshake_credential_registry_poisoned")?
+            .remove(worker_id);
+        if let Some(key_id) = key_id {
+            self.credentials.revoke(&key_id)?;
+        }
+        Ok(())
     }
 }
 
