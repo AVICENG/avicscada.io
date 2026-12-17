@@ -143,9 +143,34 @@ jobs:
             -DBACNET_BUILD_SERVER_MINI_APP=OFF -DBACNET_BUILD_SERVER_BASIC_APP=OFF \
             -DBACNET_BUILD_BACPOLL_APP=OFF -DBACNET_BUILD_BACDISCOVER_APP=OFF
 
+
+      - name: Expand pinned BACnet simulator to 120 Learn test objects
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          server_src="build/bacnet-ip-worker/_deps/bacnet_stack-src/apps/server/main.c"
+          test -f "$server_src"
+          grep -q '#include "bacnet/basic/object/device.h"' "$server_src"
+          sed -i '/#include "bacnet\/basic\/object\/device.h"/a #include "bacnet/basic/object/ai.h"' "$server_src"
+          perl -0pi -e 's/static const char \*BACnet_Version = BACNET_VERSION_TEXT;/static const char *BACnet_Version = BACNET_VERSION_TEXT;\nstatic char AVIC_Learn_Test_Object_Names[120][32];/' "$server_src"
+          perl -0pi -e 's/Device_Init\(NULL\);/Device_Init(NULL);\n    for (i = 0; i < 120; ++i) {\n        uint32_t instance = 1000u + (uint32_t)i;\n        if (!Analog_Input_Create(instance)) {\n            fprintf(stderr, "Unable to create AVIC Learn fixture Analog Input %u\\n", (unsigned)instance);\n            exit(EXIT_FAILURE);\n        }\n        (void)snprintf(AVIC_Learn_Test_Object_Names[i], sizeof(AVIC_Learn_Test_Object_Names[i]), "AVIC Learn %03u", (unsigned)i);\n        if (!Analog_Input_Name_Set(instance, AVIC_Learn_Test_Object_Names[i])) {\n            fprintf(stderr, "Unable to name AVIC Learn fixture Analog Input %u\\n", (unsigned)instance);\n            exit(EXIT_FAILURE);\n        }\n        Analog_Input_Present_Value_Set(instance, (float)i);\n    }/' "$server_src"
       - name: Build pinned BACnet/IP simulator
         if: runner.os == 'Linux'
         run: cmake --build build/bacnet-ip-simulator --target server --parallel 2
+      - name: Verify paged Learn through Rust Supervisor, C Worker and simulator
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          simulator="$(find build/bacnet-ip-simulator -type f -name bacserv -perm -111 -print -quit)"
+          test -n "$simulator"
+          interface_name="$(ip -o route get 1.1.1.1 | awk '{print $5; exit}')"
+          test -n "$interface_name"
+          export BACNET_IFACE="$interface_name"
+          AVIC_BACNET_C_WORKER_PATH="$GITHUB_WORKSPACE/AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/build/bacnet-ip-worker/avic-bacnet-c-worker" \
+          AVIC_BACNET_SIMULATOR_PATH="$GITHUB_WORKSPACE/$simulator" \
+          AVIC_BACNET_INTERFACE="$interface_name" \
+            cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --test bacnet_point_learn_paging -- --nocapture
+
 
       - name: Set up Node.js for BACnet simulator harness
         if: runner.os == 'Linux'
