@@ -6029,7 +6029,15 @@ pub(crate) mod provisioning_fault_injection_tests {
             executable_sha256: "ab".repeat(32),
         };
         assert_eq!(
-            attest_ready_session_checked(&authority, &scope, &prepared, "artifact-fi", 0, &valid_identity).err(),
+            attest_ready_session_checked(
+                &authority,
+                &scope,
+                &prepared,
+                "artifact-fi",
+                0,
+                &valid_identity
+            )
+            .err(),
             Some("handshake_runtime_epoch_invalid")
         );
 
@@ -6039,7 +6047,15 @@ pub(crate) mod provisioning_fault_injection_tests {
             executable_sha256: "ab".repeat(32),
         };
         assert_eq!(
-            attest_ready_session_checked(&authority, &scope, &prepared, "artifact-fi", 9, &invalid_identity).err(),
+            attest_ready_session_checked(
+                &authority,
+                &scope,
+                &prepared,
+                "artifact-fi",
+                9,
+                &invalid_identity
+            )
+            .err(),
             Some("handshake_process_identity_invalid")
         );
 
@@ -6049,8 +6065,15 @@ pub(crate) mod provisioning_fault_injection_tests {
             executable_sha256: "ab".repeat(32),
         };
         assert_eq!(
-            attest_ready_session_checked(&authority, &scope, &prepared, "artifact-fi", 9, &invalid_start_token)
-                .err(),
+            attest_ready_session_checked(
+                &authority,
+                &scope,
+                &prepared,
+                "artifact-fi",
+                9,
+                &invalid_start_token
+            )
+            .err(),
             Some("handshake_process_identity_invalid")
         );
 
@@ -6060,7 +6083,15 @@ pub(crate) mod provisioning_fault_injection_tests {
             executable_sha256: "xyz".into(),
         };
         assert_eq!(
-            attest_ready_session_checked(&authority, &scope, &prepared, "artifact-fi", 9, &invalid_digest).err(),
+            attest_ready_session_checked(
+                &authority,
+                &scope,
+                &prepared,
+                "artifact-fi",
+                9,
+                &invalid_digest
+            )
+            .err(),
             Some("handshake_process_identity_invalid")
         );
     }
