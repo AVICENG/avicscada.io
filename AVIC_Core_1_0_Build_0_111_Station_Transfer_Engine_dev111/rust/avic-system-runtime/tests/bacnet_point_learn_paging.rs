@@ -319,8 +319,10 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
         .filter(|count| *count >= minimum_objects && *count <= 4096)
         .expect("test simulator did not expose the configured BACnet object count");
 
-    let expect_long_description =
-        matches!(std::env::var("AVIC_BACNET_EXPECT_LONG_DESCRIPTION").as_deref(), Ok("1"));
+    let expect_long_description = matches!(
+        std::env::var("AVIC_BACNET_EXPECT_LONG_DESCRIPTION").as_deref(),
+        Ok("1")
+    );
     let mut offset = 0u64;
     let mut page_size = PAGE_SIZE;
     let mut oversized_retries = 0usize;
