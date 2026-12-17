@@ -851,22 +851,28 @@ function addBacnetScheduleImportView(managerNode,host,entry) {
   const table=document.createElement("table");
   table.className="data-table";
   const head=document.createElement("thead"),header=document.createElement("tr");
-  for(const label of ["Object Instance","Type","Present Value","Weekly Days","Exceptions","Calendars","Status"]) {
+  for(const label of ["Object Instance","Type","Present Value","Default","Status Flags","Weekly Days","Exceptions","Calendars","Effective Period","Status"]) {
     const th=document.createElement("th");th.textContent=label;header.append(th);
   }
   head.append(header);table.append(head);
   const body=document.createElement("tbody");
   for(const schedule of schedules) {
     const tr=document.createElement("tr");
-    const typed=schedule.present_value?.value;
-    const present=typed?String(typed.kind)+": "+String(typed.value):"null";
+    const formatTyped=value=>value?.value
+      ?String(value.value.kind)+": "+String(value.value.value)
+      :"—";
     const values=[
       schedule.object_instance,
       schedule.schedule_kind,
-      present,
+      formatTyped(schedule.present_value),
+      formatTyped(schedule.schedule_default),
+      schedule.status_flags?.value_type||"—",
       schedule.weekly_schedule?.length||0,
       schedule.exception_schedule?.length||0,
       schedule.calendars?.length||0,
+      schedule.effective_period
+        ?JSON.stringify(schedule.effective_period)
+        :"—",
       schedule.complete?"Complete":("Partial · "+String(schedule.warnings?.length||0)+" warning(s)")
     ];
     for(const value of values) {
@@ -875,6 +881,70 @@ function addBacnetScheduleImportView(managerNode,host,entry) {
     body.append(tr);
   }
   table.append(body);host.append(table);
+
+  const weeklyTitle=document.createElement("h3");
+  weeklyTitle.className="section-title";
+  weeklyTitle.textContent="Weekly Schedule · Time Values";
+  host.append(weeklyTitle);
+  const weeklyTable=document.createElement("table");
+  weeklyTable.className="data-table";
+  const weeklyHead=document.createElement("thead"),weeklyHeader=document.createElement("tr");
+  for(const label of ["Object Instance","Day","Time","Value"]) {
+    const th=document.createElement("th");th.textContent=label;weeklyHeader.append(th);
+  }
+  weeklyHead.append(weeklyHeader);weeklyTable.append(weeklyHead);
+  const weeklyBody=document.createElement("tbody");
+  const dayNames=["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
+  for(const schedule of schedules) {
+    for(const day of schedule.weekly_schedule||[]) {
+      for(const item of day.time_values||[]) {
+        const tr=document.createElement("tr");
+        const time=item.time?.unspecified
+          ?"Unspecified"
+          :[item.time?.hour,item.time?.minute,item.time?.second]
+            .map(value=>String(value??0).padStart(2,"0")).join(":");
+        const value=item.value
+          ?String(item.value.kind)+": "+String(item.value.value)
+          :"—";
+        for(const cell of [schedule.object_instance,dayNames[(day.day_index||1)-1]||day.day_index,time,value]) {
+          const td=document.createElement("td");td.textContent=String(cell);tr.append(td);
+        }
+        weeklyBody.append(tr);
+      }
+    }
+  }
+  weeklyTable.append(weeklyBody);host.append(weeklyTable);
+
+  const exceptionTitle=document.createElement("h3");
+  exceptionTitle.className="section-title";
+  exceptionTitle.textContent="Exception Schedule · Special Events";
+  host.append(exceptionTitle);
+  const exceptionTable=document.createElement("table");
+  exceptionTable.className="data-table";
+  const exceptionHead=document.createElement("thead"),exceptionHeader=document.createElement("tr");
+  for(const label of ["Object Instance","Priority","Period","Time Values"]) {
+    const th=document.createElement("th");th.textContent=label;exceptionHeader.append(th);
+  }
+  exceptionHead.append(exceptionHeader);exceptionTable.append(exceptionHead);
+  const exceptionBody=document.createElement("tbody");
+  for(const schedule of schedules) {
+    for(const event of schedule.exception_schedule||[]) {
+      const tr=document.createElement("tr");
+      const period=event.period?.kind==="calendar_reference"
+        ?"Calendar "+String(event.period.instance)
+        :JSON.stringify(event.period);
+      const values=[schedule.object_instance,event.priority,period,(event.time_values||[]).map(item=>{
+        const time=item.time?.unspecified?"Unspecified":[item.time?.hour,item.time?.minute,item.time?.second]
+          .map(value=>String(value??0).padStart(2,"0")).join(":");
+        return time+" = "+(item.value?String(item.value.kind)+": "+String(item.value.value):"—");
+      }).join(" · ")];
+      for(const value of values) {
+        const td=document.createElement("td");td.textContent=String(value??"—");tr.append(td);
+      }
+      exceptionBody.append(tr);
+    }
+  }
+  exceptionTable.append(exceptionBody);host.append(exceptionTable);
 
   const calendarMap=new Map();
   for(const schedule of schedules) {
@@ -905,7 +975,7 @@ function addBacnetScheduleImportView(managerNode,host,entry) {
       for(const value of [
         calendar.object_type,
         calendar.instance,
-        (calendar.entries||[]).map(entry=>JSON.stringify(entry)).join(" · ")
+        (calendar.date_list?.entries||[]).map(entry=>JSON.stringify(entry)).join(" · ")
       ]) {
         const td=document.createElement("td");td.textContent=String(value??"—");tr.append(td);
       }
