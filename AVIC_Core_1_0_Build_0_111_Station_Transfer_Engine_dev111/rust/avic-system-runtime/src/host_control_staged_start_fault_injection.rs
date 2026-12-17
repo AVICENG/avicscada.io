@@ -159,6 +159,7 @@ impl SessionHandshakeAuthority for Dev568HandshakeAuthority {
         &self,
         scope: &WorkerScope,
         prepared: &PreparedWorkerInstance,
+        artifact_id: &str,
         runtime_epoch: u64,
         _process_identity: &ProcessIdentity,
     ) -> Result<RuntimeHandshakeAttestation, &'static str> {
@@ -168,7 +169,7 @@ impl SessionHandshakeAuthority for Dev568HandshakeAuthority {
             station_id: scope.station_id.clone(),
             worker_id: scope.worker_id.clone(),
             driver_instance_id: scope.driver_instance_id.clone(),
-            artifact_id: "artifact-dev568".into(),
+            artifact_id: artifact_id.to_owned(),
             generation: prepared.artifact_generation,
             epoch: runtime_epoch,
             session_id: format!("session-dev568-{runtime_epoch}"),
