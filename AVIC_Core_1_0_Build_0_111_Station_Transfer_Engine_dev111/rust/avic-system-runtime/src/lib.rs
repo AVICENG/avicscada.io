@@ -459,6 +459,8 @@ struct ManagedWorker {
     outbound_sequence: u64,
     outstanding_requests: BTreeMap<String, Instant>,
     initialize_correlation_id: Option<String>,
+    /// Correlations of startup replies already validated by the lifecycle state machine.
+    completed_startup_correlations: BTreeSet<String>,
     pending_stop_ack: Option<StopAckExpectation>,
     startup_phase: StartupPhase,
     /// READY is a provisioning barrier until Host resumes configure/start.
@@ -507,6 +509,7 @@ impl ManagedWorker {
             outbound_sequence: 0,
             outstanding_requests: BTreeMap::new(),
             initialize_correlation_id: None,
+            completed_startup_correlations: BTreeSet::new(),
             pending_stop_ack: None,
             startup_phase: if startup_enabled {
                 StartupPhase::NeedInitialize
@@ -581,6 +584,11 @@ impl ManagedWorker {
         }
 
         let is_stop_ack = envelope.kind == "stop_ack";
+        let startup_ack_correlation = (!is_stop_ack
+            && self.startup_phase != StartupPhase::Complete
+            && matches!(envelope.kind.as_str(), "ready" | "configured" | "status"))
+            .then(|| envelope.correlation_id.clone())
+            .flatten();
         if is_stop_ack {
             let expected = self
                 .pending_stop_ack
@@ -734,6 +742,9 @@ impl ManagedWorker {
                 return Err(SupervisorError::Ipc(
                     "unsolicited or stale heartbeat ACK".to_owned(),
                 ));
+            }
+            if let Some(startup_ack) = startup_ack_correlation {
+                self.completed_startup_correlations.insert(startup_ack);
             }
             self.outstanding_requests.remove(correlation_id);
         } else if envelope.kind == "heartbeat_ack" {
@@ -2625,31 +2636,22 @@ impl WorkerSupervisor {
             SupervisorError::Ipc(format!("Worker command serialization failed: {error}"))
         })?;
         self.send_frame_with_timeout(id, &body, timeout)?;
-        // Startup acknowledgements are validated by the sole inbound dispatcher,
-        // which also places accepted frames in the consumer mailbox. The final
-        // RUNNING status therefore remains queued after the handshake completes.
-        // Retire only that exact, already-validated START acknowledgement before
-        // awaiting a new command; never discard an unrelated or uncorrelated frame.
-        if let Some(startup_ack_id) = self.workers.get(id).and_then(|worker| {
-            (worker.startup_phase == StartupPhase::Complete)
-                .then(|| worker.startup_correlation_id.clone())
-                .flatten()
-        }) {
-            let worker = self
-                .workers
-                .get_mut(id)
-                .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+        // The lifecycle dispatcher validates startup replies before commands run.
+        // Its mailbox can still contain those already-consumed replies, so drain
+        // only exact correlations accepted by that state machine.
+        if let Some(worker) = self.workers.get_mut(id) {
             worker.inbound_mailbox.retain(|frame| {
                 let Ok(envelope) = IpcEnvelope::parse(frame) else {
                     return true;
                 };
-                !(envelope.correlation_id.as_deref() == Some(startup_ack_id.as_str())
-                    && envelope.kind == "status"
-                    && envelope
-                        .payload
-                        .get("state")
-                        .and_then(serde_json::Value::as_str)
-                        == Some("RUNNING"))
+                let is_completed_startup_reply = envelope
+                    .correlation_id
+                    .as_ref()
+                    .is_some_and(|correlation| {
+                        worker.completed_startup_correlations.contains(correlation)
+                    })
+                    && matches!(envelope.kind.as_str(), "ready" | "configured" | "status");
+                !is_completed_startup_reply
             });
             worker.inbound_mailbox_bytes = worker.inbound_mailbox.iter().map(Vec::len).sum();
         }
@@ -2666,22 +2668,15 @@ impl WorkerSupervisor {
                     if response.correlation_id.as_deref() == Some(message_id.as_str()) {
                         return Ok(frame);
                     }
-                    // The authenticated RUNNING acknowledgement belongs to the
-                    // completed startup handshake, not to the next protocol command.
-                    // It may still be in the raw reader queue when the command is sent,
-                    // so consume only this exact, already-validated startup response.
-                    let is_startup_running_ack = self.workers.get(id).is_some_and(|worker| {
-                        worker.startup_phase == StartupPhase::Complete
-                            && worker.startup_correlation_id.as_deref()
-                                == response.correlation_id.as_deref()
-                            && response.kind == "status"
-                            && response
-                                .payload
-                                .get("state")
-                                .and_then(serde_json::Value::as_str)
-                                == Some("RUNNING")
+                    // A lifecycle reply can still be queued in the raw reader after
+                    // startup validation. Ignore only exact correlations already
+                    // accepted by the startup state machine.
+                    let is_completed_startup_reply = self.workers.get(id).is_some_and(|worker| {
+                        response.correlation_id.as_ref().is_some_and(|correlation| {
+                            worker.completed_startup_correlations.contains(correlation)
+                        }) && matches!(response.kind.as_str(), "ready" | "configured" | "status")
                     });
-                    if is_startup_running_ack || response.kind == "heartbeat_ack" {
+                    if is_completed_startup_reply || response.kind == "heartbeat_ack" {
                         continue;
                     }
                     return Err(SupervisorError::Ipc(format!(
