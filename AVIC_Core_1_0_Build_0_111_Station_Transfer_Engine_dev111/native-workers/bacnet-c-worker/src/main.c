@@ -2079,16 +2079,16 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
     }
     json_int_t object_count_value = json_integer_value(count_json);
     json_decref(count_value);
-    if (object_count_value < 1 || object_count_value > 4096) {
+    if (object_count_value < 0 || object_count_value > 4096) {
         *kind = "point_object_enumeration_error";
         return error_payload("OBJECT_LIST_COUNT_OUT_OF_RANGE",
-            "Device Object_List count must be between 1 and the bounded 4096-object worker limit");
+            "Device Object_List count must be between 0 and the bounded 4096-object worker limit");
     }
 
-    if (offset_value >= object_count_value) {
+    if (offset_value > object_count_value) {
         *kind = "point_object_enumeration_error";
         return error_payload("POINT_DISCOVERY_OFFSET_OUT_OF_RANGE",
-            "Object_List page offset must identify an existing object");
+            "Object_List page offset must not exceed the current object count");
     }
     json_int_t page_count_value = object_count_value - offset_value;
     if (page_count_value > limit_value) page_count_value = limit_value;
