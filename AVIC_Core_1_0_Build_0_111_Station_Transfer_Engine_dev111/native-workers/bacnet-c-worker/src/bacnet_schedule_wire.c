@@ -1,6 +1,7 @@
 #include "bacnet_schedule_wire.h"
 
 #include <limits.h>
+#include <stdio.h>
 
 #include "bacnet/bacapp.h"
 #include "bacnet/calendar_entry.h"
@@ -386,6 +387,7 @@ json_t *avic_bacnet_decode_exception_schedule(
         int tag_length = bacnet_tag_decode(
             raw + offset, (uint32_t)(raw_length - offset), &period_tag);
         if (tag_length <= 0 || !period_tag.context) {
+            fprintf(stderr, "schedule exception: invalid period tag at %zu\\n", offset);
             json_decref(events);
             return NULL;
         }
@@ -399,6 +401,7 @@ json_t *avic_bacnet_decode_exception_schedule(
                 raw + offset, (uint32_t)(raw_length - offset), 0u,
                 &calendar_entry);
             if (consumed <= 0) {
+                fprintf(stderr, "schedule exception: CalendarEntry decode failed at %zu\\n", offset);
                 json_decref(events);
                 return NULL;
             }
@@ -413,6 +416,7 @@ json_t *avic_bacnet_decode_exception_schedule(
                 raw + offset, (uint32_t)(raw_length - offset), 1u,
                 &object_type, &object_instance);
             if (consumed <= 0) {
+                fprintf(stderr, "schedule exception: Calendar reference decode failed at %zu\\n", offset);
                 json_decref(events);
                 return NULL;
             }
@@ -426,6 +430,7 @@ json_t *avic_bacnet_decode_exception_schedule(
             return NULL;
         }
         if (!period) {
+            fprintf(stderr, "schedule exception: period JSON failed at %zu\\n", offset);
             json_decref(events);
             return NULL;
         }
@@ -435,6 +440,7 @@ json_t *avic_bacnet_decode_exception_schedule(
             raw + offset, raw_length - offset, &time_values_length,
             -1, 2u, &total_time_values, &first_wire_tag, schedule_kind);
         if (!time_values_holder || time_values_length == 0u) {
+            fprintf(stderr, "schedule exception: TimeValue list decode failed at %zu\\n", offset);
             json_decref(period);
             if (time_values_holder) json_decref(time_values_holder);
             json_decref(events);
@@ -444,6 +450,7 @@ json_t *avic_bacnet_decode_exception_schedule(
             json_object_get(time_values_holder, "time_values"));
         json_decref(time_values_holder);
         if (!time_values) {
+            fprintf(stderr, "schedule exception: TimeValue JSON copy failed at %zu\\n", offset);
             json_decref(period);
             json_decref(events);
             return NULL;
@@ -454,6 +461,7 @@ json_t *avic_bacnet_decode_exception_schedule(
         int priority_length = bacnet_unsigned_context_decode(
             raw + offset, (uint32_t)(raw_length - offset), 3u, &priority);
         if (priority_length <= 0 || priority < 1u || priority > 16u) {
+            fprintf(stderr, "schedule exception: priority decode failed at %zu len=%d value=%u\\n", offset, priority_length, (unsigned)priority);
             json_decref(period);
             json_decref(time_values);
             json_decref(events);
@@ -474,6 +482,7 @@ json_t *avic_bacnet_decode_exception_schedule(
         json_decref(period);
         json_decref(time_values);
         if (!event_ok) {
+            fprintf(stderr, "schedule exception: event JSON build failed at %zu\\n", offset);
             if (event) json_decref(event);
             json_decref(events);
             return NULL;
