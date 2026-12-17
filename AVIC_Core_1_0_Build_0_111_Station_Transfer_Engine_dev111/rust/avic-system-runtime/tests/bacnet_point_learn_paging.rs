@@ -1,0 +1,345 @@
+//! Real Rust Supervisor + BACnet C Worker + pinned BACnet/IP simulator test.
+//! CI provisions a simulator with 120 additional Analog Input objects so Learn
+//! must cross multiple 40-object pages and every page stays below Host Control's
+//! 64 KiB response boundary.
+
+use avic_system_runtime::driver_instance::DriverInstanceDescriptor;
+use avic_system_runtime::ipc::IpcEnvelope;
+use avic_system_runtime::worker_registry::WorkerRegistry;
+use avic_system_runtime::{WorkerSupervisor, MAX_IPC_FRAME_BYTES};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::net::UdpSocket;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const HOST_RESPONSE_LIMIT: usize = 64 * 1024;
+const PAGE_SIZE: u64 = 40;
+const DEVICE_INSTANCE: u64 = 123;
+
+struct ChildGuard(Child);
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn permissions(path: &Path, mode: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+    #[cfg(not(unix))]
+    let _ = (path, mode);
+}
+
+fn worker_command(
+    supervisor: &mut WorkerSupervisor,
+    worker_id: &str,
+    kind: &str,
+    payload: Value,
+    sequence_timeout: Duration,
+) -> (IpcEnvelope, usize) {
+    let frame = supervisor
+        .request_worker_command(worker_id, kind, payload, sequence_timeout)
+        .unwrap_or_else(|error| panic!("Rust Supervisor {kind} command failed: {error:?}"));
+    assert!(frame.len() <= MAX_IPC_FRAME_BYTES);
+    let frame_size = frame.len();
+    let envelope = IpcEnvelope::parse(&frame)
+        .unwrap_or_else(|error| panic!("Rust Supervisor rejected {kind} IPC envelope: {error:?}"));
+    (envelope, frame_size)
+}
+
+#[test]
+fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
+    let (Some(worker_path), Some(simulator_path), Some(interface_name)) = (
+        std::env::var_os("AVIC_BACNET_C_WORKER_PATH"),
+        std::env::var_os("AVIC_BACNET_SIMULATOR_PATH"),
+        std::env::var_os("AVIC_BACNET_INTERFACE"),
+    ) else {
+        eprintln!("skipped: CI must provide BACnet C Worker, simulator and interface paths");
+        return;
+    };
+    let worker_path = PathBuf::from(worker_path);
+    let simulator_path = PathBuf::from(simulator_path);
+    let interface_name = interface_name.to_string_lossy().into_owned();
+    assert!(worker_path.is_absolute() && worker_path.is_file());
+    assert!(simulator_path.is_absolute() && simulator_path.is_file());
+    assert!(!interface_name.trim().is_empty());
+
+    let mut simulator = ChildGuard(
+        Command::new(&simulator_path)
+            .arg(DEVICE_INSTANCE.to_string())
+            .env("BACNET_IFACE", &interface_name)
+            .env("BACNET_IP_PORT", "47808")
+            .env("BACNET_IP_BROADCAST_PORT", "47808")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start pinned BACnet/IP simulator"),
+    );
+    thread::sleep(Duration::from_secs(1));
+    assert!(simulator.0.try_wait().unwrap().is_none(), "BACnet simulator exited during startup");
+
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock")
+        .as_nanos();
+    let state_dir = std::env::temp_dir().join(format!("avic-bacnet-learn-pages-{nonce}"));
+    let worker_root = state_dir.join("workers");
+    fs::create_dir_all(&worker_root).expect("create protected test directory");
+    permissions(&state_dir, 0o700);
+
+    let worker_name = if cfg!(windows) {
+        "avic-bacnet-c-worker.exe"
+    } else {
+        "avic-bacnet-c-worker"
+    };
+    let trusted_executable = worker_root.join(worker_name);
+    fs::copy(&worker_path, &trusted_executable).expect("copy C Worker into trusted registry root");
+    permissions(&trusted_executable, 0o500);
+    permissions(&worker_root, 0o500);
+    let executable_sha256 = format!(
+        "{:x}",
+        Sha256::digest(fs::read(&trusted_executable).expect("read trusted C Worker"))
+    );
+
+    let local_port = UdpSocket::bind(("127.0.0.1", 0))
+        .expect("reserve ephemeral BACnet/IP client port")
+        .local_addr()
+        .expect("read ephemeral BACnet/IP client port")
+        .port();
+
+    let registry_document = json!({
+        "contract": "avic.runtime.worker-registry",
+        "version": 2,
+        "worker_root": "workers",
+        "workers": [{
+            "id": "bacnet-ip-template",
+            "runtime_profile": "native_c",
+            "executable": worker_name,
+            "executable_sha256": executable_sha256,
+            "args": [],
+            "autostart": false,
+            "critical": false,
+            "worker_config": {
+                "protocol": "bacnet-ip",
+                "host": "127.0.0.1",
+                "port": 47808,
+                "local_port": local_port,
+                "device_instance": 4194303,
+                "timeout_ms": 10000
+            },
+            "scope": {
+                "installation_id": "template-install",
+                "project_id": "template-project",
+                "station_id": "template-station",
+                "driver_instance_id": "template-driver",
+                "worker_id": "a1111111-b222-4333-8444-555555555555"
+            },
+            "identity": {
+                "driver_id": "bacnet-ip",
+                "package_version": "0.1.0",
+                "package_sha256": "a".repeat(64),
+                "ipc_contract_version": "1.0",
+                "capabilities": ["point.read", "diagnostics.read"]
+            },
+            "restart": {
+                "max_restarts": 0,
+                "initial_backoff_ms": 100,
+                "maximum_backoff_ms": 500
+            }
+        }],
+        "profiles": [{
+            "profile_id": "bacnet-ip-v1",
+            "template_worker_id": "bacnet-ip-template",
+            "driver_id": "bacnet-ip",
+            "config_schema_version": 1,
+            "config_schema": {
+                "protocol": "string",
+                "host": "string",
+                "port": "unsigned_integer",
+                "local_port": "unsigned_integer",
+                "device_instance": "unsigned_integer",
+                "timeout_ms": "unsigned_integer"
+            }
+        }]
+    });
+    let registry_bytes = serde_json::to_vec(&registry_document).unwrap();
+    let registry_path = state_dir.join("worker-registry.json");
+    fs::write(&registry_path, &registry_bytes).expect("write pinned Worker registry");
+    permissions(&registry_path, 0o600);
+    let registry_sha256 = format!("{:x}", Sha256::digest(&registry_bytes));
+    let registry = WorkerRegistry::load(&registry_path, &registry_sha256)
+        .expect("load digest-pinned BACnet/IP Worker profile");
+
+    let descriptor_value = json!({
+        "profile_id": "bacnet-ip-v1",
+        "installation_id": "install-bacnet-learn-pages",
+        "project_id": "project-bacnet-learn-pages",
+        "station_id": "station-bacnet-learn-pages",
+        "driver_instance_id": "driver-bacnet-learn-pages",
+        "generation": 1,
+        "config_schema_version": 1,
+        "config": {
+            "protocol": "bacnet-ip",
+            "host": "127.0.0.1",
+            "port": 47808,
+            "local_port": local_port,
+            "device_instance": 4194303,
+            "timeout_ms": 10000
+        }
+    });
+    let descriptor = DriverInstanceDescriptor::parse(&descriptor_value)
+        .expect("parse trusted BACnet driver descriptor");
+    let prepared = registry
+        .prepare_instance(&descriptor)
+        .expect("prepare BACnet C Worker from trusted profile");
+    let worker_id = prepared.spec.id.clone();
+
+    let mut supervisor = WorkerSupervisor::new();
+    supervisor
+        .start(prepared.spec)
+        .expect("Rust Supervisor must initialize, configure and start the real C Worker");
+
+    let (discovery, _) = worker_command(
+        &mut supervisor,
+        &worker_id,
+        "discover",
+        json!({
+            "low_device_instance": DEVICE_INSTANCE,
+            "high_device_instance": DEVICE_INSTANCE,
+            "timeout_ms": 5000,
+            "max_devices": 16
+        }),
+        Duration::from_secs(12),
+    );
+    assert_eq!(discovery.kind, "discover_result");
+    let device = discovery
+        .payload
+        .get("devices")
+        .and_then(Value::as_array)
+        .and_then(|devices| devices.iter().find(|item| {
+            item.get("device_instance").and_then(Value::as_u64) == Some(DEVICE_INSTANCE)
+        }))
+        .expect("Rust-hosted C Worker must discover the BACnet simulator");
+
+    let expected_count = device
+        .get("properties")
+        .and_then(|properties| properties.get("object_list_count"))
+        .and_then(|count| count.get("value"))
+        .and_then(Value::as_u64)
+        .filter(|count| *count >= 100 && *count <= 4096)
+        .expect("test simulator must expose at least 100 BACnet objects");
+
+    let mut offset = 0u64;
+    let mut pages = 0usize;
+    let mut objects = Vec::new();
+    let mut names = Vec::new();
+    let mut properties = Vec::new();
+    let mut max_host_response = 0usize;
+
+    loop {
+        let (page, worker_frame_size) = worker_command(
+            &mut supervisor,
+            &worker_id,
+            "enumerate_point_objects",
+            json!({
+                "device_instance": DEVICE_INSTANCE,
+                "timeout_ms": 10000,
+                "offset": offset,
+                "limit": PAGE_SIZE
+            }),
+            Duration::from_secs(17),
+        );
+        assert_eq!(page.kind, "point_object_enumeration_result");
+        let page_payload = page.payload;
+        let page_objects = page_payload["objects"].as_array().expect("page objects");
+        let page_names = page_payload["object_names"].as_array().expect("page names");
+        let page_properties = page_payload["object_properties"].as_array().expect("page properties");
+        let page_count = page_payload["page_count"].as_u64().expect("page count");
+        let next_offset = page_payload["next_offset"].as_u64().expect("next offset");
+        let has_more = page_payload["has_more"].as_bool().expect("has_more");
+
+        assert_eq!(page_payload["complete"], true);
+        assert_eq!(page_payload["device_instance"], DEVICE_INSTANCE);
+        assert_eq!(page_payload["object_count"], expected_count);
+        assert_eq!(page_payload["offset"], offset);
+        assert_eq!(page_count, page_objects.len() as u64);
+        assert!(!page_objects.is_empty() && page_objects.len() <= PAGE_SIZE as usize);
+        assert!(page_names.len() <= PAGE_SIZE as usize);
+        assert!(page_properties.len() <= (PAGE_SIZE * 2) as usize);
+        assert_eq!(next_offset, offset + page_count);
+        assert_eq!(has_more, next_offset < expected_count);
+        for (index, object) in page_objects.iter().enumerate() {
+            assert_eq!(
+                object["array_index"].as_u64(),
+                Some(offset + index as u64 + 1),
+                "Object_List page must be contiguous and ordered"
+            );
+        }
+
+        let host_response = json!({
+            "contract": "avic.runtime.host",
+            "version": 2,
+            "request_id": format!("learn-page-{pages}"),
+            "ok": true,
+            "result": {
+                "worker_id": worker_id,
+                "runtime_generation": 1,
+                "result": page_payload
+            }
+        });
+        let host_response_size = serde_json::to_vec(&host_response).unwrap().len();
+        assert!(
+            host_response_size <= HOST_RESPONSE_LIMIT,
+            "page {pages} would exceed 64 KiB Host Control response: {host_response_size} bytes (worker frame {worker_frame_size})"
+        );
+        max_host_response = max_host_response.max(host_response_size);
+
+        objects.extend(page_objects.iter().cloned());
+        names.extend(page_names.iter().cloned());
+        properties.extend(page_properties.iter().cloned());
+        pages += 1;
+        offset = next_offset;
+        if !has_more {
+            break;
+        }
+        assert!(pages <= 102, "Learn page count exceeded 4096-object bound");
+    }
+
+    assert!(pages >= 3, "100+ object test must cross at least three pages");
+    assert_eq!(objects.len() as u64, expected_count);
+    assert_eq!(names.len() as u64, expected_count);
+    assert!(
+        properties.len() as u64 >= expected_count * 2,
+        "every learned object must have both Niagara discovery properties"
+    );
+    assert_eq!(
+        objects.first().and_then(|object| object["array_index"].as_u64()),
+        Some(1)
+    );
+    assert_eq!(
+        objects.last().and_then(|object| object["array_index"].as_u64()),
+        Some(expected_count)
+    );
+
+    supervisor.stop(&worker_id).expect("stop C Worker cleanly");
+    drop(supervisor);
+    drop(registry);
+    permissions(&trusted_executable, 0o700);
+    permissions(&worker_root, 0o700);
+    permissions(&state_dir, 0o700);
+    fs::remove_dir_all(&state_dir).expect("remove protected test fixture");
+    drop(simulator);
+    eprintln!(
+        "BACnet paged Learn through Rust Supervisor + C Worker + simulator: PASS ({expected_count} objects, {pages} pages, max Host response {max_host_response} bytes)"
+    );
+}
