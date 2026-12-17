@@ -111,6 +111,62 @@ pub fn start_linux_station_runtime_host_composition(
     crate::station_runtime_owner_linux::LinuxStationRuntimeOwner,
     HostControlProvisioningDeps,
 )> {
+    use std::os::unix::fs::MetadataExt;
+
+    let identity = runtime.deployment_identity().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station Runtime must be bound to a verified deployment identity",
+        )
+    })?;
+    if identity.station_id().trim().is_empty()
+        || identity.generation() != runtime.generation()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station Runtime deployment identity is invalid",
+        ));
+    }
+
+    let current_pid = std::process::id();
+    let current_uid = unsafe { libc::geteuid() };
+    let current_gid = unsafe { libc::getegid() };
+    let transport = &host_config.runtime_transport;
+    if transport.socket_path != runtime_uds_config.socket_path
+        || transport.expected_runtime_pid != current_pid
+        || transport.expected_runtime_uid != current_uid
+        || transport.expected_runtime_gid != current_gid
+        || runtime_uds_config.host_uid != current_uid
+        || host_config.secret_store_owner_uid != current_uid
+        || host_config.worker_runtime_directory.owner_uid() != current_uid
+        || !runtime_uds_config.allowed_peers.iter().any(|peer| {
+            peer.uid == current_uid
+                && peer.gid == current_gid
+                && peer.expected_pid.is_none_or(|pid| pid == current_pid)
+        })
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station Runtime UDS peer, SecretStore or endpoint ownership scope mismatch",
+        ));
+    }
+    let runtime_process_identity = ProcessIdentity {
+        pid: current_pid,
+        start_token: transport.expected_runtime_start_token,
+        executable_sha256: "0".repeat(64),
+    };
+    if !crate::process_host::verify_process_start_token(&runtime_process_identity)? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station Runtime process start token mismatch",
+        ));
+    }
+
+    let mut runtime_uds_config = runtime_uds_config;
+    runtime_uds_config.credentials = build_linux_station_control_credential_provider(
+        &host_config.secret_store_root,
+        host_config.secret_store_owner_uid,
+    )?;
     let (runtime_owner, runtime_client) =
         crate::station_runtime_owner_linux::LinuxStationRuntimeOwner::start(
             runtime,
