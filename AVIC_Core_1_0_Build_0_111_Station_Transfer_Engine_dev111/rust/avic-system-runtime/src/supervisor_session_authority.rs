@@ -22,8 +22,8 @@ use zeroize::Zeroize;
 pub trait StationControlIo: Read + Write + Send {}
 impl<T: Read + Write + Send> StationControlIo for T {}
 
-/// A single-use credential fetched from the service-owned SecretStore bridge.
-/// The exact context is provisioned out-of-band and is never accepted from IPC.
+/// A single-use ephemeral session credential bound to the exact verified
+/// Worker context. Neither its secret nor its context is accepted from IPC.
 pub struct SupervisorSessionCredential {
     pub key_id: String,
     pub context: SessionContext,
@@ -59,8 +59,8 @@ impl Drop for SupervisorSessionCredential {
 }
 
 /// Resolves a credential using the complete trusted Worker identity. A
-/// production implementation must read only service-owned SecretStore state
-/// and must not accept a key ID, context, or secret from the Worker itself.
+/// production implementation must use only service-owned credential state and
+/// must not accept a key ID, context, or secret from the Worker itself.
 pub trait SupervisorSessionCredentialSource: Send + Sync {
     fn resolve(
         &self,
@@ -159,7 +159,7 @@ pub trait StationRuntimeTransportConnector: Send + Sync {
     ) -> io::Result<Box<dyn StationControlIo>>;
 }
 
-/// Concrete protocol authority. Platform-specific transport and SecretStore
+/// Concrete protocol authority. Platform-specific transport and credential
 /// adapters are injected; absence of either means no production authority can
 /// be constructed. Replay history is retained for this Supervisor lifetime.
 pub struct SupervisorSessionHandshakeAuthority {
