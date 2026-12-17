@@ -561,6 +561,43 @@ try {
     + firstPageCount + "+" + secondHistoryPage.length
     + " decoded records; APDU truncation and continuation verified)");
 
+  // Exercise the alternate BACnet ReadRange RR_BY_TIME path using a
+  // timestamp returned by the live TrendLog, not a synthetic wall-clock value.
+  const timeReference = firstHistoryPage[0]?.timestamp;
+  if (!timeReference) throw new Error("TrendLog record has no timestamp for RR_BY_TIME");
+  response = await request("read_history", {
+    device_instance: 123,
+    object_type: 20,
+    object_instance: 0,
+    first_sequence: oldestRetainedSequence,
+    count: 10,
+    range_mode: "time",
+    reference_time: {
+      year: timeReference.year,
+      month: timeReference.month,
+      day: timeReference.day,
+      hour: timeReference.hour,
+      minute: timeReference.minute,
+      second: timeReference.second,
+      hundredths: timeReference.hundredths
+    },
+    timeout_ms: 10000
+  }, 20, 12000);
+  const timeHistoryRecords = response.payload?.records;
+  if (response.kind !== "history_read_result"
+      || !Array.isArray(timeHistoryRecords)
+      || response.payload?.item_count !== timeHistoryRecords.length
+      || timeHistoryRecords.length > 10
+      || timeHistoryRecords.some((record) =>
+        !Number.isInteger(record?.sequence)
+        || !Number.isInteger(record?.timestamp?.year)
+        || !Number.isInteger(record?.timestamp?.month)
+        || !Number.isInteger(record?.timestamp?.day))) {
+    throw new Error("TrendLog RR_BY_TIME ReadRange failed: " + JSON.stringify(response));
+  }
+  console.log("BACnet TrendLog RR_BY_TIME: PASS ("
+    + timeHistoryRecords.length + " timestamp-selected records)");
+
   // Expanded fail-closed matrix: malformed sequence/time references and unreviewed fields
   // must be rejected before any ReadRange APDU is sent.
   const invalidHistoryCases = [
@@ -609,7 +646,7 @@ try {
         first_sequence: 1, count: 10, timeout_ms: 10000, allow_partial: true }
     }
   ];
-  let invalidHistorySequence = 20;
+  let invalidHistorySequence = 21;
   for (const testCase of invalidHistoryCases) {
     response = await request("read_history", testCase.payload, invalidHistorySequence++);
     if (response.kind !== "history_read_error"
