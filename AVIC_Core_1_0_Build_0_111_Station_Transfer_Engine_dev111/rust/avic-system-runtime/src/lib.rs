@@ -2648,8 +2648,7 @@ impl WorkerSupervisor {
                     && envelope.payload.get("state").and_then(serde_json::Value::as_str)
                         == Some("RUNNING"))
             });
-            worker.inbound_mailbox_bytes =
-                worker.inbound_mailbox.iter().map(Vec::len).sum();
+            worker.inbound_mailbox_bytes = worker.inbound_mailbox.iter().map(Vec::len).sum();
         }
         let deadline = Instant::now() + timeout;
         loop {
@@ -2664,7 +2663,22 @@ impl WorkerSupervisor {
                     if response.correlation_id.as_deref() == Some(message_id.as_str()) {
                         return Ok(frame);
                     }
-                    if response.kind == "heartbeat_ack" {
+                    // The authenticated RUNNING acknowledgement belongs to the
+                    // completed startup handshake, not to the next protocol command.
+                    // It may still be in the raw reader queue when the command is sent,
+                    // so consume only this exact, already-validated startup response.
+                    let is_startup_running_ack = self.workers.get(id).is_some_and(|worker| {
+                        worker.startup_phase == StartupPhase::Complete
+                            && worker.startup_correlation_id.as_deref()
+                                == response.correlation_id.as_deref()
+                            && response.kind == "status"
+                            && response
+                                .payload
+                                .get("state")
+                                .and_then(serde_json::Value::as_str)
+                                == Some("RUNNING")
+                    });
+                    if is_startup_running_ack || response.kind == "heartbeat_ack" {
                         continue;
                     }
                     return Err(SupervisorError::Ipc(
