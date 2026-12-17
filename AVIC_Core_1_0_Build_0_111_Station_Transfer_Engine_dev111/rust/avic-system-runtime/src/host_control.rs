@@ -3673,6 +3673,20 @@ mod tests {
                 ..
             }
         ));
+        let mut oversized_page = learn.clone();
+        oversized_page["payload"]["limit"] = Value::from(41);
+        assert!(HostControlRequest::parse(&serde_json::to_vec(&oversized_page).unwrap()).is_err());
+
+        let mut out_of_range_page = learn.clone();
+        out_of_range_page["payload"]["offset"] = Value::from(4096);
+        assert!(HostControlRequest::parse(&serde_json::to_vec(&out_of_range_page).unwrap()).is_err());
+
+        let mut legacy_unpaged_learn = learn.clone();
+        legacy_unpaged_learn["payload"]
+            .as_object_mut()
+            .expect("Learn payload object")
+            .remove("offset");
+        assert!(HostControlRequest::parse(&serde_json::to_vec(&legacy_unpaged_learn).unwrap()).is_err());
 
         for (operation, expected) in [
             ("discover_bacnet_point_facets", "facets"),
