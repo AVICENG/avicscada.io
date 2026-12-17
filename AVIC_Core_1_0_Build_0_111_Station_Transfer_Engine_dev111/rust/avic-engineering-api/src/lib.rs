@@ -1597,8 +1597,8 @@ async fn learn_bacnet_points(
                 || page_objects.len() as u64 != expected_page_count
                 || next_offset != offset + expected_page_count
                 || has_more != (next_offset < page_total)
-                || page_names.len() > LEARN_PAGE_SIZE as usize
-                || page_properties.len() > (LEARN_PAGE_SIZE * 2) as usize
+                || page_names.len() != page_objects.len()
+                || page_properties.len() != page_objects.len() * 2
                 || page_objects.iter().enumerate().any(|(index, object)| {
                     object
                         .get("array_index")
