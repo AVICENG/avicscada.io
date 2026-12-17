@@ -112,19 +112,22 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
 
     await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=alpha`);
 
-    const primaryValueProperties = await page.evaluate(() => [
-      window.bacnetLearnPrimaryValuePropertyId(8),
-      window.bacnetLearnPrimaryValuePropertyId(9),
-      window.bacnetLearnPrimaryValuePropertyId(10),
-      window.bacnetLearnPrimaryValuePropertyId(15),
-      window.bacnetLearnPrimaryValuePropertyId(16),
-      window.bacnetLearnPrimaryValuePropertyId(18),
-      window.bacnetLearnPrimaryValuePropertyId(20),
-      window.bacnetLearnPrimaryValuePropertyId(25),
-      window.bacnetLearnPrimaryValuePropertyId(27),
-      window.bacnetLearnPrimaryValuePropertyId(29),
-      window.bacnetLearnPrimaryValuePropertyId(0),
-    ]);
+    const primaryValueProperties = await page.evaluate(async () => {
+      const module = await import("/engineering-tree/tree.js");
+      return [
+        module.bacnetLearnPrimaryValuePropertyId(8),
+        module.bacnetLearnPrimaryValuePropertyId(9),
+        module.bacnetLearnPrimaryValuePropertyId(10),
+        module.bacnetLearnPrimaryValuePropertyId(15),
+        module.bacnetLearnPrimaryValuePropertyId(16),
+        module.bacnetLearnPrimaryValuePropertyId(18),
+        module.bacnetLearnPrimaryValuePropertyId(20),
+        module.bacnetLearnPrimaryValuePropertyId(25),
+        module.bacnetLearnPrimaryValuePropertyId(27),
+        module.bacnetLearnPrimaryValuePropertyId(29),
+        module.bacnetLearnPrimaryValuePropertyId(0),
+      ];
+    });
     assert.deepEqual(primaryValueProperties, [112,36,42,17,92,125,141,141,141,208,85],
       "Workbench Learn table must use Niagara's object-type-specific primary property IDs");
     await page.locator("#project-id").fill("beta");
