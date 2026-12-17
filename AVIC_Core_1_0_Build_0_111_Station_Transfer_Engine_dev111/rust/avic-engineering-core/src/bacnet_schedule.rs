@@ -123,8 +123,8 @@ pub struct BacnetCalendarDate {
 impl BacnetCalendarDate {
     fn validate(self) -> Result<(), BacnetScheduleImportError> {
         let year_valid = (1900..=2154).contains(&self.year) || self.year == u16::MAX;
-        let month_valid = (1..=13).contains(&self.month) || self.month == u8::MAX;
-        let day_valid = (1..=31).contains(&self.day) || self.day == u8::MAX;
+        let month_valid = (1..=14).contains(&self.month) || self.month == u8::MAX;
+        let day_valid = (1..=32).contains(&self.day) || self.day == u8::MAX;
         let weekday_valid = (1..=7).contains(&self.weekday) || self.weekday == u8::MAX;
         if year_valid && month_valid && day_valid && weekday_valid {
             Ok(())
@@ -164,8 +164,8 @@ impl BacnetCalendarEntry {
                 week_of_month,
                 day_of_week,
             } => {
-                let month_valid = (1..=13).contains(month) || *month == u8::MAX;
-                let week_valid = (1..=5).contains(week_of_month) || *week_of_month == u8::MAX;
+                let month_valid = (1..=14).contains(month) || *month == u8::MAX;
+                let week_valid = (1..=6).contains(week_of_month) || *week_of_month == u8::MAX;
                 let day_valid = (1..=7).contains(day_of_week) || *day_of_week == u8::MAX;
                 if month_valid && week_valid && day_valid {
                     Ok(())
@@ -583,3 +583,43 @@ struct RawDateList {
     entries: Vec<BacnetCalendarEntry>,
     entry_count: u64,
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calendar_date_preserves_bacnet_odd_even_last_day_and_unspecified_values() {
+        let date = BacnetCalendarDate {
+            year: u16::MAX,
+            month: 14,
+            day: 32,
+            weekday: u8::MAX,
+        };
+        assert!(date.validate().is_ok());
+    }
+
+    #[test]
+    fn week_n_day_accepts_even_month_and_last_week() {
+        let entry = BacnetCalendarEntry::WeekNDay {
+            month: 14,
+            week_of_month: 6,
+            day_of_week: 7,
+        };
+        assert!(entry.validate().is_ok());
+    }
+
+    #[test]
+    fn calendar_entries_reject_values_outside_bacnet_special_ranges() {
+        let date = BacnetCalendarDate {
+            year: 2155,
+            month: 15,
+            day: 33,
+            weekday: 8,
+        };
+        assert_eq!(
+            date.validate(),
+            Err(BacnetScheduleImportError::InvalidCalendarEntry)
+        );
+    }
+}
+
