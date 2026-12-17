@@ -536,6 +536,16 @@ impl BacnetHistoryReferenceTime {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BacnetScheduleImportCommand {
+    device_instance: u32,
+    object_instance: u32,
+    schedule_kind: String,
+    protocol_revision: u32,
+    timeout_ms: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BacnetHistoryImportCommand {
     device_instance: u32,
     object_type: u32,
@@ -878,6 +888,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/history/read-range",
                 post(import_bacnet_history),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/schedules/import",
+                post(import_bacnet_schedule),
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/history/records",
@@ -1822,6 +1836,106 @@ async fn discover_bacnet_point_array_elements(
         }))
     });
     match time::timeout(Duration::from_secs(20), task).await {
+        Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+async fn import_bacnet_schedule(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetScheduleImportCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
+    if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if request.device_instance > 4_194_303
+        || request.object_instance > 4_194_302
+        || !(1..=255).contains(&request.protocol_revision)
+        || !(100..=2_000).contains(&request.timeout_ms)
+        || !matches!(request.schedule_kind.as_str(), "boolean" | "numeric" | "enum" | "string")
+    {
+        return Err(ApiError::BadRequest("Invalid BACnet Schedule Import target or type"));
+    }
+
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+        return Err(ApiError::Forbidden);
+    }
+
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let request_id = next_supervisor_request_id();
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let task = task::spawn_blocking(move || {
+        let batch = current_discovery_batch(
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
+        )?;
+        if batch.protocol != "bacnet" {
+            return Err(ApiError::BadRequest(
+                "Schedule Import is available only for BACnet drivers",
+            ));
+        }
+        let worker = request_supervisor_bacnet_point_command(
+            client,
+            installation_id,
+            project_id.clone(),
+            station_id.clone(),
+            driver_id.clone(),
+            request_id,
+            "read_bacnet_schedule",
+            serde_json::json!({
+                "device_instance": request.device_instance,
+                "object_type": 17,
+                "object_instance": request.object_instance,
+                "schedule_kind": request.schedule_kind,
+                "protocol_revision": request.protocol_revision,
+                "timeout_ms": request.timeout_ms
+            }),
+        )?;
+        let imported = worker
+            .get("result")
+            .cloned()
+            .ok_or(ApiError::Unavailable)?;
+        Ok::<_, ApiError>(serde_json::json!({
+            "project_id": project_id,
+            "application_id": application_id,
+            "station_id": station_id,
+            "driver_id": driver_id,
+            "worker": worker,
+            "schedule": imported
+        }))
+    });
+    match time::timeout(Duration::from_secs(560), task).await {
         Ok(Ok(Ok(result))) => Ok(Json(result)),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
@@ -3225,8 +3339,13 @@ fn request_supervisor_bacnet_point_command(
         "payload": payload
     }))
     .map_err(|_| ApiError::Internal)?;
+    let timeout = if operation == "read_bacnet_schedule" {
+        Duration::from_secs(550)
+    } else {
+        Duration::from_secs(17)
+    };
     let response = client
-        .request(body, Duration::from_secs(17))
+        .request(body, timeout)
         .map_err(|_| ApiError::Unavailable)?;
     let response: serde_json::Value =
         serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
