@@ -292,9 +292,9 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
             "request_id": format!("learn-page-{pages}"),
             "ok": true,
             "result": {
-                "worker_id": worker_id,
+                "worker_id": worker_id.clone(),
                 "runtime_generation": 1,
-                "result": page_payload
+                "result": page_payload.clone()
             }
         });
         let host_response_size = serde_json::to_vec(&host_response).unwrap().len();
