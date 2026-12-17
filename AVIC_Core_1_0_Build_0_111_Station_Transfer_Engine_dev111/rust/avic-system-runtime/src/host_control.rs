@@ -1766,6 +1766,18 @@ pub enum HostControlOperation {
         reference_time: Option<Value>,
         timeout_ms: u64,
     },
+    ReadBacnetSchedule {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        device_instance: u64,
+        object_type: u64,
+        object_instance: u64,
+        schedule_kind: String,
+        protocol_revision: u64,
+        timeout_ms: u64,
+    },
     StartDriverInstance {
         installation_id: String,
         project_id: String,
@@ -1975,6 +1987,20 @@ where
 
 // Keep the full scoped IPC contract explicit at this trust boundary: each
 // identifier and expected response kind is independently validated below.
+fn bacnet_schedule_worker_command_timeout(worker_payload: &Value) -> Duration {
+    const MAX_SCHEDULE_READS: u64 = 270;
+    const WORKER_TIMEOUT_GRACE_MS: u64 = 5_000;
+    let per_property_timeout_ms = worker_payload
+        .get("timeout_ms")
+        .and_then(Value::as_u64)
+        .unwrap_or(1_000);
+    Duration::from_millis(
+        per_property_timeout_ms
+            .saturating_mul(MAX_SCHEDULE_READS)
+            .saturating_add(WORKER_TIMEOUT_GRACE_MS),
+    )
+}
+
 fn bacnet_worker_command_timeout(worker_payload: &Value) -> Duration {
     const MINIMUM_COMMAND_TIMEOUT_MS: u64 = 17_000;
     const WORKER_TIMEOUT_GRACE_MS: u64 = 5_000;
@@ -2040,6 +2066,33 @@ fn run_bacnet_point_worker_command(
     } else {
         None
     };
+    let expected_schedule = if expected_kind == "read_schedule_result" {
+        Some((
+            worker_payload
+                .get("device_instance")
+                .and_then(Value::as_u64)
+                .ok_or("bacnet_schedule_device_missing")?,
+            worker_payload
+                .get("object_type")
+                .and_then(Value::as_u64)
+                .ok_or("bacnet_schedule_object_type_missing")?,
+            worker_payload
+                .get("object_instance")
+                .and_then(Value::as_u64)
+                .ok_or("bacnet_schedule_object_instance_missing")?,
+            worker_payload
+                .get("protocol_revision")
+                .and_then(Value::as_u64)
+                .ok_or("bacnet_schedule_protocol_revision_missing")?,
+            worker_payload
+                .get("schedule_kind")
+                .and_then(Value::as_str)
+                .ok_or("bacnet_schedule_kind_missing")?
+                .to_owned(),
+        ))
+    } else {
+        None
+    };
     let expected_array_property = if expected_kind == "point_array_elements_result" {
         Some(
             worker_payload
@@ -2072,7 +2125,11 @@ fn run_bacnet_point_worker_command(
     // The IPC deadline must outlive the C Worker's configured BACnet
     // transaction deadline. History ReadRange permits up to 30 seconds;
     // a fixed 17-second Host timeout would cancel valid slow responses.
-    let command_timeout = bacnet_worker_command_timeout(&worker_payload);
+    let command_timeout = if expected_kind == "read_schedule_result" {
+        bacnet_schedule_worker_command_timeout(&worker_payload)
+    } else {
+        bacnet_worker_command_timeout(&worker_payload)
+    };
     let frame = supervisor
         .request_worker_command(&worker_id, command_kind, worker_payload, command_timeout)
         .map_err(|_| "bacnet_point_worker_command_failed")?;
@@ -2233,6 +2290,158 @@ fn run_bacnet_point_worker_command(
                 || payload.get("strategy").and_then(Value::as_str) != Some("read_property_probe")
             {
                 return Err("bacnet_priority_array_result_invalid");
+            }
+        }
+        "read_schedule_result" => {
+            let (device_instance, object_type, object_instance, protocol_revision, schedule_kind) =
+                expected_schedule.ok_or("bacnet_schedule_expectation_missing")?;
+            let weekly = payload.get("weekly_schedule").and_then(Value::as_array);
+            let exceptions = payload.get("exception_schedule").and_then(Value::as_array);
+            let calendars = payload.get("calendars").and_then(Value::as_array);
+            let warnings = payload.get("warnings").and_then(Value::as_array);
+            let exception_count = payload
+                .get("exception_schedule_count")
+                .and_then(Value::as_u64);
+            let complete = payload.get("complete").and_then(Value::as_bool);
+            let weekly_valid = weekly.is_some_and(|days| {
+                days.len() == 7
+                    && days.iter().enumerate().all(|(index, day)| {
+                        day.get("day_index").and_then(Value::as_u64) == Some(index as u64 + 1)
+                            && day.get("schedule_kind").and_then(Value::as_str)
+                                == Some(schedule_kind.as_str())
+                            && day
+                                .get("time_values")
+                                .and_then(Value::as_array)
+                                .is_some_and(|values| {
+                                    values.len() <= 512
+                                        && values.iter().all(|item| {
+                                            item.get("time").is_some_and(Value::is_object)
+                                                && item
+                                                    .get("typed_value")
+                                                    .is_some_and(Value::is_object)
+                                                && item.get("value").is_some()
+                                        })
+                                })
+                    })
+            });
+            let exceptions_valid = exceptions.is_some_and(|events| {
+                exception_count == Some(events.len() as u64)
+                    && events.len() <= 128
+                    && events.iter().enumerate().all(|(index, event)| {
+                        event.get("source_index").and_then(Value::as_u64) == Some(index as u64)
+                            && event
+                                .get("priority")
+                                .and_then(Value::as_u64)
+                                .is_some_and(|value| (1..=16).contains(&value))
+                            && matches!(
+                                event.get("period_kind").and_then(Value::as_str),
+                                Some("calendar_entry" | "calendar_reference")
+                            )
+                            && event.get("period").is_some_and(Value::is_object)
+                            && event
+                                .get("time_values")
+                                .and_then(Value::as_array)
+                                .is_some_and(|values| {
+                                    values.len() <= 512
+                                        && values.iter().all(|item| {
+                                            item.get("time").is_some_and(Value::is_object)
+                                                && item
+                                                    .get("typed_value")
+                                                    .is_some_and(Value::is_object)
+                                                && item.get("value").is_some()
+                                        })
+                                })
+                    })
+            });
+            let calendars_valid = calendars.is_some_and(|items| {
+                items.len() <= 128
+                    && items.iter().all(|calendar| {
+                        calendar.get("object_type").and_then(Value::as_u64) == Some(6)
+                            && calendar
+                                .get("instance")
+                                .and_then(Value::as_u64)
+                                .is_some_and(|value| value <= 4_194_302)
+                            && calendar
+                                .get("date_list")
+                                .and_then(Value::as_object)
+                                .is_some_and(|date_list| {
+                                    date_list
+                                        .get("entries")
+                                        .and_then(Value::as_array)
+                                        .is_some_and(|entries| entries.len() <= 1024)
+                                })
+                    })
+            });
+            let total_schedule_time_values = weekly
+                .map(|days| {
+                    days.iter()
+                        .map(|day| {
+                            day.get("time_values")
+                                .and_then(Value::as_array)
+                                .map_or(usize::MAX, Vec::len)
+                        })
+                        .sum::<usize>()
+                })
+                .unwrap_or(usize::MAX)
+                .saturating_add(
+                    exceptions
+                        .map(|events| {
+                            events
+                                .iter()
+                                .map(|event| {
+                                    event
+                                        .get("time_values")
+                                        .and_then(Value::as_array)
+                                        .map_or(usize::MAX, Vec::len)
+                                })
+                                .sum::<usize>()
+                        })
+                        .unwrap_or(usize::MAX),
+                );
+            let total_calendar_entries = calendars
+                .map(|items| {
+                    items
+                        .iter()
+                        .map(|calendar| {
+                            calendar
+                                .get("date_list")
+                                .and_then(Value::as_object)
+                                .and_then(|date_list| date_list.get("entries"))
+                                .and_then(Value::as_array)
+                                .map_or(usize::MAX, Vec::len)
+                        })
+                        .sum::<usize>()
+                })
+                .unwrap_or(usize::MAX);
+            let warnings_valid = warnings
+                .is_some_and(|items| items.len() <= 300 && items.iter().all(Value::is_object));
+            let optional_object = |key: &str| {
+                payload
+                    .get(key)
+                    .is_some_and(|value| value.is_object() || value.is_null())
+            };
+            if payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
+                || payload.get("object_type").and_then(Value::as_u64) != Some(object_type)
+                || payload.get("object_instance").and_then(Value::as_u64) != Some(object_instance)
+                || payload.get("protocol_revision").and_then(Value::as_u64)
+                    != Some(protocol_revision)
+                || payload.get("schedule_kind").and_then(Value::as_str)
+                    != Some(schedule_kind.as_str())
+                || payload
+                    .get("present_value")
+                    .is_none_or(|value| !value.is_object())
+                || !optional_object("status_flags")
+                || !optional_object("schedule_default")
+                || !optional_object("effective_period")
+                || !weekly_valid
+                || !exceptions_valid
+                || !calendars_valid
+                || !warnings_valid
+                || total_schedule_time_values > 512
+                || total_calendar_entries > 1024
+                || complete != warnings.map(|items| items.is_empty())
+            {
+                return Err("bacnet_schedule_import_result_invalid");
             }
         }
         "history_read_result" => {
@@ -2942,6 +3151,95 @@ impl HostControlRequest {
                     device_instance,
                     use_rpm,
                     items: items.to_vec(),
+                    timeout_ms,
+                }
+            }
+            "read_bacnet_schedule" if version == HOST_CONTROL_MUTATION_VERSION => {
+                if payload.len() != 10
+                    || ![
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "device_instance",
+                        "object_type",
+                        "object_instance",
+                        "schedule_kind",
+                        "protocol_revision",
+                        "timeout_ms",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key))
+                    || payload.keys().any(|key| {
+                        !matches!(
+                            key.as_str(),
+                            "installation_id"
+                                | "project_id"
+                                | "station_id"
+                                | "driver_instance_id"
+                                | "device_instance"
+                                | "object_type"
+                                | "object_instance"
+                                | "schedule_kind"
+                                | "protocol_revision"
+                                | "timeout_ms"
+                        )
+                    })
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let number = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_u64)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let device_instance = number("device_instance")?;
+                let object_type = number("object_type")?;
+                let object_instance = number("object_instance")?;
+                let protocol_revision = number("protocol_revision")?;
+                let timeout_ms = number("timeout_ms")?;
+                let schedule_kind = payload
+                    .get("schedule_kind")
+                    .and_then(Value::as_str)
+                    .filter(|kind| matches!(*kind, "boolean" | "numeric" | "enum" | "string"))
+                    .ok_or(HostControlError::InvalidPayload)?
+                    .to_owned();
+                validate_bacnet_point_probe(
+                    device_instance,
+                    timeout_ms,
+                    Some(object_type),
+                    Some(object_instance),
+                )?;
+                if object_type != 17
+                    || object_instance > 4_194_302
+                    || !(1..=255).contains(&protocol_revision)
+                    || !(100..=2_000).contains(&timeout_ms)
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                HostControlOperation::ReadBacnetSchedule {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    device_instance,
+                    object_type,
+                    object_instance,
+                    schedule_kind,
+                    protocol_revision,
                     timeout_ms,
                 }
             }
@@ -3935,6 +4233,68 @@ mod tests {
     }
 
     #[test]
+    fn v2_bacnet_schedule_import_accepts_only_bounded_schedule_targets() {
+        let request = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "bacnet-schedule-import-01",
+            "operation": "read_bacnet_schedule",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-ip-main",
+                "device_instance": 123,
+                "object_type": 17,
+                "object_instance": 42,
+                "schedule_kind": "boolean",
+                "protocol_revision": 4,
+                "timeout_ms": 1000
+            }
+        });
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&request).unwrap())
+            .expect("bounded BACnet Schedule Import command");
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::ReadBacnetSchedule {
+                device_instance: 123,
+                object_type: 17,
+                object_instance: 42,
+                schedule_kind,
+                protocol_revision: 4,
+                timeout_ms: 1000,
+                ..
+            } if schedule_kind == "boolean"
+        ));
+
+        for (field, value) in [
+            ("object_type", Value::from(6u64)),
+            ("object_instance", Value::from(4_194_303u64)),
+            ("schedule_kind", Value::from("float")),
+            ("protocol_revision", Value::from(0u64)),
+            ("protocol_revision", Value::from(256u64)),
+            ("timeout_ms", Value::from(99u64)),
+            ("timeout_ms", Value::from(2_001u64)),
+        ] {
+            let mut invalid = request.clone();
+            invalid["payload"][field] = value;
+            assert_eq!(
+                HostControlRequest::parse(&serde_json::to_vec(&invalid).unwrap()),
+                Err(HostControlError::InvalidPayload),
+                "Schedule Import must reject invalid {field}"
+            );
+        }
+
+        let mut extra = request;
+        extra["payload"]["write_value"] = Value::from(true);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&extra).unwrap()),
+            Err(HostControlError::InvalidPayload),
+            "Schedule Import must reject write payloads"
+        );
+    }
+
+    #[test]
     fn v2_bacnet_discovery_accepts_only_bounded_instance_range_probe() {
         let valid = serde_json::json!({
             "contract": HOST_CONTROL_CONTRACT,
@@ -4433,6 +4793,32 @@ impl HostControlRequest {
                             None,
                         )
                     })
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
+            HostControlOperation::ReadBacnetSchedule {
+                installation_id, project_id, station_id, driver_instance_id,
+                device_instance, object_type, object_instance, schedule_kind,
+                protocol_revision, timeout_ms,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, _)) = instance_state.as_ref() {
+                    run_bacnet_point_worker_command(
+                        supervisor, table, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, "read_schedule",
+                        "read_schedule_result",
+                        serde_json::json!({
+                            "device_instance": device_instance,
+                            "object_type": object_type,
+                            "object_instance": object_instance,
+                            "schedule_kind": schedule_kind,
+                            "protocol_revision": protocol_revision,
+                            "timeout_ms": timeout_ms
+                        }),
+                        Some((object_type, object_instance)),
+                    )
                 } else {
                     Err("durable_instance_state_unavailable")
                 }

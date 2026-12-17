@@ -327,7 +327,8 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
         BacnetDiscoveryJob::PointRead => Some("read"),
         BacnetDiscoveryJob::PointPoll => Some("poll_batch"),
         BacnetDiscoveryJob::TrendLogs => Some("read_history"),
-        BacnetDiscoveryJob::Configuration | BacnetDiscoveryJob::Schedules => None,
+        BacnetDiscoveryJob::Configuration => None,
+        BacnetDiscoveryJob::Schedules => Some("read_schedule"),
     }
 }
 
@@ -344,6 +345,7 @@ pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDisc
         BacnetManagerOperation::ReadPoint => Some(BacnetDiscoveryJob::PointRead),
         BacnetManagerOperation::PollPoints => Some(BacnetDiscoveryJob::PointPoll),
         BacnetManagerOperation::ImportHistory => Some(BacnetDiscoveryJob::TrendLogs),
+        BacnetManagerOperation::ImportSchedules => Some(BacnetDiscoveryJob::Schedules),
         _ => None,
     }
 }
@@ -1467,6 +1469,30 @@ mod tests {
             })
             .unwrap();
         assert!(point_manager.supports(BacnetManagerOperation::PollPoints));
+    }
+
+    #[test]
+    fn schedule_import_routes_to_the_c_worker_schedule_read_command() {
+        assert_eq!(
+            job_for_operation(BacnetManagerOperation::ImportSchedules),
+            Some(BacnetDiscoveryJob::Schedules)
+        );
+        assert_eq!(
+            worker_ipc_kind_for_operation(BacnetManagerOperation::ImportSchedules),
+            Some("read_schedule")
+        );
+        assert_eq!(
+            worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverSchedules),
+            None
+        );
+        let manager = BACNET_MANAGER_CATALOG
+            .iter()
+            .find(|manager| {
+                manager.id == BacnetManagerId::ScheduleImport
+                    && manager.is_attached_to(BacnetManagerOwner::BacnetScheduleDeviceExtension)
+            })
+            .unwrap();
+        assert!(manager.supports(BacnetManagerOperation::ImportSchedules));
     }
 
     #[test]

@@ -4,6 +4,7 @@
 //! aggregate is validated before commit and published as one manifest pointer.
 //! Legacy DurableProjectStore files remain readable during staged migration;
 //! they are not silently mixed with this store's committed generation.
+use crate::bacnet_schedule::BacnetScheduleImportSnapshot;
 use crate::point_binding_store::{FbdPointBinding, StationBindingDocument};
 use crate::point_dependency_index::{
     compile_station_application, PointDependencyIndex, PointDependencyIndexError,
@@ -26,6 +27,17 @@ use std::path::PathBuf;
 const SNAPSHOT_SCHEMA_VERSION: u16 = 1;
 const PROJECT_RESOURCE: &str = "project";
 const MAX_BINDINGS: usize = 100_000;
+const BACNET_SCHEDULE_RESOURCE_PREFIX: &str = "bacnet-schedules/";
+const BACNET_SCHEDULE_RESOURCE_SCHEMA_VERSION: u16 = 1;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BacnetScheduleResourceDocument {
+    schema_version: u16,
+    revision: u64,
+    imported_by: String,
+    schedules: BTreeMap<String, BacnetScheduleImportSnapshot>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -201,7 +213,23 @@ impl TransactionalEngineeringStore {
         if actor.trim().is_empty() {
             return Err(EngineeringSnapshotStoreError::InvalidActor);
         }
-        let resources = encode_snapshot(snapshot, actor, registry)?;
+        let mut resources = encode_snapshot(snapshot, actor, registry)?;
+        // Schedule imports are separate immutable resources in the same
+        // transaction manifest. Preserve them when the Project/Station model
+        // is committed by an unrelated engineering edit.
+        if let Some(current) = self
+            .inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+        {
+            for (resource_id, resource) in current.resources {
+                if resource_id.starts_with(BACNET_SCHEDULE_RESOURCE_PREFIX)
+                    && !resources.iter().any(|item| item.resource_id == resource_id)
+                {
+                    resources.push(resource);
+                }
+            }
+        }
         self.inner
             .commit(transaction_id, expected_parent, resources)
             .map_err(EngineeringSnapshotStoreError::Transaction)?;
@@ -236,6 +264,217 @@ impl TransactionalEngineeringStore {
             ));
         }
         self.commit(transaction_id, None, snapshot, actor, registry)
+    }
+
+    /// Persist one validated BACnet Schedule import as an immutable
+    /// Station-scoped resource in the same CAS manifest as Project/Station.
+    /// The C Worker never writes this resource; only the Rust API may promote
+    /// its validated result. A normal engineering commit preserves these
+    /// resources until a dedicated delete/replace operation is introduced.
+    #[allow(clippy::too_many_arguments)]
+    pub fn persist_bacnet_schedule_import(
+        &self,
+        transaction_id: &str,
+        project_id: &str,
+        application_id: &str,
+        station_id: &str,
+        driver_id: &str,
+        actor: &str,
+        schedule: BacnetScheduleImportSnapshot,
+        registry: &BlockTypeRegistry,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        if actor.trim().is_empty() || transaction_id.trim().is_empty() {
+            return Err(EngineeringSnapshotStoreError::InvalidActor);
+        }
+        let (generation, configuration, _) = self.load_current(registry)?.ok_or_else(|| {
+            EngineeringSnapshotStoreError::MissingResource("configuration.current".into())
+        })?;
+        if configuration.project.id != project_id {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule import Project does not match the committed configuration".into(),
+            ));
+        }
+        let station_document = configuration
+            .stations
+            .iter()
+            .find(|document| {
+                document.project_id == project_id && document.application_id == application_id
+            })
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("station".into()))?;
+        let station = station_document
+            .stations
+            .iter()
+            .find(|station| station.id == station_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("station".into()))?;
+        let driver = station
+            .networks
+            .iter()
+            .flat_map(|network| network.drivers.iter())
+            .find(|driver| driver.id == driver_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::MissingResource("BACnet driver".into())
+            })?;
+        let protocol = station_document
+            .driver_catalog
+            .iter()
+            .find(|manifest| manifest.id == driver.manifest_id)
+            .map(|manifest| manifest.protocol.0.as_str());
+        if protocol != Some("bacnet") {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule import target is not a configured BACnet driver".into(),
+            ));
+        }
+
+        let resource_id = format!(
+            "{BACNET_SCHEDULE_RESOURCE_PREFIX}{project_id}/{application_id}/{station_id}/{driver_id}"
+        );
+        let current_manifest = self
+            .inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::MissingResource("configuration.current".into())
+            })?;
+        if current_manifest.transaction_id != generation {
+            return Err(EngineeringSnapshotStoreError::Transaction(
+                TransactionStoreError::Conflict {
+                    expected: Some(generation),
+                    actual: Some(current_manifest.transaction_id),
+                },
+            ));
+        }
+        let mut document = match current_manifest.resources.get(&resource_id) {
+            Some(resource) => {
+                let parsed: BacnetScheduleResourceDocument =
+                    serde_json::from_slice(&resource.bytes).map_err(|error| {
+                        EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                    })?;
+                if parsed.schema_version != BACNET_SCHEDULE_RESOURCE_SCHEMA_VERSION
+                    || parsed.revision != resource.revision
+                {
+                    return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                        "BACnet Schedule resource revision/schema mismatch".into(),
+                    ));
+                }
+                parsed
+            }
+            None => BacnetScheduleResourceDocument {
+                schema_version: BACNET_SCHEDULE_RESOURCE_SCHEMA_VERSION,
+                revision: 0,
+                imported_by: actor.to_owned(),
+                schedules: BTreeMap::new(),
+            },
+        };
+        let schedule_key = format!(
+            "{}:17:{}",
+            schedule.device_instance, schedule.object_instance
+        );
+        document.schedules.insert(schedule_key, schedule);
+        document.revision = document.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Schedule resource revision overflow".into(),
+            )
+        })?;
+        document.imported_by = actor.to_owned();
+        let bytes = serde_json::to_vec(&document)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+
+        let mut resources: Vec<ResourceSnapshot> =
+            current_manifest.resources.values().cloned().collect();
+        resources.retain(|resource| resource.resource_id != resource_id);
+        resources.push(ResourceSnapshot {
+            resource_id,
+            revision: document.revision,
+            bytes,
+        });
+        self.inner
+            .commit(transaction_id, Some(&generation), resources)
+            .map_err(EngineeringSnapshotStoreError::Transaction)?;
+        self.inner
+            .load_transaction(transaction_id)
+            .map_err(EngineeringSnapshotStoreError::Transaction)
+    }
+
+    /// Read the imported Schedule manager inventory for one configured
+    /// Station/driver. The resource is resolved only from the current committed
+    /// manifest, never from an uncommitted Worker response.
+    pub fn read_bacnet_schedule_imports(
+        &self,
+        project_id: &str,
+        application_id: &str,
+        station_id: &str,
+        driver_id: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<Vec<BacnetScheduleImportSnapshot>, EngineeringSnapshotStoreError> {
+        let (generation, configuration, _) = self.load_current(registry)?.ok_or_else(|| {
+            EngineeringSnapshotStoreError::MissingResource("configuration.current".into())
+        })?;
+        if configuration.project.id != project_id {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule read Project does not match the committed configuration".into(),
+            ));
+        }
+        let station_document = configuration
+            .stations
+            .iter()
+            .find(|document| {
+                document.project_id == project_id && document.application_id == application_id
+            })
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("station".into()))?;
+        let station = station_document
+            .stations
+            .iter()
+            .find(|station| station.id == station_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("station".into()))?;
+        let driver = station
+            .networks
+            .iter()
+            .flat_map(|network| network.drivers.iter())
+            .find(|driver| driver.id == driver_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::MissingResource("BACnet driver".into())
+            })?;
+        let protocol = station_document
+            .driver_catalog
+            .iter()
+            .find(|manifest| manifest.id == driver.manifest_id)
+            .map(|manifest| manifest.protocol.0.as_str());
+        if protocol != Some("bacnet") {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule read target is not a configured BACnet driver".into(),
+            ));
+        }
+        let resource_id = format!(
+            "{BACNET_SCHEDULE_RESOURCE_PREFIX}{project_id}/{application_id}/{station_id}/{driver_id}"
+        );
+        let manifest = self
+            .inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::MissingResource("configuration.current".into())
+            })?;
+        if manifest.transaction_id != generation {
+            return Err(EngineeringSnapshotStoreError::Transaction(
+                TransactionStoreError::Conflict {
+                    expected: Some(generation),
+                    actual: Some(manifest.transaction_id),
+                },
+            ));
+        }
+        let Some(resource) = manifest.resources.get(&resource_id) else {
+            return Ok(Vec::new());
+        };
+        let document: BacnetScheduleResourceDocument = serde_json::from_slice(&resource.bytes)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        if document.schema_version != BACNET_SCHEDULE_RESOURCE_SCHEMA_VERSION
+            || document.revision != resource.revision
+        {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "BACnet Schedule resource revision/schema mismatch".into(),
+            ));
+        }
+        Ok(document.schedules.into_values().collect())
     }
 
     pub fn load_current(
@@ -2121,6 +2360,89 @@ mod tests {
         assert_eq!(
             store.load_current(&registry).unwrap().unwrap().0,
             "generation-1"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn bacnet_schedule_import_is_persisted_and_survives_engineering_commit() {
+        use crate::bacnet_schedule::{
+            BacnetScheduleDay, BacnetScheduleImportSnapshot, BacnetScheduleKind,
+            BacnetScheduleScalar, BacnetScheduleValue, BacnetScheduleWireValue,
+        };
+
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_bacnet_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit("schedule-test-1", None, &snapshot, "tester", &registry)
+            .unwrap();
+
+        let wire = BacnetScheduleWireValue {
+            value_type: "boolean".into(),
+            value: serde_json::json!(true),
+            raw_hex: "01".into(),
+            metadata: BTreeMap::new(),
+        };
+        let schedule = BacnetScheduleImportSnapshot {
+            device_instance: 1001,
+            object_type: 17,
+            object_instance: 4,
+            protocol_revision: 4,
+            schedule_kind: BacnetScheduleKind::Boolean,
+            present_value: BacnetScheduleScalar {
+                value: Some(BacnetScheduleValue::Boolean(true)),
+                wire,
+            },
+            status_flags: None,
+            schedule_default: None,
+            weekly_schedule: (1..=7)
+                .map(|day_index| BacnetScheduleDay {
+                    day_index,
+                    time_values: Vec::new(),
+                })
+                .collect(),
+            exception_schedule: Vec::new(),
+            calendars: Vec::new(),
+            effective_period: None,
+            warnings: Vec::new(),
+            complete: true,
+        };
+
+        let imported = store
+            .persist_bacnet_schedule_import(
+                "schedule-test-2",
+                "p",
+                "a",
+                "s",
+                "bacnet-driver",
+                "tester",
+                schedule.clone(),
+                &registry,
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .read_bacnet_schedule_imports("p", "a", "s", "bacnet-driver", &registry)
+                .unwrap(),
+            vec![schedule.clone()]
+        );
+
+        store
+            .commit(
+                "schedule-test-3",
+                Some(&imported.transaction_id),
+                &snapshot,
+                "tester",
+                &registry,
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .read_bacnet_schedule_imports("p", "a", "s", "bacnet-driver", &registry)
+                .unwrap(),
+            vec![schedule]
         );
         fs::remove_dir_all(root).unwrap();
     }

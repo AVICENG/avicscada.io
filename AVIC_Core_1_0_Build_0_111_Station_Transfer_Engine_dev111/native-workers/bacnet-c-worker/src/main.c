@@ -21,6 +21,8 @@
 #include "bacnet/bacstr.h"
 #include "bacnet/iam.h"
 #include "value_codec.h"
+#include "bacnet/bacapp.h"
+#include "bacnet_schedule_wire.h"
 #include "bacnet_rpm_plan.h"
 #include "bacnet_object_type_metadata.h"
 #include "telemetry_publisher.h"
@@ -46,6 +48,7 @@
 
 #define MAX_FRAME (1024u * 1024u)
 #define MAX_VALUE_BYTES 1024u
+#define MAX_SCHEDULE_PROPERTY_BYTES 65536u
 
 /* Protocol deadlines use a monotonic clock, never loop-count estimates or wall time. */
 static int monotonic_milliseconds(uint64_t *value) {
@@ -74,7 +77,7 @@ typedef struct {
 static BACNET_ADDRESS read_target;
 static uint8_t read_invoke_id;
 static int read_state;
-static uint8_t read_data[MAX_VALUE_BYTES];
+static uint8_t read_data[MAX_SCHEDULE_PROPERTY_BYTES];
 static unsigned read_data_length;
 static unsigned read_error_class, read_error_code, read_abort_reason, read_reject_reason;
 static uint32_t expected_object_type, expected_object_instance, expected_property_id, expected_array_index;
@@ -304,6 +307,14 @@ static int valid_bacnet_read_keys(json_t *payload) {
     static const char *const allowed[] = {
         "device_instance", "object_type", "object_instance",
         "property_id", "array_index", "timeout_ms"
+    };
+    return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
+static int valid_bacnet_schedule_read_keys(json_t *payload) {
+    static const char *const allowed[] = {
+        "device_instance", "object_type", "object_instance",
+        "schedule_kind", "protocol_revision", "timeout_ms"
     };
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
@@ -1726,6 +1737,543 @@ static json_t *do_read(worker_t *w, json_t *payload, const char **kind)
     return result;
 }
 
+
+static const discovery_entry_t *find_unique_discovery_entry(uint32_t device_instance)
+{
+    const discovery_entry_t *match = NULL;
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance != device_instance) continue;
+        if (match || discovery_entries[i].address_conflict) return NULL;
+        match = &discovery_entries[i];
+    }
+    return match;
+}
+
+static const char *schedule_kind_from_name(const char *name,
+    avic_bacnet_schedule_kind_t *kind)
+{
+    if (!name || !kind) return NULL;
+    if (strcmp(name, "boolean") == 0) {
+        *kind = AVIC_BACNET_SCHEDULE_KIND_BOOLEAN;
+        return "boolean";
+    }
+    if (strcmp(name, "numeric") == 0) {
+        *kind = AVIC_BACNET_SCHEDULE_KIND_NUMERIC;
+        return "numeric";
+    }
+    if (strcmp(name, "enum") == 0) {
+        *kind = AVIC_BACNET_SCHEDULE_KIND_ENUM;
+        return "enum";
+    }
+    if (strcmp(name, "string") == 0) {
+        *kind = AVIC_BACNET_SCHEDULE_KIND_STRING;
+        return "string";
+    }
+    return NULL;
+}
+
+static const char *schedule_kind_name(avic_bacnet_schedule_kind_t kind)
+{
+    switch (kind) {
+        case AVIC_BACNET_SCHEDULE_KIND_BOOLEAN: return "boolean";
+        case AVIC_BACNET_SCHEDULE_KIND_NUMERIC: return "numeric";
+        case AVIC_BACNET_SCHEDULE_KIND_ENUM: return "enum";
+        case AVIC_BACNET_SCHEDULE_KIND_STRING: return "string";
+    }
+    return NULL;
+}
+
+static int schedule_kind_from_present_value(
+    const uint8_t *raw, size_t raw_length,
+    avic_bacnet_schedule_kind_t *kind)
+{
+    BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
+    if (!raw || raw_length == 0u || raw_length > UINT32_MAX || !kind) return 0;
+    int consumed = bacapp_decode_application_data(
+        raw, (uint32_t)raw_length, &decoded);
+    if (consumed <= 0 || (size_t)consumed != raw_length ||
+        decoded.context_specific) return 0;
+    switch (decoded.tag) {
+        case BACNET_APPLICATION_TAG_BOOLEAN:
+            *kind = AVIC_BACNET_SCHEDULE_KIND_BOOLEAN;
+            return 1;
+        case BACNET_APPLICATION_TAG_REAL:
+            *kind = AVIC_BACNET_SCHEDULE_KIND_NUMERIC;
+            return 1;
+        case BACNET_APPLICATION_TAG_ENUMERATED:
+            *kind = AVIC_BACNET_SCHEDULE_KIND_ENUM;
+            return 1;
+        case BACNET_APPLICATION_TAG_CHARACTER_STRING:
+            *kind = AVIC_BACNET_SCHEDULE_KIND_STRING;
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static int schedule_value_matches_kind(
+    avic_bacnet_schedule_kind_t kind,
+    const BACNET_APPLICATION_DATA_VALUE *value)
+{
+    if (!value) return 0;
+    if (value->tag == BACNET_APPLICATION_TAG_NULL) return 1;
+    switch (kind) {
+        case AVIC_BACNET_SCHEDULE_KIND_BOOLEAN:
+            return value->tag == BACNET_APPLICATION_TAG_BOOLEAN ||
+                (value->tag == BACNET_APPLICATION_TAG_ENUMERATED &&
+                    value->type.Enumerated <= 1u);
+        case AVIC_BACNET_SCHEDULE_KIND_NUMERIC:
+            return value->tag == BACNET_APPLICATION_TAG_REAL;
+        case AVIC_BACNET_SCHEDULE_KIND_ENUM:
+            if (value->tag == BACNET_APPLICATION_TAG_UNSIGNED_INT)
+                return value->type.Unsigned_Int <= (BACNET_UNSIGNED_INTEGER)INT32_MAX;
+            if (value->tag == BACNET_APPLICATION_TAG_SIGNED_INT) return 1;
+            return value->tag == BACNET_APPLICATION_TAG_ENUMERATED &&
+                value->type.Enumerated <= (uint32_t)INT32_MAX;
+        case AVIC_BACNET_SCHEDULE_KIND_STRING:
+            return value->tag == BACNET_APPLICATION_TAG_CHARACTER_STRING;
+        default:
+            return 0;
+    }
+}
+
+static json_t *decode_schedule_typed_scalar(
+    const uint8_t *raw, size_t raw_length,
+    avic_bacnet_schedule_kind_t schedule_kind)
+{
+    BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
+    if (!raw || raw_length == 0u || raw_length > UINT32_MAX) return NULL;
+    int consumed = bacapp_decode_application_data(
+        raw, (uint32_t)raw_length, &decoded);
+    if (consumed <= 0 || (size_t)consumed != raw_length ||
+        decoded.context_specific ||
+        !schedule_value_matches_kind(schedule_kind, &decoded)) {
+        return NULL;
+    }
+    return avic_bacnet_decode_application_value(raw, raw_length);
+}
+
+static json_t *do_read_schedule(worker_t *w, json_t *payload, const char **kind)
+{
+    json_int_t device_value, object_type_value, object_instance_value;
+    json_int_t protocol_revision_value, timeout_value;
+    const char *schedule_kind_text = strval(payload, "schedule_kind");
+    int infer_schedule_kind = schedule_kind_text &&
+        strcmp(schedule_kind_text, "auto") == 0;
+    avic_bacnet_schedule_kind_t schedule_kind = AVIC_BACNET_SCHEDULE_KIND_BOOLEAN;
+    if (!valid_bacnet_schedule_read_keys(payload) ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "object_type", &object_type_value) ||
+        object_type_value != OBJECT_SCHEDULE ||
+        !intval(payload, "object_instance", &object_instance_value) ||
+        object_instance_value < 0 || object_instance_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "protocol_revision", &protocol_revision_value) ||
+        protocol_revision_value < 1 || protocol_revision_value > 255 ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value > w->timeout_ms ||
+        (!infer_schedule_kind &&
+            !schedule_kind_from_name(schedule_kind_text, &schedule_kind))) {
+        *kind = "read_schedule_error";
+        return error_payload("INVALID_SCHEDULE_READ",
+            "Expected Schedule object identity, auto or explicit Niagara schedule_kind, protocol_revision and configured timeout_ms");
+    }
+
+    const discovery_entry_t *entry =
+        find_unique_discovery_entry((uint32_t)device_value);
+    if (!entry) {
+        *kind = "read_schedule_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "Schedule import requires a previously discovered, unambiguous BACnet device");
+    }
+
+    uint8_t raw[MAX_SCHEDULE_PROPERTY_BYTES];
+    size_t raw_length = 0u;
+    if (!read_object_property_raw(entry, OBJECT_SCHEDULE,
+            (uint32_t)object_instance_value, PROP_PRESENT_VALUE, BACNET_ARRAY_ALL,
+            (unsigned)timeout_value, raw, sizeof(raw), &raw_length)) {
+        *kind = "read_schedule_error";
+        return error_payload("SCHEDULE_PRESENT_VALUE_READ_FAILED",
+            "Unable to read Schedule Present_Value for type validation");
+    }
+    if (infer_schedule_kind) {
+        if (!schedule_kind_from_present_value(raw, raw_length, &schedule_kind)) {
+            *kind = "read_schedule_error";
+            return error_payload("SCHEDULE_TYPE_INFERENCE_FAILED",
+                "Present_Value application tag is not a supported Niagara Schedule type");
+        }
+        schedule_kind_text = schedule_kind_name(schedule_kind);
+        if (!schedule_kind_text) {
+            *kind = "read_schedule_error";
+            return error_payload("SCHEDULE_TYPE_INFERENCE_FAILED",
+                "Unable to map BACnet Present_Value tag to a Niagara Schedule type");
+        }
+    }
+    json_t *present_value = decode_schedule_typed_scalar(
+        raw, raw_length, schedule_kind);
+    if (!present_value) {
+        *kind = "read_schedule_error";
+        return error_payload("SCHEDULE_TYPE_MISMATCH",
+            "Schedule Present_Value does not match the selected Niagara schedule type");
+    }
+
+    json_t *status_flags = NULL;
+    json_t *schedule_default = NULL;
+    json_t *warnings = json_array();
+    if (!warnings) {
+        json_decref(present_value);
+        *kind = "read_schedule_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule warnings");
+    }
+
+    if (protocol_revision_value >= 4) {
+        raw_length = 0u;
+        if (read_object_property_raw(entry, OBJECT_SCHEDULE,
+                (uint32_t)object_instance_value, PROP_STATUS_FLAGS, BACNET_ARRAY_ALL,
+                (unsigned)timeout_value, raw, sizeof(raw), &raw_length)) {
+            status_flags = avic_bacnet_decode_application_value(raw, raw_length);
+        }
+        if (!status_flags) {
+            json_array_append_new(warnings, json_pack("{s:i,s:s}",
+                "property_id", PROP_STATUS_FLAGS, "status", "unavailable"));
+        }
+
+        raw_length = 0u;
+        if (read_object_property_raw(entry, OBJECT_SCHEDULE,
+                (uint32_t)object_instance_value, PROP_SCHEDULE_DEFAULT, BACNET_ARRAY_ALL,
+                (unsigned)timeout_value, raw, sizeof(raw), &raw_length)) {
+            schedule_default = decode_schedule_typed_scalar(
+                raw, raw_length, schedule_kind);
+        }
+        if (!schedule_default) {
+            json_array_append_new(warnings, json_pack("{s:i,s:s}",
+                "property_id", PROP_SCHEDULE_DEFAULT, "status", "unavailable_or_type_mismatch"));
+        }
+    }
+
+    json_t *weekly_days = json_array();
+    size_t total_schedule_time_values = 0u;
+    if (!weekly_days) {
+        json_decref(present_value);
+        if (status_flags) json_decref(status_flags);
+        if (schedule_default) json_decref(schedule_default);
+        json_decref(warnings);
+        *kind = "read_schedule_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate Weekly_Schedule result");
+    }
+    for (uint32_t day_index = 1u; day_index <= 7u; ++day_index) {
+        raw_length = 0u;
+        if (!read_object_property_raw(entry, OBJECT_SCHEDULE,
+                (uint32_t)object_instance_value, PROP_WEEKLY_SCHEDULE,
+                (BACNET_ARRAY_INDEX)day_index, (unsigned)timeout_value,
+                raw, sizeof(raw), &raw_length)) {
+            json_decref(present_value);
+            if (status_flags) json_decref(status_flags);
+            if (schedule_default) json_decref(schedule_default);
+            json_decref(warnings);
+            json_decref(weekly_days);
+            *kind = "read_schedule_error";
+            return error_payload("WEEKLY_SCHEDULE_READ_FAILED",
+                "One or more indexed Weekly_Schedule days could not be read");
+        }
+        json_t *day = avic_bacnet_decode_daily_schedule(
+            raw, raw_length, (uint8_t)day_index, schedule_kind);
+        json_t *day_count_value = day
+            ? json_object_get(day, "time_value_count") : NULL;
+        if (!day_count_value || !json_is_integer(day_count_value) ||
+            json_integer_value(day_count_value) < 0 ||
+            (size_t)json_integer_value(day_count_value) >
+                512u - total_schedule_time_values) {
+            if (day) json_decref(day);
+            json_decref(present_value);
+            if (status_flags) json_decref(status_flags);
+            if (schedule_default) json_decref(schedule_default);
+            json_decref(warnings);
+            json_decref(weekly_days);
+            *kind = "read_schedule_error";
+            return error_payload("SCHEDULE_TIME_VALUE_LIMIT",
+                "Weekly_Schedule exceeds the bounded total TimeValue limit");
+        }
+        total_schedule_time_values += (size_t)json_integer_value(day_count_value);
+        if (!day || json_array_append_new(weekly_days, day) != 0) {
+            if (day) json_decref(day);
+            json_decref(present_value);
+            if (status_flags) json_decref(status_flags);
+            if (schedule_default) json_decref(schedule_default);
+            json_decref(warnings);
+            json_decref(weekly_days);
+            *kind = "read_schedule_error";
+            return error_payload("WEEKLY_SCHEDULE_DECODE_FAILED",
+                "An indexed Weekly_Schedule day is malformed or incompatible with its Niagara type");
+        }
+    }
+
+    json_t *exception_events = json_array();
+    if (!exception_events) {
+        json_decref(present_value);
+        if (status_flags) json_decref(status_flags);
+        if (schedule_default) json_decref(schedule_default);
+        json_decref(warnings);
+        json_decref(weekly_days);
+        *kind = "read_schedule_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate Exception_Schedule result");
+    }
+
+    raw_length = 0u;
+    uint32_t exception_count = 0u;
+    if (read_object_property_raw(entry, OBJECT_SCHEDULE,
+            (uint32_t)object_instance_value, PROP_EXCEPTION_SCHEDULE,
+            0u, (unsigned)timeout_value, raw, sizeof(raw), &raw_length)) {
+        BACNET_APPLICATION_DATA_VALUE count_value = { 0 };
+        int count_length = bacapp_decode_application_data(
+            raw, (uint32_t)raw_length, &count_value);
+        if (count_length > 0 && (size_t)count_length == raw_length &&
+            count_value.tag == BACNET_APPLICATION_TAG_UNSIGNED_INT &&
+            count_value.type.Unsigned_Int <= 128u) {
+            exception_count = (uint32_t)count_value.type.Unsigned_Int;
+        } else {
+            json_array_append_new(warnings, json_pack("{s:i,s:s}",
+                "property_id", PROP_EXCEPTION_SCHEDULE, "status", "invalid_array_count"));
+        }
+    } else {
+        json_array_append_new(warnings, json_pack("{s:i,s:s}",
+            "property_id", PROP_EXCEPTION_SCHEDULE, "status", "unavailable"));
+    }
+
+    for (uint32_t event_index = 1u; event_index <= exception_count; ++event_index) {
+        raw_length = 0u;
+        if (!read_object_property_raw(entry, OBJECT_SCHEDULE,
+                (uint32_t)object_instance_value, PROP_EXCEPTION_SCHEDULE,
+                (BACNET_ARRAY_INDEX)event_index, (unsigned)timeout_value,
+                raw, sizeof(raw), &raw_length)) {
+            json_decref(present_value);
+            if (status_flags) json_decref(status_flags);
+            if (schedule_default) json_decref(schedule_default);
+            json_decref(warnings);
+            json_decref(weekly_days);
+            json_decref(exception_events);
+            *kind = "read_schedule_error";
+            return error_payload("EXCEPTION_SCHEDULE_READ_FAILED",
+                "One or more indexed Exception_Schedule entries could not be read");
+        }
+        json_t *decoded_event = avic_bacnet_decode_exception_schedule(
+            raw, raw_length, schedule_kind);
+        json_t *decoded_events = decoded_event
+            ? json_object_get(decoded_event, "events") : NULL;
+        if (!json_is_array(decoded_events) || json_array_size(decoded_events) != 1u) {
+            if (decoded_event) json_decref(decoded_event);
+            json_decref(present_value);
+            if (status_flags) json_decref(status_flags);
+            if (schedule_default) json_decref(schedule_default);
+            json_decref(warnings);
+            json_decref(weekly_days);
+            json_decref(exception_events);
+            *kind = "read_schedule_error";
+            return error_payload("EXCEPTION_SCHEDULE_DECODE_FAILED",
+                "An indexed SpecialEvent is malformed or incompatible with its Niagara type");
+        }
+        json_t *event = json_array_get(decoded_events, 0u);
+        json_t *event_count_value = json_object_get(decoded_event, "time_value_count");
+        if (!event_count_value || !json_is_integer(event_count_value) ||
+            json_integer_value(event_count_value) < 0 ||
+            (size_t)json_integer_value(event_count_value) >
+                512u - total_schedule_time_values) {
+            json_decref(decoded_event);
+            json_decref(present_value);
+            if (status_flags) json_decref(status_flags);
+            if (schedule_default) json_decref(schedule_default);
+            json_decref(warnings);
+            json_decref(weekly_days);
+            json_decref(exception_events);
+            *kind = "read_schedule_error";
+            return error_payload("SCHEDULE_TIME_VALUE_LIMIT",
+                "Weekly_Schedule and Exception_Schedule exceed the bounded total TimeValue limit");
+        }
+        total_schedule_time_values += (size_t)json_integer_value(event_count_value);
+        json_object_set_new(event, "source_index", json_integer((json_int_t)(event_index - 1u)));
+        if (json_array_append(exception_events, event) != 0) {
+            json_decref(decoded_event);
+            json_decref(present_value);
+            if (status_flags) json_decref(status_flags);
+            if (schedule_default) json_decref(schedule_default);
+            json_decref(warnings);
+            json_decref(weekly_days);
+            json_decref(exception_events);
+            *kind = "read_schedule_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append Exception_Schedule event");
+        }
+        json_decref(decoded_event);
+    }
+
+    json_t *calendars = json_array();
+    if (!calendars) {
+        json_decref(present_value);
+        if (status_flags) json_decref(status_flags);
+        if (schedule_default) json_decref(schedule_default);
+        json_decref(warnings);
+        json_decref(weekly_days);
+        json_decref(exception_events);
+        *kind = "read_schedule_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate Calendar import result");
+    }
+    size_t total_calendar_entries = 0u;
+    for (size_t event_index = 0u; event_index < json_array_size(exception_events); ++event_index) {
+        json_t *event = json_array_get(exception_events, event_index);
+        const char *period_kind = json_string_value(json_object_get(event, "period_kind"));
+        if (!period_kind || strcmp(period_kind, "calendar_reference") != 0) continue;
+        json_t *period = json_object_get(event, "period");
+        json_int_t calendar_type, calendar_instance;
+        if (!intval(period, "object_type", &calendar_type) ||
+            calendar_type != OBJECT_CALENDAR ||
+            !intval(period, "instance", &calendar_instance) ||
+            calendar_instance < 0 || calendar_instance > BACNET_MAX_INSTANCE) {
+            json_decref(present_value);
+            if (status_flags) json_decref(status_flags);
+            if (schedule_default) json_decref(schedule_default);
+            json_decref(warnings);
+            json_decref(weekly_days);
+            json_decref(exception_events);
+            json_decref(calendars);
+            *kind = "read_schedule_error";
+            return error_payload("INVALID_CALENDAR_REFERENCE",
+                "Exception_Schedule references a non-Calendar BACnet object");
+        }
+        int already_read = 0;
+        for (size_t i = 0u; i < json_array_size(calendars); ++i) {
+            json_t *prior = json_array_get(calendars, i);
+            if (json_integer_value(json_object_get(prior, "instance")) == calendar_instance)
+                already_read = 1;
+        }
+        if (already_read) continue;
+
+        raw_length = 0u;
+        if (!read_object_property_raw(entry, OBJECT_CALENDAR,
+                (uint32_t)calendar_instance, PROP_DATE_LIST, BACNET_ARRAY_ALL,
+                (unsigned)timeout_value, raw, sizeof(raw), &raw_length)) {
+            json_array_append_new(warnings, json_pack("{s:i,s:I,s:s}",
+                "object_type", OBJECT_CALENDAR,
+                "object_instance", calendar_instance,
+                "status", "date_list_unavailable"));
+            continue;
+        }
+        json_t *date_list = avic_bacnet_decode_calendar_date_list(raw, raw_length);
+        if (!date_list) {
+            json_array_append_new(warnings, json_pack("{s:i,s:I,s:s}",
+                "object_type", OBJECT_CALENDAR,
+                "object_instance", calendar_instance,
+                "status", "date_list_malformed"));
+            continue;
+        }
+        json_t *calendar_entry_count = json_object_get(date_list, "entry_count");
+        if (!calendar_entry_count || !json_is_integer(calendar_entry_count) ||
+            json_integer_value(calendar_entry_count) < 0 ||
+            (size_t)json_integer_value(calendar_entry_count) >
+                1024u - total_calendar_entries) {
+            json_decref(date_list);
+            json_array_append_new(warnings, json_pack("{s:i,s:I,s:s}",
+                "object_type", OBJECT_CALENDAR,
+                "object_instance", calendar_instance,
+                "status", "calendar_entry_limit_exceeded"));
+            continue;
+        }
+        total_calendar_entries += (size_t)json_integer_value(calendar_entry_count);
+        json_t *calendar = json_object();
+        int calendar_ok = calendar &&
+            json_object_set_new(calendar, "object_type",
+                json_integer(OBJECT_CALENDAR)) == 0 &&
+            json_object_set_new(calendar, "instance",
+                json_integer(calendar_instance)) == 0 &&
+            json_object_set_new(calendar, "date_list", date_list) == 0;
+        if (!calendar_ok || json_array_append_new(calendars, calendar) != 0) {
+            if (calendar) json_decref(calendar);
+            else json_decref(date_list);
+            json_decref(present_value);
+            if (status_flags) json_decref(status_flags);
+            if (schedule_default) json_decref(schedule_default);
+            json_decref(warnings);
+            json_decref(weekly_days);
+            json_decref(exception_events);
+            json_decref(calendars);
+            *kind = "read_schedule_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append Calendar import result");
+        }
+    }
+
+    json_t *effective_period = NULL;
+    raw_length = 0u;
+    if (read_object_property_raw(entry, OBJECT_SCHEDULE,
+            (uint32_t)object_instance_value, PROP_EFFECTIVE_PERIOD, BACNET_ARRAY_ALL,
+            (unsigned)timeout_value, raw, sizeof(raw), &raw_length)) {
+        effective_period = avic_bacnet_decode_effective_period(raw, raw_length);
+    }
+    if (!effective_period) {
+        json_array_append_new(warnings, json_pack("{s:i,s:s}",
+            "property_id", PROP_EFFECTIVE_PERIOD, "status", "unavailable_or_malformed"));
+    }
+
+    json_t *result = json_object();
+    int result_ok = result &&
+        json_object_set_new(result, "device_instance",
+            json_integer(device_value)) == 0 &&
+        json_object_set_new(result, "object_type",
+            json_integer(OBJECT_SCHEDULE)) == 0 &&
+        json_object_set_new(result, "object_instance",
+            json_integer(object_instance_value)) == 0 &&
+        json_object_set_new(result, "protocol_revision",
+            json_integer(protocol_revision_value)) == 0 &&
+        json_object_set_new(result, "schedule_kind",
+            json_string(schedule_kind_text)) == 0 &&
+        json_object_set_new(result, "present_value", present_value) == 0 &&
+        json_object_set_new(result, "weekly_schedule", weekly_days) == 0 &&
+        json_object_set_new(result, "exception_schedule", exception_events) == 0 &&
+        json_object_set_new(result, "exception_schedule_count",
+            json_integer((json_int_t)exception_count)) == 0 &&
+        json_object_set_new(result, "calendars", calendars) == 0 &&
+        json_object_set_new(result, "warnings", warnings) == 0 &&
+        json_object_set_new(result, "complete",
+            json_boolean(json_array_size(warnings) == 0u)) == 0;
+    if (status_flags) {
+        if (json_object_set_new(result, "status_flags", status_flags) != 0)
+            result_ok = 0;
+    } else {
+        if (json_object_set_new(result, "status_flags", json_null()) != 0)
+            result_ok = 0;
+    }
+    if (schedule_default) {
+        if (json_object_set_new(result, "schedule_default", schedule_default) != 0)
+            result_ok = 0;
+    } else {
+        if (json_object_set_new(result, "schedule_default", json_null()) != 0)
+            result_ok = 0;
+    }
+    if (effective_period) {
+        if (json_object_set_new(result, "effective_period", effective_period) != 0)
+            result_ok = 0;
+    } else {
+        if (json_object_set_new(result, "effective_period", json_null()) != 0)
+            result_ok = 0;
+    }
+    if (!result_ok) {
+        if (result) json_decref(result);
+        else {
+            json_decref(present_value);
+            if (status_flags) json_decref(status_flags);
+            if (schedule_default) json_decref(schedule_default);
+            json_decref(warnings);
+            json_decref(weekly_days);
+            json_decref(exception_events);
+            json_decref(calendars);
+            if (effective_period) json_decref(effective_period);
+        }
+        *kind = "read_schedule_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build Schedule import result");
+    }
+
+    *kind = "read_schedule_result";
+    return result;
+}
+
 /* Stage 1 of Niagara Point Manager discovery: enumerate Device.Object_List.
  * Niagara treats an unreadable Object_List as a failed discovery job; never
  * publish a partial object inventory as a successful result. */
@@ -3057,7 +3605,7 @@ static int process(worker_t *w,json_t *r) {
             if(!driver_id||strcmp(driver_id,"bacnet-ip"))out=error_payload("DRIVER_ID_MISMATCH","BACnet C Worker requires driver_id bacnet-ip");
             else{w->supervisor_handshake=1;out_kind="ready";out=json_pack("{s:s,s:s,s:s,s:o}",
                 "driver_id",driver_id,"package_version","0.1.0","ipc_contract_version","1.0",
-                "capabilities",json_pack("[s,s,s,s]","point.read","point.poll_batch","history.read","diagnostics.read"));}
+                "capabilities",json_pack("[s,s,s,s,s]","point.read","point.poll_batch","history.read","schedule.read","diagnostics.read"));}
         }
     }
     else if(!strcmp(kind,"heartbeat")){
@@ -3123,6 +3671,10 @@ static int process(worker_t *w,json_t *r) {
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_discover_point_properties(w,p,&out_kind);
+    } else if(!strcmp(kind,"read_schedule")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_read_schedule(w,p,&out_kind);
     } else if(!strcmp(kind,"read_history")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
