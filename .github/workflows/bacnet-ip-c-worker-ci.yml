@@ -118,7 +118,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          "$env:RUNNER_TEMP\\msys64\\ucrt64\\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "$env:RUNNER_TEMP\msys64\ucrt64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Run C codec tests
         run: ctest --test-dir build/bacnet-ip-worker -C Release --output-on-failure --timeout 90
@@ -154,7 +154,7 @@ jobs:
           sed -i '/#include "bacnet\/basic\/object\/device.h"/a #include "bacnet/basic/object/ai.h"' "$server_src"
           sed -i '/#include "bacnet\/basic\/object\/ai.h"/a #include "bacnet/basic/object/ao.h"' "$server_src"
           perl -0pi -e 's/static const char \*BACnet_Version = BACNET_VERSION_TEXT;/static const char *BACnet_Version = BACNET_VERSION_TEXT;\nstatic char AVIC_Learn_Test_Object_Names[120][32];/' "$server_src"
-          perl -0pi -e 's/Device_Init\(NULL\);/Device_Init(NULL);\n    for (i = 0; i < 120; ++i) {\n        uint32_t instance = 1000u + (uint32_t)i;\n        if (Analog_Input_Create(instance) != instance) {\n            fprintf(stderr, "Unable to create AVIC Learn fixture Analog Input %u\\n", (unsigned)instance);\n            exit(EXIT_FAILURE);\n        }\n        (void)snprintf(AVIC_Learn_Test_Object_Names[i], sizeof(AVIC_Learn_Test_Object_Names[i]), "AVIC Learn %03u", (unsigned)i);\n        if (!Analog_Input_Name_Set(instance, AVIC_Learn_Test_Object_Names[i])) {\n            fprintf(stderr, "Unable to name AVIC Learn fixture Analog Input %u\\n", (unsigned)instance);\n            exit(EXIT_FAILURE);\n        }\n        if (!Analog_Input_Present_Value_Set(instance, (float)i)) {\n            fprintf(stderr, "Unable to set AVIC Learn fixture Analog Input %u value\\n", (unsigned)instance);\n            exit(EXIT_FAILURE);\n        }\n        if (Analog_Output_Create(instance) != instance) {\n            fprintf(stderr, "Unable to create AVIC Learn fixture Analog Output %u\\n", (unsigned)instance);\n            exit(EXIT_FAILURE);\n        }\n    }/' "$server_src"
+          perl -0pi -e 's/Device_Init\(NULL\);/Device_Init(NULL);\n    for (i = 0; i < 120; ++i) {\n        uint32_t instance = 1000u + (uint32_t)i;\n        if (Analog_Input_Create(instance) != instance) {\n            fprintf(stderr, "Unable to create AVIC Learn fixture Analog Input %u\n", (unsigned)instance);\n            exit(EXIT_FAILURE);\n        }\n        (void)snprintf(AVIC_Learn_Test_Object_Names[i], sizeof(AVIC_Learn_Test_Object_Names[i]), "AVIC Learn %03u", (unsigned)i);\n        if (!Analog_Input_Name_Set(instance, AVIC_Learn_Test_Object_Names[i])) {\n            fprintf(stderr, "Unable to name AVIC Learn fixture Analog Input %u\n", (unsigned)instance);\n            exit(EXIT_FAILURE);\n        }\n        if (!Analog_Input_Present_Value_Set(instance, (float)i)) {\n            fprintf(stderr, "Unable to set AVIC Learn fixture Analog Input %u value\n", (unsigned)instance);\n            exit(EXIT_FAILURE);\n        }\n        if (Analog_Output_Create(instance) != instance) {\n            fprintf(stderr, "Unable to create AVIC Learn fixture Analog Output %u\n", (unsigned)instance);\n            exit(EXIT_FAILURE);\n        }\n    }/' "$server_src"
       - name: Inject one isolated Priority_Array read failure
         if: runner.os == 'Linux'
         run: |
@@ -170,7 +170,7 @@ jobs:
           set -euo pipefail
           server_src="build/bacnet-ip-worker/_deps/bacnet_stack-src/apps/server/main.c"
           grep -q 'SERVICE_CONFIRMED_READ_PROP_MULTIPLE' "$server_src"
-          perl -0pi -e 's/(apdu_set_confirmed_handler\\(\\s*SERVICE_CONFIRMED_READ_PROP_MULTIPLE,\\s*handler_read_property_multiple\\);)/#ifndef AVIC_TEST_DISABLE_RPM\\n$1\\n#endif/' "$server_src"
+          perl -0pi -e 's/(apdu_set_confirmed_handler\(\s*SERVICE_CONFIRMED_READ_PROP_MULTIPLE,\s*handler_read_property_multiple\);)/#ifndef AVIC_TEST_DISABLE_RPM\n$1\n#endif/' "$server_src"
           grep -q '#ifndef AVIC_TEST_DISABLE_RPM' "$server_src"
 
       - name: Build BACnet simulator variant without ReadPropertyMultiple
@@ -179,14 +179,14 @@ jobs:
           set -euo pipefail
           server_src="build/bacnet-ip-worker/_deps/bacnet_stack-src/apps/server/main.c"
           grep -q 'AVIC_TEST_DISABLE_RPM' "$server_src"
-          cmake -S build/bacnet-ip-worker/_deps/bacnet_stack-src -B build/bacnet-ip-simulator-no-rpm \\
-            -DCMAKE_BUILD_TYPE=Release \\
-            -DCMAKE_C_FLAGS=-DAVIC_TEST_DISABLE_RPM \\
-            -DBACNET_STACK_BUILD_APPS=ON \\
-            -DBAC_ROUTING=OFF \\
-            -DBACDL_BIP=ON -DBACDL_BIP6=OFF -DBACDL_MSTP=OFF \\
-            -DBACDL_BSC=OFF -DBACDL_ZIGBEE=OFF -DBACDL_ETHERNET=OFF -DBACDL_ARCNET=OFF \\
-            -DBACNET_BUILD_SERVER_MINI_APP=OFF -DBACNET_BUILD_SERVER_BASIC_APP=OFF \\
+          cmake -S build/bacnet-ip-worker/_deps/bacnet_stack-src -B build/bacnet-ip-simulator-no-rpm \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS=-DAVIC_TEST_DISABLE_RPM \
+            -DBACNET_STACK_BUILD_APPS=ON \
+            -DBAC_ROUTING=OFF \
+            -DBACDL_BIP=ON -DBACDL_BIP6=OFF -DBACDL_MSTP=OFF \
+            -DBACDL_BSC=OFF -DBACDL_ZIGBEE=OFF -DBACDL_ETHERNET=OFF -DBACDL_ARCNET=OFF \
+            -DBACNET_BUILD_SERVER_MINI_APP=OFF -DBACNET_BUILD_SERVER_BASIC_APP=OFF \
             -DBACNET_BUILD_BACPOLL_APP=OFF -DBACNET_BUILD_BACDISCOVER_APP=OFF
           cmake --build build/bacnet-ip-simulator-no-rpm --target server --parallel 2
       - name: Build pinned BACnet/IP simulator
@@ -212,6 +212,12 @@ jobs:
             cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --test bacnet_point_learn_paging -- --ignored --nocapture
 
 
+      - name: Set up Node.js for BACnet simulator harness
+        if: runner.os == 'Linux'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
       - name: Verify Learn fallback when RPM is unsupported
         if: runner.os == 'Linux'
         run: |
@@ -220,14 +226,8 @@ jobs:
           test -n "$simulator"
           interface_name="$(ip -o route get 1.1.1.1 | awk '{print $5; exit}')"
           test -n "$interface_name"
-          AVIC_BACNET_EXPECT_NO_RPM=1 node native-workers/bacnet-c-worker/tests/discovery_simulator_e2e.mjs \\
+          AVIC_BACNET_EXPECT_NO_RPM=1 node native-workers/bacnet-c-worker/tests/discovery_simulator_e2e.mjs \
             build/bacnet-ip-worker/avic-bacnet-c-worker "$simulator" "$interface_name"
-      - name: Set up Node.js for BACnet simulator harness
-        if: runner.os == 'Linux'
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
       - name: Run BACnet/IP Discovery and TrendLog ReadRange against pinned simulator
         if: runner.os == 'Linux'
         run: |
