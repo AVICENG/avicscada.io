@@ -26,6 +26,41 @@ permissions:
   contents: read
 
 jobs:
+
+  fuzz-libfuzzer:
+    name: BACnet C Worker / libFuzzer + ASan + UBSan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Clang and native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libjansson-dev uuid-dev
+
+      - name: Configure BACnet fuzz targets
+        env:
+          CC: clang
+        run: >
+          cmake -S native-workers/bacnet-c-worker -B build/bacnet-fuzz
+          -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
+          -DAVIC_ENABLE_LIBFUZZER=ON
+
+      - name: Build BACnet fuzz targets
+        run: cmake --build build/bacnet-fuzz --target avic-bacnet-value-codec-fuzz avic-bacnet-rpm-plan-fuzz --parallel 2
+
+      - name: Fuzz BACnet value codec (10,000 runs)
+        run: build/bacnet-fuzz/avic-bacnet-value-codec-fuzz -runs=10000 -max_len=1024
+
+      - name: Fuzz BACnet RPM planner (10,000 runs)
+        run: build/bacnet-fuzz/avic-bacnet-rpm-plan-fuzz -runs=10000 -max_len=64
+
   build-and-test:
     name: BACnet/IP C Worker / ${{ matrix.os }}
     strategy:
