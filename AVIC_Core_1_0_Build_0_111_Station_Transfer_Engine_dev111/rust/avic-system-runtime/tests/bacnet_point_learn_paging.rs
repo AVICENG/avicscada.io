@@ -359,17 +359,35 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
             let object_type = object["object_type"].as_u64().expect("object type");
             let object_instance = object["object_instance"].as_u64().expect("object instance");
             let name = &page_names[index];
-            assert_eq!(name["property_id"], 77, "each candidate must carry Object_Name");
+            assert_eq!(
+                name["property_id"], 77,
+                "each candidate must carry Object_Name"
+            );
             assert_eq!(name["object"]["object_type"].as_u64(), Some(object_type));
-            assert_eq!(name["object"]["object_instance"].as_u64(), Some(object_instance));
-            assert!(matches!(name["status"].as_str(), Some("success" | "read_error")));
+            assert_eq!(
+                name["object"]["object_instance"].as_u64(),
+                Some(object_instance)
+            );
+            assert!(matches!(
+                name["status"].as_str(),
+                Some("success" | "read_error")
+            ));
 
             let value_property = &page_properties[index * 2];
             let description_property = &page_properties[index * 2 + 1];
             for property in [value_property, description_property] {
-                assert_eq!(property["object"]["object_type"].as_u64(), Some(object_type));
-                assert_eq!(property["object"]["object_instance"].as_u64(), Some(object_instance));
-                assert!(matches!(property["status"].as_str(), Some("success" | "read_error")));
+                assert_eq!(
+                    property["object"]["object_type"].as_u64(),
+                    Some(object_type)
+                );
+                assert_eq!(
+                    property["object"]["object_instance"].as_u64(),
+                    Some(object_instance)
+                );
+                assert!(matches!(
+                    property["status"].as_str(),
+                    Some("success" | "read_error")
+                ));
             }
             assert_eq!(
                 value_property["property_id"].as_u64(),
@@ -420,12 +438,18 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
     assert_eq!(names.len() as u64, expected_count);
     let unique_objects: HashSet<(u64, u64)> = objects
         .iter()
-        .map(|object| (
-            object["object_type"].as_u64().expect("object type"),
-            object["object_instance"].as_u64().expect("object instance"),
-        ))
+        .map(|object| {
+            (
+                object["object_type"].as_u64().expect("object type"),
+                object["object_instance"].as_u64().expect("object instance"),
+            )
+        })
         .collect();
-    assert_eq!(unique_objects.len() as u64, expected_count, "Learn must not duplicate BACnet object identities across pages");
+    assert_eq!(
+        unique_objects.len() as u64,
+        expected_count,
+        "Learn must not duplicate BACnet object identities across pages"
+    );
     assert_eq!(
         properties.len() as u64,
         expected_count * 2,
