@@ -810,7 +810,7 @@ async function importBacnetScheduleFromManager(managerNode,form,notice) {
   const scheduleKind=form.querySelector("[name=schedule_kind]").value;
   const protocolRevision=Number(form.querySelector("[name=protocol_revision]").value);
   if(!Number.isInteger(objectInstance)||objectInstance<0||objectInstance>4194302
-      ||!["boolean","numeric","enum","string"].includes(scheduleKind)
+      ||!["auto","boolean","numeric","enum","string"].includes(scheduleKind)
       ||!Number.isInteger(protocolRevision)||protocolRevision<1||protocolRevision>255) {
     throw new Error("Укажите допустимые Object Instance, Schedule Type и Protocol Revision.");
   }
@@ -930,7 +930,7 @@ function addBacnetScheduleImportForm(managerNode,host,note) {
     let control;
     if(type==="select") {
       control=document.createElement("select");control.name=name;
-      for(const [value,text] of [["boolean","Boolean"],["numeric","Numeric"],["enum","Enum"],["string","String"]]) {
+      for(const [value,text] of [["auto","Auto (Present_Value tag)"],["boolean","Boolean"],["numeric","Numeric"],["enum","Enum"],["string","String"]]) {
         const option=document.createElement("option");option.value=value;option.textContent=text;control.append(option);
       }
     } else {
