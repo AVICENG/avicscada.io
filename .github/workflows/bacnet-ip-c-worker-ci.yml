@@ -164,6 +164,14 @@ jobs:
           grep -q 'int Analog_Output_Read_Property(BACNET_READ_PROPERTY_DATA \*rpdata)' "$ao_src"
           perl -0pi -e 's/(int Analog_Output_Read_Property\(BACNET_READ_PROPERTY_DATA \*rpdata\)\n\{\n)/$1    if (rpdata && rpdata->object_instance == 1001u && rpdata->object_property == PROP_PRIORITY_ARRAY && rpdata->array_index == 3u) {\n        rpdata->error_class = ERROR_CLASS_PROPERTY;\n        rpdata->error_code = ERROR_CODE_READ_ACCESS_DENIED;\n        return BACNET_STATUS_ERROR;\n    }\n/' "$ao_src"
 
+      - name: Preserve baseline simulator service registry
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          server_src="build/bacnet-ip-worker/_deps/bacnet_stack-src/apps/server/main.c"
+          test -f "$server_src"
+          cp "$server_src" "$RUNNER_TEMP/bacnet-server-main.c.baseline"
+
       - name: Make simulator advertise RPM unsupported in alternate fixture
         if: runner.os == 'Linux'
         run: |
@@ -189,6 +197,14 @@ jobs:
             -DBACNET_BUILD_SERVER_MINI_APP=OFF -DBACNET_BUILD_SERVER_BASIC_APP=OFF \
             -DBACNET_BUILD_BACPOLL_APP=OFF -DBACNET_BUILD_BACDISCOVER_APP=OFF
           cmake --build build/bacnet-ip-simulator-no-rpm --target server --parallel 2
+
+      - name: Restore RPM support for baseline simulator
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          server_src="build/bacnet-ip-worker/_deps/bacnet_stack-src/apps/server/main.c"
+          cp "$RUNNER_TEMP/bacnet-server-main.c.baseline" "$server_src"
+          ! grep -q '#ifndef AVIC_TEST_DISABLE_RPM' "$server_src"
       - name: Build pinned BACnet/IP simulator
         if: runner.os == 'Linux'
         run: cmake --build build/bacnet-ip-simulator --target server --parallel 2
