@@ -1,7 +1,7 @@
 //! Real Rust Supervisor + BACnet C Worker + pinned BACnet/IP simulator test.
-//! CI provisions a simulator with 120 additional Analog Input objects so Learn
-//! must cross multiple 40-object pages and every page stays below Host Control's
-//! 64 KiB response boundary.
+//! CI provisions 120 additional Analog Input objects with long Descriptions.
+//! Learn must retry oversized pages at the same Object_List cursor, then finish
+//! without gaps or duplicates under Host Control's 64 KiB response boundary.
 
 use avic_system_runtime::driver_instance::DriverInstanceDescriptor;
 use avic_system_runtime::host_control::{
@@ -23,6 +23,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const HOST_RESPONSE_LIMIT: usize = MAX_HOST_CONTROL_RESPONSE_BYTES;
 const PAGE_SIZE: u64 = 40;
 const DEVICE_INSTANCE: u64 = 123;
+
+fn next_learn_page_size(current: u64) -> Option<u64> {
+    match current {
+        40 => Some(20),
+        20 => Some(10),
+        10 => Some(5),
+        5 => Some(1),
+        _ => None,
+    }
+}
 
 fn expected_learn_value_property(object_type: u64) -> u64 {
     match object_type {
@@ -309,7 +319,11 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
         .filter(|count| *count >= minimum_objects && *count <= 4096)
         .expect("test simulator did not expose the configured BACnet object count");
 
+    let expect_long_description =
+        std::env::var("AVIC_BACNET_EXPECT_LONG_DESCRIPTION").as_deref() == Ok("1");
     let mut offset = 0u64;
+    let mut page_size = PAGE_SIZE;
+    let mut oversized_retries = 0usize;
     let mut pages = 0usize;
     let mut objects = Vec::new();
     let mut names = Vec::new();
@@ -325,12 +339,33 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
                 "device_instance": DEVICE_INSTANCE,
                 "timeout_ms": 10000,
                 "offset": offset,
-                "limit": PAGE_SIZE
+                "limit": page_size
             }),
             Duration::from_secs(17),
         );
         assert_eq!(page.kind, "point_object_enumeration_result");
         let page_payload = page.payload;
+        let host_response = json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "11111111-2222-4333-8444-555555555555",
+            "ok": true,
+            "result": {
+                "worker_id": worker_id.clone(),
+                "runtime_generation": 1,
+                "result": page_payload.clone()
+            }
+        });
+        let host_response_size = serde_json::to_vec(&host_response).unwrap().len();
+        if host_response_size > HOST_RESPONSE_LIMIT {
+            page_size = next_learn_page_size(page_size).unwrap_or_else(|| {
+                panic!(
+                    "single-object Learn response still exceeds 64 KiB at offset {offset}:                      {host_response_size} bytes (worker frame {worker_frame_size})"
+                )
+            });
+            oversized_retries += 1;
+            continue;
+        }
         let page_objects = page_payload["objects"].as_array().expect("page objects");
         let page_names = page_payload["object_names"].as_array().expect("page names");
         let page_properties = page_payload["object_properties"]
@@ -345,9 +380,9 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
         assert_eq!(page_payload["object_count"], expected_count);
         assert_eq!(page_payload["offset"], offset);
         assert_eq!(page_count, page_objects.len() as u64);
-        assert!(!page_objects.is_empty() && page_objects.len() <= PAGE_SIZE as usize);
-        assert!(page_names.len() <= PAGE_SIZE as usize);
-        assert!(page_properties.len() <= (PAGE_SIZE * 2) as usize);
+        assert!(!page_objects.is_empty() && page_objects.len() <= page_size as usize);
+        assert!(page_names.len() <= page_size as usize);
+        assert!(page_properties.len() <= (page_size * 2) as usize);
         assert_eq!(next_offset, offset + page_count);
         assert_eq!(has_more, next_offset < expected_count);
         for (index, object) in page_objects.iter().enumerate() {
@@ -399,24 +434,17 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
                 Some(28),
                 "Learn must request Description after the primary value"
             );
+            if expect_long_description
+                && object_type == 0
+                && (1000..1120).contains(&object_instance)
+            {
+                assert!(
+                    description_property.to_string().contains(&"D".repeat(1200)),
+                    "long Description fixture was truncated or not returned for object {object_instance}"
+                );
+            }
         }
 
-        let host_response = json!({
-            "contract": HOST_CONTROL_CONTRACT,
-            "version": HOST_CONTROL_MUTATION_VERSION,
-            "request_id": "11111111-2222-4333-8444-555555555555",
-            "ok": true,
-            "result": {
-                "worker_id": worker_id.clone(),
-                "runtime_generation": 1,
-                "result": page_payload.clone()
-            }
-        });
-        let host_response_size = serde_json::to_vec(&host_response).unwrap().len();
-        assert!(
-            host_response_size <= HOST_RESPONSE_LIMIT,
-            "page {pages} would exceed 64 KiB Host Control response: {host_response_size} bytes (worker frame {worker_frame_size})"
-        );
         max_host_response = max_host_response.max(host_response_size);
 
         objects.extend(page_objects.iter().cloned());
@@ -434,6 +462,12 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
         pages >= 3,
         "100+ object test must cross at least three pages"
     );
+    if expect_long_description {
+        assert!(
+            oversized_retries > 0,
+            "long Description fixture did not force a 64 KiB page retry"
+        );
+    }
     assert_eq!(objects.len() as u64, expected_count);
     assert_eq!(names.len() as u64, expected_count);
     let unique_objects: HashSet<(u64, u64)> = objects
@@ -502,6 +536,6 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
     fs::remove_dir_all(&state_dir).expect("remove protected test fixture");
     drop(simulator);
     eprintln!(
-        "BACnet paged Learn through Rust Supervisor + C Worker + simulator: PASS ({expected_count} objects, {pages} pages, max page {max_host_response} bytes, unpaged response {unpaged_host_response_size} bytes)"
+        "BACnet adaptive byte-aware Learn through Rust Supervisor + C Worker + simulator: PASS ({expected_count} objects, {pages} pages, {oversized_retries} same-cursor oversized retries, effective page limit {page_size}, max page {max_host_response} bytes, unpaged response {unpaged_host_response_size} bytes)"
     );
 }
