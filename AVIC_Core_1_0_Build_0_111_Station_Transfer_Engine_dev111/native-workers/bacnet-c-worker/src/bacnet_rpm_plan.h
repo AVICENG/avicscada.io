@@ -32,4 +32,16 @@ bool avic_bacnet_rpm_plan_create(
  * A zero return means the next failure must fall back to individual RP. */
 uint32_t avic_bacnet_rpm_group_retry_size(uint32_t current_group_size);
 
+/* Size the next object group from the last successful RPM response.
+ * response_bytes includes encoded result overhead; response_value_count counts
+ * returned property results; max_value_bytes is the largest property payload.
+ * properties_per_object converts the property-result estimate to object count. */
+uint32_t avic_bacnet_rpm_adaptive_group_size(
+    uint32_t negotiated_max_apdu,
+    uint64_t response_bytes,
+    uint32_t response_value_count,
+    uint32_t max_value_bytes,
+    uint32_t properties_per_object,
+    uint32_t maximum_group_size);
+
 #endif
