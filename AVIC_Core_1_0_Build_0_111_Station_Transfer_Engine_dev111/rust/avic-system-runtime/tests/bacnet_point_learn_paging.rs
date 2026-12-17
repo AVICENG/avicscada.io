@@ -152,7 +152,7 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
                 "package_version": "0.1.0",
                 "package_sha256": "a".repeat(64),
                 "ipc_contract_version": "1.0",
-                "capabilities": ["point.read", "diagnostics.read"]
+                "capabilities": ["point.read", "point.poll_batch", "history.read", "diagnostics.read"]
             },
             "restart": {
                 "max_restarts": 0,
