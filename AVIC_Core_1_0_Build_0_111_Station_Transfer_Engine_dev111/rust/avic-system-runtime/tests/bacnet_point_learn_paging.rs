@@ -336,8 +336,9 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
     );
     assert_eq!(objects.len() as u64, expected_count);
     assert_eq!(names.len() as u64, expected_count);
-    assert!(
-        properties.len() as u64 >= expected_count * 2,
+    assert_eq!(
+        properties.len() as u64,
+        expected_count * 2,
         "every learned object must have both Niagara discovery properties"
     );
     assert_eq!(
