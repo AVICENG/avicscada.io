@@ -170,7 +170,7 @@ static int expect_large_character_string(void)
     json_t *value = json_object_get(result, "value");
     int ok = json_is_string(value) &&
         json_string_length(value) == 1200u &&
-        strcmp(json_string_value(value), "DDDDDDDDDDDDDDDDDDDD") == 0;
+        memcmp(json_string_value(value), "DDDDDDDDDDDDDDDDDDDD", 20u) == 0;
     if (!ok) fprintf(stderr, "large-character-string: decoded value mismatch\\n");
     json_decref(result);
     return ok;
