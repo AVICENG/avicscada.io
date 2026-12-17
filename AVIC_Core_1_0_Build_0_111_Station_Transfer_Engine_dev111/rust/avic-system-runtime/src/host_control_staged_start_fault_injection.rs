@@ -536,6 +536,7 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
         .attest_ready_session(
             &transaction.prepared_for_test().spec.expected_scope,
             transaction.prepared_for_test(),
+            "artifact-dev568",
             transaction.runtime_epoch_for_test(),
             &process_identity,
         )
