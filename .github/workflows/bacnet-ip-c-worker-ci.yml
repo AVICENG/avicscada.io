@@ -216,6 +216,29 @@ jobs:
             -DBACNET_BUILD_SERVER_MINI_APP=OFF -DBACNET_BUILD_SERVER_BASIC_APP=OFF \
             -DBACNET_BUILD_BACPOLL_APP=OFF -DBACNET_BUILD_BACDISCOVER_APP=OFF
           cmake --build build/bacnet-ip-simulator-limited-rpm --target server --parallel 2
+
+      - name: Make simulator reject every RPM request for individual fallback test
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          rpm_src="build/bacnet-ip-worker/_deps/bacnet_stack-src/src/bacnet/basic/service/h_rpm.c"
+          grep -q 'service_len > 180u' "$rpm_src"
+          sed -i 's/service_len > 180u/service_len > 0u/' "$rpm_src"
+          grep -q 'service_len > 0u' "$rpm_src"
+
+      - name: Build BACnet simulator that forces individual ReadProperty fallback
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          cmake -S build/bacnet-ip-worker/_deps/bacnet_stack-src -B build/bacnet-ip-simulator-rpm-individual \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBACNET_STACK_BUILD_APPS=ON \
+            -DBAC_ROUTING=OFF \
+            -DBACDL_BIP=ON -DBACDL_BIP6=OFF -DBACDL_MSTP=OFF \
+            -DBACDL_BSC=OFF -DBACDL_ZIGBEE=OFF -DBACDL_ETHERNET=OFF -DBACDL_ARCNET=OFF \
+            -DBACNET_BUILD_SERVER_MINI_APP=OFF -DBACNET_BUILD_SERVER_BASIC_APP=OFF \
+            -DBACNET_BUILD_BACPOLL_APP=OFF -DBACNET_BUILD_BACDISCOVER_APP=OFF
+          cmake --build build/bacnet-ip-simulator-rpm-individual --target server --parallel 2
       - name: Verify paged Learn through Rust Supervisor, C Worker and simulator
         if: runner.os == 'Linux'
         run: |
@@ -261,6 +284,16 @@ jobs:
           interface_name="$(ip -o route get 1.1.1.1 | awk '{print $5; exit}')"
           test -n "$interface_name"
           AVIC_BACNET_EXPECT_RPM_GROUP_FALLBACK=1 node native-workers/bacnet-c-worker/tests/discovery_simulator_e2e.mjs \
+            build/bacnet-ip-worker/avic-bacnet-c-worker "$simulator" "$interface_name"
+      - name: Verify Learn falls back to individual ReadProperty after RPM failures
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          simulator="$(find build/bacnet-ip-simulator-rpm-individual -type f -name bacserv -perm -111 -print -quit)"
+          test -n "$simulator"
+          interface_name="$(ip -o route get 1.1.1.1 | awk '{print $5; exit}')"
+          test -n "$interface_name"
+          AVIC_BACNET_EXPECT_RPM_INDIVIDUAL_FALLBACK=1 node native-workers/bacnet-c-worker/tests/discovery_simulator_e2e.mjs \
             build/bacnet-ip-worker/avic-bacnet-c-worker "$simulator" "$interface_name"
       - name: Run BACnet/IP Discovery and TrendLog ReadRange against pinned simulator
         if: runner.os == 'Linux'
