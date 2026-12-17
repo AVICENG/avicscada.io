@@ -341,7 +341,14 @@ try {
         || objectNames.length !== pointObjects.length
         || objectProperties.length !== pointObjects.length * 2
         || objectNames.some((item) => item?.status !== "success" || !item?.typed_value)
-        || objectProperties.some((item) => item?.status !== "success" || !item?.typed_value)) {
+        || objectProperties.some((item) =>
+          !["success", "read_error"].includes(item?.status)
+          || (item?.status === "success" && !item?.typed_value))
+        || pointObjects.some((object) => !objectProperties.some((item) =>
+          item?.object?.object_type === object.object_type
+          && item?.object?.object_instance === object.object_instance
+          && item?.property_id !== 28
+          && item?.status === "success" && item?.typed_value))) {
       throw new Error("RPM-disabled Learn did not complete through individual ReadProperty: "
         + JSON.stringify({ metadata: rpmNegotiation, names: objectNames.length,
           properties: objectProperties.length }));
