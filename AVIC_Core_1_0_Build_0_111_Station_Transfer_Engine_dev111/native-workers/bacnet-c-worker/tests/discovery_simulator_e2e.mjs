@@ -169,14 +169,97 @@ try {
   if (!Number.isInteger(expectedObjectCount) || expectedObjectCount < 1) {
     throw new Error("Device Manager did not preserve the Object_List array count");
   }
-  response = await request("enumerate_point_objects", {
-    device_instance: 123,
-    timeout_ms: 10000
-  }, 5, 12000);
-  if (response.kind !== "point_object_enumeration_result") {
-    throw new Error("Niagara Object_List enumeration stage failed: " + JSON.stringify(response.payload));
+  const learnPageSize = 40;
+  const learnedObjects = [];
+  const learnedNames = [];
+  const learnedProperties = [];
+  let learnMetadata = null;
+  let learnOffset = 0;
+  let learnPages = 0;
+  do {
+    response = await request("enumerate_point_objects", {
+      device_instance: 123,
+      timeout_ms: 10000,
+      offset: learnOffset,
+      limit: learnPageSize
+    }, 5 + learnPages, 12000);
+    if (response.kind !== "point_object_enumeration_result") {
+      throw new Error("Niagara Object_List page failed at offset " + learnOffset + ": "
+        + JSON.stringify(response.payload));
+    }
+    const page = response.payload;
+    const pageObjects = page?.objects;
+    const pageNames = page?.object_names;
+    const pageProperties = page?.object_properties;
+    const pageCount = page?.page_count;
+    const nextOffset = page?.next_offset;
+    const hasMore = page?.has_more;
+    if (page?.stage !== "object_list"
+        || page?.complete !== true
+        || page?.device_instance !== 123
+        || page?.offset !== learnOffset
+        || !Number.isInteger(page?.object_count)
+        || page.object_count !== expectedObjectCount
+        || !Number.isInteger(pageCount)
+        || !Array.isArray(pageObjects)
+        || pageObjects.length !== pageCount
+        || pageObjects.length < 1
+        || pageObjects.length > learnPageSize
+        || !Array.isArray(pageNames)
+        || pageNames.length > learnPageSize
+        || !Array.isArray(pageProperties)
+        || pageProperties.length > learnPageSize * 2
+        || nextOffset !== learnOffset + pageObjects.length
+        || hasMore !== (nextOffset < expectedObjectCount)
+        || pageObjects.some((item, index) => item?.array_index !== learnOffset + index + 1)) {
+      throw new Error("Object_List page metadata or index continuity is invalid at offset "
+        + learnOffset);
+    }
+    if (!learnMetadata) {
+      learnMetadata = page;
+    } else {
+      for (const key of [
+        "read_property_multiple_supported",
+        "segmentation_transmit_supported",
+        "remote_max_apdu",
+        "local_max_apdu",
+        "negotiated_max_apdu",
+        "rpm_initial_group_size",
+        "rpm_plan_mode",
+        "object_name_strategy",
+        "learn_properties_strategy"
+      ]) {
+        if (learnMetadata[key] !== page[key]) {
+          throw new Error("Object_List page metadata changed between pages: " + key);
+        }
+      }
+    }
+    learnedObjects.push(...pageObjects);
+    learnedNames.push(...pageNames);
+    learnedProperties.push(...pageProperties);
+    learnOffset = nextOffset;
+    learnPages += 1;
+    if (learnPages > Math.ceil(expectedObjectCount / learnPageSize)) {
+      throw new Error("Object_List pagination exceeded the bounded page count");
+    }
+    if (!hasMore) break;
+  } while (true);
+  if (learnOffset !== expectedObjectCount || learnedObjects.length !== expectedObjectCount) {
+    throw new Error("Object_List paging did not assemble the complete inventory");
   }
-  const pointObjects = response.payload?.objects;
+  response = {
+    kind: "point_object_enumeration_result",
+    payload: {
+      ...learnMetadata,
+      objects: learnedObjects,
+      object_names: learnedNames,
+      object_properties: learnedProperties,
+      has_more: false,
+      next_offset: learnOffset,
+      page_count: learnPages
+    }
+  };
+  const pointObjects = response.payload.objects;
   if (response.payload?.stage !== "object_list"
       || response.payload?.complete !== true
       || response.payload?.object_count !== expectedObjectCount
@@ -188,11 +271,14 @@ try {
   const objectNames = response.payload?.object_names;
   const objectNamesAligned = Array.isArray(objectNames)
     && objectNames.length === pointObjects.length
-    && objectNames.every((item, index) =>
-      item?.object?.object_type === pointObjects[index]?.object_type
-      && item?.object?.object_instance === pointObjects[index]?.object_instance
-      && item?.property_id === 77
-      && item?.array_index === 4294967295);
+    && objectNames.every((item) => {
+      const object = pointObjects.find(candidate =>
+        candidate.object_type === item?.object?.object_type
+        && candidate.object_instance === item?.object?.object_instance);
+      return object !== undefined
+        && item?.property_id === 77
+        && item?.array_index === 4294967295;
+    });
   if (!objectNamesAligned
       || !objectNames.some((item) => item?.object?.object_type === 8
         && item?.object?.object_instance === 123
