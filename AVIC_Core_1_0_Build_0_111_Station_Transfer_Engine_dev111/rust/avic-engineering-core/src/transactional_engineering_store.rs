@@ -4,14 +4,13 @@
 //! aggregate is validated before commit and published as one manifest pointer.
 //! Legacy DurableProjectStore files remain readable during staged migration;
 //! they are not silently mixed with this store's committed generation.
+use crate::bacnet_schedule::BacnetScheduleImportSnapshot;
 use crate::point_binding_store::{FbdPointBinding, StationBindingDocument};
 use crate::point_dependency_index::{
     compile_station_application, PointDependencyIndex, PointDependencyIndexError,
     StationFbdCompileError,
 };
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
-use crate::bacnet_schedule::BacnetScheduleImportSnapshot;
-use crate::bacnet_schedule::BacnetScheduleImportSnapshot;
 use crate::station_model::{
     decode_station_document, encode_station_document, validate_station_write, BacnetProxyExt,
     Device, DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner, PointValueType,
@@ -466,10 +465,8 @@ impl TransactionalEngineeringStore {
         let Some(resource) = manifest.resources.get(&resource_id) else {
             return Ok(Vec::new());
         };
-        let document: BacnetScheduleResourceDocument =
-            serde_json::from_slice(&resource.bytes).map_err(|error| {
-                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
-            })?;
+        let document: BacnetScheduleResourceDocument = serde_json::from_slice(&resource.bytes)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
         if document.schema_version != BACNET_SCHEDULE_RESOURCE_SCHEMA_VERSION
             || document.revision != resource.revision
         {
