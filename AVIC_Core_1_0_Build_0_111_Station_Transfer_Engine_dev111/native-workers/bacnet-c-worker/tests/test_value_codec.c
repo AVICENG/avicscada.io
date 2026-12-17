@@ -159,9 +159,9 @@ static int expect_unsigned_sequence(void)
 
 static int expect_large_character_string(void)
 {
-    /* Application CharacterString: tag 7, extended length 1200 (0x04B0). */
-    uint8_t raw[1204] = { 0x7f, 0xfe, 0x04, 0xb0 };
-    memset(raw + 4, 'D', 1200u);
+    /* Application CharacterString: charset octet + 1200 UTF-8 bytes. */
+    uint8_t raw[1205] = { 0x7f, 0xfe, 0x04, 0xb9, 0x00 };
+    memset(raw + 5, 'D', 1200u);
     json_t *result = avic_bacnet_decode_application_value(raw, sizeof(raw));
     if (!result) {
         fprintf(stderr, "large-character-string: decoder rejected 1200-byte value\\n");
