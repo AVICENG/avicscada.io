@@ -1959,6 +1959,15 @@ async fn import_bacnet_schedule(
                 "Schedule Import is available only for BACnet drivers",
             ));
         }
+        require_bacnet_driver_device_instance(
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
+            request.device_instance,
+        )?;
 
         // Match Niagara's manager contract: an Import can only target a
         // Schedule returned by a fresh, complete Device.Object_List Learn.
@@ -3171,6 +3180,63 @@ fn next_supervisor_request_id() -> String {
         std::process::id(),
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     )
+}
+
+fn require_bacnet_driver_device_instance(
+    store: &TransactionalEngineeringStore,
+    registry: &BlockTypeRegistry,
+    project_id: &str,
+    application_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    device_instance: u32,
+) -> Result<(), ApiError> {
+    let (_, snapshot, _) = store
+        .load_current(registry)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::NotFound)?;
+    if snapshot.project.id != project_id {
+        return Err(ApiError::NotFound);
+    }
+    let application = snapshot
+        .project
+        .applications
+        .iter()
+        .find(|application| application.id == application_id)
+        .ok_or(ApiError::NotFound)?;
+    let document = snapshot
+        .stations
+        .iter()
+        .find(|document| {
+            document.project_id == project_id && document.application_id == application_id
+        })
+        .ok_or(ApiError::NotFound)?;
+    if document.application_revision != application.revision {
+        return Err(ApiError::Conflict);
+    }
+    let station = document
+        .stations
+        .iter()
+        .find(|station| station.id == station_id)
+        .ok_or(ApiError::NotFound)?;
+    let driver = station
+        .networks
+        .iter()
+        .flat_map(|network| network.drivers.iter())
+        .find(|driver| driver.id == driver_instance_id)
+        .ok_or(ApiError::NotFound)?;
+    let suffix = format!("/device-instance/{device_instance}");
+    let mut matching = driver
+        .devices
+        .iter()
+        .filter(|device| device.protocol_address.ends_with(&suffix));
+    if matching.next().is_none() {
+        return Err(ApiError::NotFound);
+    }
+    if matching.next().is_some() {
+        return Err(ApiError::Conflict);
+    }
+    Ok(())
 }
 
 fn current_discovery_batch(
