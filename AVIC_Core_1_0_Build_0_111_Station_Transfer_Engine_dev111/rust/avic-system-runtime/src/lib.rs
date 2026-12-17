@@ -58,6 +58,8 @@ pub mod station_control_secret_store_windows;
 pub mod station_control_service;
 #[cfg(target_os = "linux")]
 pub mod station_control_uds;
+#[cfg(target_os = "linux")]
+pub mod station_runtime_owner_linux;
 pub mod station_deployment_envelope;
 pub mod station_deployment_identity;
 pub mod station_deployment_journal;
