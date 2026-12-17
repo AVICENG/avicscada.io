@@ -1690,10 +1690,7 @@ async fn learn_bacnet_points(
         result_object.insert("complete".to_owned(), serde_json::Value::Bool(true));
         result_object.insert("paged".to_owned(), serde_json::Value::Bool(true));
         result_object.insert("offset".to_owned(), serde_json::Value::from(0));
-        result_object.insert(
-            "page_size".to_owned(),
-            serde_json::Value::from(page_size),
-        );
+        result_object.insert("page_size".to_owned(), serde_json::Value::from(page_size));
         let _ = result_object.remove("page_count");
         result_object.insert(
             "pages_collected".to_owned(),
