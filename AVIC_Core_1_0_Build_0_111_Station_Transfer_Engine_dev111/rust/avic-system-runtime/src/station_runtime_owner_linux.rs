@@ -36,24 +36,19 @@ impl LinuxStationRuntimeOwner {
         let request_timeout = config.request_timeout;
         let server = StationControlUdsServer::bind(config)?;
         let service = StationRuntimeControlService::start(runtime, clock)?;
-        let adapter = HostStationRuntimeControlAdapter::new(
-            service.client(),
-            request_timeout,
-        )
-        .map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Station Runtime Host adapter timeout is invalid",
-            )
-        })?;
-        let replay_guard = Arc::new(Mutex::new(
-            SessionReplayGuard::new(4096).map_err(|_| {
+        let adapter = HostStationRuntimeControlAdapter::new(service.client(), request_timeout)
+            .map_err(|_| {
                 io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "Station Runtime replay guard capacity is invalid",
+                    "Station Runtime Host adapter timeout is invalid",
                 )
-            })?,
-        ));
+            })?;
+        let replay_guard = Arc::new(Mutex::new(SessionReplayGuard::new(4096).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Station Runtime replay guard capacity is invalid",
+            )
+        })?));
         let server_client = service.client();
         let server_shutdown = Arc::clone(&shutdown);
         let server_join = thread::Builder::new()
@@ -176,4 +171,3 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
-
