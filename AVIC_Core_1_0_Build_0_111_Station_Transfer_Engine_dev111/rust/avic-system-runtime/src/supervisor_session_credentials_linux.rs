@@ -377,6 +377,12 @@ impl SupervisorSessionCredentialSource for LinuxSupervisorSessionCredentialSourc
             secret,
         ))
     }
+
+    fn revoke(&self, key_id: &str) -> Result<(), &'static str> {
+        self.store
+            .revoke(key_id)
+            .map_err(|_| "supervisor_credential_revoke_failed")
+    }
 }
 
 #[cfg(test)]
