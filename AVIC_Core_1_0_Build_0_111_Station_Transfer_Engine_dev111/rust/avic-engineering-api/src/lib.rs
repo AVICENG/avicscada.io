@@ -1215,7 +1215,10 @@ async fn import_bacnet_points(
             .get("result")
             .and_then(serde_json::Value::as_object)
             .ok_or(ApiError::Unavailable)?;
-        if learned_result.get("complete").and_then(serde_json::Value::as_bool) != Some(true)
+        if learned_result
+            .get("complete")
+            .and_then(serde_json::Value::as_bool)
+            != Some(true)
             || learned_result
                 .get("device_instance")
                 .and_then(serde_json::Value::as_u64)
@@ -1229,9 +1232,13 @@ async fn import_bacnet_points(
             .ok_or(ApiError::Unavailable)?;
         for candidate in &request.points {
             let object_exists = learned_objects.iter().any(|object| {
-                object.get("object_type").and_then(serde_json::Value::as_u64)
+                object
+                    .get("object_type")
+                    .and_then(serde_json::Value::as_u64)
                     == Some(candidate.object_type as u64)
-                    && object.get("object_instance").and_then(serde_json::Value::as_u64)
+                    && object
+                        .get("object_instance")
+                        .and_then(serde_json::Value::as_u64)
                         == Some(candidate.object_instance as u64)
             });
             if !object_exists {
