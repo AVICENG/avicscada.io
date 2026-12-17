@@ -1,5 +1,6 @@
 #include "bacnet_schedule_wire.h"
 #include "bacnet/calendar_entry.h"
+#include "bacnet/bacdcode.h"
 #include "bacnet/special_event.h"
 
 #ifdef NDEBUG
