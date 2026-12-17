@@ -3729,9 +3729,9 @@ mod tests {
                             "unexpected property",
                         ));
                     }
-                    let total = self.total_record_count.load(
-                        std::sync::atomic::Ordering::SeqCst,
-                    );
+                    let total = self
+                        .total_record_count
+                        .load(std::sync::atomic::Ordering::SeqCst);
                     serde_json::json!({
                         "property_id": property_id,
                         "array_index": u32::MAX,
@@ -3929,9 +3929,7 @@ mod tests {
                 request.get("operation").and_then(serde_json::Value::as_str)
                     == Some("read_bacnet_history")
             })
-            .filter_map(|request| {
-                request.get("payload")?.get("first_sequence")?.as_u64()
-            })
+            .filter_map(|request| request.get("payload")?.get("first_sequence")?.as_u64())
             .collect::<Vec<_>>();
         assert_eq!(
             history_cursors,
