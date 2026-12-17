@@ -83,6 +83,39 @@ pub trait LiveWorkerIdentityVerifier: Send + Sync {
     ) -> Result<(), &'static str>;
 }
 
+/// Production verifier backed by the OS process identity implementation used
+/// by WorkerSupervisor and the platform Data Plane endpoints. It pins the
+/// measured executable digest to the trusted WorkerRegistry descriptor before
+/// re-reading PID creation time and executable image from the operating system.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SupervisorProcessIdentityVerifier;
+
+impl LiveWorkerIdentityVerifier for SupervisorProcessIdentityVerifier {
+    fn verify_live_worker(
+        &self,
+        scope: &WorkerScope,
+        prepared: &PreparedWorkerInstance,
+        process_identity: &ProcessIdentity,
+    ) -> Result<(), &'static str> {
+        if scope.worker_id != prepared.spec.id
+            || scope.driver_instance_id != prepared.driver_instance_id
+            || process_identity.pid == 0
+            || process_identity.start_token == 0
+            || !process_identity
+                .executable_sha256
+                .eq_ignore_ascii_case(&prepared.spec.expected_executable_sha256)
+        {
+            return Err("supervisor_handshake_worker_identity_scope_mismatch");
+        }
+        let verified = crate::process_host::verify_process_identity(process_identity)
+            .map_err(|_| "supervisor_handshake_live_process_identity_unavailable")?;
+        if !verified {
+            return Err("supervisor_handshake_live_process_identity_mismatch");
+        }
+        Ok(())
+    }
+}
+
 /// Connects to the Station Runtime control endpoint. Implementations MUST
 /// authenticate the Runtime OS peer and wrap all I/O in one absolute deadline.
 pub trait StationRuntimeTransportConnector: Send + Sync {
@@ -335,6 +368,24 @@ mod tests {
         let (scope, prepared) = fixtures();
         assert!(validate_credential_scope(&context(), &scope, &prepared, "artifact-1", 11, &[0; 32]).is_err());
         assert!(validate_credential_scope(&context(), &scope, &prepared, "artifact-1", 0, &[1; 32]).is_err());
+    }
+
+    #[test]
+    fn live_worker_verifier_rejects_identity_outside_trusted_registry_scope() {
+        let (scope, prepared) = fixtures();
+        let identity = ProcessIdentity {
+            pid: 1,
+            start_token: 1,
+            executable_sha256: "c".repeat(64),
+        };
+        assert_eq!(
+            SupervisorProcessIdentityVerifier.verify_live_worker(
+                &scope,
+                &prepared,
+                &identity,
+            ),
+            Err("supervisor_handshake_worker_identity_scope_mismatch")
+        );
     }
 
     #[test]
