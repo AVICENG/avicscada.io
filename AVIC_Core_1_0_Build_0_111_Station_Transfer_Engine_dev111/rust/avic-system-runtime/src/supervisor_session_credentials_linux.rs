@@ -104,9 +104,7 @@ pub fn start_linux_station_runtime_host_composition(
             "Station Runtime must be bound to a verified deployment identity",
         )
     })?;
-    if identity.station_id().trim().is_empty()
-        || identity.generation() != runtime.generation()
-    {
+    if identity.station_id().trim().is_empty() || identity.generation() != runtime.generation() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "Station Runtime deployment identity is invalid",
@@ -521,7 +519,10 @@ mod tests {
             .unwrap();
         assert_ne!(other_artifact.key_id, key_id);
         assert_eq!(other_artifact.context.artifact_id, "another-artifact");
-        assert_ne!(other_artifact.context.session_id, credential.context.session_id);
+        assert_ne!(
+            other_artifact.context.session_id,
+            credential.context.session_id
+        );
         drop(credential);
         drop(other_artifact);
         drop(store);
