@@ -205,7 +205,9 @@ impl BacnetProxyExt {
             && self.object_type < 64
             && self.object_instance <= 4_194_302
             && self.property_id <= 4_194_303
-            && self.array_index.is_none_or(|index| (1..=4_194_303).contains(&index))
+            && self
+                .array_index
+                .is_none_or(|index| (1..=4_194_303).contains(&index))
             && (1..=16).contains(&self.write_priority)
     }
 
