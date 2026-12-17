@@ -1488,7 +1488,7 @@ where
         let page_total = result
             .get("object_count")
             .and_then(serde_json::Value::as_u64)
-            .filter(|value| *value > 0 && *value <= MAX_LEARN_OBJECTS)
+            .filter(|value| *value <= MAX_LEARN_OBJECTS)
             .ok_or(ApiError::Unavailable)?;
         let page_count = result
             .get("page_count")
@@ -1704,7 +1704,7 @@ async fn learn_bacnet_points(
             let page_total = page_result
                 .get("object_count")
                 .and_then(serde_json::Value::as_u64)
-                .filter(|value| *value > 0 && *value <= MAX_LEARN_OBJECTS)
+                .filter(|value| *value <= MAX_LEARN_OBJECTS)
                 .ok_or(ApiError::Unavailable)?;
             let page_count = page_result
                 .get("page_count")
@@ -5969,6 +5969,29 @@ mod tests {
                 (100, 20),
             ]
         );
+    }
+
+    #[test]
+    fn bacnet_learn_accepts_an_empty_object_list() {
+        let objects = collect_bacnet_learn_objects(123, |offset, limit| {
+            assert_eq!((offset, limit), (0, 40));
+            Ok(serde_json::json!({
+                "worker_id": "bacnet-worker-empty",
+                "runtime_generation": 7,
+                "result": {
+                    "complete": true,
+                    "device_instance": 123,
+                    "offset": 0,
+                    "object_count": 0,
+                    "page_count": 0,
+                    "has_more": false,
+                    "next_offset": 0,
+                    "objects": []
+                }
+            }))
+        })
+        .expect("an empty Niagara Object_List is a complete Learn result");
+        assert!(objects.is_empty());
     }
 
     #[tokio::test]
