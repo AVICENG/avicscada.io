@@ -1263,119 +1263,24 @@ async fn import_bacnet_points(
             }
         }
         // Re-run the complete paged BACnet Learn through the authenticated
-        // Supervisor. A single unpaged request is invalid in Host Control and
-        // would also miss candidate objects beyond the first transport page.
-        const MAX_LEARN_OBJECTS: u64 = 4096;
-        let mut learned_objects = Vec::new();
-        let mut learn_offset = 0u64;
-        let mut learned_total = None;
-        let mut learned_worker_id: Option<String> = None;
-        let mut learned_runtime_generation = None;
-        loop {
-            let (page, page_size) =
-                request_bacnet_learn_page_with_backoff(learn_offset, |offset, limit| {
-                    request_supervisor_bacnet_point_command(
-                        supervisor_client.clone(),
-                        installation_id.clone(),
-                        project_id.clone(),
-                        station_id.clone(),
-                        driver_id.clone(),
-                        next_supervisor_request_id(),
-                        "learn_bacnet_points",
-                        serde_json::json!({
-                            "device_instance": request.device_instance,
-                            "timeout_ms": 10000,
-                            "offset": offset,
-                            "limit": limit
-                        }),
-                    )
-                })?;
-            let page_worker_id = page
-                .get("worker_id")
-                .and_then(serde_json::Value::as_str)
-                .filter(|value| !value.is_empty())
-                .ok_or(ApiError::Unavailable)?;
-            let page_generation = page
-                .get("runtime_generation")
-                .and_then(serde_json::Value::as_u64)
-                .filter(|value| *value > 0)
-                .ok_or(ApiError::Unavailable)?;
-            let page_result = page.get("result").ok_or(ApiError::Unavailable)?;
-            let page_objects = page_result
-                .get("objects")
-                .and_then(serde_json::Value::as_array)
-                .ok_or(ApiError::Unavailable)?;
-            let page_total = page_result
-                .get("object_count")
-                .and_then(serde_json::Value::as_u64)
-                .filter(|value| *value > 0 && *value <= MAX_LEARN_OBJECTS)
-                .ok_or(ApiError::Unavailable)?;
-            let page_count = page_result
-                .get("page_count")
-                .and_then(serde_json::Value::as_u64)
-                .ok_or(ApiError::Unavailable)?;
-            let has_more = page_result
-                .get("has_more")
-                .and_then(serde_json::Value::as_bool)
-                .ok_or(ApiError::Unavailable)?;
-            let next_offset = page_result
-                .get("next_offset")
-                .and_then(serde_json::Value::as_u64)
-                .ok_or(ApiError::Unavailable)?;
-            let expected_page_count = page_size.min(page_total.saturating_sub(learn_offset));
-            if page_result
-                .get("complete")
-                .and_then(serde_json::Value::as_bool)
-                != Some(true)
-                || page_result
-                    .get("device_instance")
-                    .and_then(serde_json::Value::as_u64)
-                    != Some(request.device_instance as u64)
-                || page_result
-                    .get("offset")
-                    .and_then(serde_json::Value::as_u64)
-                    != Some(learn_offset)
-                || page_count != expected_page_count
-                || page_objects.len() as u64 != expected_page_count
-                || next_offset != learn_offset + expected_page_count
-                || has_more != (next_offset < page_total)
-                || learned_total.is_some_and(|expected| expected != page_total)
-                || learned_worker_id
-                    .as_deref()
-                    .is_some_and(|expected| expected != page_worker_id)
-                || learned_runtime_generation.is_some_and(|expected| expected != page_generation)
-                || page_objects.iter().enumerate().any(|(index, object)| {
-                    object
-                        .get("array_index")
-                        .and_then(serde_json::Value::as_u64)
-                        != Some(learn_offset + index as u64 + 1)
-                        || object
-                            .get("object_type")
-                            .and_then(serde_json::Value::as_u64)
-                            .is_none_or(|value| value >= 64)
-                        || object
-                            .get("object_instance")
-                            .and_then(serde_json::Value::as_u64)
-                            .is_none_or(|value| value > 4_194_302)
-                })
-            {
-                return Err(ApiError::Conflict);
-            }
-            learned_total = Some(page_total);
-            learned_worker_id.get_or_insert_with(|| page_worker_id.to_owned());
-            learned_runtime_generation.get_or_insert(page_generation);
-            learned_objects.extend(page_objects.iter().cloned());
-            if !has_more {
-                if next_offset != page_total || learned_objects.len() as u64 != page_total {
-                    return Err(ApiError::Conflict);
-                }
-                break;
-            }
-            if next_offset <= learn_offset || next_offset >= page_total {
-                return Err(ApiError::Conflict);
-            }
-            learn_offset = next_offset;
-        }
+        // Supervisor. The collector validates every page and worker generation.
+        let learned_objects = collect_bacnet_learn_objects(request.device_instance, |offset, limit| {
+            request_supervisor_bacnet_point_command(
+                supervisor_client.clone(),
+                installation_id.clone(),
+                project_id.clone(),
+                station_id.clone(),
+                driver_id.clone(),
+                next_supervisor_request_id(),
+                "learn_bacnet_points",
+                serde_json::json!({
+                    "device_instance": request.device_instance,
+                    "timeout_ms": 10000,
+                    "offset": offset,
+                    "limit": limit
+                }),
+            )
+        })?;
         for candidate in &request.points {
             let object_exists = learned_objects.iter().any(|object| {
                 object
@@ -1543,6 +1448,115 @@ async fn import_bacnet_points(
         Ok(Err(_)) => Err(ApiError::Internal),
         Err(_) => Err(ApiError::Unavailable),
     }
+}
+
+fn collect_bacnet_learn_objects<F>(
+    device_instance: u32,
+    mut request_page: F,
+) -> Result<Vec<serde_json::Value>, ApiError>
+where
+    F: FnMut(u64, u64) -> Result<serde_json::Value, ApiError>,
+{
+    const MAX_LEARN_OBJECTS: u64 = 4096;
+    let mut objects = Vec::new();
+    let mut offset = 0u64;
+    let mut total_count = None;
+    let mut worker_id: Option<String> = None;
+    let mut runtime_generation = None;
+
+    loop {
+        let (page, page_size) =
+            request_bacnet_learn_page_with_backoff(offset, |page_offset, limit| {
+                request_page(page_offset, limit)
+            })?;
+        let page_worker_id = page
+            .get("worker_id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| !value.is_empty())
+            .ok_or(ApiError::Unavailable)?;
+        let page_generation = page
+            .get("runtime_generation")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|value| *value > 0)
+            .ok_or(ApiError::Unavailable)?;
+        let result = page.get("result").ok_or(ApiError::Unavailable)?;
+        let page_objects = result
+            .get("objects")
+            .and_then(serde_json::Value::as_array)
+            .ok_or(ApiError::Unavailable)?;
+        let page_total = result
+            .get("object_count")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|value| *value > 0 && *value <= MAX_LEARN_OBJECTS)
+            .ok_or(ApiError::Unavailable)?;
+        let page_count = result
+            .get("page_count")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or(ApiError::Unavailable)?;
+        let has_more = result
+            .get("has_more")
+            .and_then(serde_json::Value::as_bool)
+            .ok_or(ApiError::Unavailable)?;
+        let next_offset = result
+            .get("next_offset")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or(ApiError::Unavailable)?;
+        let expected_page_count = page_size.min(page_total.saturating_sub(offset));
+
+        if result
+            .get("complete")
+            .and_then(serde_json::Value::as_bool)
+            != Some(true)
+            || result
+                .get("device_instance")
+                .and_then(serde_json::Value::as_u64)
+                != Some(device_instance as u64)
+            || result.get("offset").and_then(serde_json::Value::as_u64) != Some(offset)
+            || page_count != expected_page_count
+            || page_objects.len() as u64 != expected_page_count
+            || next_offset != offset + expected_page_count
+            || has_more != (next_offset < page_total)
+            || total_count.is_some_and(|expected| expected != page_total)
+            || worker_id
+                .as_deref()
+                .is_some_and(|expected| expected != page_worker_id)
+            || runtime_generation.is_some_and(|expected| expected != page_generation)
+            || page_objects.iter().enumerate().any(|(index, object)| {
+                object
+                    .get("array_index")
+                    .and_then(serde_json::Value::as_u64)
+                    != Some(offset + index as u64 + 1)
+                    || object
+                        .get("object_type")
+                        .and_then(serde_json::Value::as_u64)
+                        .is_none_or(|value| value >= 64)
+                    || object
+                        .get("object_instance")
+                        .and_then(serde_json::Value::as_u64)
+                        .is_none_or(|value| value > 4_194_302)
+            })
+        {
+            return Err(ApiError::Conflict);
+        }
+
+        total_count = Some(page_total);
+        worker_id.get_or_insert_with(|| page_worker_id.to_owned());
+        runtime_generation.get_or_insert(page_generation);
+        objects.extend(page_objects.iter().cloned());
+
+        if !has_more {
+            if next_offset != page_total || objects.len() as u64 != page_total {
+                return Err(ApiError::Conflict);
+            }
+            break;
+        }
+        if next_offset <= offset || next_offset >= page_total {
+            return Err(ApiError::Conflict);
+        }
+        offset = next_offset;
+    }
+
+    Ok(objects)
 }
 
 fn next_bacnet_learn_page_size(current: u64) -> Option<u64> {
