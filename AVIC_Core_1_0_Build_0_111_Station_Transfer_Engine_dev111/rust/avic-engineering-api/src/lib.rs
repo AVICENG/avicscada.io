@@ -1239,6 +1239,110 @@ async fn import_bacnet_points(
             }
         }
 
+        // Verify the exact property binding against live BACnet reads. The
+        // browser's selected property ID is never accepted as proof of support.
+        // Reuse one Discover result for all points on the same BACnet object.
+        let mut verified_objects = BTreeMap::new();
+        for candidate in &request.points {
+            let key = (candidate.object_type, candidate.object_instance);
+            if !verified_objects.contains_key(&key) {
+                let discovered = request_supervisor_bacnet_point_command(
+                    supervisor_client.clone(),
+                    installation_id.clone(),
+                    project_id.clone(),
+                    station_id.clone(),
+                    driver_id.clone(),
+                    next_supervisor_request_id(),
+                    "discover_bacnet_point",
+                    serde_json::json!({
+                        "device_instance": request.device_instance,
+                        "object_type": candidate.object_type,
+                        "object_instance": candidate.object_instance,
+                        "timeout_ms": 10000
+                    }),
+                )?;
+                let discovered_result = discovered
+                    .get("result")
+                    .and_then(serde_json::Value::as_object)
+                    .ok_or(ApiError::Unavailable)?;
+                if discovered_result.get("object_type").and_then(serde_json::Value::as_u64)
+                    != Some(candidate.object_type as u64)
+                    || discovered_result.get("object_instance").and_then(serde_json::Value::as_u64)
+                        != Some(candidate.object_instance as u64)
+                {
+                    return Err(ApiError::Conflict);
+                }
+                verified_objects.insert(key, discovered);
+            }
+            let discovered = verified_objects.get(&key).ok_or(ApiError::Unavailable)?;
+            let properties = discovered
+                .get("result")
+                .and_then(|value| value.get("properties"))
+                .and_then(serde_json::Value::as_array)
+                .ok_or(ApiError::Unavailable)?;
+            let property = properties.iter().find(|property| {
+                property.get("property_id").and_then(serde_json::Value::as_u64)
+                    == Some(candidate.property_id as u64)
+            }).ok_or(ApiError::Conflict)?;
+            if property.get("status").and_then(serde_json::Value::as_str) != Some("success") {
+                return Err(ApiError::Conflict);
+            }
+
+            if let Some(array_index) = candidate.array_index {
+                if property.get("property_metadata")
+                    .and_then(|metadata| metadata.get("is_array"))
+                    .and_then(serde_json::Value::as_bool) != Some(true)
+                {
+                    return Err(ApiError::Conflict);
+                }
+                let array_result = request_supervisor_bacnet_point_command(
+                    supervisor_client.clone(),
+                    installation_id.clone(),
+                    project_id.clone(),
+                    station_id.clone(),
+                    driver_id.clone(),
+                    next_supervisor_request_id(),
+                    "discover_bacnet_point_array_elements",
+                    serde_json::json!({
+                        "device_instance": request.device_instance,
+                        "object_type": candidate.object_type,
+                        "object_instance": candidate.object_instance,
+                        "property_id": candidate.property_id,
+                        "timeout_ms": 10000
+                    }),
+                )?;
+                let array_result = array_result
+                    .get("result")
+                    .and_then(serde_json::Value::as_object)
+                    .ok_or(ApiError::Unavailable)?;
+                if array_result.get("property_id").and_then(serde_json::Value::as_u64)
+                    != Some(candidate.property_id as u64)
+                {
+                    return Err(ApiError::Conflict);
+                }
+                let element_count = array_result.get("element_count")
+                    .and_then(serde_json::Value::as_u64)
+                    .ok_or(ApiError::Unavailable)?;
+                if array_index == 0 {
+                    // BACnet array index zero is the array length.
+                    continue;
+                }
+                if array_index as u64 > element_count {
+                    return Err(ApiError::Conflict);
+                }
+                let elements = array_result.get("elements")
+                    .and_then(serde_json::Value::as_array)
+                    .ok_or(ApiError::Unavailable)?;
+                let element = elements.iter().find(|element| {
+                    element.get("array_index").and_then(serde_json::Value::as_u64)
+                        == Some(array_index as u64)
+                }).ok_or(ApiError::Conflict)?;
+                if element.get("status").and_then(serde_json::Value::as_str) != Some("success") {
+                    return Err(ApiError::Conflict);
+                }
+            }
+        }
+
         let mut points = Vec::with_capacity(request.points.len());
         for candidate in &request.points {
             validate_id(&candidate.id)?;
@@ -1310,7 +1414,7 @@ async fn import_bacnet_points(
             .accept_physical_input_points(&transaction_id, &batch, &actor, &registry)
             .map_err(|_| ApiError::Conflict)
     });
-    match time::timeout(Duration::from_secs(15), task).await {
+    match time::timeout(Duration::from_secs(120), task).await {
         Ok(Ok(Ok(manifest))) => Ok(Json(serde_json::json!({
             "accepted": true,
             "point_ids": accepted_ids,
