@@ -169,6 +169,7 @@ jobs:
           AVIC_BACNET_C_WORKER_PATH="$GITHUB_WORKSPACE/AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/build/bacnet-ip-worker/avic-bacnet-c-worker" \
           AVIC_BACNET_SIMULATOR_PATH="$GITHUB_WORKSPACE/$simulator" \
           AVIC_BACNET_INTERFACE="$interface_name" \
+          AVIC_BACNET_MIN_OBJECTS=100 \
             cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --test bacnet_point_learn_paging -- --nocapture
 
 
