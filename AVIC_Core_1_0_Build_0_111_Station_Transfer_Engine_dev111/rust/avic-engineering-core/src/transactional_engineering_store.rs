@@ -11,6 +11,7 @@ use crate::point_dependency_index::{
 };
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
 use crate::bacnet_schedule::BacnetScheduleImportSnapshot;
+use crate::bacnet_schedule::BacnetScheduleImportSnapshot;
 use crate::station_model::{
     decode_station_document, encode_station_document, validate_station_write, BacnetProxyExt,
     Device, DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner, PointValueType,
@@ -286,9 +287,9 @@ impl TransactionalEngineeringStore {
         if actor.trim().is_empty() || transaction_id.trim().is_empty() {
             return Err(EngineeringSnapshotStoreError::InvalidActor);
         }
-        let (generation, configuration, _) = self
-            .load_current(registry)?
-            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("configuration.current".into()))?;
+        let (generation, configuration, _) = self.load_current(registry)?.ok_or_else(|| {
+            EngineeringSnapshotStoreError::MissingResource("configuration.current".into())
+        })?;
         if configuration.project.id != project_id {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "Schedule import Project does not match the committed configuration".into(),
@@ -311,7 +312,9 @@ impl TransactionalEngineeringStore {
             .iter()
             .flat_map(|network| network.drivers.iter())
             .find(|driver| driver.id == driver_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("BACnet driver".into()))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::MissingResource("BACnet driver".into())
+            })?;
         let protocol = station_document
             .driver_catalog
             .iter()
@@ -330,7 +333,9 @@ impl TransactionalEngineeringStore {
             .inner
             .load_current()
             .map_err(EngineeringSnapshotStoreError::Transaction)?
-            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("configuration.current".into()))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::MissingResource("configuration.current".into())
+            })?;
         if current_manifest.transaction_id != generation {
             return Err(EngineeringSnapshotStoreError::Transaction(
                 TransactionStoreError::Conflict {
@@ -341,8 +346,10 @@ impl TransactionalEngineeringStore {
         }
         let mut document = match current_manifest.resources.get(&resource_id) {
             Some(resource) => {
-                let parsed: BacnetScheduleResourceDocument = serde_json::from_slice(&resource.bytes)
-                    .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+                let parsed: BacnetScheduleResourceDocument =
+                    serde_json::from_slice(&resource.bytes).map_err(|error| {
+                        EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                    })?;
                 if parsed.schema_version != BACNET_SCHEDULE_RESOURCE_SCHEMA_VERSION
                     || parsed.revision != resource.revision
                 {
