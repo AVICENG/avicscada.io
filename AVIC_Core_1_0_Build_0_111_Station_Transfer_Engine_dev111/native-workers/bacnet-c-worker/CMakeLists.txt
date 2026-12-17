@@ -210,3 +210,37 @@ if(BUILD_TESTING)
 endif()
 
 install(TARGETS avic-bacnet-c-worker RUNTIME DESTINATION bin)
+
+option(AVIC_ENABLE_LIBFUZZER "Build BACnet libFuzzer targets (Clang only)" OFF)
+if(AVIC_ENABLE_LIBFUZZER)
+  if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "AVIC_ENABLE_LIBFUZZER requires Clang/libFuzzer")
+  endif()
+  if(NOT BUILD_TESTING)
+    message(FATAL_ERROR "AVIC_ENABLE_LIBFUZZER requires BUILD_TESTING=ON")
+  endif()
+
+  add_executable(avic-bacnet-value-codec-fuzz
+    fuzz/fuzz_value_codec.c
+    src/value_codec.c)
+  target_include_directories(avic-bacnet-value-codec-fuzz PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(avic-bacnet-value-codec-fuzz PRIVATE
+    bacnet-stack ${JANSSON_TARGET})
+  target_compile_options(avic-bacnet-value-codec-fuzz PRIVATE
+    -Wall -Wextra -Wpedantic -Werror
+    -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer)
+  target_link_options(avic-bacnet-value-codec-fuzz PRIVATE
+    -fsanitize=fuzzer,address,undefined)
+
+  add_executable(avic-bacnet-rpm-plan-fuzz
+    fuzz/fuzz_bacnet_rpm_plan.c
+    src/bacnet_rpm_plan.c)
+  target_include_directories(avic-bacnet-rpm-plan-fuzz PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_options(avic-bacnet-rpm-plan-fuzz PRIVATE
+    -Wall -Wextra -Wpedantic -Werror
+    -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer)
+  target_link_options(avic-bacnet-rpm-plan-fuzz PRIVATE
+    -fsanitize=fuzzer,address,undefined)
+endif()
