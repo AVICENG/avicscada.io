@@ -1806,13 +1806,12 @@ async fn import_bacnet_history(
                 more_items,
                 includes_last_item,
             );
-            if !needs_more {
-                has_more_pages = false;
-                break;
-            }
+            // The returned cursor always points after the last durably
+            // accepted record, even when this page is currently complete.
+            // A later import may observe new TrendLog records after downtime.
             if let Some(last_sequence) = page_last_sequence {
                 next_sequence = bacnet_history_next_sequence(last_sequence);
-            } else {
+            } else if needs_more {
                 has_more_pages = true;
                 break;
             }
@@ -1821,8 +1820,12 @@ async fn import_bacnet_history(
                 .and_then(bacnet_history_reference_time_from_record)
             {
                 reference_time = next_time.to_json();
-            } else if active_mode == "time" {
+            } else if active_mode == "time" && needs_more {
                 has_more_pages = true;
+                break;
+            }
+            if !needs_more {
+                has_more_pages = false;
                 break;
             }
             if pages_read >= MAX_HISTORY_PAGES_PER_IMPORT {
