@@ -2358,4 +2358,87 @@ mod tests {
         );
         fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn bacnet_schedule_import_is_persisted_and_survives_engineering_commit() {
+        use crate::bacnet_schedule::{
+            BacnetScheduleDay, BacnetScheduleImportSnapshot, BacnetScheduleKind,
+            BacnetScheduleScalar, BacnetScheduleValue, BacnetScheduleWireValue,
+        };
+
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_bacnet_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit("schedule-test-1", None, &snapshot, "tester", &registry)
+            .unwrap();
+
+        let wire = BacnetScheduleWireValue {
+            value_type: "boolean".into(),
+            value: serde_json::json!(true),
+            raw_hex: "01".into(),
+            metadata: BTreeMap::new(),
+        };
+        let schedule = BacnetScheduleImportSnapshot {
+            device_instance: 1001,
+            object_type: 17,
+            object_instance: 4,
+            protocol_revision: 4,
+            schedule_kind: BacnetScheduleKind::Boolean,
+            present_value: BacnetScheduleScalar {
+                value: Some(BacnetScheduleValue::Boolean(true)),
+                wire,
+            },
+            status_flags: None,
+            schedule_default: None,
+            weekly_schedule: (1..=7)
+                .map(|day_index| BacnetScheduleDay {
+                    day_index,
+                    time_values: Vec::new(),
+                })
+                .collect(),
+            exception_schedule: Vec::new(),
+            calendars: Vec::new(),
+            effective_period: None,
+            warnings: Vec::new(),
+            complete: true,
+        };
+
+        let imported = store
+            .persist_bacnet_schedule_import(
+                "schedule-test-2",
+                "p",
+                "a",
+                "s",
+                "bacnet-driver",
+                "tester",
+                schedule.clone(),
+                &registry,
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .read_bacnet_schedule_imports("p", "a", "s", "bacnet-driver", &registry)
+                .unwrap(),
+            vec![schedule.clone()]
+        );
+
+        store
+            .commit(
+                "schedule-test-3",
+                Some(&imported.transaction_id),
+                &snapshot,
+                "tester",
+                &registry,
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .read_bacnet_schedule_imports("p", "a", "s", "bacnet-driver", &registry)
+                .unwrap(),
+            vec![schedule]
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
 }
