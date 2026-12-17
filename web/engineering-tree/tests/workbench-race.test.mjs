@@ -130,6 +130,21 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     });
     assert.deepEqual(primaryValueProperties, [112,36,42,17,92,125,141,141,141,208,85],
       "Workbench Learn table must use Niagara's object-type-specific primary property IDs");
+    const existingPointMatches = await page.evaluate(async () => {
+      const module = await import("/engineering-tree/tree.js");
+      const existing = [
+        {point_id:"scalar-point",object_type:0,object_instance:7,property_id:85,array_index:null},
+        {point_id:"array-point-2",object_type:0,object_instance:7,property_id:87,array_index:2},
+      ];
+      const object = {object_type:0,object_instance:7};
+      return [
+        module.bacnetLearnExistingPoint(existing,object,85)?.point_id ?? null,
+        module.bacnetLearnExistingPoint(existing,object,87,2)?.point_id ?? null,
+        module.bacnetLearnExistingPoint(existing,object,87,3)?.point_id ?? null,
+      ];
+    });
+    assert.deepEqual(existingPointMatches, ["scalar-point","array-point-2",null],
+      "Workbench Learn existing-point matching must use Object ID + Property ID + Array Index");
     await page.locator("#project-id").fill("beta");
     await page.locator("#project-form button[type=submit]").click();
     await page.waitForFunction(() => document.querySelector("#status-message")?.textContent.includes("Project beta"));

@@ -1823,6 +1823,55 @@ async fn learn_bacnet_points(
             serde_json::Value::from(total_count.unwrap_or(0)),
         );
 
+        // Mirror Niagara PointLearn.isExisting(): identify an existing point
+        // by device + Object ID + Property ID + Array Index. Write priority
+        // deliberately does not participate in this identity.
+        let (_, latest_snapshot, _) = store
+            .load_current(&registry)
+            .map_err(|_| ApiError::Unavailable)?
+            .ok_or(ApiError::NotFound)?;
+        let latest_document = latest_snapshot
+            .stations
+            .iter()
+            .find(|document| {
+                document.project_id == project_id && document.application_id == application_id
+            })
+            .ok_or(ApiError::NotFound)?;
+        if latest_document.application_revision != batch.expected_application_revision
+            || latest_document.revision != batch.expected_document_revision
+        {
+            return Err(ApiError::Conflict);
+        }
+        let latest_station = latest_document
+            .stations
+            .iter()
+            .find(|station| station.id == station_id)
+            .ok_or(ApiError::NotFound)?;
+        if latest_station.revision != batch.expected_station_revision {
+            return Err(ApiError::Conflict);
+        }
+        let existing_points = latest_station
+            .points
+            .iter()
+            .filter_map(|point| {
+                let proxy = point.bacnet_proxy.as_ref()?;
+                (proxy.device_instance == request.device_instance).then(|| {
+                    serde_json::json!({
+                        "point_id": point.id,
+                        "name": point.name,
+                        "object_type": proxy.object_type,
+                        "object_instance": proxy.object_instance,
+                        "property_id": proxy.property_id,
+                        "array_index": proxy.array_index
+                    })
+                })
+            })
+            .collect::<Vec<_>>();
+        result_object.insert(
+            "existing_points".to_owned(),
+            serde_json::Value::Array(existing_points),
+        );
+
         Ok::<_, ApiError>(serde_json::json!({
             "project_id": project_id,
             "station_id": station_id,

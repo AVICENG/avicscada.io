@@ -375,8 +375,8 @@ async function importBacnetPointFromManager(managerNode,entry,form,notice) {
   const indexText=form.querySelector("[name=array_index]").value.trim();
   const arrayIndex=indexText===""?null:Number(indexText);
   if(!scalar || !dimension || !unitCode || !name
-      || (arrayIndex!==null && (!Number.isInteger(arrayIndex)||arrayIndex<0||arrayIndex>4194303))) {
-    throw new Error("Укажите имя, тип, размерность, код единицы и корректный Array Index.");
+      || (arrayIndex!==null && (!Number.isInteger(arrayIndex)||arrayIndex<1||arrayIndex>4194303))) {
+    throw new Error("Укажите имя, тип, размерность, код единицы; Array Index должен быть пустым или 1–4194303.");
   }
   const makeId=()=>globalThis.crypto?.randomUUID
     ? "point-"+globalThis.crypto.randomUUID()
@@ -450,7 +450,7 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows) {
   field("point_name","Station Point Name",pointName);
   const arrayIndex=document.createElement("input");
   arrayIndex.type="number";
-  arrayIndex.min="0";
+  arrayIndex.min="1";
   arrayIndex.max="4194303";
   arrayIndex.placeholder="Empty for scalar property";
   field("array_index","BACnet Array Index",arrayIndex);
@@ -503,16 +503,25 @@ export function bacnetLearnPrimaryValuePropertyId(objectType) {
     default: return 85;
   }
 }
+export function bacnetLearnExistingPoint(existingPoints,object,propertyId,arrayIndex=null) {
+  return (Array.isArray(existingPoints)?existingPoints:[]).find(point=>
+    Number(point.object_type)===Number(object?.object_type)
+    && Number(point.object_instance)===Number(object?.object_instance)
+    && Number(point.property_id)===Number(propertyId)
+    && (point.array_index??null)===(arrayIndex??null)
+  )||null;
+}
 function addBacnetPointLearnTable(managerNode,host,entry) {
   const payload=entry.result.worker?.result;
   const objects=payload?.objects||[];
   const names=payload?.object_names||[];
   const properties=payload?.object_properties||[];
+  const existingPoints=payload?.existing_points||[];
   const title=document.createElement("h3"); title.className="section-title";
   title.textContent="Learned BACnet Objects"; host.append(title);
   const table=document.createElement("table"); table.className="driver-detail-table";
   const thead=document.createElement("thead"), head=document.createElement("tr");
-  for(const label of ["Object Type","Instance","Object Name","Primary Value","Description","Action"]) {
+  for(const label of ["Object Type","Instance","Object Name","Primary Value","Description","Existing Points","Action"]) {
     const th=document.createElement("th"); th.textContent=label; head.append(th);
   }
   thead.append(head); table.append(thead);
@@ -532,8 +541,12 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
       && item.property_id===propertyId);
     const name=matches(names,77), present=matches(properties,bacnetLearnPrimaryValuePropertyId(objectType)), description=matches(properties,28);
     const tr=document.createElement("tr");
+    const objectExisting=existingPoints.filter(point=>
+      Number(point.object_type)===Number(objectType)
+      && Number(point.object_instance)===Number(objectInstance));
     for(const value of [String(objectType),String(objectInstance),
-      bacnetResultValue(name),bacnetResultValue(present),bacnetResultValue(description)]) {
+      bacnetResultValue(name),bacnetResultValue(present),bacnetResultValue(description),
+      objectExisting.map(point=>String(point.name||point.point_id)).join(", ")||"—"]) {
       const td=document.createElement("td"); td.textContent=value; tr.append(td);
     }
     const action=document.createElement("td");
@@ -571,7 +584,7 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
     const resultHead=document.createElement("tr");
     const managerColumns=["Path","Name","Type","Value","Enabled","Object ID","Property",
       "Index","Tuning","ASN Type","Read Status","Write Status","Device Facets","Facets",
-      "Conversion","Read Value","Write Value","Fault Cause"];
+      "Conversion","Read Value","Write Value","Fault Cause","Existing"];
     for(const label of managerColumns) {
       const th=document.createElement("th"); th.textContent=label; resultHead.append(th);
     }
@@ -588,13 +601,16 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
         : "—";
       const objectId=String(detail.object.object_type)+":"+String(detail.object.object_instance);
       const rawValue=bacnetResultValue(row);
+      const existingPoint=metadata.is_array===true?null:
+        bacnetLearnExistingPoint(existingPoints,detail.object,row.property_id,null);
       const values=[
         "BACnet/"+objectId,
         String(metadata.name||row.property_id),
         String(metadata.type||("ASN "+String(metadata.asn_type??"—"))),
         rawValue,"—",objectId,String(row.property_id),"—","—",
         String(metadata.asn_type??"—"),String(row.status||"—"),"—","—",facetText,
-        "—",rawValue,"—",String(row.fault_cause||row.error||"—")
+        "—",rawValue,"—",String(row.fault_cause||row.error||"—"),
+        existingPoint?String(existingPoint.name||existingPoint.point_id):"—"
       ];
       const tr=document.createElement("tr");
       for(let column=0;column<values.length;column++) {
@@ -624,16 +640,19 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
     host.append(heading);
     const table=document.createElement("table"); table.className="driver-detail-table";
     const head=document.createElement("tr");
-    for(const label of ["Index","Typed Value","Status"]) {
+    for(const label of ["Index","Typed Value","Status","Existing"]) {
       const th=document.createElement("th"); th.textContent=label; head.append(th);
     }
     const thead=document.createElement("thead"); thead.append(head); table.append(thead);
     const body=document.createElement("tbody");
     for(const row of arrayResult.result.worker?.result?.elements||[]) {
       const tr=document.createElement("tr");
+      const existingPoint=bacnetLearnExistingPoint(
+        existingPoints,arrayResult.object,arrayResult.propertyId,row.array_index);
       for(const value of [String(row.array_index),bacnetResultValue({
         status:row.status,typed_value:row.typed_value
-      }),String(row.status||"—")]) {
+      }),String(row.status||"—"),
+      existingPoint?String(existingPoint.name||existingPoint.point_id):"—"]) {
         const td=document.createElement("td"); td.textContent=value; tr.append(td);
       }
       body.append(tr);
