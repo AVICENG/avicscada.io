@@ -12,6 +12,7 @@ use avic_system_runtime::worker_registry::WorkerRegistry;
 use avic_system_runtime::{WorkerState, WorkerSupervisor, MAX_IPC_FRAME_BYTES};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::fs;
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
@@ -22,6 +23,20 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const HOST_RESPONSE_LIMIT: usize = MAX_HOST_CONTROL_RESPONSE_BYTES;
 const PAGE_SIZE: u64 = 40;
 const DEVICE_INSTANCE: u64 = 123;
+
+fn expected_learn_value_property(object_type: u64) -> u64 {
+    match object_type {
+        8 => 112,
+        9 => 36,
+        10 => 42,
+        15 => 17,
+        16 => 92,
+        18 => 125,
+        20 | 25 | 27 => 141,
+        29 => 208,
+        _ => 85,
+    }
+}
 
 struct ChildGuard(Child);
 
@@ -341,6 +356,31 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
                 Some(offset + index as u64 + 1),
                 "Object_List page must be contiguous and ordered"
             );
+            let object_type = object["object_type"].as_u64().expect("object type");
+            let object_instance = object["object_instance"].as_u64().expect("object instance");
+            let name = &page_names[index];
+            assert_eq!(name["property_id"], 77, "each candidate must carry Object_Name");
+            assert_eq!(name["object"]["object_type"].as_u64(), Some(object_type));
+            assert_eq!(name["object"]["object_instance"].as_u64(), Some(object_instance));
+            assert!(matches!(name["status"].as_str(), Some("success" | "read_error")));
+
+            let value_property = &page_properties[index * 2];
+            let description_property = &page_properties[index * 2 + 1];
+            for property in [value_property, description_property] {
+                assert_eq!(property["object"]["object_type"].as_u64(), Some(object_type));
+                assert_eq!(property["object"]["object_instance"].as_u64(), Some(object_instance));
+                assert!(matches!(property["status"].as_str(), Some("success" | "read_error")));
+            }
+            assert_eq!(
+                value_property["property_id"].as_u64(),
+                Some(expected_learn_value_property(object_type)),
+                "Learn must request the Niagara type-specific primary value property"
+            );
+            assert_eq!(
+                description_property["property_id"].as_u64(),
+                Some(28),
+                "Learn must request Description after the primary value"
+            );
         }
 
         let host_response = json!({
@@ -378,6 +418,14 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
     );
     assert_eq!(objects.len() as u64, expected_count);
     assert_eq!(names.len() as u64, expected_count);
+    let unique_objects: HashSet<(u64, u64)> = objects
+        .iter()
+        .map(|object| (
+            object["object_type"].as_u64().expect("object type"),
+            object["object_instance"].as_u64().expect("object instance"),
+        ))
+        .collect();
+    assert_eq!(unique_objects.len() as u64, expected_count, "Learn must not duplicate BACnet object identities across pages");
     assert_eq!(
         properties.len() as u64,
         expected_count * 2,
