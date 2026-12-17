@@ -583,6 +583,7 @@ struct RawDateList {
     entries: Vec<BacnetCalendarEntry>,
     entry_count: u64,
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
