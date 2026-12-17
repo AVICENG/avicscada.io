@@ -1566,9 +1566,8 @@ async fn learn_bacnet_points(
         let mut all_properties = Vec::new();
 
         loop {
-            let (page, successful_page_size) = request_bacnet_learn_page_with_backoff(
-                offset,
-                |page_offset, limit| {
+            let (page, successful_page_size) =
+                request_bacnet_learn_page_with_backoff(offset, |page_offset, limit| {
                     request_supervisor_bacnet_point_command(
                         client.clone(),
                         installation_id.clone(),
@@ -1584,8 +1583,7 @@ async fn learn_bacnet_points(
                             "limit": limit
                         }),
                     )
-                },
-            )?;
+                })?;
             let page_size = successful_page_size;
             final_page_size = page_size;
             let page_worker_id = page
@@ -5765,9 +5763,8 @@ mod tests {
     fn bacnet_learn_page_retries_same_cursor_until_page_fits() {
         let mut requested_cursors = Vec::new();
         let request_offset = 80u64;
-        let (page, successful_limit) = request_bacnet_learn_page_with_backoff(
-            request_offset,
-            |offset, limit| {
+        let (page, successful_limit) =
+            request_bacnet_learn_page_with_backoff(request_offset, |offset, limit| {
                 requested_cursors.push((offset, limit));
                 if limit > 5 {
                     Err(ApiError::LearnPageTooLarge)
@@ -5778,9 +5775,8 @@ mod tests {
                         "limit": limit
                     }))
                 }
-            },
-        )
-        .expect("smaller Learn page should fit");
+            })
+            .expect("smaller Learn page should fit");
 
         assert_eq!(
             requested_cursors,
