@@ -1050,9 +1050,13 @@ fn validate_bacnet_import_property(
     discovered_result: &serde_json::Value,
     array_result: Option<&serde_json::Value>,
 ) -> Result<(), ApiError> {
-    if discovered_result.get("object_type").and_then(serde_json::Value::as_u64)
+    if discovered_result
+        .get("object_type")
+        .and_then(serde_json::Value::as_u64)
         != Some(candidate.object_type as u64)
-        || discovered_result.get("object_instance").and_then(serde_json::Value::as_u64)
+        || discovered_result
+            .get("object_instance")
+            .and_then(serde_json::Value::as_u64)
             != Some(candidate.object_instance as u64)
     {
         return Err(ApiError::Conflict);
@@ -1064,7 +1068,9 @@ fn validate_bacnet_import_property(
     let property = properties
         .iter()
         .find(|property| {
-            property.get("property_id").and_then(serde_json::Value::as_u64)
+            property
+                .get("property_id")
+                .and_then(serde_json::Value::as_u64)
                 == Some(candidate.property_id as u64)
         })
         .ok_or(ApiError::Conflict)?;
@@ -1081,7 +1087,9 @@ fn validate_bacnet_import_property(
     }
     if let Some(array_index) = candidate.array_index {
         let array_result = array_result.ok_or(ApiError::Unavailable)?;
-        if array_result.get("property_id").and_then(serde_json::Value::as_u64)
+        if array_result
+            .get("property_id")
+            .and_then(serde_json::Value::as_u64)
             != Some(candidate.property_id as u64)
         {
             return Err(ApiError::Conflict);
@@ -1104,7 +1112,9 @@ fn validate_bacnet_import_property(
         let element = elements
             .iter()
             .find(|element| {
-                element.get("array_index").and_then(serde_json::Value::as_u64)
+                element
+                    .get("array_index")
+                    .and_then(serde_json::Value::as_u64)
                     == Some(array_index as u64)
             })
             .ok_or(ApiError::Conflict)?;
@@ -1127,12 +1137,7 @@ async fn import_bacnet_points(
     )>,
     Json(request): Json<BacnetPointImportCommand>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    for id in [
-        &project_id,
-        &application_id,
-        &station_id,
-        &driver_id,
-    ] {
+    for id in [&project_id, &application_id, &station_id, &driver_id] {
         validate_id(id)?;
     }
     if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
@@ -1358,10 +1363,7 @@ async fn import_bacnet_points(
                         "timeout_ms": 10000
                     }),
                 )?;
-                let result = result
-                    .get("result")
-                    .cloned()
-                    .ok_or(ApiError::Unavailable)?;
+                let result = result.get("result").cloned().ok_or(ApiError::Unavailable)?;
                 Some(result)
             } else {
                 None
@@ -3679,9 +3681,7 @@ mod tests {
                 {"array_index": 3, "status": "success"}
             ]
         });
-        assert!(
-            validate_bacnet_import_property(&candidate, &discovered, Some(&readable)).is_ok()
-        );
+        assert!(validate_bacnet_import_property(&candidate, &discovered, Some(&readable)).is_ok());
 
         let unreadable = serde_json::json!({
             "property_id": 85,
