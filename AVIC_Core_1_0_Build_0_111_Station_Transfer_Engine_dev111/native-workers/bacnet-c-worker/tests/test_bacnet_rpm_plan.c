@@ -33,6 +33,19 @@ int main(void)
     CHECK(avic_bacnet_rpm_group_retry_size(4u) == 0u);
     CHECK(avic_bacnet_rpm_group_retry_size(3u) == 0u);
 
+    /* Niagara sizes the next group from both the largest returned value and
+     * three times the observed average payload per object. */
+    CHECK(avic_bacnet_rpm_adaptive_group_size(
+        1476u, 400u, 20u, 80u, 2u, 4096u) == 12u);
+    CHECK(avic_bacnet_rpm_adaptive_group_size(
+        1476u, 400u, 20u, 500u, 2u, 4096u) == 2u);
+    CHECK(avic_bacnet_rpm_adaptive_group_size(
+        480u, 400u, 20u, 80u, 2u, 4096u) == 3u);
+    CHECK(avic_bacnet_rpm_adaptive_group_size(
+        1476u, 400u, 20u, 80u, 2u, 5u) == 5u);
+    CHECK(avic_bacnet_rpm_adaptive_group_size(
+        3u, 400u, 20u, 80u, 2u, 4096u) == 1u);
+
     CHECK(!avic_bacnet_rpm_plan_create(true, true, 0u, 1476u, &plan));
     CHECK(!avic_bacnet_rpm_plan_create(true, true, 1476u, 1476u, NULL));
 
