@@ -1465,6 +1465,16 @@ async fn import_bacnet_points(
     }
 }
 
+fn next_bacnet_learn_page_size(current: u64) -> Option<u64> {
+    match current {
+        40 => Some(20),
+        20 => Some(10),
+        10 => Some(5),
+        5 => Some(1),
+        _ => None,
+    }
+}
+
 async fn learn_bacnet_points(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
@@ -1554,13 +1564,8 @@ async fn learn_bacnet_points(
                 ) {
                     Ok(page) => break page,
                     Err(ApiError::LearnPageTooLarge) => {
-                        page_size = match page_size {
-                            40 => 20,
-                            20 => 10,
-                            10 => 5,
-                            5 => 1,
-                            _ => return Err(ApiError::Unavailable),
-                        };
+                        page_size = next_bacnet_learn_page_size(page_size)
+                            .ok_or(ApiError::Unavailable)?;
                     }
                     Err(error) => return Err(error),
                 }
@@ -5733,6 +5738,20 @@ mod tests {
         assert_eq!(runtimes.unregister(&key), Ok(true));
         assert_eq!(runtimes.unregister(&key), Ok(false));
         runtime.shutdown().unwrap();
+    }
+
+    #[test]
+    fn bacnet_learn_page_backoff_is_bounded_and_monotonic() {
+        let mut size = 40;
+        let mut sequence = vec![size];
+        while let Some(next) = next_bacnet_learn_page_size(size) {
+            assert!(next < size);
+            size = next;
+            sequence.push(size);
+        }
+        assert_eq!(sequence, vec![40, 20, 10, 5, 1]);
+        assert_eq!(next_bacnet_learn_page_size(1), None);
+        assert_eq!(next_bacnet_learn_page_size(7), None);
     }
 
     #[tokio::test]
