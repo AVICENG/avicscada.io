@@ -2224,8 +2224,7 @@ fn run_bacnet_point_worker_command(
                     })
             });
             if payload.get("object_type").and_then(Value::as_u64) != Some(object_type)
-                || payload.get("object_instance").and_then(Value::as_u64)
-                    != Some(object_instance)
+                || payload.get("object_instance").and_then(Value::as_u64) != Some(object_instance)
                 || payload.get("property_id").and_then(Value::as_u64) != Some(property_id)
                 || element_count.is_none_or(|count| count > 1024)
                 || !elements_valid
