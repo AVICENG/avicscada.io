@@ -1671,7 +1671,7 @@ async fn learn_bacnet_points(
             "page_size".to_owned(),
             serde_json::Value::from(LEARN_PAGE_SIZE),
         );
-        result_object.remove("page_count");
+        let _ = result_object.remove("page_count");
         result_object.insert(
             "pages_collected".to_owned(),
             serde_json::Value::from(total_count.unwrap_or(0).div_ceil(LEARN_PAGE_SIZE)),
