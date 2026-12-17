@@ -2242,7 +2242,7 @@ fn run_bacnet_point_worker_command(
                         && offset < 4096
                         && total_count.is_some_and(|total| {
                             let page_len = limit.min(total.saturating_sub(offset));
-                            total > offset
+                            total >= offset
                                 && total <= 4096
                                 && expected_count == Some(page_len)
                                 && rows.len() as u64 == page_len
