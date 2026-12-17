@@ -388,14 +388,9 @@ try {
     console.log("Niagara Learn without RPM: PASS ("
       + pointObjects.length + " objects; Object_Name and required properties via individual ReadProperty)");
   } else if (groupFallbackScenario) {
-    const groupedNamesCompleted =
-      rpmNegotiation?.object_name_strategy === "rpm_apdu_groups";
-    const learnPropertyStrategy = rpmNegotiation?.learn_properties_strategy;
-    const validLearnPropertyStrategy = learnPropertyStrategy === "rpm_apdu_groups"
-      || learnPropertyStrategy === "rpm_groups_with_individual_fallback";
     if (rpmNegotiation?.read_property_multiple_supported !== true
-        || !groupedNamesCompleted
-        || !validLearnPropertyStrategy
+        || rpmNegotiation?.object_name_strategy !== "rpm_apdu_groups"
+        || rpmNegotiation?.learn_properties_strategy !== "rpm_apdu_groups"
         || objectNames.length !== pointObjects.length
         || objectProperties.length !== pointObjects.length * 2
         || objectNames.some((item) => item?.status !== "success" || !item?.typed_value)
@@ -453,7 +448,7 @@ try {
           missingProperties
         }));
     }
-    console.log("Niagara Learn adaptive RPM fallback: PASS (oversized Object_Name RPM groups halved; large discovery values may use Niagara's individual ReadProperty fallback)");
+    console.log("Niagara Learn adaptive RPM fallback: PASS (oversized groups rejected; halved groups completed without individual fallback)");
   } else if (individualFallbackScenario) {
     if (rpmNegotiation?.read_property_multiple_supported !== true
         || rpmNegotiation?.object_name_strategy !== "rpm_groups_with_individual_fallback"
