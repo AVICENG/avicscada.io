@@ -240,7 +240,10 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(100);
-    assert!(minimum_objects >= 100, "paging fixture must exercise at least 100 objects");
+    assert!(
+        minimum_objects >= 100,
+        "paging fixture must exercise at least 100 objects"
+    );
     let expected_count = device
         .get("properties")
         .and_then(|properties| properties.get("object_list_count"))
