@@ -1341,7 +1341,7 @@ async fn import_bacnet_points(
                 verified_objects.insert(key, discovered);
             }
             let discovered = verified_objects.get(&key).ok_or(ApiError::Unavailable)?;
-            let array_result = if let Some(array_index) = candidate.array_index {
+            let array_result = if candidate.array_index.is_some() {
                 let result = request_supervisor_bacnet_point_command(
                     supervisor_client.clone(),
                     installation_id.clone(),
@@ -1362,7 +1362,6 @@ async fn import_bacnet_points(
                     .get("result")
                     .cloned()
                     .ok_or(ApiError::Unavailable)?;
-                let _ = array_index;
                 Some(result)
             } else {
                 None
