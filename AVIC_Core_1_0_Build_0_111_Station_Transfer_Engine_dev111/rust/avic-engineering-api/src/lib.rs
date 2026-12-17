@@ -1475,6 +1475,8 @@ fn next_bacnet_learn_page_size(current: u64) -> Option<u64> {
     }
 }
 
+const INITIAL_LEARN_PAGE_SIZE: u64 = 40;
+
 fn request_bacnet_learn_page_with_backoff<F>(
     offset: u64,
     mut request_page: F,
@@ -1482,7 +1484,7 @@ fn request_bacnet_learn_page_with_backoff<F>(
 where
     F: FnMut(u64, u64) -> Result<serde_json::Value, ApiError>,
 {
-    let mut page_size = 40;
+    let mut page_size = INITIAL_LEARN_PAGE_SIZE;
     loop {
         match request_page(offset, page_size) {
             Ok(page) => return Ok((page, page_size)),
@@ -1537,7 +1539,6 @@ async fn learn_bacnet_points(
     let store = command.store.clone();
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
-        const INITIAL_LEARN_PAGE_SIZE: u64 = 40;
         const MAX_LEARN_OBJECTS: u64 = 4096;
         let batch = current_discovery_batch(
             &store,
@@ -1554,7 +1555,7 @@ async fn learn_bacnet_points(
         }
 
         let mut offset = 0u64;
-        let mut final_page_size = None;
+        let mut final_page_size: u64;
         let mut pages_collected = 0u64;
         let mut total_count = None;
         let mut worker_id: Option<String> = None;
@@ -1565,25 +1566,28 @@ async fn learn_bacnet_points(
         let mut all_properties = Vec::new();
 
         loop {
-            let (page, successful_page_size) = request_bacnet_learn_page_with_backoff(offset, |page_offset, limit| {
-                request_supervisor_bacnet_point_command(
-                    client.clone(),
-                    installation_id.clone(),
-                    project_id.clone(),
-                    station_id.clone(),
-                    driver_id.clone(),
-                    next_supervisor_request_id(),
-                    "learn_bacnet_points",
-                    serde_json::json!({
-                        "device_instance": request.device_instance,
-                        "timeout_ms": 10000,
-                        "offset": page_offset,
-                        "limit": limit
-                    }),
-                )
-            })?;
+            let (page, successful_page_size) = request_bacnet_learn_page_with_backoff(
+                offset,
+                |page_offset, limit| {
+                    request_supervisor_bacnet_point_command(
+                        client.clone(),
+                        installation_id.clone(),
+                        project_id.clone(),
+                        station_id.clone(),
+                        driver_id.clone(),
+                        next_supervisor_request_id(),
+                        "learn_bacnet_points",
+                        serde_json::json!({
+                            "device_instance": request.device_instance,
+                            "timeout_ms": 10000,
+                            "offset": page_offset,
+                            "limit": limit
+                        }),
+                    )
+                },
+            )?;
             let page_size = successful_page_size;
-            final_page_size = Some(page_size);
+            final_page_size = page_size;
             let page_worker_id = page
                 .get("worker_id")
                 .and_then(serde_json::Value::as_str)
@@ -1711,7 +1715,7 @@ async fn learn_bacnet_points(
         result_object.insert("offset".to_owned(), serde_json::Value::from(0));
         result_object.insert(
             "page_size".to_owned(),
-            serde_json::Value::from(final_page_size.ok_or(ApiError::Unavailable)?),
+            serde_json::Value::from(final_page_size),
         );
         let _ = result_object.remove("page_count");
         result_object.insert(
