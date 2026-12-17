@@ -333,7 +333,23 @@ try {
       && rpmNegotiation?.learn_properties_strategy !== "individual_read_property") {
     throw new Error("Niagara normal Learn phase did not expose a recognized transport strategy");
   }
-  if (rpmNegotiation?.read_property_multiple_supported !== true
+  const noRpmScenario = process.env.AVIC_BACNET_EXPECT_NO_RPM === "1";
+  if (noRpmScenario) {
+    if (rpmNegotiation?.read_property_multiple_supported !== false
+        || rpmNegotiation?.object_name_strategy !== "individual_read_property"
+        || rpmNegotiation?.learn_properties_strategy !== "individual_read_property"
+        || objectNames.length !== pointObjects.length
+        || objectProperties.length !== pointObjects.length * 2
+        || objectNames.some((item) => item?.status !== "success" || !item?.typed_value)
+        || objectProperties.some((item) => item?.status !== "success" || !item?.typed_value)) {
+      throw new Error("RPM-disabled Learn did not complete through individual ReadProperty: "
+        + JSON.stringify({ metadata: rpmNegotiation, names: objectNames.length,
+          properties: objectProperties.length }));
+    }
+    console.log("Niagara Learn without RPM: PASS ("
+      + pointObjects.length + " objects; Object_Name and required properties via individual ReadProperty)");
+  } else {
+    if (rpmNegotiation?.read_property_multiple_supported !== true
       || typeof rpmNegotiation?.segmentation_transmit_supported !== "boolean"
       || !Number.isInteger(rpmNegotiation?.remote_max_apdu)
       || rpmNegotiation.remote_max_apdu < 50
@@ -345,8 +361,10 @@ try {
       || rpmNegotiation?.rpm_initial_group_size !== Math.floor(
         rpmNegotiation.negotiated_max_apdu / 50)) {
     throw new Error("Niagara RPM capability or APDU/segmentation negotiation data is missing");
+    }
   }
 
+  if (!noRpmScenario) {
   const selectedPoint = pointObjects.find((object) => object.object_type === 0)
     ?? pointObjects.find((object) => object.object_type !== 8
       && object.object_type !== 20 && object.object_type !== 27);
@@ -817,6 +835,8 @@ try {
   console.log("Niagara TrendLog ReadRange fail-closed matrix: PASS ("
     + invalidHistoryCases.length + " malformed/unsupported request variants rejected)");
 
+
+  }
 
   response = await request("stop", {
     stop_version: 1,
