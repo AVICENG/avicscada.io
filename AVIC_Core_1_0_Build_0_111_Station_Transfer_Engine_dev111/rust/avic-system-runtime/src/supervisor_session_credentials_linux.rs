@@ -200,8 +200,10 @@ fn provision_session_credential_if_missing(
         protocol_version: 1,
     };
     let mut secret = vec![0u8; 32];
-    getrandom::getrandom(&mut secret)
-        .map_err(|_| "supervisor_credential_random_generation_failed")?;
+    if getrandom::getrandom(&mut secret).is_err() {
+        secret.zeroize();
+        return Err("supervisor_credential_random_generation_failed");
+    }
     match store.provision(key_id, context, capability_digest, secret) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
