@@ -224,6 +224,15 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
+          server_src="build/bacnet-ip-worker/_deps/bacnet_stack-src/apps/server/main.c"
+          long_fixture="$RUNNER_TEMP/bacnet-server-main.c.long-descriptions"
+          cp "$server_src" "$long_fixture"
+          # This scenario isolates APDU request-group backoff. Keep its values
+          # small enough that the server can answer a successful group in one
+          # APDU; long Description payload fallback is covered by the baseline
+          # Learn scenario and must not turn this into an individual-RP test.
+          perl -0pi -e 's/memset\(AVIC_Learn_Test_Descriptions\[i\], 0x44, sizeof\(AVIC_Learn_Test_Descriptions\[i\]\) - 1\);\s*AVIC_Learn_Test_Descriptions\[i\]\[sizeof\(AVIC_Learn_Test_Descriptions\[i\]\) - 1\] = 0;/memset(AVIC_Learn_Test_Descriptions[i], 0x44, 63u);\n        AVIC_Learn_Test_Descriptions[i][63] = 0;/' "$server_src"
+          grep -q 'AVIC_Learn_Test_Descriptions\[i\]\[63\] = 0' "$server_src"
           cmake -S build/bacnet-ip-worker/_deps/bacnet_stack-src -B build/bacnet-ip-simulator-limited-rpm \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_FLAGS=-DAVIC_TEST_ABORT_LARGE_RPM \
@@ -234,6 +243,7 @@ jobs:
             -DBACNET_BUILD_SERVER_MINI_APP=OFF -DBACNET_BUILD_SERVER_BASIC_APP=OFF \
             -DBACNET_BUILD_BACPOLL_APP=OFF -DBACNET_BUILD_BACDISCOVER_APP=OFF
           cmake --build build/bacnet-ip-simulator-limited-rpm --target server --parallel 2
+          cp "$long_fixture" "$server_src"
 
       - name: Make simulator reject every RPM request for individual fallback test
         if: runner.os == 'Linux'
