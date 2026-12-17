@@ -352,8 +352,27 @@ try {
           && item?.property_id !== 28
           && item?.status === "success" && item?.typed_value))) {
       throw new Error("RPM-disabled Learn did not complete through individual ReadProperty: "
-        + JSON.stringify({ metadata: rpmNegotiation, names: objectNames.length,
-          properties: objectProperties.length }));
+        + JSON.stringify({
+          readMultiple: rpmNegotiation?.read_property_multiple_supported,
+          nameStrategy: rpmNegotiation?.object_name_strategy,
+          propertyStrategy: rpmNegotiation?.learn_properties_strategy,
+          objectCount: pointObjects.length,
+          names: objectNames.length,
+          properties: objectProperties.length,
+          propertyStatuses: objectProperties.reduce((counts, item) => {
+            counts[item?.status || "missing"] = (counts[item?.status || "missing"] || 0) + 1;
+            return counts;
+          }, {}),
+          missingSuccessfulObjectSample: pointObjects.filter((object) =>
+            !objectProperties.some((item) =>
+              item?.object?.object_type === object.object_type
+              && item?.object?.object_instance === object.object_instance
+              && item?.property_id !== 28
+              && item?.status === "success" && item?.typed_value))
+            .slice(0, 12).map((object) => ({
+              type: object.object_type, instance: object.object_instance
+            }))
+        }));
     }
     console.log("Niagara Learn without RPM: PASS ("
       + pointObjects.length + " objects; Object_Name and required properties via individual ReadProperty)");
