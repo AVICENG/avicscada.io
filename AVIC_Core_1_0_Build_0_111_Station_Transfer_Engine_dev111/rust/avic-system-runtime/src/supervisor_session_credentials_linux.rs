@@ -12,6 +12,7 @@ use crate::host_control::{
     SessionHandshakeAuthority,
 };
 use crate::ipc::WorkerScope;
+use crate::station_artifact_resolver::TrustStoreConfig;
 use crate::station_control_handshake::StationControlSecretStore;
 use crate::station_control_secret_store_linux::LinuxStationControlSecretStore;
 use crate::station_control_service::HostStationRuntimeControlAdapter;
@@ -26,7 +27,6 @@ use crate::worker_registry::PreparedWorkerInstance;
 use crate::worker_uds::{
     WorkerUdsDataPlaneEndpointAdapter, WorkerUdsEndpointManager, WorkerUdsRuntimeDirectory,
 };
-use crate::station_artifact_resolver::TrustStoreConfig;
 use sha2::{Digest, Sha256};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -60,9 +60,7 @@ pub fn build_linux_host_control_provisioning_deps(
         config.lease_duration_ms,
     )?;
     let endpoint_registry = Arc::new(Mutex::new(
-        WorkerUdsEndpointManager::new_with_runtime_directory(
-            config.worker_runtime_directory,
-        ),
+        WorkerUdsEndpointManager::new_with_runtime_directory(config.worker_runtime_directory),
     ));
     let endpoint_manager = Box::new(HostPlatformEndpointAdapter::with_runtime_client(
         Box::new(WorkerUdsDataPlaneEndpointAdapter::new(endpoint_registry)),
