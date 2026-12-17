@@ -9,14 +9,28 @@
 
 static size_t append_day_boolean(uint8_t *raw, size_t offset, uint8_t hour, int value)
 {
-    raw[offset++] = 0x0eu; /* opening context tag 0: day-schedule */
-    raw[offset++] = 0xb4u; /* application TIME, four octets */
+    raw[offset++] = 0x0eu;
+    raw[offset++] = 0xb4u;
     raw[offset++] = hour;
     raw[offset++] = 0u;
     raw[offset++] = 0u;
     raw[offset++] = 0u;
-    raw[offset++] = value ? 0x11u : 0x10u; /* application BOOLEAN */
-    raw[offset++] = 0x0fu; /* closing context tag 0 */
+    raw[offset++] = value ? 0x11u : 0x10u;
+    raw[offset++] = 0x0fu;
+    return offset;
+}
+
+static size_t append_day_binary_enum(uint8_t *raw, size_t offset)
+{
+    raw[offset++] = 0x0eu;
+    raw[offset++] = 0xb4u;
+    raw[offset++] = 8u;
+    raw[offset++] = 0u;
+    raw[offset++] = 0u;
+    raw[offset++] = 0u;
+    raw[offset++] = 0x91u; /* application ENUMERATED, one payload octet */
+    raw[offset++] = 1u;
+    raw[offset++] = 0x0fu;
     return offset;
 }
 
@@ -28,8 +42,8 @@ static size_t append_day_string(uint8_t *raw, size_t offset)
     raw[offset++] = 30u;
     raw[offset++] = 0u;
     raw[offset++] = 0u;
-    raw[offset++] = 0x73u; /* application CHARACTER_STRING, 3 payload octets */
-    raw[offset++] = 0u; /* ANSI X3.4 character set */
+    raw[offset++] = 0x73u;
+    raw[offset++] = 0u;
     raw[offset++] = (uint8_t)'O';
     raw[offset++] = (uint8_t)'N';
     raw[offset++] = 0x0fu;
@@ -43,11 +57,12 @@ static void test_seven_day_boolean_schedule(void)
     for (uint8_t day = 0u; day < 7u; ++day)
         length = append_day_boolean(raw, length, (uint8_t)(6u + day), 1);
 
-    json_t *decoded = avic_bacnet_decode_weekly_schedule(raw, length);
+    json_t *decoded = avic_bacnet_decode_weekly_schedule(
+        raw, length, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN);
     assert(decoded);
     assert(json_integer_value(json_object_get(decoded, "day_count")) == 7);
     assert(json_integer_value(json_object_get(decoded, "time_value_count")) == 7);
-    assert(strcmp(json_string_value(json_object_get(decoded, "value_type")),
+    assert(strcmp(json_string_value(json_object_get(decoded, "schedule_kind")),
         "boolean") == 0);
     json_t *days = json_object_get(decoded, "days");
     assert(json_is_array(days) && json_array_size(days) == 7);
@@ -56,10 +71,29 @@ static void test_seven_day_boolean_schedule(void)
     json_t *entry = json_array_get(monday_values, 0);
     json_t *time = json_object_get(entry, "time");
     assert(json_integer_value(json_object_get(time, "hour")) == 6);
+    assert(json_is_true(json_object_get(entry, "value")));
     json_t *typed = json_object_get(entry, "typed_value");
     assert(strcmp(json_string_value(json_object_get(typed, "value_type")),
         "boolean") == 0);
-    assert(json_is_true(json_object_get(typed, "value")));
+    json_decref(decoded);
+}
+
+static void test_boolean_schedule_accepts_binary_enumerated(void)
+{
+    uint8_t raw[7u * 9u];
+    size_t length = 0u;
+    for (size_t day = 0u; day < 7u; ++day)
+        length = append_day_binary_enum(raw, length);
+
+    json_t *decoded = avic_bacnet_decode_weekly_schedule(
+        raw, length, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN);
+    assert(decoded);
+    json_t *entry = json_array_get(
+        json_object_get(json_array_get(json_object_get(decoded, "days"), 0),
+            "time_values"), 0);
+    assert(json_is_true(json_object_get(entry, "value")));
+    assert(strcmp(json_string_value(json_object_get(
+        json_object_get(entry, "typed_value"), "value_type")), "enumerated") == 0);
     json_decref(decoded);
 }
 
@@ -70,44 +104,50 @@ static void test_string_schedule_values(void)
     for (size_t day = 0u; day < 7u; ++day)
         length = append_day_string(raw, length);
 
-    json_t *decoded = avic_bacnet_decode_weekly_schedule(raw, length);
+    json_t *decoded = avic_bacnet_decode_weekly_schedule(
+        raw, length, AVIC_BACNET_SCHEDULE_KIND_STRING);
     assert(decoded);
-    assert(strcmp(json_string_value(json_object_get(decoded, "value_type")),
-        "character_string") == 0);
     json_t *entry = json_array_get(
         json_object_get(json_array_get(json_object_get(decoded, "days"), 0),
             "time_values"), 0);
-    json_t *typed = json_object_get(entry, "typed_value");
-    assert(strcmp(json_string_value(json_object_get(typed, "value")),
-        "ON") == 0);
+    assert(strcmp(json_string_value(json_object_get(entry, "value")), "ON") == 0);
+    assert(strcmp(json_string_value(json_object_get(
+        json_object_get(entry, "typed_value"), "value_type")),
+        "character_string") == 0);
     json_decref(decoded);
 }
 
-static void test_rejects_malformed_and_mixed_schedule(void)
+static void test_rejects_malformed_and_incompatible_values(void)
 {
     uint8_t raw[96];
     size_t length = 0u;
     for (uint8_t day = 0u; day < 7u; ++day)
         length = append_day_boolean(raw, length, (uint8_t)(7u + day), 1);
-    assert(avic_bacnet_decode_weekly_schedule(raw, length - 1u) == NULL);
+    assert(avic_bacnet_decode_weekly_schedule(
+        raw, length - 1u, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN) == NULL);
 
-    length = 0u;
-    for (uint8_t day = 0u; day < 7u; ++day)
-        length = append_day_boolean(raw, length, (uint8_t)(7u + day), 1);
-    raw[6] = 0x21u; /* unsigned application value on first day */
-    assert(avic_bacnet_decode_weekly_schedule(raw, length) == NULL);
+    /* A Boolean schedule cannot contain a REAL TimeValue. */
+    raw[6] = 0x44u; /* application REAL, four payload octets */
+    raw[7] = 0u;
+    raw[8] = 0u;
+    raw[9] = 0u;
+    raw[10] = 0u;
+    assert(avic_bacnet_decode_weekly_schedule(
+        raw, length, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN) == NULL);
 
     length = 0u;
     for (uint8_t day = 0u; day < 6u; ++day)
         length = append_day_boolean(raw, length, (uint8_t)(7u + day), 1);
-    assert(avic_bacnet_decode_weekly_schedule(raw, length) == NULL);
+    assert(avic_bacnet_decode_weekly_schedule(
+        raw, length, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN) == NULL);
 }
 
 int main(void)
 {
     test_seven_day_boolean_schedule();
+    test_boolean_schedule_accepts_binary_enumerated();
     test_string_schedule_values();
-    test_rejects_malformed_and_mixed_schedule();
+    test_rejects_malformed_and_incompatible_values();
     puts("BACnet Weekly_Schedule wire decoder tests passed");
     return 0;
 }
