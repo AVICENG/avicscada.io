@@ -3111,10 +3111,9 @@ impl HostControlRequest {
                     timeout_ms,
                 }
             }
-            "read_bacnet_schedule"
-                if version == HOST_CONTROL_MUTATION_VERSION
-                    && payload.len() == 10
-                    && [
+            "read_bacnet_schedule" if version == HOST_CONTROL_MUTATION_VERSION => {
+                if payload.len() != 10
+                    || ![
                         "installation_id",
                         "project_id",
                         "station_id",
@@ -3127,8 +3126,25 @@ impl HostControlRequest {
                         "timeout_ms",
                     ]
                     .iter()
-                    .all(|key| payload.contains_key(*key)) =>
-            {
+                    .all(|key| payload.contains_key(*key))
+                    || payload.keys().any(|key| {
+                        !matches!(
+                            key.as_str(),
+                            "installation_id"
+                                | "project_id"
+                                | "station_id"
+                                | "driver_instance_id"
+                                | "device_instance"
+                                | "object_type"
+                                | "object_instance"
+                                | "schedule_kind"
+                                | "protocol_revision"
+                                | "timeout_ms"
+                        )
+                    })
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
                 let identifier = |key: &str| {
                     payload
                         .get(key)
