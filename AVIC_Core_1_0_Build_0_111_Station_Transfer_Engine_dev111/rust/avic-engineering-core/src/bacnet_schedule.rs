@@ -285,6 +285,15 @@ impl BacnetScheduleImportSnapshot {
                 || day.schedule_kind != schedule_kind.name()
                 || day.time_value_count as usize != day.time_values.len()
                 || day.time_values.len() > 512
+                || day.first_wire_value_tag.is_some_and(|tag| {
+                    !matches!(
+                        (schedule_kind, tag),
+                        (BacnetScheduleKind::Boolean, 1)
+                            | (BacnetScheduleKind::Numeric, 4)
+                            | (BacnetScheduleKind::String, 7)
+                            | (BacnetScheduleKind::Enum, 9)
+                    )
+                })
             {
                 return Err(BacnetScheduleImportError::InvalidCount);
             }
@@ -503,7 +512,7 @@ fn decode_scalar(
 
 fn validate_wire_value(value: &BacnetScheduleWireValue) -> Result<(), BacnetScheduleImportError> {
     if value.raw_hex.len() > 2048
-        || value.raw_hex.len() % 2 != 0
+        || !value.raw_hex.len().is_multiple_of(2)
         || !value.raw_hex.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
         return Err(BacnetScheduleImportError::InvalidValueType);
