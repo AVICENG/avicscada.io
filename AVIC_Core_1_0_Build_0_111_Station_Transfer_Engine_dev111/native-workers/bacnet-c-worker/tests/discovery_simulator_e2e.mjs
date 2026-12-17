@@ -336,6 +336,21 @@ try {
   const noRpmScenario = process.env.AVIC_BACNET_EXPECT_NO_RPM === "1";
   const groupFallbackScenario = process.env.AVIC_BACNET_EXPECT_RPM_GROUP_FALLBACK === "1";
   const individualFallbackScenario = process.env.AVIC_BACNET_EXPECT_RPM_INDIVIDUAL_FALLBACK === "1";
+  // Niagara Learn may enumerate non-point BACnet objects whose type-specific
+  // discovery properties are unsupported. Candidate point rows require a
+  // successful primary value, so assert that for the 120 Analog Input and
+  // 120 Analog Output objects deliberately added by this simulator fixture.
+  const learnFixturePointObjects = pointObjects.filter((object) =>
+    (object.object_type === 0 || object.object_type === 1)
+    && object.object_instance >= 1000 && object.object_instance < 1120);
+  const missingLearnFixturePoints = learnFixturePointObjects.filter((object) =>
+    !objectProperties.some((item) =>
+      item?.object?.object_type === object.object_type
+      && item?.object?.object_instance === object.object_instance
+      && item?.property_id === 85
+      && item?.status === "success" && item?.typed_value));
+  const learnFixturePointCoverageComplete =
+    learnFixturePointObjects.length === 240 && missingLearnFixturePoints.length === 0;
   if (noRpmScenario) {
     if (rpmNegotiation?.read_property_multiple_supported !== false
         || rpmNegotiation?.object_name_strategy !== "individual_read_property"
@@ -346,11 +361,7 @@ try {
         || objectProperties.some((item) =>
           !["success", "read_error"].includes(item?.status)
           || (item?.status === "success" && !item?.typed_value))
-        || pointObjects.some((object) => !objectProperties.some((item) =>
-          item?.object?.object_type === object.object_type
-          && item?.object?.object_instance === object.object_instance
-          && item?.property_id !== 28
-          && item?.status === "success" && item?.typed_value))) {
+        || !learnFixturePointCoverageComplete) {
       throw new Error("RPM-disabled Learn did not complete through individual ReadProperty: "
         + JSON.stringify({
           readMultiple: rpmNegotiation?.read_property_multiple_supported,
@@ -386,11 +397,7 @@ try {
         || objectProperties.some((item) =>
           !["success", "read_error"].includes(item?.status)
           || (item?.status === "success" && !item?.typed_value))
-        || pointObjects.some((object) => !objectProperties.some((item) =>
-          item?.object?.object_type === object.object_type
-          && item?.object?.object_instance === object.object_instance
-          && item?.property_id !== 28
-          && item?.status === "success" && item?.typed_value))) {
+        || !learnFixturePointCoverageComplete) {
       throw new Error("Adaptive RPM group fallback did not recover complete Learn data: "
         + JSON.stringify({ metadata: rpmNegotiation, names: objectNames.length,
           properties: objectProperties.length }));
@@ -406,11 +413,7 @@ try {
         || objectProperties.some((item) =>
           !["success", "read_error"].includes(item?.status)
           || (item?.status === "success" && !item?.typed_value))
-        || pointObjects.some((object) => !objectProperties.some((item) =>
-          item?.object?.object_type === object.object_type
-          && item?.object?.object_instance === object.object_instance
-          && item?.property_id !== 28
-          && item?.status === "success" && item?.typed_value))) {
+        || !learnFixturePointCoverageComplete) {
       throw new Error("RPM failure did not fall back to complete individual ReadProperty Learn: "
         + JSON.stringify({ metadata: rpmNegotiation, names: objectNames.length,
           properties: objectProperties.length }));
