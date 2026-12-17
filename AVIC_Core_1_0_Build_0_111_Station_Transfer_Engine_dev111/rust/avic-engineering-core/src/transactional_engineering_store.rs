@@ -407,7 +407,7 @@ impl TransactionalEngineeringStore {
         driver_id: &str,
         registry: &BlockTypeRegistry,
     ) -> Result<Vec<BacnetScheduleImportSnapshot>, EngineeringSnapshotStoreError> {
-        let (_, configuration, _) = self.load_current(registry)?.ok_or_else(|| {
+        let (generation, configuration, _) = self.load_current(registry)?.ok_or_else(|| {
             EngineeringSnapshotStoreError::MissingResource("configuration.current".into())
         })?;
         if configuration.project.id != project_id {
@@ -455,6 +455,14 @@ impl TransactionalEngineeringStore {
             .ok_or_else(|| {
                 EngineeringSnapshotStoreError::MissingResource("configuration.current".into())
             })?;
+        if manifest.transaction_id != generation {
+            return Err(EngineeringSnapshotStoreError::Transaction(
+                TransactionStoreError::Conflict {
+                    expected: Some(generation),
+                    actual: Some(manifest.transaction_id),
+                },
+            ));
+        }
         let Some(resource) = manifest.resources.get(&resource_id) else {
             return Ok(Vec::new());
         };
