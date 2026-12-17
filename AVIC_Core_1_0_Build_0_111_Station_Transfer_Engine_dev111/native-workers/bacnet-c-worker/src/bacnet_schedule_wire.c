@@ -3,6 +3,7 @@
 #include <limits.h>
 
 #include "bacnet/bacapp.h"
+#include "bacnet/calendar_entry.h"
 #include "bacnet/bacdcode.h"
 #include "value_codec.h"
 
@@ -81,6 +82,7 @@ static json_t *decode_daily_schedule(
     size_t raw_length,
     size_t *consumed,
     int day_index,
+    uint8_t context_tag,
     size_t *total_time_values,
     int *first_wire_tag,
     avic_bacnet_schedule_kind_t schedule_kind)
@@ -93,7 +95,7 @@ static json_t *decode_daily_schedule(
 
     if (!raw || !consumed || !total_time_values || !first_wire_tag ||
         raw_length > UINT32_MAX ||
-        !bacnet_is_opening_tag_number(raw, (uint32_t)raw_length, 0u,
+        !bacnet_is_opening_tag_number(raw, (uint32_t)raw_length, context_tag,
             &tag_length) || tag_length <= 0 ||
         (size_t)tag_length > raw_length) {
         return NULL;
@@ -104,7 +106,7 @@ static json_t *decode_daily_schedule(
 
     while (offset < raw_length) {
         if (bacnet_is_closing_tag_number(raw + offset,
-                (uint32_t)(raw_length - offset), 0u, &tag_length)) {
+                (uint32_t)(raw_length - offset), context_tag, &tag_length)) {
             if (tag_length <= 0) break;
             offset += (size_t)tag_length;
             closed = 1;
@@ -219,7 +221,7 @@ json_t *avic_bacnet_decode_weekly_schedule(
         size_t day_length = 0u;
         json_t *day = decode_daily_schedule(
             raw + offset, raw_length - offset, &day_length,
-            day_index, &total_time_values, &first_wire_tag, schedule_kind);
+            day_index, 0u, &total_time_values, &first_wire_tag, schedule_kind);
         if (!day || day_length == 0u ||
             json_array_append_new(days, day) != 0) {
             if (day) json_decref(day);
@@ -255,6 +257,247 @@ json_t *avic_bacnet_decode_weekly_schedule(
     } else if (json_object_set_new(result, "first_wire_value_tag",
             json_integer(first_wire_tag)) != 0) {
         json_decref(result);
+        return NULL;
+    }
+    return result;
+}
+
+
+static json_t *calendar_date_json(const BACNET_DATE *date)
+{
+    if (!date) return NULL;
+    return json_pack("{s:i,s:i,s:i,s:i}",
+        "year", (int)date->year,
+        "month", (int)date->month,
+        "day", (int)date->day,
+        "weekday", (int)date->wday);
+}
+
+static json_t *calendar_entry_json(const BACNET_CALENDAR_ENTRY *entry)
+{
+    if (!entry) return NULL;
+    switch (entry->tag) {
+        case BACNET_CALENDAR_DATE:
+            return json_pack("{s:s,s:o}",
+                "kind", "date",
+                "date", calendar_date_json(&entry->type.Date));
+        case BACNET_CALENDAR_DATE_RANGE: {
+            json_t *start = calendar_date_json(&entry->type.DateRange.startdate);
+            json_t *end = calendar_date_json(&entry->type.DateRange.enddate);
+            if (!start || !end) {
+                if (start) json_decref(start);
+                if (end) json_decref(end);
+                return NULL;
+            }
+            json_t *result = json_object();
+            if (!result ||
+                json_object_set_new(result, "kind", json_string("date_range")) != 0 ||
+                json_object_set_new(result, "start", start) != 0 ||
+                json_object_set_new(result, "end", end) != 0) {
+                if (result) json_decref(result);
+                else {
+                    json_decref(start);
+                    json_decref(end);
+                }
+                return NULL;
+            }
+            return result;
+        }
+        case BACNET_CALENDAR_WEEK_N_DAY:
+            return json_pack("{s:s,s:i,s:i,s:i}",
+                "kind", "week_n_day",
+                "month", (int)entry->type.WeekNDay.month,
+                "week_of_month", (int)entry->type.WeekNDay.weekofmonth,
+                "day_of_week", (int)entry->type.WeekNDay.dayofweek);
+        default:
+            return NULL;
+    }
+}
+
+json_t *avic_bacnet_decode_exception_schedule(
+    const uint8_t *raw,
+    size_t raw_length,
+    avic_bacnet_schedule_kind_t schedule_kind)
+{
+    const char *kind_name = schedule_kind_name(schedule_kind);
+    if (!raw || raw_length == 0u ||
+        raw_length > AVIC_BACNET_SCHEDULE_WIRE_MAX_BYTES ||
+        raw_length > UINT32_MAX || !kind_name) {
+        return NULL;
+    }
+
+    json_t *events = json_array();
+    if (!events) return NULL;
+    size_t offset = 0u;
+    size_t total_time_values = 0u;
+    int first_wire_tag = -1;
+    size_t event_count = 0u;
+
+    while (offset < raw_length) {
+        BACNET_TAG period_tag = { 0 };
+        int tag_length = bacnet_tag_decode(
+            raw + offset, (uint32_t)(raw_length - offset), &period_tag);
+        if (tag_length <= 0 || !period_tag.context) {
+            json_decref(events);
+            return NULL;
+        }
+
+        json_t *period = NULL;
+        const char *period_kind = NULL;
+        if (period_tag.opening &&
+            period_tag.number == BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_ENTRY) {
+            BACNET_CALENDAR_ENTRY calendar_entry = { 0 };
+            int consumed = bacnet_calendar_entry_context_decode(
+                raw + offset, (uint32_t)(raw_length - offset), 0u,
+                &calendar_entry);
+            if (consumed <= 0) {
+                json_decref(events);
+                return NULL;
+            }
+            period = calendar_entry_json(&calendar_entry);
+            period_kind = "calendar_entry";
+            offset += (size_t)consumed;
+        } else if (!period_tag.opening && !period_tag.closing &&
+            period_tag.number == BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_REFERENCE) {
+            BACNET_OBJECT_TYPE object_type = OBJECT_DEVICE;
+            uint32_t object_instance = 0u;
+            int consumed = bacnet_object_id_context_decode(
+                raw + offset, (uint32_t)(raw_length - offset), 1u,
+                &object_type, &object_instance);
+            if (consumed <= 0) {
+                json_decref(events);
+                return NULL;
+            }
+            period = json_pack("{s:i,s:i}",
+                "object_type", (int)object_type,
+                "instance", (int)object_instance);
+            period_kind = "calendar_reference";
+            offset += (size_t)consumed;
+        } else {
+            json_decref(events);
+            return NULL;
+        }
+        if (!period) {
+            json_decref(events);
+            return NULL;
+        }
+
+        size_t time_values_length = 0u;
+        json_t *time_values_holder = decode_daily_schedule(
+            raw + offset, raw_length - offset, &time_values_length,
+            -1, 2u, &total_time_values, &first_wire_tag, schedule_kind);
+        if (!time_values_holder || time_values_length == 0u) {
+            json_decref(period);
+            if (time_values_holder) json_decref(time_values_holder);
+            json_decref(events);
+            return NULL;
+        }
+        json_t *time_values = json_deep_copy(
+            json_object_get(time_values_holder, "time_values"));
+        json_decref(time_values_holder);
+        if (!time_values) {
+            json_decref(period);
+            json_decref(events);
+            return NULL;
+        }
+        offset += time_values_length;
+
+        BACNET_UNSIGNED_INTEGER priority = 0u;
+        int priority_length = bacnet_unsigned_context_decode(
+            raw + offset, (uint32_t)(raw_length - offset), 3u, &priority);
+        if (priority_length <= 0 || priority < 1u || priority > 16u) {
+            json_decref(period);
+            json_decref(time_values);
+            json_decref(events);
+            return NULL;
+        }
+        offset += (size_t)priority_length;
+
+        json_t *event = json_object();
+        int event_ok = event &&
+            json_object_set_new(event, "period_kind",
+                json_string(period_kind)) == 0 &&
+            json_object_set_new(event, "period", period) == 0 &&
+            json_object_set_new(event, "time_values", time_values) == 0 &&
+            json_object_set_new(event, "priority",
+                json_integer((json_int_t)priority)) == 0;
+        if (!event_ok) {
+            if (event) json_decref(event);
+            else {
+                json_decref(period);
+                json_decref(time_values);
+            }
+            json_decref(events);
+            return NULL;
+        }
+        if (json_array_append_new(events, event) != 0) {
+            json_decref(event);
+            json_decref(events);
+            return NULL;
+        }
+        ++event_count;
+        if (event_count > 128u) {
+            json_decref(events);
+            return NULL;
+        }
+    }
+
+    json_t *result = json_object();
+    if (!result ||
+        json_object_set_new(result, "events", events) != 0 ||
+        json_object_set_new(result, "event_count",
+            json_integer((json_int_t)event_count)) != 0 ||
+        json_object_set_new(result, "time_value_count",
+            json_integer((json_int_t)total_time_values)) != 0 ||
+        json_object_set_new(result, "schedule_kind",
+            json_string(kind_name)) != 0) {
+        if (result) json_decref(result);
+        else json_decref(events);
+        return NULL;
+    }
+    return result;
+}
+
+json_t *avic_bacnet_decode_calendar_date_list(
+    const uint8_t *raw, size_t raw_length)
+{
+    if (!raw || raw_length == 0u ||
+        raw_length > AVIC_BACNET_SCHEDULE_WIRE_MAX_BYTES ||
+        raw_length > UINT32_MAX) {
+        return NULL;
+    }
+    json_t *entries = json_array();
+    if (!entries) return NULL;
+    size_t offset = 0u;
+    size_t count = 0u;
+    while (offset < raw_length) {
+        BACNET_CALENDAR_ENTRY entry = { 0 };
+        int consumed = bacnet_calendar_entry_decode(
+            raw + offset, (uint32_t)(raw_length - offset), &entry);
+        if (consumed <= 0) {
+            json_decref(entries);
+            return NULL;
+        }
+        json_t *decoded = calendar_entry_json(&entry);
+        if (!decoded || json_array_append_new(entries, decoded) != 0) {
+            if (decoded) json_decref(decoded);
+            json_decref(entries);
+            return NULL;
+        }
+        offset += (size_t)consumed;
+        ++count;
+        if (count > 1024u) {
+            json_decref(entries);
+            return NULL;
+        }
+    }
+    json_t *result = json_object();
+    if (!result ||
+        json_object_set_new(result, "entries", entries) != 0 ||
+        json_object_set_new(result, "entry_count",
+            json_integer((json_int_t)count)) != 0) {
+        if (result) json_decref(result);
+        else json_decref(entries);
         return NULL;
     }
     return result;
