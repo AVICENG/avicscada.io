@@ -1475,6 +1475,25 @@ fn next_bacnet_learn_page_size(current: u64) -> Option<u64> {
     }
 }
 
+fn request_bacnet_learn_page_with_backoff<F>(
+    mut request_page: F,
+) -> Result<(serde_json::Value, u64), ApiError>
+where
+    F: FnMut(u64) -> Result<serde_json::Value, ApiError>,
+{
+    let mut page_size = 40;
+    loop {
+        match request_page(page_size) {
+            Ok(page) => return Ok((page, page_size)),
+            Err(ApiError::LearnPageTooLarge) => {
+                page_size = next_bacnet_learn_page_size(page_size)
+                    .ok_or(ApiError::Unavailable)?;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 async fn learn_bacnet_points(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
@@ -1546,8 +1565,8 @@ async fn learn_bacnet_points(
         let mut all_properties = Vec::new();
 
         loop {
-            let page = loop {
-                match request_supervisor_bacnet_point_command(
+            let (page, successful_page_size) = request_bacnet_learn_page_with_backoff(|limit| {
+                request_supervisor_bacnet_point_command(
                     client.clone(),
                     installation_id.clone(),
                     project_id.clone(),
@@ -1559,17 +1578,11 @@ async fn learn_bacnet_points(
                         "device_instance": request.device_instance,
                         "timeout_ms": 10000,
                         "offset": offset,
-                        "limit": page_size
+                        "limit": limit
                     }),
-                ) {
-                    Ok(page) => break page,
-                    Err(ApiError::LearnPageTooLarge) => {
-                        page_size = next_bacnet_learn_page_size(page_size)
-                            .ok_or(ApiError::Unavailable)?;
-                    }
-                    Err(error) => return Err(error),
-                }
-            };
+                )
+            })?;
+            page_size = successful_page_size;
             let page_worker_id = page
                 .get("worker_id")
                 .and_then(serde_json::Value::as_str)
@@ -5738,6 +5751,48 @@ mod tests {
         assert_eq!(runtimes.unregister(&key), Ok(true));
         assert_eq!(runtimes.unregister(&key), Ok(false));
         runtime.shutdown().unwrap();
+    }
+
+    #[test]
+    fn bacnet_learn_page_retries_same_cursor_until_page_fits() {
+        let mut requested_limits = Vec::new();
+        let (page, successful_limit) = request_bacnet_learn_page_with_backoff(|limit| {
+            requested_limits.push(limit);
+            if limit > 5 {
+                Err(ApiError::LearnPageTooLarge)
+            } else {
+                Ok(serde_json::json!({
+                    "offset": 80,
+                    "next_offset": 80 + limit,
+                    "limit": limit
+                }))
+            }
+        })
+        .expect("smaller Learn page should fit");
+
+        assert_eq!(requested_limits, vec![40, 20, 10, 5]);
+        assert_eq!(successful_limit, 5);
+        assert_eq!(page["offset"], 80);
+        assert_eq!(page["next_offset"], 85);
+    }
+
+    #[test]
+    fn bacnet_learn_page_does_not_retry_other_errors_or_after_single_object() {
+        let mut attempts = Vec::new();
+        let result = request_bacnet_learn_page_with_backoff(|limit| {
+            attempts.push(limit);
+            Err(ApiError::Unavailable)
+        });
+        assert!(matches!(result, Err(ApiError::Unavailable)));
+        assert_eq!(attempts, vec![40]);
+
+        let mut attempts = Vec::new();
+        let result = request_bacnet_learn_page_with_backoff(|limit| {
+            attempts.push(limit);
+            Err(ApiError::LearnPageTooLarge)
+        });
+        assert!(matches!(result, Err(ApiError::Unavailable)));
+        assert_eq!(attempts, vec![40, 20, 10, 5, 1]);
     }
 
     #[test]
