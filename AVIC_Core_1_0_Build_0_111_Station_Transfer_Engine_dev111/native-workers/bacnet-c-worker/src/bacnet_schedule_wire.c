@@ -9,7 +9,7 @@
 #define AVIC_BACNET_SCHEDULE_WIRE_MAX_BYTES 65536u
 #define AVIC_BACNET_SCHEDULE_WIRE_MAX_TIME_VALUES 512u
 
-static const char *schedule_value_type(uint8_t tag)
+static const char *application_value_type(uint8_t tag)
 {
     switch (tag) {
         case BACNET_APPLICATION_TAG_NULL: return "null";
@@ -17,15 +17,52 @@ static const char *schedule_value_type(uint8_t tag)
         case BACNET_APPLICATION_TAG_UNSIGNED_INT: return "unsigned";
         case BACNET_APPLICATION_TAG_SIGNED_INT: return "signed";
         case BACNET_APPLICATION_TAG_REAL: return "real";
-        case BACNET_APPLICATION_TAG_DOUBLE: return "double";
-        case BACNET_APPLICATION_TAG_OCTET_STRING: return "octet_string";
         case BACNET_APPLICATION_TAG_CHARACTER_STRING: return "character_string";
-        case BACNET_APPLICATION_TAG_BIT_STRING: return "bit_string";
         case BACNET_APPLICATION_TAG_ENUMERATED: return "enumerated";
-        case BACNET_APPLICATION_TAG_DATE: return "date";
-        case BACNET_APPLICATION_TAG_TIME: return "time";
-        case BACNET_APPLICATION_TAG_OBJECT_ID: return "object_identifier";
         default: return NULL;
+    }
+}
+
+static const char *schedule_kind_name(avic_bacnet_schedule_kind_t kind)
+{
+    switch (kind) {
+        case AVIC_BACNET_SCHEDULE_KIND_BOOLEAN: return "boolean";
+        case AVIC_BACNET_SCHEDULE_KIND_NUMERIC: return "numeric";
+        case AVIC_BACNET_SCHEDULE_KIND_ENUM: return "enum";
+        case AVIC_BACNET_SCHEDULE_KIND_STRING: return "string";
+        default: return NULL;
+    }
+}
+
+/* Mirrors ScheduleSupport0.decodeTimeValueBoolean/Numeric/Enum/String:
+ * Boolean accepts BOOLEAN or binary ENUMERATED; Numeric accepts REAL;
+ * Enum accepts unsigned/signed/enumerated; String accepts CHARACTER_STRING.
+ * NULL is accepted for all four schedule types.
+ */
+static int value_matches_schedule_kind(
+    avic_bacnet_schedule_kind_t kind,
+    const BACNET_APPLICATION_DATA_VALUE *value)
+{
+    if (!value) return 0;
+    if (value->tag == BACNET_APPLICATION_TAG_NULL) return 1;
+    switch (kind) {
+        case AVIC_BACNET_SCHEDULE_KIND_BOOLEAN:
+            return value->tag == BACNET_APPLICATION_TAG_BOOLEAN ||
+                (value->tag == BACNET_APPLICATION_TAG_ENUMERATED &&
+                    value->type.Enumerated <= 1u);
+        case AVIC_BACNET_SCHEDULE_KIND_NUMERIC:
+            return value->tag == BACNET_APPLICATION_TAG_REAL;
+        case AVIC_BACNET_SCHEDULE_KIND_ENUM:
+            if (value->tag == BACNET_APPLICATION_TAG_UNSIGNED_INT)
+                return value->type.Unsigned_Int <= (BACNET_UNSIGNED_INTEGER)INT32_MAX;
+            if (value->tag == BACNET_APPLICATION_TAG_SIGNED_INT)
+                return 1;
+            return value->tag == BACNET_APPLICATION_TAG_ENUMERATED &&
+                value->type.Enumerated <= (uint32_t)INT32_MAX;
+        case AVIC_BACNET_SCHEDULE_KIND_STRING:
+            return value->tag == BACNET_APPLICATION_TAG_CHARACTER_STRING;
+        default:
+            return 0;
     }
 }
 
@@ -45,7 +82,8 @@ static json_t *decode_daily_schedule(
     size_t *consumed,
     int day_index,
     size_t *total_time_values,
-    int *schedule_tag)
+    int *first_wire_tag,
+    avic_bacnet_schedule_kind_t schedule_kind)
 {
     size_t offset = 0u;
     int tag_length = 0;
@@ -53,7 +91,7 @@ static json_t *decode_daily_schedule(
     json_t *values = NULL;
     json_t *day = NULL;
 
-    if (!raw || !consumed || !total_time_values || !schedule_tag ||
+    if (!raw || !consumed || !total_time_values || !first_wire_tag ||
         raw_length > UINT32_MAX ||
         !bacnet_is_opening_tag_number(raw, (uint32_t)raw_length, 0u,
             &tag_length) || tag_length <= 0 ||
@@ -87,25 +125,29 @@ static json_t *decode_daily_schedule(
         int value_length = bacapp_decode_application_data(
             raw + offset, (uint32_t)(raw_length - offset), &decoded);
         if (value_length <= 0 || decoded.context_specific ||
-            (size_t)value_length > raw_length - offset) {
+            (size_t)value_length > raw_length - offset ||
+            !application_value_type(decoded.tag) ||
+            !value_matches_schedule_kind(schedule_kind, &decoded)) {
             json_decref(values);
             return NULL;
         }
-        if (!schedule_value_type(decoded.tag)) {
-            json_decref(values);
-            return NULL;
-        }
-        if (decoded.tag != BACNET_APPLICATION_TAG_NULL) {
-            if (*schedule_tag < 0) {
-                *schedule_tag = (int)decoded.tag;
-            } else if (*schedule_tag != (int)decoded.tag) {
-                json_decref(values);
-                return NULL;
-            }
+        if (decoded.tag != BACNET_APPLICATION_TAG_NULL &&
+            *first_wire_tag < 0) {
+            *first_wire_tag = (int)decoded.tag;
         }
 
         json_t *typed_value = avic_bacnet_decode_application_value(
             raw + offset, (size_t)value_length);
+        json_t *canonical_value = NULL;
+        if (typed_value) {
+            if (schedule_kind == AVIC_BACNET_SCHEDULE_KIND_BOOLEAN &&
+                decoded.tag == BACNET_APPLICATION_TAG_ENUMERATED) {
+                canonical_value = json_boolean(decoded.type.Enumerated != 0u);
+            } else {
+                canonical_value = json_deep_copy(
+                    json_object_get(typed_value, "value"));
+            }
+        }
         json_t *time_json = json_pack(
             "{s:i,s:i,s:i,s:i,s:b}",
             "hour", (int)time.hour,
@@ -114,16 +156,18 @@ static json_t *decode_daily_schedule(
             "hundredths", (int)time.hundredths,
             "unspecified", unspecified);
         json_t *entry = json_object();
-        if (!typed_value || !time_json || !entry ||
-            json_object_set_new(entry, "time", time_json) != 0) {
+        if (!typed_value || !canonical_value || !time_json || !entry ||
+            json_object_set_new(entry, "time", time_json) != 0 ||
+            json_object_set_new(entry, "value", canonical_value) != 0 ||
+            json_object_set_new(entry, "typed_value", typed_value) != 0) {
             if (typed_value) json_decref(typed_value);
+            if (canonical_value) json_decref(canonical_value);
             if (time_json) json_decref(time_json);
             if (entry) json_decref(entry);
             json_decref(values);
             return NULL;
         }
-        if (json_object_set_new(entry, "typed_value", typed_value) != 0 ||
-            json_array_append_new(values, entry) != 0) {
+        if (json_array_append_new(values, entry) != 0) {
             json_decref(entry);
             json_decref(values);
             return NULL;
@@ -152,11 +196,14 @@ static json_t *decode_daily_schedule(
 }
 
 json_t *avic_bacnet_decode_weekly_schedule(
-    const uint8_t *raw, size_t raw_length)
+    const uint8_t *raw,
+    size_t raw_length,
+    avic_bacnet_schedule_kind_t schedule_kind)
 {
+    const char *kind_name = schedule_kind_name(schedule_kind);
     if (!raw || raw_length == 0u ||
         raw_length > AVIC_BACNET_SCHEDULE_WIRE_MAX_BYTES ||
-        raw_length > UINT32_MAX) {
+        raw_length > UINT32_MAX || !kind_name) {
         return NULL;
     }
 
@@ -164,13 +211,13 @@ json_t *avic_bacnet_decode_weekly_schedule(
     if (!days) return NULL;
     size_t offset = 0u;
     size_t total_time_values = 0u;
-    int schedule_tag = -1;
+    int first_wire_tag = -1;
 
     for (int day_index = 0; day_index < 7; ++day_index) {
         size_t day_length = 0u;
         json_t *day = decode_daily_schedule(
             raw + offset, raw_length - offset, &day_length,
-            day_index, &total_time_values, &schedule_tag);
+            day_index, &total_time_values, &first_wire_tag, schedule_kind);
         if (!day || day_length == 0u ||
             json_array_append_new(days, day) != 0) {
             if (day) json_decref(day);
@@ -191,20 +238,20 @@ json_t *avic_bacnet_decode_weekly_schedule(
         json_object_set_new(result, "day_count", json_integer(7)) != 0 ||
         json_object_set_new(result, "time_value_count",
             json_integer((json_int_t)total_time_values)) != 0 ||
-        json_object_set_new(result, "value_type",
-            json_string(schedule_tag < 0 ? "unspecified" :
-                schedule_value_type((uint8_t)schedule_tag))) != 0) {
+        json_object_set_new(result, "schedule_kind",
+            json_string(kind_name)) != 0) {
         if (result) json_decref(result);
         else json_decref(days);
         return NULL;
     }
-    if (schedule_tag < 0) {
-        if (json_object_set_new(result, "value_tag", json_null()) != 0) {
+    if (first_wire_tag < 0) {
+        if (json_object_set_new(result, "first_wire_value_tag",
+                json_null()) != 0) {
             json_decref(result);
             return NULL;
         }
-    } else if (json_object_set_new(result, "value_tag",
-            json_integer(schedule_tag)) != 0) {
+    } else if (json_object_set_new(result, "first_wire_value_tag",
+            json_integer(first_wire_tag)) != 0) {
         json_decref(result);
         return NULL;
     }
