@@ -21,6 +21,7 @@ use crate::supervisor_station_transport_linux::{
 };
 use std::io;
 use std::path::Path;
+use zeroize::Zeroize;
 use crate::worker_registry::PreparedWorkerInstance;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -136,7 +137,8 @@ impl SupervisorSessionCredentialSource for LinuxSupervisorSessionCredentialSourc
             .store
             .load(&key_id)
             .map_err(|_| "supervisor_credential_not_provisioned")?;
-        let (stored_key_id, context, capability_digest, secret) = stored.into_parts();
+        let (stored_key_id, context, mut capability_digest, mut secret) =
+            stored.into_parts();
         if stored_key_id != key_id
             || context.station_id != scope.station_id
             || context.worker_id != scope.worker_id
@@ -148,6 +150,8 @@ impl SupervisorSessionCredentialSource for LinuxSupervisorSessionCredentialSourc
             || capability_digest.iter().all(|byte| *byte == 0)
             || !(32..=4096).contains(&secret.len())
         {
+            secret.zeroize();
+            capability_digest.zeroize();
             return Err("supervisor_credential_context_mismatch");
         }
         Ok(SupervisorSessionCredential::new(
