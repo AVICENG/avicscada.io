@@ -2625,6 +2625,32 @@ impl WorkerSupervisor {
             SupervisorError::Ipc(format!("Worker command serialization failed: {error}"))
         })?;
         self.send_frame_with_timeout(id, &body, timeout)?;
+        // Startup acknowledgements are validated by the sole inbound dispatcher,
+        // which also places accepted frames in the consumer mailbox. The final
+        // RUNNING status therefore remains queued after the handshake completes.
+        // Retire only that exact, already-validated START acknowledgement before
+        // awaiting a new command; never discard an unrelated or uncorrelated frame.
+        if let Some(startup_ack_id) = self.workers.get(id).and_then(|worker| {
+            (worker.startup_phase == StartupPhase::Complete)
+                .then(|| worker.startup_correlation_id.clone())
+                .flatten()
+        }) {
+            let worker = self
+                .workers
+                .get_mut(id)
+                .ok_or_else(|| SupervisorError::UnknownWorker(id.to_owned()))?;
+            worker.inbound_mailbox.retain(|frame| {
+                let Ok(envelope) = IpcEnvelope::parse(frame) else {
+                    return true;
+                };
+                !(envelope.correlation_id.as_deref() == Some(startup_ack_id.as_str())
+                    && envelope.kind == "status"
+                    && envelope.payload.get("state").and_then(serde_json::Value::as_str)
+                        == Some("RUNNING"))
+            });
+            worker.inbound_mailbox_bytes =
+                worker.inbound_mailbox.iter().map(Vec::len).sum();
+        }
         let deadline = Instant::now() + timeout;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
