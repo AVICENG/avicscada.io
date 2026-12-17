@@ -2204,6 +2204,7 @@ fn run_bacnet_point_worker_command(
             let has_more = payload.get("has_more").and_then(Value::as_bool);
             let next_offset = payload.get("next_offset").and_then(Value::as_u64);
             let rows = objects.ok_or("bacnet_point_learn_result_invalid")?;
+            // A page must fill its requested window, except for the final remainder.
             let page_is_valid = expected_offset.is_some_and(|offset| {
                 expected_limit.is_some_and(|limit| {
                     (1..=40).contains(&limit)
