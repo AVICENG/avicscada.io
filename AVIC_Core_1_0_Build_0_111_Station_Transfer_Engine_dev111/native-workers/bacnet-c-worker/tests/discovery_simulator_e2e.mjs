@@ -335,6 +335,7 @@ try {
   }
   const noRpmScenario = process.env.AVIC_BACNET_EXPECT_NO_RPM === "1";
   const groupFallbackScenario = process.env.AVIC_BACNET_EXPECT_RPM_GROUP_FALLBACK === "1";
+  const individualFallbackScenario = process.env.AVIC_BACNET_EXPECT_RPM_INDIVIDUAL_FALLBACK === "1";
   if (noRpmScenario) {
     if (rpmNegotiation?.read_property_multiple_supported !== false
         || rpmNegotiation?.object_name_strategy !== "individual_read_property"
@@ -376,6 +377,26 @@ try {
           properties: objectProperties.length }));
     }
     console.log("Niagara Learn adaptive RPM fallback: PASS (oversized groups rejected; halved groups completed without individual fallback)");
+  } else if (individualFallbackScenario) {
+    if (rpmNegotiation?.read_property_multiple_supported !== true
+        || rpmNegotiation?.object_name_strategy !== "rpm_groups_with_individual_fallback"
+        || rpmNegotiation?.learn_properties_strategy !== "rpm_groups_with_individual_fallback"
+        || objectNames.length !== pointObjects.length
+        || objectProperties.length !== pointObjects.length * 2
+        || objectNames.some((item) => item?.status !== "success" || !item?.typed_value)
+        || objectProperties.some((item) =>
+          !["success", "read_error"].includes(item?.status)
+          || (item?.status === "success" && !item?.typed_value))
+        || pointObjects.some((object) => !objectProperties.some((item) =>
+          item?.object?.object_type === object.object_type
+          && item?.object?.object_instance === object.object_instance
+          && item?.property_id !== 28
+          && item?.status === "success" && item?.typed_value))) {
+      throw new Error("RPM failure did not fall back to complete individual ReadProperty Learn: "
+        + JSON.stringify({ metadata: rpmNegotiation, names: objectNames.length,
+          properties: objectProperties.length }));
+    }
+    console.log("Niagara Learn RPM failure fallback: PASS (RPM rejected at every group size; individual ReadProperty completed Learn)");
   } else {
     if (rpmNegotiation?.read_property_multiple_supported !== true
       || typeof rpmNegotiation?.segmentation_transmit_supported !== "boolean"
@@ -392,7 +413,7 @@ try {
     }
   }
 
-  if (!noRpmScenario && !groupFallbackScenario) {
+  if (!noRpmScenario && !groupFallbackScenario && !individualFallbackScenario) {
   const selectedPoint = pointObjects.find((object) => object.object_type === 0)
     ?? pointObjects.find((object) => object.object_type !== 8
       && object.object_type !== 20 && object.object_type !== 27);
