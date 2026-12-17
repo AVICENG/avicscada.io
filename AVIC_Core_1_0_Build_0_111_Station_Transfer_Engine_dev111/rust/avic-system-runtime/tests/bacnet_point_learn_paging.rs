@@ -9,7 +9,7 @@ use avic_system_runtime::host_control::{
 };
 use avic_system_runtime::ipc::IpcEnvelope;
 use avic_system_runtime::worker_registry::WorkerRegistry;
-use avic_system_runtime::{WorkerSupervisor, MAX_IPC_FRAME_BYTES};
+use avic_system_runtime::{WorkerState, WorkerSupervisor, MAX_IPC_FRAME_BYTES};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -17,7 +17,7 @@ use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const HOST_RESPONSE_LIMIT: usize = MAX_HOST_CONTROL_RESPONSE_BYTES;
 const PAGE_SIZE: u64 = 40;
@@ -40,6 +40,44 @@ fn permissions(path: &Path, mode: u32) {
     }
     #[cfg(not(unix))]
     let _ = (path, mode);
+}
+
+fn wait_for_authenticated_running_worker(
+    supervisor: &mut WorkerSupervisor,
+    worker_id: &str,
+) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let events = supervisor.watchdog_tick();
+        if let Some(fault) = events.iter().find(|event| {
+            event.worker_id == worker_id
+                && matches!(
+                    event.action,
+                    avic_system_runtime::WatchdogAction::Fault
+                        | avic_system_runtime::WatchdogAction::RestartLimitReached
+                )
+        }) {
+            panic!("Rust Supervisor startup failed: {:?}", fault.detail);
+        }
+        let status = supervisor
+            .status(worker_id)
+            .unwrap_or_else(|error| panic!("read Worker startup status failed: {error:?}"));
+        match status.state {
+            WorkerState::Running => return,
+            WorkerState::Exited
+            | WorkerState::Quarantined
+            | WorkerState::RestartLimitReached
+            | WorkerState::Stopped => {
+                panic!("BACnet Worker did not reach authenticated RUNNING: {status:?}");
+            }
+            WorkerState::Starting | WorkerState::Ready | WorkerState::Backoff => {}
+        }
+        assert!(
+            Instant::now() < deadline,
+            "BACnet Worker did not complete INITIALIZE → CONFIGURE → START handshake; last status: {status:?}"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 fn worker_command(
@@ -213,7 +251,11 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
     let mut supervisor = WorkerSupervisor::new();
     supervisor
         .start(prepared.spec)
-        .expect("Rust Supervisor must initialize, configure and start the real C Worker");
+        .expect("Rust Supervisor must initialize the real C Worker");
+    // WorkerSupervisor::start queues INITIALIZE; the Host watchdog owns the
+    // authenticated READY → CONFIGURE → START transitions. Do not send protocol
+    // commands until the full handshake has been admitted and the Worker is RUNNING.
+    wait_for_authenticated_running_worker(&mut supervisor, &worker_id);
 
     let (discovery, _) = worker_command(
         &mut supervisor,
