@@ -1553,7 +1553,7 @@ async fn learn_bacnet_points(
         }
 
         let mut offset = 0u64;
-        let mut page_size = INITIAL_LEARN_PAGE_SIZE;
+        let mut final_page_size = None;
         let mut pages_collected = 0u64;
         let mut total_count = None;
         let mut worker_id: Option<String> = None;
@@ -1581,7 +1581,8 @@ async fn learn_bacnet_points(
                     }),
                 )
             })?;
-            page_size = successful_page_size;
+            let page_size = successful_page_size;
+            final_page_size = Some(page_size);
             let page_worker_id = page
                 .get("worker_id")
                 .and_then(serde_json::Value::as_str)
@@ -1707,7 +1708,10 @@ async fn learn_bacnet_points(
         result_object.insert("complete".to_owned(), serde_json::Value::Bool(true));
         result_object.insert("paged".to_owned(), serde_json::Value::Bool(true));
         result_object.insert("offset".to_owned(), serde_json::Value::from(0));
-        result_object.insert("page_size".to_owned(), serde_json::Value::from(page_size));
+        result_object.insert(
+            "page_size".to_owned(),
+            serde_json::Value::from(final_page_size.ok_or(ApiError::Unavailable)?),
+        );
         let _ = result_object.remove("page_count");
         result_object.insert(
             "pages_collected".to_owned(),
