@@ -10,6 +10,42 @@
 
 Методы проверены через `javap -p -c`, включая `discoverProperties`, `buildPropertyChildren`, `discoverElements`, `doDiscoverFacets`, `checkForPriorityArray`, `discoverFacets`, `getFacetProps` и статическую инициализацию facet map.
 
+## Initial Point Learn: exact Niagara job sequence
+
+Дополнительно проверены bytecode методов BBacnetDiscoverJob.run(), readObjectList(), readObjectVals() и readObjectValsRP() из bacnet-rt.jar, а также BBacnetDiscoverPointsJob.addDiscoveryChild() и Workbench PointLearn.
+
+Niagara initial Learn выполняет фазы именно в таком порядке:
+
+1. Читает Device.Object_List. Если чтение самого Object_List не удалось, job завершается ошибкой; пустой/неподдерживаемый список не маскируется как успешно найденные точки.
+2. Перебирает Object Identifier в исходном порядке и создаёт внутренние IdVals только для объектов, прошедших doForId().
+3. Фаза Object_Name: запрашивает property 77 для каждого объекта. В Niagara progress/log для этого диапазона выделен участок 15–40%.
+4. Для каждого объекта очищает промежуточный набор и назначает ровно discovery property IDs из getDiscoveryPropIds(). В текущем bytecode это primary value property + Description (28); Object_Name (77) уже получен отдельной фазой.
+5. Фаза discovery properties занимает участок 45–70%. Результаты привязываются к исходному Object Identifier и ожидаемому Property ID; Niagara явно бросает IllegalStateException при несовпадении Object ID или Property ID в RPM result.
+6. addDiscoveryChild() создаёт корневую BDiscoveryPoint из имени, Object Identifier, primary property/value и Description. Ошибка чтения свойства сохраняется как диагностическое значение; отсутствующий primary PropVal не создаёт корневую строку.
+7. Workbench PointLearn.jobComplete() получает корневые BDiscoveryPoint и обновляет таблицу. Раскрытие строки вызывает BBacnetDiscoverPointsJob.discover() отдельно; это не предварительная загрузка полного дерева.
+
+### Niagara RPM sizing для initial Learn
+
+- Если удалённое устройство сообщает segmented-transmit capability, Niagara сначала пытается выполнить один RPM на весь текущий набор.
+- Если единичный RPM не удался, Niagara переходит к группам. Начальный размер группы рассчитывается от меньшего из local/remote Max APDU (базовый делитель 50).
+- После успешного ответа размер следующей группы уточняется по максимальному и среднему размеру полученных property values; в bytecode используется запас 3× среднего размера и максимальный размер одного значения.
+- При исключении на группе Niagara возвращается к началу этой группы и уменьшает размер вдвое. После исчерпания группового варианта переходит к индивидуальным ReadProperty.
+- Если RPM service не объявлен, сразу используется индивидуальный ReadProperty.
+- Ошибка отдельного свойства остаётся записью с ошибкой; она не превращается в нулевое/пустое успешное значение.
+
+**Текущий AVIC transport gap:** C worker умеет выполнить single unsegmented RPM attempt и затем Niagara-подобное APDU grouping/backoff/individual fallback, но не реализует исходящий segmented-client RPM. Поэтому для устройств, где Niagara single segmented RPM проходит, AVIC может выполнить больше групповых запросов. Это отличие производительности/транспортной стратегии, а не повод объявлять Learn завершённым без проверки на таких устройствах.
+
+### Niagara lazy tree and existing-point identity
+
+- BDiscoveryPoint имеет четыре уровня: OBJECT=0, PROPERTY=1, ARRAY=2, ELEMENT=3.
+- Раскрытие OBJECT вызывает чтение discovery properties для конкретного Object Identifier.
+- Раскрытие ARRAY запрашивает дочерние элементы по точным BACnet array indices; индекс 0 используется для чтения количества элементов и не является дочерним элементом.
+- PointLearn.getChildren() вызывает новый discover() для раскрываемой строки. Ошибка раскрытия логируется и не должна подменяться фиктивным набором детей.
+- PointLearn.isExisting() считает точку существующей только при совпадении BACnet Object Identifier, Property Identifier и Array Index у BBacnetProxyExt. Одного совпадения имени или Object Identifier недостаточно.
+- PointLearn.toTypes() выбирает допустимый тип ControlPoint по ASN type/PropertyInfo; неизвестный тип не должен автоматически становиться writable без проверки metadata.
+
+AVIC parity contract: сохранять эти уровни и identity в Rust discovery model; HTML5 раскрывает узел через Engineering API, Rust повторно проверяет device/worker generation и параметры запроса, C выполняет только wire I/O. Import должен использовать тройку (object_type, object_instance, property_id, array_index) для существующей BACnet proxy binding.
+
 ## Point Discovery: RPM и fallback
 
 1. Если устройство не объявляет `readPropertyMultiple`, Niagara читает индивидуально required properties объекта.
