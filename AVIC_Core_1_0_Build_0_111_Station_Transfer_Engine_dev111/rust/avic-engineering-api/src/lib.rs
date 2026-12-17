@@ -1293,15 +1293,15 @@ async fn import_bacnet_points(
                 return Err(ApiError::Conflict);
             }
 
+            let property_is_array = property
+                .get("property_metadata")
+                .and_then(|metadata| metadata.get("is_array"))
+                .and_then(serde_json::Value::as_bool)
+                .ok_or(ApiError::Unavailable)?;
+            if property_is_array != candidate.array_index.is_some() {
+                return Err(ApiError::Conflict);
+            }
             if let Some(array_index) = candidate.array_index {
-                if property
-                    .get("property_metadata")
-                    .and_then(|metadata| metadata.get("is_array"))
-                    .and_then(serde_json::Value::as_bool)
-                    != Some(true)
-                {
-                    return Err(ApiError::Conflict);
-                }
                 let array_result = request_supervisor_bacnet_point_command(
                     supervisor_client.clone(),
                     installation_id.clone(),
