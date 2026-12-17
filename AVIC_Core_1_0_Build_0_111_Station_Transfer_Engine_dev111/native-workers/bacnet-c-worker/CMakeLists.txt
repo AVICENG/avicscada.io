@@ -50,7 +50,7 @@ else()
   set(JANSSON_TARGET PkgConfig::JANSSON)
 endif()
 
-add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/bacnet_rpm_plan.c src/bacnet_schedule_plan.c src/telemetry_batch.c src/telemetry_publisher.c)
+add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/bacnet_rpm_plan.c src/bacnet_schedule_plan.c src/bacnet_schedule_wire.c src/telemetry_batch.c src/telemetry_publisher.c)
 target_link_libraries(avic-bacnet-c-worker PRIVATE
   bacnet-stack
   ${JANSSON_TARGET}
@@ -138,6 +138,29 @@ if(BUILD_TESTING)
       -Wall -Wextra -Wpedantic -Werror)
   endif()
   add_test(NAME bacnet-rpm-plan COMMAND avic-bacnet-rpm-plan-tests)
+
+  add_executable(avic-bacnet-schedule-wire-tests
+    tests/test_bacnet_schedule_wire.c
+    src/bacnet_schedule_wire.c
+    src/value_codec.c)
+  target_include_directories(avic-bacnet-schedule-wire-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(avic-bacnet-schedule-wire-tests PRIVATE
+    bacnet-stack ${JANSSON_TARGET})
+  if(MSVC)
+    target_compile_options(avic-bacnet-schedule-wire-tests PRIVATE /W4 /WX)
+    target_compile_definitions(avic-bacnet-schedule-wire-tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+  else()
+    target_compile_options(avic-bacnet-schedule-wire-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-schedule-wire-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-schedule-wire-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
+  add_test(NAME bacnet-schedule-wire COMMAND avic-bacnet-schedule-wire-tests)
 
   add_executable(avic-bacnet-schedule-plan-tests
     tests/test_bacnet_schedule_plan.c
