@@ -2645,7 +2645,10 @@ impl WorkerSupervisor {
                 };
                 !(envelope.correlation_id.as_deref() == Some(startup_ack_id.as_str())
                     && envelope.kind == "status"
-                    && envelope.payload.get("state").and_then(serde_json::Value::as_str)
+                    && envelope
+                        .payload
+                        .get("state")
+                        .and_then(serde_json::Value::as_str)
                         == Some("RUNNING"))
             });
             worker.inbound_mailbox_bytes = worker.inbound_mailbox.iter().map(Vec::len).sum();
