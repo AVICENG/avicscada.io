@@ -1312,9 +1312,7 @@ async fn import_bacnet_points(
         let mut verified_objects = BTreeMap::new();
         for candidate in &request.points {
             let key = (candidate.object_type, candidate.object_instance);
-            if let std::collections::btree_map::Entry::Vacant(entry) =
-                verified_objects.entry(key)
-            {
+            if let std::collections::btree_map::Entry::Vacant(entry) = verified_objects.entry(key) {
                 let discovered = request_supervisor_bacnet_point_command(
                     supervisor_client.clone(),
                     installation_id.clone(),
