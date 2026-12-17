@@ -385,10 +385,7 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
                     Some(object_instance)
                 );
                 assert!(
-                    matches!(
-                        property["status"].as_str(),
-                        Some("success" | "read_error")
-                    ),
+                    matches!(property["status"].as_str(), Some("success" | "read_error")),
                     "Learn must preserve a recognized per-property result, got: {property}"
                 );
             }
