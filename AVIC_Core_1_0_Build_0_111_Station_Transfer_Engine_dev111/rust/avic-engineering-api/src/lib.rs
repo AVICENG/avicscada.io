@@ -1515,8 +1515,6 @@ async fn learn_bacnet_points(
     let client = supervisor_entry.client;
     let installation_id = supervisor_entry.installation_id;
     let request_id = next_supervisor_request_id();
-    let transaction_id = format!("schedule-import-{request_id}");
-    let actor = principal.subject.clone();
     let store = command.store.clone();
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
@@ -1897,6 +1895,8 @@ async fn import_bacnet_schedule(
     let client = supervisor_entry.client;
     let installation_id = supervisor_entry.installation_id;
     let request_id = next_supervisor_request_id();
+    let transaction_id = format!("schedule-import-{request_id}");
+    let actor = principal.subject.clone();
     let store = command.store.clone();
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
