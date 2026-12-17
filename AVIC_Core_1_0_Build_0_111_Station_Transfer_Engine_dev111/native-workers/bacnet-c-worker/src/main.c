@@ -2141,8 +2141,8 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
     const char *rpm_mode =
         rpm_plan.mode == AVIC_BACNET_RPM_INDIVIDUAL_READ_PROPERTY
             ? "individual_read_property"
-            : (rpm_plan.mode == AVIC_BACNET_RPM_SEGMENTED_SINGLE_THEN_GROUPED
-                ? "segmented_single_then_grouped" : "grouped");
+            : (rpm_plan.mode == AVIC_BACNET_RPM_UNSEGMENTED_SINGLE_THEN_GROUPED
+                ? "unsegmented_single_then_grouped" : "grouped");
     const char *object_name_strategy = "unavailable";
     json_t *object_names = read_object_names(entry, objects,
         rpm_supported, segmentation_transmit_supported, MAX_APDU,
