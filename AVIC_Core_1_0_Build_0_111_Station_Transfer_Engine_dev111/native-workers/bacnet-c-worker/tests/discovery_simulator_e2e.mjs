@@ -398,9 +398,46 @@ try {
           !["success", "read_error"].includes(item?.status)
           || (item?.status === "success" && !item?.typed_value))
         || !learnFixturePointCoverageComplete) {
+      const countStatuses = (items) => items.reduce((counts, item) => {
+        const status = item?.status || "missing";
+        counts[status] = (counts[status] || 0) + 1;
+        return counts;
+      }, {});
+      const missingNames = pointObjects.filter((object) =>
+        !objectNames.some((item) => item?.object?.object_type === object.object_type
+          && item?.object?.object_instance === object.object_instance
+          && item?.status === "success" && item?.typed_value))
+        .slice(0, 10).map((object) => ({
+          type: object.object_type, instance: object.object_instance
+        }));
+      const missingProperties = pointObjects.filter((object) =>
+        !objectProperties.some((item) => item?.object?.object_type === object.object_type
+          && item?.object?.object_instance === object.object_instance
+          && item?.property_id === 85 && item?.status === "success" && item?.typed_value))
+        .slice(0, 10).map((object) => ({
+          type: object.object_type, instance: object.object_instance
+        }));
       throw new Error("Adaptive RPM group fallback did not recover complete Learn data: "
-        + JSON.stringify({ metadata: rpmNegotiation, names: objectNames.length,
-          properties: objectProperties.length }));
+        + JSON.stringify({
+          metadata: {
+            stage: rpmNegotiation?.stage,
+            object_count: rpmNegotiation?.object_count,
+            read_property_multiple_supported: rpmNegotiation?.read_property_multiple_supported,
+            segmentation_transmit_supported: rpmNegotiation?.segmentation_transmit_supported,
+            object_name_strategy: rpmNegotiation?.object_name_strategy,
+            learn_properties_strategy: rpmNegotiation?.learn_properties_strategy,
+            rpm_initial_group_size: rpmNegotiation?.rpm_initial_group_size,
+            last_error: rpmNegotiation?.last_error
+          },
+          expectedNames: pointObjects.length,
+          actualNames: objectNames.length,
+          expectedProperties: pointObjects.length * 2,
+          actualProperties: objectProperties.length,
+          nameStatuses: countStatuses(objectNames),
+          propertyStatuses: countStatuses(objectProperties),
+          missingNames,
+          missingProperties
+        }));
     }
     console.log("Niagara Learn adaptive RPM fallback: PASS (oversized groups rejected; halved groups completed without individual fallback)");
   } else if (individualFallbackScenario) {
