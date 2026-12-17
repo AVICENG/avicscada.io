@@ -322,6 +322,45 @@ static json_t *calendar_date_json(const BACNET_DATE *date)
         "weekday", (int)date->wday);
 }
 
+json_t *avic_bacnet_decode_effective_period(
+    const uint8_t *raw, size_t raw_length)
+{
+    if (!raw || raw_length == 0u ||
+        raw_length > AVIC_BACNET_SCHEDULE_WIRE_MAX_BYTES ||
+        raw_length > UINT32_MAX) {
+        return NULL;
+    }
+    BACNET_DATE start = { 0 };
+    BACNET_DATE end = { 0 };
+    int start_length = bacnet_date_application_decode(
+        raw, (uint32_t)raw_length, &start);
+    if (start_length <= 0 || (size_t)start_length > raw_length) {
+        return NULL;
+    }
+    int end_length = bacnet_date_application_decode(
+        raw + start_length, (uint32_t)(raw_length - (size_t)start_length), &end);
+    if (end_length <= 0 ||
+        (size_t)start_length + (size_t)end_length != raw_length) {
+        return NULL;
+    }
+    json_t *start_json = calendar_date_json(&start);
+    json_t *end_json = calendar_date_json(&end);
+    if (!start_json || !end_json) {
+        if (start_json) json_decref(start_json);
+        if (end_json) json_decref(end_json);
+        return NULL;
+    }
+    json_t *result = json_object();
+    int ok = result &&
+        json_object_set_new(result, "start", start_json) == 0 &&
+        json_object_set_new(result, "end", end_json) == 0;
+    if (!ok) {
+        if (result) json_decref(result);
+        return NULL;
+    }
+    return result;
+}
+
 static json_t *calendar_entry_json(const BACNET_CALENDAR_ENTRY *entry)
 {
     if (!entry) return NULL;
