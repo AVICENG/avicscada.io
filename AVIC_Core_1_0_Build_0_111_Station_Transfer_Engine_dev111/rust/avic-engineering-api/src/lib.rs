@@ -1584,6 +1584,7 @@ async fn learn_bacnet_points(
                 .and_then(serde_json::Value::as_u64)
                 .ok_or(ApiError::Unavailable)?;
 
+            let expected_page_count = LEARN_PAGE_SIZE.min(page_total.saturating_sub(offset));
             if page_result
                 .get("complete")
                 .and_then(serde_json::Value::as_bool)
@@ -1592,10 +1593,9 @@ async fn learn_bacnet_points(
                     .get("offset")
                     .and_then(serde_json::Value::as_u64)
                     != Some(offset)
-                || page_count != page_objects.len() as u64
-                || page_objects.is_empty()
-                || page_objects.len() > LEARN_PAGE_SIZE as usize
-                || next_offset != offset + page_count
+                || page_count != expected_page_count
+                || page_objects.len() as u64 != expected_page_count
+                || next_offset != offset + expected_page_count
                 || has_more != (next_offset < page_total)
                 || page_names.len() > LEARN_PAGE_SIZE as usize
                 || page_properties.len() > (LEARN_PAGE_SIZE * 2) as usize
