@@ -202,6 +202,52 @@ static json_t *decode_daily_schedule(
     return day;
 }
 
+json_t *avic_bacnet_decode_daily_schedule(
+    const uint8_t *raw,
+    size_t raw_length,
+    uint8_t day_index,
+    avic_bacnet_schedule_kind_t schedule_kind)
+{
+    const char *kind_name = schedule_kind_name(schedule_kind);
+    if (!raw || raw_length == 0u ||
+        raw_length > AVIC_BACNET_SCHEDULE_WIRE_MAX_BYTES ||
+        raw_length > UINT32_MAX || day_index < 1u || day_index > 7u ||
+        !kind_name) {
+        return NULL;
+    }
+
+    size_t consumed = 0u;
+    size_t total_time_values = 0u;
+    int first_wire_tag = -1;
+    json_t *day = decode_daily_schedule(
+        raw, raw_length, &consumed, (int)day_index, 0u,
+        &total_time_values, &first_wire_tag, schedule_kind);
+    if (!day || consumed != raw_length) {
+        if (day) json_decref(day);
+        return NULL;
+    }
+
+    if (json_object_set_new(day, "schedule_kind",
+            json_string(kind_name)) != 0 ||
+        json_object_set_new(day, "time_value_count",
+            json_integer((json_int_t)total_time_values)) != 0) {
+        json_decref(day);
+        return NULL;
+    }
+    if (first_wire_tag < 0) {
+        if (json_object_set_new(day, "first_wire_value_tag",
+                json_null()) != 0) {
+            json_decref(day);
+            return NULL;
+        }
+    } else if (json_object_set_new(day, "first_wire_value_tag",
+            json_integer(first_wire_tag)) != 0) {
+        json_decref(day);
+        return NULL;
+    }
+    return day;
+}
+
 json_t *avic_bacnet_decode_weekly_schedule(
     const uint8_t *raw,
     size_t raw_length,
