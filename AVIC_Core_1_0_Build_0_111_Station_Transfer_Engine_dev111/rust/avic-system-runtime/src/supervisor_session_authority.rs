@@ -352,19 +352,29 @@ mod tests {
         let (scope, prepared) = fixtures();
         let mut ctx = context();
         ctx.station_id = "other-station".into();
-        assert!(validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err());
+        assert!(
+            validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err()
+        );
         let mut ctx = context();
         ctx.worker_id = "other-worker".into();
-        assert!(validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err());
+        assert!(
+            validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err()
+        );
         let mut ctx = context();
         ctx.driver_instance_id = "other-driver".into();
-        assert!(validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err());
+        assert!(
+            validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err()
+        );
         let mut ctx = context();
         ctx.generation = 8;
-        assert!(validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err());
+        assert!(
+            validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err()
+        );
         let mut ctx = context();
         ctx.epoch = 12;
-        assert!(validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err());
+        assert!(
+            validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err()
+        );
         assert!(validate_credential_scope(
             &context(),
             &scope,
