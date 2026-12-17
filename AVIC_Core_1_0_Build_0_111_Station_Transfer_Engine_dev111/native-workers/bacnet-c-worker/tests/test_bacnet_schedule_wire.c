@@ -1,4 +1,6 @@
 #include "bacnet_schedule_wire.h"
+#include "bacnet/calendar_entry.h"
+#include "bacnet/special_event.h"
 
 #ifdef NDEBUG
 #undef NDEBUG
@@ -242,45 +244,44 @@ static void test_rejects_malformed_and_incompatible_values(void)
 static size_t append_exception_calendar_date(uint8_t *raw, size_t offset,
     uint8_t priority, uint8_t hour)
 {
-    raw[offset++] = 0x0eu; /* period: opening context tag 0 */
-    raw[offset++] = 0x0cu; /* CalendarEntry date choice [0] */
-    raw[offset++] = 126u; /* 2026 */
-    raw[offset++] = 12u;
-    raw[offset++] = 17u;
-    raw[offset++] = 4u;
-    raw[offset++] = 0x0fu; /* close period */
-    raw[offset++] = 0x2eu; /* list-of-time-values [2] */
-    raw[offset++] = 0xb4u;
-    raw[offset++] = hour;
-    raw[offset++] = 0u;
-    raw[offset++] = 0u;
-    raw[offset++] = 0u;
-    raw[offset++] = 0x11u;
-    raw[offset++] = 0x2fu;
-    raw[offset++] = 0x39u; /* event-priority [3] */
-    raw[offset++] = priority;
-    return offset;
+    BACNET_SPECIAL_EVENT event = { 0 };
+    event.periodTag = BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_ENTRY;
+    event.period.calendarEntry.tag = BACNET_CALENDAR_DATE;
+    event.period.calendarEntry.type.Date.year = 126u;
+    event.period.calendarEntry.type.Date.month = 12u;
+    event.period.calendarEntry.type.Date.day = 17u;
+    event.period.calendarEntry.type.Date.wday = 4u;
+    event.timeValues.TV_Count = 1u;
+    event.timeValues.Time_Values[0].Time.hour = hour;
+    event.timeValues.Time_Values[0].Time.min = 0u;
+    event.timeValues.Time_Values[0].Time.sec = 0u;
+    event.timeValues.Time_Values[0].Time.hundredths = 0u;
+    event.timeValues.Time_Values[0].Value.tag = BACNET_APPLICATION_TAG_BOOLEAN;
+    event.timeValues.Time_Values[0].Value.type.Boolean = true;
+    event.priority = priority;
+    int encoded = bacnet_special_event_encode(raw + offset, &event);
+    assert(encoded > 0);
+    return offset + (size_t)encoded;
 }
 
 static size_t append_exception_calendar_reference(uint8_t *raw, size_t offset,
     uint8_t priority)
 {
-    raw[offset++] = 0x1cu; /* calendar-reference [1], four octets */
-    raw[offset++] = 0x01u; /* Calendar object type (6) + instance 42 */
-    raw[offset++] = 0x80u;
-    raw[offset++] = 0u;
-    raw[offset++] = 42u;
-    raw[offset++] = 0x2eu;
-    raw[offset++] = 0xb4u;
-    raw[offset++] = 12u;
-    raw[offset++] = 0u;
-    raw[offset++] = 0u;
-    raw[offset++] = 0u;
-    raw[offset++] = 0x10u;
-    raw[offset++] = 0x2fu;
-    raw[offset++] = 0x39u;
-    raw[offset++] = priority;
-    return offset;
+    BACNET_SPECIAL_EVENT event = { 0 };
+    event.periodTag = BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_REFERENCE;
+    event.period.calendarReference.type = OBJECT_CALENDAR;
+    event.period.calendarReference.instance = 42u;
+    event.timeValues.TV_Count = 1u;
+    event.timeValues.Time_Values[0].Time.hour = 12u;
+    event.timeValues.Time_Values[0].Time.min = 0u;
+    event.timeValues.Time_Values[0].Time.sec = 0u;
+    event.timeValues.Time_Values[0].Time.hundredths = 0u;
+    event.timeValues.Time_Values[0].Value.tag = BACNET_APPLICATION_TAG_BOOLEAN;
+    event.timeValues.Time_Values[0].Value.type.Boolean = false;
+    event.priority = priority;
+    int encoded = bacnet_special_event_encode(raw + offset, &event);
+    assert(encoded > 0);
+    return offset + (size_t)encoded;
 }
 
 static void test_exception_schedule_calendar_period_and_priority(void)
@@ -329,15 +330,43 @@ static void test_exception_schedule_rejects_invalid_priority(void)
 
 static void test_calendar_date_list_choices(void)
 {
-    const uint8_t raw[] = {
-        0x0cu, 126u, 12u, 17u, 4u, /* Date */
-        0x1eu,                    /* DateRange opening */
-        0x0cu, 126u, 1u, 1u, 2u, /* start date */
-        0x1cu, 126u, 12u, 31u, 4u, /* end date */
-        0x1fu,                    /* DateRange closing */
-        0x2cu, 3u, 5u, 255u       /* WeekNDay */
-    };
-    json_t *decoded = avic_bacnet_decode_calendar_date_list(raw, sizeof(raw));
+    uint8_t raw[64];
+    size_t length = 0u;
+    BACNET_CALENDAR_ENTRY entry = { 0 };
+
+    entry.tag = BACNET_CALENDAR_DATE;
+    entry.type.Date.year = 126u;
+    entry.type.Date.month = 12u;
+    entry.type.Date.day = 17u;
+    entry.type.Date.wday = 4u;
+    int encoded = bacnet_calendar_entry_encode(raw + length, &entry);
+    assert(encoded > 0);
+    length += (size_t)encoded;
+
+    memset(&entry, 0, sizeof(entry));
+    entry.tag = BACNET_CALENDAR_DATE_RANGE;
+    entry.type.DateRange.startdate.year = 126u;
+    entry.type.DateRange.startdate.month = 1u;
+    entry.type.DateRange.startdate.day = 1u;
+    entry.type.DateRange.startdate.wday = 4u;
+    entry.type.DateRange.enddate.year = 126u;
+    entry.type.DateRange.enddate.month = 12u;
+    entry.type.DateRange.enddate.day = 31u;
+    entry.type.DateRange.enddate.wday = 4u;
+    encoded = bacnet_calendar_entry_encode(raw + length, &entry);
+    assert(encoded > 0);
+    length += (size_t)encoded;
+
+    memset(&entry, 0, sizeof(entry));
+    entry.tag = BACNET_CALENDAR_WEEK_N_DAY;
+    entry.type.WeekNDay.month = 13u;
+    entry.type.WeekNDay.weekofmonth = 5u;
+    entry.type.WeekNDay.dayofweek = 255u;
+    encoded = bacnet_calendar_entry_encode(raw + length, &entry);
+    assert(encoded > 0);
+    length += (size_t)encoded;
+
+    json_t *decoded = avic_bacnet_decode_calendar_date_list(raw, length);
     assert(decoded);
     assert(json_integer_value(json_object_get(decoded, "entry_count")) == 3);
     json_t *entries = json_object_get(decoded, "entries");
