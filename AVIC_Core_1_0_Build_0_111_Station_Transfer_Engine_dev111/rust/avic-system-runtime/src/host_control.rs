@@ -1952,6 +1952,20 @@ where
 // Keep the full scoped IPC contract explicit at this trust boundary: each
 // identifier and expected response kind is independently validated below.
 #[allow(clippy::too_many_arguments)]
+fn bacnet_worker_command_timeout(worker_payload: &Value) -> Duration {
+    const MINIMUM_COMMAND_TIMEOUT_MS: u64 = 17_000;
+    const WORKER_TIMEOUT_GRACE_MS: u64 = 5_000;
+    let worker_timeout_ms = worker_payload
+        .get("timeout_ms")
+        .and_then(Value::as_u64)
+        .unwrap_or(MINIMUM_COMMAND_TIMEOUT_MS);
+    Duration::from_millis(
+        worker_timeout_ms
+            .saturating_add(WORKER_TIMEOUT_GRACE_MS)
+            .max(MINIMUM_COMMAND_TIMEOUT_MS),
+    )
+}
+
 fn run_bacnet_point_worker_command(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
@@ -2031,12 +2045,16 @@ fn run_bacnet_point_worker_command(
     } else {
         None
     };
+    // The IPC deadline must outlive the C Worker's configured BACnet
+    // transaction deadline. History ReadRange permits up to 30 seconds;
+    // a fixed 17-second Host timeout would cancel valid slow responses.
+    let command_timeout = bacnet_worker_command_timeout(&worker_payload);
     let frame = supervisor
         .request_worker_command(
             &worker_id,
             command_kind,
             worker_payload,
-            Duration::from_secs(17),
+            command_timeout,
         )
         .map_err(|_| "bacnet_point_worker_command_failed")?;
     let response = crate::ipc::IpcEnvelope::parse(&frame)
@@ -4774,6 +4792,27 @@ fn worker_status_value(status: &crate::WorkerStatus) -> Value {
         "last_exit_code": status.last_exit_code,
         "last_signal_termination": status.last_signal_termination
     })
+}
+
+#[cfg(test)]
+mod bacnet_worker_timeout_tests {
+    use super::*;
+
+    #[test]
+    fn worker_command_deadline_exceeds_configured_bacnet_transaction_timeout() {
+        assert_eq!(
+            bacnet_worker_command_timeout(&serde_json::json!({"timeout_ms": 10_000})),
+            Duration::from_secs(17)
+        );
+        assert_eq!(
+            bacnet_worker_command_timeout(&serde_json::json!({"timeout_ms": 30_000})),
+            Duration::from_secs(35)
+        );
+        assert_eq!(
+            bacnet_worker_command_timeout(&serde_json::json!({})),
+            Duration::from_secs(17)
+        );
+    }
 }
 
 #[cfg(test)]
