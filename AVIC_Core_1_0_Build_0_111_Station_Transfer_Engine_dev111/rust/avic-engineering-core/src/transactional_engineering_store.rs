@@ -86,6 +86,16 @@ pub struct PhysicalPointCandidate {
 
 /// Keep BACnet's protocol address and its typed ProxyExt inseparable.
 /// Non-BACnet physical point acceptance cannot smuggle in a BACnet binding.
+/// Niagara PointLearn.isExisting() identity is Object ID + Property ID + Array Index.
+/// Write priority is a command policy, not part of the physical point identity.
+fn same_bacnet_point_identity(left: &BacnetProxyExt, right: &BacnetProxyExt) -> bool {
+    left.device_instance == right.device_instance
+        && left.object_type == right.object_type
+        && left.object_instance == right.object_instance
+        && left.property_id == right.property_id
+        && left.array_index == right.array_index
+}
+
 fn physical_candidate_binding_matches_protocol(
     protocol: &str,
     candidate: &PhysicalPointCandidate,
@@ -803,10 +813,11 @@ impl TransactionalEngineeringStore {
                 || !candidate_bindings.insert(candidate.source_binding.clone())
                 || station.points.iter().any(|point| {
                     point.id == candidate.id
-                        || candidate
-                            .bacnet_proxy
-                            .as_ref()
-                            .is_some_and(|proxy| point.bacnet_proxy.as_ref() == Some(proxy))
+                        || candidate.bacnet_proxy.as_ref().is_some_and(|candidate_proxy| {
+                            point.bacnet_proxy.as_ref().is_some_and(|existing_proxy| {
+                                same_bacnet_point_identity(existing_proxy, candidate_proxy)
+                            })
+                        })
                 })
                 || !physical_candidate_binding_matches_protocol(&batch.protocol, candidate)
             {
@@ -1516,6 +1527,13 @@ mod tests {
         duplicate.expected_document_revision = 2;
         duplicate.expected_station_revision = 2;
         duplicate.points[0].id = "bacnet.ai.7.duplicate".into();
+        // Niagara identity excludes write priority; changing it must not
+        // create a second point for the same Object/Property/Array Index.
+        duplicate.points[0]
+            .bacnet_proxy
+            .as_mut()
+            .unwrap()
+            .write_priority = 15;
         assert!(store
             .accept_physical_input_points("generation-3", &duplicate, "engineer", &registry)
             .is_err());
