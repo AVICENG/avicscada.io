@@ -89,6 +89,7 @@ static uint32_t history_first_sequence, history_item_count;
 static uint32_t expected_history_object_type, expected_history_object_instance;
 static uint32_t expected_history_item_limit, requested_history_first_sequence;
 static int history_first_sequence_fallback;
+static int expected_history_by_time;
 static unsigned history_error_class, history_error_code, history_abort_reason, history_reject_reason;
 
 #define BACNET_RPM_MAX_SPECS 4096u
@@ -400,6 +401,14 @@ static void history_ack_handler(
     if (history_data_length > 0u)
         memcpy(history_data, decoded.application_data, history_data_length);
     history_result_flags = decoded.ResultFlags;
+    // BACnet ReadRange-ACK requires FirstSequenceNumber for non-empty
+    // RR_BY_TIME responses. Falling back to the caller's sequence cursor
+    // would silently relabel timestamp-selected records in the Rust archive.
+    if (expected_history_by_time && decoded.ItemCount > 0u &&
+        decoded.FirstSequence == 0u) {
+        history_state = -1;
+        return;
+    }
     history_first_sequence_fallback = decoded.FirstSequence == 0u;
     history_first_sequence = history_first_sequence_fallback
         ? requested_history_first_sequence : decoded.FirstSequence;
@@ -2546,6 +2555,7 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
     expected_history_item_limit = (uint32_t)count_value;
     requested_history_first_sequence = (uint32_t)first_value;
     history_first_sequence_fallback = 0;
+    expected_history_by_time = by_reference_time;
     history_invoke_id = 0;
     history_state = 0;
     history_data_length = 0u;
