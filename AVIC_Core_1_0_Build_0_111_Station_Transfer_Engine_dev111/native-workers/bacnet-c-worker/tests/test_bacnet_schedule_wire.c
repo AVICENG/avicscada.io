@@ -34,6 +34,23 @@ static size_t append_day_binary_enum(uint8_t *raw, size_t offset)
     return offset;
 }
 
+static size_t append_day_real(uint8_t *raw, size_t offset)
+{
+    raw[offset++] = 0x0eu;
+    raw[offset++] = 0xb4u;
+    raw[offset++] = 7u;
+    raw[offset++] = 0u;
+    raw[offset++] = 0u;
+    raw[offset++] = 0u;
+    raw[offset++] = 0x44u; /* application REAL */
+    raw[offset++] = 0u;
+    raw[offset++] = 0u;
+    raw[offset++] = 0u;
+    raw[offset++] = 0u;
+    raw[offset++] = 0x0fu;
+    return offset;
+}
+
 static size_t append_day_string(uint8_t *raw, size_t offset)
 {
     raw[offset++] = 0x0eu;
@@ -127,11 +144,9 @@ static void test_rejects_malformed_and_incompatible_values(void)
         raw, length - 1u, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN) == NULL);
 
     /* A Boolean schedule cannot contain a REAL TimeValue. */
-    raw[6] = 0x44u; /* application REAL, four payload octets */
-    raw[7] = 0u;
-    raw[8] = 0u;
-    raw[9] = 0u;
-    raw[10] = 0u;
+    length = append_day_real(raw, 0u);
+    for (uint8_t day = 1u; day < 7u; ++day)
+        length = append_day_boolean(raw, length, (uint8_t)(7u + day), 1);
     assert(avic_bacnet_decode_weekly_schedule(
         raw, length, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN) == NULL);
 
