@@ -1860,7 +1860,7 @@ static json_t *do_read_schedule(worker_t *w, json_t *payload, const char **kind)
     const char *schedule_kind_text = strval(payload, "schedule_kind");
     int infer_schedule_kind = schedule_kind_text &&
         strcmp(schedule_kind_text, "auto") == 0;
-    avic_bacnet_schedule_kind_t schedule_kind;
+    avic_bacnet_schedule_kind_t schedule_kind = AVIC_BACNET_SCHEDULE_KIND_BOOLEAN;
     if (!valid_bacnet_schedule_read_keys(payload) ||
         !intval(payload, "device_instance", &device_value) ||
         device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
