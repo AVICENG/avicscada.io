@@ -353,23 +353,23 @@ impl BacnetScheduleImportSnapshot {
             if calendar.object_type != 6
                 || calendar.instance > 4_194_302
                 || !calendar_instances.insert(calendar.instance)
-                || calendar.entry_count as usize != calendar.entries.len()
+                || calendar.date_list.entry_count as usize != calendar.date_list.entries.len()
             {
                 return Err(BacnetScheduleImportError::InvalidCalendarReference);
             }
             total_calendar_entries = total_calendar_entries
-                .checked_add(calendar.entries.len())
+                .checked_add(calendar.date_list.entries.len())
                 .ok_or(BacnetScheduleImportError::InvalidCount)?;
             if total_calendar_entries > 1024 {
                 return Err(BacnetScheduleImportError::InvalidCount);
             }
-            for entry in &calendar.entries {
+            for entry in &calendar.date_list.entries {
                 entry.validate()?;
             }
             calendars.push(BacnetScheduleCalendar {
                 object_type: calendar.object_type,
                 instance: calendar.instance,
-                entries: calendar.entries,
+                entries: calendar.date_list.entries,
             });
         }
 
