@@ -1076,20 +1076,42 @@ static json_t *read_object_all_properties_rpm(
     return result;
 }
 
+static json_t *normalize_learn_rpm_property_statuses(json_t *records)
+{
+    if (!json_is_array(records)) return records;
+    for (size_t i = 0; i < json_array_size(records); ++i) {
+        json_t *record = json_array_get(records, i);
+        json_t *status_value = record ? json_object_get(record, "status") : NULL;
+        if (!json_is_string(status_value)) continue;
+        const char *status = json_string_value(status_value);
+        if (!status || strcmp(status, "success") == 0 ||
+            strcmp(status, "read_error") == 0) continue;
+        json_t *failure_kind = json_string(status);
+        if (!failure_kind ||
+            json_object_set_new(record, "failure_kind", failure_kind) != 0 ||
+            json_object_set_new(record, "status", json_string("read_error")) != 0) {
+            if (failure_kind) json_decref(failure_kind);
+            json_decref(records);
+            return NULL;
+        }
+    }
+    return records;
+}
+
 static json_t *read_object_name_rpm_group(
     const discovery_entry_t *entry, const json_t *objects,
     unsigned first, unsigned count, unsigned timeout_ms)
 {
-    return read_object_values_rpm_group(
-        entry, objects, first, count, timeout_ms, 1);
+    return normalize_learn_rpm_property_statuses(read_object_values_rpm_group(
+        entry, objects, first, count, timeout_ms, 1));
 }
 
 static json_t *read_object_properties_rpm_group(
     const discovery_entry_t *entry, const json_t *objects,
     unsigned first, unsigned count, unsigned timeout_ms)
 {
-    return read_object_values_rpm_group(
-        entry, objects, first, count, timeout_ms, 0);
+    return normalize_learn_rpm_property_statuses(read_object_values_rpm_group(
+        entry, objects, first, count, timeout_ms, 0));
 }
 
 static int append_object_name_read_property(
