@@ -220,6 +220,11 @@ if(AVIC_ENABLE_LIBFUZZER)
     message(FATAL_ERROR "AVIC_ENABLE_LIBFUZZER requires BUILD_TESTING=ON")
   endif()
 
+  if(TARGET bacnet-stack)
+    target_compile_options(bacnet-stack PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+  endif()
+
   add_executable(avic-bacnet-value-codec-fuzz
     fuzz/fuzz_value_codec.c
     src/value_codec.c)
