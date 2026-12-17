@@ -174,7 +174,7 @@ jobs:
           AVIC_BACNET_SIMULATOR_PATH="$simulator" \
           AVIC_BACNET_INTERFACE="$interface_name" \
           AVIC_BACNET_MIN_OBJECTS=100 \
-            cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --test bacnet_point_learn_paging -- --nocapture
+            cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --test bacnet_point_learn_paging -- --ignored --nocapture
 
 
       - name: Set up Node.js for BACnet simulator harness
