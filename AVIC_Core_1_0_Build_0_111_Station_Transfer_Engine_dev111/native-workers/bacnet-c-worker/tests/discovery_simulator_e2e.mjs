@@ -428,7 +428,7 @@ try {
       || rpmNegotiation.local_max_apdu < 50
       || rpmNegotiation?.negotiated_max_apdu !== Math.min(
         rpmNegotiation.local_max_apdu, rpmNegotiation.remote_max_apdu)
-      || rpmNegotiation?.rpm_plan_mode !== "segmented_single_then_grouped"
+      || rpmNegotiation?.rpm_plan_mode !== "unsegmented_single_then_grouped"
       || rpmNegotiation?.rpm_initial_group_size !== Math.floor(
         rpmNegotiation.negotiated_max_apdu / 50)) {
     throw new Error("Niagara RPM capability or APDU/segmentation negotiation data is missing");
