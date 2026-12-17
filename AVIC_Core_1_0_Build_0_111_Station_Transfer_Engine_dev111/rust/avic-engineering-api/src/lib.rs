@@ -1543,29 +1543,55 @@ async fn learn_bacnet_points(
                     "limit": LEARN_PAGE_SIZE
                 }),
             )?;
-            let page_worker_id = page.get("worker_id").and_then(serde_json::Value::as_str)
-                .filter(|value| !value.is_empty()).ok_or(ApiError::Unavailable)?;
-            let page_generation = page.get("runtime_generation").and_then(serde_json::Value::as_u64)
-                .filter(|value| *value > 0).ok_or(ApiError::Unavailable)?;
+            let page_worker_id = page
+                .get("worker_id")
+                .and_then(serde_json::Value::as_str)
+                .filter(|value| !value.is_empty())
+                .ok_or(ApiError::Unavailable)?;
+            let page_generation = page
+                .get("runtime_generation")
+                .and_then(serde_json::Value::as_u64)
+                .filter(|value| *value > 0)
+                .ok_or(ApiError::Unavailable)?;
             let page_result = page.get("result").cloned().ok_or(ApiError::Unavailable)?;
-            let page_objects = page_result.get("objects").and_then(serde_json::Value::as_array)
+            let page_objects = page_result
+                .get("objects")
+                .and_then(serde_json::Value::as_array)
                 .ok_or(ApiError::Unavailable)?;
-            let page_names = page_result.get("object_names").and_then(serde_json::Value::as_array)
+            let page_names = page_result
+                .get("object_names")
+                .and_then(serde_json::Value::as_array)
                 .ok_or(ApiError::Unavailable)?;
-            let page_properties = page_result.get("object_properties").and_then(serde_json::Value::as_array)
+            let page_properties = page_result
+                .get("object_properties")
+                .and_then(serde_json::Value::as_array)
                 .ok_or(ApiError::Unavailable)?;
-            let page_total = page_result.get("object_count").and_then(serde_json::Value::as_u64)
+            let page_total = page_result
+                .get("object_count")
+                .and_then(serde_json::Value::as_u64)
                 .filter(|value| *value > 0 && *value <= MAX_LEARN_OBJECTS)
                 .ok_or(ApiError::Unavailable)?;
-            let page_count = page_result.get("page_count").and_then(serde_json::Value::as_u64)
+            let page_count = page_result
+                .get("page_count")
+                .and_then(serde_json::Value::as_u64)
                 .ok_or(ApiError::Unavailable)?;
-            let has_more = page_result.get("has_more").and_then(serde_json::Value::as_bool)
+            let has_more = page_result
+                .get("has_more")
+                .and_then(serde_json::Value::as_bool)
                 .ok_or(ApiError::Unavailable)?;
-            let next_offset = page_result.get("next_offset").and_then(serde_json::Value::as_u64)
+            let next_offset = page_result
+                .get("next_offset")
+                .and_then(serde_json::Value::as_u64)
                 .ok_or(ApiError::Unavailable)?;
 
-            if page_result.get("complete").and_then(serde_json::Value::as_bool) != Some(true)
-                || page_result.get("offset").and_then(serde_json::Value::as_u64) != Some(offset)
+            if page_result
+                .get("complete")
+                .and_then(serde_json::Value::as_bool)
+                != Some(true)
+                || page_result
+                    .get("offset")
+                    .and_then(serde_json::Value::as_u64)
+                    != Some(offset)
                 || page_count != page_objects.len() as u64
                 || page_objects.is_empty()
                 || page_objects.len() > LEARN_PAGE_SIZE as usize
@@ -1574,11 +1600,15 @@ async fn learn_bacnet_points(
                 || page_names.len() > LEARN_PAGE_SIZE as usize
                 || page_properties.len() > (LEARN_PAGE_SIZE * 2) as usize
                 || page_objects.iter().enumerate().any(|(index, object)| {
-                    object.get("array_index").and_then(serde_json::Value::as_u64)
+                    object
+                        .get("array_index")
+                        .and_then(serde_json::Value::as_u64)
                         != Some(offset + index as u64 + 1)
                 })
                 || total_count.is_some_and(|expected| expected != page_total)
-                || worker_id.as_deref().is_some_and(|expected| expected != page_worker_id)
+                || worker_id
+                    .as_deref()
+                    .is_some_and(|expected| expected != page_worker_id)
                 || runtime_generation.is_some_and(|expected| expected != page_generation)
             {
                 return Err(ApiError::Unavailable);
@@ -1626,16 +1656,29 @@ async fn learn_bacnet_points(
         let mut result = aggregate.ok_or(ApiError::Unavailable)?;
         let result_object = result.as_object_mut().ok_or(ApiError::Unavailable)?;
         result_object.insert("objects".to_owned(), serde_json::Value::Array(all_objects));
-        result_object.insert("object_names".to_owned(), serde_json::Value::Array(all_names));
-        result_object.insert("object_properties".to_owned(), serde_json::Value::Array(all_properties));
+        result_object.insert(
+            "object_names".to_owned(),
+            serde_json::Value::Array(all_names),
+        );
+        result_object.insert(
+            "object_properties".to_owned(),
+            serde_json::Value::Array(all_properties),
+        );
         result_object.insert("complete".to_owned(), serde_json::Value::Bool(true));
         result_object.insert("paged".to_owned(), serde_json::Value::Bool(true));
-        result_object.insert("page_size".to_owned(), serde_json::Value::from(LEARN_PAGE_SIZE));
-        result_object.insert("page_count".to_owned(), serde_json::Value::from(
-            total_count.unwrap_or(0).div_ceil(LEARN_PAGE_SIZE)
-        ));
+        result_object.insert(
+            "page_size".to_owned(),
+            serde_json::Value::from(LEARN_PAGE_SIZE),
+        );
+        result_object.insert(
+            "page_count".to_owned(),
+            serde_json::Value::from(total_count.unwrap_or(0).div_ceil(LEARN_PAGE_SIZE)),
+        );
         result_object.insert("has_more".to_owned(), serde_json::Value::Bool(false));
-        result_object.insert("next_offset".to_owned(), serde_json::Value::from(total_count.unwrap_or(0)));
+        result_object.insert(
+            "next_offset".to_owned(),
+            serde_json::Value::from(total_count.unwrap_or(0)),
+        );
 
         Ok::<_, ApiError>(serde_json::json!({
             "project_id": project_id,
