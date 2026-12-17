@@ -309,7 +309,9 @@ static int valid_bacnet_read_keys(json_t *payload) {
 }
 
 static int valid_point_object_enumeration_keys(json_t *payload) {
-    static const char *const allowed[] = { "device_instance", "timeout_ms" };
+    static const char *const allowed[] = {
+        "device_instance", "timeout_ms", "offset", "limit"
+    };
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
 
@@ -1944,16 +1946,20 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
 static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
                                           const char **kind)
 {
-    json_int_t device_value, timeout_value;
+    json_int_t device_value, timeout_value, offset_value, limit_value;
     if (!valid_point_object_enumeration_keys(payload) ||
         !intval(payload, "device_instance", &device_value) ||
+        !intval(payload, "offset", &offset_value) ||
+        offset_value < 0 || offset_value >= 4096 ||
+        !intval(payload, "limit", &limit_value) ||
+        limit_value < 1 || limit_value > 40 ||
         device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
         !intval(payload, "timeout_ms", &timeout_value) ||
         timeout_value < 100 || timeout_value > 30000 ||
         (unsigned)timeout_value != w->timeout_ms) {
         *kind = "point_object_enumeration_error";
         return error_payload("INVALID_POINT_DISCOVERY",
-            "Expected a discovered device_instance and the configured timeout_ms");
+            "Expected device_instance, offset (0-based), limit (1..40), and configured timeout_ms");
     }
 
     const discovery_entry_t *entry = NULL;
@@ -2006,12 +2012,20 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
             "Device Object_List count must be between 1 and the bounded 4096-object worker limit");
     }
 
+    if (offset_value >= object_count_value) {
+        *kind = "point_object_enumeration_error";
+        return error_payload("POINT_DISCOVERY_OFFSET_OUT_OF_RANGE",
+            "Object_List page offset must identify an existing object");
+    }
+    json_int_t page_count_value = object_count_value - offset_value;
+    if (page_count_value > limit_value) page_count_value = limit_value;
+    json_int_t page_end_index = offset_value + page_count_value;
     json_t *objects = json_array();
     if (!objects) {
         *kind = "point_object_enumeration_error";
-        return error_payload("OUT_OF_MEMORY", "Unable to allocate BACnet Object_List result");
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate BACnet Object_List page");
     }
-    for (json_int_t index = 1; index <= object_count_value; ++index) {
+    for (json_int_t index = offset_value + 1; index <= page_end_index; ++index) {
         json_t *object_value = read_object_property(entry, OBJECT_DEVICE,
             entry->device_instance, PROP_OBJECT_LIST,
             (BACNET_ARRAY_INDEX)index, (unsigned)timeout_value);
@@ -2102,6 +2116,11 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
         json_object_set_new(result, "stage", json_string("object_list")) != 0 ||
         json_object_set_new(result, "device_instance", json_integer(device_value)) != 0 ||
         json_object_set_new(result, "object_count", json_integer(object_count_value)) != 0 ||
+        json_object_set_new(result, "offset", json_integer(offset_value)) != 0 ||
+        json_object_set_new(result, "limit", json_integer(limit_value)) != 0 ||
+        json_object_set_new(result, "page_count", json_integer(page_count_value)) != 0 ||
+        json_object_set_new(result, "has_more", json_boolean(page_end_index < object_count_value)) != 0 ||
+        json_object_set_new(result, "next_offset", json_integer(page_end_index)) != 0 ||
         json_object_set_new(result, "objects", objects) != 0 ||
         json_object_set_new(result, "read_property_multiple_supported",
             json_boolean(rpm_supported)) != 0 ||
