@@ -180,13 +180,8 @@ impl BacnetCalendarEntry {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BacnetExceptionPeriod {
-    CalendarEntry {
-        entry: BacnetCalendarEntry,
-    },
-    CalendarReference {
-        object_type: u8,
-        instance: u32,
-    },
+    CalendarEntry { entry: BacnetCalendarEntry },
+    CalendarReference { object_type: u8, instance: u32 },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -245,8 +240,8 @@ impl BacnetScheduleImportSnapshot {
     /// Validate the untrusted C Worker response and convert it into Rust-owned
     /// engineering data. Exception events are stably ordered by BACnet priority.
     pub fn from_worker_value(value: Value) -> Result<Self, BacnetScheduleImportError> {
-        let raw: RawScheduleImport = serde_json::from_value(value)
-            .map_err(|_| BacnetScheduleImportError::InvalidShape)?;
+        let raw: RawScheduleImport =
+            serde_json::from_value(value).map_err(|_| BacnetScheduleImportError::InvalidShape)?;
         let schedule_kind = BacnetScheduleKind::parse(&raw.schedule_kind)?;
         if raw.object_type != 17
             || raw.device_instance > 4_194_303
@@ -266,7 +261,11 @@ impl BacnetScheduleImportSnapshot {
             return Err(BacnetScheduleImportError::InvalidCount);
         }
 
-        let present_value = decode_scalar(schedule_kind, raw.present_value.clone(), &raw.present_value.value)?;
+        let present_value = decode_scalar(
+            schedule_kind,
+            raw.present_value.clone(),
+            &raw.present_value.value,
+        )?;
         let schedule_default = raw
             .schedule_default
             .clone()
@@ -449,9 +448,7 @@ fn decode_scalar(
                 if !matches!(wire.value_type.as_str(), "boolean" | "enumerated") {
                     return Err(BacnetScheduleImportError::InvalidValueType);
                 }
-                if wire.value_type == "enumerated"
-                    && !matches!(wire.value.as_u64(), Some(0 | 1))
-                {
+                if wire.value_type == "enumerated" && !matches!(wire.value.as_u64(), Some(0 | 1)) {
                     return Err(BacnetScheduleImportError::InvalidValueType);
                 }
                 BacnetScheduleValue::Boolean(
@@ -471,12 +468,19 @@ fn decode_scalar(
                 BacnetScheduleValue::Numeric(number)
             }
             BacnetScheduleKind::Enum => {
-                if !matches!(wire.value_type.as_str(), "unsigned" | "signed" | "enumerated") {
+                if !matches!(
+                    wire.value_type.as_str(),
+                    "unsigned" | "signed" | "enumerated"
+                ) {
                     return Err(BacnetScheduleImportError::InvalidValueType);
                 }
                 let number = canonical_value
                     .as_i64()
-                    .or_else(|| canonical_value.as_u64().and_then(|value| i64::try_from(value).ok()))
+                    .or_else(|| {
+                        canonical_value
+                            .as_u64()
+                            .and_then(|value| i64::try_from(value).ok())
+                    })
                     .ok_or(BacnetScheduleImportError::InvalidValueType)?;
                 BacnetScheduleValue::Enum(number)
             }
