@@ -1105,8 +1105,9 @@ fn validate_bacnet_import_property(
             .and_then(serde_json::Value::as_u64)
             .ok_or(ApiError::Unavailable)?;
         if array_index == 0 {
-            // BACnet array index zero reads the array length.
-            return Ok(());
+            // Niagara exposes index zero only as the ARRAY length, never as
+            // an importable ELEMENT or physical point.
+            return Err(ApiError::Conflict);
         }
         if array_index as u64 > element_count {
             return Err(ApiError::Conflict);
@@ -1255,7 +1256,7 @@ async fn import_bacnet_points(
                 || candidate.object_type >= 64
                 || candidate.object_instance > 4_194_302
                 || candidate.property_id > 4_194_303
-                || candidate.array_index.is_some_and(|index| index > 4_194_303)
+                || candidate.array_index.is_some_and(|index| index == 0 || index > 4_194_303)
                 || candidate.unit_code.trim().is_empty()
                 || candidate.unit_code.len() > 64
             {
@@ -1375,7 +1376,7 @@ async fn import_bacnet_points(
                 || candidate.object_type >= 64
                 || candidate.object_instance > 4_194_302
                 || candidate.property_id > 4_194_303
-                || candidate.array_index.is_some_and(|index| index > 4_194_303)
+                || candidate.array_index.is_some_and(|index| index == 0 || index > 4_194_303)
                 || candidate.unit_code.trim().is_empty()
                 || candidate.unit_code.len() > 64
             {
@@ -4011,7 +4012,7 @@ mod tests {
     }
 
     #[test]
-    fn bacnet_import_accepts_array_index_zero_as_length_read() {
+    fn bacnet_import_rejects_array_index_zero_as_a_point() {
         let candidate = bacnet_import_candidate(Some(0));
         let discovered = serde_json::json!({
             "object_type": 0,
@@ -4027,7 +4028,7 @@ mod tests {
             "element_count": 3,
             "elements": []
         });
-        assert!(validate_bacnet_import_property(&candidate, &discovered, Some(&array)).is_ok());
+        assert!(validate_bacnet_import_property(&candidate, &discovered, Some(&array)).is_err());
     }
 
     fn fixture_router() -> (Router, TempDir) {
