@@ -2217,7 +2217,7 @@ fn run_bacnet_point_worker_command(
                                 == Some(index as u64 + 1)
                             && matches!(
                                 status,
-                                Some("success" | "read_error" | "decode_error")
+                                Some("success" | "read_error" | "property_error" | "decode_error")
                             )
                             && (status != Some("success")
                                 || row.get("typed_value").is_some_and(Value::is_object))
