@@ -238,6 +238,130 @@ static void test_rejects_malformed_and_incompatible_values(void)
         raw, length, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN) == NULL);
 }
 
+
+static size_t append_exception_calendar_date(uint8_t *raw, size_t offset,
+    uint8_t priority, uint8_t hour)
+{
+    raw[offset++] = 0x0eu; /* period: opening context tag 0 */
+    raw[offset++] = 0x0cu; /* CalendarEntry date choice [0] */
+    raw[offset++] = 126u; /* 2026 */
+    raw[offset++] = 12u;
+    raw[offset++] = 17u;
+    raw[offset++] = 4u;
+    raw[offset++] = 0x0fu; /* close period */
+    raw[offset++] = 0x2eu; /* list-of-time-values [2] */
+    raw[offset++] = 0xb4u;
+    raw[offset++] = hour;
+    raw[offset++] = 0u;
+    raw[offset++] = 0u;
+    raw[offset++] = 0u;
+    raw[offset++] = 0x11u;
+    raw[offset++] = 0x2fu;
+    raw[offset++] = 0x39u; /* event-priority [3] */
+    raw[offset++] = priority;
+    return offset;
+}
+
+static size_t append_exception_calendar_reference(uint8_t *raw, size_t offset,
+    uint8_t priority)
+{
+    raw[offset++] = 0x1cu; /* calendar-reference [1], four octets */
+    raw[offset++] = 0x01u; /* Calendar object type (6) + instance 42 */
+    raw[offset++] = 0x80u;
+    raw[offset++] = 0u;
+    raw[offset++] = 42u;
+    raw[offset++] = 0x2eu;
+    raw[offset++] = 0xb4u;
+    raw[offset++] = 12u;
+    raw[offset++] = 0u;
+    raw[offset++] = 0u;
+    raw[offset++] = 0u;
+    raw[offset++] = 0x10u;
+    raw[offset++] = 0x2fu;
+    raw[offset++] = 0x39u;
+    raw[offset++] = priority;
+    return offset;
+}
+
+static void test_exception_schedule_calendar_period_and_priority(void)
+{
+    uint8_t raw[64];
+    size_t length = 0u;
+    length = append_exception_calendar_date(raw, length, 8u, 8u);
+    length = append_exception_calendar_reference(raw, length, 2u);
+
+    json_t *decoded = avic_bacnet_decode_exception_schedule(
+        raw, length, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN);
+    assert(decoded);
+    assert(json_integer_value(json_object_get(decoded, "event_count")) == 2);
+    json_t *events = json_object_get(decoded, "events");
+    assert(json_array_size(events) == 2);
+
+    json_t *first = json_array_get(events, 0);
+    assert(strcmp(json_string_value(json_object_get(first, "period_kind")),
+        "calendar_entry") == 0);
+    assert(json_integer_value(json_object_get(first, "priority")) == 8);
+    json_t *date = json_object_get(json_object_get(first, "period"), "date");
+    assert(json_integer_value(json_object_get(date, "year")) == 126);
+    assert(json_integer_value(json_object_get(date, "month")) == 12);
+    assert(json_integer_value(json_object_get(date, "day")) == 17);
+
+    json_t *second = json_array_get(events, 1);
+    assert(strcmp(json_string_value(json_object_get(second, "period_kind")),
+        "calendar_reference") == 0);
+    assert(json_integer_value(json_object_get(second, "priority")) == 2);
+    json_t *reference = json_object_get(second, "period");
+    assert(json_integer_value(json_object_get(reference, "object_type")) == 6);
+    assert(json_integer_value(json_object_get(reference, "instance")) == 42);
+    json_decref(decoded);
+}
+
+static void test_exception_schedule_rejects_invalid_priority(void)
+{
+    uint8_t raw[32];
+    size_t length = append_exception_calendar_date(raw, 0u, 0u, 8u);
+    assert(avic_bacnet_decode_exception_schedule(
+        raw, length, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN) == NULL);
+    length = append_exception_calendar_date(raw, 0u, 17u, 8u);
+    assert(avic_bacnet_decode_exception_schedule(
+        raw, length, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN) == NULL);
+}
+
+static void test_calendar_date_list_choices(void)
+{
+    const uint8_t raw[] = {
+        0x0cu, 126u, 12u, 17u, 4u, /* Date */
+        0x1eu,                    /* DateRange opening */
+        0x0cu, 126u, 1u, 1u, 2u, /* start date */
+        0x1cu, 126u, 12u, 31u, 4u, /* end date */
+        0x1fu,                    /* DateRange closing */
+        0x2cu, 3u, 5u, 255u       /* WeekNDay */
+    };
+    json_t *decoded = avic_bacnet_decode_calendar_date_list(raw, sizeof(raw));
+    assert(decoded);
+    assert(json_integer_value(json_object_get(decoded, "entry_count")) == 3);
+    json_t *entries = json_object_get(decoded, "entries");
+    assert(strcmp(json_string_value(json_object_get(
+        json_array_get(entries, 0), "kind")), "date") == 0);
+    assert(strcmp(json_string_value(json_object_get(
+        json_array_get(entries, 1), "kind")), "date_range") == 0);
+    assert(strcmp(json_string_value(json_object_get(
+        json_array_get(entries, 2), "kind")), "week_n_day") == 0);
+    json_decref(decoded);
+}
+
+static void test_empty_exception_and_calendar_lists(void)
+{
+    json_t *exceptions = avic_bacnet_decode_exception_schedule(
+        NULL, 0u, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN);
+    json_t *calendar = avic_bacnet_decode_calendar_date_list(NULL, 0u);
+    assert(exceptions && calendar);
+    assert(json_array_size(json_object_get(exceptions, "events")) == 0);
+    assert(json_array_size(json_object_get(calendar, "entries")) == 0);
+    json_decref(exceptions);
+    json_decref(calendar);
+}
+
 int main(void)
 {
     test_seven_day_boolean_schedule();
@@ -247,6 +371,10 @@ int main(void)
     test_string_schedule_values();
     test_null_and_empty_daily_schedules();
     test_rejects_malformed_and_incompatible_values();
+    test_exception_schedule_calendar_period_and_priority();
+    test_exception_schedule_rejects_invalid_priority();
+    test_calendar_date_list_choices();
+    test_empty_exception_and_calendar_lists();
     puts("BACnet Weekly_Schedule wire decoder tests passed");
     return 0;
 }
