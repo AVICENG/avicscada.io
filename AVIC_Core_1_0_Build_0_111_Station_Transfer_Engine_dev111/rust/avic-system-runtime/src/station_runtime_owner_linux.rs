@@ -99,3 +99,81 @@ impl Drop for LinuxStationRuntimeOwner {
         drop(self.service.take());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host_control::StationRuntimeControlClient;
+    use crate::session_auth::SessionContext;
+    use crate::station_control_handshake::{
+        StationControlCredential, StationControlCredentialProvider,
+    };
+    use crate::station_control_service::StationMonotonicClock;
+    use crate::station_control_uds::StationUdsPeerPolicy;
+    use crate::station_runtime::StationRuntime;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct RejectUnprovisionedCredentials;
+
+    impl StationControlCredentialProvider for RejectUnprovisionedCredentials {
+        fn resolve(
+            &self,
+            _key_id: &str,
+            _requested: &SessionContext,
+        ) -> io::Result<StationControlCredential> {
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "test credential is not provisioned",
+            ))
+        }
+    }
+
+    #[test]
+    fn starts_and_stops_real_station_runtime_owner_and_authenticated_uds_listener() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "avic-station-runtime-owner-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let uid = unsafe { libc::geteuid() };
+        let gid = unsafe { libc::getegid() };
+        let socket_path = root.join("station-control.sock");
+        let config = StationControlUdsConfig {
+            socket_path: socket_path.clone(),
+            host_uid: uid,
+            allowed_peers: vec![StationUdsPeerPolicy {
+                uid,
+                gid,
+                expected_pid: Some(std::process::id()),
+            }],
+            credentials: Arc::new(RejectUnprovisionedCredentials),
+            connection_workers: 1,
+            request_timeout: std::time::Duration::from_secs(2),
+        };
+        let mut runtime = StationRuntime::new("station-owner-test", 1).unwrap();
+        runtime.start().unwrap();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let (owner, adapter) = LinuxStationRuntimeOwner::start(
+            runtime,
+            StationMonotonicClock::new(),
+            config,
+            shutdown.clone(),
+        )
+        .unwrap();
+
+        assert!(socket_path.exists());
+        assert!(adapter.monotonic_now_ms().is_ok());
+        owner.shutdown().unwrap();
+        assert!(shutdown.load(Ordering::Acquire));
+        assert!(!socket_path.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
