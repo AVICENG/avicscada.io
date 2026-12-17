@@ -187,6 +187,7 @@ impl RuntimeHandshakeAttestation {
         scope: &WorkerScope,
         prepared: &PreparedWorkerInstance,
         expected_runtime_epoch: u64,
+        expected_artifact_id: &str,
     ) -> Result<(), &'static str> {
         let ctx = self.verified_session.context();
         if expected_runtime_epoch == 0
@@ -196,6 +197,7 @@ impl RuntimeHandshakeAttestation {
             || self.descriptor.driver_instance_id != scope.driver_instance_id
             || self.descriptor.driver_instance_id != prepared.driver_instance_id
             || self.descriptor.generation != prepared.artifact_generation
+            || self.descriptor.artifact_id != expected_artifact_id
             || self.descriptor.epoch != expected_runtime_epoch
             || self.descriptor.session_id.trim().is_empty()
             || self.descriptor.control_revision == 0
@@ -227,6 +229,7 @@ pub trait SessionHandshakeAuthority: Send + Sync {
         &self,
         scope: &WorkerScope,
         prepared: &PreparedWorkerInstance,
+        artifact_id: &str,
         runtime_epoch: u64,
         process_identity: &ProcessIdentity,
     ) -> Result<RuntimeHandshakeAttestation, &'static str>;
@@ -238,9 +241,13 @@ fn attest_ready_session_checked(
     authority: &dyn SessionHandshakeAuthority,
     scope: &WorkerScope,
     prepared: &PreparedWorkerInstance,
+    artifact_id: &str,
     runtime_epoch: u64,
     process_identity: &ProcessIdentity,
 ) -> Result<RuntimeHandshakeAttestation, &'static str> {
+    if artifact_id.trim().is_empty() {
+        return Err("handshake_artifact_id_invalid");
+    }
     if runtime_epoch == 0 {
         return Err("handshake_runtime_epoch_invalid");
     }
@@ -249,8 +256,8 @@ fn attest_ready_session_checked(
         .map_err(|_| "handshake_process_identity_invalid")?;
     verify_measured_worker_executable(&prepared.spec.expected_executable_sha256, process_identity)?;
     let attestation =
-        authority.attest_ready_session(scope, prepared, runtime_epoch, process_identity)?;
-    attestation.validate_against(scope, prepared, runtime_epoch)?;
+        authority.attest_ready_session(scope, prepared, artifact_id, runtime_epoch, process_identity)?;
+    attestation.validate_against(scope, prepared, runtime_epoch, artifact_id)?;
     Ok(attestation)
 }
 
@@ -1254,6 +1261,7 @@ impl StagedStartDriverInstance {
             deps.handshake_authority.as_ref(),
             scope,
             &self.prepared,
+            &self.manifest.verified_identity.artifact_id,
             self.runtime_epoch,
             &process_identity,
         )?;
@@ -5218,6 +5226,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             &self,
             _scope: &WorkerScope,
             _prepared: &PreparedWorkerInstance,
+            _artifact_id: &str,
             _runtime_epoch: u64,
             _process_identity: &ProcessIdentity,
         ) -> Result<RuntimeHandshakeAttestation, &'static str> {
@@ -6014,7 +6023,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             executable_sha256: "ab".repeat(32),
         };
         assert_eq!(
-            attest_ready_session_checked(&authority, &scope, &prepared, 0, &valid_identity).err(),
+            attest_ready_session_checked(&authority, &scope, &prepared, "artifact-fi", 0, &valid_identity).err(),
             Some("handshake_runtime_epoch_invalid")
         );
 
@@ -6024,7 +6033,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             executable_sha256: "ab".repeat(32),
         };
         assert_eq!(
-            attest_ready_session_checked(&authority, &scope, &prepared, 9, &invalid_identity).err(),
+            attest_ready_session_checked(&authority, &scope, &prepared, "artifact-fi", 9, &invalid_identity).err(),
             Some("handshake_process_identity_invalid")
         );
 
@@ -6034,7 +6043,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             executable_sha256: "ab".repeat(32),
         };
         assert_eq!(
-            attest_ready_session_checked(&authority, &scope, &prepared, 9, &invalid_start_token)
+            attest_ready_session_checked(&authority, &scope, &prepared, "artifact-fi", 9, &invalid_start_token)
                 .err(),
             Some("handshake_process_identity_invalid")
         );
@@ -6045,7 +6054,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             executable_sha256: "xyz".into(),
         };
         assert_eq!(
-            attest_ready_session_checked(&authority, &scope, &prepared, 9, &invalid_digest).err(),
+            attest_ready_session_checked(&authority, &scope, &prepared, "artifact-fi", 9, &invalid_digest).err(),
             Some("handshake_process_identity_invalid")
         );
     }
@@ -6620,6 +6629,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             &self,
             scope: &WorkerScope,
             prepared: &PreparedWorkerInstance,
+            artifact_id: &str,
             runtime_epoch: u64,
             process_identity: &ProcessIdentity,
         ) -> Result<RuntimeHandshakeAttestation, &'static str> {
@@ -6634,7 +6644,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                 station_id: scope.station_id.clone(),
                 worker_id: prepared.spec.id.clone(),
                 driver_instance_id: prepared.driver_instance_id.clone(),
-                artifact_id: "artifact-fi".into(),
+                artifact_id: artifact_id.to_owned(),
                 generation: prepared.artifact_generation,
                 epoch: runtime_epoch,
                 session_id: format!("session-{}-{runtime_epoch}", prepared.spec.id),
