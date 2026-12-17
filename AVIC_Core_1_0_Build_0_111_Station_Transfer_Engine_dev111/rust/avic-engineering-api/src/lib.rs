@@ -5754,22 +5754,26 @@ mod tests {
 
     #[test]
     fn bacnet_learn_page_retries_same_cursor_until_page_fits() {
-        let mut requested_limits = Vec::new();
+        let mut requested_cursors = Vec::new();
+        let request_offset = 80u64;
         let (page, successful_limit) = request_bacnet_learn_page_with_backoff(|limit| {
-            requested_limits.push(limit);
+            requested_cursors.push((request_offset, limit));
             if limit > 5 {
                 Err(ApiError::LearnPageTooLarge)
             } else {
                 Ok(serde_json::json!({
-                    "offset": 80,
-                    "next_offset": 80 + limit,
+                    "offset": request_offset,
+                    "next_offset": request_offset + limit,
                     "limit": limit
                 }))
             }
         })
         .expect("smaller Learn page should fit");
 
-        assert_eq!(requested_limits, vec![40, 20, 10, 5]);
+        assert_eq!(
+            requested_cursors,
+            vec![(80, 40), (80, 20), (80, 10), (80, 5)]
+        );
         assert_eq!(successful_limit, 5);
         assert_eq!(page["offset"], 80);
         assert_eq!(page["next_offset"], 85);
