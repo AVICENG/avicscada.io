@@ -11,8 +11,8 @@ use crate::point_dependency_index::{
 };
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
 use crate::station_model::{
-    decode_station_document, encode_station_document, validate_station_write, Device,
-    DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner, PointValueType,
+    decode_station_document, encode_station_document, validate_station_write, BacnetProxyExt,
+    Device, DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner, PointValueType,
     QualitySemantics, StationDomainDocument, StationWritePrecondition,
 };
 use crate::transaction_manifest::{
@@ -80,6 +80,41 @@ pub struct PhysicalPointCandidate {
     /// Protocol-native object/register/property reference, never a live value.
     pub source_binding: String,
     pub quality_semantics: QualitySemantics,
+    /// Present only for BACnet candidates; copied into the canonical Point ProxyExt.
+    pub bacnet_proxy: Option<BacnetProxyExt>,
+}
+
+/// Keep BACnet's protocol address and its typed ProxyExt inseparable.
+/// Non-BACnet physical point acceptance cannot smuggle in a BACnet binding.
+fn physical_candidate_binding_matches_protocol(
+    protocol: &str,
+    candidate: &PhysicalPointCandidate,
+) -> bool {
+    match (protocol, candidate.bacnet_proxy.as_ref()) {
+        ("bacnet", Some(proxy)) if proxy.is_valid() => {
+            let expected = match proxy.array_index {
+                Some(index) => format!(
+                    "bacnet://device/{}/object/{}:{}/property/{}/array/{}",
+                    proxy.device_instance,
+                    proxy.object_type,
+                    proxy.object_instance,
+                    proxy.property_id,
+                    index
+                ),
+                None => format!(
+                    "bacnet://device/{}/object/{}:{}/property/{}",
+                    proxy.device_instance,
+                    proxy.object_type,
+                    proxy.object_instance,
+                    proxy.property_id
+                ),
+            };
+            candidate.source_binding == expected
+        }
+        ("bacnet", _) => false,
+        (_, None) => true,
+        (_, Some(_)) => false,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -765,6 +800,7 @@ impl TransactionalEngineeringStore {
                 || candidate.source_binding.trim().is_empty()
                 || !candidate_ids.insert(candidate.id.clone())
                 || station.points.iter().any(|point| point.id == candidate.id)
+                || !physical_candidate_binding_matches_protocol(&batch.protocol, candidate)
             {
                 return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                     "invalid or duplicate physical point identity/binding".into(),
@@ -786,7 +822,7 @@ impl TransactionalEngineeringStore {
                     source_binding: candidate.source_binding.clone(),
                 },
                 quality_semantics: candidate.quality_semantics,
-                bacnet_proxy: None,
+                bacnet_proxy: candidate.bacnet_proxy.clone(),
             });
         }
         let expected_station_revision = station.revision;
@@ -1307,8 +1343,43 @@ mod tests {
                 },
                 source_binding: "holding_register:40001".into(),
                 quality_semantics: QualitySemantics::ReportedBySource,
+                bacnet_proxy: None,
             }],
         }
+    }
+
+    #[test]
+    fn bacnet_physical_candidate_requires_matching_typed_proxy_binding() {
+        let proxy = BacnetProxyExt {
+            device_instance: 1001,
+            object_type: 0,
+            object_instance: 7,
+            property_id: 85,
+            array_index: None,
+            write_priority: 16,
+        };
+        let mut candidate = PhysicalPointCandidate {
+            id: "bacnet.ai.7".into(),
+            name: "Supply Air Temperature".into(),
+            value_type: PointValueType {
+                scalar: StationScalar::F64,
+                dimension: UnitDimension::Temperature,
+                unit_code: "degC".into(),
+            },
+            source_binding: "bacnet://device/1001/object/0:7/property/85".into(),
+            quality_semantics: QualitySemantics::ReportedBySource,
+            bacnet_proxy: Some(proxy.clone()),
+        };
+        assert!(physical_candidate_binding_matches_protocol("bacnet", &candidate));
+
+        candidate.source_binding.push_str("/array/0");
+        assert!(!physical_candidate_binding_matches_protocol("bacnet", &candidate));
+        candidate.source_binding = "bacnet://device/1001/object/0:7/property/85".into();
+        candidate.bacnet_proxy = None;
+        assert!(!physical_candidate_binding_matches_protocol("bacnet", &candidate));
+
+        candidate.bacnet_proxy = Some(proxy);
+        assert!(!physical_candidate_binding_matches_protocol("modbus_tcp", &candidate));
     }
 
     #[test]
