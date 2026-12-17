@@ -182,7 +182,7 @@ try {
       timeout_ms: 10000,
       offset: learnOffset,
       limit: learnPageSize
-    }, 5 + learnPages, 12000);
+    }, 500 + learnPages, 12000);
     if (response.kind !== "point_object_enumeration_result") {
       throw new Error("Niagara Object_List page failed at offset " + learnOffset + ": "
         + JSON.stringify(response.payload));
