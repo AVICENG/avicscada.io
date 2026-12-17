@@ -1051,6 +1051,7 @@ async fn record_discovery_inbox(
 }
 
 async fn import_bacnet_points(
+    State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
     Extension(command): Extension<Arc<DiscoveryCommandContext>>,
     Path((project_id, application_id, station_id, driver_id)): Path<(
@@ -1087,6 +1088,23 @@ async fn import_bacnet_points(
     {
         return Err(ApiError::BadRequest("Invalid BACnet point import command"));
     }
+
+    let supervisor_key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state
+        .supervisors
+        .get(&supervisor_key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+        return Err(ApiError::Forbidden);
+    }
+    let supervisor_client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let request_id = next_supervisor_request_id();
 
     let store = command.store.clone();
     let registry = command.registry.clone();
@@ -1161,6 +1179,64 @@ async fn import_bacnet_points(
         let expected_address_suffix = format!("/device-instance/{}", request.device_instance);
         if !device.protocol_address.ends_with(&expected_address_suffix) {
             return Err(ApiError::Conflict);
+        }
+
+        // Import is not allowed to trust browser-supplied Learn results.
+        // Re-run BACnet Object_List discovery through the authenticated
+        // Supervisor and bind every imported point to this live device result.
+        for candidate in &request.points {
+            validate_id(&candidate.id)?;
+            if candidate.name.trim().is_empty()
+                || candidate.name.len() > 256
+                || candidate.object_type >= 64
+                || candidate.object_instance > 4_194_302
+                || candidate.property_id > 4_194_303
+                || candidate.array_index.is_some_and(|index| index > 4_194_303)
+                || candidate.unit_code.trim().is_empty()
+                || candidate.unit_code.len() > 64
+            {
+                return Err(ApiError::BadRequest("Invalid BACnet point candidate"));
+            }
+        }
+        let learned = request_supervisor_bacnet_point_command(
+            supervisor_client,
+            installation_id,
+            project_id.clone(),
+            station_id.clone(),
+            driver_id.clone(),
+            request_id,
+            "learn_bacnet_points",
+            serde_json::json!({
+                "device_instance": request.device_instance,
+                "timeout_ms": 10000
+            }),
+        )?;
+        let learned_result = learned
+            .get("result")
+            .and_then(serde_json::Value::as_object)
+            .ok_or(ApiError::Unavailable)?;
+        if learned_result.get("complete").and_then(serde_json::Value::as_bool) != Some(true)
+            || learned_result
+                .get("device_instance")
+                .and_then(serde_json::Value::as_u64)
+                != Some(request.device_instance as u64)
+        {
+            return Err(ApiError::Conflict);
+        }
+        let learned_objects = learned_result
+            .get("objects")
+            .and_then(serde_json::Value::as_array)
+            .ok_or(ApiError::Unavailable)?;
+        for candidate in &request.points {
+            let object_exists = learned_objects.iter().any(|object| {
+                object.get("object_type").and_then(serde_json::Value::as_u64)
+                    == Some(candidate.object_type as u64)
+                    && object.get("object_instance").and_then(serde_json::Value::as_u64)
+                        == Some(candidate.object_instance as u64)
+            });
+            if !object_exists {
+                return Err(ApiError::Conflict);
+            }
         }
 
         let mut points = Vec::with_capacity(request.points.len());
