@@ -160,7 +160,7 @@ static int expect_unsigned_sequence(void)
 static int expect_large_character_string(void)
 {
     /* Application CharacterString: charset octet + 1200 UTF-8 bytes. */
-    uint8_t raw[1205] = { 0x7f, 0xfe, 0x04, 0xb9, 0x00 };
+    uint8_t raw[1205] = { 0x7f, 0xfe, 0x04, 0xb1, 0x00 };
     memset(raw + 5, 'D', 1200u);
     json_t *result = avic_bacnet_decode_application_value(raw, sizeof(raw));
     if (!result) {
