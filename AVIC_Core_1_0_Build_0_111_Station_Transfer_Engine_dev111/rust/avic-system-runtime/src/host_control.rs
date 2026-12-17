@@ -233,6 +233,12 @@ pub trait SessionHandshakeAuthority: Send + Sync {
         runtime_epoch: u64,
         process_identity: &ProcessIdentity,
     ) -> Result<RuntimeHandshakeAttestation, &'static str>;
+
+    /// Revoke the ephemeral session credential after the Runtime binding and
+    /// OS endpoint have been fenced. Test authorities may keep the default.
+    fn revoke_worker_credentials(&self, _worker_id: &str) -> Result<(), &'static str> {
+        Ok(())
+    }
 }
 
 /// Non-overridable Host-side gate. Keep this outside the trait so a production
@@ -573,12 +579,15 @@ pub(crate) fn fence_worker_data_plane(
     worker_id: &str,
 ) -> Result<(), &'static str> {
     let revoke_result = deps.runtime_client.revoke_worker_binding(worker_id);
-    // Always close the OS endpoint even if the Runtime owner is unavailable.
+    // Always close the OS endpoint and revoke the session key even if the
+    // Runtime owner is unavailable.
     let disarm_result = deps.endpoint_manager.disarm(worker_id);
     let release_result = deps.endpoint_manager.release_endpoint_config(worker_id);
+    let credential_result = deps.handshake_authority.revoke_worker_credentials(worker_id);
     revoke_result?;
     disarm_result?;
-    release_result
+    release_result?;
+    credential_result
 }
 
 /// Run Provision on the Host owner thread. Resolve and admission are read-only;
