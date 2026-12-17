@@ -396,6 +396,31 @@ static void test_calendar_date_list_choices(void)
     json_decref(decoded);
 }
 
+
+static void test_effective_period_application_date_range(void)
+{
+    uint8_t raw[16];
+    BACNET_DATE start = { 126u, 1u, 1u, 4u };
+    BACNET_DATE end = { 126u, 12u, 31u, 4u };
+    int start_length = bacnet_date_application_encode(raw, sizeof(raw), &start);
+    assert(start_length > 0);
+    int end_length = bacnet_date_application_encode(
+        raw + start_length, sizeof(raw) - (size_t)start_length, &end);
+    assert(end_length > 0);
+
+    json_t *decoded = avic_bacnet_decode_effective_period(
+        raw, (size_t)(start_length + end_length));
+    assert(decoded);
+    json_t *start_json = json_object_get(decoded, "start");
+    json_t *end_json = json_object_get(decoded, "end");
+    assert(json_integer_value(json_object_get(start_json, "month")) == 1);
+    assert(json_integer_value(json_object_get(end_json, "month")) == 12);
+    assert(json_integer_value(json_object_get(end_json, "day")) == 31);
+    json_decref(decoded);
+    assert(avic_bacnet_decode_effective_period(
+        raw, (size_t)start_length) == NULL);
+}
+
 static void test_empty_exception_and_calendar_lists(void)
 {
     json_t *exceptions = avic_bacnet_decode_exception_schedule(
@@ -450,6 +475,7 @@ int main(void)
     test_exception_schedule_calendar_period_and_priority();
     test_exception_schedule_rejects_invalid_priority();
     test_calendar_date_list_choices();
+    test_effective_period_application_date_range();
     test_empty_exception_and_calendar_lists();
     puts("BACnet Weekly_Schedule wire decoder tests passed");
     return 0;
