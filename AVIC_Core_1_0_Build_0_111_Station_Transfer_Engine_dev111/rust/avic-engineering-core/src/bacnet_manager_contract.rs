@@ -895,7 +895,7 @@ impl HistoryReadRangeRequest {
         if page.item_count == 0
             || page.item_count > u32::from(self.count)
             || page.first_sequence != self.first_sequence
-            || !(page.more_items || !page.includes_last_item)
+            || (!page.more_items && page.includes_last_item)
         {
             return None;
         }
