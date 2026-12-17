@@ -2207,7 +2207,8 @@ fn run_bacnet_point_worker_command(
                         && rows.len() <= limit as usize
                         && total_count.is_some_and(|total| total > offset && total <= 4096)
                         && next_offset == Some(offset + rows.len() as u64)
-                        && has_more == Some(next_offset.unwrap_or(u64::MAX) < total_count.unwrap_or(0))
+                        && has_more
+                            == Some(next_offset.unwrap_or(u64::MAX) < total_count.unwrap_or(0))
                         && rows.iter().enumerate().all(|(index, row)| {
                             row.get("array_index").and_then(Value::as_u64)
                                 == Some(offset + index as u64 + 1)
@@ -2671,10 +2672,16 @@ impl HostControlRequest {
                     .get("timeout_ms")
                     .and_then(Value::as_u64)
                     .ok_or(HostControlError::InvalidPayload)?;
-                let offset = payload.get("offset").and_then(Value::as_u64)
-                    .filter(|value| *value < 4096).ok_or(HostControlError::InvalidPayload)?;
-                let limit = payload.get("limit").and_then(Value::as_u64)
-                    .filter(|value| (1..=40).contains(value)).ok_or(HostControlError::InvalidPayload)?;
+                let offset = payload
+                    .get("offset")
+                    .and_then(Value::as_u64)
+                    .filter(|value| *value < 4096)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let limit = payload
+                    .get("limit")
+                    .and_then(Value::as_u64)
+                    .filter(|value| (1..=40).contains(value))
+                    .ok_or(HostControlError::InvalidPayload)?;
                 validate_bacnet_point_probe(device_instance, timeout_ms, None, None)?;
                 HostControlOperation::LearnBacnetPoints {
                     installation_id: identifier("installation_id")?,
