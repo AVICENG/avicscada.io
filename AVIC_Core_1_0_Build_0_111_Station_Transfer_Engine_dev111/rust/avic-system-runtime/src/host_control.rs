@@ -2208,12 +2208,15 @@ fn run_bacnet_point_worker_command(
                 expected_limit.is_some_and(|limit| {
                     (1..=40).contains(&limit)
                         && offset < 4096
-                        && expected_count == Some(rows.len() as u64)
-                        && rows.len() <= limit as usize
-                        && total_count.is_some_and(|total| total > offset && total <= 4096)
-                        && next_offset == Some(offset + rows.len() as u64)
-                        && has_more
-                            == Some(next_offset.unwrap_or(u64::MAX) < total_count.unwrap_or(0))
+                        && total_count.is_some_and(|total| {
+                            let page_len = limit.min(total.saturating_sub(offset));
+                            total > offset
+                                && total <= 4096
+                                && expected_count == Some(page_len)
+                                && rows.len() as u64 == page_len
+                                && next_offset == Some(offset + page_len)
+                                && has_more == Some(offset + page_len < total)
+                        })
                         && rows.iter().enumerate().all(|(index, row)| {
                             row.get("array_index").and_then(Value::as_u64)
                                 == Some(offset + index as u64 + 1)
