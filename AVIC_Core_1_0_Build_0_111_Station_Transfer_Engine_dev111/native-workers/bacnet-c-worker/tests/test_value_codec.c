@@ -157,6 +157,24 @@ static int expect_unsigned_sequence(void)
     return ok;
 }
 
+static int expect_large_character_string(void)
+{
+    uint8_t raw[1205] = { 0x75, 0xfe, 0x04, 0xb1, 0x00 };
+    memset(raw + 5, 'D', 1200u);
+    json_t *result = avic_bacnet_decode_application_value(raw, sizeof(raw));
+    if (!result) {
+        fprintf(stderr, "large-character-string: decoder rejected 1200-byte value\\n");
+        return 0;
+    }
+    json_t *value = json_object_get(result, "value");
+    int ok = json_is_string(value) &&
+        json_string_length(value) == 1200u &&
+        strcmp(json_string_value(value), "DDDDDDDDDDDDDDDDDDDD") == 0;
+    if (!ok) fprintf(stderr, "large-character-string: decoded value mismatch\\n");
+    json_decref(result);
+    return ok;
+}
+
 int main(void)
 {
     int failures = 0;
@@ -198,6 +216,7 @@ int main(void)
     failures += !expect_number("double", double_1_25, sizeof(double_1_25), "double", 1.25);
     failures += !expect_type("enumerated", enumerated_7, sizeof(enumerated_7), "enumerated");
     failures += !expect_type("character-string", character_ok, sizeof(character_ok), "character_string");
+    failures += !expect_large_character_string();
     failures += !expect_text("character-string-content", character_ok, sizeof(character_ok), "OK");
     failures += !expect_character_set(character_ok, sizeof(character_ok), 0);
     failures += !expect_type("octet-string", octets, sizeof(octets), "octet_string");
