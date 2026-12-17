@@ -803,9 +803,10 @@ impl TransactionalEngineeringStore {
                 || !candidate_bindings.insert(candidate.source_binding.clone())
                 || station.points.iter().any(|point| {
                     point.id == candidate.id
-                        || candidate.bacnet_proxy.as_ref().is_some_and(|proxy| {
-                            point.bacnet_proxy.as_ref() == Some(proxy)
-                        })
+                        || candidate
+                            .bacnet_proxy
+                            .as_ref()
+                            .is_some_and(|proxy| point.bacnet_proxy.as_ref() == Some(proxy))
                 })
                 || !physical_candidate_binding_matches_protocol(&batch.protocol, candidate)
             {
