@@ -1,7 +1,6 @@
 #include "bacnet_schedule_wire.h"
 
 #include <limits.h>
-#include <stdio.h>
 
 #include "bacnet/bacapp.h"
 #include "bacnet/calendar_entry.h"
@@ -386,7 +385,7 @@ json_t *avic_bacnet_decode_exception_schedule(
         BACNET_TAG period_tag = { 0 };
         int tag_length = bacnet_tag_decode(
             raw + offset, (uint32_t)(raw_length - offset), &period_tag);
-        if (tag_length <= 0 || !period_tag.context) {
+        if (tag_length <= 0) {
             fprintf(stderr, "schedule exception: invalid period tag at %zu\\n", offset);
             json_decref(events);
             return NULL;
@@ -408,7 +407,7 @@ json_t *avic_bacnet_decode_exception_schedule(
             period = calendar_entry_json(&calendar_entry);
             period_kind = "calendar_entry";
             offset += (size_t)consumed;
-        } else if (!period_tag.opening && !period_tag.closing &&
+        } else if (period_tag.context &&
             period_tag.number == BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_REFERENCE) {
             BACNET_OBJECT_TYPE object_type = OBJECT_DEVICE;
             uint32_t object_instance = 0u;
