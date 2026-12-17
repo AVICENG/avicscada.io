@@ -73,7 +73,7 @@ pub fn build_linux_host_control_provisioning_deps(
         endpoint_manager,
         Box::new(runtime_client),
     )
-    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
+    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.as_code()))
 }
 
 /// Derive the opaque SecretStore selector for one exact Worker Artifact epoch.
