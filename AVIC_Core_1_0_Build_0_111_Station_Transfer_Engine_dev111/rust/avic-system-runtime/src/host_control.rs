@@ -7844,11 +7844,7 @@ mod bacnet_mstp_serial_manifest_tests {
             "status": "success",
             "typed_value": {"type": "string", "value": "AVIC Learn 000"}
         });
-        assert!(bacnet_learn_property_record_matches(
-            &name,
-            &object,
-            77
-        ));
+        assert!(bacnet_learn_property_record_matches(&name, &object, 77));
         let missing_typed_value = serde_json::json!({
             "object": object,
             "property_id": 77,
