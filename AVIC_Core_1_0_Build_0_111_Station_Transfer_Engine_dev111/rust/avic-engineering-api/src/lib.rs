@@ -11,6 +11,7 @@
 //! performs synchronous filesystem reads on Tokio's blocking pool.
 
 use avic_engineering_core::{
+    bacnet_schedule::BacnetScheduleImportSnapshot,
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
     station_model::{
@@ -1928,13 +1929,18 @@ async fn import_bacnet_schedule(
             }),
         )?;
         let imported = worker.get("result").cloned().ok_or(ApiError::Unavailable)?;
+        // Treat the C Worker payload as untrusted protocol evidence. The
+        // canonical typed model is produced and validated by Rust before the
+        // API exposes an imported Schedule to Workbench clients.
+        let schedule = BacnetScheduleImportSnapshot::from_worker_value(imported)
+            .map_err(|_| ApiError::Unavailable)?;
         Ok::<_, ApiError>(serde_json::json!({
             "project_id": project_id,
             "application_id": application_id,
             "station_id": station_id,
             "driver_id": driver_id,
             "worker": worker,
-            "schedule": imported
+            "schedule": schedule
         }))
     });
     match time::timeout(Duration::from_secs(560), task).await {
