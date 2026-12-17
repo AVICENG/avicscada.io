@@ -61,7 +61,7 @@ static size_t append_day_string(uint8_t *raw, size_t offset)
 static size_t append_day_null(uint8_t *raw, size_t offset)
 {
     const uint8_t encoded[] = { 0x00u };
-    return append_day_value(raw, offset, 255u, encoded, sizeof(encoded));
+    return append_day_value(raw, offset, 12u, encoded, sizeof(encoded));
 }
 
 static size_t append_empty_day(uint8_t *raw, size_t offset)
@@ -362,6 +362,34 @@ static void test_empty_exception_and_calendar_lists(void)
     json_decref(calendar);
 }
 
+
+static void test_accepts_fully_unspecified_time(void)
+{
+    uint8_t raw[7u * 8u];
+    size_t length = 0u;
+    raw[length++] = 0x0eu;
+    raw[length++] = 0xb4u;
+    raw[length++] = 255u;
+    raw[length++] = 255u;
+    raw[length++] = 255u;
+    raw[length++] = 255u;
+    raw[length++] = 0x11u;
+    raw[length++] = 0x0fu;
+    for (uint8_t day = 1u; day < 7u; ++day)
+        length = append_day_boolean(raw, length, (uint8_t)(day + 6u), 1);
+
+    json_t *decoded = avic_bacnet_decode_weekly_schedule(
+        raw, length, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN);
+    assert(decoded);
+    json_t *entry = json_array_get(
+        json_object_get(json_array_get(json_object_get(decoded, "days"), 0),
+            "time_values"), 0);
+    json_t *time = json_object_get(entry, "time");
+    assert(json_is_true(json_object_get(time, "unspecified")));
+    assert(json_integer_value(json_object_get(time, "hour")) == 255);
+    json_decref(decoded);
+}
+
 int main(void)
 {
     test_seven_day_boolean_schedule();
@@ -370,6 +398,7 @@ int main(void)
     test_enum_schedule_accepts_unsigned_and_signed_values();
     test_string_schedule_values();
     test_null_and_empty_daily_schedules();
+    test_accepts_fully_unspecified_time();
     test_rejects_malformed_and_incompatible_values();
     test_exception_schedule_calendar_period_and_priority();
     test_exception_schedule_rejects_invalid_priority();
