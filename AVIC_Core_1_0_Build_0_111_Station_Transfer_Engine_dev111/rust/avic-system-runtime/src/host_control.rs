@@ -7826,4 +7826,53 @@ mod bacnet_mstp_serial_manifest_tests {
             Err("driver_instance_serial_endpoint_missing")
         );
     }
+    #[test]
+    fn bacnet_learn_property_records_are_bound_to_their_object_and_niagara_property() {
+        let object = serde_json::json!({
+            "array_index": 1,
+            "object_type": 0,
+            "object_instance": 1000
+        });
+        let name = serde_json::json!({
+            "object": object,
+            "property_id": 77,
+            "array_index": 0,
+            "status": "success",
+            "typed_value": {"type": "string", "value": "AVIC Learn 000"}
+        });
+        assert!(bacnet_learn_property_record_matches(&name, &object, 77));
+
+        let wrong_object = serde_json::json!({
+            "array_index": 1,
+            "object_type": 0,
+            "object_instance": 1001
+        });
+        let cross_bound_name = serde_json::json!({
+            "object": wrong_object,
+            "property_id": 77,
+            "array_index": 0,
+            "status": "success"
+        });
+        assert!(!bacnet_learn_property_record_matches(&cross_bound_name, &object, 77));
+
+        let wrong_property = serde_json::json!({
+            "object": object,
+            "property_id": 85,
+            "array_index": 0,
+            "status": "success"
+        });
+        assert!(!bacnet_learn_property_record_matches(&wrong_property, &object, 77));
+        assert_eq!(bacnet_learn_primary_value_property_id(0), 85);
+        assert_eq!(bacnet_learn_primary_value_property_id(8), 112);
+        assert_eq!(bacnet_learn_primary_value_property_id(9), 36);
+        assert_eq!(bacnet_learn_primary_value_property_id(10), 42);
+        assert_eq!(bacnet_learn_primary_value_property_id(15), 17);
+        assert_eq!(bacnet_learn_primary_value_property_id(16), 92);
+        assert_eq!(bacnet_learn_primary_value_property_id(18), 125);
+        assert_eq!(bacnet_learn_primary_value_property_id(20), 141);
+        assert_eq!(bacnet_learn_primary_value_property_id(25), 141);
+        assert_eq!(bacnet_learn_primary_value_property_id(27), 141);
+        assert_eq!(bacnet_learn_primary_value_property_id(29), 208);
+    }
+
 }
