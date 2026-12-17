@@ -2026,7 +2026,7 @@ async fn import_bacnet_history(
                 }
             }
         } else {
-            request.first_sequence
+            resume_sequence
         };
         let mut reference_time = reference_time;
         let mut archive_records = Vec::new();
