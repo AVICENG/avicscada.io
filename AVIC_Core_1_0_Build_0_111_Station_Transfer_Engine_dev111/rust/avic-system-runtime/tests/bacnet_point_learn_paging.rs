@@ -86,7 +86,10 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
             .expect("start pinned BACnet/IP simulator"),
     );
     thread::sleep(Duration::from_secs(1));
-    assert!(simulator.0.try_wait().unwrap().is_none(), "BACnet simulator exited during startup");
+    assert!(
+        simulator.0.try_wait().unwrap().is_none(),
+        "BACnet simulator exited during startup"
+    );
 
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -226,9 +229,11 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
         .payload
         .get("devices")
         .and_then(Value::as_array)
-        .and_then(|devices| devices.iter().find(|item| {
-            item.get("device_instance").and_then(Value::as_u64) == Some(DEVICE_INSTANCE)
-        }))
+        .and_then(|devices| {
+            devices.iter().find(|item| {
+                item.get("device_instance").and_then(Value::as_u64) == Some(DEVICE_INSTANCE)
+            })
+        })
         .expect("Rust-hosted C Worker must discover the BACnet simulator");
 
     let expected_count = device
@@ -263,7 +268,9 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
         let page_payload = page.payload;
         let page_objects = page_payload["objects"].as_array().expect("page objects");
         let page_names = page_payload["object_names"].as_array().expect("page names");
-        let page_properties = page_payload["object_properties"].as_array().expect("page properties");
+        let page_properties = page_payload["object_properties"]
+            .as_array()
+            .expect("page properties");
         let page_count = page_payload["page_count"].as_u64().expect("page count");
         let next_offset = page_payload["next_offset"].as_u64().expect("next offset");
         let has_more = page_payload["has_more"].as_bool().expect("has_more");
@@ -315,7 +322,10 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
         assert!(pages <= 102, "Learn page count exceeded 4096-object bound");
     }
 
-    assert!(pages >= 3, "100+ object test must cross at least three pages");
+    assert!(
+        pages >= 3,
+        "100+ object test must cross at least three pages"
+    );
     assert_eq!(objects.len() as u64, expected_count);
     assert_eq!(names.len() as u64, expected_count);
     assert!(
@@ -323,11 +333,15 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
         "every learned object must have both Niagara discovery properties"
     );
     assert_eq!(
-        objects.first().and_then(|object| object["array_index"].as_u64()),
+        objects
+            .first()
+            .and_then(|object| object["array_index"].as_u64()),
         Some(1)
     );
     assert_eq!(
-        objects.last().and_then(|object| object["array_index"].as_u64()),
+        objects
+            .last()
+            .and_then(|object| object["array_index"].as_u64()),
         Some(expected_count)
     );
 
