@@ -85,11 +85,8 @@ impl StoredStationControlCredential {
         &self.expected_context
     }
 
-    pub(crate) fn into_parts(
-        mut self,
-    ) -> (String, SessionContext, [u8; 32], Vec<u8>) {
-        let capability_digest =
-            std::mem::replace(&mut self.capability_digest, [0; 32]);
+    pub(crate) fn into_parts(mut self) -> (String, SessionContext, [u8; 32], Vec<u8>) {
+        let capability_digest = std::mem::replace(&mut self.capability_digest, [0; 32]);
         (
             std::mem::take(&mut self.key_id),
             self.expected_context.clone(),
