@@ -1532,7 +1532,7 @@ async fn import_bacnet_points(
             .accept_physical_input_points(&transaction_id, &batch, &actor, &registry)
             .map_err(|_| ApiError::Conflict)
     });
-    match time::timeout(Duration::from_secs(120), task).await {
+    match time::timeout(Duration::from_secs(1800), task).await {
         Ok(Ok(Ok(manifest))) => Ok(Json(serde_json::json!({
             "accepted": true,
             "point_ids": accepted_ids,
