@@ -210,9 +210,13 @@ impl SessionHandshakeAuthority for SupervisorSessionHandshakeAuthority {
         self.identity
             .verify_live_worker(scope, prepared, process_identity)?;
 
-        let mut credential =
-            self.credentials
-                .resolve(scope, prepared, artifact_id, runtime_epoch, process_identity)?;
+        let mut credential = self.credentials.resolve(
+            scope,
+            prepared,
+            artifact_id,
+            runtime_epoch,
+            process_identity,
+        )?;
         validate_credential_scope(
             &credential.context,
             scope,
@@ -339,7 +343,8 @@ mod tests {
     #[test]
     fn credential_scope_accepts_exact_station_worker_driver_generation_and_epoch() {
         let (scope, prepared) = fixtures();
-        validate_credential_scope(&context(), &scope, &prepared, "artifact-1", 11, &[1; 32]).unwrap();
+        validate_credential_scope(&context(), &scope, &prepared, "artifact-1", 11, &[1; 32])
+            .unwrap();
     }
 
     #[test]
@@ -347,27 +352,58 @@ mod tests {
         let (scope, prepared) = fixtures();
         let mut ctx = context();
         ctx.station_id = "other-station".into();
-        assert!(validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err());
+        assert!(
+            validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32])
+                .is_err()
+        );
         let mut ctx = context();
         ctx.worker_id = "other-worker".into();
-        assert!(validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err());
+        assert!(
+            validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32])
+                .is_err()
+        );
         let mut ctx = context();
         ctx.driver_instance_id = "other-driver".into();
-        assert!(validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err());
+        assert!(
+            validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32])
+                .is_err()
+        );
         let mut ctx = context();
         ctx.generation = 8;
-        assert!(validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err());
+        assert!(
+            validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32])
+                .is_err()
+        );
         let mut ctx = context();
         ctx.epoch = 12;
-        assert!(validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err());
-        assert!(validate_credential_scope(&context(), &scope, &prepared, "different-artifact", 11, &[1; 32]).is_err());
+        assert!(
+            validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32])
+                .is_err()
+        );
+        assert!(
+            validate_credential_scope(
+                &context(),
+                &scope,
+                &prepared,
+                "different-artifact",
+                11,
+                &[1; 32]
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn rejects_empty_capability_digest_and_invalid_runtime_epoch() {
         let (scope, prepared) = fixtures();
-        assert!(validate_credential_scope(&context(), &scope, &prepared, "artifact-1", 11, &[0; 32]).is_err());
-        assert!(validate_credential_scope(&context(), &scope, &prepared, "artifact-1", 0, &[1; 32]).is_err());
+        assert!(
+            validate_credential_scope(&context(), &scope, &prepared, "artifact-1", 11, &[0; 32])
+                .is_err()
+        );
+        assert!(
+            validate_credential_scope(&context(), &scope, &prepared, "artifact-1", 0, &[1; 32])
+                .is_err()
+        );
     }
 
     #[test]
@@ -379,11 +415,8 @@ mod tests {
             executable_sha256: "c".repeat(64),
         };
         assert_eq!(
-            SupervisorProcessIdentityVerifier.verify_live_worker(
-                &scope,
-                &prepared,
-                &identity,
-            ),
+            SupervisorProcessIdentityVerifier
+                .verify_live_worker(&scope, &prepared, &identity),
             Err("supervisor_handshake_worker_identity_scope_mismatch")
         );
     }
