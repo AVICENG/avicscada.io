@@ -1867,9 +1867,14 @@ async fn import_bacnet_schedule(
         || request.object_instance > 4_194_302
         || !(1..=255).contains(&request.protocol_revision)
         || !(100..=2_000).contains(&request.timeout_ms)
-        || !matches!(request.schedule_kind.as_str(), "boolean" | "numeric" | "enum" | "string")
+        || !matches!(
+            request.schedule_kind.as_str(),
+            "boolean" | "numeric" | "enum" | "string"
+        )
     {
-        return Err(ApiError::BadRequest("Invalid BACnet Schedule Import target or type"));
+        return Err(ApiError::BadRequest(
+            "Invalid BACnet Schedule Import target or type",
+        ));
     }
 
     let key = SupervisorStationKey {
@@ -1922,10 +1927,7 @@ async fn import_bacnet_schedule(
                 "timeout_ms": request.timeout_ms
             }),
         )?;
-        let imported = worker
-            .get("result")
-            .cloned()
-            .ok_or(ApiError::Unavailable)?;
+        let imported = worker.get("result").cloned().ok_or(ApiError::Unavailable)?;
         Ok::<_, ApiError>(serde_json::json!({
             "project_id": project_id,
             "application_id": application_id,
