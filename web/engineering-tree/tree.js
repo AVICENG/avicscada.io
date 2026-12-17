@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleImportResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
+const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetScheduleDiscoverResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
@@ -796,6 +796,24 @@ function bacnetScheduleImportUrl(context) {
     +"/stations/"+encodeURIComponent(context.stationId)
     +"/drivers/"+encodeURIComponent(context.driverId)+"/schedules/import";
 }
+async function discoverBacnetSchedulesFromManager(managerNode) {
+  const context=await resolveBacnetDeviceContext(managerNode);
+  const url="/api/v1/projects/"+encodeURIComponent(context.projectId)
+    +"/applications/"+encodeURIComponent(context.appId)
+    +"/stations/"+encodeURIComponent(context.stationId)
+    +"/drivers/"+encodeURIComponent(context.driverId)+"/points/learn";
+  const result=await postJson(url,{device_instance:context.deviceInstance});
+  if(state.projectId!==context.projectId) return;
+  const learned=result.worker?.result;
+  if(learned?.complete!==true || learned.device_instance!==context.deviceInstance
+      || !Array.isArray(learned.objects)) {
+    throw new Error("BACnet Object_List discovery не завершился полным результатом.");
+  }
+  const schedules=learned.objects.filter(item=>item.object_type===17);
+  state.bacnetScheduleDiscoverResults.set(managerNode.node_id,{context,schedules,learned});
+  if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+  setStatus("BACnet Schedule discovery · найдено: "+String(schedules.length),true);
+}
 async function loadBacnetSchedulesFromManager(managerNode) {
   const context=await resolveBacnetDeviceContext(managerNode);
   const result=await getJson(bacnetScheduleImportUrl(context));
@@ -984,6 +1002,44 @@ function addBacnetScheduleImportView(managerNode,host,entry) {
     calendarTable.append(calendarBody);host.append(calendarTable);
   }
 }
+function addBacnetScheduleDiscoverView(managerNode,host,form,note) {
+  const entry=state.bacnetScheduleDiscoverResults.get(managerNode.node_id);
+  if(!entry) return;
+  const title=document.createElement("h3");
+  title.className="section-title";
+  title.textContent="Discovered Remote Schedules · Object_List";
+  host.append(title);
+  if(entry.schedules.length===0) {
+    const empty=document.createElement("p");
+    empty.className="notice";
+    empty.textContent="В Device.Object_List не найдено BACnet Schedule объектов.";
+    host.append(empty);
+    return;
+  }
+  const table=document.createElement("table");
+  table.className="data-table";
+  const head=document.createElement("thead"),header=document.createElement("tr");
+  for(const label of ["Object Type","Object Instance","Action"]) {
+    const th=document.createElement("th");th.textContent=label;header.append(th);
+  }
+  head.append(header);table.append(head);
+  const body=document.createElement("tbody");
+  for(const object of entry.schedules) {
+    const tr=document.createElement("tr");
+    const typeCell=document.createElement("td");typeCell.textContent="Schedule (17)";
+    const instanceCell=document.createElement("td");instanceCell.textContent=String(object.object_instance);
+    const actionCell=document.createElement("td");
+    const choose=document.createElement("button");
+    choose.type="button";choose.className="secondary-button";choose.textContent="Import…";
+    choose.addEventListener("click",()=>{
+      form.querySelector("[name=object_instance]").value=String(object.object_instance);
+      form.querySelector("[name=schedule_kind]").value="auto";
+      form.scrollIntoView({block:"nearest"});
+    });
+    actionCell.append(choose);tr.append(typeCell,instanceCell,actionCell);body.append(tr);
+  }
+  table.append(body);host.append(table);
+}
 function addBacnetScheduleImportForm(managerNode,host,note) {
   const title=document.createElement("h3");
   title.className="section-title";
@@ -1024,6 +1080,7 @@ function addBacnetScheduleImportForm(managerNode,host,note) {
       }
     } finally { button.disabled=false;button.textContent="Import BACnet Schedule"; }
   });
+  return form;
 }
 function addBacnetManagerDetails(node,host) {
   const title=document.createElement("h3"); title.className="section-title"; title.textContent="Niagara BACnet Manager"; host.append(title);
@@ -1064,7 +1121,18 @@ function addBacnetManagerDetails(node,host) {
       finally { refresh.disabled=false; }
     });
     host.append(refresh);
-    addBacnetScheduleImportForm(node,host,note);
+    const importForm=addBacnetScheduleImportForm(node,host,note);
+    const discover=document.createElement("button");
+    discover.type="button";discover.className="secondary-button";
+    discover.textContent="Discover Remote Schedules";
+    discover.addEventListener("click",async()=>{
+      discover.disabled=true;
+      try { await discoverBacnetSchedulesFromManager(node); }
+      catch(error) { if(!isAbortError(error)) note.textContent="Schedule discovery failed: "+error.message; }
+      finally { discover.disabled=false; }
+    });
+    host.insertBefore(discover,importForm);
+    addBacnetScheduleDiscoverView(node,host,importForm,note);
     const cached=state.bacnetScheduleImportResults.get(node.node_id);
     if(cached) addBacnetScheduleImportView(node,host,cached);
     else void loadBacnetSchedulesFromManager(node).catch(error=>{
@@ -1147,6 +1215,9 @@ function showContextMenu(node,row,x,y) {
   }
   if(node.kind==="bacnet_manager" && node.node_id.endsWith("/manager/bacnet-schedule-import")) {
     addAction("Обновить Imported Schedules",()=>loadBacnetSchedulesFromManager(node).catch(error=>setStatus("BACnet Schedule Import: "+error.message)));
+  }
+  if(node.kind==="bacnet_manager" && node.node_id.endsWith("/manager/bacnet-schedule-import")) {
+    addAction("Discover Remote Schedules",()=>discoverBacnetSchedulesFromManager(node).catch(error=>setStatus("BACnet Schedule discovery: "+error.message)));
   }
   const separator=document.createElement("div"); separator.className="menu-separator"; menu.append(separator);
   addAction("Копировать Node ID",()=>copyText(node.node_id));
