@@ -376,6 +376,12 @@ static int parse_ipv4(const char *s,unsigned port,BACNET_ADDRESS *a) {
 static void ack_handler(uint8_t *bytes,uint16_t len,BACNET_ADDRESS *src,BACNET_CONFIRMED_SERVICE_ACK_DATA *meta) {
     BACNET_READ_PROPERTY_DATA d={0};
     if(!meta || !src || !address_match(&read_target,src) || meta->invoke_id!=read_invoke_id)return;
+    /* The pinned BACnet stack does not reassemble segmented ComplexACKs.
+     * Never decode one segment as a complete ReadProperty-ACK. */
+    if (meta->segmented_message || meta->more_follows) {
+        read_state = -1;
+        return;
+    }
     int n=rp_ack_decode_service_request(bytes,len,&d);
     if(n != (int)len || !avic_bacnet_read_ack_matches(
            expected_object_type, expected_object_instance, expected_property_id, expected_array_index,
@@ -392,6 +398,12 @@ static void history_ack_handler(
 {
     if (!meta || !src || !address_match(&history_target, src) ||
         meta->invoke_id != history_invoke_id || history_state != 0) return;
+    /* Do not treat an individual segmented ComplexACK fragment as a
+     * complete ReadRange-ACK; reassembly is not implemented in this stack. */
+    if (meta->segmented_message || meta->more_follows) {
+        history_state = -1;
+        return;
+    }
     BACNET_READ_RANGE_DATA decoded = { 0 };
     int consumed = rr_ack_decode_service_request(bytes, len, &decoded);
     if (consumed <= 0 || consumed != (int)len ||
@@ -553,6 +565,11 @@ static void rpm_ack_handler(uint8_t *bytes, uint16_t len, BACNET_ADDRESS *src,
 {
     if (!meta || !src || !address_match(&rpm_target, src) ||
         meta->invoke_id != rpm_invoke_id || rpm_state != 0) return;
+    /* RPM must only see a complete reassembled ComplexACK. */
+    if (meta->segmented_message || meta->more_follows) {
+        rpm_state = -1;
+        return;
+    }
     BACNET_READ_PROPERTY_DATA decoded = { 0 };
     rpm_ack_object_property_process(bytes, len, rpm_device_instance,
         &decoded, rpm_property_callback);
