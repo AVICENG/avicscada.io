@@ -1831,7 +1831,7 @@ static json_t *do_read_schedule(worker_t *w, json_t *payload, const char **kind)
         protocol_revision_value < 1 || protocol_revision_value > 255 ||
         !intval(payload, "timeout_ms", &timeout_value) ||
         timeout_value < 100 || timeout_value > 30000 ||
-        (unsigned)timeout_value != w->timeout_ms ||
+        (unsigned)timeout_value > w->timeout_ms ||
         !schedule_kind_from_name(schedule_kind_text, &schedule_kind)) {
         *kind = "read_schedule_error";
         return error_payload("INVALID_SCHEDULE_READ",
