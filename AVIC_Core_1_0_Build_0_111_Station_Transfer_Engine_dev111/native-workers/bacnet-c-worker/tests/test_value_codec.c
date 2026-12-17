@@ -159,18 +159,19 @@ static int expect_unsigned_sequence(void)
 
 static int expect_large_character_string(void)
 {
-    /* Application CharacterString: charset octet + 1200 UTF-8 bytes. */
-    uint8_t raw[1205] = { 0x75, 0xfe, 0x04, 0xb1, 0x00 };
-    memset(raw + 5, 'D', 1200u);
+    /* Application CharacterString: charset octet + 4000 UTF-8 bytes. */
+    uint8_t raw[4005] = { 0x75, 0xfe, 0x0f, 0xa1, 0x00 };
+    memset(raw + 5, 'D', 4000u);
     json_t *result = avic_bacnet_decode_application_value(raw, sizeof(raw));
     if (!result) {
-        fprintf(stderr, "large-character-string: decoder rejected 1200-byte value\\n");
+        fprintf(stderr, "large-character-string: decoder rejected 4000-byte value\\n");
         return 0;
     }
     json_t *value = json_object_get(result, "value");
-    int ok = json_is_string(value) &&
-        json_string_length(value) == 1200u &&
-        memcmp(json_string_value(value), "DDDDDDDDDDDDDDDDDDDD", 20u) == 0;
+    const char *decoded = json_is_string(value) ? json_string_value(value) : NULL;
+    int ok = decoded && json_string_length(value) == 4000u &&
+        memcmp(decoded, "DDDDDDDDDDDDDDDDDDDD", 20u) == 0 &&
+        decoded[3999] == 'D';
     if (!ok) fprintf(stderr, "large-character-string: decoded value mismatch\\n");
     json_decref(result);
     return ok;
