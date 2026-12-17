@@ -1875,7 +1875,13 @@ fn validate_bacnet_point_probe(
 fn validate_bacnet_history_reference_time(value: &Value) -> Result<(), HostControlError> {
     let object = value.as_object().ok_or(HostControlError::InvalidPayload)?;
     let fields = [
-        "year", "month", "day", "hour", "minute", "second", "hundredths",
+        "year",
+        "month",
+        "day",
+        "hour",
+        "minute",
+        "second",
+        "hundredths",
     ];
     if object.len() != fields.len() || fields.iter().any(|field| !object.contains_key(*field)) {
         return Err(HostControlError::InvalidPayload);
@@ -1893,8 +1899,8 @@ fn validate_bacnet_history_reference_time(value: &Value) -> Result<(), HostContr
     let minute = number("minute")?;
     let second = number("second")?;
     let hundredths = number("hundredths")?;
-    let leap_year = year.is_multiple_of(4)
-        && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let leap_year =
+        year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
     let maximum_day = match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
