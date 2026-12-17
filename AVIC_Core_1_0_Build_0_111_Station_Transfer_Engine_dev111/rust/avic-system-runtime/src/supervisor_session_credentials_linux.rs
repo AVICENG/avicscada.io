@@ -15,10 +15,9 @@ use crate::ipc::WorkerScope;
 use crate::session_auth::SessionContext;
 use crate::station_artifact_resolver::TrustStoreConfig;
 use crate::station_control_handshake::{
-    PinnedStationControlCredentialProvider, StationControlCredentialProvider,
-    StationControlSecretStore,
+    EphemeralStationControlSecretStore, PinnedStationControlCredentialProvider,
+    StationControlCredentialProvider, StationControlSecretStore,
 };
-use crate::station_control_secret_store_linux::LinuxStationControlSecretStore;
 use crate::station_control_service::HostStationRuntimeControlAdapter;
 use crate::supervisor_session_authority::{
     LiveWorkerIdentityVerifier, SupervisorProcessIdentityVerifier, SupervisorSessionCredential,
@@ -37,29 +36,21 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroize;
 
-/// Open the same service-owned SecretStore for the Station Runtime UDS
-/// credential provider. Supervisor and Runtime deliberately share only this
-/// protected credential directory; each side validates the complete session
-/// context independently during the mutual handshake.
+/// Build the Runtime-side credential provider over the same ephemeral
+/// in-process store used by the Supervisor. Worker processes never receive
+/// the session secret and no session credential is written to disk.
 pub fn build_linux_station_control_credential_provider(
-    secret_store_root: impl AsRef<Path>,
-    owner_uid: u32,
-) -> io::Result<Arc<dyn StationControlCredentialProvider>> {
-    let store = Arc::new(LinuxStationControlSecretStore::open(
-        secret_store_root,
-        owner_uid,
-    )?);
+    store: Arc<EphemeralStationControlSecretStore>,
+) -> Arc<dyn StationControlCredentialProvider> {
     let store: Arc<dyn StationControlSecretStore> = store;
-    Ok(Arc::new(PinnedStationControlCredentialProvider::new(store)))
+    Arc::new(PinnedStationControlCredentialProvider::new(store))
 }
 
 /// Immutable startup inputs for a complete Linux Host provisioning composition.
-/// All filesystem roots and peer identities must be resolved by the service
-/// launcher; none of these values may come from Host Control request bodies.
+/// Filesystem roots and peer identities are resolved by the service launcher;
+/// the ephemeral session-key store is created and shared by the composition.
 pub struct LinuxHostProvisioningConfig {
     pub trust_store: TrustStoreConfig,
-    pub secret_store_root: PathBuf,
-    pub secret_store_owner_uid: u32,
     pub runtime_transport: LinuxStationRuntimeTransportConfig,
     pub worker_runtime_directory: WorkerUdsRuntimeDirectory,
     pub lease_duration_ms: u64,
@@ -72,10 +63,10 @@ pub fn build_linux_host_control_provisioning_deps(
     config: LinuxHostProvisioningConfig,
     admission_authority: Box<dyn DriverAdmissionAuthority>,
     runtime_client: HostStationRuntimeControlAdapter,
+    credential_store: Arc<EphemeralStationControlSecretStore>,
 ) -> io::Result<HostControlProvisioningDeps> {
     let handshake_authority = build_linux_supervisor_session_handshake_authority(
-        &config.secret_store_root,
-        config.secret_store_owner_uid,
+        credential_store,
         config.runtime_transport,
         config.lease_duration_ms,
     )?;
@@ -135,7 +126,6 @@ pub fn start_linux_station_runtime_host_composition(
         || transport.expected_runtime_uid != current_uid
         || transport.expected_runtime_gid != current_gid
         || runtime_uds_config.host_uid != current_uid
-        || host_config.secret_store_owner_uid != current_uid
         || host_config.worker_runtime_directory.owner_uid() != current_uid
         || !runtime_uds_config.allowed_peers.iter().any(|peer| {
             peer.uid == current_uid
@@ -160,11 +150,16 @@ pub fn start_linux_station_runtime_host_composition(
         ));
     }
 
+    // Workers inherit the Host service UID today. Keep session credentials
+    // in-process (not in a same-UID-readable file) and block same-UID ptrace
+    // before any Worker can be launched.
+    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let credential_store = Arc::new(EphemeralStationControlSecretStore::new());
     let mut runtime_uds_config = runtime_uds_config;
-    runtime_uds_config.credentials = build_linux_station_control_credential_provider(
-        &host_config.secret_store_root,
-        host_config.secret_store_owner_uid,
-    )?;
+    runtime_uds_config.credentials =
+        build_linux_station_control_credential_provider(Arc::clone(&credential_store));
     let (runtime_owner, runtime_client) =
         crate::station_runtime_owner_linux::LinuxStationRuntimeOwner::start(
             runtime,
@@ -176,6 +171,7 @@ pub fn start_linux_station_runtime_host_composition(
         host_config,
         admission_authority,
         runtime_client,
+        credential_store,
     )?;
     Ok((runtime_owner, provisioning))
 }
@@ -221,11 +217,11 @@ pub fn station_control_credential_key_id(
 /// derived from the verified Worker scope and checks every identity field in
 /// the stored SessionContext before releasing any secret material.
 pub struct LinuxSupervisorSessionCredentialSource {
-    store: Arc<LinuxStationControlSecretStore>,
+    store: Arc<EphemeralStationControlSecretStore>,
 }
 
 impl LinuxSupervisorSessionCredentialSource {
-    pub fn new(store: Arc<LinuxStationControlSecretStore>) -> Self {
+    pub fn new(store: Arc<EphemeralStationControlSecretStore>) -> Self {
         Self { store }
     }
 }
@@ -235,15 +231,10 @@ impl LinuxSupervisorSessionCredentialSource {
 /// The matching Station Runtime SecretStore must contain the same provisioned
 /// key record; absent or mismatched records fail closed during READY.
 pub fn build_linux_supervisor_session_handshake_authority(
-    secret_store_root: impl AsRef<Path>,
-    owner_uid: u32,
+    store: Arc<EphemeralStationControlSecretStore>,
     transport_config: LinuxStationRuntimeTransportConfig,
     lease_duration_ms: u64,
 ) -> io::Result<Arc<dyn SessionHandshakeAuthority>> {
-    let store = Arc::new(LinuxStationControlSecretStore::open(
-        secret_store_root,
-        owner_uid,
-    )?);
     let credentials = Arc::new(LinuxSupervisorSessionCredentialSource::new(store));
     let identity: Arc<dyn LiveWorkerIdentityVerifier> = Arc::new(SupervisorProcessIdentityVerifier);
     let transport = Arc::new(LinuxStationRuntimeTransportConnector::new(
@@ -260,7 +251,7 @@ pub fn build_linux_supervisor_session_handshake_authority(
 }
 
 fn provision_session_credential_if_missing(
-    store: &LinuxStationControlSecretStore,
+    store: &EphemeralStationControlSecretStore,
     scope: &WorkerScope,
     prepared: &PreparedWorkerInstance,
     artifact_id: &str,
