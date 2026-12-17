@@ -65,6 +65,7 @@ pub trait SupervisorSessionCredentialSource: Send + Sync {
         &self,
         scope: &WorkerScope,
         prepared: &PreparedWorkerInstance,
+        artifact_id: &str,
         runtime_epoch: u64,
         process_identity: &ProcessIdentity,
     ) -> Result<SupervisorSessionCredential, &'static str>;
@@ -129,6 +130,7 @@ fn validate_credential_scope(
     context: &SessionContext,
     scope: &WorkerScope,
     prepared: &PreparedWorkerInstance,
+    artifact_id: &str,
     runtime_epoch: u64,
     capability_digest: &[u8; 32],
 ) -> Result<(), &'static str> {
@@ -141,6 +143,7 @@ fn validate_credential_scope(
         || context.worker_id != scope.worker_id
         || context.driver_instance_id != scope.driver_instance_id
         || context.driver_instance_id != prepared.driver_instance_id
+        || context.artifact_id != artifact_id
         || context.generation != prepared.artifact_generation
         || context.epoch != runtime_epoch
         || capability_digest.iter().all(|byte| *byte == 0)
@@ -155,6 +158,7 @@ impl SessionHandshakeAuthority for SupervisorSessionHandshakeAuthority {
         &self,
         scope: &WorkerScope,
         prepared: &PreparedWorkerInstance,
+        artifact_id: &str,
         runtime_epoch: u64,
         process_identity: &ProcessIdentity,
     ) -> Result<RuntimeHandshakeAttestation, &'static str> {
@@ -175,11 +179,12 @@ impl SessionHandshakeAuthority for SupervisorSessionHandshakeAuthority {
 
         let mut credential =
             self.credentials
-                .resolve(scope, prepared, runtime_epoch, process_identity)?;
+                .resolve(scope, prepared, artifact_id, runtime_epoch, process_identity)?;
         validate_credential_scope(
             &credential.context,
             scope,
             prepared,
+            artifact_id,
             runtime_epoch,
             &credential.capability_digest,
         )?;
@@ -355,6 +360,7 @@ mod tests {
             &self,
             _: &WorkerScope,
             _: &PreparedWorkerInstance,
+            _: &str,
             _: u64,
             _: &ProcessIdentity,
         ) -> Result<SupervisorSessionCredential, &'static str> {
