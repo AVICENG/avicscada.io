@@ -875,6 +875,44 @@ function addBacnetScheduleImportView(managerNode,host,entry) {
     body.append(tr);
   }
   table.append(body);host.append(table);
+
+  const calendarMap=new Map();
+  for(const schedule of schedules) {
+    for(const calendar of schedule.calendars||[]) {
+      calendarMap.set(String(calendar.object_type)+":"+String(calendar.instance),calendar);
+    }
+  }
+  const calendarTitle=document.createElement("h3");
+  calendarTitle.className="section-title";
+  calendarTitle.textContent="Imported BACnet Calendars";
+  host.append(calendarTitle);
+  if(calendarMap.size===0) {
+    const empty=document.createElement("p");
+    empty.className="notice";
+    empty.textContent="Связанные Calendar объекты не возвращены этим Schedule.";
+    host.append(empty);
+  } else {
+    const calendarTable=document.createElement("table");
+    calendarTable.className="data-table";
+    const calendarHead=document.createElement("thead"),calendarHeader=document.createElement("tr");
+    for(const label of ["Object Type","Calendar Instance","Date_List Entries"]) {
+      const th=document.createElement("th");th.textContent=label;calendarHeader.append(th);
+    }
+    calendarHead.append(calendarHeader);calendarTable.append(calendarHead);
+    const calendarBody=document.createElement("tbody");
+    for(const calendar of calendarMap.values()) {
+      const tr=document.createElement("tr");
+      for(const value of [
+        calendar.object_type,
+        calendar.instance,
+        (calendar.entries||[]).map(entry=>JSON.stringify(entry)).join(" · ")
+      ]) {
+        const td=document.createElement("td");td.textContent=String(value??"—");tr.append(td);
+      }
+      calendarBody.append(tr);
+    }
+    calendarTable.append(calendarBody);host.append(calendarTable);
+  }
 }
 function addBacnetScheduleImportForm(managerNode,host,note) {
   const title=document.createElement("h3");
