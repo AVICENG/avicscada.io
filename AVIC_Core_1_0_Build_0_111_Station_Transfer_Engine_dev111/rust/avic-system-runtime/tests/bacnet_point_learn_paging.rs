@@ -357,6 +357,31 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
         Some(expected_count)
     );
 
+    let unpaged_response = json!({
+        "contract": HOST_CONTROL_CONTRACT,
+        "version": HOST_CONTROL_MUTATION_VERSION,
+        "request_id": "11111111-2222-4333-8444-555555555555",
+        "ok": true,
+        "result": {
+            "worker_id": worker_id.clone(),
+            "runtime_generation": 1,
+            "result": {
+                "stage": "object_list",
+                "complete": true,
+                "device_instance": DEVICE_INSTANCE,
+                "object_count": expected_count,
+                "objects": objects.clone(),
+                "object_names": names.clone(),
+                "object_properties": properties.clone()
+            }
+        }
+    });
+    let unpaged_host_response_size = serde_json::to_vec(&unpaged_response).unwrap().len();
+    assert!(
+        unpaged_host_response_size > HOST_RESPONSE_LIMIT,
+        "test fixture must reproduce the original single-response overflow: {unpaged_host_response_size} bytes"
+    );
+
     supervisor.stop(&worker_id).expect("stop C Worker cleanly");
     drop(supervisor);
     drop(registry);
@@ -366,6 +391,6 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
     fs::remove_dir_all(&state_dir).expect("remove protected test fixture");
     drop(simulator);
     eprintln!(
-        "BACnet paged Learn through Rust Supervisor + C Worker + simulator: PASS ({expected_count} objects, {pages} pages, max Host response {max_host_response} bytes)"
+        "BACnet paged Learn through Rust Supervisor + C Worker + simulator: PASS ({expected_count} objects, {pages} pages, max page {max_host_response} bytes, unpaged response {unpaged_host_response_size} bytes)"
     );
 }
