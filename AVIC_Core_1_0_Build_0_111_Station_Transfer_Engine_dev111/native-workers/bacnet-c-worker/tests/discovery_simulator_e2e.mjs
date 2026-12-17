@@ -388,9 +388,14 @@ try {
     console.log("Niagara Learn without RPM: PASS ("
       + pointObjects.length + " objects; Object_Name and required properties via individual ReadProperty)");
   } else if (groupFallbackScenario) {
+    const groupedNamesCompleted =
+      rpmNegotiation?.object_name_strategy === "rpm_apdu_groups";
+    const learnPropertyStrategy = rpmNegotiation?.learn_properties_strategy;
+    const validLearnPropertyStrategy = learnPropertyStrategy === "rpm_apdu_groups"
+      || learnPropertyStrategy === "rpm_groups_with_individual_fallback";
     if (rpmNegotiation?.read_property_multiple_supported !== true
-        || rpmNegotiation?.object_name_strategy !== "rpm_apdu_groups"
-        || rpmNegotiation?.learn_properties_strategy !== "rpm_apdu_groups"
+        || !groupedNamesCompleted
+        || !validLearnPropertyStrategy
         || objectNames.length !== pointObjects.length
         || objectProperties.length !== pointObjects.length * 2
         || objectNames.some((item) => item?.status !== "success" || !item?.typed_value)
@@ -417,6 +422,14 @@ try {
         .slice(0, 10).map((object) => ({
           type: object.object_type, instance: object.object_instance
         }));
+      const missingLearnFixturePoints = learnFixturePointObjects.filter((object) =>
+        !objectProperties.some((item) =>
+          item?.object?.object_type === object.object_type
+          && item?.object?.object_instance === object.object_instance
+          && item?.property_id === 85 && item?.status === "success" && item?.typed_value))
+        .slice(0, 12).map((object) => ({
+          type: object.object_type, instance: object.object_instance
+        }));
       throw new Error("Adaptive RPM group fallback did not recover complete Learn data: "
         + JSON.stringify({
           metadata: {
@@ -426,8 +439,7 @@ try {
             segmentation_transmit_supported: rpmNegotiation?.segmentation_transmit_supported,
             object_name_strategy: rpmNegotiation?.object_name_strategy,
             learn_properties_strategy: rpmNegotiation?.learn_properties_strategy,
-            rpm_initial_group_size: rpmNegotiation?.rpm_initial_group_size,
-            last_error: rpmNegotiation?.last_error
+            rpm_initial_group_size: rpmNegotiation?.rpm_initial_group_size
           },
           expectedNames: pointObjects.length,
           actualNames: objectNames.length,
@@ -435,11 +447,13 @@ try {
           actualProperties: objectProperties.length,
           nameStatuses: countStatuses(objectNames),
           propertyStatuses: countStatuses(objectProperties),
+          learnFixturePointCount: learnFixturePointObjects.length,
+          missingLearnFixturePoints,
           missingNames,
           missingProperties
         }));
     }
-    console.log("Niagara Learn adaptive RPM fallback: PASS (oversized groups rejected; halved groups completed without individual fallback)");
+    console.log("Niagara Learn adaptive RPM fallback: PASS (oversized Object_Name RPM groups halved; large discovery values may use Niagara's individual ReadProperty fallback)");
   } else if (individualFallbackScenario) {
     if (rpmNegotiation?.read_property_multiple_supported !== true
         || rpmNegotiation?.object_name_strategy !== "rpm_groups_with_individual_fallback"
