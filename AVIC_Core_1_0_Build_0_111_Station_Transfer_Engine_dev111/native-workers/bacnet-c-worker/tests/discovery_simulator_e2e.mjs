@@ -190,6 +190,16 @@ try {
         + JSON.stringify(response.payload));
     }
     const page = response.payload;
+    const recognizedStrategies = [
+      "rpm_single_unsegmented",
+      "rpm_apdu_groups",
+      "rpm_groups_with_individual_fallback",
+      "individual_read_property"
+    ];
+    if (!recognizedStrategies.includes(page?.object_name_strategy)
+        || !recognizedStrategies.includes(page?.learn_properties_strategy)) {
+      throw new Error("Object_List page exposed an unrecognized per-page ReadProperty strategy");
+    }
     const pageObjects = page?.objects;
     const pageNames = page?.object_names;
     const pageProperties = page?.object_properties;
@@ -227,9 +237,7 @@ try {
         "local_max_apdu",
         "negotiated_max_apdu",
         "rpm_initial_group_size",
-        "rpm_plan_mode",
-        "object_name_strategy",
-        "learn_properties_strategy"
+        "rpm_plan_mode"
       ]) {
         if (learnMetadata[key] !== page[key]) {
           throw new Error("Object_List page metadata changed between pages: " + key);
