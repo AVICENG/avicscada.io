@@ -1370,16 +1370,23 @@ mod tests {
             quality_semantics: QualitySemantics::ReportedBySource,
             bacnet_proxy: Some(proxy.clone()),
         };
-        assert!(physical_candidate_binding_matches_protocol("bacnet", &candidate));
+        assert!(physical_candidate_binding_matches_protocol(
+            "bacnet", &candidate
+        ));
 
         candidate.source_binding.push_str("/array/0");
-        assert!(!physical_candidate_binding_matches_protocol("bacnet", &candidate));
+        assert!(!physical_candidate_binding_matches_protocol(
+            "bacnet", &candidate
+        ));
         candidate.source_binding = "bacnet://device/1001/object/0:7/property/85".into();
         candidate.bacnet_proxy = None;
         assert!(!physical_candidate_binding_matches_protocol("bacnet", &candidate));
 
         candidate.bacnet_proxy = Some(proxy);
-        assert!(!physical_candidate_binding_matches_protocol("modbus_tcp", &candidate));
+        assert!(!physical_candidate_binding_matches_protocol(
+            "modbus_tcp",
+            &candidate
+        ));
     }
 
     #[test]
