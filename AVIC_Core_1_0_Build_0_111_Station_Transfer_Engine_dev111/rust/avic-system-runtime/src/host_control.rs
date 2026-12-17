@@ -5916,13 +5916,19 @@ pub(crate) mod provisioning_fault_injection_tests {
         let (mut attestation, scope, prepared) = attestation_fixture();
         attestation.descriptor.epoch = 0;
         assert_eq!(
-            attestation.validate_against(&scope, &prepared, 0),
+            attestation.validate_against(&scope, &prepared, 0, "artifact-fi"),
             Err("handshake_attestation_descriptor_mismatch")
         );
 
         let (attestation, scope, prepared) = attestation_fixture();
         assert_eq!(
-            attestation.validate_against(&scope, &prepared, 10),
+            attestation.validate_against(&scope, &prepared, 10, "artifact-fi"),
+            Err("handshake_attestation_descriptor_mismatch")
+        );
+
+        let (attestation, scope, prepared) = attestation_fixture();
+        assert_eq!(
+            attestation.validate_against(&scope, &prepared, 9, "different-artifact"),
             Err("handshake_attestation_descriptor_mismatch")
         );
     }
@@ -5946,7 +5952,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             verified_session: crate::session_auth::VerifiedSession::for_test(wrong_station.clone()),
         };
         assert_eq!(
-            station_attestation.validate_against(&scope, &prepared, 9),
+            station_attestation.validate_against(&scope, &prepared, 9, "artifact-fi"),
             Err("handshake_attestation_context_mismatch")
         );
 
@@ -5957,7 +5963,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             verified_session: crate::session_auth::VerifiedSession::for_test(wrong_station.clone()),
         };
         assert_eq!(
-            worker_attestation.validate_against(&scope, &prepared, 9),
+            worker_attestation.validate_against(&scope, &prepared, 9, "artifact-fi"),
             Err("handshake_attestation_context_mismatch")
         );
 
@@ -5968,7 +5974,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             verified_session: crate::session_auth::VerifiedSession::for_test(wrong_station),
         };
         assert_eq!(
-            generation_attestation.validate_against(&scope, &prepared, 9),
+            generation_attestation.validate_against(&scope, &prepared, 9, "artifact-fi"),
             Err("handshake_attestation_context_mismatch")
         );
     }
@@ -5985,7 +5991,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             verified_session: crate::session_auth::VerifiedSession::for_test(context.clone()),
         };
         assert_eq!(
-            station_attestation.validate_against(&scope, &prepared, 9),
+            station_attestation.validate_against(&scope, &prepared, 9, "artifact-fi"),
             Err("handshake_attestation_descriptor_mismatch")
         );
 
@@ -5996,7 +6002,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             verified_session: crate::session_auth::VerifiedSession::for_test(context.clone()),
         };
         assert_eq!(
-            worker_attestation.validate_against(&scope, &prepared, 9),
+            worker_attestation.validate_against(&scope, &prepared, 9, "artifact-fi"),
             Err("handshake_attestation_descriptor_mismatch")
         );
 
@@ -6007,7 +6013,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             verified_session: crate::session_auth::VerifiedSession::for_test(context),
         };
         assert_eq!(
-            generation_attestation.validate_against(&scope, &prepared, 9),
+            generation_attestation.validate_against(&scope, &prepared, 9, "artifact-fi"),
             Err("handshake_attestation_descriptor_mismatch")
         );
     }
