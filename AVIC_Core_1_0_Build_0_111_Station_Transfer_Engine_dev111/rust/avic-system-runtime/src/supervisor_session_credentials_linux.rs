@@ -12,9 +12,8 @@ use crate::ipc::WorkerScope;
 use crate::station_control_handshake::StationControlSecretStore;
 use crate::station_control_secret_store_linux::LinuxStationControlSecretStore;
 use crate::supervisor_session_authority::{
-    LiveWorkerIdentityVerifier, SupervisorProcessIdentityVerifier,
-    SupervisorSessionCredential, SupervisorSessionCredentialSource,
-    SupervisorSessionHandshakeAuthority,
+    LiveWorkerIdentityVerifier, SupervisorProcessIdentityVerifier, SupervisorSessionCredential,
+    SupervisorSessionCredentialSource, SupervisorSessionHandshakeAuthority,
 };
 use crate::supervisor_station_transport_linux::{
     LinuxStationRuntimeTransportConfig, LinuxStationRuntimeTransportConnector,
