@@ -193,7 +193,7 @@ pub struct BacnetProxyExt {
     pub object_type: u32,
     pub object_instance: u32,
     pub property_id: u32,
-    /// None means BACNET_ARRAY_ALL; Some(0) is the array-length element.
+    /// None means BACNET_ARRAY_ALL; Some(0) is the array length, not a point ELEMENT.
     pub array_index: Option<u32>,
     /// BACnet command priority, 1..=16. Default for SCADA writes is 16.
     pub write_priority: u8,
@@ -205,7 +205,7 @@ impl BacnetProxyExt {
             && self.object_type < 64
             && self.object_instance <= 4_194_302
             && self.property_id <= 4_194_303
-            && self.array_index.is_none_or(|index| index <= 4_194_303)
+            && self.array_index.is_none_or(|index| (1..=4_194_303).contains(&index))
             && (1..=16).contains(&self.write_priority)
     }
 
@@ -1067,6 +1067,17 @@ mod tests {
             .write_priority = 17;
         assert_eq!(
             validate_station_document(&document),
+            Err(StationModelError::InvalidBacnetProxyExt("point-a".into()))
+        );
+
+        let mut array_length_document = fixture();
+        array_length_document.stations[0].points[0]
+            .bacnet_proxy
+            .as_mut()
+            .unwrap()
+            .array_index = Some(0);
+        assert_eq!(
+            validate_station_document(&array_length_document),
             Err(StationModelError::InvalidBacnetProxyExt("point-a".into()))
         );
 
