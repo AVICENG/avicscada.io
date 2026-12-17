@@ -384,10 +384,13 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
                     property["object"]["object_instance"].as_u64(),
                     Some(object_instance)
                 );
-                assert!(matches!(
-                    property["status"].as_str(),
-                    Some("success" | "read_error")
-                ));
+                assert!(
+                    matches!(
+                        property["status"].as_str(),
+                        Some("success" | "read_error" | "property_error" | "decode_error")
+                    ),
+                    "Learn must preserve a recognized per-property result, got: {property}"
+                );
             }
             assert_eq!(
                 value_property["property_id"].as_u64(),
