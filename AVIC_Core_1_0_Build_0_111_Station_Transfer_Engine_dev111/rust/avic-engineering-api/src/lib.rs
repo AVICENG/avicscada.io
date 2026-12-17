@@ -2004,8 +2004,13 @@ async fn import_bacnet_schedule(
             .and_then(serde_json::Value::as_array)
             .ok_or(ApiError::Unavailable)?;
         if !learned_objects.iter().any(|object| {
-            object.get("object_type").and_then(serde_json::Value::as_u64) == Some(17)
-                && object.get("object_instance").and_then(serde_json::Value::as_u64)
+            object
+                .get("object_type")
+                .and_then(serde_json::Value::as_u64)
+                == Some(17)
+                && object
+                    .get("object_instance")
+                    .and_then(serde_json::Value::as_u64)
                     == Some(u64::from(request.object_instance))
         }) {
             return Err(ApiError::Conflict);
