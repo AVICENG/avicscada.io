@@ -4560,6 +4560,7 @@ mod tests {
             let (first_sequence, first_second, more_items, includes_last_item) = match page {
                 1 => (10u32, 10u32, true, false),
                 2 => (12u32, 12u32, false, true),
+                3 => (14u32, 14u32, false, true),
                 _ => {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
@@ -4629,7 +4630,7 @@ mod tests {
                 }),
             )
             .unwrap();
-        let (app, _root) = fixture_router_with_protocol(supervisors, "bacnet");
+        let (app, root) = fixture_router_with_protocol(supervisors, "bacnet");
         let principal = EngineeringPrincipal::new_scoped(
             "history-engineer",
             [DRIVER_CONFIGURE_SCOPE.to_owned()],
@@ -4685,24 +4686,101 @@ mod tests {
         assert_eq!(result["archive"]["appended_records"], 4);
         assert_eq!(result["archive"]["total_records"], 4);
 
+        {
+            let requests = requests.lock().unwrap();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(
+                requests[0]["payload"]["first_sequence"], 1,
+                "first RR_BY_TIME request keeps the caller's initial cursor"
+            );
+            assert_eq!(
+                requests[0]["payload"]["reference_time"],
+                initial_reference_time
+            );
+            assert_eq!(requests[1]["payload"]["first_sequence"], 12);
+            assert_eq!(
+                requests[1]["payload"]["reference_time"],
+                serde_json::json!({
+                    "year": 2026, "month": 12, "day": 16,
+                    "hour": 8, "minute": 0, "second": 11, "hundredths": 0
+                }),
+                "continuation must anchor to the last timestamp returned by page one"
+            );
+        }
+
+        // Recreate the API router and archive handle. With no caller-supplied
+        // reference time, RR_BY_TIME must resume from the durable last record.
+        let registry = standard_logic_block_registry().unwrap();
+        let store = TransactionalEngineeringStore::open(root.path()).unwrap();
+        let restarted_supervisors = SupervisorWorkerRegistry::new();
+        restarted_supervisors
+            .register(
+                SupervisorStationKey {
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    station_id: "station-a".into(),
+                },
+                "host-a",
+                std::sync::Arc::new(FakeBacnetTimeHistoryHostClient {
+                    requests: requests.clone(),
+                }),
+            )
+            .unwrap();
+        let restarted = router_with_transactional_store_and_supervisor_registry(
+            store,
+            registry,
+            RuntimeStationRegistry::new(),
+            restarted_supervisors,
+        );
+        let resumed_body = serde_json::json!({
+            "device_instance": 1234,
+            "object_type": 20,
+            "object_instance": 7,
+            "first_sequence": 1,
+            "count": 2,
+            "range_mode": "time"
+        });
+        let response = restarted
+            .layer(Extension(EngineeringPrincipal::new_scoped(
+                "history-engineer",
+                [DRIVER_CONFIGURE_SCOPE.to_owned()],
+                ["host-a".to_owned()],
+                ["site-a".to_owned()],
+                [("site-a".to_owned(), "station-a".to_owned())],
+            )))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-bacnet/history/read-range")
+                    .header("content-type", "application/json")
+                    .body(Body::from(resumed_body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let resumed_status = response.status();
+        let resumed_payload = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(
+            resumed_status,
+            StatusCode::OK,
+            "RR_BY_TIME resumed import response: {}",
+            String::from_utf8_lossy(&resumed_payload)
+        );
+        let resumed: serde_json::Value = serde_json::from_slice(&resumed_payload).unwrap();
+        assert_eq!(resumed["history_import"]["pages_read"], 1);
+        assert_eq!(resumed["history_import"]["next_first_sequence"], 16);
+        assert_eq!(resumed["archive"]["appended_records"], 2);
+        assert_eq!(resumed["archive"]["total_records"], 6);
         let requests = requests.lock().unwrap();
-        assert_eq!(requests.len(), 2);
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[2]["payload"]["first_sequence"], 14);
         assert_eq!(
-            requests[0]["payload"]["first_sequence"], 1,
-            "first RR_BY_TIME request keeps the caller's initial cursor"
-        );
-        assert_eq!(
-            requests[0]["payload"]["reference_time"],
-            initial_reference_time
-        );
-        assert_eq!(requests[1]["payload"]["first_sequence"], 12);
-        assert_eq!(
-            requests[1]["payload"]["reference_time"],
+            requests[2]["payload"]["reference_time"],
             serde_json::json!({
                 "year": 2026, "month": 12, "day": 16,
-                "hour": 8, "minute": 0, "second": 11, "hundredths": 0
+                "hour": 8, "minute": 0, "second": 13, "hundredths": 0
             }),
-            "continuation must anchor to the last timestamp returned by page one"
+            "restart must resume from the archive's last timestamp"
         );
     }
 
