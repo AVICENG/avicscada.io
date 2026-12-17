@@ -2226,8 +2226,8 @@ fn run_bacnet_point_worker_command(
             });
             if payload.get("complete").and_then(Value::as_bool) != Some(true)
                 || !page_is_valid
-                || names.is_none_or(|items| items.len() > 40)
-                || properties.is_none_or(|items| items.len() > 80)
+                || names.is_none_or(|items| items.len() != rows.len())
+                || properties.is_none_or(|items| items.len() != rows.len() * 2)
             {
                 return Err("bacnet_point_learn_result_invalid");
             }
