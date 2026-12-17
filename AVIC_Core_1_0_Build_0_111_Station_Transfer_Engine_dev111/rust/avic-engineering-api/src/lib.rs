@@ -4665,9 +4665,7 @@ mod tests {
                 request.get("operation").and_then(serde_json::Value::as_str)
                     == Some("read_bacnet_history")
             })
-            .filter_map(|request| {
-                request.get("payload")?.get("first_sequence")?.as_u64()
-            })
+            .filter_map(|request| request.get("payload")?.get("first_sequence")?.as_u64())
             .collect::<Vec<_>>();
         assert_eq!(
             history_cursors,
