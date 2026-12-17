@@ -1951,7 +1951,6 @@ where
 
 // Keep the full scoped IPC contract explicit at this trust boundary: each
 // identifier and expected response kind is independently validated below.
-#[allow(clippy::too_many_arguments)]
 fn bacnet_worker_command_timeout(worker_payload: &Value) -> Duration {
     const MINIMUM_COMMAND_TIMEOUT_MS: u64 = 17_000;
     const WORKER_TIMEOUT_GRACE_MS: u64 = 5_000;
@@ -1966,6 +1965,7 @@ fn bacnet_worker_command_timeout(worker_payload: &Value) -> Duration {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_bacnet_point_worker_command(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
