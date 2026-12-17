@@ -12,6 +12,7 @@ use crate::host_control::{
     SessionHandshakeAuthority,
 };
 use crate::ipc::WorkerScope;
+use crate::session_auth::SessionContext;
 use crate::station_artifact_resolver::TrustStoreConfig;
 use crate::station_control_handshake::StationControlSecretStore;
 use crate::station_control_secret_store_linux::LinuxStationControlSecretStore;
@@ -155,6 +156,69 @@ pub fn build_linux_supervisor_session_handshake_authority(
     Ok(Arc::new(authority))
 }
 
+fn provision_session_credential_if_missing(
+    store: &LinuxStationControlSecretStore,
+    scope: &WorkerScope,
+    prepared: &PreparedWorkerInstance,
+    artifact_id: &str,
+    runtime_epoch: u64,
+    key_id: &str,
+) -> Result<(), &'static str> {
+    let mut session_nonce = [0u8; 16];
+    getrandom::getrandom(&mut session_nonce)
+        .map_err(|_| "supervisor_credential_random_generation_failed")?;
+    let session_id = format!("sctl-{}", encode_hex(&session_nonce));
+    session_nonce.zeroize();
+
+    let identity = &prepared.spec.expected_identity;
+    let capability_material = serde_json::to_vec(&(
+        &identity.worker_id,
+        &identity.driver_id,
+        &identity.package_version,
+        &identity.package_sha256,
+        &identity.executable_sha256,
+        &identity.ipc_contract_version,
+        &identity.capabilities,
+    ))
+    .map_err(|_| "supervisor_credential_capability_digest_failed")?;
+    let capability_digest: [u8; 32] = Sha256::digest(capability_material).into();
+    if capability_digest.iter().all(|byte| *byte == 0) {
+        return Err("supervisor_credential_capability_digest_invalid");
+    }
+
+    let context = SessionContext {
+        station_id: scope.station_id.clone(),
+        worker_id: scope.worker_id.clone(),
+        driver_instance_id: scope.driver_instance_id.clone(),
+        artifact_id: artifact_id.to_owned(),
+        generation: prepared.artifact_generation,
+        epoch: runtime_epoch,
+        session_id,
+        // The Supervisor process epoch is monotonically allocated and persisted
+        // per Worker. Use it as the first control revision of this exact session.
+        control_revision: runtime_epoch,
+        protocol_version: 1,
+    };
+    let mut secret = vec![0u8; 32];
+    getrandom::getrandom(&mut secret)
+        .map_err(|_| "supervisor_credential_random_generation_failed")?;
+    match store.provision(key_id, context, capability_digest, secret) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(_) => Err("supervisor_credential_provision_failed"),
+    }
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        encoded.push(HEX[(byte >> 4) as usize] as char);
+        encoded.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    encoded
+}
+
 impl SupervisorSessionCredentialSource for LinuxSupervisorSessionCredentialSource {
     fn resolve(
         &self,
@@ -181,6 +245,20 @@ impl SupervisorSessionCredentialSource for LinuxSupervisorSessionCredentialSourc
             prepared.artifact_generation,
             runtime_epoch,
         )?;
+        match self.store.load(&key_id) {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                provision_session_credential_if_missing(
+                    &self.store,
+                    scope,
+                    prepared,
+                    artifact_id,
+                    runtime_epoch,
+                    &key_id,
+                )?;
+            }
+            Err(_) => return Err("supervisor_credential_store_unavailable"),
+        }
         let stored = self
             .store
             .load(&key_id)
@@ -281,6 +359,42 @@ mod tests {
     }
 
     #[test]
+    fn provisions_missing_runtime_shared_credential_and_reuses_exact_session() {
+        let (scope, prepared, _) = fixture();
+        let root = temporary_root();
+        let store = Arc::new(
+            LinuxStationControlSecretStore::open(&root, unsafe { libc::geteuid() }).unwrap(),
+        );
+        let source = LinuxSupervisorSessionCredentialSource::new(Arc::clone(&store));
+        let identity = ProcessIdentity {
+            pid: 1,
+            start_token: 1,
+            executable_sha256: prepared.spec.expected_executable_sha256.clone(),
+        };
+        let first = source
+            .resolve(&scope, &prepared, "artifact-credential", 21, &identity)
+            .unwrap();
+        assert_eq!(first.context.generation, prepared.artifact_generation);
+        assert_eq!(first.context.epoch, 21);
+        assert_eq!(first.context.control_revision, 21);
+        assert_eq!(first.context.protocol_version, 1);
+        assert!(first.context.session_id.starts_with("sctl-"));
+        assert!(first.capability_digest.iter().any(|byte| *byte != 0));
+
+        let second = source
+            .resolve(&scope, &prepared, "artifact-credential", 21, &identity)
+            .unwrap();
+        assert_eq!(second.key_id, first.key_id);
+        assert_eq!(second.context, first.context);
+        assert_eq!(second.capability_digest, first.capability_digest);
+
+        drop(first);
+        drop(second);
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn resolves_only_exact_artifact_worker_generation_and_runtime_epoch() {
         let (scope, prepared, context) = fixture();
         let root = temporary_root();
@@ -315,7 +429,7 @@ mod tests {
         assert_eq!(credential.key_id, key_id);
         assert_eq!(credential.context, context);
         assert_eq!(credential.capability_digest, [0xA5; 32]);
-        assert!(source
+        let other_artifact = source
             .resolve(
                 &scope,
                 &prepared,
@@ -323,7 +437,10 @@ mod tests {
                 context.epoch,
                 &identity,
             )
-            .is_err());
+            .unwrap();
+        assert_ne!(other_artifact.key_id, key_id);
+        assert_eq!(other_artifact.context.artifact_id, "another-artifact");
+        assert_ne!(other_artifact.context.session_id, credential.context.session_id);
         drop(credential);
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
