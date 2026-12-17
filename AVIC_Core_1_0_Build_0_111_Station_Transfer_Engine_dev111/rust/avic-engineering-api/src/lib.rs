@@ -1959,6 +1959,49 @@ async fn import_bacnet_schedule(
                 "Schedule Import is available only for BACnet drivers",
             ));
         }
+
+        // Match Niagara's manager contract: an Import can only target a
+        // Schedule returned by a fresh, complete Device.Object_List Learn.
+        let learned = request_supervisor_bacnet_point_command(
+            client.clone(),
+            installation_id.clone(),
+            project_id.clone(),
+            station_id.clone(),
+            driver_id.clone(),
+            format!("{request_id}-object-list"),
+            "learn_bacnet_points",
+            serde_json::json!({
+                "device_instance": request.device_instance,
+                "timeout_ms": 10000
+            }),
+        )?;
+        let learned_result = learned
+            .get("result")
+            .and_then(serde_json::Value::as_object)
+            .ok_or(ApiError::Unavailable)?;
+        if learned_result
+            .get("complete")
+            .and_then(serde_json::Value::as_bool)
+            != Some(true)
+            || learned_result
+                .get("device_instance")
+                .and_then(serde_json::Value::as_u64)
+                != Some(u64::from(request.device_instance))
+        {
+            return Err(ApiError::Conflict);
+        }
+        let learned_objects = learned_result
+            .get("objects")
+            .and_then(serde_json::Value::as_array)
+            .ok_or(ApiError::Unavailable)?;
+        if !learned_objects.iter().any(|object| {
+            object.get("object_type").and_then(serde_json::Value::as_u64) == Some(17)
+                && object.get("object_instance").and_then(serde_json::Value::as_u64)
+                    == Some(u64::from(request.object_instance))
+        }) {
+            return Err(ApiError::Conflict);
+        }
+
         let worker = request_supervisor_bacnet_point_command(
             client,
             installation_id,
