@@ -1515,6 +1515,8 @@ async fn learn_bacnet_points(
     let client = supervisor_entry.client;
     let installation_id = supervisor_entry.installation_id;
     let request_id = next_supervisor_request_id();
+    let transaction_id = format!("schedule-import-{request_id}");
+    let actor = principal.subject.clone();
     let store = command.store.clone();
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
@@ -1934,13 +1936,26 @@ async fn import_bacnet_schedule(
         // API exposes an imported Schedule to Workbench clients.
         let schedule = BacnetScheduleImportSnapshot::from_worker_value(imported)
             .map_err(|_| ApiError::Unavailable)?;
+        let persisted = store
+            .persist_bacnet_schedule_import(
+                &transaction_id,
+                &project_id,
+                &application_id,
+                &station_id,
+                &driver_id,
+                &actor,
+                schedule.clone(),
+                &registry,
+            )
+            .map_err(|_| ApiError::Unavailable)?;
         Ok::<_, ApiError>(serde_json::json!({
             "project_id": project_id,
             "application_id": application_id,
             "station_id": station_id,
             "driver_id": driver_id,
             "worker": worker,
-            "schedule": schedule
+            "schedule": schedule,
+            "configuration_generation": persisted.transaction_id
         }))
     });
     match time::timeout(Duration::from_secs(560), task).await {
