@@ -1991,6 +1991,33 @@ fn bacnet_worker_command_timeout(worker_payload: &Value) -> Duration {
     )
 }
 
+fn bacnet_learn_primary_value_property_id(object_type: u64) -> u64 {
+    match object_type {
+        8 => 112,
+        9 => 36,
+        10 => 42,
+        15 => 17,
+        16 => 92,
+        18 => 125,
+        20 | 25 | 27 => 141,
+        29 => 208,
+        _ => 85,
+    }
+}
+
+fn bacnet_learn_property_record_matches(
+    record: &Value,
+    object: &Value,
+    expected_property_id: u64,
+) -> bool {
+    record.get("object") == Some(object)
+        && record.get("property_id").and_then(Value::as_u64) == Some(expected_property_id)
+        && matches!(
+            record.get("status").and_then(Value::as_str),
+            Some("success" | "read_error")
+        )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_bacnet_point_worker_command(
     supervisor: &mut crate::WorkerSupervisor,
@@ -2221,13 +2248,37 @@ fn run_bacnet_point_worker_command(
                         && rows.iter().enumerate().all(|(index, row)| {
                             row.get("array_index").and_then(Value::as_u64)
                                 == Some(offset + index as u64 + 1)
+                                && row.get("object_type").and_then(Value::as_u64).is_some()
+                                && row.get("object_instance").and_then(Value::as_u64).is_some()
                         })
                 })
             });
+            let names_are_bound_to_objects = names.is_some_and(|items| {
+                items.len() == rows.len()
+                    && rows.iter().zip(items).all(|(object, name)| {
+                        bacnet_learn_property_record_matches(name, object, 77)
+                    })
+            });
+            let properties_are_bound_to_objects = properties.is_some_and(|items| {
+                items.len() == rows.len() * 2
+                    && rows.iter().enumerate().all(|(index, object)| {
+                        let Some(object_type) = object.get("object_type").and_then(Value::as_u64)
+                        else {
+                            return false;
+                        };
+                        let value_property = &items[index * 2];
+                        let description_property = &items[index * 2 + 1];
+                        bacnet_learn_property_record_matches(
+                            value_property,
+                            object,
+                            bacnet_learn_primary_value_property_id(object_type),
+                        ) && bacnet_learn_property_record_matches(description_property, object, 28)
+                    })
+            });
             if payload.get("complete").and_then(Value::as_bool) != Some(true)
                 || !page_is_valid
-                || names.is_none_or(|items| items.len() != rows.len())
-                || properties.is_none_or(|items| items.len() != rows.len() * 2)
+                || !names_are_bound_to_objects
+                || !properties_are_bound_to_objects
             {
                 return Err("bacnet_point_learn_result_invalid");
             }
