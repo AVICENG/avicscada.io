@@ -2019,8 +2019,7 @@ fn bacnet_learn_property_record_matches(
     object_identity_matches
         && record.get("property_id").and_then(Value::as_u64) == Some(expected_property_id)
         && matches!(status, Some("success" | "read_error"))
-        && (status == Some("read_error")
-            || record.get("typed_value").is_some_and(Value::is_object))
+        && (status == Some("read_error") || record.get("typed_value").is_some_and(Value::is_object))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -7845,21 +7844,33 @@ mod bacnet_mstp_serial_manifest_tests {
             "status": "success",
             "typed_value": {"type": "string", "value": "AVIC Learn 000"}
         });
-        assert!(bacnet_learn_property_record_matches(&name, &object, 77));
+        assert!(bacnet_learn_property_record_matches(
+            &name,
+            &object,
+            77
+        ));
         let missing_typed_value = serde_json::json!({
             "object": object,
             "property_id": 77,
             "array_index": 0,
             "status": "success"
         });
-        assert!(!bacnet_learn_property_record_matches(&missing_typed_value, &object, 77));
+        assert!(!bacnet_learn_property_record_matches(
+            &missing_typed_value,
+            &object,
+            77
+        ));
         let read_error_without_value = serde_json::json!({
             "object": object,
             "property_id": 77,
             "array_index": 0,
             "status": "read_error"
         });
-        assert!(bacnet_learn_property_record_matches(&read_error_without_value, &object, 77));
+        assert!(bacnet_learn_property_record_matches(
+            &read_error_without_value,
+            &object,
+            77
+        ));
 
         let wrong_object = serde_json::json!({
             "array_index": 1,
@@ -7872,7 +7883,11 @@ mod bacnet_mstp_serial_manifest_tests {
             "array_index": 0,
             "status": "success"
         });
-        assert!(!bacnet_learn_property_record_matches(&cross_bound_name, &object, 77));
+        assert!(!bacnet_learn_property_record_matches(
+            &cross_bound_name,
+            &object,
+            77
+        ));
 
         let wrong_property = serde_json::json!({
             "object": object,
@@ -7880,7 +7895,11 @@ mod bacnet_mstp_serial_manifest_tests {
             "array_index": 0,
             "status": "success"
         });
-        assert!(!bacnet_learn_property_record_matches(&wrong_property, &object, 77));
+        assert!(!bacnet_learn_property_record_matches(
+            &wrong_property,
+            &object,
+            77
+        ));
         assert_eq!(bacnet_learn_primary_value_property_id(0), 85);
         assert_eq!(bacnet_learn_primary_value_property_id(8), 112);
         assert_eq!(bacnet_learn_primary_value_property_id(9), 36);
@@ -7893,5 +7912,4 @@ mod bacnet_mstp_serial_manifest_tests {
         assert_eq!(bacnet_learn_primary_value_property_id(27), 141);
         assert_eq!(bacnet_learn_primary_value_property_id(29), 208);
     }
-
 }
