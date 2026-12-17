@@ -3698,6 +3698,7 @@ mod tests {
     #[cfg(unix)]
     struct FakeBacnetHistoryImportHostClient {
         requests: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+        total_record_count: std::sync::Arc<std::sync::atomic::AtomicU64>,
     }
 
     #[cfg(unix)]
@@ -3728,10 +3729,13 @@ mod tests {
                             "unexpected property",
                         ));
                     }
+                    let total = self.total_record_count.load(
+                        std::sync::atomic::Ordering::SeqCst,
+                    );
                     serde_json::json!({
                         "property_id": property_id,
                         "array_index": u32::MAX,
-                        "typed_value": {"value_type": "unsigned", "value": 2}
+                        "typed_value": {"value_type": "unsigned", "value": total}
                     })
                 }
                 "read_bacnet_history" => {
@@ -3741,7 +3745,7 @@ mod tests {
                         .ok_or_else(|| {
                             io::Error::new(io::ErrorKind::InvalidData, "missing cursor")
                         })?;
-                    if first_sequence != 1 {
+                    if first_sequence != 1 && first_sequence != 3 {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidData,
                             "unexpected history cursor",
@@ -3753,20 +3757,21 @@ mod tests {
                             "hour": 8, "minute": 0, "second": second, "hundredths": 0
                         })
                     };
+                    let first = first_sequence as u32;
                     serde_json::json!({
                         "object_type": 20,
                         "object_instance": 7,
-                        "first_sequence": 1,
+                        "first_sequence": first,
                         "item_count": 2,
                         "records": [
                             {
-                                "sequence": 1, "datum_tag":  0,
-                                "status_flags": 0, "timestamp": timestamp(1),
+                                "sequence": first, "datum_tag": 0,
+                                "status_flags": 0, "timestamp": timestamp(first),
                                 "value": {"value_type": "real", "value": 21.5}
                             },
                             {
-                                "sequence": 2, "datum_tag": 0,
-                                "status_flags": 0, "timestamp": timestamp(2),
+                                "sequence": first + 1, "datum_tag": 0,
+                                "status_flags": 0, "timestamp": timestamp(first + 1),
                                 "value": {"value_type": "real", "value": 21.6}
                             }
                         ],
@@ -3804,6 +3809,7 @@ mod tests {
     #[tokio::test]
     async fn bacnet_history_import_api_recovers_archive_and_resumes_after_router_restart() {
         let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let total_record_count = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(2));
         let supervisors = SupervisorWorkerRegistry::new();
         supervisors
             .register(
@@ -3815,6 +3821,7 @@ mod tests {
                 "host-a",
                 std::sync::Arc::new(FakeBacnetHistoryImportHostClient {
                     requests: requests.clone(),
+                    total_record_count: total_record_count.clone(),
                 }),
             )
             .unwrap();
@@ -3864,6 +3871,11 @@ mod tests {
         assert_eq!(first["archive"]["total_records"], 2);
         assert_eq!(first["archive"]["runtime_generation"], 41);
         assert_eq!(first["history_import"]["pages_read"], 1);
+        assert_eq!(first["history_import"]["next_first_sequence"], 3);
+
+        // Simulate the remote TrendLog advancing while the Station is offline.
+        // The restarted importer must continue at sequence 3, not replay 1..2.
+        total_record_count.store(4, std::sync::atomic::Ordering::SeqCst);
 
         // Recreate the API composition root and reopen the same durable store.
         // This exercises archive recovery rather than reusing the first handle.
@@ -3880,6 +3892,7 @@ mod tests {
                 "host-a",
                 std::sync::Arc::new(FakeBacnetHistoryImportHostClient {
                     requests: requests.clone(),
+                    total_record_count: total_record_count.clone(),
                 }),
             )
             .unwrap();
@@ -3905,9 +3918,10 @@ mod tests {
         let resumed: serde_json::Value =
             serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
                 .unwrap();
-        assert_eq!(resumed["history_import"]["no_new_records"], true);
-        assert_eq!(resumed["archive"]["total_records"], 2);
-        let history_requests = requests
+        assert_eq!(resumed["archive"]["appended_records"], 2);
+        assert_eq!(resumed["archive"]["total_records"], 4);
+        assert_eq!(resumed["history_import"]["next_first_sequence"], 5);
+        let history_cursors = requests
             .lock()
             .unwrap()
             .iter()
@@ -3915,10 +3929,14 @@ mod tests {
                 request.get("operation").and_then(serde_json::Value::as_str)
                     == Some("read_bacnet_history")
             })
-            .count();
+            .filter_map(|request| {
+                request.get("payload")?.get("first_sequence")?.as_u64()
+            })
+            .collect::<Vec<_>>();
         assert_eq!(
-            history_requests, 1,
-            "restart must resume from the durable cursor"
+            history_cursors,
+            vec![1, 3],
+            "restart must resume at the next durable sequence without replay"
         );
     }
 
