@@ -1198,7 +1198,6 @@ static json_t *read_object_names(
             }
             json_decref(group);
         }
-        unsigned completed_first = offset;
         offset += current;
         group_size = adaptive_rpm_group_size(
             negotiated, current, 1);
@@ -1310,7 +1309,6 @@ static json_t *read_learn_discovery_properties(
             }
             break;
         }
-        unsigned completed_first = offset;
         if (group) {
             for (size_t i = 0; i < json_array_size(group); ++i) {
                 if (json_array_append(values, json_array_get(group, i)) != 0) {
