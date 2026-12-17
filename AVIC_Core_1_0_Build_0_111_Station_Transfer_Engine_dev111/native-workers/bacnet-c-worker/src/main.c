@@ -805,6 +805,8 @@ static void learn_discovery_property_ids(uint32_t object_type, uint32_t ids[2])
     ids[1] = 28u;
 }
 
+/* Niagara response-aware next-group sizing: APDU budget divided by the
+ * larger of the largest property payload and 3x average object payload. */
 static unsigned adaptive_rpm_group_size(
     unsigned negotiated_max_apdu, int object_name_only)
 {
