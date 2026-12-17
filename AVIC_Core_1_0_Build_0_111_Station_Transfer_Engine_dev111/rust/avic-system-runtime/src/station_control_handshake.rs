@@ -86,6 +86,7 @@ impl StoredStationControlCredential {
         &self.expected_context
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn into_parts(mut self) -> (String, SessionContext, [u8; 32], Vec<u8>) {
         let capability_digest = std::mem::take(&mut self.capability_digest);
         (
