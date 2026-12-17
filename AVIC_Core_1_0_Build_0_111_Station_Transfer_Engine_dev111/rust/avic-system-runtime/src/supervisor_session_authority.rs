@@ -76,6 +76,34 @@ pub trait SupervisorSessionCredentialSource: Send + Sync {
     }
 }
 
+struct SessionCredentialRevocationGuard<'a> {
+    source: &'a dyn SupervisorSessionCredentialSource,
+    key_id: String,
+    retain: bool,
+}
+
+impl<'a> SessionCredentialRevocationGuard<'a> {
+    fn new(source: &'a dyn SupervisorSessionCredentialSource, key_id: String) -> Self {
+        Self {
+            source,
+            key_id,
+            retain: false,
+        }
+    }
+
+    fn retain(&mut self) {
+        self.retain = true;
+    }
+}
+
+impl Drop for SessionCredentialRevocationGuard<'_> {
+    fn drop(&mut self) {
+        if !self.retain {
+            let _ = self.source.revoke(&self.key_id);
+        }
+    }
+}
+
 /// Verifies that the measured process identity still refers to the live Worker
 /// represented by this prepared instance. Implementations must query the OS
 /// process handle/token, not trust PID alone.
@@ -224,6 +252,10 @@ impl SessionHandshakeAuthority for SupervisorSessionHandshakeAuthority {
             runtime_epoch,
             process_identity,
         )?;
+        let mut credential_guard = SessionCredentialRevocationGuard::new(
+            self.credentials.as_ref(),
+            credential.key_id.clone(),
+        );
         validate_credential_scope(
             &credential.context,
             scope,
@@ -293,6 +325,7 @@ impl SessionHandshakeAuthority for SupervisorSessionHandshakeAuthority {
             }
         }
         active.insert(worker_id, key_id);
+        credential_guard.retain();
         Ok(RuntimeHandshakeAttestation {
             descriptor,
             verified_session,
