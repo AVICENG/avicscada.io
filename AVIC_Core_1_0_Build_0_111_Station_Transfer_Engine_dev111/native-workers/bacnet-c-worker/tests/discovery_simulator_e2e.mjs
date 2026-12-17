@@ -588,6 +588,13 @@ try {
       || !Array.isArray(timeHistoryRecords)
       || response.payload?.item_count !== timeHistoryRecords.length
       || timeHistoryRecords.length > 10
+      // RR_BY_TIME must return its actual BACnet FirstSequenceNumber.
+      // The reference timestamp is the first retained record, so both
+      // sequence identity and timestamp must survive the round trip.
+      || (timeHistoryRecords.length > 0
+        && (timeHistoryRecords[0].sequence !== oldestRetainedSequence
+          || JSON.stringify(timeHistoryRecords[0].timestamp)
+            !== JSON.stringify(timeReference)))
       || timeHistoryRecords.some((record) =>
         !Number.isInteger(record?.sequence)
         || !Number.isInteger(record?.timestamp?.year)
