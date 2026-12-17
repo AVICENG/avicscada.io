@@ -1272,9 +1272,13 @@ async fn import_bacnet_points(
                     .get("result")
                     .and_then(serde_json::Value::as_object)
                     .ok_or(ApiError::Unavailable)?;
-                if discovered_result.get("object_type").and_then(serde_json::Value::as_u64)
+                if discovered_result
+                    .get("object_type")
+                    .and_then(serde_json::Value::as_u64)
                     != Some(candidate.object_type as u64)
-                    || discovered_result.get("object_instance").and_then(serde_json::Value::as_u64)
+                    || discovered_result
+                        .get("object_instance")
+                        .and_then(serde_json::Value::as_u64)
                         != Some(candidate.object_instance as u64)
                 {
                     return Err(ApiError::Conflict);
@@ -1287,18 +1291,29 @@ async fn import_bacnet_points(
                 .and_then(|value| value.get("properties"))
                 .and_then(serde_json::Value::as_array)
                 .ok_or(ApiError::Unavailable)?;
-            let property = properties.iter().find(|property| {
-                property.get("property_id").and_then(serde_json::Value::as_u64)
-                    == Some(candidate.property_id as u64)
-            }).ok_or(ApiError::Conflict)?;
-            if property.get("status").and_then(serde_json::Value::as_str) != Some("success") {
+            let property = properties
+                .iter()
+                .find(|property| {
+                    property
+                        .get("property_id")
+                        .and_then(serde_json::Value::as_u64)
+                        == Some(candidate.property_id as u64)
+                })
+                .ok_or(ApiError::Conflict)?;
+            if property
+                .get("status")
+                .and_then(serde_json::Value::as_str)
+                != Some("success")
+            {
                 return Err(ApiError::Conflict);
             }
 
             if let Some(array_index) = candidate.array_index {
-                if property.get("property_metadata")
+                if property
+                    .get("property_metadata")
                     .and_then(|metadata| metadata.get("is_array"))
-                    .and_then(serde_json::Value::as_bool) != Some(true)
+                    .and_then(serde_json::Value::as_bool)
+                    != Some(true)
                 {
                     return Err(ApiError::Conflict);
                 }
@@ -1322,12 +1337,15 @@ async fn import_bacnet_points(
                     .get("result")
                     .and_then(serde_json::Value::as_object)
                     .ok_or(ApiError::Unavailable)?;
-                if array_result.get("property_id").and_then(serde_json::Value::as_u64)
+                if array_result
+                    .get("property_id")
+                    .and_then(serde_json::Value::as_u64)
                     != Some(candidate.property_id as u64)
                 {
                     return Err(ApiError::Conflict);
                 }
-                let element_count = array_result.get("element_count")
+                let element_count = array_result
+                    .get("element_count")
                     .and_then(serde_json::Value::as_u64)
                     .ok_or(ApiError::Unavailable)?;
                 if array_index == 0 {
@@ -1337,14 +1355,24 @@ async fn import_bacnet_points(
                 if array_index as u64 > element_count {
                     return Err(ApiError::Conflict);
                 }
-                let elements = array_result.get("elements")
+                let elements = array_result
+                    .get("elements")
                     .and_then(serde_json::Value::as_array)
                     .ok_or(ApiError::Unavailable)?;
-                let element = elements.iter().find(|element| {
-                    element.get("array_index").and_then(serde_json::Value::as_u64)
-                        == Some(array_index as u64)
-                }).ok_or(ApiError::Conflict)?;
-                if element.get("status").and_then(serde_json::Value::as_str) != Some("success") {
+                let element = elements
+                    .iter()
+                    .find(|element| {
+                        element
+                            .get("array_index")
+                            .and_then(serde_json::Value::as_u64)
+                            == Some(array_index as u64)
+                    })
+                    .ok_or(ApiError::Conflict)?;
+                if element
+                    .get("status")
+                    .and_then(serde_json::Value::as_str)
+                    != Some("success")
+                {
                     return Err(ApiError::Conflict);
                 }
             }
