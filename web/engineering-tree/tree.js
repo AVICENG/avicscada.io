@@ -512,7 +512,7 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
   title.textContent="Learned BACnet Objects"; host.append(title);
   const table=document.createElement("table"); table.className="driver-detail-table";
   const thead=document.createElement("thead"), head=document.createElement("tr");
-  for(const label of ["Object Type","Instance","Object Name","Present Value","Description","Action"]) {
+  for(const label of ["Object Type","Instance","Object Name","Primary Value","Description","Action"]) {
     const th=document.createElement("th"); th.textContent=label; head.append(th);
   }
   thead.append(head); table.append(thead);
