@@ -29,7 +29,6 @@ use crate::worker_uds::{
 };
 use sha2::{Digest, Sha256};
 use std::io;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroize;
 
