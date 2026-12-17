@@ -892,7 +892,7 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/schedules/import",
-                post(import_bacnet_schedule),
+                get(list_bacnet_schedules).post(import_bacnet_schedule),
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/history/records",
@@ -1837,6 +1837,52 @@ async fn discover_bacnet_point_array_elements(
         }))
     });
     match time::timeout(Duration::from_secs(20), task).await {
+        Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+async fn list_bacnet_schedules(
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
+    if !principal.scopes.contains(DRIVER_READ_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let task = task::spawn_blocking(move || {
+        let schedules = store
+            .read_bacnet_schedule_imports(
+                &project_id,
+                &application_id,
+                &station_id,
+                &driver_id,
+                &registry,
+            )
+            .map_err(|_| ApiError::Unavailable)?;
+        Ok::<_, ApiError>(serde_json::json!({
+            "project_id": project_id,
+            "application_id": application_id,
+            "station_id": station_id,
+            "driver_id": driver_id,
+            "schedules": schedules
+        }))
+    });
+    match time::timeout(Duration::from_secs(10), task).await {
         Ok(Ok(Ok(result))) => Ok(Json(result)),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
