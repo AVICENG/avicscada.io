@@ -3847,7 +3847,7 @@ mod tests {
                 reference_time: Some(_),
                 timeout_ms: 10000,
                 ..
-            }
+            } if range_mode == "sequence"
         ));
 
         let time_mode = {
