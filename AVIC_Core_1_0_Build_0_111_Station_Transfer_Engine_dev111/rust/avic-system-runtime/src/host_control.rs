@@ -1688,6 +1688,8 @@ pub enum HostControlOperation {
         driver_instance_id: String,
         device_instance: u64,
         timeout_ms: u64,
+        offset: u64,
+        limit: u64,
     },
     DiscoverBacnetPoint {
         installation_id: String,
@@ -2190,10 +2192,32 @@ fn run_bacnet_point_worker_command(
             let objects = payload.get("objects").and_then(Value::as_array);
             let names = payload.get("object_names").and_then(Value::as_array);
             let properties = payload.get("object_properties").and_then(Value::as_array);
+            let expected_offset = worker_payload.get("offset").and_then(Value::as_u64);
+            let expected_limit = worker_payload.get("limit").and_then(Value::as_u64);
+            let expected_count = payload.get("page_count").and_then(Value::as_u64);
+            let total_count = payload.get("object_count").and_then(Value::as_u64);
+            let has_more = payload.get("has_more").and_then(Value::as_bool);
+            let next_offset = payload.get("next_offset").and_then(Value::as_u64);
+            let rows = objects.ok_or("bacnet_point_learn_result_invalid")?;
+            let page_is_valid = expected_offset.is_some_and(|offset| {
+                expected_limit.is_some_and(|limit| {
+                    (1..=40).contains(&limit)
+                        && offset < 4096
+                        && expected_count == Some(rows.len() as u64)
+                        && rows.len() <= limit as usize
+                        && total_count.is_some_and(|total| total > offset && total <= 4096)
+                        && next_offset == Some(offset + rows.len() as u64)
+                        && has_more == Some(next_offset.unwrap_or(u64::MAX) < total_count.unwrap_or(0))
+                        && rows.iter().enumerate().all(|(index, row)| {
+                            row.get("array_index").and_then(Value::as_u64)
+                                == Some(offset + index as u64 + 1)
+                        })
+                })
+            });
             if payload.get("complete").and_then(Value::as_bool) != Some(true)
-                || objects.is_none_or(|items| items.is_empty() || items.len() > 4096)
-                || names.is_none_or(|items| items.len() > 4096)
-                || properties.is_none_or(|items| items.len() > 8192)
+                || !page_is_valid
+                || names.is_none_or(|items| items.len() > 40)
+                || properties.is_none_or(|items| items.len() > 80)
             {
                 return Err("bacnet_point_learn_result_invalid");
             }
@@ -2613,7 +2637,7 @@ impl HostControlRequest {
 
             "learn_bacnet_points"
                 if version == HOST_CONTROL_MUTATION_VERSION
-                    && payload.len() == 6
+                    && payload.len() == 8
                     && [
                         "installation_id",
                         "project_id",
@@ -2621,6 +2645,8 @@ impl HostControlRequest {
                         "driver_instance_id",
                         "device_instance",
                         "timeout_ms",
+                        "offset",
+                        "limit",
                     ]
                     .iter()
                     .all(|key| payload.contains_key(*key)) =>
@@ -2645,6 +2671,10 @@ impl HostControlRequest {
                     .get("timeout_ms")
                     .and_then(Value::as_u64)
                     .ok_or(HostControlError::InvalidPayload)?;
+                let offset = payload.get("offset").and_then(Value::as_u64)
+                    .filter(|value| *value < 4096).ok_or(HostControlError::InvalidPayload)?;
+                let limit = payload.get("limit").and_then(Value::as_u64)
+                    .filter(|value| (1..=40).contains(value)).ok_or(HostControlError::InvalidPayload)?;
                 validate_bacnet_point_probe(device_instance, timeout_ms, None, None)?;
                 HostControlOperation::LearnBacnetPoints {
                     installation_id: identifier("installation_id")?,
@@ -2653,6 +2683,8 @@ impl HostControlRequest {
                     driver_instance_id: identifier("driver_instance_id")?,
                     device_instance,
                     timeout_ms,
+                    offset,
+                    limit,
                 }
             }
             "discover_bacnet_point"
@@ -3612,16 +3644,20 @@ mod tests {
                 "station_id": "station-1",
                 "driver_instance_id": "bacnet-ip-main",
                 "device_instance": 123,
-                "timeout_ms": 10000
+                "timeout_ms": 10000,
+                "offset": 40,
+                "limit": 40
             }
         });
         let parsed = HostControlRequest::parse(&serde_json::to_vec(&learn).unwrap())
-            .expect("bounded BACnet Point Manager Learn request");
+            .expect("bounded BACnet Point Manager Learn page request");
         assert!(matches!(
             parsed.operation,
             HostControlOperation::LearnBacnetPoints {
                 device_instance: 123,
                 timeout_ms: 10000,
+                offset: 40,
+                limit: 40,
                 ..
             }
         ));
@@ -4273,7 +4309,7 @@ impl HostControlRequest {
 
             HostControlOperation::LearnBacnetPoints {
                 installation_id, project_id, station_id, driver_instance_id,
-                device_instance, timeout_ms,
+                device_instance, timeout_ms, offset, limit,
             } => {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
@@ -4284,7 +4320,9 @@ impl HostControlRequest {
                         "point_object_enumeration_result",
                         serde_json::json!({
                             "device_instance": device_instance,
-                            "timeout_ms": timeout_ms
+                            "timeout_ms": timeout_ms,
+                            "offset": offset,
+                            "limit": limit
                         }),
                         None,
                     )
