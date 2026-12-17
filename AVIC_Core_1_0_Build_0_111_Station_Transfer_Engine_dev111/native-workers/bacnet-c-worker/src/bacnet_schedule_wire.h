@@ -25,6 +25,11 @@ json_t *avic_bacnet_decode_weekly_schedule(
     size_t raw_length,
     avic_bacnet_schedule_kind_t schedule_kind);
 
+/* Decode Niagara's Effective_Period: two ordered application Date values. */
+json_t *avic_bacnet_decode_effective_period(
+    const uint8_t *raw,
+    size_t raw_length);
+
 /* Decode Exception_Schedule: ordered SpecialEvent records, including
  * CalendarEntry periods and external Calendar object references. */
 json_t *avic_bacnet_decode_exception_schedule(
