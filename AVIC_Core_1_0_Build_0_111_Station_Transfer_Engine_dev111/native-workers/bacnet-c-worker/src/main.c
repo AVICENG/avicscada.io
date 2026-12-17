@@ -1898,6 +1898,7 @@ static json_t *do_read_schedule(worker_t *w, json_t *payload, const char **kind)
     }
 
     json_t *weekly_days = json_array();
+    size_t total_schedule_time_values = 0u;
     if (!weekly_days) {
         json_decref(present_value);
         if (status_flags) json_decref(status_flags);
@@ -1923,6 +1924,23 @@ static json_t *do_read_schedule(worker_t *w, json_t *payload, const char **kind)
         }
         json_t *day = avic_bacnet_decode_daily_schedule(
             raw, raw_length, (uint8_t)day_index, schedule_kind);
+        json_t *day_count_value = day
+            ? json_object_get(day, "time_value_count") : NULL;
+        if (!day_count_value || !json_is_integer(day_count_value) ||
+            json_integer_value(day_count_value) < 0 ||
+            (size_t)json_integer_value(day_count_value) >
+                512u - total_schedule_time_values) {
+            if (day) json_decref(day);
+            json_decref(present_value);
+            if (status_flags) json_decref(status_flags);
+            if (schedule_default) json_decref(schedule_default);
+            json_decref(warnings);
+            json_decref(weekly_days);
+            *kind = "read_schedule_error";
+            return error_payload("SCHEDULE_TIME_VALUE_LIMIT",
+                "Weekly_Schedule exceeds the bounded total TimeValue limit");
+        }
+        total_schedule_time_values += (size_t)json_integer_value(day_count_value);
         if (!day || json_array_append_new(weekly_days, day) != 0) {
             if (day) json_decref(day);
             json_decref(present_value);
@@ -2001,6 +2019,23 @@ static json_t *do_read_schedule(worker_t *w, json_t *payload, const char **kind)
                 "An indexed SpecialEvent is malformed or incompatible with its Niagara type");
         }
         json_t *event = json_array_get(decoded_events, 0u);
+        json_t *event_count_value = json_object_get(decoded_event, "time_value_count");
+        if (!event_count_value || !json_is_integer(event_count_value) ||
+            json_integer_value(event_count_value) < 0 ||
+            (size_t)json_integer_value(event_count_value) >
+                512u - total_schedule_time_values) {
+            json_decref(decoded_event);
+            json_decref(present_value);
+            if (status_flags) json_decref(status_flags);
+            if (schedule_default) json_decref(schedule_default);
+            json_decref(warnings);
+            json_decref(weekly_days);
+            json_decref(exception_events);
+            *kind = "read_schedule_error";
+            return error_payload("SCHEDULE_TIME_VALUE_LIMIT",
+                "Weekly_Schedule and Exception_Schedule exceed the bounded total TimeValue limit");
+        }
+        total_schedule_time_values += (size_t)json_integer_value(event_count_value);
         json_object_set_new(event, "source_index", json_integer((json_int_t)(event_index - 1u)));
         if (json_array_append(exception_events, event) != 0) {
             json_decref(decoded_event);
@@ -2027,6 +2062,7 @@ static json_t *do_read_schedule(worker_t *w, json_t *payload, const char **kind)
         *kind = "read_schedule_error";
         return error_payload("OUT_OF_MEMORY", "Unable to allocate Calendar import result");
     }
+    size_t total_calendar_entries = 0u;
     for (size_t event_index = 0u; event_index < json_array_size(exception_events); ++event_index) {
         json_t *event = json_array_get(exception_events, event_index);
         const char *period_kind = json_string_value(json_object_get(event, "period_kind"));
@@ -2074,6 +2110,19 @@ static json_t *do_read_schedule(worker_t *w, json_t *payload, const char **kind)
                 "status", "date_list_malformed"));
             continue;
         }
+        json_t *calendar_entry_count = json_object_get(date_list, "entry_count");
+        if (!calendar_entry_count || !json_is_integer(calendar_entry_count) ||
+            json_integer_value(calendar_entry_count) < 0 ||
+            (size_t)json_integer_value(calendar_entry_count) >
+                1024u - total_calendar_entries) {
+            json_decref(date_list);
+            json_array_append_new(warnings, json_pack("{s:i,s:I,s:s}",
+                "object_type", OBJECT_CALENDAR,
+                "object_instance", calendar_instance,
+                "status", "calendar_entry_limit_exceeded"));
+            continue;
+        }
+        total_calendar_entries += (size_t)json_integer_value(calendar_entry_count);
         json_t *calendar = json_object();
         int calendar_ok = calendar &&
             json_object_set_new(calendar, "object_type",
