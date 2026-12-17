@@ -164,6 +164,31 @@ jobs:
           grep -q 'int Analog_Output_Read_Property(BACNET_READ_PROPERTY_DATA \*rpdata)' "$ao_src"
           perl -0pi -e 's/(int Analog_Output_Read_Property\(BACNET_READ_PROPERTY_DATA \*rpdata\)\n\{\n)/$1    if (rpdata && rpdata->object_instance == 1001u && rpdata->object_property == PROP_PRIORITY_ARRAY && rpdata->array_index == 3u) {\n        rpdata->error_class = ERROR_CLASS_PROPERTY;\n        rpdata->error_code = ERROR_CODE_READ_ACCESS_DENIED;\n        return BACNET_STATUS_ERROR;\n    }\n/' "$ao_src"
 
+      - name: Make simulator advertise RPM unsupported in alternate fixture
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          server_src="build/bacnet-ip-worker/_deps/bacnet_stack-src/apps/server/main.c"
+          grep -q 'SERVICE_CONFIRMED_READ_PROP_MULTIPLE' "$server_src"
+          perl -0pi -e 's/(apdu_set_confirmed_handler\\(\\s*SERVICE_CONFIRMED_READ_PROP_MULTIPLE,\\s*handler_read_property_multiple\\);)/#ifndef AVIC_TEST_DISABLE_RPM\\n$1\\n#endif/' "$server_src"
+          grep -q '#ifndef AVIC_TEST_DISABLE_RPM' "$server_src"
+
+      - name: Build BACnet simulator variant without ReadPropertyMultiple
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          server_src="build/bacnet-ip-worker/_deps/bacnet_stack-src/apps/server/main.c"
+          grep -q 'AVIC_TEST_DISABLE_RPM' "$server_src"
+          cmake -S build/bacnet-ip-worker/_deps/bacnet_stack-src -B build/bacnet-ip-simulator-no-rpm \\
+            -DCMAKE_BUILD_TYPE=Release \\
+            -DCMAKE_C_FLAGS=-DAVIC_TEST_DISABLE_RPM \\
+            -DBACNET_STACK_BUILD_APPS=ON \\
+            -DBAC_ROUTING=OFF \\
+            -DBACDL_BIP=ON -DBACDL_BIP6=OFF -DBACDL_MSTP=OFF \\
+            -DBACDL_BSC=OFF -DBACDL_ZIGBEE=OFF -DBACDL_ETHERNET=OFF -DBACDL_ARCNET=OFF \\
+            -DBACNET_BUILD_SERVER_MINI_APP=OFF -DBACNET_BUILD_SERVER_BASIC_APP=OFF \\
+            -DBACNET_BUILD_BACPOLL_APP=OFF -DBACNET_BUILD_BACDISCOVER_APP=OFF
+          cmake --build build/bacnet-ip-simulator-no-rpm --target server --parallel 2
       - name: Build pinned BACnet/IP simulator
         if: runner.os == 'Linux'
         run: cmake --build build/bacnet-ip-simulator --target server --parallel 2
@@ -187,6 +212,16 @@ jobs:
             cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --test bacnet_point_learn_paging -- --ignored --nocapture
 
 
+      - name: Verify Learn fallback when RPM is unsupported
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          simulator="$(find build/bacnet-ip-simulator-no-rpm -type f -name bacserv -perm -111 -print -quit)"
+          test -n "$simulator"
+          interface_name="$(ip -o route get 1.1.1.1 | awk '{print $5; exit}')"
+          test -n "$interface_name"
+          AVIC_BACNET_EXPECT_NO_RPM=1 node native-workers/bacnet-c-worker/tests/discovery_simulator_e2e.mjs \\
+            build/bacnet-ip-worker/avic-bacnet-c-worker "$simulator" "$interface_name"
       - name: Set up Node.js for BACnet simulator harness
         if: runner.os == 'Linux'
         uses: actions/setup-node@v4
