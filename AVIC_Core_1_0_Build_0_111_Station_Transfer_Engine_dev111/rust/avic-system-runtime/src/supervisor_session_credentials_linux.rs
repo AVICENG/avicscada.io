@@ -96,6 +96,36 @@ pub fn build_linux_host_control_provisioning_deps(
     .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.as_code()))
 }
 
+/// Start the verified Station Runtime owner and compose both ends of the
+/// Linux mutual-authentication path with the production Host provisioning
+/// dependencies. If Host dependency construction fails, dropping the owner
+/// closes its UDS listener and stops the Runtime command thread.
+pub fn start_linux_station_runtime_host_composition(
+    runtime: crate::station_runtime::StationRuntime,
+    clock: crate::station_control_service::StationMonotonicClock,
+    runtime_uds_config: crate::station_control_uds::StationControlUdsConfig,
+    shutdown: Arc<std::sync::atomic::AtomicBool>,
+    host_config: LinuxHostProvisioningConfig,
+    admission_authority: Box<dyn DriverAdmissionAuthority>,
+) -> io::Result<(
+    crate::station_runtime_owner_linux::LinuxStationRuntimeOwner,
+    HostControlProvisioningDeps,
+)> {
+    let (runtime_owner, runtime_client) =
+        crate::station_runtime_owner_linux::LinuxStationRuntimeOwner::start(
+            runtime,
+            clock,
+            runtime_uds_config,
+            shutdown,
+        )?;
+    let provisioning = build_linux_host_control_provisioning_deps(
+        host_config,
+        admission_authority,
+        runtime_client,
+    )?;
+    Ok((runtime_owner, provisioning))
+}
+
 /// Derive the opaque SecretStore selector for one exact Worker Artifact epoch.
 /// The digest prevents path characters or user-controlled identifiers from
 /// becoming filesystem path components.
