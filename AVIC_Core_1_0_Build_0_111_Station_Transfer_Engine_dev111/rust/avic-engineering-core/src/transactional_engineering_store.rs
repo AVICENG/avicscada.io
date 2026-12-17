@@ -813,11 +813,14 @@ impl TransactionalEngineeringStore {
                 || !candidate_bindings.insert(candidate.source_binding.clone())
                 || station.points.iter().any(|point| {
                     point.id == candidate.id
-                        || candidate.bacnet_proxy.as_ref().is_some_and(|candidate_proxy| {
-                            point.bacnet_proxy.as_ref().is_some_and(|existing_proxy| {
-                                same_bacnet_point_identity(existing_proxy, candidate_proxy)
+                        || candidate
+                            .bacnet_proxy
+                            .as_ref()
+                            .is_some_and(|candidate_proxy| {
+                                point.bacnet_proxy.as_ref().is_some_and(|existing_proxy| {
+                                    same_bacnet_point_identity(existing_proxy, candidate_proxy)
+                                })
                             })
-                        })
                 })
                 || !physical_candidate_binding_matches_protocol(&batch.protocol, candidate)
             {
