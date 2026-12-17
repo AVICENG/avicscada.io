@@ -1,10 +1,7 @@
-//! Linux Supervisor credential source backed by the service-owned Station Control SecretStore.
+//! Linux Supervisor and Station Runtime mutual-authentication composition.
 //!
-//! The key ID is a deterministic selector over the complete immutable Worker
-//! scope and deployment generation. The stored record supplies the session ID,
-//! control revision, capability digest and secret; none are accepted from IPC.
-//! Deployment must provision the same record into the Station Runtime SecretStore
-//! before staged activation is allowed to reach READY.
+//! Per-epoch session keys live only in a shared zeroizing in-process store.
+//! They are never persisted to files readable by same-UID Worker processes.
 
 use crate::control_sync::ProcessIdentity;
 use crate::host_control::{
@@ -32,7 +29,7 @@ use crate::worker_uds::{
 };
 use sha2::{Digest, Sha256};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroize;
 
@@ -56,9 +53,9 @@ pub struct LinuxHostProvisioningConfig {
     pub lease_duration_ms: u64,
 }
 
-/// Compose the signed Station Artifact resolver, service-owned credential
-/// source, OS-verified Runtime handshake, UDS endpoint manager and the exact
-/// Station Runtime owner client into the production Host dependency bundle.
+/// Compose the signed Station Artifact resolver, ephemeral credential source,
+/// OS-verified Runtime handshake, UDS endpoint manager and the exact Station
+/// Runtime owner client into the production Host dependency bundle.
 pub fn build_linux_host_control_provisioning_deps(
     config: LinuxHostProvisioningConfig,
     admission_authority: Box<dyn DriverAdmissionAuthority>,
@@ -135,7 +132,7 @@ pub fn start_linux_station_runtime_host_composition(
     {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "Station Runtime UDS peer, SecretStore or endpoint ownership scope mismatch",
+            "Station Runtime UDS peer or endpoint ownership scope mismatch",
         ));
     }
     let runtime_process_identity = ProcessIdentity {
@@ -213,7 +210,7 @@ pub fn station_control_credential_key_id(
     Ok(format!("sctl-{encoded}"))
 }
 
-/// Service-owned Linux SecretStore lookup. It accepts only the key selector
+/// Ephemeral session credential lookup. It accepts only the key selector
 /// derived from the verified Worker scope and checks every identity field in
 /// the stored SessionContext before releasing any secret material.
 pub struct LinuxSupervisorSessionCredentialSource {
@@ -227,9 +224,7 @@ impl LinuxSupervisorSessionCredentialSource {
 }
 
 /// Construct the complete Linux Supervisor-side mutual-authentication
-/// authority from service-pinned SecretStore and Runtime peer identity inputs.
-/// The matching Station Runtime SecretStore must contain the same provisioned
-/// key record; absent or mismatched records fail closed during READY.
+/// authority from the shared ephemeral session store and pinned Runtime peer.
 pub fn build_linux_supervisor_session_handshake_authority(
     store: Arc<EphemeralStationControlSecretStore>,
     transport_config: LinuxStationRuntimeTransportConfig,
@@ -391,9 +386,7 @@ mod tests {
     use crate::{RestartPolicy, WorkerSpec};
     use std::collections::BTreeSet;
     use std::ffi::OsString;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn fixture() -> (WorkerScope, PreparedWorkerInstance, SessionContext) {
         let scope = WorkerScope {
@@ -440,27 +433,10 @@ mod tests {
         (scope, prepared, context)
     }
 
-    fn temporary_root() -> PathBuf {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "avic-supervisor-credentials-{}-{nonce}",
-            std::process::id()
-        ));
-        std::fs::create_dir(&path).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-        path
-    }
-
     #[test]
-    fn provisions_missing_runtime_shared_credential_and_reuses_exact_session() {
+    fn provisions_ephemeral_runtime_shared_credential_and_reuses_exact_session() {
         let (scope, prepared, _) = fixture();
-        let root = temporary_root();
-        let store = Arc::new(
-            LinuxStationControlSecretStore::open(&root, unsafe { libc::geteuid() }).unwrap(),
-        );
+        let store = Arc::new(EphemeralStationControlSecretStore::new());
         let source = LinuxSupervisorSessionCredentialSource::new(Arc::clone(&store));
         let identity = ProcessIdentity {
             pid: 1,
@@ -484,26 +460,23 @@ mod tests {
         assert_eq!(second.context, first.context);
         assert_eq!(second.capability_digest, first.capability_digest);
 
-        let runtime_provider =
-            PinnedStationControlCredentialProvider::new(Arc::clone(&store));
+        let runtime_provider = build_linux_station_control_credential_provider(Arc::clone(&store));
         let runtime_credential = runtime_provider
             .resolve(&first.key_id, &first.context)
             .expect("Station Runtime must load the exact Supervisor-provisioned record");
         drop(runtime_credential);
 
+        assert_eq!(store.record_count().unwrap(), 1);
+        store.revoke(&first.key_id).unwrap();
+        assert_eq!(store.record_count().unwrap(), 0);
         drop(first);
         drop(second);
-        drop(store);
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn resolves_only_exact_artifact_worker_generation_and_runtime_epoch() {
         let (scope, prepared, context) = fixture();
-        let root = temporary_root();
-        let store = Arc::new(
-            LinuxStationControlSecretStore::open(&root, unsafe { libc::geteuid() }).unwrap(),
-        );
+        let store = Arc::new(EphemeralStationControlSecretStore::new());
         let key_id = station_control_credential_key_id(
             &scope,
             &context.artifact_id,
@@ -545,7 +518,7 @@ mod tests {
         assert_eq!(other_artifact.context.artifact_id, "another-artifact");
         assert_ne!(other_artifact.context.session_id, credential.context.session_id);
         drop(credential);
+        drop(other_artifact);
         drop(store);
-        std::fs::remove_dir_all(root).unwrap();
     }
 }
