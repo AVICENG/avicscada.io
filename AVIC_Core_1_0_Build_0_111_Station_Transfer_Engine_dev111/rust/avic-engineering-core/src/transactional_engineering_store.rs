@@ -396,6 +396,82 @@ impl TransactionalEngineeringStore {
             .map_err(EngineeringSnapshotStoreError::Transaction)
     }
 
+    /// Read the imported Schedule manager inventory for one configured
+    /// Station/driver. The resource is resolved only from the current committed
+    /// manifest, never from an uncommitted Worker response.
+    pub fn read_bacnet_schedule_imports(
+        &self,
+        project_id: &str,
+        application_id: &str,
+        station_id: &str,
+        driver_id: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<Vec<BacnetScheduleImportSnapshot>, EngineeringSnapshotStoreError> {
+        let (_, configuration, _) = self.load_current(registry)?.ok_or_else(|| {
+            EngineeringSnapshotStoreError::MissingResource("configuration.current".into())
+        })?;
+        if configuration.project.id != project_id {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule read Project does not match the committed configuration".into(),
+            ));
+        }
+        let station_document = configuration
+            .stations
+            .iter()
+            .find(|document| {
+                document.project_id == project_id && document.application_id == application_id
+            })
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("station".into()))?;
+        let station = station_document
+            .stations
+            .iter()
+            .find(|station| station.id == station_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("station".into()))?;
+        let driver = station
+            .networks
+            .iter()
+            .flat_map(|network| network.drivers.iter())
+            .find(|driver| driver.id == driver_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::MissingResource("BACnet driver".into())
+            })?;
+        let protocol = station_document
+            .driver_catalog
+            .iter()
+            .find(|manifest| manifest.id == driver.manifest_id)
+            .map(|manifest| manifest.protocol.0.as_str());
+        if protocol != Some("bacnet") {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule read target is not a configured BACnet driver".into(),
+            ));
+        }
+        let resource_id = format!(
+            "{BACNET_SCHEDULE_RESOURCE_PREFIX}{project_id}/{application_id}/{station_id}/{driver_id}"
+        );
+        let manifest = self
+            .inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::MissingResource("configuration.current".into())
+            })?;
+        let Some(resource) = manifest.resources.get(&resource_id) else {
+            return Ok(Vec::new());
+        };
+        let document: BacnetScheduleResourceDocument =
+            serde_json::from_slice(&resource.bytes).map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+            })?;
+        if document.schema_version != BACNET_SCHEDULE_RESOURCE_SCHEMA_VERSION
+            || document.revision != resource.revision
+        {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "BACnet Schedule resource revision/schema mismatch".into(),
+            ));
+        }
+        Ok(document.schedules.into_values().collect())
+    }
+
     pub fn load_current(
         &self,
         registry: &BlockTypeRegistry,
