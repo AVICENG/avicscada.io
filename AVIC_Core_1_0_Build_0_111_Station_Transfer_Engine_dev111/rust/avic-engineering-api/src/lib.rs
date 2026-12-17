@@ -1045,6 +1045,76 @@ async fn record_discovery_inbox(
     }
 }
 
+fn validate_bacnet_import_property(
+    candidate: &BacnetPointImportCandidate,
+    discovered_result: &serde_json::Value,
+    array_result: Option<&serde_json::Value>,
+) -> Result<(), ApiError> {
+    if discovered_result.get("object_type").and_then(serde_json::Value::as_u64)
+        != Some(candidate.object_type as u64)
+        || discovered_result.get("object_instance").and_then(serde_json::Value::as_u64)
+            != Some(candidate.object_instance as u64)
+    {
+        return Err(ApiError::Conflict);
+    }
+    let properties = discovered_result
+        .get("properties")
+        .and_then(serde_json::Value::as_array)
+        .ok_or(ApiError::Unavailable)?;
+    let property = properties
+        .iter()
+        .find(|property| {
+            property.get("property_id").and_then(serde_json::Value::as_u64)
+                == Some(candidate.property_id as u64)
+        })
+        .ok_or(ApiError::Conflict)?;
+    if property.get("status").and_then(serde_json::Value::as_str) != Some("success") {
+        return Err(ApiError::Conflict);
+    }
+    let property_is_array = property
+        .get("property_metadata")
+        .and_then(|metadata| metadata.get("is_array"))
+        .and_then(serde_json::Value::as_bool)
+        .ok_or(ApiError::Unavailable)?;
+    if property_is_array != candidate.array_index.is_some() {
+        return Err(ApiError::Conflict);
+    }
+    if let Some(array_index) = candidate.array_index {
+        let array_result = array_result.ok_or(ApiError::Unavailable)?;
+        if array_result.get("property_id").and_then(serde_json::Value::as_u64)
+            != Some(candidate.property_id as u64)
+        {
+            return Err(ApiError::Conflict);
+        }
+        let element_count = array_result
+            .get("element_count")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or(ApiError::Unavailable)?;
+        if array_index == 0 {
+            // BACnet array index zero reads the array length.
+            return Ok(());
+        }
+        if array_index as u64 > element_count {
+            return Err(ApiError::Conflict);
+        }
+        let elements = array_result
+            .get("elements")
+            .and_then(serde_json::Value::as_array)
+            .ok_or(ApiError::Unavailable)?;
+        let element = elements
+            .iter()
+            .find(|element| {
+                element.get("array_index").and_then(serde_json::Value::as_u64)
+                    == Some(array_index as u64)
+            })
+            .ok_or(ApiError::Conflict)?;
+        if element.get("status").and_then(serde_json::Value::as_str) != Some("success") {
+            return Err(ApiError::Conflict);
+        }
+    }
+    Ok(())
+}
+
 async fn import_bacnet_points(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
@@ -1271,38 +1341,8 @@ async fn import_bacnet_points(
                 verified_objects.insert(key, discovered);
             }
             let discovered = verified_objects.get(&key).ok_or(ApiError::Unavailable)?;
-            let properties = discovered
-                .get("result")
-                .and_then(|value| value.get("properties"))
-                .and_then(serde_json::Value::as_array)
-                .ok_or(ApiError::Unavailable)?;
-            let property = properties
-                .iter()
-                .find(|property| {
-                    property
-                        .get("property_id")
-                        .and_then(serde_json::Value::as_u64)
-                        == Some(candidate.property_id as u64)
-                })
-                .ok_or(ApiError::Conflict)?;
-            if property
-                .get("status")
-                .and_then(serde_json::Value::as_str)
-                != Some("success")
-            {
-                return Err(ApiError::Conflict);
-            }
-
-            let property_is_array = property
-                .get("property_metadata")
-                .and_then(|metadata| metadata.get("is_array"))
-                .and_then(serde_json::Value::as_bool)
-                .ok_or(ApiError::Unavailable)?;
-            if property_is_array != candidate.array_index.is_some() {
-                return Err(ApiError::Conflict);
-            }
-            if let Some(array_index) = candidate.array_index {
-                let array_result = request_supervisor_bacnet_point_command(
+            let array_result = if let Some(array_index) = candidate.array_index {
+                let result = request_supervisor_bacnet_point_command(
                     supervisor_client.clone(),
                     installation_id.clone(),
                     project_id.clone(),
@@ -1318,49 +1358,20 @@ async fn import_bacnet_points(
                         "timeout_ms": 10000
                     }),
                 )?;
-                let array_result = array_result
+                let result = result
                     .get("result")
-                    .and_then(serde_json::Value::as_object)
+                    .cloned()
                     .ok_or(ApiError::Unavailable)?;
-                if array_result
-                    .get("property_id")
-                    .and_then(serde_json::Value::as_u64)
-                    != Some(candidate.property_id as u64)
-                {
-                    return Err(ApiError::Conflict);
-                }
-                let element_count = array_result
-                    .get("element_count")
-                    .and_then(serde_json::Value::as_u64)
-                    .ok_or(ApiError::Unavailable)?;
-                if array_index == 0 {
-                    // BACnet array index zero is the array length.
-                    continue;
-                }
-                if array_index as u64 > element_count {
-                    return Err(ApiError::Conflict);
-                }
-                let elements = array_result
-                    .get("elements")
-                    .and_then(serde_json::Value::as_array)
-                    .ok_or(ApiError::Unavailable)?;
-                let element = elements
-                    .iter()
-                    .find(|element| {
-                        element
-                            .get("array_index")
-                            .and_then(serde_json::Value::as_u64)
-                            == Some(array_index as u64)
-                    })
-                    .ok_or(ApiError::Conflict)?;
-                if element
-                    .get("status")
-                    .and_then(serde_json::Value::as_str)
-                    != Some("success")
-                {
-                    return Err(ApiError::Conflict);
-                }
-            }
+                let _ = array_index;
+                Some(result)
+            } else {
+                None
+            };
+            validate_bacnet_import_property(
+                candidate,
+                discovered.get("result").ok_or(ApiError::Unavailable)?,
+                array_result.as_ref(),
+            )?;
         }
 
         let mut points = Vec::with_capacity(request.points.len());
