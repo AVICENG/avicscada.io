@@ -405,6 +405,33 @@ try {
   }
   console.log("Niagara ARRAY -> ELEMENT: PASS (Priority_Array index 0 length=16; indexes 1..16 typed)");
 
+  const partialArrayPoint = pointObjects.find((object) =>
+    object.object_type === 1 && object.object_instance === 1001);
+  if (!partialArrayPoint) {
+    throw new Error("Simulator fixture has no Analog Output reserved for partial-element failure");
+  }
+  response = await request("discover_point_array_elements", {
+    device_instance: 123,
+    object_type: partialArrayPoint.object_type,
+    object_instance: partialArrayPoint.object_instance,
+    property_id: 87,
+    timeout_ms: 10000
+  }, 6, 12000);
+  const partialElements = response.payload?.elements;
+  if (response.kind !== "point_array_elements_result"
+      || response.payload?.element_count !== 16
+      || !Array.isArray(partialElements)
+      || partialElements.length !== 16
+      || partialElements.some((item, index) =>
+        item?.array_index !== index + 1
+        || (index === 2
+          ? item?.status !== "property_error" || item?.typed_value !== undefined
+          : item?.status !== "success" || !item?.typed_value))) {
+    throw new Error("Niagara ARRAY -> ELEMENT lost sibling rows after one inaccessible slot: "
+      + JSON.stringify(response.payload));
+  }
+  console.log("Niagara ARRAY partial failure: PASS (index 3 isolated; other 15 elements retained)");
+
   response = await request("discover_point_facets", {
     device_instance: 123,
     object_type: selectedPoint.object_type,
