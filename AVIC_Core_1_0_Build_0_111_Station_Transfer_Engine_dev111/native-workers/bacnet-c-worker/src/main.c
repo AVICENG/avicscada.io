@@ -112,6 +112,8 @@ static unsigned rpm_last_error_class, rpm_last_error_code, rpm_last_abort_reason
  * Used to size the next group against the negotiated APDU instead of assuming
  * every discovered object has the same response size. */
 static uint64_t rpm_response_data_bytes, rpm_last_response_data_bytes;
+static uint32_t rpm_response_value_count, rpm_last_response_value_count;
+static uint32_t rpm_max_response_value_bytes, rpm_last_max_response_value_bytes;
 static int rpm_all_mode, rpm_all_saw_all;
 static uint32_t rpm_all_object_type, rpm_all_object_instance;
 static json_t *rpm_all_results;
@@ -435,11 +437,15 @@ static void rpm_property_callback(uint32_t device_id, BACNET_READ_PROPERTY_DATA 
             rpm_state = -1;
             return;
         }
-        uint64_t record_bytes = data->application_data_len > 0
+        uint64_t value_bytes = data->application_data_len > 0
             ? (uint64_t)data->application_data_len : 0u;
-        record_bytes += 12u; /* object/property/result encoding overhead estimate */
+        uint64_t record_bytes = value_bytes + 12u;
         rpm_response_data_bytes = UINT64_MAX - rpm_response_data_bytes < record_bytes
             ? UINT64_MAX : rpm_response_data_bytes + record_bytes;
+        if (rpm_response_value_count < UINT32_MAX) rpm_response_value_count++;
+        if (value_bytes > rpm_max_response_value_bytes)
+            rpm_max_response_value_bytes = value_bytes > UINT32_MAX
+                ? UINT32_MAX : (uint32_t)value_bytes;
         uint32_t property_id = (uint32_t)data->object_property;
         if (property_id == (uint32_t)PROP_ALL) rpm_all_saw_all = 1;
         json_t *record = json_pack("{s:i,s:I,s:i,s:I,s:o}",
@@ -494,11 +500,15 @@ static void rpm_property_callback(uint32_t device_id, BACNET_READ_PROPERTY_DATA 
         rpm_state = -1;
         return;
     }
-    uint64_t record_bytes = data->application_data_len > 0
+    uint64_t value_bytes = data->application_data_len > 0
         ? (uint64_t)data->application_data_len : 0u;
-    record_bytes += 12u; /* object/property/result encoding overhead estimate */
+    uint64_t record_bytes = value_bytes + 12u;
     rpm_response_data_bytes = UINT64_MAX - rpm_response_data_bytes < record_bytes
         ? UINT64_MAX : rpm_response_data_bytes + record_bytes;
+    if (rpm_response_value_count < UINT32_MAX) rpm_response_value_count++;
+    if (value_bytes > rpm_max_response_value_bytes)
+        rpm_max_response_value_bytes = value_bytes > UINT32_MAX
+            ? UINT32_MAX : (uint32_t)value_bytes;
     json_t *record = json_pack("{s:i,s:I,s:i,s:I,s:o}",
         "object_type", (int)match->object_type,
         "object_instance", (json_int_t)match->object_instance,
@@ -796,27 +806,15 @@ static void learn_discovery_property_ids(uint32_t object_type, uint32_t ids[2])
 }
 
 static unsigned adaptive_rpm_group_size(
-    unsigned negotiated_max_apdu, unsigned completed_objects,
-    int object_name_only)
+    unsigned negotiated_max_apdu, int object_name_only)
 {
-    unsigned property_count = object_name_only ? 1u : 2u;
-    unsigned fallback_average = property_count * 12u;
-    uint64_t average = completed_objects > 0u
-        ? rpm_last_response_data_bytes / completed_objects
-            + (rpm_last_response_data_bytes % completed_objects != 0u)
-        : fallback_average;
-    if (average < fallback_average) average = fallback_average;
-    /* Niagara's next-group estimate reserves roughly 3x the observed average
-     * result size inside the negotiated APDU. The first group remains the
-     * conservative negotiated-APDU / 50 probe; later groups use real replies. */
-    uint64_t available = negotiated_max_apdu > 3u
-        ? (uint64_t)negotiated_max_apdu - 3u : 1u;
-    uint64_t denominator = average > UINT64_MAX / 3u
-        ? UINT64_MAX : average * 3u;
-    uint64_t next = denominator ? available / denominator : 1u;
-    if (next == 0u) next = 1u;
-    if (next > BACNET_RPM_MAX_SPECS) next = BACNET_RPM_MAX_SPECS;
-    return (unsigned)next;
+    return avic_bacnet_rpm_adaptive_group_size(
+        negotiated_max_apdu,
+        rpm_last_response_data_bytes,
+        rpm_last_response_value_count,
+        rpm_last_max_response_value_bytes,
+        object_name_only ? 1u : 2u,
+        BACNET_RPM_MAX_SPECS);
 }
 
 /* Generic Niagara ReadAccessSpec builder. Normal Learn uses the exact
@@ -906,6 +904,10 @@ static json_t *read_object_values_rpm_group(
     rpm_last_error_class = rpm_last_error_code = rpm_last_abort_reason = rpm_last_reject_reason = 0u;
     rpm_response_data_bytes = 0u;
     rpm_last_response_data_bytes = 0u;
+    rpm_response_value_count = 0u;
+    rpm_last_response_value_count = 0u;
+    rpm_max_response_value_bytes = 0u;
+    rpm_last_max_response_value_bytes = 0u;
 
     size_t property_offset = 0u;
     unsigned expected_offset = 0u;
@@ -1015,6 +1017,8 @@ static json_t *read_object_values_rpm_group(
     }
 
     rpm_last_response_data_bytes = rpm_response_data_bytes;
+    rpm_last_response_value_count = rpm_response_value_count;
+    rpm_last_max_response_value_bytes = rpm_max_response_value_bytes;
     json_t *result = NULL;
     if (rpm_all_mode) {
         if (rpm_state == 1 && rpm_result_count > 0u && !rpm_all_saw_all) {
@@ -1228,8 +1232,7 @@ static json_t *read_object_names(
             json_decref(group);
         }
         offset += current;
-        group_size = adaptive_rpm_group_size(
-            negotiated, current, 1);
+        group_size = adaptive_rpm_group_size(negotiated, 1);
     }
     return names;
 }
@@ -1349,8 +1352,7 @@ static json_t *read_learn_discovery_properties(
             json_decref(group);
         }
         offset += current;
-        group_size = adaptive_rpm_group_size(
-            negotiated, current, 0);
+        group_size = adaptive_rpm_group_size(negotiated, 0);
     }
     return values;
 }
