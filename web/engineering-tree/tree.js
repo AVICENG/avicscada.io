@@ -490,7 +490,7 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows) {
   });
   host.append(note,form);
 }
-function bacnetLearnPrimaryValuePropertyId(objectType) {
+export function bacnetLearnPrimaryValuePropertyId(objectType) {
   switch(Number(objectType)) {
     case 8: return 112;
     case 9: return 36;
