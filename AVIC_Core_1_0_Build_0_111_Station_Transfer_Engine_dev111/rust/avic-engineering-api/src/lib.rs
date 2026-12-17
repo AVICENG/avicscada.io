@@ -5795,7 +5795,7 @@ mod tests {
         assert_eq!(attempts, vec![40]);
 
         let mut attempts = Vec::new();
-        let result = request_bacnet_learn_page_with_backoff(|limit| {
+        let result = request_bacnet_learn_page_with_backoff(0, |_, limit| {
             attempts.push(limit);
             Err(ApiError::LearnPageTooLarge)
         });
