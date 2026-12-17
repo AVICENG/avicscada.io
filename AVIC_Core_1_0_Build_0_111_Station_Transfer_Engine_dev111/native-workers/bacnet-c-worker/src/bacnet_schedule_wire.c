@@ -320,7 +320,7 @@ json_t *avic_bacnet_decode_exception_schedule(
     avic_bacnet_schedule_kind_t schedule_kind)
 {
     const char *kind_name = schedule_kind_name(schedule_kind);
-    if (!raw || raw_length == 0u ||
+    if ((!raw && raw_length != 0u) ||
         raw_length > AVIC_BACNET_SCHEDULE_WIRE_MAX_BYTES ||
         raw_length > UINT32_MAX || !kind_name) {
         return NULL;
@@ -415,6 +415,8 @@ json_t *avic_bacnet_decode_exception_schedule(
 
         json_t *event = json_object();
         int event_ok = event &&
+            json_object_set_new(event, "source_index",
+                json_integer((json_int_t)event_count)) == 0 &&
             json_object_set_new(event, "period_kind",
                 json_string(period_kind)) == 0 &&
             json_object_set(event, "period", period) == 0 &&
