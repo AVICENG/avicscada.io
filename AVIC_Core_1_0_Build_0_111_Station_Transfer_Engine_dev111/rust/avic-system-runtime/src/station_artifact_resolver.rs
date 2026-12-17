@@ -158,7 +158,7 @@ fn unix_validate_directory_fd(
     // the configured trust root and its descendants must be service-owned.
     if (stat.st_mode & 0o022) != 0
         || (require_service_owner && stat.st_uid != euid)
-        || (stat.st_uid != euid && (require_service_owner || stat.st_uid != 0))
+        || (stat.st_uid != euid && stat.st_uid != 0)
     {
         return Err(ArtifactResolveError::InvalidTrustConfig(
             "trust_directory_owner_invalid",
