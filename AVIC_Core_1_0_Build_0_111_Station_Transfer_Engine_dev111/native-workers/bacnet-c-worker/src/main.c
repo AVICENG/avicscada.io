@@ -1086,11 +1086,11 @@ static json_t *normalize_learn_rpm_property_statuses(json_t *records)
         const char *status = json_string_value(status_value);
         if (!status || strcmp(status, "success") == 0 ||
             strcmp(status, "read_error") == 0) continue;
-        json_t *failure_kind = json_string(status);
-        if (!failure_kind ||
-            json_object_set_new(record, "failure_kind", failure_kind) != 0 ||
-            json_object_set_new(record, "status", json_string("read_error")) != 0) {
-            if (failure_kind) json_decref(failure_kind);
+        json_t *normalized_status = json_string("read_error");
+        if (!normalized_status ||
+            json_object_set(record, "failure_kind", status_value) != 0 ||
+            json_object_set_new(record, "status", normalized_status) != 0) {
+            if (normalized_status) json_decref(normalized_status);
             json_decref(records);
             return NULL;
         }
