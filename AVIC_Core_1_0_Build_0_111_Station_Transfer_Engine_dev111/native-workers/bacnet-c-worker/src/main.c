@@ -1181,10 +1181,11 @@ static json_t *read_object_names(
 {
     if (strategy) *strategy = "unavailable";
     size_t object_count = json_array_size(objects);
-    if (!entry || !json_is_array(objects) || object_count == 0u ||
+    if (!entry || !json_is_array(objects) ||
         object_count > BACNET_RPM_MAX_SPECS) return NULL;
     json_t *names = json_array();
     if (!names) return NULL;
+    if (object_count == 0u) return names;
 
     if (!rpm_supported) {
         if (strategy) *strategy = "individual_read_property";
@@ -1302,11 +1303,12 @@ static json_t *read_learn_discovery_properties(
 {
     if (strategy) *strategy = "unavailable";
     size_t object_count = json_array_size(objects);
-    if (!entry || !json_is_array(objects) || object_count == 0u ||
+    if (!entry || !json_is_array(objects) ||
         object_count > BACNET_RPM_MAX_SPECS) return NULL;
 
     json_t *values = json_array();
     if (!values) return NULL;
+    if (object_count == 0u) return values;
     if (!rpm_supported) {
         if (strategy) *strategy = "individual_read_property";
         for (size_t i = 0; i < object_count; ++i) {
