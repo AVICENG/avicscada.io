@@ -42,10 +42,7 @@ fn permissions(path: &Path, mode: u32) {
     let _ = (path, mode);
 }
 
-fn wait_for_authenticated_running_worker(
-    supervisor: &mut WorkerSupervisor,
-    worker_id: &str,
-) {
+fn wait_for_authenticated_running_worker(supervisor: &mut WorkerSupervisor, worker_id: &str) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let events = supervisor.watchdog_tick();
