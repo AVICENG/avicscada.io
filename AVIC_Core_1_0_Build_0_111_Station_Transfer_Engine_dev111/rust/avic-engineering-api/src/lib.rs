@@ -13,9 +13,13 @@
 use avic_engineering_core::{
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
-    station_model::{DiscoveryObservation, DriverInstance, DriverManifest, NetworkKind, Point},
+    station_model::{
+        BacnetProxyExt, DiscoveryObservation, DriverInstance, DriverManifest, NetworkKind,
+        Point, PointValueType, QualitySemantics, ScalarType, UnitDimension,
+    },
     transactional_engineering_store::{
-        DiscoveredDeviceAcceptance, DiscoveryInboxBatch, TransactionalEngineeringStore,
+        DiscoveredDeviceAcceptance, DiscoveryInboxBatch, PhysicalPointAcceptanceBatch,
+        PhysicalPointCandidate, TransactionalEngineeringStore,
     },
     tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
     BlockTypeRegistry,
@@ -456,6 +460,34 @@ struct BacnetPointDiscoverCommand {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BacnetPointImportCommand {
+    transaction_id: String,
+    device_id: String,
+    device_instance: u32,
+    expected_generation: String,
+    expected_application_revision: u64,
+    expected_document_revision: u64,
+    expected_station_revision: u64,
+    points: Vec<BacnetPointImportCandidate>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BacnetPointImportCandidate {
+    id: String,
+    name: String,
+    object_type: u32,
+    object_instance: u32,
+    property_id: u32,
+    array_index: Option<u32>,
+    scalar: ScalarType,
+    dimension: UnitDimension,
+    unit_code: String,
+}
+
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BacnetPointArrayDiscoverCommand {
     device_instance: u32,
     object_type: u32,
@@ -834,6 +866,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
                 post(learn_bacnet_points),
             )
             .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/import",
+                post(import_bacnet_points),
+            )
+            .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/discover",
                 post(discover_bacnet_point),
             )
@@ -1012,6 +1048,161 @@ async fn record_discovery_inbox(
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_join_error)) => Err(ApiError::Internal),
         Err(_elapsed) => Err(ApiError::Unavailable),
+    }
+}
+
+async fn import_bacnet_points(
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetPointImportCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for id in [&project_id, &application_id, &station_id, &driver_id, &request.device_id] {
+        validate_id(id)?;
+    }
+    if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if request.transaction_id.trim().is_empty()
+        || request.transaction_id.len() > 128
+        || request.transaction_id.bytes().any(|byte| byte.is_ascii_control())
+        || request.expected_generation.trim().is_empty()
+        || request.device_instance > 4_194_302
+        || request.points.is_empty()
+        || request.points.len() > 512
+    {
+        return Err(ApiError::BadRequest("Invalid BACnet point import command"));
+    }
+
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let actor = principal.subject;
+    let transaction_id = request.transaction_id.clone();
+    let accepted_ids: Vec<String> = request.points.iter().map(|point| point.id.clone()).collect();
+    let task = task::spawn_blocking(move || {
+        let (generation, snapshot, _) = store
+            .load_current(&registry)
+            .map_err(|_| ApiError::Unavailable)?
+            .ok_or(ApiError::NotFound)?;
+        if generation != request.expected_generation || snapshot.project.id != project_id {
+            return Err(ApiError::Conflict);
+        }
+        let application = snapshot.project.applications.iter()
+            .find(|item| item.id == application_id).ok_or(ApiError::NotFound)?;
+        if application.revision != request.expected_application_revision {
+            return Err(ApiError::Conflict);
+        }
+        let document = snapshot.stations.iter()
+            .find(|item| item.project_id == project_id && item.application_id == application_id)
+            .ok_or(ApiError::NotFound)?;
+        if document.revision != request.expected_document_revision
+            || document.application_revision != application.revision
+        {
+            return Err(ApiError::Conflict);
+        }
+        let station = document.stations.iter()
+            .find(|item| item.id == station_id).ok_or(ApiError::NotFound)?;
+        if station.revision != request.expected_station_revision {
+            return Err(ApiError::Conflict);
+        }
+        let (network, driver) = station.networks.iter().find_map(|network| {
+            network.drivers.iter().find(|driver| driver.id == driver_id)
+                .map(|driver| (network, driver))
+        }).ok_or(ApiError::NotFound)?;
+        let manifest = document.driver_catalog.iter()
+            .find(|item| item.id == driver.manifest_id && item.version == driver.manifest_version)
+            .ok_or(ApiError::Conflict)?;
+        if manifest.protocol.0 != "bacnet" {
+            return Err(ApiError::BadRequest("Point Import is available only for BACnet drivers"));
+        }
+        let device = driver.devices.iter()
+            .find(|item| item.id == request.device_id).ok_or(ApiError::NotFound)?;
+        let expected_address_suffix = format!("/device-instance/{}", request.device_instance);
+        if !device.protocol_address.ends_with(&expected_address_suffix) {
+            return Err(ApiError::Conflict);
+        }
+
+        let mut points = Vec::with_capacity(request.points.len());
+        for candidate in &request.points {
+            validate_id(&candidate.id)?;
+            if candidate.name.trim().is_empty()
+                || candidate.name.len() > 256
+                || candidate.object_type >= 64
+                || candidate.object_instance > 4_194_302
+                || candidate.property_id > 4_194_303
+                || candidate.array_index.is_some_and(|index| index > 4_194_303)
+                || candidate.unit_code.trim().is_empty()
+                || candidate.unit_code.len() > 64
+            {
+                return Err(ApiError::BadRequest("Invalid BACnet point candidate"));
+            }
+            let proxy = BacnetProxyExt {
+                device_instance: request.device_instance,
+                object_type: candidate.object_type,
+                object_instance: candidate.object_instance,
+                property_id: candidate.property_id,
+                array_index: candidate.array_index,
+                write_priority: 16,
+            };
+            let source_binding = match proxy.array_index {
+                Some(index) => format!(
+                    "bacnet://device/{}/object/{}:{}/property/{}/array/{}",
+                    proxy.device_instance, proxy.object_type, proxy.object_instance,
+                    proxy.property_id, index
+                ),
+                None => format!(
+                    "bacnet://device/{}/object/{}:{}/property/{}",
+                    proxy.device_instance, proxy.object_type, proxy.object_instance,
+                    proxy.property_id
+                ),
+            };
+            points.push(PhysicalPointCandidate {
+                id: candidate.id.clone(),
+                name: candidate.name.trim().to_owned(),
+                value_type: PointValueType {
+                    scalar: candidate.scalar,
+                    dimension: candidate.dimension,
+                    unit_code: candidate.unit_code.trim().to_owned(),
+                },
+                source_binding,
+                quality_semantics: QualitySemantics::ReportedBySource,
+                bacnet_proxy: Some(proxy),
+            });
+        }
+        let batch = PhysicalPointAcceptanceBatch {
+            project_id: project_id.clone(),
+            application_id: application_id.clone(),
+            station_id: station_id.clone(),
+            network_id: network.id.clone(),
+            driver_id: driver_id.clone(),
+            device_id: device.id.clone(),
+            device_protocol_address: device.protocol_address.clone(),
+            protocol: "bacnet".into(),
+            expected_generation: generation,
+            expected_application_revision: application.revision,
+            expected_document_revision: document.revision,
+            expected_station_revision: station.revision,
+            points,
+        };
+        store.accept_physical_input_points(&transaction_id, &batch, &actor, &registry)
+            .map_err(|_| ApiError::Conflict)
+    });
+    match time::timeout(Duration::from_secs(15), task).await {
+        Ok(Ok(Ok(manifest))) => Ok(Json(serde_json::json!({
+            "accepted": true,
+            "point_ids": accepted_ids,
+            "generation": manifest.transaction_id,
+            "access": "read_only"
+        }))),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
     }
 }
 
