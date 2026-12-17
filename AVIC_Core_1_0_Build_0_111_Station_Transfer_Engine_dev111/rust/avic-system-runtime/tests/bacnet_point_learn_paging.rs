@@ -360,7 +360,7 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
         if host_response_size > HOST_RESPONSE_LIMIT {
             page_size = next_learn_page_size(page_size).unwrap_or_else(|| {
                 panic!(
-                    "single-object Learn response still exceeds 64 KiB at offset {offset}:                      {host_response_size} bytes (worker frame {worker_frame_size})"
+                    "single-object Learn response still exceeds 64 KiB at offset {offset}: {host_response_size} bytes (worker frame {worker_frame_size})"
                 )
             });
             oversized_retries += 1;
