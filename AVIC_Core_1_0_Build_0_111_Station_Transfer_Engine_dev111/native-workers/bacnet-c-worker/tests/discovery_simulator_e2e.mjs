@@ -166,8 +166,8 @@ try {
   }
 
   const expectedObjectCount = discovered.properties.object_list_count?.value;
-  if (!Number.isInteger(expectedObjectCount) || expectedObjectCount < 1) {
-    throw new Error("Device Manager did not preserve the Object_List array count");
+  if (!Number.isInteger(expectedObjectCount) || expectedObjectCount < 100) {
+    throw new Error("120-object Learn fixture did not expose at least 100 Object_List entries");
   }
   const learnPageSize = 40;
   const learnedObjects = [];
@@ -244,8 +244,9 @@ try {
     }
     if (!hasMore) break;
   } while (true);
-  if (learnOffset !== expectedObjectCount || learnedObjects.length !== expectedObjectCount) {
-    throw new Error("Object_List paging did not assemble the complete inventory");
+  if (learnOffset !== expectedObjectCount || learnedObjects.length !== expectedObjectCount
+      || learnPages < 3) {
+    throw new Error("Object_List paging did not assemble the complete 100+ object inventory in at least three pages");
   }
   response = {
     kind: "point_object_enumeration_result",
