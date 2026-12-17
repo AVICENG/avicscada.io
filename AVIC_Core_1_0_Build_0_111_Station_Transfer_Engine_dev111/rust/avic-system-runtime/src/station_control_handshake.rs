@@ -70,10 +70,10 @@ pub trait StationControlCredentialProvider: Send + Sync {
     ) -> io::Result<StationControlCredential>;
 }
 
-/// SecretStore record returned only by a trusted platform backend. The backend
-/// is responsible for protected persistence (Linux service-owned no-follow
-/// files or Windows service-SID/DPAPI storage); this wrapper enforces exact
-/// key and complete session-scope binding before the secret reaches handshake.
+/// Credential record returned only by a trusted platform backend. Ephemeral
+/// session keys may remain in zeroizing process memory; persistent secrets must
+/// use protected OS storage. This wrapper enforces exact key and complete
+/// session-scope binding before the secret reaches handshake.
 pub struct StoredStationControlCredential {
     key_id: String,
     expected_context: SessionContext,
@@ -118,11 +118,11 @@ impl Drop for StoredStationControlCredential {
     }
 }
 
-/// Platform SecretStore boundary. Implementations must not accept a path,
-/// secret, capability or session scope from the IPC peer; key_id is only a
-/// lookup selector and the returned immutable record supplies the authorized
-/// scope. OS-backed implementations must validate owner/ACL and no-follow
-/// semantics before returning any bytes.
+/// Platform credential-store boundary. Implementations must not accept a
+/// path, secret, capability or session scope from the IPC peer; key_id is only
+/// a lookup selector and the returned immutable record supplies the authorized
+/// scope. Persistent OS-backed implementations must validate owner/ACL and
+/// no-follow semantics before returning any bytes.
 pub trait StationControlSecretStore: Send + Sync {
     fn load(&self, key_id: &str) -> io::Result<StoredStationControlCredential>;
 }
