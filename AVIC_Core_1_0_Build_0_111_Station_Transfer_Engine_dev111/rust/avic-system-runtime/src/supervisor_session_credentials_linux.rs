@@ -111,8 +111,6 @@ pub fn start_linux_station_runtime_host_composition(
     crate::station_runtime_owner_linux::LinuxStationRuntimeOwner,
     HostControlProvisioningDeps,
 )> {
-    use std::os::unix::fs::MetadataExt;
-
     let identity = runtime.deployment_identity().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::PermissionDenied,
