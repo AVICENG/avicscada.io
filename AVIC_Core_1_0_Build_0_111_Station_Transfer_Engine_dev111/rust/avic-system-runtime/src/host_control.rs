@@ -2076,7 +2076,12 @@ fn run_bacnet_point_worker_command(
     // a fixed 17-second Host timeout would cancel valid slow responses.
     let command_timeout = bacnet_worker_command_timeout(&worker_payload);
     let frame = supervisor
-        .request_worker_command(&worker_id, command_kind, worker_payload.clone(), command_timeout)
+        .request_worker_command(
+            &worker_id,
+            command_kind,
+            worker_payload.clone(),
+            command_timeout,
+        )
         .map_err(|_| "bacnet_point_worker_command_failed")?;
     let response = crate::ipc::IpcEnvelope::parse(&frame)
         .map_err(|_| "bacnet_point_worker_response_invalid")?;
