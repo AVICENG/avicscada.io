@@ -110,14 +110,14 @@ fn worker_command(
 }
 
 #[test]
+#[ignore = "requires the pinned BACnet/IP simulator and real C Worker"]
 fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
     let (Some(worker_path), Some(simulator_path), Some(interface_name)) = (
         std::env::var_os("AVIC_BACNET_C_WORKER_PATH"),
         std::env::var_os("AVIC_BACNET_SIMULATOR_PATH"),
         std::env::var_os("AVIC_BACNET_INTERFACE"),
     ) else {
-        eprintln!("skipped: CI must provide BACnet C Worker, simulator and interface paths");
-        return;
+        panic!("BACnet Learn E2E requires BACnet C Worker, simulator and interface paths");
     };
     let worker_path = PathBuf::from(worker_path);
     let simulator_path = PathBuf::from(simulator_path);
