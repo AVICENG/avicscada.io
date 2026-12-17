@@ -826,8 +826,13 @@ async function importBacnetScheduleFromManager(managerNode,form,notice) {
   const inventory=await getJson(bacnetScheduleImportUrl(context));
   if(state.projectId!==context.projectId) return;
   state.bacnetScheduleImportResults.set(managerNode.node_id,{context,result:inventory,lastImported:result.schedule});
-  if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
-  notice.textContent="Schedule сохранён в Station manifest. Поколение конфигурации: "+String(result.configuration_generation||"—");
+  if(state.selected?.node_id===managerNode.node_id) {
+    renderNodeDetails(managerNode);
+    const activeNotice=$("detail-content").querySelector(".notice");
+    if(activeNotice) activeNotice.textContent="Schedule сохранён в Station manifest. Поколение конфигурации: "+String(result.configuration_generation||"—");
+  } else {
+    notice.textContent="Schedule сохранён в Station manifest.";
+  }
   setStatus("BACnet Schedule импортирован · Object "+String(objectInstance),true);
 }
 function addBacnetScheduleImportView(managerNode,host,entry) {
