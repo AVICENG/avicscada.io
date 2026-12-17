@@ -14,7 +14,10 @@ use crate::host_control::{
 use crate::ipc::WorkerScope;
 use crate::session_auth::SessionContext;
 use crate::station_artifact_resolver::TrustStoreConfig;
-use crate::station_control_handshake::StationControlSecretStore;
+use crate::station_control_handshake::{
+    PinnedStationControlCredentialProvider, StationControlCredentialProvider,
+    StationControlSecretStore,
+};
 use crate::station_control_secret_store_linux::LinuxStationControlSecretStore;
 use crate::station_control_service::HostStationRuntimeControlAdapter;
 use crate::supervisor_session_authority::{
@@ -33,6 +36,22 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroize;
+
+/// Open the same service-owned SecretStore for the Station Runtime UDS
+/// credential provider. Supervisor and Runtime deliberately share only this
+/// protected credential directory; each side validates the complete session
+/// context independently during the mutual handshake.
+pub fn build_linux_station_control_credential_provider(
+    secret_store_root: impl AsRef<Path>,
+    owner_uid: u32,
+) -> io::Result<Arc<dyn StationControlCredentialProvider>> {
+    let store = Arc::new(LinuxStationControlSecretStore::open(
+        secret_store_root,
+        owner_uid,
+    )?);
+    let store: Arc<dyn StationControlSecretStore> = store;
+    Ok(Arc::new(PinnedStationControlCredentialProvider::new(store)))
+}
 
 /// Immutable startup inputs for a complete Linux Host provisioning composition.
 /// All filesystem roots and peer identities must be resolved by the service
@@ -389,6 +408,13 @@ mod tests {
         assert_eq!(second.key_id, first.key_id);
         assert_eq!(second.context, first.context);
         assert_eq!(second.capability_digest, first.capability_digest);
+
+        let runtime_provider =
+            PinnedStationControlCredentialProvider::new(Arc::clone(&store));
+        let runtime_credential = runtime_provider
+            .resolve(&first.key_id, &first.context)
+            .expect("Station Runtime must load the exact Supervisor-provisioned record");
+        drop(runtime_credential);
 
         drop(first);
         drop(second);
