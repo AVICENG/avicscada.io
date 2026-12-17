@@ -1380,7 +1380,9 @@ mod tests {
         ));
         candidate.source_binding = "bacnet://device/1001/object/0:7/property/85".into();
         candidate.bacnet_proxy = None;
-        assert!(!physical_candidate_binding_matches_protocol("bacnet", &candidate));
+        assert!(!physical_candidate_binding_matches_protocol(
+            "bacnet", &candidate
+        ));
 
         candidate.bacnet_proxy = Some(proxy);
         assert!(!physical_candidate_binding_matches_protocol(
