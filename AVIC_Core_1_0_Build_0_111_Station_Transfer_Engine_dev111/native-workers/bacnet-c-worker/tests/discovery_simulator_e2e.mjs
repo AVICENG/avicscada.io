@@ -379,6 +379,32 @@ try {
   }
   const selectedPointStrategy = response.payload?.strategy;
 
+  const arrayPoint = pointObjects.find((object) => object.object_type === 1);
+  if (!arrayPoint) {
+    throw new Error("Simulator fixture has no Analog Output for Priority_Array expansion");
+  }
+  response = await request("discover_point_array_elements", {
+    device_instance: 123,
+    object_type: arrayPoint.object_type,
+    object_instance: arrayPoint.object_instance,
+    property_id: 87,
+    timeout_ms: 10000
+  }, 6, 12000);
+  const arrayElements = response.payload?.elements;
+  if (response.kind !== "point_array_elements_result"
+      || response.payload?.property_id !== 87
+      || response.payload?.element_count !== 16
+      || !Array.isArray(arrayElements)
+      || arrayElements.length !== 16
+      || arrayElements.some((item, index) =>
+        item?.array_index !== index + 1
+        || item?.status !== "success"
+        || !item?.typed_value)) {
+    throw new Error("Niagara ARRAY -> ELEMENT expansion failed for Priority_Array: "
+      + JSON.stringify(response.payload));
+  }
+  console.log("Niagara ARRAY -> ELEMENT: PASS (Priority_Array index 0 length=16; indexes 1..16 typed)");
+
   response = await request("discover_point_facets", {
     device_instance: 123,
     object_type: selectedPoint.object_type,
