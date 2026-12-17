@@ -81,6 +81,8 @@ impl SupervisorSessionCredentialSource for LinuxSupervisorSessionCredentialSourc
         if scope.worker_id != prepared.spec.id
             || scope.driver_instance_id != prepared.driver_instance_id
             || scope != &prepared.spec.expected_scope
+            || process_identity.pid == 0
+            || process_identity.start_token == 0
             || !process_identity
                 .executable_sha256
                 .eq_ignore_ascii_case(&prepared.spec.expected_executable_sha256)
@@ -124,7 +126,6 @@ impl SupervisorSessionCredentialSource for LinuxSupervisorSessionCredentialSourc
 mod tests {
     use super::*;
     use crate::lifecycle::WorkerIdentity;
-    use crate::station_control_handshake::StoredStationControlCredential;
     use crate::{RestartPolicy, WorkerSpec};
     use std::collections::BTreeSet;
     use std::ffi::OsString;
