@@ -3244,55 +3244,7 @@ impl HostControlRequest {
                 if property_id > 4_194_303 {
                     return Err(HostControlError::InvalidPayload);
                 }
-                HostControlOperation::ReadBacnetCalendarDetails {
-                    installation_id, project_id, station_id, driver_instance_id,
-                    device_instance, object_instance, timeout_ms, offset, limit,
-                } => {
-                if version != HOST_CONTROL_MUTATION_VERSION {
-                    Err("unsupported_version")
-                } else if let Some((table, _)) = instance_state.as_ref() {
-                    run_bacnet_point_worker_command(
-                        supervisor, table, &installation_id, &project_id,
-                        &station_id, &driver_instance_id, "read_schedule_details",
-                        "schedule_details_result",
-                        serde_json::json!({
-                            "device_instance": device_instance,
-                            "object_instance": object_instance,
-                            "timeout_ms": timeout_ms,
-                            "exception_offset": exception_offset,
-                            "exception_limit": exception_limit
-                        }),
-                        Some((17, object_instance)),
-                    )
-                } else {
-                    Err("durable_instance_state_unavailable")
-                }
-            }
-            HostControlOperation::ReadBacnetCalendarDetails {
-                installation_id, project_id, station_id, driver_instance_id,
-                device_instance, object_instance, timeout_ms, offset, limit,
-            } => {
-                if version != HOST_CONTROL_MUTATION_VERSION {
-                    Err("unsupported_version")
-                } else if let Some((table, _)) = instance_state.as_ref() {
-                    run_bacnet_point_worker_command(
-                        supervisor, table, &installation_id, &project_id,
-                        &station_id, &driver_instance_id, "read_calendar_details",
-                        "calendar_details_result",
-                        serde_json::json!({
-                            "device_instance": device_instance,
-                            "object_instance": object_instance,
-                            "timeout_ms": timeout_ms,
-                            "offset": offset,
-                            "limit": limit
-                        }),
-                        Some((6, object_instance)),
-                    )
-                } else {
-                    Err("durable_instance_state_unavailable")
-                }
-            }
-            HostControlOperation::DiscoverBacnetPointArrayElements {
+                HostControlOperation::DiscoverBacnetPointArrayElements {
                     installation_id: identifier("installation_id")?,
                     project_id: identifier("project_id")?,
                     station_id: identifier("station_id")?,
@@ -3303,7 +3255,6 @@ impl HostControlRequest {
                     property_id,
                     timeout_ms,
                 }
-            }
             "read_bacnet_point"
                 if version == HOST_CONTROL_MUTATION_VERSION
                     && payload.len() == 10
@@ -4930,6 +4881,54 @@ impl HostControlRequest {
                             "limit": limit
                         }),
                         None,
+                    )
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
+            HostControlOperation::ReadBacnetScheduleDetails {
+                installation_id, project_id, station_id, driver_instance_id,
+                device_instance, object_instance, timeout_ms, exception_offset, exception_limit,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, _)) = instance_state.as_ref() {
+                    run_bacnet_point_worker_command(
+                        supervisor, table, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, "read_schedule_details",
+                        "schedule_details_result",
+                        serde_json::json!({
+                            "device_instance": device_instance,
+                            "object_instance": object_instance,
+                            "timeout_ms": timeout_ms,
+                            "exception_offset": exception_offset,
+                            "exception_limit": exception_limit
+                        }),
+                        Some((17, object_instance)),
+                    )
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
+            HostControlOperation::ReadBacnetCalendarDetails {
+                installation_id, project_id, station_id, driver_instance_id,
+                device_instance, object_instance, timeout_ms, offset, limit,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, _)) = instance_state.as_ref() {
+                    run_bacnet_point_worker_command(
+                        supervisor, table, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, "read_calendar_details",
+                        "calendar_details_result",
+                        serde_json::json!({
+                            "device_instance": device_instance,
+                            "object_instance": object_instance,
+                            "timeout_ms": timeout_ms,
+                            "offset": offset,
+                            "limit": limit
+                        }),
+                        Some((6, object_instance)),
                     )
                 } else {
                     Err("durable_instance_state_unavailable")
