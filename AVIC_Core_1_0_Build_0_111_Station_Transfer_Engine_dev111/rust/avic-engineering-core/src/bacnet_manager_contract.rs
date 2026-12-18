@@ -3607,3 +3607,132 @@ pub mod niagara_point_manager_parity {
         }
     }
 }
+
+
+/// Niagara 4.7 BACnet Device Manager Learn table and identity semantics,
+/// extracted from bacnet-wb.jar: BacnetDeviceLearn.
+pub mod niagara_device_learn_parity {
+    /// Exact Niagara Device Learn column order (14 columns).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum DeviceLearnColumn {
+        Name,
+        ObjectId,
+        Network,
+        Address,
+        Duplicate,
+        VendorName,
+        ModelName,
+        MaxApdu,
+        Segmentation,
+        VendorId,
+        Size,
+        CharacterSet,
+        FirmwareRevision,
+        ApplicationSoftwareVersion,
+    }
+
+    pub const NIAGARA_DEVICE_LEARN_COLUMNS: [DeviceLearnColumn; 14] = [
+        DeviceLearnColumn::Name,
+        DeviceLearnColumn::ObjectId,
+        DeviceLearnColumn::Network,
+        DeviceLearnColumn::Address,
+        DeviceLearnColumn::Duplicate,
+        DeviceLearnColumn::VendorName,
+        DeviceLearnColumn::ModelName,
+        DeviceLearnColumn::MaxApdu,
+        DeviceLearnColumn::Segmentation,
+        DeviceLearnColumn::VendorId,
+        DeviceLearnColumn::Size,
+        DeviceLearnColumn::CharacterSet,
+        DeviceLearnColumn::FirmwareRevision,
+        DeviceLearnColumn::ApplicationSoftwareVersion,
+    ];
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct BacnetDeviceObjectIdentity {
+        pub object_type: u32,
+        pub object_instance: u32,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct ExistingDeviceIdentity {
+        pub is_bacnet_device: bool,
+        pub object_type: u32,
+        pub object_instance: u32,
+    }
+
+    /// Niagara BacnetDeviceLearn.isMatchable() accepts every candidate row.
+    pub fn is_matchable() -> bool {
+        true
+    }
+
+    /// Niagara isExisting() requires a BACnet Device component and compares
+    /// only its BACnet Device Object Identifier (type + instance).
+    pub fn is_existing(
+        candidate: BacnetDeviceObjectIdentity,
+        existing: ExistingDeviceIdentity,
+    ) -> bool {
+        existing.is_bacnet_device
+            && candidate.object_type == existing.object_type
+            && candidate.object_instance == existing.object_instance
+    }
+
+    /// Device Learn's additional Use COV cell is derived from the device's
+    /// Services_Supported bit named subscribeCov. It is not inferred from a
+    /// point's COV subscription state.
+    pub fn use_cov_from_services_supported(subscribe_cov_supported: bool) -> bool {
+        subscribe_cov_supported
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn device_learn_columns_match_niagara_order_and_count() {
+            assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS.len(), 14);
+            assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS[0], DeviceLearnColumn::Name);
+            assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS[2], DeviceLearnColumn::Network);
+            assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS[4], DeviceLearnColumn::Duplicate);
+            assert_eq!(
+                NIAGARA_DEVICE_LEARN_COLUMNS[13],
+                DeviceLearnColumn::ApplicationSoftwareVersion
+            );
+        }
+
+        #[test]
+        fn device_learn_matchability_and_existing_identity_match_niagara() {
+            assert!(is_matchable());
+            let candidate = BacnetDeviceObjectIdentity {
+                object_type: 8,
+                object_instance: 123,
+            };
+            let existing = ExistingDeviceIdentity {
+                is_bacnet_device: true,
+                object_type: 8,
+                object_instance: 123,
+            };
+            assert!(is_existing(candidate, existing));
+            assert!(!is_existing(
+                candidate,
+                ExistingDeviceIdentity {
+                    is_bacnet_device: false,
+                    ..existing
+                }
+            ));
+            assert!(!is_existing(
+                candidate,
+                ExistingDeviceIdentity {
+                    object_instance: 124,
+                    ..existing
+                }
+            ));
+        }
+
+        #[test]
+        fn use_cov_is_taken_from_services_supported_subscribe_cov_bit() {
+            assert!(use_cov_from_services_supported(true));
+            assert!(!use_cov_from_services_supported(false));
+        }
+    }
+}
