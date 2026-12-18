@@ -505,8 +505,11 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows,branc
         return arrayResult?bacnetLearnArrayIndices(arrayResult.result.worker?.result?.elements||[]):[];})()
       :[null];
     for(const arrayIndex of arrayIndexOptions) {
-      const proposed=bacnetLearnTypeCandidates(detail.object.object_type,metadata,arrayIndex)
-        .filter(item=>item.type.endsWith("Point"));
+      const priorityArraySupported=state.bacnetPriorityArrayResults.get(branchKey)
+        ?.result?.worker?.result?.supported===true;
+      const proposed=bacnetLearnTypeCandidates(
+        detail.object.object_type,metadata,arrayIndex,priorityArraySupported
+      ).filter(item=>item.type.endsWith("Point"));
       if(proposed.length===0) continue;
       const duplicate=bacnetLearnExistingPoint(existingPoints,detail.object,property.property_id,arrayIndex);
       const propertyName=String(metadata.name||property.property_id);
@@ -655,11 +658,19 @@ export function bacnetLearnPrimaryValuePropertyId(objectType) {
     default: return 85;
   }
 }
-export function bacnetLearnTypeCandidates(objectType,propertyMetadata,arrayIndex=null) {
+export function bacnetLearnTypeCandidates(
+  objectType,propertyMetadata,arrayIndex=null,priorityArraySupported=false
+) {
   const objectTypeId=Number(objectType);
   const asnType=Number(propertyMetadata?.asn_type);
   const propertyType=String(propertyMetadata?.niagara_type||propertyMetadata?.type||"");
-  const writableFirst=[1,4,14].includes(objectTypeId);
+  // Niagara permits AO/BO/MSO writable points directly. AV/BV/MSV become
+  // writable only after Priority_Array (87) was actually read successfully.
+  // Inputs and all other object types remain read-only.
+  const alwaysWritable=[1,4,14].includes(objectTypeId);
+  const priorityWritable=[2,5,19].includes(objectTypeId)&&priorityArraySupported===true;
+  const writableAllowed=alwaysWritable||priorityWritable;
+  const writableFirst=writableAllowed;
   const candidates=[];
   const add=(kind,writable)=>{
     const suffix=writable?"Writable":"Point";
@@ -673,8 +684,8 @@ export function bacnetLearnTypeCandidates(objectType,propertyMetadata,arrayIndex
     candidates.push(names[kind]);
   };
   const pair=(kind,writableOrder)=>{
-    if(writableOrder){add(kind,true);add(kind,false);}
-    else {add(kind,false);add(kind,true);}
+    if(writableAllowed&&writableOrder){add(kind,true);add(kind,false);}
+    else {add(kind,false);if(writableAllowed)add(kind,true);}
   };
   const numeric=order=>pair("numeric",order);
   const boolean=order=>pair("boolean",order);
