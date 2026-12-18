@@ -2613,8 +2613,12 @@ fn run_bacnet_point_worker_command(
             }
         }
         "calendar_details_result" => {
-            let device_instance = worker_payload.get("device_instance").and_then(Value::as_u64);
-            let object_instance = worker_payload.get("object_instance").and_then(Value::as_u64);
+            let device_instance = worker_payload
+                .get("device_instance")
+                .and_then(Value::as_u64);
+            let object_instance = worker_payload
+                .get("object_instance")
+                .and_then(Value::as_u64);
             let requested_offset = worker_payload.get("offset").and_then(Value::as_u64);
             let requested_limit = worker_payload.get("limit").and_then(Value::as_u64);
             let entry_count = payload.get("entry_count").and_then(Value::as_u64);
@@ -2627,7 +2631,10 @@ fn run_bacnet_point_worker_command(
                     && rows.iter().enumerate().all(|(index, row)| {
                         row.get("array_index").and_then(Value::as_u64)
                             == requested_offset.map(|offset| offset + index as u64 + 1)
-                            && matches!(row.get("status").and_then(Value::as_str), Some("success" | "read_error"))
+                            && matches!(
+                                row.get("status").and_then(Value::as_str),
+                                Some("success" | "read_error")
+                            )
                             && (row.get("status").and_then(Value::as_str) != Some("success")
                                 || row.get("typed_value").is_some_and(Value::is_object))
                     })
