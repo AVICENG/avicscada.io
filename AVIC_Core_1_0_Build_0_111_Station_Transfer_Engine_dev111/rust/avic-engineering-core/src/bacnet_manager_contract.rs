@@ -3854,10 +3854,7 @@ pub mod niagara_point_manager_parity {
             assert_eq!(writable_output.write_status, PointWriteStatus::Writable);
             assert_eq!(writable_output.enabled_override, Some(false));
             assert_eq!(writable_output.read_status, PointReadStatus::Unsubscribed);
-            assert_eq!(
-                learn_row_defaults(true, 2, false).enabled_override,
-                None
-            );
+            assert_eq!(learn_row_defaults(true, 2, false).enabled_override, None);
             assert_eq!(
                 learn_row_defaults(true, 2, true).enabled_override,
                 Some(false)
