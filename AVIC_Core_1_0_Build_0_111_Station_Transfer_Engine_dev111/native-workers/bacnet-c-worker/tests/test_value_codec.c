@@ -131,6 +131,18 @@ static int expect_weekly_schedule_decode(void)
     source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.tag =
         BACNET_APPLICATION_TAG_BOOLEAN;
     source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.type.Boolean = true;
+    /* The pinned stack treats an omitted second day as Niagara-style
+     * single-day schedule data. Populate all seven days for this fixture. */
+    for (size_t day = 1u; day < BACNET_WEEKLY_SCHEDULE_SIZE; ++day) {
+        BACNET_DAILY_SCHEDULE *daily =
+            &source.type.Weekly_Schedule.weeklySchedule[day];
+        daily->TV_Count = 1u;
+        daily->Time_Values[0].Time.hour = 0u;
+        daily->Time_Values[0].Time.min = 0u;
+        daily->Time_Values[0].Time.sec = 0u;
+        daily->Time_Values[0].Time.hundredths = 0u;
+        daily->Time_Values[0].Value.tag = BACNET_APPLICATION_TAG_NULL;
+    }
     int encoded = bacapp_encode_application_data(raw, &source);
     if (encoded <= 0) {
         fprintf(stderr, "weekly-schedule: unable to encode fixture\\n");
@@ -152,12 +164,7 @@ static int expect_weekly_schedule_decode(void)
         json_integer_value(json_object_get(time, "hour")) == 7 &&
         json_integer_value(json_object_get(time, "minute")) == 30 &&
         json_is_boolean(value) && json_is_true(value);
-    if (!ok) {
-        char *debug = result ? json_dumps(result, JSON_COMPACT) : NULL;
-        fprintf(stderr, "weekly-schedule: decoded seven-day plan mismatch result=%s\\n",
-            debug ? debug : "(null)");
-        free(debug);
-    }
+    if (!ok) fprintf(stderr, "weekly-schedule: decoded seven-day plan mismatch\\n");
     if (result) json_decref(result);
     return ok;
 }
