@@ -1322,10 +1322,7 @@ mod tests {
             "exception_complete":false,"exception_events":[]
         });
         assert_eq!(accumulator.push_worker_page(&partial), Ok(false));
-        assert_eq!(
-            accumulator.finish(),
-            Err(CalendarEntryError::MissingValue)
-        );
+        assert_eq!(accumulator.finish(), Err(CalendarEntryError::MissingValue));
 
         let mut invalid = BacnetScheduleDetailsAccumulator::new(
             BacnetScheduleImportBinding {
