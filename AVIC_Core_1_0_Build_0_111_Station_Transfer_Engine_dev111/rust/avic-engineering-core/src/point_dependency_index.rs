@@ -546,7 +546,9 @@ mod tests {
                 id: "s".into(),
                 name: "Station".into(),
                 revision: 1,
-                networks: vec![],
+
+                schedules: vec![],
+                calendars: vec![],                networks: vec![],
                 points: vec![point, derived],
             }],
             discovery_inbox: vec![],
