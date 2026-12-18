@@ -427,7 +427,7 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows) {
     && item.object?.object_instance===detail.object.object_instance
     && item.property_id===77);
   const objectName=objectNameRow?.status==="success"
-    ?String(objectNameRow.value??objectNameRow.typed_value?.value??"").trim():"";
+    ?bacnetResultValue(objectNameRow).trim():"";
   const baseObjectName=objectName||String(detail.object.object_type)+":"+String(detail.object.object_instance);
   const candidates=[];
   for(const property of successful) {
