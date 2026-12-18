@@ -714,7 +714,7 @@ pub fn validate_station_document(
             if !is_bacnet
                 || driver.id != schedule.driver_id
                 || bacnet_device_instance_from_protocol_address(&device.protocol_address)
-                    .is_some_and(|instance| instance != schedule.device_instance)
+                    != Some(schedule.device_instance)
             {
                 return Err(StationModelError::InvalidBacnetSchedule(
                     schedule.id.clone(),
