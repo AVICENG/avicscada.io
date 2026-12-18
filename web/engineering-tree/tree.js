@@ -683,9 +683,9 @@ export function bacnetLearnTypeCandidates(
     };
     candidates.push(names[kind]);
   };
-  const pair=(kind,writableOrder)=>{
-    if(writableAllowed&&writableOrder){add(kind,true);add(kind,false);}
-    else {add(kind,false);if(writableAllowed)add(kind,true);}
+  const pair=(kind,writableOrder,allowWritable=writableAllowed)=>{
+    if(allowWritable&&writableOrder){add(kind,true);add(kind,false);}
+    else {add(kind,false);if(allowWritable)add(kind,true);}
   };
   const numeric=order=>pair("numeric",order);
   const boolean=order=>pair("boolean",order);
@@ -702,7 +702,7 @@ export function bacnetLearnTypeCandidates(
     } else {
       numeric(false);boolean(false);enumeration(false);
     }
-    pair("string",false);
+    pair("string",false,true);
     return candidates;
   }
   switch(asnType) {
