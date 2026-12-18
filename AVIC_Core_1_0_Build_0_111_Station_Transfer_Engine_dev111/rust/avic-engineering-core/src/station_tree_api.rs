@@ -10,7 +10,7 @@ use crate::bacnet_manager_contract::{
 use crate::project_model::{Application, FbdPage, SystemProject};
 use crate::station_model::{
     validate_station_document, Device, DiscoveryObservation, DriverInstance, Network, Point,
-    PointOwner, Station, StationDomainDocument, StationModelError,
+    PointOwner, Station, StationDomainDocument, StationModelError, StationScheduleKind,
 };
 use crate::tree_api::{
     ConfigState, TreeCapability, TreeError, TreeNode, TreeNodeKind, TreePage, TreeQuery,
@@ -852,7 +852,7 @@ mod tests {
             Device, DiscoveryObservation, DriverInstance, DriverManifest, IdentityEvidence,
             Network, NetworkKind, Point, PointAccess, PointDirection, PointOwner, PointValueType,
             ProtocolId, QualitySemantics, ScalarType, StationCalendar, StationSchedule,
-            StationScheduleKind, TransportBinding, TransportKind, UnitDimension,
+            TransportBinding, TransportKind, UnitDimension,
         },
         tree_api::{TreeQuery, DEFAULT_PAGE_SIZE},
         FbdGraph,
