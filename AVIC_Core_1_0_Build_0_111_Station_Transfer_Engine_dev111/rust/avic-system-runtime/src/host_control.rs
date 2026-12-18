@@ -3177,9 +3177,9 @@ impl HostControlRequest {
                 let device_instance = number("device_instance")?;
                 let object_instance = number("object_instance")?;
                 let timeout_ms = number("timeout_ms")?;
-                let offset = number("offset")?.min(512);
+                let offset = number("offset")?;
                 let limit = number("limit")?;
-                if number("offset")? > 512 || !(1..=16).contains(&limit) {
+                if offset > 512 || !(1..=16).contains(&limit) {
                     return Err(HostControlError::InvalidPayload);
                 }
                 validate_bacnet_point_probe(device_instance, timeout_ms, Some(6), Some(object_instance))?;
