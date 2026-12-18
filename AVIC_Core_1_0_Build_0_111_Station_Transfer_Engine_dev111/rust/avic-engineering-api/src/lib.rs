@@ -1719,19 +1719,25 @@ fn merge_bacnet_learn_page_metadata(
     page: &serde_json::Value,
 ) -> Result<(), ApiError> {
     let aggregate_object = aggregate.as_object_mut().ok_or(ApiError::Unavailable)?;
+    // These values describe the device and must remain stable for the
+    // duration of one Learn operation.
     for key in [
         "read_property_multiple_supported",
         "segmentation_transmit_supported",
         "remote_max_apdu",
         "local_max_apdu",
         "negotiated_max_apdu",
-        "rpm_initial_group_size",
     ] {
         if aggregate_object.get(key) != page.get(key) {
             return Err(ApiError::Unavailable);
         }
     }
+
+    // The RPM group size and transport choices are page-local planning
+    // metadata. Payload size can change between pages, including the final
+    // short page, so retain "mixed" rather than rejecting the inventory.
     for key in [
+        "rpm_initial_group_size",
         "rpm_plan_mode",
         "object_name_strategy",
         "learn_properties_strategy",
@@ -6621,6 +6627,22 @@ mod tests {
         assert_eq!(aggregate["rpm_plan_mode"], "mixed");
         assert_eq!(aggregate["object_name_strategy"], "mixed");
         assert_eq!(aggregate["learn_properties_strategy"], "mixed");
+
+        // Group sizing is also selected for each page, not a device
+        // capability. A changed size must be reported as mixed.
+        let mut different_group_size = page.clone();
+        different_group_size["rpm_initial_group_size"] = serde_json::json!(4);
+        merge_bacnet_learn_page_metadata(&mut aggregate, &different_group_size)
+            .expect("page-local RPM group sizing must not abort Learn");
+        assert_eq!(aggregate["rpm_initial_group_size"], "mixed");
+
+        // Once a field is mixed, subsequent pages must not restore the
+        // first page's value.
+        let mut another_group_size = page.clone();
+        another_group_size["rpm_initial_group_size"] = serde_json::json!(16);
+        merge_bacnet_learn_page_metadata(&mut aggregate, &another_group_size)
+            .expect("further page-local changes must remain accepted");
+        assert_eq!(aggregate["rpm_initial_group_size"], "mixed");
 
         let mut incompatible = page.clone();
         incompatible["remote_max_apdu"] = serde_json::json!(480);
