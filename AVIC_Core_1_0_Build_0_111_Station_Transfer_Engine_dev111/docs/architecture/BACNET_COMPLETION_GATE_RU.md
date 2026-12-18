@@ -81,6 +81,18 @@ Do not publish a completion percentage from code presence, manager descriptors o
 
 На HEAD `ba77b389695ec1769698457d36e7ad727b62dd7e` Linux/Windows Rust jobs и BACnet/IP integration jobs остановились на ошибке компиляции `E0573` в `transactional_engineering_store.rs:83`: поле `bacnet_proxy: None` ошибочно попало в объявление `PhysicalPointCandidate` как поле-типа. Поле удалено из объявления; реальные `Point` fixtures сохраняют `bacnet_proxy: None`. На том же HEAD нативные BACnet/IP C tests прошли 9/9, BACnet MS/TP foundation прошёл Linux и Windows, Architecture Gate, Rust-only Release Guard, Worker Data Plane SDK и HTML5 Engineering Tree прошли. После исправления требуется новый подтверждённый CI на актуальном HEAD; предыдущие compile failures не считать устранёнными до повторного прогона.
 
+### Обновление 2026-12-18 — Niagara Schedule PropertyInfo lookup
+
+Проверен первоисточник `bacnet-rt.jar → com/tridium/bacnet/objectTypes.xml`: XML header указывает ANSI/ASHRAE 135-2004, Protocol_Version 1, Protocol_Revision 4. В AVIC добавлен статический Rust ASN lookup по 43 стандартным BACnet object types: 1 169 property declarations, 1 168 уникальных пар (object_type, property_id). Источник включает стандартные Niagara свойства; vendor-specific PropertyInfo пока не заявляется.
+
+- `avic-engineering-core/src/bacnet_niagara_property_catalog.rs` содержит таблицу ASN, включая scalar и constructed значения, и тесты полноты количества записей и контрольных значений.
+- `bacnet_schedule_reference_property_asn_types` разбирает фактический C Worker envelope: одиночный `device_object_property_reference` или упорядоченный массив typed values. Для каждой записи берутся `value.object_type` и `value.property_id`; неизвестная пара сохраняется как `None` и пропускается по правилам Niagara.
+- Host Control передаёт полученные ASN в `infer_bacnet_schedule_value_kind_with_references`. Ссылки не вызывают дополнительных сетевых чтений целевых Present_Value. Порядок ссылок сохранён; после них остаются Weekly_Schedule и Exception_Schedule fallback.
+- Добавлены Rust regression tests для отсутствующей первой PropertyInfo, последующей разрешённой ссылки, одиночной ссылки и precedence над Weekly_Schedule.
+- Это закрывает lookup стандартного Niagara PropertyInfo в Rust для inference. Полный Schedule Import всё ещё не завершён: Calendar import, преобразование Schedule/Exception/Calendar в canonical Station Schedule model, timezone/date validation, preview/promotion, симуляторный E2E и Schedule Export остаются открытыми.
+
+Изменения находятся в PR #276. Текущий кодовый HEAD `9616d1722f691404882a3fd13ec861411625242d`. На момент записи соответствующие CI jobs были queued; не считать этот срез прошедшим compile/test/lint до результатов на exact HEAD.
+
 ### Обновление 2026-12-18 — Niagara Point Learn и постраничная агрегация
 
 Проверка выполнена по bacnet-rt.jar, bacnet-wb.jar, bacnet-ux.jar из niagara.zip, включая bytecode BBacnetDiscoverJob, BBacnetDiscoverPointsJob, PointLearn.toTypes(), PointLearn.isExisting() и BacnetDiscoveryUtil.
