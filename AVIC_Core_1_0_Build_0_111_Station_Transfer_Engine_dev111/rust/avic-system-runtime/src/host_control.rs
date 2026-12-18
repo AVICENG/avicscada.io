@@ -3101,10 +3101,9 @@ impl HostControlRequest {
                     timeout_ms,
                 }
             }
-            "discover_bacnet_schedules"
-                if version == HOST_CONTROL_MUTATION_VERSION
-                    && payload.len() == 8
-                    && [
+            "discover_bacnet_schedules" if version == HOST_CONTROL_MUTATION_VERSION => {
+                if payload.len() != 8
+                    || ![
                         "installation_id",
                         "project_id",
                         "station_id",
@@ -3115,8 +3114,10 @@ impl HostControlRequest {
                         "limit",
                     ]
                     .iter()
-                    .all(|key| payload.contains_key(*key)) =>
-            {
+                    .all(|key| payload.contains_key(*key))
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
                 let identifier = |key: &str| {
                     payload
                         .get(key)
