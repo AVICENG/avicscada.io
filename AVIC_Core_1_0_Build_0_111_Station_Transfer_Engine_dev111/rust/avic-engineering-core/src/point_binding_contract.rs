@@ -448,7 +448,8 @@ mod tests {
                 revision: 5,
 
                 schedules: vec![],
-                calendars: vec![],                networks: vec![],
+                calendars: vec![],
+                networks: vec![],
                 points: vec![
                     Point {
                         id: "space.temp".into(),
