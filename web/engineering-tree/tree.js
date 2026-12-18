@@ -1337,6 +1337,21 @@ async function importBacnetHistoryFromManager(managerNode,form,notice) {
   await readBacnetHistoryArchiveFromManager(managerNode,form,notice);
   if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
 }
+export function bacnetHistoryDatumLabel(tag) {
+  return ({
+    0:"Log Status",
+    1:"Boolean Trend Record",
+    2:"Numeric Trend Record",
+    3:"Enum Trend Record",
+    4:"Unsigned Trend Record",
+    5:"Signed Trend Record",
+    6:"BitString Trend Record",
+    7:"Null Trend Record",
+    8:"Failure Trend Record",
+    9:"Time Change Record",
+    10:"Any Trend Record"
+  })[Number(tag)]||"Unknown BACnet Log Datum";
+}
 function addBacnetHistoryTable(managerNode,host,entry) {
   const payload=entry.result.worker?.result;
   const records=payload?.records||[];
@@ -1396,7 +1411,7 @@ async function readBacnetHistoryArchiveFromManager(managerNode,form,notice,curso
 function addBacnetHistoryArchiveView(managerNode,host,entry) {
   const records=entry.result.records||[];
   const title=document.createElement("h3"); title.className="section-title"; title.textContent="Station History · Trend Log"; host.append(title);
-  const numeric=records.map(record=>{
+  const numeric=records.filter(record=>[2,4,5].includes(Number(record.datum_tag))).map(record=>{
     const raw=record.value;
     const value=typeof raw==="number"?raw:(typeof raw?.value==="number"?raw.value:NaN);
     return {record,value};
@@ -1427,13 +1442,13 @@ function addBacnetHistoryArchiveView(managerNode,host,entry) {
   }
   const table=document.createElement("table"); table.className="data-table";
   const head=document.createElement("thead"),row=document.createElement("tr");
-  for(const label of ["Generation","Sequence","Timestamp","Value","Status"]) { const th=document.createElement("th"); th.textContent=label; row.append(th); }
+  for(const label of ["Generation","Sequence","Timestamp","Record Type","Value","Status Flags"]) { const th=document.createElement("th"); th.textContent=label; row.append(th); }
   head.append(row); table.append(head);
   const body=document.createElement("tbody");
   for(const record of records) {
     const tr=document.createElement("tr"),timestamp=record.timestamp||{};
     const date=[timestamp.year,timestamp.month,timestamp.day].join("-")+" "+[timestamp.hour,timestamp.minute,timestamp.second].map(value=>String(value??0).padStart(2,"0")).join(":");
-    for(const value of [record.runtime_generation,record.sequence,date,JSON.stringify(record.value),record.status_flags]) {
+    for(const value of [record.runtime_generation,record.sequence,date,bacnetHistoryDatumLabel(record.datum_tag),JSON.stringify(record.value),record.status_flags]) {
       const td=document.createElement("td"); td.textContent=String(value??"—"); tr.append(td);
     }
     body.append(tr);
