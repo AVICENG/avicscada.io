@@ -861,6 +861,34 @@ async function discoverBacnetSchedulesFromManager(managerNode,notice,offset=0,pr
   if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
   setStatus("BACnet Schedule Import · Object_List offset "+String(page.page_offset),true);
 }
+async function readBacnetScheduleDetailsFromManager(managerNode,context,item,exceptionOffset=0) {
+  const result=await postJson(
+    "/api/v1/projects/"+encodeURIComponent(context.projectId)
+      +"/applications/"+encodeURIComponent(context.appId)
+      +"/stations/"+encodeURIComponent(context.stationId)
+      +"/drivers/"+encodeURIComponent(context.driverId)+"/schedules/details",
+    {
+      device_instance:context.deviceInstance,
+      object_instance:item.object_instance,
+      exception_offset:exceptionOffset,
+      exception_limit:8
+    }
+  );
+  if(state.projectId!==context.projectId) return;
+  const page=result.schedule_details?.result;
+  if(!page) throw new Error("Supervisor не вернул Schedule detail page.");
+  const key=managerNode.node_id+":"+String(item.object_instance);
+  const previous=state.bacnetScheduleDetailResults.get(key);
+  const events=[...(previous?.payload?.exception_events||[]),...(page.exception_events||[])];
+  state.bacnetScheduleDetailResults.set(key,{
+    result,
+    payload:{...page,exception_events:events},
+    nextOffset:page.exception_next_offset,
+    complete:page.exception_complete
+  });
+  if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+  setStatus("BACnet Schedule "+String(item.object_instance)+" · exceptions "+String(events.length),true);
+}
 function addBacnetScheduleTable(managerNode,host,entry,notice) {
   const payload=entry.payload;
   if(!payload) return;
@@ -895,27 +923,29 @@ function addBacnetScheduleTable(managerNode,host,entry,notice) {
     const detailKey=managerNode.node_id+":"+String(item.object_instance);
     const detailEntry=state.bacnetScheduleDetailResults.get(detailKey);
     if(detailEntry) {
-      const detail=detailEntry.schedule_details?.result;
+      const detail=detailEntry.payload;
       detailCell.textContent="Weekly: "+JSON.stringify(detail?.weekly_schedule?.typed_value?.value??detail?.weekly_schedule?.status??"—")
-        +" | Exceptions: "+JSON.stringify(detail?.exception_schedule?.typed_value?.value??detail?.exception_schedule?.status??"—");
+        +" | Exceptions: "+JSON.stringify(detail?.exception_events||[]);
+      if(!detailEntry.complete) {
+        const nextException=document.createElement("button");nextException.type="button";
+        nextException.className="secondary-button";nextException.textContent="Read next exceptions";
+        nextException.addEventListener("click",async()=>{
+          nextException.disabled=true;nextException.textContent="Reading…";
+          try { await readBacnetScheduleDetailsFromManager(
+            managerNode,entry.context,item,detailEntry.nextOffset
+          ); }
+          catch(error) { if(!isAbortError(error)) detailCell.textContent="Exception read failed: "+error.message; }
+          finally {nextException.disabled=false;nextException.textContent="Read next exceptions";}
+        });
+        detailCell.append(nextException);
+      }
     } else if(item.object_type===17) {
       const read=document.createElement("button");read.type="button";
       read.className="secondary-button";read.textContent="Read details";
       read.addEventListener("click",async()=>{
         read.disabled=true;read.textContent="Reading…";
         try {
-          const context=entry.context;
-          const result=await postJson(
-            "/api/v1/projects/"+encodeURIComponent(context.projectId)
-              +"/applications/"+encodeURIComponent(context.appId)
-              +"/stations/"+encodeURIComponent(context.stationId)
-              +"/drivers/"+encodeURIComponent(context.driverId)+"/schedules/details",
-            {device_instance:context.deviceInstance,object_instance:item.object_instance}
-          );
-          if(state.projectId!==context.projectId) return;
-          state.bacnetScheduleDetailResults.set(detailKey,result);
-          if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
-          setStatus("BACnet Schedule "+String(item.object_instance)+" details read",true);
+          await readBacnetScheduleDetailsFromManager(managerNode,entry.context,item,0);
         } catch(error) {
           if(!isAbortError(error)) {detailCell.textContent="Read failed: "+error.message;setStatus("Schedule details: "+error.message);}
         } finally {read.disabled=false;read.textContent="Read details";}
