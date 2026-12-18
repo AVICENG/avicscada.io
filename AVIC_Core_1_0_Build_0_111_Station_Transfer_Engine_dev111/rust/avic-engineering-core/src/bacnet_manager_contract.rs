@@ -3291,7 +3291,6 @@ pub mod niagara_point_manager_parity {
     pub struct PointLearnCandidate {
         pub object_type: u32,
         pub property_id: u32,
-        pub property_identifier: String,
         pub array_index: Option<u32>,
         pub asn_type: i32,
         pub declared_type: Option<String>,
@@ -3348,8 +3347,9 @@ pub mod niagara_point_manager_parity {
 
     /// Reproduces Niagara's ordered PointLearn.toTypes() decision tree.
     ///
-    /// ASN 0 and constructed/list/choice/ANY values do not produce a target.
-    /// ARRAY values require a positive array index. Scalar values use the
+    /// ASN 0, constructed and list values do not produce a target. ARRAY
+    /// values require a positive array index. Unmapped tags use Niagara's
+    /// String fallback. Scalar values use the
     /// declared PropertyInfo ASN type; enumerated BacnetBinaryPv is offered as
     /// Boolean before Enum. The writable-first preference is Niagara's object
     /// type rule, not evidence that a remote object accepted a write.
@@ -3456,7 +3456,6 @@ pub mod niagara_point_manager_parity {
         fn candidate(object_type: u32, asn_type: i32) -> PointLearnCandidate {
             PointLearnCandidate {
                 object_type,
-                property_id: 85,
                 property_id: 85,
                 array_index: None,
                 asn_type,
@@ -3588,7 +3587,7 @@ pub mod niagara_point_manager_parity {
             let candidate = PointLearnIdentity {
                 object_type: 0,
                 object_instance: 17,
-                property_identifier: "presentValue".into(),
+                property_id: 85,
                 array_index: None,
             };
             let existing = ExistingBacnetPointIdentity {
@@ -3596,7 +3595,7 @@ pub mod niagara_point_manager_parity {
                 has_bacnet_proxy_extension: true,
                 object_type: 0,
                 object_instance: 17,
-                property_identifier: "presentValue".into(),
+                property_id: 85,
                 array_index: None,
             };
             assert!(is_existing(&candidate, &existing));
