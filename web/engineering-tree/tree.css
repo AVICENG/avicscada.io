@@ -41,3 +41,22 @@ body.is-resizing-y{cursor:row-resize!important;user-select:none!important}
 .driver-detail-table .manager-existing-row{background:#f6f7f8;color:#737b85}
 .manager-existing-row td{color:#737b85!important}
 @media(max-width:900px){.driver-detail-table{display:block;overflow-x:auto;white-space:nowrap}}
+
+
+/* Niagara BACnet Learn object → property → ARRAY element hierarchy. */
+.bacnet-learn-object-branch > td {
+  padding: 8px 12px 12px 28px;
+  background: #fafafa;
+}
+.bacnet-learn-branch {
+  min-width: 0;
+  border-left: 2px solid #b9b9b9;
+  padding-left: 12px;
+}
+.bacnet-learn-property-tree,
+.bacnet-learn-array-tree {
+  margin: 4px 0 10px;
+}
+.bacnet-learn-array-tree {
+  width: min(100%, 920px);
+}
