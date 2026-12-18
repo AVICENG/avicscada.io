@@ -4957,7 +4957,10 @@ mod tests {
         assert_eq!(schedule.value_kind, BacnetScheduleValueKind::Boolean);
         assert_eq!(schedule.present_value.as_ref().unwrap()["value"], true);
         assert_eq!(schedule.reference_list.as_ref().unwrap()["value"], serde_json::json!([]));
-        assert_eq!(schedule.exception_count, 0);
+        assert_eq!(schedule.exception_count, 2);
+        assert_eq!(schedule.exception_events.len(), 2);
+        assert_eq!(schedule.exception_events[0]["array_index"], 1);
+        assert_eq!(schedule.exception_events[1]["array_index"], 2);
     }
 
     #[test]
@@ -5452,6 +5455,31 @@ mod tests {
                 .get("request_id")
                 .and_then(serde_json::Value::as_str)
                 .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing request_id"))?;
+            let offset = request
+                .pointer("/payload/exception_offset")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing exception_offset"))?;
+            let (exception_events, exception_next_offset, exception_complete) = match offset {
+                0 => (
+                    vec![serde_json::json!({
+                        "array_index": 1,
+                        "status": "success",
+                        "typed_value": {"value_type": "date_time", "value": "2026-12-24T08:00:00"}
+                    })],
+                    1,
+                    false,
+                ),
+                1 => (
+                    vec![serde_json::json!({
+                        "array_index": 2,
+                        "status": "success",
+                        "typed_value": {"value_type": "date_time", "value": "2026-12-31T08:00:00"}
+                    })],
+                    2,
+                    true,
+                ),
+                _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected exception page")),
+            };
             serde_json::to_vec(&serde_json::json!({
                 "contract": HOST_CONTROL_CONTRACT,
                 "version": HOST_CONTROL_MUTATION_VERSION,
@@ -5484,11 +5512,11 @@ mod tests {
                             "status": "success",
                             "typed_value": {"value_type": "sequence", "value": []}
                         },
-                        "exception_count": 0,
-                        "exception_offset": 0,
-                        "exception_next_offset": 0,
-                        "exception_complete": true,
-                        "exception_events": []
+                        "exception_count": 2,
+                        "exception_offset": offset,
+                        "exception_next_offset": exception_next_offset,
+                        "exception_complete": exception_complete,
+                        "exception_events": exception_events
                     }
                 }
             }))
