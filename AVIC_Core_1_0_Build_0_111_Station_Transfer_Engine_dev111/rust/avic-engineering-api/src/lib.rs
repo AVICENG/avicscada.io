@@ -2039,13 +2039,26 @@ async fn learn_bacnet_points(
                         if owner_driver_id == &driver_id
                 );
                 (belongs_to_driver && proxy.device_instance == request.device_instance).then(|| {
+                    let source_binding = match &point.owner {
+                        PointOwner::Physical { source_binding, .. } => source_binding.as_str(),
+                        _ => "",
+                    };
                     serde_json::json!({
                         "point_id": point.id,
                         "name": point.name,
+                        "path": format!("station/{}/points/{}", station_id, point.id),
                         "object_type": proxy.object_type,
                         "object_instance": proxy.object_instance,
                         "property_id": proxy.property_id,
-                        "array_index": proxy.array_index
+                        "array_index": proxy.array_index,
+                        "point_scalar": point.value_type.scalar,
+                        "point_dimension": point.value_type.dimension,
+                        "unit_code": point.value_type.unit_code,
+                        "direction": point.direction,
+                        "access": point.access,
+                        "write_priority": proxy.write_priority,
+                        "source_binding": source_binding,
+                        "revision": point.revision
                     })
                 })
             })
