@@ -3170,14 +3170,8 @@ mod niagara_schedule_reference_catalog_tests {
         ]);
         let asn = bacnet_schedule_reference_property_asn_types(&references);
         assert_eq!(asn, vec![Some(4), Some(9)]);
-        let inferred = infer_bacnet_schedule_value_kind_with_references(
-            None,
-            None,
-            &asn,
-            None,
-            None,
-            true,
-        );
+        let inferred =
+            infer_bacnet_schedule_value_kind_with_references(None, None, &asn, None, None, true);
         assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Numeric);
         assert_eq!(
             inferred.evidence,
@@ -3192,10 +3186,10 @@ mod niagara_schedule_reference_catalog_tests {
             bacnet_schedule_reference_property_asn_types(&value),
             vec![Some(4)]
         );
-        assert!(
-            bacnet_schedule_reference_property_asn_types(&json!({"value_type":"unsigned","value":1}))
-                .is_empty()
-        );
+        assert!(bacnet_schedule_reference_property_asn_types(
+            &json!({"value_type":"unsigned","value":1})
+        )
+        .is_empty());
     }
 
     #[test]
@@ -3215,7 +3209,10 @@ mod niagara_schedule_reference_catalog_tests {
             true,
         );
         assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Enumerated);
-        assert_eq!(inferred.evidence, BacnetScheduleTypeEvidence::ReferencedObjectProperty);
+        assert_eq!(
+            inferred.evidence,
+            BacnetScheduleTypeEvidence::ReferencedObjectProperty
+        );
     }
 }
 
