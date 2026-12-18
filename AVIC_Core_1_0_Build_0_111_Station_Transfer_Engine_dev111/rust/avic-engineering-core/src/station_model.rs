@@ -673,6 +673,25 @@ pub fn validate_station_document(
                 || !schedule.weekly_schedule.is_valid()
                 || schedule.exception_schedule_count as usize != schedule.exception_events.len()
                 || schedule.exception_events.iter().any(|event| !event.is_valid())
+                || {
+                    let component_kind = match schedule.kind {
+                        StationScheduleKind::Boolean => crate::bacnet_schedule_import::BacnetScheduleComponentKind::BooleanSchedule,
+                        StationScheduleKind::Numeric => crate::bacnet_schedule_import::BacnetScheduleComponentKind::NumericSchedule,
+                        StationScheduleKind::Enumerated => crate::bacnet_schedule_import::BacnetScheduleComponentKind::EnumSchedule,
+                        StationScheduleKind::String => crate::bacnet_schedule_import::BacnetScheduleComponentKind::StringSchedule,
+                    };
+                    schedule.weekly_schedule.days.iter().flatten().any(|item| {
+                        !crate::bacnet_schedule_import::schedule_value_matches_component(
+                            component_kind, &item.value
+                        )
+                    }) || schedule.exception_events.iter().any(|event| {
+                        event.time_values.iter().any(|item| {
+                            !crate::bacnet_schedule_import::schedule_value_matches_component(
+                                component_kind, &item.value
+                            )
+                        })
+                    })
+                }
                 || schedule.exception_events.iter().any(|event| {
                     matches!(
                         &event.period,
