@@ -484,7 +484,6 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows,branc
     && item.property_id===77);
   const objectName=objectNameRow?.status==="success"
     ?bacnetResultValue(objectNameRow).trim():"";
-  const baseObjectName=objectName||String(detail.object.object_type)+":"+String(detail.object.object_instance);
   const candidates=[];
   for(const property of discoverableProperties) {
     const metadata=property.property_metadata||{};
