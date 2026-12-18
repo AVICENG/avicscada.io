@@ -570,6 +570,153 @@ mod tests {
         BacnetDate { year, month, day, weekday }
     }
 
+    fn station_document() -> StationDomainDocument {
+        use crate::station_model::{
+            Device, DriverInstance, DriverManifest, Network, NetworkKind, ProtocolId, Station,
+            TransportBinding, TransportKind,
+        };
+        StationDomainDocument {
+            schema_version: crate::station_model::STATION_MODEL_SCHEMA_VERSION,
+            project_id: "project-a".into(),
+            application_id: "application-a".into(),
+            application_revision: 1,
+            revision: 1,
+            driver_catalog: vec![DriverManifest {
+                id: "bacnet-ip".into(),
+                version: 1,
+                protocol: ProtocolId("bacnet".into()),
+                supported_transports: vec![TransportKind::Ip],
+            }],
+            stations: vec![Station {
+                id: "station-a".into(),
+                name: "Main Station".into(),
+                revision: 1,
+                networks: vec![Network {
+                    id: "network-a".into(),
+                    name: "Building LAN".into(),
+                    revision: 1,
+                    kind: NetworkKind::Ip,
+                    drivers: vec![DriverInstance {
+                        id: "driver-a".into(),
+                        name: "BACnet Driver".into(),
+                        revision: 1,
+                        manifest_id: "bacnet-ip".into(),
+                        manifest_version: 1,
+                        transport: TransportBinding::Ip {
+                            host: "127.0.0.1".into(),
+                            port: 47808,
+                        },
+                        bacnet_ports: vec![],
+                        devices: vec![Device {
+                            id: "device-a".into(),
+                            name: "BACnet Device".into(),
+                            revision: 1,
+                            protocol_address: "device:10".into(),
+                            port_id: None,
+                            origin: Default::default(),
+                            verified_identity: None,
+                        }],
+                    }],
+                }],
+                points: vec![],
+                schedules: vec![],
+                calendars: vec![],
+            }],
+            discovery_inbox: vec![],
+        }
+    }
+
+
+    #[test]
+    fn promotes_calendar_into_station_with_revision_fencing_and_duplicate_protection() {
+        let current = station_document();
+        let candidate = BacnetCalendarImportCandidate {
+            binding: BacnetScheduleImportBinding {
+                device_instance: 10,
+                object_type: 6,
+                object_instance: 3,
+            },
+            object_name: "Plant Holiday Calendar".into(),
+            description: Some("Plant holidays".into()),
+            entries: vec![BacnetCalendarEntry::Date(date(126, 12, 25, 5))],
+        };
+        let proposed = promote_calendar_into_station(
+            &current, "station-a", &candidate, 1, 1
+        ).unwrap();
+        assert_eq!(proposed.revision, 2);
+        let station = &proposed.stations[0];
+        assert_eq!(station.revision, 2);
+        assert_eq!(station.calendars.len(), 1);
+        assert_eq!(station.calendars[0].device_instance, 10);
+        assert_eq!(station.calendars[0].object_instance, 3);
+        assert_eq!(station.calendars[0].entries, candidate.entries);
+        assert_eq!(
+            promote_calendar_into_station(&proposed, "station-a", &candidate, 2, 2),
+            Err(SchedulePromotionError::AlreadyImported)
+        );
+        assert_eq!(
+            promote_calendar_into_station(&current, "station-a", &candidate, 0, 1),
+            Err(SchedulePromotionError::RevisionConflict)
+        );
+    }
+
+    #[test]
+    fn promotes_niagara_schedule_component_type_into_canonical_station() {
+        let current = station_document();
+        let candidate = BacnetScheduleImportRecord {
+            id: "learn-row-1".into(),
+            binding: BacnetScheduleImportBinding {
+                device_instance: 10,
+                object_type: 17,
+                object_instance: 22,
+            },
+            component_kind: BacnetScheduleComponentKind::BooleanSchedule,
+            name: "AHU Occupancy".into(),
+            description: Some("Weekly occupancy".into()),
+            calendar_entries: vec![],
+        };
+        let proposed = promote_schedule_into_station(
+            &current, "station-a", &candidate, 1, 1
+        ).unwrap();
+        assert_eq!(proposed.revision, 2);
+        let schedule = &proposed.stations[0].schedules[0];
+        assert_eq!(schedule.name, "AHU$20Occupancy");
+        assert_eq!(schedule.kind, StationScheduleKind::Boolean);
+        assert_eq!(schedule.device_instance, 10);
+        assert_eq!(schedule.object_instance, 22);
+        assert_eq!(
+            promote_schedule_into_station(&proposed, "station-a", &candidate, 2, 2),
+            Err(SchedulePromotionError::AlreadyImported)
+        );
+    }
+
+    #[test]
+    fn refuses_schedule_promotion_for_unconfigured_device_or_wrong_object_kind() {
+        let current = station_document();
+        let mut candidate = BacnetScheduleImportRecord {
+            id: "learn-row-2".into(),
+            binding: BacnetScheduleImportBinding {
+                device_instance: 999,
+                object_type: 17,
+                object_instance: 22,
+            },
+            component_kind: BacnetScheduleComponentKind::NumericSchedule,
+            name: "Cooling Setpoint".into(),
+            description: None,
+            calendar_entries: vec![],
+        };
+        assert_eq!(
+            promote_schedule_into_station(&current, "station-a", &candidate, 1, 1),
+            Err(SchedulePromotionError::DeviceNotFound)
+        );
+        candidate.binding.device_instance = 10;
+        candidate.binding.object_type = 6;
+        assert_eq!(
+            promote_schedule_into_station(&current, "station-a", &candidate, 1, 1),
+            Err(SchedulePromotionError::InvalidCandidate(CalendarEntryError::CandidateNotMatchable))
+        );
+    }
+
     #[test]
     fn decodes_the_three_niagara_calendar_entry_choices() {
         let single = serde_json::json!({
