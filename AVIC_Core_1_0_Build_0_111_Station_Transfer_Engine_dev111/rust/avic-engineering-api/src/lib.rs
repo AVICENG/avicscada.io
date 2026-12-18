@@ -2509,9 +2509,11 @@ async fn import_bacnet_schedule(
             .filter(|value| *value <= 512)
             .ok_or(ApiError::Unavailable)? as u16;
         let default_record = first.get("schedule_default").ok_or(ApiError::Unavailable)?;
+        let present_record = first.get("present_value").ok_or(ApiError::Unavailable)?;
         let weekly_record = first.get("weekly_schedule").ok_or(ApiError::Unavailable)?;
         let reference_record = first.get("reference_list").ok_or(ApiError::Unavailable)?;
         let schedule_default = default_record.get("typed_value").cloned();
+        let present_value = present_record.get("typed_value").cloned();
         let weekly_schedule = weekly_record.get("typed_value").cloned();
         let reference_list = reference_record.get("typed_value").cloned();
         if protocol_revision >= 4
@@ -2520,6 +2522,14 @@ async fn import_bacnet_schedule(
                 .and_then(serde_json::Value::as_str)
                 != Some("success")
                 || schedule_default.as_ref().is_none_or(serde_json::Value::is_null))
+        {
+            return Err(ApiError::Unavailable);
+        }
+        if present_record
+            .get("status")
+            .and_then(serde_json::Value::as_str)
+            != Some("success")
+            || present_value.as_ref().is_none_or(serde_json::Value::is_null)
         {
             return Err(ApiError::Unavailable);
         }
@@ -2630,10 +2640,10 @@ async fn import_bacnet_schedule(
             .find_map(|event| event.get("typed_value"));
         let inferred = infer_bacnet_schedule_value_kind(
             schedule_default.as_ref(),
-            None,
+            present_value.as_ref(),
             weekly_schedule.as_ref(),
             first_exception_value,
-            false,
+            reference_list.is_some(),
         );
         let value_kind = match inferred.value_kind {
             InferredBacnetScheduleValueKind::Boolean => BacnetScheduleValueKind::Boolean,
