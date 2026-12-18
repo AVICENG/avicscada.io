@@ -351,7 +351,7 @@ async function learnBacnetPointsFromManager(managerNode) {
   );
   if(state.projectId!==context.projectId) return;
   state.bacnetPointLearnResults.set(managerNode.node_id,{context,result});
-  state.bacnetPointDiscoverResults.delete(managerNode.node_id);
+  clearBacnetLearnBranches(managerNode);
   if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
   const payload=result.worker?.result;
   setStatus("BACnet Point Manager Learn завершён · объектов: "
@@ -396,8 +396,7 @@ async function importSelectedBacnetPointsFromManager(managerNode,entry,rows,noti
   if(result.accepted!==true) throw new Error("Station Store не подтвердил пакетный импорт BACnet Points.");
   notice.textContent="В Station сохранено точек: "+String(result.point_ids?.length||points.length)+". Обновляю Station Tree…";
   state.bacnetPointLearnResults.delete(managerNode.node_id);
-  state.bacnetPointDiscoverResults.delete(managerNode.node_id);
-  state.bacnetPointArrayElementResults.delete(managerNode.node_id);
+  clearBacnetLearnBranches(managerNode);
   await openProject(context.projectId);
   setStatus("BACnet Point Manager · пакетно добавлено в Station: "+String(result.point_ids?.length||points.length),true);
 }
@@ -415,6 +414,13 @@ function bacnetLearnBranchKey(managerNode,object) {
 }
 function bacnetLearnArrayKey(managerNode,object,propertyId) {
   return bacnetLearnBranchKey(managerNode,object)+"::property:"+String(propertyId);
+}
+function clearBacnetLearnBranches(managerNode) {
+  const prefix=managerNode.node_id+"::";
+  for(const map of [state.bacnetPointDiscoverResults,state.bacnetPointFacetResults,
+    state.bacnetPointArrayElementResults,state.bacnetPriorityArrayResults]) {
+    for(const key of map.keys()) if(String(key).startsWith(prefix)) map.delete(key);
+  }
 }
 function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows,branchKey) {
   const discoverableProperties=bacnetLearnImportableProperties(resultRows);
