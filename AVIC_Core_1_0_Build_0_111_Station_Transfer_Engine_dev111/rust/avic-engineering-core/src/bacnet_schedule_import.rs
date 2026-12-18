@@ -417,6 +417,24 @@ impl BacnetCalendarImportCandidate {
     }
 }
 
+pub fn schedule_value_matches_component(
+    component_kind: BacnetScheduleComponentKind,
+    value: &BacnetSchedulePrimitiveValue,
+) -> bool {
+    match value {
+        BacnetSchedulePrimitiveValue::Null => true,
+        BacnetSchedulePrimitiveValue::Boolean(_) => component_kind == BacnetScheduleComponentKind::BooleanSchedule,
+        BacnetSchedulePrimitiveValue::Real(_) | BacnetSchedulePrimitiveValue::Double(_) => {
+            component_kind == BacnetScheduleComponentKind::NumericSchedule
+        }
+        BacnetSchedulePrimitiveValue::Unsigned(_)
+        | BacnetSchedulePrimitiveValue::Signed(_)
+        | BacnetSchedulePrimitiveValue::Enumerated(_) => {
+            component_kind == BacnetScheduleComponentKind::EnumSchedule
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetScheduleImportRecord {
@@ -569,6 +587,16 @@ impl BacnetScheduleImportRecord {
                     || self.weekly_schedule.as_ref().is_none_or(|week| !week.is_valid())
                     || self.exception_schedule_count as usize != self.exception_events.len()
                     || self.exception_events.iter().any(|event| !event.is_valid())
+                    || self.weekly_schedule.as_ref().is_some_and(|week| {
+                        week.days.iter().flatten().any(|item| {
+                            !schedule_value_matches_component(self.component_kind, &item.value)
+                        })
+                    })
+                    || self.exception_events.iter().any(|event| {
+                        event.time_values.iter().any(|item| {
+                            !schedule_value_matches_component(self.component_kind, &item.value)
+                        })
+                    })
                 {
                     return Err(CalendarEntryError::InvalidScheduleValue);
                 }
