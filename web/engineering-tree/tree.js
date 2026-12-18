@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryArchiveResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
+const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
@@ -831,6 +831,62 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
     host.append(line);
   }
 }
+async function discoverBacnetSchedulesFromManager(managerNode,notice) {
+  const context=await resolveBacnetDeviceContext(managerNode);
+  const result=await postJson(
+    "/api/v1/projects/"+encodeURIComponent(context.projectId)
+      +"/applications/"+encodeURIComponent(context.appId)
+      +"/stations/"+encodeURIComponent(context.stationId)
+      +"/drivers/"+encodeURIComponent(context.driverId)+"/schedules/discover",
+    {device_instance:context.deviceInstance}
+  );
+  if(state.projectId!==context.projectId) return;
+  state.bacnetScheduleResults.set(managerNode.node_id,{context,result});
+  notice.textContent="Niagara Schedule discovery завершён: "
+    +String(result.schedule_discovery?.result?.schedule_count||0)+" Schedule, "
+    +String(result.schedule_discovery?.result?.calendar_count||0)+" Calendar. Импорт в Station пока не выполнялся.";
+  if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+  setStatus("BACnet Schedule Import discovery завершён",true);
+}
+function addBacnetScheduleTable(host,entry) {
+  const payload=entry.result.schedule_discovery?.result;
+  if(!payload) return;
+  const title=document.createElement("h3");title.className="section-title";
+  title.textContent="BACnet Schedule / Calendar candidates";host.append(title);
+  const summary=document.createElement("p");summary.className="notice";
+  summary.textContent="Protocol Revision "+String(payload.protocol_revision)
+    +" · Schedule "+String(payload.schedule_count)
+    +" · Calendar "+String(payload.calendar_count)
+    +" · property read errors "+String(payload.property_error_count||0);
+  host.append(summary);
+  const table=document.createElement("table");table.className="data-table";
+  const head=document.createElement("thead"),header=document.createElement("tr");
+  for(const label of ["Object","Instance","Name","Inferred value","Evidence","Weekly / Exception"]) {
+    const th=document.createElement("th");th.textContent=label;header.append(th);
+  }
+  head.append(header);table.append(head);
+  const body=document.createElement("tbody");
+  for(const item of payload.objects||[]) {
+    const tr=document.createElement("tr");
+    const details=item.schedule_details||{};
+    const weekly=details.weekly_schedule?.typed_value?.value;
+    const exceptions=details.exception_schedule?.typed_value?.value;
+    const values=[
+      item.object_type===17?"Schedule":item.object_type===6?"Calendar":String(item.object_type),
+      item.object_instance,
+      item.name?.value??item.name?.typed_value?.value??"—",
+      item.inferred_value_kind||"—",
+      item.type_evidence||"—",
+      "Weekly: "+(weekly===undefined?"unavailable":JSON.stringify(weekly))
+        +" | Exceptions: "+(exceptions===undefined?"unavailable":JSON.stringify(exceptions))
+    ];
+    for(const value of values) {
+      const td=document.createElement("td");td.textContent=String(value??"—");tr.append(td);
+    }
+    body.append(tr);
+  }
+  table.append(body);host.append(table);
+}
 async function importBacnetHistoryFromManager(managerNode,form,notice) {
   const context=await resolveBacnetDeviceContext(managerNode);
   const objectType=Number(form.querySelector("[name=object_type]").value);
@@ -999,8 +1055,18 @@ function addBacnetManagerDetails(node,host) {
     const learned=state.bacnetPointLearnResults.get(node.node_id);
     if(learned) addBacnetPointLearnTable(node,host,learned);
   } else if(node.node_id.endsWith("/manager/bacnet-schedule-import")) {
-    note.textContent="Niagara discovery contract is captured in Rust: Schedule uses [Present_Value, List_Of_Object_Property_References, Description], adds Schedule_Default from Protocol Revision 4, then probes Weekly_Schedule indices 1–7 and Exception_Schedule count/index entries. C Worker schedule decoding and import-to-archive are not connected yet.";
-    host.append(note);
+    note.textContent="Niagara Schedule Import: discovery reads Schedule/Calendar objects, revision-specific properties, Weekly_Schedule and Exception_Schedule. Results are typed and reviewed here; Station import/promotion remains a separate operation.";
+    const button=document.createElement("button");button.type="button";
+    button.className="discovery-action";button.textContent="Discover BACnet schedules";
+    button.addEventListener("click",async()=>{
+      button.disabled=true;button.textContent="Schedule discovery…";
+      try { await discoverBacnetSchedulesFromManager(node,note); }
+      catch(error) { if(!isAbortError(error)) {note.textContent="Schedule discovery failed: "+error.message;setStatus("BACnet Schedule Import: "+error.message);} }
+      finally { button.disabled=false;button.textContent="Discover BACnet schedules"; }
+    });
+    host.append(note,button);
+    const entry=state.bacnetScheduleResults.get(node.node_id);
+    if(entry) addBacnetScheduleTable(host,entry);
   } else if(node.node_id.endsWith("/manager/bacnet-schedule-export")) {
     note.textContent="Schedule Export follows Niagara WriteProperty targets (Schedule_Default, Weekly_Schedule, Exception_Schedule; Calendar Date_List). Physical writes remain disabled until Rust Supervisor enforces LEASE/ARB/VALID authority and audit for every export.";
     host.append(note);
