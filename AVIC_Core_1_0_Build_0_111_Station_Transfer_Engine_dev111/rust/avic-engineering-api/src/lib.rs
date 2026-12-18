@@ -1713,6 +1713,35 @@ fn next_bacnet_learn_page_size(current: u64) -> Option<u64> {
 
 const INITIAL_LEARN_PAGE_SIZE: u64 = 40;
 
+fn merge_bacnet_learn_page_metadata(
+    aggregate: &mut serde_json::Value,
+    page: &serde_json::Value,
+) -> Result<(), ApiError> {
+    let aggregate_object = aggregate.as_object_mut().ok_or(ApiError::Unavailable)?;
+    for key in [
+        "read_property_multiple_supported",
+        "segmentation_transmit_supported",
+        "remote_max_apdu",
+        "local_max_apdu",
+        "negotiated_max_apdu",
+        "rpm_initial_group_size",
+    ] {
+        if aggregate_object.get(key) != page.get(key) {
+            return Err(ApiError::Unavailable);
+        }
+    }
+    for key in [
+        "rpm_plan_mode",
+        "object_name_strategy",
+        "learn_properties_strategy",
+    ] {
+        if aggregate_object.get(key) != page.get(key) {
+            aggregate_object.insert(key.to_owned(), serde_json::Value::String("mixed".to_owned()));
+        }
+    }
+    Ok(())
+}
+
 fn request_bacnet_learn_page_with_backoff<F>(
     offset: u64,
     request_page: F,
@@ -1915,30 +1944,7 @@ async fn learn_bacnet_points(
             all_properties.extend(page_properties.iter().cloned());
 
             if let Some(first) = aggregate.as_mut() {
-                for key in [
-                    "read_property_multiple_supported",
-                    "segmentation_transmit_supported",
-                    "remote_max_apdu",
-                    "local_max_apdu",
-                    "negotiated_max_apdu",
-                    "rpm_initial_group_size",
-                ] {
-                    if first.get(key) != page_result.get(key) {
-                        return Err(ApiError::Unavailable);
-                    }
-                }
-                for key in [
-                    "rpm_plan_mode",
-                    "object_name_strategy",
-                    "learn_properties_strategy",
-                ] {
-                    if first.get(key) != page_result.get(key) {
-                        first
-                            .as_object_mut()
-                            .ok_or(ApiError::Unavailable)?
-                            .insert(key.to_owned(), serde_json::Value::String("mixed".to_owned()));
-                    }
-                }
+                merge_bacnet_learn_page_metadata(first, &page_result)?;
             } else {
                 aggregate = Some(page_result.clone());
             }
@@ -6562,6 +6568,61 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_learn_page_backoff_starts_with_previous_successful_limit() {
+        let mut requested = Vec::new();
+        let (_, successful_limit) =
+            request_bacnet_learn_page_with_backoff_from(40, 20, |offset, limit| {
+                requested.push((offset, limit));
+                if limit > 10 {
+                    Err(ApiError::LearnPageTooLarge)
+                } else {
+                    Ok(serde_json::json!({"offset": offset, "limit": limit}))
+                }
+            })
+            .expect("the page should fit after one backoff");
+        assert_eq!(requested, vec![(40, 20), (40, 10)]);
+        assert_eq!(successful_limit, 10);
+    }
+
+    #[test]
+    fn bacnet_learn_page_metadata_allows_mixed_page_strategies_only() {
+        let mut aggregate = serde_json::json!({
+            "read_property_multiple_supported": true,
+            "segmentation_transmit_supported": false,
+            "remote_max_apdu": 1476,
+            "local_max_apdu": 1476,
+            "negotiated_max_apdu": 1476,
+            "rpm_initial_group_size": 8,
+            "rpm_plan_mode": "rpm_single_unsegmented",
+            "object_name_strategy": "rpm_single_unsegmented",
+            "learn_properties_strategy": "rpm_apdu_groups"
+        });
+        let page = serde_json::json!({
+            "read_property_multiple_supported": true,
+            "segmentation_transmit_supported": false,
+            "remote_max_apdu": 1476,
+            "local_max_apdu": 1476,
+            "negotiated_max_apdu": 1476,
+            "rpm_initial_group_size": 8,
+            "rpm_plan_mode": "rpm_apdu_groups",
+            "object_name_strategy": "rpm_apdu_groups",
+            "learn_properties_strategy": "rpm_single_unsegmented"
+        });
+        merge_bacnet_learn_page_metadata(&mut aggregate, &page)
+            .expect("page-local strategy changes must not abort Learn");
+        assert_eq!(aggregate["rpm_plan_mode"], "mixed");
+        assert_eq!(aggregate["object_name_strategy"], "mixed");
+        assert_eq!(aggregate["learn_properties_strategy"], "mixed");
+
+        let mut incompatible = page.clone();
+        incompatible["remote_max_apdu"] = serde_json::json!(480);
+        assert!(matches!(
+            merge_bacnet_learn_page_metadata(&mut aggregate, &incompatible),
+            Err(ApiError::Unavailable)
+        ));
+    }
+
+    #[test]
     fn bacnet_learn_page_backoff_is_bounded_and_monotonic() {
         let mut size = 40;
         let mut sequence = vec![size];
@@ -6620,15 +6681,10 @@ mod tests {
             vec![
                 (0, 40),
                 (0, 20),
-                (20, 40),
                 (20, 20),
-                (40, 40),
                 (40, 20),
-                (60, 40),
                 (60, 20),
-                (80, 40),
                 (80, 20),
-                (100, 40),
                 (100, 20),
             ]
         );
