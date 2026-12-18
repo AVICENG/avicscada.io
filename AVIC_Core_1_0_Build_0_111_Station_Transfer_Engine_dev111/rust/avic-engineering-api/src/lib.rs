@@ -1114,8 +1114,10 @@ fn bacnet_scalar_matches_niagara_proposal(
         2 | 3 => matches!(point_type, "BEnumPoint" | "BBooleanPoint"),
         4 | 5 => point_type == "BNumericPoint",
         6..=8 => false,
-        9 => point_type == "BEnumPoint"
-            || (point_type == "BBooleanPoint" && property_type == Some("bacnet:BacnetBinaryPv")),
+        9 => {
+            point_type == "BEnumPoint"
+                || (point_type == "BBooleanPoint" && property_type == Some("bacnet:BacnetBinaryPv"))
+        },
         10 | 11 | 12 => point_type == "BStringPoint",
         _ => false,
     };
