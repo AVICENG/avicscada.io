@@ -1257,15 +1257,14 @@ fn validate_bacnet_import_property(
             .get("elements")
             .and_then(serde_json::Value::as_array)
             .ok_or(ApiError::Unavailable)?;
-        let element = elements
-            .iter()
-            .find(|element| {
-                element
-                    .get("array_index")
-                    .and_then(serde_json::Value::as_u64)
-                    == Some(array_index as u64)
-            })
-            .ok_or(ApiError::Conflict)?;
+        if !elements.iter().any(|element| {
+            element
+                .get("array_index")
+                .and_then(serde_json::Value::as_u64)
+                == Some(array_index as u64)
+        }) {
+            return Err(ApiError::Conflict);
+        }
     }
     Ok(())
 }
@@ -1751,11 +1750,8 @@ async fn learn_bacnet_points(
         return Err(ApiError::Forbidden);
     }
     require_project_or_station_access(&principal, &project_id, &station_id)?;
-    if request.device_instance > 4_194_303
-        || request.offset > 4096
-        || !(1..=32).contains(&request.limit)
-    {
-        return Err(ApiError::BadRequest("Invalid BACnet Schedule page bounds"));
+    if request.device_instance > 4_194_303 {
+        return Err(ApiError::BadRequest("Invalid BACnet Device Instance"));
     }
 
     let key = SupervisorStationKey {
@@ -2112,9 +2108,7 @@ async fn discover_bacnet_point(
                 "device_instance": request.device_instance,
                 "object_type": request.object_type,
                 "object_instance": request.object_instance,
-                "timeout_ms": 10000,
-                "exception_offset": request.exception_offset,
-                "exception_limit": request.exception_limit
+                "timeout_ms": 10000
             }),
         )?;
         Ok::<_, ApiError>(serde_json::json!({
@@ -4517,7 +4511,7 @@ mod tests {
         });
         assert!(validate_bacnet_import_property(&candidate, &discovered, None).is_err());
 
-        let mut boolean_candidate = candidate;
+        let mut boolean_candidate = candidate.clone();
         boolean_candidate.niagara_type = "BBooleanPoint".into();
         boolean_candidate.scalar = ScalarType::Bool;
         assert!(validate_bacnet_import_property(&boolean_candidate, &discovered, None).is_ok());
@@ -4566,7 +4560,7 @@ mod tests {
 
         // Niagara appends StringPoint/StringWritable for every supported
         // scalar ASN family, including families without numeric proposals.
-        let mut string_candidate = candidate;
+        let mut string_candidate = candidate.clone();
         string_candidate.niagara_type = "BStringPoint".into();
         string_candidate.scalar = ScalarType::String;
         assert!(validate_bacnet_import_property(&string_candidate, &discovered(10), None).is_ok());
