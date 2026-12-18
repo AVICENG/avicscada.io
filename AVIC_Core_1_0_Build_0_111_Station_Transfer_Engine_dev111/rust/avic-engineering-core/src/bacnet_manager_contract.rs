@@ -1705,10 +1705,18 @@ mod tests {
         );
 
         let fallback = infer_bacnet_schedule_value_kind_with_references(
-            None, None, &[], Some(&weekly), None, true,
+            None,
+            None,
+            &[],
+            Some(&weekly),
+            None,
+            true,
         );
         assert_eq!(fallback.value_kind, BacnetScheduleValueKind::Boolean);
-        assert_eq!(fallback.evidence, BacnetScheduleTypeEvidence::WeeklySchedule);
+        assert_eq!(
+            fallback.evidence,
+            BacnetScheduleTypeEvidence::WeeklySchedule
+        );
     }
 
     #[test]
