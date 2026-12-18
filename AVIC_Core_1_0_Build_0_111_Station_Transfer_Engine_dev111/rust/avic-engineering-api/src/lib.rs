@@ -1066,8 +1066,12 @@ fn bacnet_scalar_matches_niagara_proposal(
 ) -> bool {
     let numeric = matches!(
         scalar,
-        ScalarType::I32 | ScalarType::I64 | ScalarType::U32 |
-        ScalarType::U64 | ScalarType::F32 | ScalarType::F64
+        ScalarType::I32
+            | ScalarType::I64
+            | ScalarType::U32
+            | ScalarType::U64
+            | ScalarType::F32
+            | ScalarType::F64
     );
     let integer = matches!(scalar, ScalarType::I32 | ScalarType::U32);
     let string = scalar == ScalarType::String;
@@ -1108,7 +1112,7 @@ fn bacnet_scalar_matches_niagara_proposal(
         1 => point_type == "BBooleanPoint",
         2 | 3 => matches!(point_type, "BEnumPoint" | "BBooleanPoint"),
         4 | 5 => point_type == "BNumericPoint",
-        6 | 7 | 8 => false,
+        6..=8 => false,
         9 => point_type == "BEnumPoint"
             || (point_type == "BBooleanPoint" && property_type == Some("bacnet:BacnetBinaryPv")),
         10 | 11 | 12 => point_type == "BStringPoint",
@@ -4126,15 +4130,17 @@ mod tests {
     #[test]
     fn bacnet_import_uses_niagara_asn_type_proposal_families() {
         let candidate = bacnet_import_candidate(None);
-        let discovered = |asn_type| serde_json::json!({
-            "object_type": 0,
-            "object_instance": 7,
-            "properties": [{
-                "property_id": 85,
-                "status": "success",
-                "property_metadata": {"is_array": false, "asn_type": asn_type}
-            }]
-        });
+        let discovered = |asn_type| {
+            serde_json::json!({
+                "object_type": 0,
+                "object_instance": 7,
+                "properties": [{
+                    "property_id": 85,
+                    "status": "success",
+                    "property_metadata": {"is_array": false, "asn_type": asn_type}
+                }]
+            })
+        };
 
         // Niagara appends StringPoint/StringWritable for every supported
         // scalar ASN family, including families without numeric proposals.
