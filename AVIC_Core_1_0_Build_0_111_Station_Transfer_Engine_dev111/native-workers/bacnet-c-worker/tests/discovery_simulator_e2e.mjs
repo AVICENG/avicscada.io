@@ -409,6 +409,16 @@ try {
     throw new Error("Niagara getDiscoveryPropIds mapping did not return the Device Description property");
   }
   const rpmNegotiation = response.payload;
+  // The pinned Niagara Learn fixture uses short/long/short Object_Name
+  // payloads across consecutive pages. Page-local transport choices must be
+  // aggregated as mixed without aborting the complete Learn operation.
+  if (process.env.AVIC_BACNET_EXPECT_NO_RPM !== "1"
+      && process.env.AVIC_BACNET_EXPECT_RPM_GROUP_FALLBACK !== "1"
+      && process.env.AVIC_BACNET_EXPECT_RPM_INDIVIDUAL_FALLBACK !== "1"
+      && rpmNegotiation?.object_name_strategy !== "mixed") {
+    throw new Error("Baseline mixed-name Niagara Learn fixture must aggregate Object_Name strategy as mixed: "
+      + String(rpmNegotiation?.object_name_strategy));
+  }
   if (rpmNegotiation?.object_name_strategy !== "mixed"
       && rpmNegotiation?.object_name_strategy !== "rpm_single_segmented"
       && rpmNegotiation?.object_name_strategy !== "rpm_single_unsegmented"
