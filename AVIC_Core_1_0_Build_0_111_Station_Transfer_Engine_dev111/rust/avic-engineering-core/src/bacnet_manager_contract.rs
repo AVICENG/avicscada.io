@@ -3843,6 +3843,28 @@ pub mod niagara_point_manager_parity {
         Default,
     }
 
+    /// Niagara first uses the declared enum type's default range. An
+    /// extensible PropertyInfo replaces that range with the connected
+    /// BACnet device's enumerationList range for the declared type.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum EnumRangeSource {
+        DeclaredType,
+        DeviceEnumerationList,
+    }
+
+    pub fn enum_range_source(
+        is_enum_property: bool,
+        extensible: bool,
+    ) -> Option<EnumRangeSource> {
+        if !is_enum_property {
+            None
+        } else if extensible {
+            Some(EnumRangeSource::DeviceEnumerationList)
+        } else {
+            Some(EnumRangeSource::DeclaredType)
+        }
+    }
+
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum FacetSelection {
         KeepPointDefaults,
@@ -3989,6 +4011,19 @@ pub mod niagara_point_manager_parity {
 
             let none = point_facet_plan(FacetControl::None, true, false);
             assert_eq!(none.device_facets, FacetSelection::KeepPointDefaults);
+
+            assert_eq!(
+                enum_range_source(false, true),
+                None
+            );
+            assert_eq!(
+                enum_range_source(true, false),
+                Some(EnumRangeSource::DeclaredType)
+            );
+            assert_eq!(
+                enum_range_source(true, true),
+                Some(EnumRangeSource::DeviceEnumerationList)
+            );
 
             let default_with_facets = point_facet_plan(FacetControl::Default, true, false);
             assert_eq!(
