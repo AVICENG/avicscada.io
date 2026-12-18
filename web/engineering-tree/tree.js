@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetCalendarDetailResults: new Map(), bacnetScheduleSelections: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
-const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
+const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",virtual_points_folder:"◉",derived_points_folder:"∑",schedules_folder:"◷",schedule:"◷",calendars_folder:"▦",calendar:"▧",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
   $("status-message").textContent = message;
@@ -1525,7 +1525,16 @@ function renderNodeDetails(node) {
   const icon=document.createElement("span");icon.className="object-icon";icon.textContent=iconFor(node.kind);
   const titles=document.createElement("div");const h=document.createElement("h2");h.textContent=node.display_name;
   const p=document.createElement("p");p.textContent=labelFor(node.kind);titles.append(h,p);heading.append(icon,titles);host.append(heading);
-  addMeta(host,[["Node ID",node.node_id],["Parent ID",node.parent_id],["Kind",node.kind],["Object revision",node.object_revision],["Project revision",node.project_revision],["Configuration",node.config_state],["Device origin",node.device_origin],["Capabilities",(node.capabilities||[]).join(", ")]]);
+  const metadata=[["Node ID",node.node_id],["Parent ID",node.parent_id],["Kind",node.kind],["Object revision",node.object_revision],["Project revision",node.project_revision],["Configuration",node.config_state],["Device origin",node.device_origin],["Capabilities",(node.capabilities||[]).join(", ")]];
+  if(node.kind==="schedule"||node.kind==="calendar") {
+    metadata.push(["BACnet Device Instance",node.bacnet_device_instance]);
+    metadata.push(["BACnet Object Type",node.bacnet_object_type]);
+    metadata.push(["BACnet Object Instance",node.bacnet_object_instance]);
+    if(node.schedule_type) metadata.push(["Schedule Type",node.schedule_type]);
+    if(node.data_type) metadata.push(["Data Type",node.data_type]);
+    if(node.description) metadata.push(["Description",node.description]);
+  }
+  addMeta(host,metadata);
   if(node.kind==="station") {
     const key=stationKey(node.node_id);
     const cached=key?state.runtimeByStation.get(key):null;
@@ -1543,6 +1552,16 @@ function renderNodeDetails(node) {
   }
   if(node.kind==="bacnet_manager") addBacnetManagerDetails(node,host);
   if(node.kind==="discovery_observation") renderDiscoveryObservation(node,host);
+  if(node.kind==="schedule") {
+    const note=document.createElement("p");note.className="notice";
+    note.textContent="Niagara Schedule сохранён в канонической Station-модели. Weekly_Schedule и Exception_Schedule импортированы как типизированные данные. Физический экспорт/запись остаётся отдельной операцией с проверкой Supervisor LEASE/ARB/VALID.";
+    host.append(note);
+  }
+  if(node.kind==="calendar") {
+    const note=document.createElement("p");note.className="notice";
+    note.textContent="Niagara Calendar сохранён в канонической Station-модели. Date_List хранится как Date, DateRange или WeekNDay; ссылки Special Event разрешаются внутри BACnet-устройства.";
+    host.append(note);
+  }
   if(node.kind==="point") {
     const match=node.node_id.match(/^point\/([^/]+)\/([^/]+)\/(.+)$/);
     const runtime=match?state.runtimeByStation.get(`${match[1]}::${match[2]}`):null;
