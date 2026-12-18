@@ -1121,10 +1121,22 @@ fn bacnet_scalar_matches_niagara_proposal(
             return false;
         }
         let allowed = match object_type {
-            1 | 2 => matches!(point_type, "BNumericPoint" | "BBooleanPoint" | "BEnumPoint" | "BStringPoint"),
-            4 | 5 => matches!(point_type, "BBooleanPoint" | "BEnumPoint" | "BNumericPoint" | "BStringPoint"),
-            14 | 19 => matches!(point_type, "BEnumPoint" | "BNumericPoint" | "BBooleanPoint" | "BStringPoint"),
-            _ => matches!(point_type, "BNumericPoint" | "BBooleanPoint" | "BEnumPoint" | "BStringPoint"),
+            1 | 2 => matches!(
+                point_type,
+                "BNumericPoint" | "BBooleanPoint" | "BEnumPoint" | "BStringPoint"
+            ),
+            4 | 5 => matches!(
+                point_type,
+                "BBooleanPoint" | "BEnumPoint" | "BNumericPoint" | "BStringPoint"
+            ),
+            14 | 19 => matches!(
+                point_type,
+                "BEnumPoint" | "BNumericPoint" | "BBooleanPoint" | "BStringPoint"
+            ),
+            _ => matches!(
+                point_type,
+                "BNumericPoint" | "BBooleanPoint" | "BEnumPoint" | "BStringPoint"
+            ),
         };
         return allowed
             && match point_type {
