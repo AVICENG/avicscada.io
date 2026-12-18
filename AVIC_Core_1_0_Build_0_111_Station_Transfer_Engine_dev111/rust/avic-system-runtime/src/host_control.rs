@@ -14,9 +14,8 @@ use crate::station_control_service::StationMonotonicClock;
 use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding};
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
 use avic_engineering_core::bacnet_manager_contract::{
-    bacnet_schedule_reference_property_asn_types,
-    infer_bacnet_schedule_value_kind_with_references, BacnetScheduleTypeEvidence,
-    BacnetScheduleValueKind, NiagaraPollFrequency, NiagaraPollList,
+    bacnet_schedule_reference_property_asn_types, infer_bacnet_schedule_value_kind_with_references,
+    BacnetScheduleTypeEvidence, BacnetScheduleValueKind, NiagaraPollFrequency, NiagaraPollList,
 };
 use avic_engineering_core::station_model::DeviceOrigin;
 use serde_json::Value;
