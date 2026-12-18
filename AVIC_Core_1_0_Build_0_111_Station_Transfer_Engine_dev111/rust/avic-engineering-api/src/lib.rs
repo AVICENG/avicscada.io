@@ -4376,6 +4376,30 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_calendar_details_request_is_object_scoped_and_rejects_arbitrary_properties() {
+        let request: BacnetCalendarDetailsCommand =
+            serde_json::from_value(serde_json::json!({
+                "device_instance": 123,
+                "object_instance": 4,
+                "offset": 8,
+                "limit": 8
+            })).expect("Calendar Date_List page request");
+        assert_eq!(request.device_instance, 123);
+        assert_eq!(request.object_instance, 4);
+        assert_eq!(request.offset, 8);
+        assert_eq!(request.limit, 8);
+        assert!(serde_json::from_value::<BacnetCalendarDetailsCommand>(
+            serde_json::json!({
+                "device_instance": 123,
+                "object_instance": 4,
+                "offset": 0,
+                "limit": 8,
+                "property_id": 23
+            })
+        ).is_err());
+    }
+
+    #[test]
     fn bacnet_schedule_details_request_requires_bounded_exception_page() {
         let request: BacnetScheduleDetailsCommand =
             serde_json::from_value(serde_json::json!({
