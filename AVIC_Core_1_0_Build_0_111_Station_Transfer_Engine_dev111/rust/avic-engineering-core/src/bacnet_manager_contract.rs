@@ -3470,6 +3470,39 @@ pub mod niagara_point_manager_parity {
         out
     }
 
+    /// Classic Niagara Workbench's PointLearn table omits the HTML5 icon column.
+    pub const NIAGARA_WORKBENCH_POINT_LEARN_COLUMNS: [PointLearnColumn; 6] = [
+        PointLearnColumn::ObjectName,
+        PointLearnColumn::ObjectId,
+        PointLearnColumn::PropertyIdentifier,
+        PointLearnColumn::Index,
+        PointLearnColumn::Value,
+        PointLearnColumn::Description,
+    ];
+
+    /// Classic Niagara Workbench Point Manager uses the same engineering
+    /// columns as HTML5 but omits the icon cell.
+    pub const NIAGARA_WORKBENCH_POINT_MANAGER_COLUMNS: [PointManagerColumn; 18] = [
+        PointManagerColumn::Path,
+        PointManagerColumn::Name,
+        PointManagerColumn::Type,
+        PointManagerColumn::Out,
+        PointManagerColumn::Enabled,
+        PointManagerColumn::ObjectId,
+        PointManagerColumn::Property,
+        PointManagerColumn::Index,
+        PointManagerColumn::TuningPolicy,
+        PointManagerColumn::DataType,
+        PointManagerColumn::ReadStatus,
+        PointManagerColumn::WriteStatus,
+        PointManagerColumn::DeviceFacets,
+        PointManagerColumn::Facets,
+        PointManagerColumn::Conversion,
+        PointManagerColumn::ReadValue,
+        PointManagerColumn::WriteValue,
+        PointManagerColumn::FaultCause,
+    ];
+
     /// BACnet identity of a discovered PointLearn row.
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct PointLearnIdentity {
@@ -3924,6 +3957,26 @@ pub mod niagara_device_learn_parity {
         DeviceLearnColumn::Duplicate,
     ];
 
+    /// Classic Workbench Learn has 14 columns (no icon) and places Duplicate
+    /// immediately after Address. HTML5 uses the 15-column ordering above,
+    /// with Duplicate at the end.
+    pub const NIAGARA_WORKBENCH_DEVICE_LEARN_COLUMNS: [DeviceLearnColumn; 14] = [
+        DeviceLearnColumn::Name,
+        DeviceLearnColumn::ObjectId,
+        DeviceLearnColumn::Network,
+        DeviceLearnColumn::Address,
+        DeviceLearnColumn::Duplicate,
+        DeviceLearnColumn::VendorName,
+        DeviceLearnColumn::ModelName,
+        DeviceLearnColumn::MaxApdu,
+        DeviceLearnColumn::Segmentation,
+        DeviceLearnColumn::VendorId,
+        DeviceLearnColumn::Size,
+        DeviceLearnColumn::CharacterSet,
+        DeviceLearnColumn::FirmwareRevision,
+        DeviceLearnColumn::ApplicationSoftwareVersion,
+    ];
+
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct BacnetDeviceObjectIdentity {
         pub object_type: u32,
@@ -3978,6 +4031,21 @@ pub mod niagara_device_learn_parity {
                 NIAGARA_DEVICE_LEARN_COLUMNS[13],
                 DeviceLearnColumn::ApplicationSoftwareVersion
             );
+        }
+
+        #[test]
+        fn workbench_and_html5_learn_tables_keep_their_distinct_column_orders() {
+            assert_eq!(NIAGARA_WORKBENCH_DEVICE_LEARN_COLUMNS.len(), 14);
+            assert_eq!(
+                NIAGARA_WORKBENCH_DEVICE_LEARN_COLUMNS[4],
+                DeviceLearnColumn::Duplicate
+            );
+            assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS[0], DeviceLearnColumn::Icon);
+            assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS[14], DeviceLearnColumn::Duplicate);
+            assert_eq!(NIAGARA_WORKBENCH_POINT_LEARN_COLUMNS.len(), 6);
+            assert_eq!(NIAGARA_POINT_LEARN_COLUMNS.len(), 7);
+            assert_eq!(NIAGARA_WORKBENCH_POINT_MANAGER_COLUMNS.len(), 18);
+            assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS.len(), 19);
         }
 
         #[test]
