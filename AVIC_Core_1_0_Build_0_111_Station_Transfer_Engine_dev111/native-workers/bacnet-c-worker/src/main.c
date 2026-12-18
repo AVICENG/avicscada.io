@@ -1887,47 +1887,6 @@ static json_t *do_discover_schedules(
             }
         }
 
-        json_t *schedule_details = NULL;
-        if (object_type == OBJECT_SCHEDULE) {
-            schedule_details = json_object();
-            if (!schedule_details) {
-                json_decref(properties);
-                json_decref(objects);
-                *kind = "schedule_discovery_error";
-                return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule detail record");
-            }
-            const uint32_t detail_ids[] = {
-                PROP_WEEKLY_SCHEDULE, PROP_EXCEPTION_SCHEDULE
-            };
-            const char *detail_keys[] = {
-                "weekly_schedule", "exception_schedule"
-            };
-            for (size_t detail_index = 0; detail_index < 2u; ++detail_index) {
-                json_t *detail_value = read_schedule_discovery_property(
-                    entry, (uint32_t)object_type, (uint32_t)object_instance,
-                    detail_ids[detail_index], (unsigned)timeout_value);
-                json_t *detail = json_pack("{s:i,s:s}",
-                    "property_id", (int)detail_ids[detail_index],
-                    "status", detail_value ? "success" : "read_error");
-                if (detail && detail_value &&
-                    json_object_set_new(detail, "typed_value", detail_value) != 0) {
-                    json_decref(detail);
-                    detail = NULL;
-                } else if (!detail && detail_value) {
-                    json_decref(detail_value);
-                }
-                if (!detail || json_object_set_new(schedule_details,
-                        detail_keys[detail_index], detail) != 0) {
-                    if (detail) json_decref(detail);
-                    json_decref(schedule_details);
-                    json_decref(properties);
-                    json_decref(objects);
-                    *kind = "schedule_discovery_error";
-                    return error_payload("OUT_OF_MEMORY", "Unable to append Schedule detail");
-                }
-            }
-        }
-
         json_t *name = read_object_property(entry, (uint32_t)object_type,
             (uint32_t)object_instance, PROP_OBJECT_NAME, BACNET_ARRAY_ALL,
             (unsigned)timeout_value);
@@ -1948,13 +1907,6 @@ static json_t *do_discover_schedules(
                 *kind = "schedule_discovery_error";
                 return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule name");
             }
-        }
-        if (schedule_details &&
-            json_object_set_new(item, "schedule_details", schedule_details) != 0) {
-            json_decref(schedule_details);
-            json_decref(item); json_decref(objects);
-            *kind = "schedule_discovery_error";
-            return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule details");
         }
         if (json_array_append_new(objects, item) != 0) {
             json_decref(item); json_decref(objects);
@@ -1984,6 +1936,95 @@ static json_t *do_discover_schedules(
     json_object_set_new(result, "property_error_count",
         json_integer((json_int_t)property_errors));
     *kind = "schedule_discovery_result";
+    return result;
+}
+
+
+static int valid_schedule_detail_keys(json_t *payload) {
+    static const char *const allowed[] = {
+        "device_instance", "object_instance", "timeout_ms"
+    };
+    return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
+/* Niagara expands a selected Schedule after the manager list is populated.
+ * Keep the potentially large weekly/exception values out of list responses. */
+static json_t *do_read_schedule_details(
+    worker_t *w, json_t *payload, const char **kind)
+{
+    json_int_t device_value, object_value, timeout_value;
+    const discovery_entry_t *entry = NULL;
+    if (!valid_schedule_detail_keys(payload) ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "object_instance", &object_value) ||
+        object_value < 0 || object_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value != w->timeout_ms) {
+        *kind = "schedule_details_error";
+        return error_payload("INVALID_SCHEDULE_DETAILS",
+            "Expected device_instance, Schedule object_instance and configured timeout_ms");
+    }
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry) {
+                *kind = "schedule_details_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "Schedule detail read requires one unambiguous BACnet source address");
+            }
+            entry = &discovery_entries[i];
+        }
+    }
+    if (!entry || entry->address_conflict) {
+        *kind = "schedule_details_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "Schedule detail read requires a previously discovered, unambiguous device");
+    }
+
+    json_t *weekly = read_schedule_discovery_property(
+        entry, OBJECT_SCHEDULE, (uint32_t)object_value,
+        PROP_WEEKLY_SCHEDULE, (unsigned)timeout_value);
+    json_t *exceptions = read_schedule_discovery_property(
+        entry, OBJECT_SCHEDULE, (uint32_t)object_value,
+        PROP_EXCEPTION_SCHEDULE, (unsigned)timeout_value);
+    json_t *weekly_record = json_pack("{s:i,s:s}",
+        "property_id", (int)PROP_WEEKLY_SCHEDULE,
+        "status", weekly ? "success" : "read_error");
+    json_t *exception_record = json_pack("{s:i,s:s}",
+        "property_id", (int)PROP_EXCEPTION_SCHEDULE,
+        "status", exceptions ? "success" : "read_error");
+    if (!weekly_record || !exception_record) {
+        if (weekly) json_decref(weekly);
+        if (exceptions) json_decref(exceptions);
+        if (weekly_record) json_decref(weekly_record);
+        if (exception_record) json_decref(exception_record);
+        *kind = "schedule_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule detail response");
+    }
+    if (weekly && json_object_set_new(weekly_record, "typed_value", weekly) != 0) {
+        json_decref(weekly_record); json_decref(exception_record);
+        if (exceptions) json_decref(exceptions);
+        *kind = "schedule_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to attach Weekly_Schedule value");
+    }
+    if (exceptions && json_object_set_new(exception_record, "typed_value", exceptions) != 0) {
+        json_decref(weekly_record); json_decref(exception_record);
+        *kind = "schedule_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to attach Exception_Schedule value");
+    }
+    json_t *result = json_pack("{s:i,s:i,s:o,s:o}",
+        "device_instance", (int)device_value,
+        "object_instance", (int)object_value,
+        "weekly_schedule", weekly_record,
+        "exception_schedule", exception_record);
+    if (!result) {
+        json_decref(weekly_record);
+        json_decref(exception_record);
+        *kind = "schedule_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build Schedule detail response");
+    }
+    *kind = "schedule_details_result";
     return result;
 }
 
@@ -3496,6 +3537,10 @@ static int process(worker_t *w,json_t *r) {
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_discover_schedules(w,p,&out_kind);
+    } else if(!strcmp(kind,"read_schedule_details")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_read_schedule_details(w,p,&out_kind);
     } else if(!strcmp(kind,"poll_batch")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
