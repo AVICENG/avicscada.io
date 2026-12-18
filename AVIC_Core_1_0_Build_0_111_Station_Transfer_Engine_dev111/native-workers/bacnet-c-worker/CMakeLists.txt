@@ -30,6 +30,9 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(bacnet_stack)
 
+# Patch the pinned stack's client-side segmented ComplexACK receive path.
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyBacnetSegmentedAckPatch.cmake)
+
 # The upstream fixed-size BACNET_CHARACTER_STRING defaults to MAX_APDU - 6
 # (1470 bytes for BACnet/IP). Learn must also decode longer Object_Name and
 # Description values returned by segmented RPM responses. Keep the definition
