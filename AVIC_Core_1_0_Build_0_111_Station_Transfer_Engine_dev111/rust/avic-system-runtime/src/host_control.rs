@@ -13,7 +13,10 @@ use crate::session_auth::VerifiedSession;
 use crate::station_control_service::StationMonotonicClock;
 use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding};
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
-use avic_engineering_core::bacnet_manager_contract::{NiagaraPollFrequency, NiagaraPollList};
+use avic_engineering_core::bacnet_manager_contract::{
+    infer_bacnet_schedule_value_kind, BacnetScheduleTypeEvidence, BacnetScheduleValueKind,
+    NiagaraPollFrequency, NiagaraPollList,
+};
 use avic_engineering_core::station_model::DeviceOrigin;
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
@@ -2149,7 +2152,7 @@ fn run_bacnet_point_worker_command(
         }
         return Err("bacnet_point_worker_rejected");
     }
-    let payload = response.payload;
+    let mut payload = response.payload;
     match expected_kind {
         "read_result" => {
             let (property_id, array_index, device_instance) =
@@ -2459,6 +2462,61 @@ fn run_bacnet_point_worker_command(
                 || !valid_objects
             {
                 return Err("bacnet_schedule_discovery_result_invalid");
+            }
+            let rows = payload
+                .get_mut("objects")
+                .and_then(Value::as_array_mut)
+                .ok_or("bacnet_schedule_discovery_objects_missing")?;
+            for row in rows.iter_mut().filter(|row| {
+                row.get("object_type").and_then(Value::as_u64) == Some(17)
+            }) {
+                let properties = row
+                    .get("properties")
+                    .and_then(Value::as_array)
+                    .ok_or("bacnet_schedule_properties_missing")?;
+                let property_value = |property_id: u64| {
+                    properties.iter().find(|item| {
+                        item.get("property_id").and_then(Value::as_u64) == Some(property_id)
+                            && item.get("status").and_then(Value::as_str) == Some("success")
+                    }).and_then(|item| item.get("typed_value"))
+                };
+                let details = row.get("schedule_details");
+                let weekly = details.and_then(|value| value.get("weekly_schedule"))
+                    .filter(|value| value.get("status").and_then(Value::as_str) == Some("success"))
+                    .and_then(|value| value.get("typed_value"));
+                let exception = details.and_then(|value| value.get("exception_schedule"))
+                    .filter(|value| value.get("status").and_then(Value::as_str) == Some("success"))
+                    .and_then(|value| value.get("typed_value"));
+                let references_present = property_value(54).is_some();
+                let inferred = infer_bacnet_schedule_value_kind(
+                    property_value(174),
+                    property_value(85),
+                    weekly,
+                    exception,
+                    references_present,
+                );
+                let value_kind = match inferred.value_kind {
+                    BacnetScheduleValueKind::Boolean => "boolean",
+                    BacnetScheduleValueKind::Numeric => "numeric",
+                    BacnetScheduleValueKind::Enumerated => "enumerated",
+                    BacnetScheduleValueKind::String => "string",
+                    BacnetScheduleValueKind::Date => "date",
+                    BacnetScheduleValueKind::Time => "time",
+                    BacnetScheduleValueKind::ObjectIdentifier => "object_identifier",
+                    BacnetScheduleValueKind::Unknown => "unknown",
+                };
+                let evidence = match inferred.evidence {
+                    BacnetScheduleTypeEvidence::ScheduleDefault => "schedule_default",
+                    BacnetScheduleTypeEvidence::PresentValue => "present_value",
+                    BacnetScheduleTypeEvidence::WeeklySchedule => "weekly_schedule",
+                    BacnetScheduleTypeEvidence::ExceptionSchedule => "exception_schedule",
+                    BacnetScheduleTypeEvidence::ReferenceList => "reference_list",
+                    BacnetScheduleTypeEvidence::None => "none",
+                };
+                row.as_object_mut().ok_or("bacnet_schedule_candidate_invalid")?
+                    .insert("inferred_value_kind".into(), Value::String(value_kind.into()));
+                row.as_object_mut().ok_or("bacnet_schedule_candidate_invalid")?
+                    .insert("type_evidence".into(), Value::String(evidence.into()));
             }
         }
         "point_array_elements_result" => {
