@@ -401,9 +401,17 @@ async function importSelectedBacnetPointsFromManager(managerNode,entry,rows,noti
   await openProject(context.projectId);
   setStatus("BACnet Point Manager · пакетно добавлено в Station: "+String(result.point_ids?.length||points.length),true);
 }
+export function bacnetLearnImportableProperties(resultRows) {
+  return (Array.isArray(resultRows)?resultRows:[]).filter(row=>
+    Number.isInteger(row?.property_id)&&!!row?.property_metadata);
+}
+export function bacnetLearnArrayIndices(elements) {
+  return (Array.isArray(elements)?elements:[])
+    .filter(item=>Number.isInteger(item?.array_index))
+    .map(item=>item.array_index);
+}
 function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows) {
-  const discoverableProperties=resultRows.filter(row=>Number.isInteger(row.property_id)
-    && row.property_metadata);
+  const discoverableProperties=bacnetLearnImportableProperties(resultRows);
   if(discoverableProperties.length===0) return;
   const title=document.createElement("h3");
   title.className="section-title";
@@ -437,7 +445,7 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows) {
       ?(arrayResult&&arrayResult.object.object_type===detail.object.object_type
           && arrayResult.object.object_instance===detail.object.object_instance
           && arrayResult.propertyId===property.property_id
-          ?(arrayResult.result.worker?.result?.elements||[]).filter(item=>Number.isInteger(item.array_index)).map(item=>item.array_index)
+          ?bacnetLearnArrayIndices(arrayResult.result.worker?.result?.elements||[])
           :[])
       :[null];
     for(const arrayIndex of arrayIndexOptions) {
