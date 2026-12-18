@@ -16,6 +16,84 @@ const workerId = "11111111-1111-4111-8111-111111111111";
 let frameBuffer = Buffer.alloc(0);
 const pending = new Map();
 
+function mergeLearnPageMetadata(aggregate,page) {
+  const deviceKeys = [
+    "read_property_multiple_supported",
+    "segmentation_transmit_supported",
+    "remote_max_apdu",
+    "local_max_apdu",
+    "negotiated_max_apdu"
+  ];
+  const pageKeys = [
+    "rpm_initial_group_size",
+    "rpm_plan_mode",
+    "object_name_strategy",
+    "learn_properties_strategy"
+  ];
+  for (const key of deviceKeys) {
+    if (aggregate[key] !== page[key]) {
+      throw new Error("BACnet device capability changed between Learn pages: " + key);
+    }
+  }
+  for (const key of pageKeys) {
+    if (aggregate[key] !== page[key]) aggregate[key] = "mixed";
+  }
+}
+
+function verifyLearnPageMetadataMerge() {
+  const capabilities = {
+    read_property_multiple_supported: true,
+    segmentation_transmit_supported: true,
+    remote_max_apdu: 1476,
+    local_max_apdu: 1476,
+    negotiated_max_apdu: 1476
+  };
+  const first = {
+    ...capabilities,
+    rpm_initial_group_size: 29,
+    rpm_plan_mode: "segmented_single_then_grouped",
+    object_name_strategy: "rpm_single_unsegmented",
+    learn_properties_strategy: "rpm_single_unsegmented"
+  };
+  const second = {
+    ...capabilities,
+    rpm_initial_group_size: 8,
+    rpm_plan_mode: "rpm_apdu_groups",
+    object_name_strategy: "rpm_apdu_groups",
+    learn_properties_strategy: "rpm_apdu_groups"
+  };
+  const final = {
+    ...capabilities,
+    rpm_initial_group_size: 3,
+    rpm_plan_mode: "segmented_single_then_grouped",
+    object_name_strategy: "rpm_single_unsegmented",
+    learn_properties_strategy: "rpm_single_unsegmented"
+  };
+  const aggregate = { ...first };
+  mergeLearnPageMetadata(aggregate,second);
+  mergeLearnPageMetadata(aggregate,final);
+  for (const key of [
+    "rpm_initial_group_size",
+    "rpm_plan_mode",
+    "object_name_strategy",
+    "learn_properties_strategy"
+  ]) {
+    if (aggregate[key] !== "mixed") {
+      throw new Error("Learn page-local metadata was not merged as mixed: " + key);
+    }
+  }
+  let rejectedCapabilityChange = false;
+  try {
+    mergeLearnPageMetadata(aggregate,{ ...capabilities, negotiated_max_apdu: 480 });
+  } catch {
+    rejectedCapabilityChange = true;
+  }
+  if (!rejectedCapabilityChange) {
+    throw new Error("Learn metadata merge accepted a changed device capability");
+  }
+}
+verifyLearnPageMetadataMerge();
+
 const simulator = spawn(simulatorPath, ["123"], {
   env: {
     ...process.env,
@@ -193,6 +271,7 @@ try {
     const page = response.payload;
     const recognizedStrategies = [
       "rpm_single_segmented",
+      "rpm_single_unsegmented",
       "rpm_apdu_groups",
       "rpm_groups_with_individual_fallback",
       "individual_read_property"
@@ -237,19 +316,7 @@ try {
     if (!learnMetadata) {
       learnMetadata = page;
     } else {
-      for (const key of [
-        "read_property_multiple_supported",
-        "segmentation_transmit_supported",
-        "remote_max_apdu",
-        "local_max_apdu",
-        "negotiated_max_apdu",
-        "rpm_initial_group_size",
-        "rpm_plan_mode"
-      ]) {
-        if (learnMetadata[key] !== page[key]) {
-          throw new Error("Object_List page metadata changed between pages: " + key);
-        }
-      }
+      mergeLearnPageMetadata(learnMetadata,page);
     }
     learnedObjects.push(...pageObjects);
     learnedNames.push(...pageNames);
@@ -329,12 +396,14 @@ try {
   }
   const rpmNegotiation = response.payload;
   if (rpmNegotiation?.object_name_strategy !== "rpm_single_segmented"
+      && rpmNegotiation?.object_name_strategy !== "rpm_single_unsegmented"
       && rpmNegotiation?.object_name_strategy !== "rpm_apdu_groups"
       && rpmNegotiation?.object_name_strategy !== "rpm_groups_with_individual_fallback"
       && rpmNegotiation?.object_name_strategy !== "individual_read_property") {
     throw new Error("Niagara Object_Name phase did not expose a recognized transport strategy");
   }
   if (rpmNegotiation?.learn_properties_strategy !== "rpm_single_segmented"
+      && rpmNegotiation?.learn_properties_strategy !== "rpm_single_unsegmented"
       && rpmNegotiation?.learn_properties_strategy !== "rpm_apdu_groups"
       && rpmNegotiation?.learn_properties_strategy !== "rpm_groups_with_individual_fallback"
       && rpmNegotiation?.learn_properties_strategy !== "individual_read_property") {
