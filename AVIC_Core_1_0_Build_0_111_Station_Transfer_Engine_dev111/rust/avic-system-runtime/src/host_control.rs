@@ -5561,6 +5561,13 @@ mod bacnet_worker_timeout_tests {
             Duration::from_secs(35)
         );
         assert_eq!(
+            bacnet_worker_command_timeout(&serde_json::json!({
+                "timeout_ms": 10_000,
+                "exception_limit": 16
+            })),
+            Duration::from_secs(225)
+        );
+        assert_eq!(
             bacnet_worker_command_timeout(&serde_json::json!({})),
             Duration::from_secs(17)
         );
