@@ -327,8 +327,7 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
         BacnetDiscoveryJob::PointRead => Some("read"),
         BacnetDiscoveryJob::PointPoll => Some("poll_batch"),
         BacnetDiscoveryJob::TrendLogs => Some("read_history"),
-        BacnetDiscoveryJob::Schedules => Some("discover_schedules"),
-        BacnetDiscoveryJob::Configuration => None,
+        BacnetDiscoveryJob::Configuration | BacnetDiscoveryJob::Schedules => None,
     }
 }
 
@@ -345,7 +344,6 @@ pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDisc
         BacnetManagerOperation::ReadPoint => Some(BacnetDiscoveryJob::PointRead),
         BacnetManagerOperation::PollPoints => Some(BacnetDiscoveryJob::PointPoll),
         BacnetManagerOperation::ImportHistory => Some(BacnetDiscoveryJob::TrendLogs),
-        BacnetManagerOperation::DiscoverSchedules => Some(BacnetDiscoveryJob::Schedules),
         _ => None,
     }
 }
@@ -1469,26 +1467,6 @@ mod tests {
             })
             .unwrap();
         assert!(point_manager.supports(BacnetManagerOperation::PollPoints));
-    }
-
-    #[test]
-    fn schedule_import_routes_to_the_niagara_schedule_discovery_worker_command() {
-        assert_eq!(
-            job_for_operation(BacnetManagerOperation::DiscoverSchedules),
-            Some(BacnetDiscoveryJob::Schedules)
-        );
-        assert_eq!(
-            worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverSchedules),
-            Some("discover_schedules")
-        );
-        let schedule_manager = BACNET_MANAGER_CATALOG
-            .iter()
-            .find(|manager| {
-                manager.id == BacnetManagerId::ScheduleImport
-                    && manager.is_attached_to(BacnetManagerOwner::BacnetScheduleDeviceExtension)
-            })
-            .unwrap();
-        assert!(schedule_manager.supports(BacnetManagerOperation::DiscoverSchedules));
     }
 
     #[test]
