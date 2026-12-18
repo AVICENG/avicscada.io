@@ -2393,10 +2393,12 @@ async fn import_bacnet_schedule(
     let registry = command.registry.clone();
     let actor = principal.subject;
     let transaction_id = request.transaction_id.clone();
+    let accepted_schedule_id = request.schedule_id.clone();
     let task = task::spawn_blocking(move || {
         const EXCEPTION_PAGE_SIZE: u64 = 16;
-        let (generation, snapshot, _) = store.load_current(&registry)?
-            .ok_or_else(|| ApiError::Conflict)?;
+        let (generation, snapshot, _) = store.load_current(&registry)
+            .map_err(|_| ApiError::Conflict)?
+            .ok_or(ApiError::Conflict)?;
         if generation != request.expected_generation || snapshot.project.id != project_id {
             return Err(ApiError::Conflict);
         }
@@ -2570,7 +2572,7 @@ async fn import_bacnet_schedule(
     match time::timeout(Duration::from_secs(1800), task).await {
         Ok(Ok(Ok(manifest))) => Ok(Json(serde_json::json!({
             "accepted": true,
-            "schedule_id": request.schedule_id,
+            "schedule_id": accepted_schedule_id,
             "generation": manifest.transaction_id
         }))),
         Ok(Ok(Err(error))) => Err(error),
