@@ -22,9 +22,8 @@ use avic_engineering_core::{
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
     station_model::{
         bacnet_device_instance_from_protocol_address, BacnetProxyExt, BacnetSchedule,
-        BacnetScheduleValueKind, DiscoveryObservation,
-        DriverInstance, DriverManifest, NetworkKind, Point, PointOwner, PointValueType,
-        QualitySemantics, ScalarType, UnitDimension,
+        BacnetScheduleValueKind, DiscoveryObservation, DriverInstance, DriverManifest, NetworkKind,
+        Point, PointOwner, PointValueType, QualitySemantics, ScalarType, UnitDimension,
     },
     transactional_engineering_store::{
         BacnetScheduleAcceptance, DiscoveredDeviceAcceptance, DiscoveryInboxBatch,
@@ -2537,7 +2536,9 @@ async fn import_bacnet_schedule(
                 .get("status")
                 .and_then(serde_json::Value::as_str)
                 != Some("success")
-                || schedule_default.as_ref().is_none_or(serde_json::Value::is_null))
+                || schedule_default
+                    .as_ref()
+                    .is_none_or(serde_json::Value::is_null))
         {
             return Err(ApiError::Unavailable);
         }
@@ -2545,7 +2546,9 @@ async fn import_bacnet_schedule(
             .get("status")
             .and_then(serde_json::Value::as_str)
             != Some("success")
-            || present_value.as_ref().is_none_or(serde_json::Value::is_null)
+            || present_value
+                .as_ref()
+                .is_none_or(serde_json::Value::is_null)
         {
             return Err(ApiError::Unavailable);
         }
@@ -2553,7 +2556,9 @@ async fn import_bacnet_schedule(
             .get("status")
             .and_then(serde_json::Value::as_str)
             != Some("success")
-            || weekly_schedule.as_ref().is_none_or(serde_json::Value::is_null)
+            || weekly_schedule
+                .as_ref()
+                .is_none_or(serde_json::Value::is_null)
         {
             return Err(ApiError::Unavailable);
         }
@@ -2561,7 +2566,9 @@ async fn import_bacnet_schedule(
             .get("status")
             .and_then(serde_json::Value::as_str)
             != Some("success")
-            || reference_list.as_ref().is_none_or(serde_json::Value::is_null)
+            || reference_list
+                .as_ref()
+                .is_none_or(serde_json::Value::is_null)
         {
             return Err(ApiError::Unavailable);
         }
@@ -2599,7 +2606,9 @@ async fn import_bacnet_schedule(
                 return Err(ApiError::Unavailable);
             }
             let page_envelope = read_page(offset)?;
-            if page_envelope.get("worker_id").and_then(serde_json::Value::as_str)
+            if page_envelope
+                .get("worker_id")
+                .and_then(serde_json::Value::as_str)
                 != Some(worker_id.as_str())
                 || page_envelope
                     .get("runtime_generation")
@@ -4953,7 +4962,10 @@ mod tests {
         assert_eq!(schedule.id, "bacnet.schedule.1234.7");
         assert_eq!(schedule.value_kind, BacnetScheduleValueKind::Boolean);
         assert_eq!(schedule.present_value.as_ref().unwrap()["value"], true);
-        assert_eq!(schedule.reference_list.as_ref().unwrap()["value"], serde_json::json!([]));
+        assert_eq!(
+            schedule.reference_list.as_ref().unwrap()["value"],
+            serde_json::json!([])
+        );
         assert_eq!(schedule.exception_count, 2);
         assert_eq!(schedule.exception_events.len(), 2);
         assert_eq!(schedule.exception_events[0]["array_index"], 1);
@@ -5438,10 +5450,14 @@ mod tests {
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
             if request.get("operation").and_then(serde_json::Value::as_str)
                 != Some("read_bacnet_schedule_details")
-                || request.pointer("/payload/device_instance")
-                    .and_then(serde_json::Value::as_u64) != Some(1234)
-                || request.pointer("/payload/object_instance")
-                    .and_then(serde_json::Value::as_u64) != Some(7)
+                || request
+                    .pointer("/payload/device_instance")
+                    .and_then(serde_json::Value::as_u64)
+                    != Some(1234)
+                || request
+                    .pointer("/payload/object_instance")
+                    .and_then(serde_json::Value::as_u64)
+                    != Some(7)
             {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -5455,7 +5471,9 @@ mod tests {
             let offset = request
                 .pointer("/payload/exception_offset")
                 .and_then(serde_json::Value::as_u64)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing exception_offset"))?;
+                .ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, "missing exception_offset")
+                })?;
             let (exception_events, exception_next_offset, exception_complete) = match offset {
                 0 => (
                     vec![serde_json::json!({
@@ -5475,7 +5493,12 @@ mod tests {
                     2,
                     true,
                 ),
-                _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected exception page")),
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "unexpected exception page",
+                    ))
+                }
             };
             serde_json::to_vec(&serde_json::json!({
                 "contract": HOST_CONTROL_CONTRACT,
