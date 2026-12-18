@@ -2247,7 +2247,7 @@ async fn discover_bacnet_schedules(
             "schedule_discovery": result
         }))
     });
-    match time::timeout(Duration::from_secs(35), task).await {
+    match time::timeout(Duration::from_secs(260), task).await {
         Ok(Ok(Ok(result))) => Ok(Json(result)),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
@@ -2316,7 +2316,7 @@ async fn read_bacnet_schedule_details(
                 "Schedule details are available only for BACnet/IP drivers",
             ));
         }
-        let result = request_supervisor_bacnet_point_command(
+        let result = request_supervisor_bacnet_point_command_with_timeout(
             client,
             installation_id,
             project_id.clone(),
@@ -2331,6 +2331,7 @@ async fn read_bacnet_schedule_details(
                 "exception_offset": request.exception_offset,
                 "exception_limit": request.exception_limit
             }),
+            Duration::from_secs(240),
         )?;
         Ok::<_, ApiError>(serde_json::json!({
             "project_id": project_id,
@@ -2465,7 +2466,7 @@ async fn import_bacnet_schedule(
         }
 
         let read_page = |offset: u64| -> Result<serde_json::Value, ApiError> {
-            let response = request_supervisor_bacnet_point_command(
+            let response = request_supervisor_bacnet_point_command_with_timeout(
                 client.clone(),
                 installation_id.clone(),
                 project_id.clone(),
@@ -2480,6 +2481,7 @@ async fn import_bacnet_schedule(
                     "exception_offset": offset,
                     "exception_limit": EXCEPTION_PAGE_SIZE
                 }),
+                Duration::from_secs(240),
             )?;
             Ok(response)
         };
@@ -4382,6 +4384,30 @@ fn request_supervisor_bacnet_point_command(
     operation: &'static str,
     command_payload: serde_json::Value,
 ) -> Result<serde_json::Value, ApiError> {
+    request_supervisor_bacnet_point_command_with_timeout(
+        client,
+        installation_id,
+        project_id,
+        station_id,
+        driver_instance_id,
+        request_id,
+        operation,
+        command_payload,
+        Duration::from_secs(17),
+    )
+}
+
+fn request_supervisor_bacnet_point_command_with_timeout(
+    client: Arc<dyn HostControlRequestClient>,
+    installation_id: String,
+    project_id: String,
+    station_id: String,
+    driver_instance_id: String,
+    request_id: String,
+    operation: &'static str,
+    command_payload: serde_json::Value,
+    timeout: Duration,
+) -> Result<serde_json::Value, ApiError> {
     let mut payload = command_payload
         .as_object()
         .cloned()
@@ -4411,7 +4437,7 @@ fn request_supervisor_bacnet_point_command(
     }))
     .map_err(|_| ApiError::Internal)?;
     let response = client
-        .request(body, Duration::from_secs(17))
+        .request(body, timeout)
         .map_err(|_| ApiError::Unavailable)?;
     let response: serde_json::Value =
         serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
