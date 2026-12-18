@@ -1,0 +1,224 @@
+# BACnet — Niagara ZIP extraction and AVIC parity contract
+
+**Source inspected:** `niagara.zip`, Tridium Niagara 4.7. The source archive was opened directly; this document records extracted module resources and class-bytecode behavior, not guesses from class names.
+
+## 1. Archive scope and source of truth
+
+The archive contains 82 top-level entries, including the BACnet modules below. The inventory report records 81 JAR modules overall.
+
+| Module | Version | Extracted role |
+|---|---:|---|
+| `bacnet-rt.jar` | 4.7.110.26 | BACnet object model, discovery jobs, protocol stack, proxy extensions, schedules and histories |
+| `bacnet-wb.jar` | 4.7.110.26 | Classic Workbench managers, Learn algorithms, row construction and manager controllers |
+| `bacnet-ux.jar` | 4.7.110.32 | HTML5/UX manager bindings, Learn table models, editors, JavaScript commands |
+| `bacnetUtil-rt.jar` | 4.7.110.26 | Per-device protocol overrides, pooled/periodic points and metrics |
+| `bacnetAws-rt/wb/ux.jar` | 4.7.110.26/.32 | Separate AWS extension family |
+| `bacnetOws-rt/wb/ux.jar` | 4.7.110.26/.32 | Separate OWS extension family |
+| `bacnetMigrator-wb.jar` | 4.7.110.26 | OWS/WS-to-AWS migration tooling |
+
+The BACnet runtime descriptor contains 312 declared Baja types and 696 classes. Workbench contains 41 declared types and 157 classes. The UX module contains 44 declared types and 45 classes. The counts are inventory facts; they do not imply that every class is needed in AVIC.
+
+The runtime object-type catalogue `com/tridium/bacnet/objectTypes.xml` contains **43 BACnet object definitions and 1,169 property definitions**. It is not a short hand-written list of common points. AVIC must retain the full property metadata model and vendor override path.
+
+## 2. Contextual manager attachment — no standalone Discover page
+
+The `bacnet-ux.jar/META-INF/module.xml` agent declarations bind managers to engineering objects:
+
+| Niagara UX manager | Attached to |
+|---|---|
+| `BacnetDeviceUxManager` | `bacnet:BacnetNetwork`, `bacnet:BacnetDeviceFolder` |
+| `BacnetPointUxManager` | `bacnet:BacnetPointDeviceExt`, `bacnet:BacnetPointFolder` |
+| `BacnetConfigUxManager` | `bacnet:BacnetConfigDeviceExt`, `bacnet:BacnetConfigFolder` |
+
+Other agents attach `DiscoveryNetworksEditor` to `DiscoveryNetworks`, `BacnetProxyExtTypeExt` to `BacnetProxyExt`, and `DiscoveryPointTypeExt` to `DiscoveryPoint`.
+
+**AVIC consequence:** Discover, Device Learn, Point Learn and Config Learn are contextual manager operations on the selected network/device/folder. They are not a separate destination page. The manager selection, current engineering object and submitted job remain linked.
+
+## 3. Device Manager — extracted HTML5 model
+
+Source: `bacnet-ux.jar/rc/wb/mgr/model/BacnetDeviceMgrModel.js`.
+
+The exact 19-column order is:
+
+1. Icon
+2. Name
+3. Device extensions
+4. Device ID
+5. Status
+6. Network number
+7. MAC address
+8. Maximum APDU
+9. Segmentation
+10. Vendor name
+11. Model name
+12. Firmware revision
+13. Application software version
+14. Character set
+15. Enabled
+16. Health
+17. Use COV
+18. Maximum COV subscriptions
+19. COV subscriptions
+
+This is not merely a display list. The source assigns per-column types and flags: Name and Device ID/network/MAC are editable; Status and vendor/model/firmware/application version are read-only; APDU/segmentation/character set/Enabled/Health/COV limits and COV subscription count are hidden by default, with Enabled and COV controls still editable. Preserve the visibility and editability metadata rather than flattening every field into an always-visible grid.
+
+The custom Device ID column and MAC column are separate model classes. Device ID editing is not just editing the visible label.
+
+### Device discovery flow
+
+Source: `BacnetDeviceUxManager.js` and bytecode for `BBacnetDiscoverDevicesJob`.
+
+1. The manager resolves its containing `BacnetNetwork`, including when opened on a nested device folder.
+2. It reads `bacnetComm/network/routerTable`, takes the router entries' DNET values and creates `DiscoveryNetworks`.
+3. It presents `DeviceDiscoveryConfig` for the user to select discovery networks/ranges.
+4. It submits the device-manager job on the network and attaches the resulting station job to the manager.
+5. On completion it loads job slots, leases the mounted result briefly, and fills the Learn table from `DiscoveryDevice` children.
+6. The standard Device Manager commands are extended with **Time Synchronize**, **Change Device ID**, and **Who-Has**.
+
+The Device Learn proposal creates a `BacnetDevice` and carries across the discovered Object Identifier, MAC/address, network number, APDU length, segmentation, vendor/model, firmware/application versions, character set, and `Use COV`. APDU length is converted to BACnet Unsigned. `Use COV` comes from the device's `Services_Supported.subscribeCov` bit (bit index 5), not from an observed point subscription.
+
+Device Learn matches every candidate row as matchable. Existing-device matching is by BACnet Device Object Identifier, not by device name or MAC string.
+
+### Two Niagara Device Learn table variants
+
+The HTML5 `BacnetDeviceLearnModel.js` has 15 columns: Icon, Name, Object ID, Network, MAC, Vendor Name, Model Name, Maximum APDU, Segmentation, Vendor ID, Object-list Size, Character Set, Firmware Revision, Application Software Version, Duplicate. The Duplicate column is last and hidden by default.
+
+Classic Workbench `BacnetDeviceLearn.java` has 14 columns (no icon) and places Duplicate immediately after Address. These are two real Niagara views; AVIC must not confuse the different column counts/order.
+
+## 4. Point Manager — exact HTML5 table contract
+
+Source: `bacnet-ux.jar/rc/wb/mgr/model/BacnetPointManagerModel.js`.
+
+The HTML5 manager has **19 columns**, in this exact order:
+
+| # | Column | Component property/path | Niagara flags |
+|---:|---|---|---|
+| 1 | Icon | icon renderer | default |
+| 2 | Path | path renderer | UNSEEN, READONLY |
+| 3 | Name | name | EDITABLE |
+| 4 | Type | type | EDITABLE, UNSEEN |
+| 5 | Out | `out` | READONLY |
+| 6 | Enabled | `proxyExt/enabled` | EDITABLE, UNSEEN |
+| 7 | Object ID | `proxyExt/objectId` | EDITABLE |
+| 8 | Property | `proxyExt/propertyId` | EDITABLE |
+| 9 | Index | `proxyExt/propertyArrayIndex` | EDITABLE |
+| 10 | Tuning policy | `proxyExt/tuningPolicyName` | EDITABLE, UNSEEN |
+| 11 | Data type | `proxyExt/dataType` | EDITABLE, READONLY, UNSEEN |
+| 12 | Read status | `proxyExt/readStatus` | EDITABLE, READONLY |
+| 13 | Write status | `proxyExt/writeStatus` | EDITABLE, READONLY |
+| 14 | Device facets | `proxyExt/deviceFacets` | EDITABLE, UNSEEN, READONLY |
+| 15 | Facets | `facets` | EDITABLE, UNSEEN |
+| 16 | Conversion | `proxyExt/conversion` | EDITABLE, UNSEEN |
+| 17 | Read value | `proxyExt/readValue` | UNSEEN |
+| 18 | Write value | `proxyExt/writeValue` | UNSEEN |
+| 19 | Fault cause | `proxyExt/faultCause` | UNSEEN |
+
+Classic Workbench `BBacnetPointManager` has the same 18 engineering columns without the HTML5 icon column. The Rust contract now records both variants and the HTML5 property paths/flags.
+
+New-point creation is typed: Boolean, Numeric, Enum and String points receive the corresponding BACnet proxy extension. Boolean facets default to true/false text; Numeric facets default to null units, precision 1 and unbounded min/max; Enum facets use the default enum range. For a real BACnet proxy extension, the point's facets are copied into `deviceFacets`.
+
+## 5. Point Learn — actual Niagara decision tree
+
+Sources: `PointLearn.java` bytecode in `bacnet-wb.jar` and `BacnetPointUxManager.js` in `bacnet-ux.jar`.
+
+### Property metadata lookup
+
+The HTML5 manager loads the device slots first (including its enumeration list), then tries the device's vendor-specific `vendorObjectTypesFile`. If no vendor-specific entry exists, it uses the generic `objectTypes.xml` catalogue. If the property is still unknown, it creates an Unknown Proprietary property record. This lookup order is a required part of Learn; using only generic ASN inference loses vendor-specific types, enum ranges and facets.
+
+`PropertyInfo` carries property id/name, ASN type, declared Baja type, facet marker, facet-control policy, enum extensibility, bit-string metadata and array size. Enum metadata can provide an extensible range from the device's enumeration list.
+
+### Candidate type selection
+
+The classic Workbench bytecode and HTML5 manager agree on the important ordering:
+
+- ASN Boolean: Boolean Point, Boolean Writable.
+- ASN Unsigned or Integer: Enum Point, Enum Writable, then Boolean Point, Boolean Writable.
+- ASN Real or Double: Numeric Point, Numeric Writable.
+- ASN Enumerated: Enum Point/Writable; if declared type is `bacnet:BacnetBinaryPv`, Boolean Point/Writable is inserted first.
+- ASN Array: only a positive element index is learnable. The candidate order depends on the BACnet object type:
+  - Analog Output / Analog Value: Numeric, Boolean, Enum (Writable before Point).
+  - Binary Output / Binary Value: Boolean, Enum, Numeric (Writable before Point).
+  - Multi-state Output / Multi-state Value: Enum, Numeric, Boolean (Writable before Point).
+  - Other objects: Numeric, Boolean, Enum (Point before Writable).
+- String Point and String Writable are appended after the scalar/array type candidates.
+- NULL, constructed, list and choice values do not produce a point candidate. Other unmapped/proprietary values fall back to String Point/Writable.
+
+For scalar values, Niagara prefers Writable first only for Analog Output (object type 1), Binary Output (4) and Multi-state Output (14). Do not apply that scalar preference to all BACnet object types. ARRAY ordering has the additional Value-object cases listed above.
+
+The Learn table is a tree, not a flat list. Root objects expose `hasChildren`; expanding a node calls the discovery job's `discover(discoveryPoint)` action to fetch its children. The UX derives icons from the property ASN type and uses the same vendor-specific-then-generic property metadata lookup.
+
+### Existing-point identity
+
+An existing point matches only when the component is a ControlPoint with a BACnet proxy extension and all of these are equal:
+
+- BACnet object type and instance;
+- property identifier tag;
+- property array index (no index is represented as -1 in Niagara's UX comparison).
+
+Name is not an identity key. AVIC should safely return false for a non-BACnet proxy extension rather than reproducing a possible Java cast exception.
+
+### Proposed point row
+
+Niagara proposes the name from Object_Name, or the Object Identifier string when Object_Name is empty. For a property other than Present_Value (property id 85), it appends `-propertyIdentifier`; for an array element it appends `_index`; it changes `/` to `.` and escapes the slot path.
+
+The proposal also sets Object ID, Property ID, optional array index, Data Type when metadata exists, Read Status = `unsubscribed`, and Write Status = `readonly` or `writable` according to the chosen control point type.
+
+A newly created writable point is disabled when it targets an output object (Analog Output, Binary Output, Multi-state Output), or when it targets an Analog Value, Binary Value or Multi-state Value that actually has a Priority_Array. For value objects, Niagara calls the discovery job's `checkForPriorityArray`; it does not guess from the object type.
+
+### Facets and conversion
+
+The manager first uses facets already present on the discovery row; if absent, it invokes `discoverFacets(objectId)`. For enum properties it resolves the declared enum range, using the device's extensible enumeration list when the property metadata says the enum is extensible.
+
+Facet-control policy is meaningful:
+- `all`: copy all discovered facets;
+- `units`: copy only units;
+- `no`: do not import discovered facets;
+- otherwise: use discovered facets when non-empty, retaining the point's defaults when empty.
+
+Niagara writes the selected facets to `deviceFacets`, then removes the prioritized-present-value (`priPV`) facet from the ControlPoint facets. Preserve the distinction between device facets and point facets.
+
+## 6. Discovery job and transport behavior
+
+Relevant runtime classes include `BBacnetDiscoverJob`, `BBacnetDiscoverDevicesJob`, and `BBacnetDiscoverPointsJob`.
+
+- Base discovery reads the device's BACnet Object_List. Failure to read Object_List fails the discovery job; it is not reported as an empty successful scan.
+- Point discovery is lazy: root object discovery and expanded child discovery are separate actions.
+- When ReadPropertyMultiple is advertised, Niagara uses RPM for property discovery. If RPM is unsupported, returns no result, or raises a BACnet exception, it falls back to the device's required-property list and individual reads.
+- If the RPM result reports an error for a property, Niagara retains a discovery row with an error value rather than silently dropping the property.
+- A property row uses vendor/generic PropertyInfo to decode the returned ASN value. If metadata is unavailable, Niagara takes a generic decode path.
+- Array/list child values are expanded by reading their indexed elements. A failed element read is retained with a `???` value and logged, rather than aborting all siblings.
+- Facet discovery and Priority_Array checks are explicit job actions and may require additional device reads.
+
+This is why Learn transport strategy is page/request-local. A change in RPM strategy between pages is not a device-wide inconsistency and must not abort the overall Learn.
+
+## 7. BACnet proxy extension runtime contract
+
+`BBacnetProxyExt` in `bacnet-rt.jar` exposes engineering properties:
+
+- `deviceFacets`, `objectId`, `propertyId`, `propertyArrayIndex`, `dataType`;
+- `readStatus`, `writeStatus`;
+- actions `forceRead`, `forceWrite`, `subscribeCov`, and `ackAlarm`.
+
+It also implements poll/COV lifecycle, subscribed/unsubscribed read paths, write handling, read/write failure reporting, status-flag handling, priority-array detection and prioritized-present-value behavior. AVIC must model these as runtime semantics, not just columns in the manager.
+
+## 8. Runtime utility types and diagnostics
+
+`bacnetUtil-rt.jar` declares:
+
+- device/service/APDU-size/Services-Supported/RPM/segmentation overrides;
+- `PeriodicNumericPoint` and `PooledWorkerPoint`;
+- received/sent bytes, received/sent messages, average latency and MS/TP token metrics;
+- forwarding wiretap and forwarded-message sink.
+
+These are operational controls/observability. The per-device overrides must feed capability planning and Learn transport selection; metrics should be tied to the actual BACnet worker/runtime, not fabricated UI values.
+
+## 9. AVIC implementation boundary
+
+The archive is a behavioral/type/manager specification. Do not port Niagara Java line-by-line. Implement native AVIC behavior with this ownership:
+
+- C BACnet worker: BACnet protocol encoding/decoding and network I/O only.
+- Rust Supervisor: worker lifecycle, generation fencing, capability negotiation and restart/health.
+- Rust engineering/runtime: canonical device/point/property models, metadata catalogue, discovery jobs, Learn candidate selection, existing matching, facets, priority array checks, read/write/COV state, history/schedule import orchestration.
+- HTML5: contextual managers, tree Learn table, columns, dialogs, commands and row editors bound to Rust APIs.
+
+The current Rust parity module is the first implementation slice. The next code slices are: full object/property metadata ingestion (including vendor XML), device discovery configuration and row proposals, lazy point-tree expansion/facets, proxy runtime status/write semantics, then schedule/history managers and the separate AWS/OWS branches.
