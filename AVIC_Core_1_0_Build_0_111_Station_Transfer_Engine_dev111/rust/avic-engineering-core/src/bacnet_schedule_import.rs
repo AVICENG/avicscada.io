@@ -261,6 +261,104 @@ pub fn schedule_import_row_name(object_name: &str, object_instance: u32) -> Stri
     escaped
 }
 
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetCalendarImportAccumulator {
+    binding: BacnetScheduleImportBinding,
+    object_name: String,
+    description: Option<String>,
+    entry_count: Option<usize>,
+    next_offset: usize,
+    entries: Vec<BacnetCalendarEntry>,
+}
+
+impl BacnetCalendarImportAccumulator {
+    pub fn new(
+        binding: BacnetScheduleImportBinding,
+        object_name: String,
+        description: Option<String>,
+    ) -> Result<Self, CalendarEntryError> {
+        if !binding.is_valid() || binding.object_type != 6
+            || object_name.trim().is_empty() || object_name.len() > 256
+            || description.as_ref().is_some_and(|value| value.len() > 4096)
+        {
+            return Err(CalendarEntryError::InvalidCalendarIdentity);
+        }
+        Ok(Self {
+            binding,
+            object_name,
+            description,
+            entry_count: None,
+            next_offset: 0,
+            entries: Vec::new(),
+        })
+    }
+
+    /// Append one Host-validated Calendar Date_List page. Pages must be
+    /// contiguous and in BACnet array order (index zero is the count).
+    pub fn push_worker_page(&mut self, payload: &Value) -> Result<bool, CalendarEntryError> {
+        if payload.get("device_instance").and_then(Value::as_u64)
+            != Some(u64::from(self.binding.device_instance))
+            || payload.get("object_instance").and_then(Value::as_u64)
+                != Some(u64::from(self.binding.object_instance))
+        {
+            return Err(CalendarEntryError::InvalidCalendarIdentity);
+        }
+        let count = payload.get("entry_count").and_then(Value::as_u64)
+            .and_then(|value| usize::try_from(value).ok())
+            .filter(|value| *value <= MAX_CALENDAR_ENTRIES)
+            .ok_or(CalendarEntryError::TooManyEntries)?;
+        let offset = payload.get("entry_offset").and_then(Value::as_u64)
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or(CalendarEntryError::InvalidCalendarIdentity)?;
+        let next = payload.get("entry_next_offset").and_then(Value::as_u64)
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or(CalendarEntryError::InvalidCalendarIdentity)?;
+        let complete = payload.get("entry_complete").and_then(Value::as_bool)
+            .ok_or(CalendarEntryError::InvalidCalendarIdentity)?;
+        let rows = payload.get("entries").and_then(Value::as_array)
+            .ok_or(CalendarEntryError::MissingValue)?;
+        if self.entry_count.is_some_and(|known| known != count)
+            || offset != self.next_offset
+            || rows.len() > 16
+            || next != offset.saturating_add(rows.len())
+            || next > count
+            || complete != (next >= count)
+        {
+            return Err(CalendarEntryError::InvalidCalendarIdentity);
+        }
+        for (index, row) in rows.iter().enumerate() {
+            if row.get("array_index").and_then(Value::as_u64)
+                != Some((offset + index + 1) as u64)
+            {
+                return Err(CalendarEntryError::InvalidCalendarIdentity);
+            }
+            if row.get("status").and_then(Value::as_str) != Some("success") {
+                return Err(CalendarEntryError::MissingValue);
+            }
+            let typed_value = row.get("typed_value").ok_or(CalendarEntryError::MissingValue)?;
+            self.entries.push(BacnetCalendarEntry::from_worker_typed_value(typed_value)?);
+        }
+        self.entry_count = Some(count);
+        self.next_offset = next;
+        Ok(complete)
+    }
+
+    pub fn finish(self) -> Result<BacnetCalendarImportCandidate, CalendarEntryError> {
+        if self.entry_count != Some(self.entries.len()) || self.next_offset != self.entries.len() {
+            return Err(CalendarEntryError::MissingValue);
+        }
+        let candidate = BacnetCalendarImportCandidate {
+            binding: self.binding,
+            object_name: self.object_name,
+            description: self.description,
+            entries: self.entries,
+        };
+        candidate.validate()?;
+        Ok(candidate)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
