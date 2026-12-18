@@ -2510,8 +2510,10 @@ async fn import_bacnet_schedule(
             .ok_or(ApiError::Unavailable)? as u16;
         let default_record = first.get("schedule_default").ok_or(ApiError::Unavailable)?;
         let weekly_record = first.get("weekly_schedule").ok_or(ApiError::Unavailable)?;
+        let reference_record = first.get("reference_list").ok_or(ApiError::Unavailable)?;
         let schedule_default = default_record.get("typed_value").cloned();
         let weekly_schedule = weekly_record.get("typed_value").cloned();
+        let reference_list = reference_record.get("typed_value").cloned();
         if protocol_revision >= 4
             && (default_record
                 .get("status")
@@ -2526,6 +2528,14 @@ async fn import_bacnet_schedule(
             .and_then(serde_json::Value::as_str)
             != Some("success")
             || weekly_schedule.as_ref().is_none_or(serde_json::Value::is_null)
+        {
+            return Err(ApiError::Unavailable);
+        }
+        if reference_record
+            .get("status")
+            .and_then(serde_json::Value::as_str)
+            != Some("success")
+            || reference_list.as_ref().is_none_or(serde_json::Value::is_null)
         {
             return Err(ApiError::Unavailable);
         }
@@ -2651,7 +2661,7 @@ async fn import_bacnet_schedule(
             weekly_schedule,
             exception_count,
             exception_events,
-            reference_list: None,
+            reference_list,
         };
         let accepted = BacnetScheduleAcceptance {
             project_id: project_id.clone(),
