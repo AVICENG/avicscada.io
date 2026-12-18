@@ -168,6 +168,8 @@ Niagara proposes the name from Object_Name, or the Object Identifier string when
 
 The proposal also sets Object ID, Property ID, optional array index, Data Type when metadata exists, Read Status = `unsubscribed`, and Write Status = `readonly` or `writable` according to the chosen control point type.
 
+The HTML5 UX proposal name is intentionally different from the classic Workbench row builder: it uses Object_Name (or the Object Identifier string), appends `-propertyIdentifier` except for Present_Value, appends `_index` for an indexed array element, then replaces `/` with `.`. It does not call `SlotPath.escape` in this proposal function. HTML5 Device Learn likewise proposes the discovered `deviceName` verbatim; classic Workbench uses `SlotPath.escape`. AVIC keeps these view-specific rules separate.
+
 A newly created writable point is disabled when it targets an output object (Analog Output, Binary Output, Multi-state Output), or when it targets an Analog Value, Binary Value or Multi-state Value that actually has a Priority_Array. For value objects, Niagara calls the discovery job's `checkForPriorityArray`; it does not guess from the object type.
 
 ### Facets and conversion
