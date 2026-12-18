@@ -291,30 +291,6 @@ impl TreeIndex {
             self.add_network(project, app, document, station, network, &networks_id);
         }
 
-        let schedules_id = format!("{station_id}/schedules");
-        self.add(make_node(
-            schedules_id.clone(),
-            Some(station_id.clone()),
-            TreeNodeKind::SchedulesFolder,
-            "Schedules".into(),
-            !station.bacnet_schedules.is_empty(),
-            station.revision,
-            project.revision,
-            ConfigState::Structural,
-        ));
-        for schedule in &station.bacnet_schedules {
-            self.add(make_node(
-                format!("schedule/{}/{}/{}", app.id, station.id, schedule.id),
-                Some(schedules_id.clone()),
-                TreeNodeKind::Schedule,
-                schedule.name.clone(),
-                false,
-                schedule.revision,
-                project.revision,
-                ConfigState::Configured,
-            ));
-        }
-
         let points_id = format!("{station_id}/points");
         self.add(make_node(
             points_id.clone(),
