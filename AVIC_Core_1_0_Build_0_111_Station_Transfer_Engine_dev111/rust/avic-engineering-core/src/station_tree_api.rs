@@ -356,7 +356,7 @@ impl TreeIndex {
                 ConfigState::Structural,
             ));
             for schedule in &station.schedules {
-                self.add(make_node(
+                let mut schedule_node = make_node(
                     format!("{schedules_id}/schedule/{}", schedule.id),
                     Some(schedules_id.clone()),
                     TreeNodeKind::Schedule,
@@ -365,7 +365,22 @@ impl TreeIndex {
                     schedule.revision,
                     project.revision,
                     ConfigState::Configured,
-                ));
+                );
+                schedule_node.bacnet_device_instance = Some(schedule.device_instance);
+                schedule_node.bacnet_object_type = Some(17);
+                schedule_node.bacnet_object_instance = Some(schedule.object_instance);
+                schedule_node.schedule_type = Some(
+                    match schedule.kind {
+                        StationScheduleKind::Boolean => "Boolean",
+                        StationScheduleKind::Numeric => "Numeric",
+                        StationScheduleKind::Enumerated => "Enumerated",
+                        StationScheduleKind::String => "String",
+                    }
+                    .into(),
+                );
+                schedule_node.data_type = schedule.data_type.clone();
+                schedule_node.description = schedule.description.clone();
+                self.add(schedule_node);
             }
         }
 
@@ -382,7 +397,7 @@ impl TreeIndex {
                 ConfigState::Structural,
             ));
             for calendar in &station.calendars {
-                self.add(make_node(
+                let mut calendar_node = make_node(
                     format!("{calendars_id}/calendar/{}", calendar.id),
                     Some(calendars_id.clone()),
                     TreeNodeKind::Calendar,
@@ -391,7 +406,12 @@ impl TreeIndex {
                     calendar.revision,
                     project.revision,
                     ConfigState::Configured,
-                ));
+                );
+                calendar_node.bacnet_device_instance = Some(calendar.device_instance);
+                calendar_node.bacnet_object_type = Some(6);
+                calendar_node.bacnet_object_instance = Some(calendar.object_instance);
+                calendar_node.description = calendar.description.clone();
+                self.add(calendar_node);
             }
         }
 
@@ -666,6 +686,12 @@ fn make_node(
         kind,
         device_origin: None,
         protocol_address: None,
+        bacnet_device_instance: None,
+        bacnet_object_type: None,
+        bacnet_object_instance: None,
+        schedule_type: None,
+        data_type: None,
+        description: None,
         display_name,
         has_children,
         object_revision,
@@ -1046,6 +1072,12 @@ mod tests {
             .expect("imported BACnet Schedule node");
         assert_eq!(schedule.display_name, "Occupied Schedule");
         assert_eq!(schedule.object_revision, 2);
+        assert_eq!(schedule.bacnet_device_instance, Some(1001));
+        assert_eq!(schedule.bacnet_object_type, Some(17));
+        assert_eq!(schedule.bacnet_object_instance, Some(22));
+        assert_eq!(schedule.schedule_type.as_deref(), Some("Boolean"));
+        assert_eq!(schedule.data_type.as_deref(), Some("boolean"));
+        assert_eq!(schedule.description.as_deref(), Some("Weekly occupancy"));
 
         let calendars = children_with_station_resources(
             &project,
@@ -1064,6 +1096,10 @@ mod tests {
             .expect("imported BACnet Calendar node");
         assert_eq!(calendar.display_name, "Holiday Calendar");
         assert_eq!(calendar.object_revision, 3);
+        assert_eq!(calendar.bacnet_device_instance, Some(1001));
+        assert_eq!(calendar.bacnet_object_type, Some(6));
+        assert_eq!(calendar.bacnet_object_instance, Some(23));
+        assert_eq!(calendar.description.as_deref(), Some("Building holidays"));
 
         let search = search_with_station_resources(
             &project,
