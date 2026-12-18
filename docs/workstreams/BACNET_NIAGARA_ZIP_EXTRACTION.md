@@ -130,7 +130,7 @@ Sources: `PointLearn.java` bytecode in `bacnet-wb.jar` and `BacnetPointUxManager
 
 ### Property metadata lookup
 
-The HTML5 manager loads the device slots first (including its enumeration list), then tries the device's vendor-specific `vendorObjectTypesFile`. If no vendor-specific entry exists, it uses the generic `objectTypes.xml` catalogue. If the property is still unknown, it creates an Unknown Proprietary property record. This lookup order is a required part of Learn; using only generic ASN inference loses vendor-specific types, enum ranges and facets.
+The HTML5 manager loads the device slots first (including its enumeration list), then tries the device's vendor-specific `vendorObjectTypesFile`. If no vendor-specific entry exists, it uses the generic `objectTypes.xml` catalogue. If the property is still unknown, `PointLearn.toTypes()` does not blindly assign ASN -6: it derives the ASN tag from the actual `BDiscoveryPoint.value` type through `AsnUtil.getAsnType()`. Only types that AsnUtil cannot map fall back to UNKNOWN_PROPRIETARY (-6), which offers String Point/Writable. This lookup order and value-derived fallback are both required; using only generic ASN inference loses vendor-specific types, enum ranges and facets.
 
 `PropertyInfo` carries property id/name, ASN type, declared Baja type, facet marker, facet-control policy, enum extensibility, bit-string metadata and array size. Enum metadata can provide an extensible range from the device's enumeration list.
 
