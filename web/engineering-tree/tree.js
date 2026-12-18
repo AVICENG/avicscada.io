@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
+const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetCalendarDetailResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
@@ -890,6 +890,29 @@ async function readBacnetScheduleDetailsFromManager(managerNode,context,item,exc
   if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
   setStatus("BACnet Schedule "+String(item.object_instance)+" · exceptions "+String(events.length),true);
 }
+async function readBacnetCalendarDetailsFromManager(managerNode,context,item,offset=0) {
+  const result=await postJson(
+    "/api/v1/projects/"+encodeURIComponent(context.projectId)
+      +"/applications/"+encodeURIComponent(context.appId)
+      +"/stations/"+encodeURIComponent(context.stationId)
+      +"/drivers/"+encodeURIComponent(context.driverId)+"/schedules/calendar-details",
+    {device_instance:context.deviceInstance,object_instance:item.object_instance,offset,limit:8}
+  );
+  if(state.projectId!==context.projectId) return;
+  const page=result.calendar_details?.result;
+  if(!page) throw new Error("Supervisor не вернул Calendar Date_List page.");
+  const key=managerNode.node_id+":"+String(item.object_instance);
+  const previous=state.bacnetCalendarDetailResults.get(key);
+  const entries=[...(previous?.payload?.entries||[]),...(page.entries||[])];
+  state.bacnetCalendarDetailResults.set(key,{
+    result,
+    payload:{...page,entries},
+    nextOffset:page.entry_next_offset,
+    complete:page.entry_complete
+  });
+  if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+  setStatus("BACnet Calendar "+String(item.object_instance)+" · dates "+String(entries.length),true);
+}
 function addBacnetScheduleTable(managerNode,host,entry,notice) {
   const payload=entry.payload;
   if(!payload) return;
@@ -952,8 +975,38 @@ function addBacnetScheduleTable(managerNode,host,entry,notice) {
         } finally {read.disabled=false;read.textContent="Read details";}
       });
       detailCell.append(read);
-    } else {
-      detailCell.textContent="Calendar candidate · date entries have not yet been read.";
+    } else if(item.object_type===6) {
+      const calendarKey=managerNode.node_id+":"+String(item.object_instance);
+      const calendarEntry=state.bacnetCalendarDetailResults.get(calendarKey);
+      if(calendarEntry) {
+        detailCell.textContent=(calendarEntry.payload.entries||[]).map(row=>
+          "Date_List["+String(row.array_index)+"]: "
+            +JSON.stringify(row.typed_value?.value??row.status)
+        ).join(" · ")||"Calendar Date_List is empty.";
+        if(!calendarEntry.complete) {
+          const nextCalendar=document.createElement("button");nextCalendar.type="button";
+          nextCalendar.className="secondary-button";nextCalendar.textContent="Read next dates";
+          nextCalendar.addEventListener("click",async()=>{
+            nextCalendar.disabled=true;nextCalendar.textContent="Reading…";
+            try { await readBacnetCalendarDetailsFromManager(
+              managerNode,entry.context,item,calendarEntry.nextOffset
+            ); }
+            catch(error) { if(!isAbortError(error)) detailCell.textContent="Calendar read failed: "+error.message; }
+            finally {nextCalendar.disabled=false;nextCalendar.textContent="Read next dates";}
+          });
+          detailCell.append(nextCalendar);
+        }
+      } else {
+        const readCalendar=document.createElement("button");readCalendar.type="button";
+        readCalendar.className="secondary-button";readCalendar.textContent="Read Calendar dates";
+        readCalendar.addEventListener("click",async()=>{
+          readCalendar.disabled=true;readCalendar.textContent="Reading…";
+          try { await readBacnetCalendarDetailsFromManager(managerNode,entry.context,item,0); }
+          catch(error) { if(!isAbortError(error)) {detailCell.textContent="Calendar read failed: "+error.message;setStatus("Calendar details: "+error.message);} }
+          finally {readCalendar.disabled=false;readCalendar.textContent="Read Calendar dates";}
+        });
+        detailCell.append(readCalendar);
+      }
     }
     tr.append(detailCell);
     body.append(tr);
