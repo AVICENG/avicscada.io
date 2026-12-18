@@ -3255,6 +3255,7 @@ impl HostControlRequest {
                     property_id,
                     timeout_ms,
                 }
+            }
             "read_bacnet_point"
                 if version == HOST_CONTROL_MUTATION_VERSION
                     && payload.len() == 10
