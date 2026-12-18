@@ -1650,6 +1650,23 @@ mod tests {
         );
         assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Unknown);
         assert_eq!(inferred.evidence, BacnetScheduleTypeEvidence::ReferenceList);
+
+        let weekly_boolean = serde_json::json!({
+            "value_type": "weekly_schedule",
+            "value": [[{
+                "time": {"hour": 7, "minute": 30},
+                "value": {"value_type": "boolean", "value": true}
+            }]]
+        });
+        let inferred = infer_bacnet_schedule_value_kind(
+            None,
+            None,
+            Some(&weekly_boolean),
+            None,
+            false,
+        );
+        assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Boolean);
+        assert_eq!(inferred.evidence, BacnetScheduleTypeEvidence::WeeklySchedule);
     }
 
     #[test]
