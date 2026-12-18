@@ -291,6 +291,17 @@ async function discoverBacnetPointFromManager(managerNode,context,object) {
       setStatus("BACnet Point Discover завершён; Facets не получены: "+error.message);
     }
   }
+  // Niagara checks Priority_Array before offering writable AV/BV/MSV points.
+  // A failed/unsupported read deliberately leaves these candidates read-only.
+  if([2,5,19].includes(Number(object.object_type))) {
+    try {
+      await runBacnetPointManagerAction(managerNode,context,object,"priority");
+    } catch(error) {
+      if(!isAbortError(error)) {
+        setStatus("Priority_Array не подтверждён; BACnet Value points остаются read-only: "+error.message);
+      }
+    }
+  }
   if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
   setStatus("BACnet Point Discover завершён · свойств: "
     +String(result.worker?.result?.properties?.length||0),true);
