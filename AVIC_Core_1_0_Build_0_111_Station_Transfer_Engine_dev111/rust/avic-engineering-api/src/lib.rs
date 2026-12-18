@@ -1204,9 +1204,6 @@ fn validate_bacnet_import_property(
                 == Some(candidate.property_id as u64)
         })
         .ok_or(ApiError::Conflict)?;
-    if property.get("status").and_then(serde_json::Value::as_str) != Some("success") {
-        return Err(ApiError::Conflict);
-    }
     let property_metadata = property
         .get("property_metadata")
         .ok_or(ApiError::Unavailable)?;
@@ -1269,9 +1266,6 @@ fn validate_bacnet_import_property(
                     == Some(array_index as u64)
             })
             .ok_or(ApiError::Conflict)?;
-        if element.get("status").and_then(serde_json::Value::as_str) != Some("success") {
-            return Err(ApiError::Conflict);
-        }
     }
     Ok(())
 }
@@ -4585,7 +4579,7 @@ mod tests {
     }
 
     #[test]
-    fn bacnet_import_requires_the_selected_array_element_to_be_readable() {
+    fn bacnet_import_requires_the_selected_array_element_to_exist() {
         let candidate = bacnet_import_candidate(Some(2));
         let discovered = serde_json::json!({
             "object_type": 0,
@@ -4626,7 +4620,8 @@ mod tests {
             ]
         });
         assert!(
-            validate_bacnet_import_property(&candidate, &discovered, Some(&unreadable)).is_err()
+            validate_bacnet_import_property(&candidate, &discovered, Some(&unreadable)).is_ok(),
+            "Niagara Learn keeps an array element available even when its value read fails"
         );
 
         let out_of_range = serde_json::json!({
