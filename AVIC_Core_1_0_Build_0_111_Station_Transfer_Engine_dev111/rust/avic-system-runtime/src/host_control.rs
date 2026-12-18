@@ -4147,7 +4147,9 @@ mod tests {
                 "station_id": "station-1",
                 "driver_instance_id": "bacnet-ip-main",
                 "device_instance": 123,
-                "timeout_ms": 10000
+                "timeout_ms": 10000,
+                "offset": 0,
+                "limit": 8
             }
         });
         let schedule_request =
