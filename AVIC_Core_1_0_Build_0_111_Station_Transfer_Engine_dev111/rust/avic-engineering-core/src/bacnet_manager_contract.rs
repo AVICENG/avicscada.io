@@ -590,6 +590,7 @@ pub enum BacnetScheduleTypeEvidence {
     PresentValue,
     WeeklySchedule,
     ExceptionSchedule,
+    ReferencedObjectProperty,
     ReferenceList,
     None,
 }
@@ -671,6 +672,73 @@ pub fn infer_bacnet_schedule_value_kind(
             BacnetScheduleTypeEvidence::None
         },
     }
+}
+
+/// Niagara resolves List_Of_Object_Property_References before falling back to
+/// Weekly_Schedule. The caller supplies values read from those referenced
+/// object/property pairs in Niagara's original order. A reference itself is
+/// not type evidence; only a successfully decoded referenced value is.
+pub fn infer_bacnet_schedule_value_kind_with_references(
+    schedule_default: Option<&serde_json::Value>,
+    present_value: Option<&serde_json::Value>,
+    referenced_values: &[serde_json::Value],
+    weekly_schedule: Option<&serde_json::Value>,
+    exception_schedule: Option<&serde_json::Value>,
+    has_object_property_references: bool,
+) -> BacnetScheduleTypeInference {
+    let primary = infer_bacnet_schedule_value_kind(
+        schedule_default,
+        present_value,
+        None,
+        None,
+        has_object_property_references,
+    );
+    if primary.value_kind != BacnetScheduleValueKind::Unknown {
+        return primary;
+    }
+
+    fn kind(value: &serde_json::Value) -> BacnetScheduleValueKind {
+        let direct = match value.get("value_type").and_then(serde_json::Value::as_str) {
+            Some("boolean") => BacnetScheduleValueKind::Boolean,
+            Some("unsigned" | "signed" | "real" | "double") => BacnetScheduleValueKind::Numeric,
+            Some("enumerated") => BacnetScheduleValueKind::Enumerated,
+            Some("character_string" | "string" | "octet_string") => BacnetScheduleValueKind::String,
+            Some("date") => BacnetScheduleValueKind::Date,
+            Some("time") => BacnetScheduleValueKind::Time,
+            Some("object_identifier") => BacnetScheduleValueKind::ObjectIdentifier,
+            _ => BacnetScheduleValueKind::Unknown,
+        };
+        if direct != BacnetScheduleValueKind::Unknown {
+            return direct;
+        }
+        match value {
+            serde_json::Value::Array(items) => items.iter().map(kind)
+                .find(|item| *item != BacnetScheduleValueKind::Unknown)
+                .unwrap_or(BacnetScheduleValueKind::Unknown),
+            serde_json::Value::Object(fields) => fields.values().map(kind)
+                .find(|item| *item != BacnetScheduleValueKind::Unknown)
+                .unwrap_or(BacnetScheduleValueKind::Unknown),
+            _ => BacnetScheduleValueKind::Unknown,
+        }
+    }
+
+    for value in referenced_values {
+        let value_kind = kind(value);
+        if value_kind != BacnetScheduleValueKind::Unknown {
+            return BacnetScheduleTypeInference {
+                value_kind,
+                evidence: BacnetScheduleTypeEvidence::ReferencedObjectProperty,
+            };
+        }
+    }
+
+    infer_bacnet_schedule_value_kind(
+        None,
+        None,
+        weekly_schedule,
+        exception_schedule,
+        has_object_property_references,
+    )
 }
 
 /// Ordered WriteProperty targets used by Niagara's Schedule Export manager.
@@ -1615,6 +1683,32 @@ mod tests {
     fn schedule_type_probe_order_matches_niagara_import_job() {
         assert_eq!(schedule_type_probe_property_ids(3), &[85, 54]);
         assert_eq!(schedule_type_probe_property_ids(4), &[174, 85, 54]);
+    }
+
+    #[test]
+    fn schedule_reference_values_precede_weekly_fallback_like_niagara() {
+        let reference_values = vec![
+            serde_json::json!({"value_type": "unknown", "value": null}),
+            serde_json::json!({"value_type": "enumerated", "value": 2}),
+        ];
+        let weekly = serde_json::json!({
+            "value_type": "weekly_schedule",
+            "value": [[{"value": {"value_type": "boolean", "value": true}}]]
+        });
+        let inferred = infer_bacnet_schedule_value_kind_with_references(
+            None, None, &reference_values, Some(&weekly), None, true,
+        );
+        assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Enumerated);
+        assert_eq!(
+            inferred.evidence,
+            BacnetScheduleTypeEvidence::ReferencedObjectProperty
+        );
+
+        let fallback = infer_bacnet_schedule_value_kind_with_references(
+            None, None, &[], Some(&weekly), None, true,
+        );
+        assert_eq!(fallback.value_kind, BacnetScheduleValueKind::Boolean);
+        assert_eq!(fallback.evidence, BacnetScheduleTypeEvidence::WeeklySchedule);
     }
 
     #[test]
