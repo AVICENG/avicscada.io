@@ -3746,7 +3746,6 @@ pub mod niagara_device_learn_parity {
     }
 }
 
-
 /// Niagara 4.7 BACnet Device Manager and Config Manager table contracts.
 pub mod niagara_device_config_manager_parity {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3811,9 +3810,7 @@ pub mod niagara_device_config_manager_parity {
 
     /// Niagara asks the registry for concrete children of the Network's
     /// configured Device Type, then keeps only types legal under that Network.
-    pub fn legal_device_types<T>(
-        concrete_types: impl IntoIterator<Item = (T, bool)>,
-    ) -> Vec<T> {
+    pub fn legal_device_types<T>(concrete_types: impl IntoIterator<Item = (T, bool)>) -> Vec<T> {
         concrete_types
             .into_iter()
             .filter_map(|(device_type, parent_legal)| parent_legal.then_some(device_type))
@@ -3932,8 +3929,14 @@ pub mod niagara_device_config_manager_parity {
         fn device_manager_and_change_id_columns_match_niagara_order() {
             assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS.len(), 19);
             assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS[0], DeviceManagerColumn::Name);
-            assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS[6], DeviceManagerColumn::MacAddress);
-            assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS[16], DeviceManagerColumn::UseCov);
+            assert_eq!(
+                NIAGARA_DEVICE_MANAGER_COLUMNS[6],
+                DeviceManagerColumn::MacAddress
+            );
+            assert_eq!(
+                NIAGARA_DEVICE_MANAGER_COLUMNS[16],
+                DeviceManagerColumn::UseCov
+            );
             assert_eq!(
                 NIAGARA_DEVICE_MANAGER_COLUMNS[18],
                 DeviceManagerColumn::CovSubscriptions
@@ -4006,7 +4009,10 @@ pub mod niagara_device_config_manager_parity {
 
         #[test]
         fn slot_path_escape_matches_niagara_utf16_rules() {
-            assert_eq!(slot_path_escape("AHU-1/Supply Fan"), "AHU$2d1$2fSupply$20Fan");
+            assert_eq!(
+                slot_path_escape("AHU-1/Supply Fan"),
+                "AHU$2d1$2fSupply$20Fan"
+            );
             assert_eq!(slot_path_escape("1st floor"), "$31st$20floor");
             assert_eq!(slot_path_escape(""), "");
             assert_eq!(slot_path_escape("Pump_2"), "Pump_2");
