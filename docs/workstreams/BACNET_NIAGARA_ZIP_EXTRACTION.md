@@ -71,9 +71,12 @@ Source: `BacnetDeviceUxManager.js` and bytecode for `BBacnetDiscoverDevicesJob`.
 1. The manager resolves its containing `BacnetNetwork`, including when opened on a nested device folder.
 2. It reads `bacnetComm/network/routerTable`, takes the router entries' DNET values and creates `DiscoveryNetworks`.
 3. It presents `DeviceDiscoveryConfig` for the user to select discovery networks/ranges.
-4. It submits the device-manager job on the network and attaches the resulting station job to the manager.
-5. On completion it loads job slots, leases the mounted result briefly, and fills the Learn table from `DiscoveryDevice` children.
-6. The standard Device Manager commands are extended with **Time Synchronize**, **Change Device ID**, and **Who-Has**.
+4. The default device-instance range is 0 through 4,194,302 (inclusive); default response wait is 10 seconds. A custom range uses inclusive low/high bounds. The manager sends Who-Is globally for all networks or to the selected DNETs.
+5. Incoming I-Am responses are filtered by both device-instance range and selected network numbers. Niagara also determines the address/link-layer type from the network port (IP, Ethernet or MS/TP).
+6. Duplicate detection is based on repeated device instance numbers, even when the response arrives from another DNET or reports a different object type; rows are retained and marked Duplicate rather than discarded. The final pass also groups rows by exact Device Object Identifier.
+7. For each I-Am response Niagara reads Object_Name (77), Object_List[0] (76), Services_Supported (97), Vendor_Name (121), Model_Name (70), Firmware_Revision (44), and Application_Software_Version (12). A bad/empty/invalid one-character Object_Name is rejected as a proposed name. The I-Am payload supplies the object identifier, max APDU, segmentation and vendor ID.
+8. On completion it loads job slots, leases the mounted result briefly, and fills the Learn table from `DiscoveryDevice` children.
+9. The standard Device Manager commands are extended with **Time Synchronize**, **Change Device ID**, and **Who-Has**.
 
 The Device Learn proposal creates a `BacnetDevice` and carries across the discovered Object Identifier, MAC/address, network number, APDU length, segmentation, vendor/model, firmware/application versions, character set, and `Use COV`. APDU length is converted to BACnet Unsigned. `Use COV` comes from the device's `Services_Supported.subscribeCov` bit (bit index 5), not from an observed point subscription.
 
