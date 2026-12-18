@@ -4902,6 +4902,64 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bacnet_schedule_import_reads_and_commits_the_complete_schedule_to_station() {
+        let supervisors = SupervisorWorkerRegistry::new();
+        supervisors
+            .register(
+                SupervisorStationKey {
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    station_id: "station-a".into(),
+                },
+                "host-a",
+                std::sync::Arc::new(FakeBacnetScheduleImportHostClient),
+            )
+            .unwrap();
+        let (app, root) = fixture_router_with_protocol(supervisors, "bacnet");
+        let principal = EngineeringPrincipal::new_scoped(
+            "schedule-engineer",
+            [DRIVER_CONFIGURE_SCOPE.to_owned()],
+            ["host-a".to_owned()],
+            ["site-a".to_owned()],
+            [("site-a".to_owned(), "station-a".to_owned())],
+        );
+        let body = serde_json::json!({
+            "transaction_id": "generation-2",
+            "device_id": "device-simulator",
+            "schedule_id": "bacnet.schedule.1234.7",
+            "schedule_name": "Occupied Schedule",
+            "device_instance": 1234,
+            "object_instance": 7
+        });
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-bacnet/schedules/import")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let registry = standard_logic_block_registry().unwrap();
+        let store = TransactionalEngineeringStore::open(root.path()).unwrap();
+        let (generation, snapshot, actor) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-2");
+        assert_eq!(actor, "schedule-engineer");
+        let schedule = &snapshot.stations[0].stations[0].bacnet_schedules[0];
+        assert_eq!(schedule.id, "bacnet.schedule.1234.7");
+        assert_eq!(schedule.value_kind, BacnetScheduleValueKind::Boolean);
+        assert_eq!(schedule.present_value.as_ref().unwrap()["value"], true);
+        assert_eq!(schedule.reference_list.as_ref().unwrap()["value"], serde_json::json!([]));
+        assert_eq!(schedule.exception_count, 0);
+    }
+
     #[test]
     fn bacnet_schedule_exception_pages_must_be_complete_and_contiguous() {
         let first_page = vec![
@@ -5297,7 +5355,11 @@ mod tests {
                                         id: "device-simulator".into(),
                                         name: "AVIC Modbus Simulator".into(),
                                         revision: 1,
-                                        protocol_address: "127.0.0.1:15020/unit/7".into(),
+                                        protocol_address: if protocol == "bacnet" {
+                                            "127.0.0.1:47808/device-instance/1234".into()
+                                        } else {
+                                            "127.0.0.1:15020/unit/7".into()
+                                        },
                                         port_id: None,
                                         origin: avic_engineering_core::station_model::DeviceOrigin::Unknown,
                                         verified_identity: None,
@@ -5364,6 +5426,74 @@ mod tests {
             ),
             root,
         )
+    }
+
+    #[cfg(unix)]
+    struct FakeBacnetScheduleImportHostClient;
+
+    #[cfg(unix)]
+    impl HostControlRequestClient for FakeBacnetScheduleImportHostClient {
+        fn request(&self, body: Vec<u8>, _timeout: Duration) -> io::Result<Vec<u8>> {
+            let request: serde_json::Value = serde_json::from_slice(&body)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            if request.get("operation").and_then(serde_json::Value::as_str)
+                != Some("read_bacnet_schedule_details")
+                || request.pointer("/payload/device_instance")
+                    .and_then(serde_json::Value::as_u64) != Some(1234)
+                || request.pointer("/payload/object_instance")
+                    .and_then(serde_json::Value::as_u64) != Some(7)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unexpected BACnet Schedule detail request",
+                ));
+            }
+            let request_id = request
+                .get("request_id")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing request_id"))?;
+            serde_json::to_vec(&serde_json::json!({
+                "contract": HOST_CONTROL_CONTRACT,
+                "version": HOST_CONTROL_MUTATION_VERSION,
+                "request_id": request_id,
+                "ok": true,
+                "result": {
+                    "worker_id": "bacnet-schedule-worker",
+                    "runtime_generation": 41,
+                    "result": {
+                        "device_instance": 1234,
+                        "object_instance": 7,
+                        "protocol_revision": 4,
+                        "schedule_default": {
+                            "property_id": 174,
+                            "status": "success",
+                            "typed_value": {"value_type": "boolean", "value": false}
+                        },
+                        "present_value": {
+                            "property_id": 85,
+                            "status": "success",
+                            "typed_value": {"value_type": "boolean", "value": true}
+                        },
+                        "weekly_schedule": {
+                            "property_id": 123,
+                            "status": "success",
+                            "typed_value": {"value_type": "weekly_schedule", "value": []}
+                        },
+                        "reference_list": {
+                            "property_id": 54,
+                            "status": "success",
+                            "typed_value": {"value_type": "sequence", "value": []}
+                        },
+                        "exception_count": 0,
+                        "exception_offset": 0,
+                        "exception_next_offset": 0,
+                        "exception_complete": true,
+                        "exception_events": []
+                    }
+                }
+            }))
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+        }
     }
 
     struct FakeDiscoveryHostClient;
