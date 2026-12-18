@@ -146,7 +146,7 @@ static int expect_weekly_schedule_decode(void)
     int encoded = bacapp_encode_known_property(
         raw, &source, OBJECT_SCHEDULE, PROP_WEEKLY_SCHEDULE);
     if (encoded <= 0) {
-        fprintf(stderr, "weekly-schedule: unable to encode property fixture\\n");
+        fprintf(stderr, "weekly-schedule: unable to encode property fixture\n");
         return 0;
     }
     json_t *result = avic_bacnet_decode_weekly_schedule_property(
@@ -166,7 +166,7 @@ static int expect_weekly_schedule_decode(void)
         json_integer_value(json_object_get(time, "hour")) == 7 &&
         json_integer_value(json_object_get(time, "minute")) == 30 &&
         json_is_boolean(value) && json_is_true(value);
-    if (!ok) fprintf(stderr, "weekly-schedule: decoded seven-day plan mismatch\\n");
+    if (!ok) fprintf(stderr, "weekly-schedule: decoded seven-day plan mismatch\n");
     if (result) json_decref(result);
     return ok;
 }
@@ -209,7 +209,7 @@ static int expect_unsigned_sequence(void)
         ok = json_is_integer(first_value) && json_integer_value(first_value) == 1
             && json_is_integer(second_value) && json_integer_value(second_value) == 2;
     }
-    if (!ok) fprintf(stderr, "application-value-sequence: decoded values mismatch\\n");
+    if (!ok) fprintf(stderr, "application-value-sequence: decoded values mismatch\n");
     if (result) json_decref(result);
     return ok;
 }
@@ -221,7 +221,7 @@ static int expect_large_character_string(void)
     memset(raw + 5, 'D', 4000u);
     json_t *result = avic_bacnet_decode_application_value(raw, sizeof(raw));
     if (!result) {
-        fprintf(stderr, "large-character-string: decoder rejected 4000-byte value\\n");
+        fprintf(stderr, "large-character-string: decoder rejected 4000-byte value\n");
         return 0;
     }
     json_t *value = json_object_get(result, "value");
@@ -229,7 +229,7 @@ static int expect_large_character_string(void)
     int ok = decoded && json_string_length(value) == 4000u &&
         memcmp(decoded, "DDDDDDDDDDDDDDDDDDDD", 20u) == 0 &&
         decoded[3999] == 'D';
-    if (!ok) fprintf(stderr, "large-character-string: decoded value mismatch\\n");
+    if (!ok) fprintf(stderr, "large-character-string: decoded value mismatch\n");
     json_decref(result);
     return ok;
 }
