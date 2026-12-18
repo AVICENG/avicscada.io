@@ -12,7 +12,7 @@ use crate::point_dependency_index::{
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
 use crate::station_model::{
     decode_station_document, encode_station_document, validate_station_write, BacnetProxyExt,
-    Device, DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner, PointValueType,
+    BacnetSchedule, Device, DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner, PointValueType,
     QualitySemantics, StationDomainDocument, StationWritePrecondition,
 };
 use crate::transaction_manifest::{
@@ -125,6 +125,22 @@ fn physical_candidate_binding_matches_protocol(
         (_, None) => true,
         (_, Some(_)) => false,
     }
+}
+
+/// Explicit import of one fully-read BACnet Schedule candidate into the
+/// canonical Station configuration. Discovery alone never creates this record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetScheduleAcceptance {
+    pub project_id: String,
+    pub application_id: String,
+    pub station_id: String,
+    pub driver_id: String,
+    pub device_id: String,
+    pub expected_generation: String,
+    pub expected_application_revision: u64,
+    pub expected_document_revision: u64,
+    pub expected_station_revision: u64,
+    pub schedule: BacnetSchedule,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -486,6 +502,155 @@ impl TransactionalEngineeringStore {
             },
         )
         .map_err(|error| EngineeringSnapshotStoreError::Station(format!("{error:?}")))?;
+        self.commit(
+            transaction_id,
+            Some(&generation),
+            &snapshot,
+            actor,
+            registry,
+        )
+    }
+
+    /// Import a selected Schedule after its complete detail page has been
+    /// read. The operation is Station-scoped, revision-fenced and refuses to
+    /// overwrite an existing BACnet object silently.
+    pub fn accept_bacnet_schedule(
+        &self,
+        transaction_id: &str,
+        request: &BacnetScheduleAcceptance,
+        actor: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        if actor.trim().is_empty() || transaction_id.trim().is_empty() {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "invalid BACnet Schedule import actor or transaction".into(),
+            ));
+        }
+        let (generation, mut snapshot, _) = self.load_current(registry)?.ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "no committed engineering generation".into(),
+            )
+        })?;
+        if generation != request.expected_generation || snapshot.project.id != request.project_id {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule import generation or project scope conflict".into(),
+            ));
+        }
+        let application = snapshot.project.applications.iter()
+            .find(|item| item.id == request.application_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule import application not found".into()
+            ))?;
+        if application.revision != request.expected_application_revision {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule import application revision conflict".into(),
+            ));
+        }
+        let document = snapshot.stations.iter_mut()
+            .find(|item| item.application_id == request.application_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule import Station document not found".into()
+            ))?;
+        if document.project_id != request.project_id
+            || document.revision != request.expected_document_revision
+            || document.application_revision != request.expected_application_revision
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule import Station document scope or revision conflict".into(),
+            ));
+        }
+        let original_document = document.clone();
+        let station = document.stations.iter_mut()
+            .find(|item| item.id == request.station_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule import Station not found".into()
+            ))?;
+        if station.revision != request.expected_station_revision {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule import Station revision conflict".into(),
+            ));
+        }
+        let driver = station.networks.iter()
+            .flat_map(|network| network.drivers.iter())
+            .find(|driver| driver.id == request.driver_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule import driver does not belong to Station".into()
+            ))?;
+        let manifest = document.driver_catalog.iter()
+            .find(|item| item.id == driver.manifest_id && item.version == driver.manifest_version)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule import driver manifest not found".into()
+            ))?;
+        if manifest.protocol.0 != "bacnet" {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule import requires a BACnet driver".into()
+            ));
+        }
+        let schedule = &request.schedule;
+        if schedule.driver_id != request.driver_id || schedule.device_id != request.device_id {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule source driver/device does not match import target".into()
+            ));
+        }
+        let device = driver.devices.iter()
+            .find(|device| device.id == request.device_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule source Device does not belong to selected driver".into()
+            ))?;
+        if device.protocol_address.strip_prefix("device:")
+            .and_then(|value| value.parse::<u32>().ok())
+            .is_some_and(|instance| instance != schedule.device_instance)
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule Device Instance does not match configured Device identity".into()
+            ));
+        }
+        if station.bacnet_schedules.iter().any(|existing| {
+            existing.id == schedule.id
+                || (existing.device_instance == schedule.device_instance
+                    && existing.object_instance == schedule.object_instance)
+        }) {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule already exists in Station; explicit replace is not supported".into()
+            ));
+        }
+        station.bacnet_schedules.push(schedule.clone());
+        let expected_station_revision = station.revision;
+        station.revision = station.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot("Station revision overflow".into())
+        })?;
+        let expected_document_revision = document.revision;
+        document.revision = document.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot("Station document revision overflow".into())
+        })?;
+        let committed_station_revision = station.revision;
+        let committed_document_revision = document.revision;
+        for binding in snapshot.bindings.iter_mut().filter(|binding| {
+            binding.project_id == request.project_id
+                && binding.application_id == request.application_id
+                && binding.station_id == request.station_id
+        }) {
+            binding.revision = binding.revision.checked_add(1).ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station binding document revision overflow".into()
+                )
+            })?;
+            binding.station_document_revision = committed_document_revision;
+            binding.station_revision = committed_station_revision;
+        }
+        validate_station_write(
+            &original_document,
+            document,
+            &request.station_id,
+            &StationWritePrecondition {
+                project_id: request.project_id.clone(),
+                application_id: request.application_id.clone(),
+                station_id: request.station_id.clone(),
+                expected_application_revision: request.expected_application_revision,
+                expected_document_revision,
+                expected_station_revision,
+            },
+        ).map_err(|error| EngineeringSnapshotStoreError::Station(format!("{error:?}")))?;
         self.commit(
             transaction_id,
             Some(&generation),
