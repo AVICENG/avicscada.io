@@ -675,11 +675,11 @@ pub fn validate_station_document(
                 || schedule.exception_events.iter().any(|event| !event.is_valid())
                 || schedule.exception_events.iter().any(|event| {
                     matches!(
-                        event.period,
+                        &event.period,
                         crate::bacnet_schedule_import::BacnetExceptionPeriod::CalendarReference { instance, .. }
                             if !station.calendars.iter().any(|calendar| {
                                 calendar.device_instance == schedule.device_instance
-                                    && calendar.object_instance == instance
+                                    && calendar.object_instance == *instance
                             })
                     )
                 })
