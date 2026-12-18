@@ -1139,6 +1139,78 @@ mod tests {
         assert_eq!(invalid.push_worker_page(&bad), Err(CalendarEntryError::InvalidScheduleValue));
     }
 
+
+    #[test]
+    fn promotes_calendar_and_referencing_schedule_as_one_station_revision() {
+        let current = station_document();
+        let calendar = BacnetCalendarImportCandidate {
+            binding: BacnetScheduleImportBinding {
+                device_instance: 10, object_type: 6, object_instance: 3,
+            },
+            object_name: "Plant Holidays".into(),
+            description: None,
+            entries: vec![BacnetCalendarEntry::Date(date(126, 12, 25, 5))],
+        };
+        let schedule = BacnetScheduleImportRecord {
+            id: "learn-schedule-22".into(),
+            binding: BacnetScheduleImportBinding {
+                device_instance: 10, object_type: 17, object_instance: 22,
+            },
+            component_kind: BacnetScheduleComponentKind::BooleanSchedule,
+            name: "AHU Occupancy".into(),
+            description: None,
+            calendar_entries: vec![],
+            weekly_schedule: Some(empty_weekly_schedule()),
+            exception_schedule_count: 1,
+            exception_events: vec![BacnetSpecialEvent {
+                period: BacnetExceptionPeriod::CalendarReference {
+                    object_type: 6, instance: 3,
+                },
+                time_values: vec![],
+                priority: 5,
+            }],
+        };
+        let proposed = promote_schedule_import_batch(
+            &current, "station-a", &[calendar], &[schedule], 1, 1
+        ).unwrap();
+        assert_eq!(proposed.revision, 2);
+        assert_eq!(proposed.stations[0].revision, 2);
+        assert_eq!(proposed.stations[0].calendars.len(), 1);
+        assert_eq!(proposed.stations[0].schedules.len(), 1);
+        assert_eq!(
+            proposed.stations[0].schedules[0].exception_events[0].period,
+            BacnetExceptionPeriod::CalendarReference { object_type: 6, instance: 3 }
+        );
+    }
+
+    #[test]
+    fn schedule_calendar_reference_cannot_be_promoted_without_its_calendar() {
+        let current = station_document();
+        let schedule = BacnetScheduleImportRecord {
+            id: "learn-schedule-22".into(),
+            binding: BacnetScheduleImportBinding {
+                device_instance: 10, object_type: 17, object_instance: 22,
+            },
+            component_kind: BacnetScheduleComponentKind::BooleanSchedule,
+            name: "AHU Occupancy".into(),
+            description: None,
+            calendar_entries: vec![],
+            weekly_schedule: Some(empty_weekly_schedule()),
+            exception_schedule_count: 1,
+            exception_events: vec![BacnetSpecialEvent {
+                period: BacnetExceptionPeriod::CalendarReference {
+                    object_type: 6, instance: 3,
+                },
+                time_values: vec![],
+                priority: 5,
+            }],
+        };
+        assert!(matches!(
+            promote_schedule_into_station(&current, "station-a", &schedule, 1, 1),
+            Err(SchedulePromotionError::InvalidStation(_))
+        ));
+    }
+
     #[test]
     fn promotes_calendar_into_station_with_revision_fencing_and_duplicate_protection() {
         let current = station_document();
