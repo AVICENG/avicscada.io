@@ -1264,7 +1264,10 @@ mod tests {
             "value": "Occupied"
         });
         let value = BacnetSchedulePrimitiveValue::from_worker_value(&typed).unwrap();
-        assert_eq!(value, BacnetSchedulePrimitiveValue::CharacterString("Occupied".into()));
+        assert_eq!(
+            value,
+            BacnetSchedulePrimitiveValue::CharacterString("Occupied".into())
+        );
         assert!(schedule_value_matches_component(
             BacnetScheduleComponentKind::StringSchedule,
             &value
