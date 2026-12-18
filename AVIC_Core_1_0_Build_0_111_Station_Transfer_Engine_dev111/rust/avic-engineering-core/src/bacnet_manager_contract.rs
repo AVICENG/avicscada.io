@@ -712,10 +712,14 @@ pub fn infer_bacnet_schedule_value_kind_with_references(
             return direct;
         }
         match value {
-            serde_json::Value::Array(items) => items.iter().map(kind)
+            serde_json::Value::Array(items) => items
+                .iter()
+                .map(kind)
                 .find(|item| *item != BacnetScheduleValueKind::Unknown)
                 .unwrap_or(BacnetScheduleValueKind::Unknown),
-            serde_json::Value::Object(fields) => fields.values().map(kind)
+            serde_json::Value::Object(fields) => fields
+                .values()
+                .map(kind)
                 .find(|item| *item != BacnetScheduleValueKind::Unknown)
                 .unwrap_or(BacnetScheduleValueKind::Unknown),
             _ => BacnetScheduleValueKind::Unknown,
@@ -1696,7 +1700,12 @@ mod tests {
             "value": [[{"value": {"value_type": "boolean", "value": true}}]]
         });
         let inferred = infer_bacnet_schedule_value_kind_with_references(
-            None, None, &reference_values, Some(&weekly), None, true,
+            None,
+            None,
+            &reference_values,
+            Some(&weekly),
+            None,
+            true,
         );
         assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Enumerated);
         assert_eq!(
