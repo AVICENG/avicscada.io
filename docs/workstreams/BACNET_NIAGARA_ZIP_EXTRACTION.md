@@ -208,6 +208,10 @@ This is why Learn transport strategy is page/request-local. A change in RPM stra
 
 It also implements poll/COV lifecycle, subscribed/unsubscribed read paths, write handling, read/write failure reporting, status-flag handling, priority-array detection and prioritized-present-value behavior. AVIC must model these as runtime semantics, not just columns in the manager.
 
+COV is not selected by the point's Use COV flag alone. Niagara requires all four conditions: tuning-policy Use COV enabled, device `canAddCov()`, object type supports COV on that device, and Property ID = Present_Value (85). If any condition fails, the point stays on the poll service. On an eligible point, Niagara queues SubscribeCOV and immediately forces a read.
+
+The subscription state machine is 0 Unsubscribed, 1 Polled, 2 COV, 3 COV Pending, 4 Polled After COV Failure, 5 COV Renewal Pending. A duplicate request in state 3 is suppressed; state 4 retries SubscribeCOV; state 5 retries renewal. A failed subscription falls back to polling and schedules retry after 10 seconds. A successful subscription schedules renewal at half the configured lifetime, with a five-minute minimum; a non-positive lifetime uses Niagara's 24-hour default. Disabling COV while active unsubscribes from COV, clears cached poll-list entries and cancels the resubscribe ticket.
+
 ## 8. Runtime utility types and diagnostics
 
 `bacnetUtil-rt.jar` declares:
