@@ -1158,6 +1158,28 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_device_instance_parser_accepts_compact_and_niagara_addresses() {
+        assert_eq!(
+            bacnet_device_instance_from_protocol_address("device:1001"),
+            Some(1001)
+        );
+        assert_eq!(
+            bacnet_device_instance_from_protocol_address(
+                "bacnet://10.0.0.10:47808/device-instance/1001"
+            ),
+            Some(1001)
+        );
+        assert_eq!(
+            bacnet_device_instance_from_protocol_address("device:4194303"),
+            None
+        );
+        assert_eq!(
+            bacnet_device_instance_from_protocol_address("127.0.0.1:47808"),
+            None
+        );
+    }
+
+    #[test]
     fn imported_bacnet_schedules_are_station_owned_bounded_and_device_scoped() {
         let mut document = fixture();
         document.stations[0].bacnet_schedules.push(BacnetSchedule {
