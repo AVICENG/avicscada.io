@@ -32,6 +32,7 @@ FetchContent_MakeAvailable(bacnet_stack)
 
 # Patch the pinned stack's client-side segmented ComplexACK receive path.
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyBacnetSegmentedAckPatch.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyBacnetScheduleStringValuePatch.cmake)
 
 if(BUILD_TESTING AND TARGET bacnet-stack)
   target_compile_definitions(bacnet-stack PRIVATE AVIC_SEGMENTED_ACK_TESTING=1)
