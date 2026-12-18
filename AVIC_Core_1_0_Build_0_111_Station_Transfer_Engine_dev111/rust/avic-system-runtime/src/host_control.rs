@@ -2384,6 +2384,55 @@ fn run_bacnet_point_worker_command(
                 return Err("bacnet_history_read_result_invalid");
             }
         }
+        "schedule_discovery_result" => {
+            let device_instance = worker_payload
+                .get("device_instance")
+                .and_then(Value::as_u64)
+                .ok_or("bacnet_schedule_device_missing")?;
+            let revision = payload.get("protocol_revision").and_then(Value::as_u64);
+            let object_count = payload.get("object_count").and_then(Value::as_u64);
+            let schedules = payload.get("schedule_count").and_then(Value::as_u64);
+            let calendars = payload.get("calendar_count").and_then(Value::as_u64);
+            let objects = payload.get("objects").and_then(Value::as_array);
+            let valid_objects = objects.is_some_and(|rows| {
+                rows.len() <= 4096
+                    && rows.iter().all(|row| {
+                        let object_type = row.get("object_type").and_then(Value::as_u64);
+                        let properties = row.get("properties").and_then(Value::as_array);
+                        let expected: &[u64] = match (object_type, revision.unwrap_or(0)) {
+                            (Some(17), 4..) => &[174, 85, 54, 28],
+                            (Some(17), _) => &[85, 54, 28],
+                            (Some(6), _) => &[28],
+                            _ => return false,
+                        };
+                        properties.is_some_and(|items| {
+                            items.len() == expected.len()
+                                && items.iter().zip(expected).all(|(item, property_id)| {
+                                    item.get("property_id").and_then(Value::as_u64)
+                                        == Some(*property_id)
+                                        && matches!(
+                                            item.get("status").and_then(Value::as_str),
+                                            Some("success" | "read_error")
+                                        )
+                                        && (item.get("status").and_then(Value::as_str)
+                                            != Some("success")
+                                            || item.get("typed_value").is_some_and(Value::is_object))
+                                })
+                        })
+                    })
+            });
+            if payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
+                || revision.is_none_or(|value| value > 255)
+                || object_count.is_none_or(|value| value > 4096)
+                || schedules.is_none_or(|value| value > object_count.unwrap_or(0))
+                || calendars.is_none_or(|value| value > object_count.unwrap_or(0))
+                || schedules.unwrap_or(0) + calendars.unwrap_or(0)
+                    != objects.map_or(u64::MAX, |rows| rows.len() as u64)
+                || !valid_objects
+            {
+                return Err("bacnet_schedule_discovery_result_invalid");
+            }
+        }
         "point_array_elements_result" => {
             let (object_type, object_instance) =
                 expected_object.ok_or("bacnet_array_target_missing")?;
@@ -4006,6 +4055,14 @@ mod tests {
         let schedule_request =
             HostControlRequest::parse(&serde_json::to_vec(&schedule_discovery).unwrap())
                 .expect("bounded Niagara Schedule Manager discovery");
+        let mut invalid_schedule_discovery = schedule_discovery.clone();
+        invalid_schedule_discovery["payload"]["unexpected"] = Value::from(true);
+        assert_eq!(
+            HostControlRequest::parse(
+                &serde_json::to_vec(&invalid_schedule_discovery).unwrap()
+            ),
+            Err(HostControlError::InvalidPayload)
+        );
         assert!(matches!(
             schedule_request.operation,
             HostControlOperation::DiscoverBacnetSchedules {
