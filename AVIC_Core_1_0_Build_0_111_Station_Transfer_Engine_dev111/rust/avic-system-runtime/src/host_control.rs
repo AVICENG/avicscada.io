@@ -2160,8 +2160,8 @@ fn run_bacnet_point_worker_command(
         None
     };
     // The IPC deadline must outlive the C Worker's configured BACnet
-    // transaction deadline. History ReadRange permits up to 30 seconds;
-    // a fixed 17-second Host timeout would cancel valid slow responses.
+    // transaction deadline. History ReadRange and paged Schedule operations
+    // may perform many reads; derive their full budget from the bounded payload.
     let command_timeout = bacnet_worker_command_timeout(command_kind, &worker_payload);
     let frame = supervisor
         .request_worker_command(
