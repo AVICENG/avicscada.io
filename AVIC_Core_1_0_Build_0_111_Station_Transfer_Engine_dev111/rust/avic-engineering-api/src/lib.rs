@@ -4113,6 +4113,14 @@ mod tests {
         boolean_candidate.niagara_type = "BBooleanPoint".into();
         boolean_candidate.scalar = ScalarType::Bool;
         assert!(validate_bacnet_import_property(&boolean_candidate, &discovered, None).is_ok());
+
+        let mut wrong_point_type = candidate.clone();
+        wrong_point_type.niagara_type = "BStringPoint".into();
+        assert!(validate_bacnet_import_property(&wrong_point_type, &discovered, None).is_err());
+
+        let mut writable_point = candidate;
+        writable_point.niagara_type = "BNumericWritable".into();
+        assert!(validate_bacnet_import_property(&writable_point, &discovered, None).is_err());
     }
 
     #[test]
