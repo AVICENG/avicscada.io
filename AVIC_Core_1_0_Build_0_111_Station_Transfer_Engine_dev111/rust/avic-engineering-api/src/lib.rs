@@ -2483,10 +2483,25 @@ async fn import_bacnet_schedule(
                     "exception_limit": EXCEPTION_PAGE_SIZE
                 }),
             )?;
-            response.get("result").cloned().ok_or(ApiError::Unavailable)
+            Ok(response)
         };
 
-        let first = read_page(0)?;
+        let first_envelope = read_page(0)?;
+        let worker_id = first_envelope
+            .get("worker_id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| !value.is_empty())
+            .ok_or(ApiError::Unavailable)?
+            .to_owned();
+        let runtime_generation = first_envelope
+            .get("runtime_generation")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|value| *value > 0)
+            .ok_or(ApiError::Unavailable)?;
+        let first = first_envelope
+            .get("result")
+            .cloned()
+            .ok_or(ApiError::Unavailable)?;
         if first
             .get("device_instance")
             .and_then(serde_json::Value::as_u64)
@@ -2582,7 +2597,20 @@ async fn import_bacnet_schedule(
             if offset >= u64::from(exception_count) || exception_events.len() >= 512 {
                 return Err(ApiError::Unavailable);
             }
-            let page = read_page(offset)?;
+            let page_envelope = read_page(offset)?;
+            if page_envelope.get("worker_id").and_then(serde_json::Value::as_str)
+                != Some(worker_id.as_str())
+                || page_envelope
+                    .get("runtime_generation")
+                    .and_then(serde_json::Value::as_u64)
+                    != Some(runtime_generation)
+            {
+                return Err(ApiError::Conflict);
+            }
+            let page = page_envelope
+                .get("result")
+                .cloned()
+                .ok_or(ApiError::Unavailable)?;
             if page
                 .get("device_instance")
                 .and_then(serde_json::Value::as_u64)
@@ -2603,6 +2631,9 @@ async fn import_bacnet_schedule(
                     .get("exception_count")
                     .and_then(serde_json::Value::as_u64)
                     != Some(u64::from(exception_count))
+                || ["schedule_default", "present_value", "weekly_schedule", "reference_list"]
+                    .iter()
+                    .any(|field| page.get(*field) != first.get(*field))
             {
                 return Err(ApiError::Conflict);
             }
