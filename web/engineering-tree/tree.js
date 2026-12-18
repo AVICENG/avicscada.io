@@ -1329,8 +1329,12 @@ async function importBacnetHistoryFromManager(managerNode,form,notice) {
   );
   if(state.projectId!==context.projectId) return;
   state.bacnetHistoryResults.set(managerNode.node_id,{context,request:{objectType,objectInstance,firstSequence,count},result});
-  notice.textContent="ReadRange завершён: "+String(result.worker?.result?.item_count||0)
-    +" записей, moreItems="+String(result.worker?.result?.more_items===true)+".";
+  notice.textContent="ReadRange завершён: "+String(result.history_import?.pages_read||1)
+    +" страниц, сохранено записей: "+String(result.archive?.appended_records||0)+". Обновляю Station History…";
+  // The import endpoint may consume up to three protocol pages in one call.
+  // Read the durable archive back so the manager displays every committed
+  // record, not merely the final worker page returned by the importer.
+  await readBacnetHistoryArchiveFromManager(managerNode,form,notice);
   if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
 }
 function addBacnetHistoryTable(managerNode,host,entry) {
@@ -1553,8 +1557,8 @@ function addBacnetManagerDetails(node,host) {
     });
     host.append(archiveButton);
     const cached=state.bacnetHistoryResults.get(node.node_id);
-    if(cached) addBacnetHistoryTable(node,host,cached);
     const archived=state.bacnetHistoryArchiveResults.get(node.node_id);
+    if(cached && !archived) addBacnetHistoryTable(node,host,cached);
     if(archived) addBacnetHistoryArchiveView(node,host,archived);
   } else {
     note.textContent="Менеджер отображён по Niagara XML; соответствующая операция пока не подключена.";
