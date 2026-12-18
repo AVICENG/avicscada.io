@@ -3339,7 +3339,7 @@ pub mod niagara_point_manager_parity {
         FaultCause,
     }
 
-    pub const NIAGARA_POINT_MANAGER_COLUMNS: [PointManagerColumn; 19] = [
+    pub const super::niagara_point_manager_parity::NIAGARA_POINT_MANAGER_COLUMNS: [PointManagerColumn; 19] = [
         PointManagerColumn::Icon,
         PointManagerColumn::Path,
         PointManagerColumn::Name,
@@ -3520,7 +3520,7 @@ pub mod niagara_point_manager_parity {
         Description,
     }
 
-    pub const NIAGARA_POINT_LEARN_COLUMNS: [PointLearnColumn; 7] = [
+    pub const super::niagara_point_manager_parity::NIAGARA_POINT_LEARN_COLUMNS: [PointLearnColumn; 7] = [
         PointLearnColumn::Icon,
         PointLearnColumn::ObjectName,
         PointLearnColumn::ObjectId,
@@ -3672,7 +3672,7 @@ pub mod niagara_point_manager_parity {
     }
 
     /// Classic Niagara Workbench's PointLearn table omits the HTML5 icon column.
-    pub const NIAGARA_WORKBENCH_POINT_LEARN_COLUMNS: [PointLearnColumn; 6] = [
+    pub const super::niagara_point_manager_parity::NIAGARA_WORKBENCH_POINT_LEARN_COLUMNS: [PointLearnColumn; 6] = [
         PointLearnColumn::ObjectName,
         PointLearnColumn::ObjectId,
         PointLearnColumn::PropertyIdentifier,
@@ -3683,7 +3683,7 @@ pub mod niagara_point_manager_parity {
 
     /// Classic Niagara Workbench Point Manager uses the same engineering
     /// columns as HTML5 but omits the icon cell.
-    pub const NIAGARA_WORKBENCH_POINT_MANAGER_COLUMNS: [PointManagerColumn; 18] = [
+    pub const super::niagara_point_manager_parity::NIAGARA_WORKBENCH_POINT_MANAGER_COLUMNS: [PointManagerColumn; 18] = [
         PointManagerColumn::Path,
         PointManagerColumn::Name,
         PointManagerColumn::Type,
@@ -4028,19 +4028,19 @@ pub mod niagara_point_manager_parity {
 
         #[test]
         fn point_manager_columns_match_niagara_order_and_count() {
-            assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS.len(), 19);
-            assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS[0], PointManagerColumn::Icon);
-            assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS[1], PointManagerColumn::Path);
+            assert_eq!(super::niagara_point_manager_parity::NIAGARA_POINT_MANAGER_COLUMNS.len(), 19);
+            assert_eq!(super::niagara_point_manager_parity::NIAGARA_POINT_MANAGER_COLUMNS[0], PointManagerColumn::Icon);
+            assert_eq!(super::niagara_point_manager_parity::NIAGARA_POINT_MANAGER_COLUMNS[1], PointManagerColumn::Path);
             assert_eq!(
-                NIAGARA_POINT_MANAGER_COLUMNS[5],
+                super::niagara_point_manager_parity::NIAGARA_POINT_MANAGER_COLUMNS[5],
                 PointManagerColumn::Enabled
             );
             assert_eq!(
-                NIAGARA_POINT_MANAGER_COLUMNS[10],
+                super::niagara_point_manager_parity::NIAGARA_POINT_MANAGER_COLUMNS[10],
                 PointManagerColumn::DataType
             );
             assert_eq!(
-                NIAGARA_POINT_MANAGER_COLUMNS[18],
+                super::niagara_point_manager_parity::NIAGARA_POINT_MANAGER_COLUMNS[18],
                 PointManagerColumn::FaultCause
             );
         }
@@ -4062,7 +4062,7 @@ pub mod niagara_point_manager_parity {
                 "analogInput:1-outOfService_2"
             );
             assert_eq!(
-                html5_device_learn_default_name("AHU/Device 1"),
+                super::niagara_device_learn_parity::html5_device_learn_default_name("AHU/Device 1"),
                 "AHU/Device 1"
             );
         }
@@ -4077,7 +4077,7 @@ pub mod niagara_point_manager_parity {
             assert!(read_status.editable && read_status.read_only);
             assert!(!read_status.unseen);
             assert_eq!(
-                NIAGARA_POINT_LEARN_COLUMNS,
+                super::niagara_point_manager_parity::NIAGARA_POINT_LEARN_COLUMNS,
                 [
                     PointLearnColumn::Icon,
                     PointLearnColumn::ObjectName,
@@ -4423,10 +4423,10 @@ pub mod niagara_device_learn_parity {
                 NIAGARA_DEVICE_LEARN_COLUMNS[14],
                 DeviceLearnColumn::Duplicate
             );
-            assert_eq!(NIAGARA_WORKBENCH_POINT_LEARN_COLUMNS.len(), 6);
-            assert_eq!(NIAGARA_POINT_LEARN_COLUMNS.len(), 7);
-            assert_eq!(NIAGARA_WORKBENCH_POINT_MANAGER_COLUMNS.len(), 18);
-            assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS.len(), 19);
+            assert_eq!(super::niagara_point_manager_parity::NIAGARA_WORKBENCH_POINT_LEARN_COLUMNS.len(), 6);
+            assert_eq!(super::niagara_point_manager_parity::NIAGARA_POINT_LEARN_COLUMNS.len(), 7);
+            assert_eq!(super::niagara_point_manager_parity::NIAGARA_WORKBENCH_POINT_MANAGER_COLUMNS.len(), 18);
+            assert_eq!(super::niagara_point_manager_parity::NIAGARA_POINT_MANAGER_COLUMNS.len(), 19);
         }
 
         #[test]
@@ -4454,40 +4454,40 @@ pub mod niagara_device_learn_parity {
 
         #[test]
         fn device_manager_columns_preserve_niagara_paths_and_flags() {
-            assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS.len(), 19);
+            assert_eq!(super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS.len(), 19);
             assert_eq!(
-                NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS[5].property_path,
+                super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS[5].property_path,
                 Some("address/networkNumber")
             );
-            let enabled = NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS[14];
+            let enabled = super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS[14];
             assert!(enabled.editable && enabled.unseen);
-            let status = NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS[4];
+            let status = super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS[4];
             assert!(status.read_only && !status.editable);
-            let use_cov = NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS[16];
+            let use_cov = super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS[16];
             assert!(use_cov.editable && use_cov.unseen);
         }
 
         #[test]
         fn device_manager_html5_and_workbench_columns_keep_distinct_leading_fields() {
-            assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS.len(), 19);
-            assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS[0], DeviceManagerColumn::Icon);
-            assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS[1], DeviceManagerColumn::Name);
+            assert_eq!(super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS.len(), 19);
+            assert_eq!(super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS[0], super::niagara_device_config_manager_parity::DeviceManagerColumn::Icon);
+            assert_eq!(super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS[1], super::niagara_device_config_manager_parity::DeviceManagerColumn::Name);
             assert_eq!(
-                NIAGARA_DEVICE_MANAGER_COLUMNS[14],
-                DeviceManagerColumn::Enabled
+                super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS[14],
+                super::niagara_device_config_manager_parity::DeviceManagerColumn::Enabled
             );
-            assert_eq!(NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS.len(), 19);
+            assert_eq!(super::niagara_device_config_manager_parity::NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS.len(), 19);
             assert_eq!(
-                NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS[0],
-                DeviceManagerColumn::Name
-            );
-            assert_eq!(
-                NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS[1],
-                DeviceManagerColumn::Type
+                super::niagara_device_config_manager_parity::NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS[0],
+                super::niagara_device_config_manager_parity::DeviceManagerColumn::Name
             );
             assert_eq!(
-                NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS[14],
-                DeviceManagerColumn::Health
+                super::niagara_device_config_manager_parity::NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS[1],
+                super::niagara_device_config_manager_parity::DeviceManagerColumn::Type
+            );
+            assert_eq!(
+                super::niagara_device_config_manager_parity::NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS[14],
+                super::niagara_device_config_manager_parity::DeviceManagerColumn::Health
             );
         }
 
@@ -4561,26 +4561,26 @@ pub mod niagara_device_config_manager_parity {
         CovSubscriptions,
     }
 
-    pub const NIAGARA_DEVICE_MANAGER_COLUMNS: [DeviceManagerColumn; 19] = [
-        DeviceManagerColumn::Icon,
-        DeviceManagerColumn::Name,
-        DeviceManagerColumn::DeviceExtensions,
-        DeviceManagerColumn::DeviceId,
-        DeviceManagerColumn::Status,
-        DeviceManagerColumn::NetworkNumber,
-        DeviceManagerColumn::MacAddress,
-        DeviceManagerColumn::MaxApdu,
-        DeviceManagerColumn::Segmentation,
-        DeviceManagerColumn::VendorName,
-        DeviceManagerColumn::ModelName,
-        DeviceManagerColumn::FirmwareRevision,
-        DeviceManagerColumn::ApplicationSoftwareVersion,
-        DeviceManagerColumn::CharacterSet,
-        DeviceManagerColumn::Enabled,
-        DeviceManagerColumn::Health,
-        DeviceManagerColumn::UseCov,
-        DeviceManagerColumn::MaxCovSubscriptions,
-        DeviceManagerColumn::CovSubscriptions,
+    pub const super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS: [DeviceManagerColumn; 19] = [
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::Icon,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::Name,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::DeviceExtensions,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::DeviceId,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::Status,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::NetworkNumber,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::MacAddress,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::MaxApdu,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::Segmentation,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::VendorName,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::ModelName,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::FirmwareRevision,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::ApplicationSoftwareVersion,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::CharacterSet,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::Enabled,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::Health,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::UseCov,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::MaxCovSubscriptions,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::CovSubscriptions,
     ];
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4592,135 +4592,135 @@ pub mod niagara_device_config_manager_parity {
         pub unseen: bool,
     }
 
-    pub const NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS: [DeviceManagerColumnContract; 19] = [
+    pub const super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS: [DeviceManagerColumnContract; 19] = [
         DeviceManagerColumnContract {
-            column: DeviceManagerColumn::Icon,
+            column: super::niagara_device_config_manager_parity::DeviceManagerColumn::Icon,
             property_path: None,
             editable: false,
             read_only: false,
             unseen: false,
         },
         DeviceManagerColumnContract {
-            column: DeviceManagerColumn::Name,
+            column: super::niagara_device_config_manager_parity::DeviceManagerColumn::Name,
             property_path: None,
             editable: true,
             read_only: false,
             unseen: false,
         },
         DeviceManagerColumnContract {
-            column: DeviceManagerColumn::DeviceExtensions,
+            column: super::niagara_device_config_manager_parity::DeviceManagerColumn::DeviceExtensions,
             property_path: Some("exts"),
             editable: false,
             read_only: false,
             unseen: false,
         },
         DeviceManagerColumnContract {
-            column: DeviceManagerColumn::DeviceId,
+            column: super::niagara_device_config_manager_parity::DeviceManagerColumn::DeviceId,
             property_path: None,
             editable: true,
             read_only: false,
             unseen: false,
         },
         DeviceManagerColumnContract {
-            column: DeviceManagerColumn::Status,
+            column: super::niagara_device_config_manager_parity::DeviceManagerColumn::Status,
             property_path: Some("status"),
             editable: false,
             read_only: true,
             unseen: false,
         },
         DeviceManagerColumnContract {
-            column: DeviceManagerColumn::NetworkNumber,
+            column: super::niagara_device_config_manager_parity::DeviceManagerColumn::NetworkNumber,
             property_path: Some("address/networkNumber"),
             editable: true,
             read_only: false,
             unseen: false,
         },
         DeviceManagerColumnContract {
-            column: DeviceManagerColumn::MacAddress,
+            column: super::niagara_device_config_manager_parity::DeviceManagerColumn::MacAddress,
             property_path: Some("address/macAddress"),
             editable: true,
             read_only: false,
             unseen: false,
         },
         DeviceManagerColumnContract {
-            column: DeviceManagerColumn::MaxApdu,
+            column: super::niagara_device_config_manager_parity::DeviceManagerColumn::MaxApdu,
             property_path: Some("config/deviceObject/maxAPDULengthAccepted"),
             editable: false,
             read_only: false,
             unseen: true,
         },
         DeviceManagerColumnContract {
-            column: DeviceManagerColumn::Segmentation,
+            column: super::niagara_device_config_manager_parity::DeviceManagerColumn::Segmentation,
             property_path: Some("config/deviceObject/segmentationSupported"),
             editable: false,
             read_only: false,
             unseen: true,
         },
         DeviceManagerColumnContract {
-            column: DeviceManagerColumn::VendorName,
+            column: super::niagara_device_config_manager_parity::DeviceManagerColumn::VendorName,
             property_path: Some("config/deviceObject/vendorName"),
             editable: false,
             read_only: true,
             unseen: false,
         },
         DeviceManagerColumnContract {
-            column: DeviceManagerColumn::ModelName,
+            column: super::niagara_device_config_manager_parity::DeviceManagerColumn::ModelName,
             property_path: Some("config/deviceObject/modelName"),
             editable: false,
             read_only: true,
             unseen: false,
         },
         DeviceManagerColumnContract {
-            column: DeviceManagerColumn::FirmwareRevision,
+            column: super::niagara_device_config_manager_parity::DeviceManagerColumn::FirmwareRevision,
             property_path: Some("config/deviceObject/firmwareRevision"),
             editable: false,
             read_only: true,
             unseen: false,
         },
         DeviceManagerColumnContract {
-            column: DeviceManagerColumn::ApplicationSoftwareVersion,
+            column: super::niagara_device_config_manager_parity::DeviceManagerColumn::ApplicationSoftwareVersion,
             property_path: Some("config/deviceObject/applicationSoftwareVersion"),
             editable: false,
             read_only: true,
             unseen: false,
         },
         DeviceManagerColumnContract {
-            column: DeviceManagerColumn::CharacterSet,
+            column: super::niagara_device_config_manager_parity::DeviceManagerColumn::CharacterSet,
             property_path: Some("characterSet"),
             editable: false,
             read_only: false,
             unseen: true,
         },
         DeviceManagerColumnContract {
-            column: DeviceManagerColumn::Enabled,
+            column: super::niagara_device_config_manager_parity::DeviceManagerColumn::Enabled,
             property_path: Some("enabled"),
             editable: true,
             read_only: false,
             unseen: true,
         },
         DeviceManagerColumnContract {
-            column: DeviceManagerColumn::Health,
+            column: super::niagara_device_config_manager_parity::DeviceManagerColumn::Health,
             property_path: Some("health"),
             editable: false,
             read_only: false,
             unseen: true,
         },
         DeviceManagerColumnContract {
-            column: DeviceManagerColumn::UseCov,
+            column: super::niagara_device_config_manager_parity::DeviceManagerColumn::UseCov,
             property_path: Some("useCov"),
             editable: true,
             read_only: false,
             unseen: true,
         },
         DeviceManagerColumnContract {
-            column: DeviceManagerColumn::MaxCovSubscriptions,
+            column: super::niagara_device_config_manager_parity::DeviceManagerColumn::MaxCovSubscriptions,
             property_path: Some("maxCovSubscriptions"),
             editable: true,
             read_only: false,
             unseen: true,
         },
         DeviceManagerColumnContract {
-            column: DeviceManagerColumn::CovSubscriptions,
+            column: super::niagara_device_config_manager_parity::DeviceManagerColumn::CovSubscriptions,
             property_path: Some("covSubscriptions"),
             editable: false,
             read_only: false,
@@ -4730,26 +4730,26 @@ pub mod niagara_device_config_manager_parity {
 
     /// Classic Workbench uses Type instead of the HTML5 icon column and
     /// orders Health before Enabled.
-    pub const NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS: [DeviceManagerColumn; 19] = [
-        DeviceManagerColumn::Name,
-        DeviceManagerColumn::Type,
-        DeviceManagerColumn::DeviceExtensions,
-        DeviceManagerColumn::DeviceId,
-        DeviceManagerColumn::Status,
-        DeviceManagerColumn::NetworkNumber,
-        DeviceManagerColumn::MacAddress,
-        DeviceManagerColumn::MaxApdu,
-        DeviceManagerColumn::Segmentation,
-        DeviceManagerColumn::VendorName,
-        DeviceManagerColumn::ModelName,
-        DeviceManagerColumn::FirmwareRevision,
-        DeviceManagerColumn::ApplicationSoftwareVersion,
-        DeviceManagerColumn::CharacterSet,
-        DeviceManagerColumn::Health,
-        DeviceManagerColumn::Enabled,
-        DeviceManagerColumn::UseCov,
-        DeviceManagerColumn::MaxCovSubscriptions,
-        DeviceManagerColumn::CovSubscriptions,
+    pub const super::niagara_device_config_manager_parity::NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS: [DeviceManagerColumn; 19] = [
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::Name,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::Type,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::DeviceExtensions,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::DeviceId,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::Status,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::NetworkNumber,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::MacAddress,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::MaxApdu,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::Segmentation,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::VendorName,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::ModelName,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::FirmwareRevision,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::ApplicationSoftwareVersion,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::CharacterSet,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::Health,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::Enabled,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::UseCov,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::MaxCovSubscriptions,
+        super::niagara_device_config_manager_parity::DeviceManagerColumn::CovSubscriptions,
     ];
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -5048,19 +5048,19 @@ pub mod niagara_device_config_manager_parity {
 
         #[test]
         fn device_manager_and_change_id_columns_match_niagara_order() {
-            assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS.len(), 19);
-            assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS[0], DeviceManagerColumn::Name);
+            assert_eq!(super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS.len(), 19);
+            assert_eq!(super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS[0], super::niagara_device_config_manager_parity::DeviceManagerColumn::Name);
             assert_eq!(
-                NIAGARA_DEVICE_MANAGER_COLUMNS[6],
-                DeviceManagerColumn::MacAddress
+                super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS[6],
+                super::niagara_device_config_manager_parity::DeviceManagerColumn::MacAddress
             );
             assert_eq!(
-                NIAGARA_DEVICE_MANAGER_COLUMNS[16],
-                DeviceManagerColumn::UseCov
+                super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS[16],
+                super::niagara_device_config_manager_parity::DeviceManagerColumn::UseCov
             );
             assert_eq!(
-                NIAGARA_DEVICE_MANAGER_COLUMNS[18],
-                DeviceManagerColumn::CovSubscriptions
+                super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS[18],
+                super::niagara_device_config_manager_parity::DeviceManagerColumn::CovSubscriptions
             );
             assert_eq!(
                 NIAGARA_DEVICE_ID_CHANGE_COLUMNS,
