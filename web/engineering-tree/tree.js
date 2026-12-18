@@ -669,19 +669,11 @@ export function bacnetLearnPrimaryValuePropertyId(objectType) {
     default: return 85;
   }
 }
-export function bacnetLearnTypeCandidates(
-  objectType,propertyMetadata,arrayIndex=null,priorityArraySupported=false
-) {
+export function bacnetLearnTypeCandidates(objectType,propertyMetadata,arrayIndex=null) {
   const objectTypeId=Number(objectType);
   const asnType=Number(propertyMetadata?.asn_type);
   const propertyType=String(propertyMetadata?.niagara_type||propertyMetadata?.type||"");
-  // Niagara permits AO/BO/MSO writable points directly. AV/BV/MSV become
-  // writable only after Priority_Array (87) was actually read successfully.
-  // Inputs and all other object types remain read-only.
-  const alwaysWritable=[1,4,14].includes(objectTypeId);
-  const priorityWritable=[2,5,19].includes(objectTypeId)&&priorityArraySupported===true;
-  const writableAllowed=alwaysWritable||priorityWritable;
-  const writableFirst=writableAllowed;
+  const writableFirst=[1,4,14].includes(objectTypeId);
   const candidates=[];
   const add=(kind,writable)=>{
     const suffix=writable?"Writable":"Point";
@@ -694,9 +686,9 @@ export function bacnetLearnTypeCandidates(
     };
     candidates.push(names[kind]);
   };
-  const pair=(kind,writableOrder,allowWritable=writableAllowed)=>{
-    if(allowWritable&&writableOrder){add(kind,true);add(kind,false);}
-    else {add(kind,false);if(allowWritable)add(kind,true);}
+  const pair=(kind,writableOrder)=>{
+    if(writableOrder){add(kind,true);add(kind,false);}
+    else {add(kind,false);add(kind,true);}
   };
   const numeric=order=>pair("numeric",order);
   const boolean=order=>pair("boolean",order);
@@ -713,7 +705,7 @@ export function bacnetLearnTypeCandidates(
     } else {
       numeric(false);boolean(false);enumeration(false);
     }
-    pair("string",false,true);
+    pair("string",false);
     return candidates;
   }
   switch(asnType) {
@@ -728,7 +720,7 @@ export function bacnetLearnTypeCandidates(
       break;
     default: break;
   }
-  pair("string",false,true);
+  pair("string",false);
   return candidates;
 }
 export function bacnetLearnExistingPoint(existingPoints,object,propertyId,arrayIndex=null) {
