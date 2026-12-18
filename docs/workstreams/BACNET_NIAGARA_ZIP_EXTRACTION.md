@@ -20,6 +20,8 @@ The BACnet runtime descriptor contains 312 declared Baja types and 696 classes. 
 
 The runtime object-type catalogue `com/tridium/bacnet/objectTypes.xml` contains **43 BACnet object definitions and 1,169 property definitions**. It is not a short hand-written list of common points. AVIC must retain the full property metadata model and vendor override path.
 
+**Current AVIC coverage gap discovered during the source-to-code comparison:** `bacnet_object_type_metadata.h` already contains the required-property lists for all 43 object types, but its detailed `PropertyInfo` table currently has only **303 rows across the 9 primary Analog/Binary/Multi-state Input/Output/Value types**. The Niagara XML has 1,169 property definitions. The Rust API now handles a missing property record as Niagara's Unknown Proprietary PropertyInfo (ASN -6), offering String Point/Writable instead of aborting Learn as Unavailable. This is a safe Niagara-style fallback, not a claim that the remaining 866 metadata rows or vendor-specific object-type overrides are complete.
+
 ## 2. Contextual manager attachment — no standalone Discover page
 
 The `bacnet-ux.jar/META-INF/module.xml` agent declarations bind managers to engineering objects:
