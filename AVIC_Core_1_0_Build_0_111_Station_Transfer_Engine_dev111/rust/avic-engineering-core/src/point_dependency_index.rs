@@ -548,7 +548,8 @@ mod tests {
                 revision: 1,
 
                 schedules: vec![],
-                calendars: vec![],                networks: vec![],
+                calendars: vec![],
+                networks: vec![],
                 points: vec![point, derived],
             }],
             discovery_inbox: vec![],
