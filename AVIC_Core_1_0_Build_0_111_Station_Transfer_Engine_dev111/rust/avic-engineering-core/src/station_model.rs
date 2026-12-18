@@ -182,6 +182,9 @@ pub struct StationSchedule {
     pub kind: StationScheduleKind,
     pub data_type: Option<String>,
     pub description: Option<String>,
+    pub weekly_schedule: crate::bacnet_schedule_import::BacnetWeeklySchedule,
+    pub exception_schedule_count: u32,
+    pub exception_events: Vec<crate::bacnet_schedule_import::BacnetSpecialEvent>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -667,6 +670,9 @@ pub fn validate_station_document(
                 || !valid_name(&schedule.name)
                 || schedule.data_type.as_ref().is_some_and(|value| !valid_name(value))
                 || schedule.description.as_ref().is_some_and(|value| value.len() > 4096)
+                || !schedule.weekly_schedule.is_valid()
+                || schedule.exception_schedule_count as usize != schedule.exception_events.len()
+                || schedule.exception_events.iter().any(|event| !event.is_valid())
                 || !imported_objects.insert((schedule.device_instance, 17, schedule.object_instance))
                 || !station.networks.iter().flat_map(|network| network.drivers.iter())
                     .filter(|driver| manifests.get(&(driver.manifest_id.as_str(), driver.manifest_version))
