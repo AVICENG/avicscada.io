@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
+const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
@@ -881,21 +881,50 @@ function addBacnetScheduleTable(managerNode,host,entry,notice) {
   const body=document.createElement("tbody");
   for(const item of payload.objects||[]) {
     const tr=document.createElement("tr");
-    const details=item.schedule_details||{};
-    const weekly=details.weekly_schedule?.typed_value?.value;
-    const exceptions=details.exception_schedule?.typed_value?.value;
     const values=[
       item.object_type===17?"Schedule":item.object_type===6?"Calendar":String(item.object_type),
       item.object_instance,
       item.name?.value??item.name?.typed_value?.value??"—",
       item.inferred_value_kind||"—",
-      item.type_evidence||"—",
-      "Weekly: "+(weekly===undefined?"unavailable":JSON.stringify(weekly))
-        +" | Exceptions: "+(exceptions===undefined?"unavailable":JSON.stringify(exceptions))
+      item.type_evidence||"—"
     ];
     for(const value of values) {
       const td=document.createElement("td");td.textContent=String(value??"—");tr.append(td);
     }
+    const detailCell=document.createElement("td");
+    const detailKey=managerNode.node_id+":"+String(item.object_instance);
+    const detailEntry=state.bacnetScheduleDetailResults.get(detailKey);
+    if(detailEntry) {
+      const detail=detailEntry.schedule_details?.result;
+      detailCell.textContent="Weekly: "+JSON.stringify(detail?.weekly_schedule?.typed_value?.value??detail?.weekly_schedule?.status??"—")
+        +" | Exceptions: "+JSON.stringify(detail?.exception_schedule?.typed_value?.value??detail?.exception_schedule?.status??"—");
+    } else if(item.object_type===17) {
+      const read=document.createElement("button");read.type="button";
+      read.className="secondary-button";read.textContent="Read details";
+      read.addEventListener("click",async()=>{
+        read.disabled=true;read.textContent="Reading…";
+        try {
+          const context=entry.context;
+          const result=await postJson(
+            "/api/v1/projects/"+encodeURIComponent(context.projectId)
+              +"/applications/"+encodeURIComponent(context.appId)
+              +"/stations/"+encodeURIComponent(context.stationId)
+              +"/drivers/"+encodeURIComponent(context.driverId)+"/schedules/details",
+            {device_instance:context.deviceInstance,object_instance:item.object_instance}
+          );
+          if(state.projectId!==context.projectId) return;
+          state.bacnetScheduleDetailResults.set(detailKey,result);
+          if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+          setStatus("BACnet Schedule "+String(item.object_instance)+" details read",true);
+        } catch(error) {
+          if(!isAbortError(error)) {detailCell.textContent="Read failed: "+error.message;setStatus("Schedule details: "+error.message);}
+        } finally {read.disabled=false;read.textContent="Read details";}
+      });
+      detailCell.append(read);
+    } else {
+      detailCell.textContent="Calendar date list is read by its dedicated manager operation.";
+    }
+    tr.append(detailCell);
     body.append(tr);
   }
   table.append(body);host.append(table);
