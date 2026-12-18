@@ -5160,10 +5160,7 @@ mod tests {
                 }
             }]
         });
-        assert_eq!(
-            bacnet_schedule_row_name(&row).unwrap(),
-            "Occupied Schedule"
-        );
+        assert_eq!(bacnet_schedule_row_name(&row).unwrap(), "Occupied Schedule");
         assert_eq!(
             bacnet_schedule_row_description(&row).as_deref(),
             Some("Weekly occupancy")
