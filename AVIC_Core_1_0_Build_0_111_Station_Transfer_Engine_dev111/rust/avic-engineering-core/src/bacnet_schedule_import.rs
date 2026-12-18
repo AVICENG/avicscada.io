@@ -6,6 +6,11 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use crate::station_model::{
+    validate_station_document, validate_station_write, StationCalendar, StationDomainDocument,
+    StationSchedule, StationScheduleKind, StationWritePrecondition,
+};
+
 
 pub const MAX_CALENDAR_ENTRIES: usize = 512;
 pub const BACNET_WILDCARD: u8 = 255;
@@ -103,6 +108,18 @@ impl BacnetCalendarEntry {
                 Ok(Self::WeekNDay { month, week_of_month, day_of_week })
             }
             _ => Err(CalendarEntryError::UnknownChoice),
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::Date(date) => date.is_valid(),
+            Self::DateRange { start, end } => start.is_valid() && end.is_valid(),
+            Self::WeekNDay { month, week_of_month, day_of_week } => {
+                (matches!(*month, 1..=14) || *month == BACNET_WILDCARD)
+                    && (matches!(*week_of_month, 1..=6) || *week_of_month == BACNET_WILDCARD)
+                    && (matches!(*day_of_week, 1..=7) || *day_of_week == BACNET_WILDCARD)
+            }
         }
     }
 
@@ -364,6 +381,185 @@ impl BacnetCalendarImportAccumulator {
         candidate.validate()?;
         Ok(candidate)
     }
+}
+
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SchedulePromotionError {
+    InvalidCandidate(CalendarEntryError),
+    StationNotFound,
+    DeviceNotFound,
+    AlreadyImported,
+    RevisionConflict,
+    InvalidStation(String),
+}
+
+fn promotion_precondition(
+    document: &StationDomainDocument,
+    station_id: &str,
+    expected_document_revision: u64,
+    expected_station_revision: u64,
+) -> StationWritePrecondition {
+    StationWritePrecondition {
+        project_id: document.project_id.clone(),
+        application_id: document.application_id.clone(),
+        station_id: station_id.to_owned(),
+        expected_application_revision: document.application_revision,
+        expected_document_revision,
+        expected_station_revision,
+    }
+}
+
+fn station_has_bacnet_device(document: &StationDomainDocument, device_instance: u32) -> bool {
+    document.stations.iter().flat_map(|station| station.networks.iter())
+        .flat_map(|network| network.drivers.iter())
+        .filter(|driver| document.driver_catalog.iter().any(|manifest| {
+            manifest.id == driver.manifest_id
+                && manifest.version == driver.manifest_version
+                && manifest.protocol.0 == "bacnet"
+        }))
+        .flat_map(|driver| driver.devices.iter())
+        .any(|device| device.protocol_address == format!("device:{device_instance}"))
+}
+
+/// Build a revision-fenced canonical Station mutation. The caller commits the
+/// returned document through DurableProjectStore::save_station_domain; no
+/// Worker or UI path can write the Station resource directly.
+pub fn promote_calendar_into_station(
+    current: &StationDomainDocument,
+    station_id: &str,
+    candidate: &BacnetCalendarImportCandidate,
+    expected_document_revision: u64,
+    expected_station_revision: u64,
+) -> Result<StationDomainDocument, SchedulePromotionError> {
+    candidate.validate().map_err(SchedulePromotionError::InvalidCandidate)?;
+    validate_station_document(current)
+        .map_err(|error| SchedulePromotionError::InvalidStation(format!("{error:?}")))?;
+    if current.revision != expected_document_revision {
+        return Err(SchedulePromotionError::RevisionConflict);
+    }
+    if !station_has_bacnet_device(current, candidate.binding.device_instance) {
+        return Err(SchedulePromotionError::DeviceNotFound);
+    }
+    let mut proposed = current.clone();
+    let station = proposed.stations.iter_mut().find(|item| item.id == station_id)
+        .ok_or(SchedulePromotionError::StationNotFound)?;
+    if station.revision != expected_station_revision {
+        return Err(SchedulePromotionError::RevisionConflict);
+    }
+    let object_identity = (candidate.binding.device_instance, 6, candidate.binding.object_instance);
+    if station.calendars.iter().any(|item| {
+        (item.device_instance, 6, item.object_instance) == object_identity
+    }) || station.schedules.iter().any(|item| {
+        (item.device_instance, 17, item.object_instance) == object_identity
+    }) {
+        return Err(SchedulePromotionError::AlreadyImported);
+    }
+    let id = format!(
+        "bacnet-calendar-{}-{}",
+        candidate.binding.device_instance, candidate.binding.object_instance
+    );
+    if station.calendars.iter().any(|item| item.id == id)
+        || station.schedules.iter().any(|item| item.id == id)
+        || station.points.iter().any(|item| item.id == id)
+    {
+        return Err(SchedulePromotionError::AlreadyImported);
+    }
+    station.calendars.push(StationCalendar {
+        id,
+        name: schedule_import_row_name(&candidate.object_name, candidate.binding.object_instance),
+        revision: 1,
+        device_instance: candidate.binding.device_instance,
+        object_instance: candidate.binding.object_instance,
+        description: candidate.description.clone(),
+        entries: candidate.entries.clone(),
+    });
+    station.revision = station.revision.checked_add(1)
+        .ok_or(SchedulePromotionError::RevisionConflict)?;
+    proposed.revision = proposed.revision.checked_add(1)
+        .ok_or(SchedulePromotionError::RevisionConflict)?;
+    let precondition = promotion_precondition(
+        current, station_id, expected_document_revision, expected_station_revision
+    );
+    validate_station_write(current, &proposed, station_id, &precondition)
+        .map_err(|error| SchedulePromotionError::InvalidStation(format!("{error:?}")))?;
+    validate_station_document(&proposed)
+        .map_err(|error| SchedulePromotionError::InvalidStation(format!("{error:?}")))?;
+    Ok(proposed)
+}
+
+pub fn promote_schedule_into_station(
+    current: &StationDomainDocument,
+    station_id: &str,
+    candidate: &BacnetScheduleImportRecord,
+    expected_document_revision: u64,
+    expected_station_revision: u64,
+) -> Result<StationDomainDocument, SchedulePromotionError> {
+    candidate.validate().map_err(SchedulePromotionError::InvalidCandidate)?;
+    validate_station_document(current)
+        .map_err(|error| SchedulePromotionError::InvalidStation(format!("{error:?}")))?;
+    if current.revision != expected_document_revision {
+        return Err(SchedulePromotionError::RevisionConflict);
+    }
+    if !station_has_bacnet_device(current, candidate.binding.device_instance) {
+        return Err(SchedulePromotionError::DeviceNotFound);
+    }
+    let kind = match candidate.component_kind {
+        BacnetScheduleComponentKind::BooleanSchedule => StationScheduleKind::Boolean,
+        BacnetScheduleComponentKind::NumericSchedule => StationScheduleKind::Numeric,
+        BacnetScheduleComponentKind::EnumSchedule => StationScheduleKind::Enumerated,
+        BacnetScheduleComponentKind::StringSchedule => StationScheduleKind::String,
+        BacnetScheduleComponentKind::Calendar => {
+            return Err(SchedulePromotionError::InvalidCandidate(CalendarEntryError::CandidateNotMatchable));
+        }
+    };
+    let mut proposed = current.clone();
+    let station = proposed.stations.iter_mut().find(|item| item.id == station_id)
+        .ok_or(SchedulePromotionError::StationNotFound)?;
+    if station.revision != expected_station_revision {
+        return Err(SchedulePromotionError::RevisionConflict);
+    }
+    if station.schedules.iter().any(|item| {
+        item.device_instance == candidate.binding.device_instance
+            && item.object_instance == candidate.binding.object_instance
+    }) || station.calendars.iter().any(|item| {
+        item.device_instance == candidate.binding.device_instance
+            && item.object_instance == candidate.binding.object_instance
+    }) {
+        return Err(SchedulePromotionError::AlreadyImported);
+    }
+    let id = format!(
+        "bacnet-schedule-{}-{}",
+        candidate.binding.device_instance, candidate.binding.object_instance
+    );
+    if station.schedules.iter().any(|item| item.id == id)
+        || station.calendars.iter().any(|item| item.id == id)
+        || station.points.iter().any(|item| item.id == id)
+    {
+        return Err(SchedulePromotionError::AlreadyImported);
+    }
+    station.schedules.push(StationSchedule {
+        id,
+        name: schedule_import_row_name(&candidate.name, candidate.binding.object_instance),
+        revision: 1,
+        device_instance: candidate.binding.device_instance,
+        object_instance: candidate.binding.object_instance,
+        kind,
+        data_type: None,
+        description: candidate.description.clone(),
+    });
+    station.revision = station.revision.checked_add(1)
+        .ok_or(SchedulePromotionError::RevisionConflict)?;
+    proposed.revision = proposed.revision.checked_add(1)
+        .ok_or(SchedulePromotionError::RevisionConflict)?;
+    let precondition = promotion_precondition(
+        current, station_id, expected_document_revision, expected_station_revision
+    );
+    validate_station_write(current, &proposed, station_id, &precondition)
+        .map_err(|error| SchedulePromotionError::InvalidStation(format!("{error:?}")))?;
+    validate_station_document(&proposed)
+        .map_err(|error| SchedulePromotionError::InvalidStation(format!("{error:?}")))?;
+    Ok(proposed)
 }
 
 #[cfg(test)]
