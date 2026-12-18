@@ -2019,8 +2019,17 @@ fn bacnet_worker_command_timeout(worker_payload: &Value) -> Duration {
         .get("timeout_ms")
         .and_then(Value::as_u64)
         .unwrap_or(MINIMUM_COMMAND_TIMEOUT_MS.saturating_sub(WORKER_TIMEOUT_GRACE_MS));
+    // Schedule detail pages perform one read per property plus one read for
+    // each Exception_Schedule entry. The page bound is 16; allow the full
+    // sequence to complete rather than timing out after a single property.
+    let read_count = worker_payload
+        .get("exception_limit")
+        .and_then(Value::as_u64)
+        .map(|limit| limit.saturating_add(6))
+        .unwrap_or(1);
     Duration::from_millis(
         worker_timeout_ms
+            .saturating_mul(read_count)
             .saturating_add(WORKER_TIMEOUT_GRACE_MS)
             .max(MINIMUM_COMMAND_TIMEOUT_MS),
     )
