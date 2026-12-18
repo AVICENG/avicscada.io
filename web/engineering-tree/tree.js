@@ -454,6 +454,18 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows) {
   arrayIndex.max="4194303";
   arrayIndex.placeholder="Empty for scalar property";
   field("array_index","BACnet Array Index",arrayIndex);
+  const typeCandidates=document.createElement("p");
+  typeCandidates.className="notice";
+  const refreshTypeCandidates=()=>{
+    const row=successful.find(item=>item.property_id===Number(propertySelect.value));
+    const candidates=bacnetLearnTypeCandidates(detail.object.object_type,row?.property_metadata,
+      arrayIndex.value.trim()===""?null:Number(arrayIndex.value));
+    typeCandidates.textContent=candidates.length
+      ? "Niagara PointLearn.toTypes: "+candidates.map(item=>item.label).join(" · ")
+      : "Niagara PointLearn.toTypes: для выбранного ASN/Array Index типовые кандидаты не предлагаются.";
+  };
+  refreshTypeCandidates();
+  field("Niagara PointLearn.toTypes","",typeCandidates);
   const scalar=document.createElement("select");
   scalar.required=true;
   for(const [value,label] of [["","Select scalar type"],["bool","Boolean"],["i32","Int32"],["i64","Int64"],
@@ -477,7 +489,9 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows) {
     const row=successful.find(item=>item.property_id===Number(propertySelect.value));
     pointName.value=String(row?.property_metadata?.name||("BACnet "+propertySelect.value));
     arrayIndex.value="";
+    refreshTypeCandidates();
   });
+  arrayIndex.addEventListener("input",refreshTypeCandidates);
   const submit=document.createElement("button");
   submit.type="submit";submit.className="discovery-action";
   submit.textContent="Import Point into Station";
@@ -502,6 +516,59 @@ export function bacnetLearnPrimaryValuePropertyId(objectType) {
     case 29: return 208;
     default: return 85;
   }
+}
+export function bacnetLearnTypeCandidates(objectType,propertyMetadata,arrayIndex=null) {
+  const objectTypeId=Number(objectType);
+  const asnType=Number(propertyMetadata?.asn_type);
+  const propertyType=String(propertyMetadata?.type||"");
+  const writableFirst=[1,4,14].includes(objectTypeId);
+  const candidates=[];
+  const add=(kind,writable)=>{
+    const suffix=writable?"Writable":"Point";
+    const names={
+      numeric:{type:"BNumeric"+suffix,label:"Numeric "+(writable?"Writable":"Point"),scalarHint:
+        ({2:"u32",3:"i32",4:"f32",5:"f64"})[asnType]||null},
+      boolean:{type:"BBoolean"+suffix,label:"Boolean "+(writable?"Writable":"Point"),scalarHint:"bool"},
+      enum:{type:"BEnum"+suffix,label:"Enum "+(writable?"Writable":"Point"),scalarHint:"i32"},
+      string:{type:"BString"+suffix,label:"String "+(writable?"Writable":"Point"),scalarHint:"string"}
+    };
+    candidates.push(names[kind]);
+  };
+  const pair=(kind,writableOrder)=>{
+    if(writableOrder){add(kind,true);add(kind,false);}
+    else {add(kind,false);add(kind,true);}
+  };
+  const numeric=order=>pair("numeric",order);
+  const boolean=order=>pair("boolean",order);
+  const enumeration=order=>pair("enum",order);
+  if(asnType===0 || asnType===-1 || asnType===-3) return [];
+  if(asnType===-2) {
+    if(!Number.isInteger(arrayIndex)||arrayIndex<=0) return [];
+    if(objectTypeId===1||objectTypeId===2) {
+      numeric(true);boolean(true);enumeration(true);
+    } else if(objectTypeId===4||objectTypeId===5) {
+      boolean(true);enumeration(true);numeric(true);
+    } else if(objectTypeId===14||objectTypeId===19) {
+      enumeration(true);numeric(true);boolean(true);
+    } else {
+      numeric(false);boolean(false);enumeration(false);
+    }
+    return candidates;
+  }
+  switch(asnType) {
+    case 1: boolean(writableFirst); break;
+    case 2:
+    case 3: enumeration(writableFirst);boolean(writableFirst);break;
+    case 4:
+    case 5: numeric(writableFirst);break;
+    case 9:
+      if(propertyType==="bacnet:BacnetBinaryPv") boolean(writableFirst);
+      enumeration(writableFirst);
+      break;
+    default: break;
+  }
+  pair("string",false);
+  return candidates;
 }
 export function bacnetLearnExistingPoint(existingPoints,object,propertyId,arrayIndex=null) {
   return (Array.isArray(existingPoints)?existingPoints:[]).find(point=>

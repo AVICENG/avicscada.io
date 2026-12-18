@@ -106,3 +106,7 @@ AVIC должен сохранять различие между fallback при
 ## Уточнение по BACnet Property Identifier 8
 
 Важная терминологическая проверка: property ID 8 — это стандартный BACnet `ALL`, а не `Property_List`. `Property_List` имеет ID 371. Niagara отправляет RPM с `ALL` (8); если устройство возвращает результат с property ID 8 (обычно error result для `ALL`), Niagara повторяет required-property reads индивидуально. Тот же признак уже заложен в C Worker: `rpm_all_saw_all` отмечает именно ответ по `PROP_ALL`, а общий RPM результат не принимается при этом признаке; C worker ставит его независимо от status этого результата. AVIC Rust contract теперь использует имя `BACNET_PROPERTY_ALL`, чтобы не смешивать эти два свойства.
+
+### Niagara PointLearn.toTypes parity
+
+The Workbench now exposes the exact Niagara PointLearn.toTypes() candidate sequence from bacnet-wb.jar. The mapping uses the discovered property's ASN type and Niagara property type, the BACnet object type, and the selected positive array element index. It preserves Niagara's candidate order (writable-first for object types 1/4/14, point-first otherwise), the special BinaryPv enum-to-Boolean candidates, ARRAY-specific object-type ordering, and the early exits for NULL, constructed data, LIST, and ARRAY nodes without a positive element index. These are type suggestions only: AVIC still requires explicit scalar, dimension, and unit selection and does not silently enable BACnet writes merely because Niagara lists a writable candidate.

@@ -130,6 +130,38 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     });
     assert.deepEqual(primaryValueProperties, [112,36,42,17,92,125,141,141,141,208,85],
       "Workbench Learn table must use Niagara's object-type-specific primary property IDs");
+    const niagaraTypeCandidates = await page.evaluate(async () => {
+      const module = await import("/engineering-tree/tree.js");
+      const labels = (objectType,asnType,type="",index=null) =>
+        module.bacnetLearnTypeCandidates(objectType,{asn_type:asnType,type},index)
+          .map(item=>item.type);
+      return {
+        boolean:labels(0,1),
+        unsigned:labels(0,2),
+        binaryEnum:labels(4,9,"bacnet:BacnetBinaryPv"),
+        arrayOutput:labels(1,-2,"",3),
+        arrayAnalogValue:labels(2,-2,"",3),
+        arrayBinaryOutput:labels(4,-2,"",3),
+        arrayLoop:labels(14,-2,"",3),
+        arrayReadOnly:labels(0,-2,"",3),
+        arrayWithoutElement:labels(0,-2,"",null),
+        constructed:labels(0,-1),
+        list:labels(0,-3),
+      };
+    });
+    assert.deepEqual(niagaraTypeCandidates, {
+      boolean:["BBooleanPoint","BBooleanWritable","BStringPoint","BStringWritable"],
+      unsigned:["BEnumPoint","BEnumWritable","BBooleanPoint","BBooleanWritable","BStringPoint","BStringWritable"],
+      binaryEnum:["BBooleanWritable","BBooleanPoint","BEnumWritable","BEnumPoint","BStringPoint","BStringWritable"],
+      arrayOutput:["BNumericWritable","BNumericPoint","BBooleanWritable","BBooleanPoint","BEnumWritable","BEnumPoint"],
+      arrayAnalogValue:["BNumericWritable","BNumericPoint","BBooleanWritable","BBooleanPoint","BEnumWritable","BEnumPoint"],
+      arrayBinaryOutput:["BBooleanWritable","BBooleanPoint","BEnumWritable","BEnumPoint","BNumericWritable","BNumericPoint"],
+      arrayLoop:["BEnumWritable","BEnumPoint","BNumericWritable","BNumericPoint","BBooleanWritable","BBooleanPoint"],
+      arrayReadOnly:["BNumericPoint","BNumericWritable","BBooleanPoint","BBooleanWritable","BEnumPoint","BEnumWritable"],
+      arrayWithoutElement:[],
+      constructed:[],
+      list:[],
+    },"Workbench must reproduce Niagara PointLearn.toTypes candidate order and early exits");
     const existingPointMatches = await page.evaluate(async () => {
       const module = await import("/engineering-tree/tree.js");
       const existing = [
