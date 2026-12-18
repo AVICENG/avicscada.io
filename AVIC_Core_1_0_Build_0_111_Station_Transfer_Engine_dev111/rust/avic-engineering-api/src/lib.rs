@@ -4574,10 +4574,10 @@ mod tests {
                 "status": "success"
             }]
         });
-        assert_eq!(
+        assert!(matches!(
             validate_bacnet_import_property(&candidate, &no_value_type, None),
             Err(ApiError::Unavailable)
-        );
+        ));
 
         let missing_property = serde_json::json!({
             "object_type": 0,
