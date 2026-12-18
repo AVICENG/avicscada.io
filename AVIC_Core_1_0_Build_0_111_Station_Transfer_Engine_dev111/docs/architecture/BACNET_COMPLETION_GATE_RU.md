@@ -80,3 +80,16 @@ Do not publish a completion percentage from code presence, manager descriptors o
 ### Последний CI-разбор — 2026-12-16
 
 На HEAD `ba77b389695ec1769698457d36e7ad727b62dd7e` Linux/Windows Rust jobs и BACnet/IP integration jobs остановились на ошибке компиляции `E0573` в `transactional_engineering_store.rs:83`: поле `bacnet_proxy: None` ошибочно попало в объявление `PhysicalPointCandidate` как поле-типа. Поле удалено из объявления; реальные `Point` fixtures сохраняют `bacnet_proxy: None`. На том же HEAD нативные BACnet/IP C tests прошли 9/9, BACnet MS/TP foundation прошёл Linux и Windows, Architecture Gate, Rust-only Release Guard, Worker Data Plane SDK и HTML5 Engineering Tree прошли. После исправления требуется новый подтверждённый CI на актуальном HEAD; предыдущие compile failures не считать устранёнными до повторного прогона.
+
+### Обновление 2026-12-18 — Niagara Point Learn и постраничная агрегация
+
+Проверка выполнена по bacnet-rt.jar, bacnet-wb.jar, bacnet-ux.jar из niagara.zip, включая bytecode BBacnetDiscoverJob, BBacnetDiscoverPointsJob, PointLearn.toTypes(), PointLearn.isExisting() и BacnetDiscoveryUtil.
+
+- Rust Learn aggregation строго сравнивает на всех страницах только device capabilities: RPM support, segmentation transmit support, remote/local/negotiated max APDU.
+- rpm_initial_group_size, rpm_plan_mode, object_name_strategy, learn_properties_strategy считаются page-local planning metadata. При различиях aggregate получает mixed; переход обратно к стратегии первой страницы не сбрасывает mixed.
+- Регрессионный тест покрывает последовательность rpm_single_unsegmented → rpm_apdu_groups → rpm_single_unsegmented, изменение initial group size и отказ при изменении negotiated APDU.
+- BACnet simulator E2E применяет то же правило агрегации, а не сравнивает page-local metadata как характеристики устройства. Fixture содержит короткие имена, длинные имена и короткие имена на последующих страницах; длинные Description сохранены для проверки Host response backoff.
+- HTML Point Learn применяет Niagara PropertyInfo.facetControl: no → без point facets, units → только units, остальные допустимые значения → все доступные facets. priPV остаётся отдельной manager-функцией и не смешивается с обычными point facets.
+- Facet-значения теперь видны на строках свойств Learn. Их полное сохранение в canonical Station Point и Niagara-equivalent engineering-unit mapping остаются отдельной задачей; отображение facet-данных не считается завершённой записью facets в Station Model.
+
+Изменения находятся в PR #271. Commit 1856391f4448e0bc1d42231cdf6ad2feec35a103 — последний снимок этой записи; обязательный CI на нём ещё выполняется. Не повышать статус BACnet до simulator PASS на exact HEAD.
