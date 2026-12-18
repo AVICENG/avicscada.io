@@ -1612,7 +1612,7 @@ where
         let (page, page_size) = request_bacnet_learn_page_with_backoff_from(
             offset,
             preferred_page_size,
-            |page_offset, limit| request_page(page_offset, limit),
+            &mut request_page,
         )?;
         preferred_page_size = page_size;
         let page_worker_id = page
@@ -1744,16 +1744,6 @@ fn merge_bacnet_learn_page_metadata(
         }
     }
     Ok(())
-}
-
-fn request_bacnet_learn_page_with_backoff<F>(
-    offset: u64,
-    request_page: F,
-) -> Result<(serde_json::Value, u64), ApiError>
-where
-    F: FnMut(u64, u64) -> Result<serde_json::Value, ApiError>,
-{
-    request_bacnet_learn_page_with_backoff_from(offset, INITIAL_LEARN_PAGE_SIZE, request_page)
 }
 
 fn request_bacnet_learn_page_with_backoff_from<F>(
@@ -6532,7 +6522,7 @@ mod tests {
         let mut requested_cursors = Vec::new();
         let request_offset = 80u64;
         let (page, successful_limit) =
-            request_bacnet_learn_page_with_backoff(request_offset, |offset, limit| {
+            request_bacnet_learn_page_with_backoff_from(request_offset, INITIAL_LEARN_PAGE_SIZE, |offset, limit| {
                 requested_cursors.push((offset, limit));
                 if limit > 5 {
                     Err(ApiError::LearnPageTooLarge)
@@ -6558,7 +6548,7 @@ mod tests {
     #[test]
     fn bacnet_learn_page_does_not_retry_other_errors_or_after_single_object() {
         let mut attempts = Vec::new();
-        let result = request_bacnet_learn_page_with_backoff(0, |_, limit| {
+        let result = request_bacnet_learn_page_with_backoff_from(0, INITIAL_LEARN_PAGE_SIZE, |_, limit| {
             attempts.push(limit);
             Err(ApiError::Unavailable)
         });
@@ -6566,7 +6556,7 @@ mod tests {
         assert_eq!(attempts, vec![40]);
 
         let mut attempts = Vec::new();
-        let result = request_bacnet_learn_page_with_backoff(0, |_, limit| {
+        let result = request_bacnet_learn_page_with_backoff_from(0, INITIAL_LEARN_PAGE_SIZE, |_, limit| {
             attempts.push(limit);
             Err(ApiError::LearnPageTooLarge)
         });
