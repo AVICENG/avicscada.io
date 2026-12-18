@@ -816,7 +816,9 @@ mod tests {
                 id: "station-a".into(),
                 name: "Main Station".into(),
                 revision: 1,
-                networks: vec![Network {
+
+                schedules: vec![],
+                calendars: vec![],                networks: vec![Network {
                     id: "network-a".into(),
                     name: "Building LAN".into(),
                     revision: 1,
