@@ -402,9 +402,9 @@ async function importSelectedBacnetPointsFromManager(managerNode,entry,rows,noti
   setStatus("BACnet Point Manager · пакетно добавлено в Station: "+String(result.point_ids?.length||points.length),true);
 }
 function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows) {
-  const successful=resultRows.filter(row=>row.status==="success"
-    && Number.isInteger(row.property_id));
-  if(successful.length===0) return;
+  const discoverableProperties=resultRows.filter(row=>Number.isInteger(row.property_id)
+    && row.property_metadata);
+  if(discoverableProperties.length===0) return;
   const title=document.createElement("h3");
   title.className="section-title";
   title.textContent="Point Manager · Add selected points";
@@ -431,13 +431,13 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows) {
     ?bacnetResultValue(objectNameRow).trim():"";
   const baseObjectName=objectName||String(detail.object.object_type)+":"+String(detail.object.object_instance);
   const candidates=[];
-  for(const property of successful) {
+  for(const property of discoverableProperties) {
     const metadata=property.property_metadata||{};
     const arrayIndexOptions=metadata.is_array===true
       ?(arrayResult&&arrayResult.object.object_type===detail.object.object_type
           && arrayResult.object.object_instance===detail.object.object_instance
           && arrayResult.propertyId===property.property_id
-          ?(arrayResult.result.worker?.result?.elements||[]).filter(item=>item.status==="success").map(item=>item.array_index)
+          ?(arrayResult.result.worker?.result?.elements||[]).filter(item=>Number.isInteger(item.array_index)).map(item=>item.array_index)
           :[])
       :[null];
     for(const arrayIndex of arrayIndexOptions) {
@@ -456,7 +456,7 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows) {
   if(candidates.length===0) {
     const empty=document.createElement("p");
     empty.className="notice";
-    empty.textContent="Нет доступных кандидатов Niagara PointLearn. Для ARRAY сначала выполните Expand и дождитесь чтения элементов.";
+    empty.textContent="Нет доступных кандидатов Niagara PointLearn. Для ARRAY сначала выполните Expand и получите список элементов.";
     host.append(empty);
     return;
   }
