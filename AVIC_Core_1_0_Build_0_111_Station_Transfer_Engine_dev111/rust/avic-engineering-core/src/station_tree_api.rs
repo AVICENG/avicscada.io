@@ -818,7 +818,8 @@ mod tests {
                 revision: 1,
 
                 schedules: vec![],
-                calendars: vec![],                networks: vec![Network {
+                calendars: vec![],
+                networks: vec![Network {
                     id: "network-a".into(),
                     name: "Building LAN".into(),
                     revision: 1,
