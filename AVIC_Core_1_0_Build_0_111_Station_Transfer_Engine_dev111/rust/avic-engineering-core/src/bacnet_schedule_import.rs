@@ -1,0 +1,389 @@
+//! Native Rust model for Niagara-compatible BACnet Schedule/Calendar import.
+//!
+//! The C Worker decodes BACnet ASN.1 into a typed JSON envelope. This module
+//! validates and normalizes that envelope into immutable engineering values;
+//! it performs no protocol I/O and grants no write authority.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const MAX_CALENDAR_ENTRIES: usize = 512;
+pub const BACNET_WILDCARD: u8 = 255;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetDate {
+    pub year: u8,
+    pub month: u8,
+    pub day: u8,
+    pub weekday: u8,
+}
+
+impl BacnetDate {
+    /// BACnetDate permits wildcard and pattern values in addition to
+    /// Gregorian values: month 13/14, day 32/33/34, weekday 1..=7.
+    pub fn is_valid(&self) -> bool {
+        (self.year <= 254 || self.year == BACNET_WILDCARD)
+            && (matches!(self.month, 1..=14) || self.month == BACNET_WILDCARD)
+            && (matches!(self.day, 1..=34) || self.day == BACNET_WILDCARD)
+            && (matches!(self.weekday, 1..=7) || self.weekday == BACNET_WILDCARD)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum BacnetCalendarEntry {
+    Date(BacnetDate),
+    DateRange { start: BacnetDate, end: BacnetDate },
+    WeekNDay {
+        month: u8,
+        week_of_month: u8,
+        day_of_week: u8,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalendarEntryError {
+    WrongEnvelope,
+    MissingValue,
+    UnknownChoice,
+    InvalidDate,
+    InvalidWeekNDay,
+    TooManyEntries,
+    InvalidCalendarIdentity,
+    DuplicateCalendarIdentity,
+    CandidateNotMatchable,
+}
+
+impl BacnetCalendarEntry {
+    /// Decode the exact value_codec.c representation:
+    /// { value_type: "calendar_entry", value: { kind, value } }.
+    /// The Niagara choices are Date, DateRange, and WeekNDay only.
+    pub fn from_worker_typed_value(value: &Value) -> Result<Self, CalendarEntryError> {
+        if value.get("value_type").and_then(Value::as_str) != Some("calendar_entry") {
+            return Err(CalendarEntryError::WrongEnvelope);
+        }
+        let choice = value.get("value").ok_or(CalendarEntryError::MissingValue)?;
+        let kind = choice
+            .get("kind")
+            .and_then(Value::as_str)
+            .ok_or(CalendarEntryError::UnknownChoice)?;
+        let payload = choice
+            .get("value")
+            .ok_or(CalendarEntryError::MissingValue)?;
+        let date = |value: &Value| -> Result<BacnetDate, CalendarEntryError> {
+            let parsed: BacnetDate = serde_json::from_value(value.clone())
+                .map_err(|_| CalendarEntryError::InvalidDate)?;
+            if parsed.is_valid() {
+                Ok(parsed)
+            } else {
+                Err(CalendarEntryError::InvalidDate)
+            }
+        };
+        match kind {
+            "date" => Ok(Self::Date(date(payload)?)),
+            "date_range" => {
+                let start = date(payload.get("start").ok_or(CalendarEntryError::MissingValue)?)?;
+                let end = date(payload.get("end").ok_or(CalendarEntryError::MissingValue)?)?;
+                Ok(Self::DateRange { start, end })
+            }
+            "week_n_day" => {
+                let month = payload.get("month").and_then(Value::as_u64)
+                    .and_then(|v| u8::try_from(v).ok()).ok_or(CalendarEntryError::InvalidWeekNDay)?;
+                let week_of_month = payload.get("week_of_month").and_then(Value::as_u64)
+                    .and_then(|v| u8::try_from(v).ok()).ok_or(CalendarEntryError::InvalidWeekNDay)?;
+                let day_of_week = payload.get("day_of_week").and_then(Value::as_u64)
+                    .and_then(|v| u8::try_from(v).ok()).ok_or(CalendarEntryError::InvalidWeekNDay)?;
+                if !(matches!(month, 1..=14) || month == BACNET_WILDCARD)
+                    || !(matches!(week_of_month, 1..=6) || week_of_month == BACNET_WILDCARD)
+                    || !(matches!(day_of_week, 1..=7) || day_of_week == BACNET_WILDCARD)
+                {
+                    return Err(CalendarEntryError::InvalidWeekNDay);
+                }
+                Ok(Self::WeekNDay { month, week_of_month, day_of_week })
+            }
+            _ => Err(CalendarEntryError::UnknownChoice),
+        }
+    }
+
+    /// Convert to the C Worker codec's canonical payload for later
+    /// serialization. Actual BACnet writes remain gated by the Supervisor.
+    pub fn to_worker_value(&self) -> Value {
+        match self {
+            Self::Date(date) => serde_json::json!({
+                "kind": "date",
+                "value": date
+            }),
+            Self::DateRange { start, end } => serde_json::json!({
+                "kind": "date_range",
+                "value": { "start": start, "end": end }
+            }),
+            Self::WeekNDay { month, week_of_month, day_of_week } => serde_json::json!({
+                "kind": "week_n_day",
+                "value": {
+                    "month": month,
+                    "week_of_month": week_of_month,
+                    "day_of_week": day_of_week
+                }
+            }),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetScheduleComponentKind {
+    BooleanSchedule,
+    NumericSchedule,
+    EnumSchedule,
+    StringSchedule,
+    Calendar,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetScheduleImportBinding {
+    pub device_instance: u32,
+    pub object_type: u32,
+    pub object_instance: u32,
+}
+
+impl BacnetScheduleImportBinding {
+    pub fn is_valid(&self) -> bool {
+        self.device_instance <= 4_194_302
+            && matches!(self.object_type, 6 | 17)
+            && self.object_instance <= 4_194_302
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetCalendarImportCandidate {
+    pub binding: BacnetScheduleImportBinding,
+    pub object_name: String,
+    pub description: Option<String>,
+    pub entries: Vec<BacnetCalendarEntry>,
+}
+
+impl BacnetCalendarImportCandidate {
+    pub fn validate(&self) -> Result<(), CalendarEntryError> {
+        if !self.binding.is_valid() || self.binding.object_type != 6 {
+            return Err(CalendarEntryError::InvalidCalendarIdentity);
+        }
+        if self.object_name.trim().is_empty() || self.object_name.len() > 256 {
+            return Err(CalendarEntryError::InvalidCalendarIdentity);
+        }
+        if self.entries.len() > MAX_CALENDAR_ENTRIES {
+            return Err(CalendarEntryError::TooManyEntries);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetScheduleImportRecord {
+    pub id: String,
+    pub binding: BacnetScheduleImportBinding,
+    pub component_kind: BacnetScheduleComponentKind,
+    pub name: String,
+    pub description: Option<String>,
+    #[serde(default)]
+    pub calendar_entries: Vec<BacnetCalendarEntry>,
+}
+
+impl BacnetScheduleImportRecord {
+    pub fn validate(&self) -> Result<(), CalendarEntryError> {
+        if self.id.trim().is_empty()
+            || self.id.len() > 128
+            || self.name.trim().is_empty()
+            || self.name.len() > 256
+            || !self.binding.is_valid()
+        {
+            return Err(CalendarEntryError::InvalidCalendarIdentity);
+        }
+        match (self.binding.object_type, self.component_kind) {
+            (6, BacnetScheduleComponentKind::Calendar) => {
+                if self.calendar_entries.len() > MAX_CALENDAR_ENTRIES {
+                    return Err(CalendarEntryError::TooManyEntries);
+                }
+            }
+            (17, BacnetScheduleComponentKind::Calendar) | (6, _) | (17, _) => {
+                return Err(CalendarEntryError::CandidateNotMatchable)
+            }
+            _ => return Err(CalendarEntryError::CandidateNotMatchable),
+        }
+        Ok(())
+    }
+}
+
+/// Niagara BBacnetScheduleImportManager$Learn.isExisting(): an existing
+/// extension matches by BACnet ObjectIdentifier, not display name.
+pub fn schedule_import_is_existing(
+    candidate: &BacnetScheduleImportBinding,
+    existing: &[BacnetScheduleImportBinding],
+) -> bool {
+    existing.iter().any(|item| item == candidate)
+}
+
+/// Niagara isMatchable(): the target component must have the discovered
+/// Schedule/Calendar component type. Calendar is not interchangeable with
+/// a Boolean/Numeric/Enum/String Schedule.
+pub fn schedule_import_is_matchable(
+    object_type: u32,
+    component_kind: BacnetScheduleComponentKind,
+) -> bool {
+    matches!(
+        (object_type, component_kind),
+        (6, BacnetScheduleComponentKind::Calendar)
+            | (17, BacnetScheduleComponentKind::BooleanSchedule)
+            | (17, BacnetScheduleComponentKind::NumericSchedule)
+            | (17, BacnetScheduleComponentKind::EnumSchedule)
+            | (17, BacnetScheduleComponentKind::StringSchedule)
+    )
+}
+
+/// Niagara Learn row names are SlotPath-escaped after replacing slash with
+/// dot. Keep this deterministic and independent of a UI renderer.
+pub fn schedule_import_row_name(object_name: &str, object_instance: u32) -> String {
+    let source = if object_name.trim().is_empty() {
+        format!("calendar-{object_instance}")
+    } else {
+        object_name.replace('/', ".")
+    };
+    let mut escaped = String::with_capacity(source.len());
+    for ch in source.chars() {
+        if matches!(ch, '.' | '[' | ']' | ':' | '\\' | ' ') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn date(year: u8, month: u8, day: u8, weekday: u8) -> BacnetDate {
+        BacnetDate { year, month, day, weekday }
+    }
+
+    #[test]
+    fn decodes_the_three_niagara_calendar_entry_choices() {
+        let single = serde_json::json!({
+            "value_type": "calendar_entry",
+            "value": { "kind": "date", "value": {
+                "year": 126, "month": 12, "day": 18, "weekday": 5
+            }}
+        });
+        assert_eq!(
+            BacnetCalendarEntry::from_worker_typed_value(&single),
+            Ok(BacnetCalendarEntry::Date(date(126, 12, 18, 5)))
+        );
+
+        let range = serde_json::json!({
+            "value_type": "calendar_entry",
+            "value": { "kind": "date_range", "value": {
+                "start": {"year":126,"month":1,"day":1,"weekday":1},
+                "end": {"year":126,"month":12,"day":31,"weekday":4}
+            }}
+        });
+        assert_eq!(
+            BacnetCalendarEntry::from_worker_typed_value(&range),
+            Ok(BacnetCalendarEntry::DateRange {
+                start: date(126, 1, 1, 1),
+                end: date(126, 12, 31, 4)
+            })
+        );
+
+        let week = serde_json::json!({
+            "value_type": "calendar_entry",
+            "value": { "kind": "week_n_day", "value": {
+                "month": 255, "week_of_month": 6, "day_of_week": 1
+            }}
+        });
+        assert_eq!(
+            BacnetCalendarEntry::from_worker_typed_value(&week),
+            Ok(BacnetCalendarEntry::WeekNDay {
+                month: 255, week_of_month: 6, day_of_week: 1
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_choices_and_out_of_range_bacnet_date_fields() {
+        let invalid = serde_json::json!({
+            "value_type": "calendar_entry",
+            "value": { "kind": "date", "value": {
+                "year": 126, "month": 15, "day": 18, "weekday": 5
+            }}
+        });
+        assert_eq!(
+            BacnetCalendarEntry::from_worker_typed_value(&invalid),
+            Err(CalendarEntryError::InvalidDate)
+        );
+        let unknown = serde_json::json!({
+            "value_type": "calendar_entry",
+            "value": { "kind": "date_time", "value": {} }
+        });
+        assert_eq!(
+            BacnetCalendarEntry::from_worker_typed_value(&unknown),
+            Err(CalendarEntryError::UnknownChoice)
+        );
+    }
+
+    #[test]
+    fn round_trips_each_calendar_choice_through_worker_value_shape() {
+        let entries = [
+            BacnetCalendarEntry::Date(date(126, 255, 33, 255)),
+            BacnetCalendarEntry::DateRange {
+                start: date(126, 1, 1, 1),
+                end: date(126, 12, 31, 7),
+            },
+            BacnetCalendarEntry::WeekNDay {
+                month: 13,
+                week_of_month: 6,
+                day_of_week: 7,
+            },
+        ];
+        for entry in entries {
+            let envelope = serde_json::json!({
+                "value_type": "calendar_entry",
+                "value": entry.to_worker_value()
+            });
+            assert_eq!(BacnetCalendarEntry::from_worker_typed_value(&envelope), Ok(entry));
+        }
+    }
+
+    #[test]
+    fn calendar_import_matches_by_object_identifier_not_name() {
+        let binding = BacnetScheduleImportBinding {
+            device_instance: 10,
+            object_type: 6,
+            object_instance: 3,
+        };
+        let same_identity = binding.clone();
+        let other_name_is_irrelevant = vec![same_identity];
+        assert!(schedule_import_is_existing(&binding, &other_name_is_irrelevant));
+        assert!(schedule_import_is_matchable(6, BacnetScheduleComponentKind::Calendar));
+        assert!(!schedule_import_is_matchable(6, BacnetScheduleComponentKind::BooleanSchedule));
+        assert!(!schedule_import_is_matchable(17, BacnetScheduleComponentKind::Calendar));
+    }
+
+    #[test]
+    fn calendar_candidate_enforces_niagara_calendar_identity_and_entry_bound() {
+        let candidate = BacnetCalendarImportCandidate {
+            binding: BacnetScheduleImportBinding {
+                device_instance: 10,
+                object_type: 6,
+                object_instance: 3,
+            },
+            object_name: "Holiday/Calendar".into(),
+            description: Some("Plant holidays".into()),
+            entries: vec![BacnetCalendarEntry::Date(date(126, 12, 25, 5))],
+        };
+        assert_eq!(candidate.validate(), Ok(()));
+        assert_eq!(schedule_import_row_name(&candidate.object_name, 3), "Holiday/.Calendar");
+    }
+}
