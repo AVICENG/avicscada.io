@@ -4694,6 +4694,41 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_schedule_import_request_is_revision_fenced_and_strict() {
+        let request: BacnetScheduleImportCommand = serde_json::from_value(serde_json::json!({
+            "transaction_id": "generation-2",
+            "expected_generation": "generation-1",
+            "expected_application_revision": 3,
+            "expected_document_revision": 8,
+            "expected_station_revision": 5,
+            "device_id": "device-1",
+            "schedule_id": "bacnet.schedule.1001.7",
+            "schedule_name": "Occupied Schedule",
+            "device_instance": 1001,
+            "object_instance": 7
+        }))
+        .expect("Schedule import request");
+        assert_eq!(request.device_instance, 1001);
+        assert_eq!(request.object_instance, 7);
+        assert_eq!(request.expected_generation, "generation-1");
+        assert!(serde_json::from_value::<BacnetScheduleImportCommand>(
+            serde_json::json!({
+                "transaction_id": "generation-2",
+                "expected_generation": "generation-1",
+                "expected_application_revision": 3,
+                "expected_document_revision": 8,
+                "expected_station_revision": 5,
+                "device_id": "device-1",
+                "schedule_id": "bacnet.schedule.1001.7",
+                "schedule_name": "Occupied Schedule",
+                "device_instance": 1001,
+                "object_instance": 7,
+                "force_overwrite": true
+            })
+        ).is_err());
+    }
+
+    #[test]
     fn bacnet_schedule_details_request_requires_bounded_exception_page() {
         let request: BacnetScheduleDetailsCommand = serde_json::from_value(serde_json::json!({
             "device_instance": 123,
