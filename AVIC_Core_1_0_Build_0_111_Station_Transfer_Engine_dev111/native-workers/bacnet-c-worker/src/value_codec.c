@@ -299,6 +299,19 @@ json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_leng
                 "instance", (int)object->instance);
             return typed_value("object_identifier", value, raw, raw_length);
         }
+        case BACNET_APPLICATION_TAG_DEVICE_OBJECT_PROPERTY_REFERENCE: {
+            const BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE *reference =
+                &decoded.type.Device_Object_Property_Reference;
+            json_t *value = json_pack("{s:i,s:i,s:i,s:I,s:i,s:I}",
+                "object_type", (int)reference->objectIdentifier.type,
+                "object_instance", (int)reference->objectIdentifier.instance,
+                "property_id", (int)reference->propertyIdentifier,
+                "array_index", (json_int_t)reference->arrayIndex,
+                "device_object_type", (int)reference->deviceIdentifier.type,
+                "device_instance", (json_int_t)reference->deviceIdentifier.instance);
+            return typed_value("device_object_property_reference",
+                value, raw, raw_length);
+        }
         case BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE:
         case BACNET_APPLICATION_TAG_SPECIAL_EVENT:
         case BACNET_APPLICATION_TAG_CALENDAR_ENTRY: {
