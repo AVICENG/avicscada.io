@@ -899,6 +899,7 @@ mod tests {
                         bacnet_proxy: None,
                     },
                 ],
+                bacnet_schedules: vec![],
             }],
             discovery_inbox: vec![DiscoveryObservation {
                 id: "observation-a".into(),
