@@ -489,6 +489,7 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows,branc
     return wrap;
   };
   const existingPoints=entry.result.worker?.result?.existing_points||[];
+  addBacnetExistingPointManagerTable(managerNode,host,entry);
   const learnPayload=entry.result.worker?.result||{};
   const objectNameRow=(learnPayload.object_names||[]).find(item=>
     item.object?.object_type===detail.object.object_type
@@ -716,6 +717,106 @@ export function bacnetLearnExistingPoint(existingPoints,object,propertyId,arrayI
     && Number(point.property_id)===Number(propertyId)
     && (point.array_index??null)===(arrayIndex??null)
   )||null;
+}
+const BACNET_POINT_MANAGER_COLUMNS=[
+  {id:"path",label:"Path",visible:false},
+  {id:"name",label:"Name",visible:true},
+  {id:"type",label:"Type",visible:false},
+  {id:"out",label:"Out",visible:true},
+  {id:"enabled",label:"Enabled",visible:false},
+  {id:"object_id",label:"Object ID",visible:true},
+  {id:"property_id",label:"Property",visible:true},
+  {id:"array_index",label:"Index",visible:true},
+  {id:"tuning_policy",label:"Tuning Policy",visible:false},
+  {id:"data_type",label:"Data Type",visible:false},
+  {id:"read_status",label:"Read Status",visible:true},
+  {id:"write_status",label:"Write Status",visible:true},
+  {id:"device_facets",label:"Device Facets",visible:false},
+  {id:"facets",label:"Facets",visible:false},
+  {id:"conversion",label:"Conversion",visible:false},
+  {id:"read_value",label:"Read Value",visible:false},
+  {id:"write_value",label:"Write Value",visible:false},
+  {id:"fault_cause",label:"Fault Cause",visible:false}
+];
+function addBacnetExistingPointManagerTable(managerNode,host,entry) {
+  const points=entry.result.worker?.result?.existing_points||[];
+  const title=document.createElement("h3");title.className="section-title";
+  title.textContent="Niagara Point Manager · Station points";host.append(title);
+  const note=document.createElement("p");note.className="notice";
+  note.textContent="18 колонок Niagara Point Manager. Поля, которых пока нет в канонической Station-модели, явно отмечены как Not modeled; значения чтения берутся только из Runtime snapshot.";
+  host.append(note);
+  const visibility=new Map(BACNET_POINT_MANAGER_COLUMNS.map(column=>[column.id,column.visible]));
+  const chooser=document.createElement("div");chooser.className="manager-selection-toolbar";
+  const chooserLabel=document.createElement("span");chooserLabel.textContent="Columns:";
+  chooser.append(chooserLabel);
+  const wrap=document.createElement("div");wrap.className="bacnet-point-manager-grid";
+  const table=document.createElement("table");table.className="driver-detail-table";
+  const thead=document.createElement("thead"),head=document.createElement("tr");
+  const iconHead=document.createElement("th");iconHead.textContent="";head.append(iconHead);
+  for(const column of BACNET_POINT_MANAGER_COLUMNS) {
+    const th=document.createElement("th");th.textContent=column.label;th.hidden=!column.visible;
+    th.dataset.column=column.id;head.append(th);
+    const label=document.createElement("label");label.className="manager-column-toggle";
+    const checkbox=document.createElement("input");checkbox.type="checkbox";
+    checkbox.checked=column.visible;checkbox.addEventListener("change",()=>{
+      visibility.set(column.id,checkbox.checked);
+      table.querySelectorAll('[data-column="'+column.id+'"]').forEach(cell=>{cell.hidden=!checkbox.checked;});
+    });
+    label.append(checkbox,document.createTextNode(column.label));chooser.append(label);
+  }
+  thead.append(head);table.append(thead);
+  const body=document.createElement("tbody");
+  const runtimeKey=entry.context.appId+"::"+entry.context.stationId;
+  const runtime=state.runtimeByStation.get(runtimeKey);
+  const scalarLabel=value=>({
+    bool:"Boolean",i32:"Int32",i64:"Int64",u32:"UInt32",u64:"UInt64",f32:"Float32",f64:"Float64",string:"String"
+  })[String(value||"")]||String(value||"—");
+  const runtimeValue=point=>{
+    const sample=runtime?.points?.find(item=>item.point_id===point.point_id)?.value;
+    return sample?.value??sample??null;
+  };
+  if(points.length===0) {
+    const row=document.createElement("tr"),cell=document.createElement("td");
+    cell.colSpan=19;cell.textContent="Для этого BACnet Device в Station пока нет импортированных точек.";
+    row.append(cell);body.append(row);
+  }
+  for(const point of points) {
+    const value=runtimeValue(point);
+    const sample=runtime?.points?.find(item=>item.point_id===point.point_id)?.value;
+    const quality=sample?.quality||"unsubscribed";
+    const scalar=scalarLabel(point.point_scalar);
+    const dimension=String(point.point_dimension||"—");
+    const unit=String(point.unit_code||"—");
+    const cells={
+      path:point.path||"—",
+      name:point.name||point.point_id,
+      type:scalar+" Point",
+      out:value===null||value===undefined?"—":String(value),
+      enabled:"Not modeled",
+      object_id:String(point.object_type)+":"+String(point.object_instance),
+      property_id:String(point.property_id),
+      array_index:point.array_index===null||point.array_index===undefined?"—":String(point.array_index),
+      tuning_policy:"Not modeled",
+      data_type:scalar,
+      read_status:String(quality),
+      write_status:point.access==="read_write"?"write capability not enabled":"readonly",
+      device_facets:"Not stored",
+      facets:dimension+" · "+unit,
+      conversion:"Not modeled",
+      read_value:value===null||value===undefined?"—":String(value),
+      write_value:"WRITE_DISABLED",
+      fault_cause:quality==="ok"||quality==="good"?"—":String(quality)
+    };
+    const row=document.createElement("tr");
+    const icon=document.createElement("td");icon.textContent="●";icon.title="BACnet Station point";row.append(icon);
+    for(const column of BACNET_POINT_MANAGER_COLUMNS) {
+      const cell=document.createElement("td");cell.dataset.column=column.id;
+      cell.textContent=String(cells[column.id]??"—");cell.hidden=!visibility.get(column.id);
+      row.append(cell);
+    }
+    body.append(row);
+  }
+  table.append(body);wrap.append(table);host.append(chooser,wrap);
 }
 function addBacnetPointLearnTable(managerNode,host,entry) {
   const payload=entry.result.worker?.result;
