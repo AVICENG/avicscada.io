@@ -194,6 +194,24 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME bacnet-schedule-plan COMMAND avic-bacnet-schedule-plan-tests)
 
+  add_executable(avic-bacnet-schedule-string-value-tests
+    tests/test_bacnet_schedule_string_value.c)
+  target_link_libraries(avic-bacnet-schedule-string-value-tests PRIVATE bacnet-stack)
+  if(MSVC)
+    target_compile_options(avic-bacnet-schedule-string-value-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-schedule-string-value-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-schedule-string-value-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-schedule-string-value-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
+  add_test(NAME bacnet-schedule-string-value
+    COMMAND avic-bacnet-schedule-string-value-tests)
+
   add_executable(avic-bacnet-telemetry-batch-tests
     tests/test_telemetry_batch.c
     src/telemetry_batch.c)
