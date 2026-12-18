@@ -142,3 +142,28 @@ Do not publish a completion percentage from code presence, manager descriptors o
 - Schedule/Calendar IDs теперь проходят общую проверку уникальности инженерных сущностей; их количество и вложенные Weekly_Schedule/Exception_Schedule/Date_List записи входят в общий лимит Station model.
 
 Граница: метод TransactionalEngineeringStore готов как persistence boundary, но авторизованный HTTP import command, повторная серверная проверка выбранных Learn rows через Supervisor и UI selection/preview ещё не подключены. Нельзя считать весь Schedule Manager завершённым до этого шага и simulator E2E.
+
+## Niagara ZIP: Schedule / Calendar Learn и Station Import
+
+Источник семантики — классы из `niagara.zip`, а не предположения по BACnet:
+- `com.tridium.bacnet.job.BBacnetDiscoverSchedulesJob`;
+- `com.tridium.bacnet.ui.schedule.BBacnetScheduleImportManager$Learn`;
+- `com.tridium.bacnet.ui.schedule.ScheduleLearn`;
+- `com.tridium.bacnet.schedule.BBacnetCalendarEntry` и `BBacnetCalendarEntryFE`;
+- `com.tridium.bacnet.schedule.BBacnetScheduleImportExt`.
+
+Niagara Learn Table использует колонки Name, ObjectId, ScheduleType, DataType, Description. `isExisting()` сравнивает BACnet Object ID через Schedule Import Extension; `isMatchable()` проверяет тип целевого компонента; `toTypes()` возвращает Calendar для Calendar-объекта, четыре Schedule-типа при пустом DataType и один тип при установленном DataType. Импортированная строка получает Object ID binding. Это поведение AVIC реализует нативными Rust-моделями, без переноса Java-кода.
+
+Discover соответствует типам BACnet Schedule (17) и Calendar (6). Для Calendar читается Description. Для Schedule Niagara читает Schedule_Default (174) при Protocol Revision >= 4, Present_Value (85), List_Of_Object_Property_References (54) и Description (28); для старых ревизий Schedule_Default не запрашивается. Вывод типа следует приоритету Schedule_Default → Present_Value → PropertyInfo по ссылкам → Weekly_Schedule → Exception_Schedule → String fallback. Для ссылок используется первый распознанный PropertyInfo в исходном порядке; целевые Present_Value не читаются для угадывания типа.
+
+Calendar Entry хранит choice Date, DateRange или WeekNDay; Special Event может ссылаться на Calendar Object. При импорте AVIC повторно выполняет Discover через Supervisor, перечитывает все страницы Weekly_Schedule, Exception_Schedule и Date_List, проверяет binding, offsets, завершённость страниц и Calendar Reference, затем сохраняет Schedule и необходимые Calendar одной CAS-транзакцией Engineering Store.
+
+HTTP команда `POST /api/v1/projects/{project}/applications/{application}/stations/{station}/drivers/{driver}/schedules/import` принимает только transaction_id, device_instance и выбранные Object ID/type. Имена, описания и BACnet typed values браузеру не доверяются: они берутся из повторного чтения Worker. Runtime worker_id/generation должны оставаться неизменными на протяжении операции. Revision fences берутся из серверного снимка и повторно проверяются при commit.
+
+Импортированные ресурсы проецируются в Engineering Tree как Station → Schedules → Schedule и Station → Calendars → Calendar. Узлы несут BACnet Device Instance, Object Type/Instance, Schedule Type, Data Type и Description. Learn UI позволяет выбирать строки и тип целевого Schedule; после импорта перечитывает каноническое Station-дерево.
+
+### Ограничение primitive codec
+
+Niagara может предложить String Schedule для строковых и иных неподдерживаемых PropertyInfo ASN-типов. Но закреплённый upstream BACnet Stack `45f9831` в `BACNET_PRIMITIVE_DATA_VALUE` поддерживает только Null, Boolean, Unsigned, Signed, Real, Double и Enumerated; CharacterString, Date, Time и ObjectIdentifier в Schedule TimeValue не представлены. Поэтому AVIC не разрешает импорт этих типов через UI/API до отдельного bounded decoder/encoder extension в C Worker и тестов round-trip/fuzz. Нельзя добавлять несуществующее поле в union или молча подменять тип.
+
+Проверки на текущих ревизиях включают Station Tree Schedule/Calendar projection, атомарное сохранение, API Linux/Windows, HTML syntax/browser regression, BACnet C Worker Linux/Windows и ASan/UBSan fuzz. Статус полного Schedule Manager остаётся открытым до simulator E2E и полного CI на одной точной ревизии.
