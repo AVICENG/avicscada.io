@@ -157,23 +157,17 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     },"PointLearn naming must use object identifier tags, property tags and SlotPath.escape");
     const niagaraTypeCandidates = await page.evaluate(async () => {
       const module = await import("/engineering-tree/tree.js");
-      const labels = (objectType,asnType,type="",index=null,priorityArraySupported=false) =>
-        module.bacnetLearnTypeCandidates(
-          objectType,{asn_type:asnType,niagara_type:type},index,priorityArraySupported
-        ).map(item=>item.type);
+      const labels = (objectType,asnType,type="",index=null) =>
+        module.bacnetLearnTypeCandidates(objectType,{asn_type:asnType,niagara_type:type},index)
+          .map(item=>item.type);
       return {
-        booleanInput:labels(0,1),
-        unsignedInput:labels(0,2),
-        binaryOutputEnum:labels(4,9,"bacnet:BacnetBinaryPv"),
-        arrayAnalogOutput:labels(1,-2,"",3),
-        arrayAnalogValueWithoutPriority:labels(2,-2,"",3),
-        arrayAnalogValueWithPriority:labels(2,-2,"",3,true),
+        boolean:labels(0,1),
+        unsigned:labels(0,2),
+        binaryEnum:labels(4,9,"bacnet:BacnetBinaryPv"),
+        arrayOutput:labels(1,-2,"",3),
+        arrayAnalogValue:labels(2,-2,"",3),
         arrayBinaryOutput:labels(4,-2,"",3),
-        arrayBinaryValueWithoutPriority:labels(5,-2,"",3),
-        arrayBinaryValueWithPriority:labels(5,-2,"",3,true),
-        arrayMultiStateOutput:labels(14,-2,"",3),
-        arrayMultiStateValueWithoutPriority:labels(19,-2,"",3),
-        arrayMultiStateValueWithPriority:labels(19,-2,"",3,true),
+        arrayLoop:labels(14,-2,"",3),
         arrayReadOnly:labels(0,-2,"",3),
         arrayWithoutElement:labels(0,-2,"",null),
         constructed:labels(0,-1),
@@ -181,23 +175,18 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
       };
     });
     assert.deepEqual(niagaraTypeCandidates, {
-      booleanInput:["BBooleanPoint","BStringPoint","BStringWritable"],
-      unsignedInput:["BEnumPoint","BBooleanPoint","BStringPoint","BStringWritable"],
-      binaryOutputEnum:["BBooleanWritable","BBooleanPoint","BEnumWritable","BEnumPoint","BStringPoint","BStringWritable"],
-      arrayAnalogOutput:["BNumericWritable","BNumericPoint","BBooleanWritable","BBooleanPoint","BEnumWritable","BEnumPoint","BStringPoint","BStringWritable"],
-      arrayAnalogValueWithoutPriority:["BNumericPoint","BBooleanPoint","BEnumPoint","BStringPoint","BStringWritable"],
-      arrayAnalogValueWithPriority:["BNumericWritable","BNumericPoint","BBooleanWritable","BBooleanPoint","BEnumWritable","BEnumPoint","BStringPoint","BStringWritable"],
+      boolean:["BBooleanPoint","BBooleanWritable","BStringPoint","BStringWritable"],
+      unsigned:["BEnumPoint","BEnumWritable","BBooleanPoint","BBooleanWritable","BStringPoint","BStringWritable"],
+      binaryEnum:["BBooleanWritable","BBooleanPoint","BEnumWritable","BEnumPoint","BStringPoint","BStringWritable"],
+      arrayOutput:["BNumericWritable","BNumericPoint","BBooleanWritable","BBooleanPoint","BEnumWritable","BEnumPoint","BStringPoint","BStringWritable"],
+      arrayAnalogValue:["BNumericWritable","BNumericPoint","BBooleanWritable","BBooleanPoint","BEnumWritable","BEnumPoint","BStringPoint","BStringWritable"],
       arrayBinaryOutput:["BBooleanWritable","BBooleanPoint","BEnumWritable","BEnumPoint","BNumericWritable","BNumericPoint","BStringPoint","BStringWritable"],
-      arrayBinaryValueWithoutPriority:["BBooleanPoint","BEnumPoint","BNumericPoint","BStringPoint","BStringWritable"],
-      arrayBinaryValueWithPriority:["BBooleanWritable","BBooleanPoint","BEnumWritable","BEnumPoint","BNumericWritable","BNumericPoint","BStringPoint","BStringWritable"],
-      arrayMultiStateOutput:["BEnumWritable","BEnumPoint","BNumericWritable","BNumericPoint","BBooleanWritable","BBooleanPoint","BStringPoint","BStringWritable"],
-      arrayMultiStateValueWithoutPriority:["BEnumPoint","BNumericPoint","BBooleanPoint","BStringPoint","BStringWritable"],
-      arrayMultiStateValueWithPriority:["BEnumWritable","BEnumPoint","BNumericWritable","BNumericPoint","BBooleanWritable","BBooleanPoint","BStringPoint","BStringWritable"],
-      arrayReadOnly:["BNumericPoint","BBooleanPoint","BEnumPoint","BStringPoint","BStringWritable"],
+      arrayLoop:["BEnumWritable","BEnumPoint","BNumericWritable","BNumericPoint","BBooleanWritable","BBooleanPoint","BStringPoint","BStringWritable"],
+      arrayReadOnly:["BNumericPoint","BNumericWritable","BBooleanPoint","BBooleanWritable","BEnumPoint","BEnumWritable","BStringPoint","BStringWritable"],
       arrayWithoutElement:[],
       constructed:[],
       list:[],
-    },"Writable candidates must match Niagara AO/BO/MSO and Priority_Array-gated AV/BV/MSV behavior");
+    },"Workbench must reproduce Niagara PointLearn.toTypes candidate order and early exits");
     const niagaraFacetRules = await page.evaluate(async () => {
       const module = await import("/engineering-tree/tree.js");
       const facets = [
