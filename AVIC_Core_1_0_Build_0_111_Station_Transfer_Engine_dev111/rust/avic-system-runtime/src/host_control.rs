@@ -1714,6 +1714,15 @@ pub enum HostControlOperation {
         offset: u64,
         limit: u64,
     },
+    ReadBacnetScheduleDetails {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        device_instance: u64,
+        object_instance: u64,
+        timeout_ms: u64,
+    },
     ReadBacnetPoint {
         installation_id: String,
         project_id: String,
@@ -2431,34 +2440,7 @@ fn run_bacnet_point_worker_command(
                                             || item.get("typed_value").is_some_and(Value::is_object))
                                 })
                         });
-                        let schedule_details_valid = if object_type == Some(17) {
-                            row.get("schedule_details").is_some_and(|details| {
-                                ["weekly_schedule", "exception_schedule"].iter().all(|key| {
-                                    details.get(*key).is_some_and(|detail| {
-                                        matches!(
-                                            detail.get("property_id").and_then(Value::as_u64),
-                                            Some(123) if *key == "weekly_schedule"
-                                        ) || matches!(
-                                            detail.get("property_id").and_then(Value::as_u64),
-                                            Some(38) if *key == "exception_schedule"
-                                        )
-                                    }) && matches!(
-                                        details.get(*key).and_then(|detail| {
-                                            detail.get("status").and_then(Value::as_str)
-                                        }),
-                                        Some("success" | "read_error")
-                                    ) && (details.get(*key).and_then(|detail| {
-                                        detail.get("status").and_then(Value::as_str)
-                                    }) != Some("success")
-                                        || details.get(*key).and_then(|detail| {
-                                            detail.get("typed_value")
-                                        }).is_some_and(Value::is_object))
-                                })
-                            })
-                        } else {
-                            row.get("schedule_details").is_none()
-                        };
-                        base_properties_valid && schedule_details_valid
+                        base_properties_valid && row.get("schedule_details").is_none()
                     })
             });
             if payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
@@ -2533,6 +2515,28 @@ fn run_bacnet_point_worker_command(
                     .insert("inferred_value_kind".into(), Value::String(value_kind.into()));
                 row.as_object_mut().ok_or("bacnet_schedule_candidate_invalid")?
                     .insert("type_evidence".into(), Value::String(evidence.into()));
+            }
+        }
+        "schedule_details_result" => {
+            let device_instance = worker_payload.get("device_instance").and_then(Value::as_u64);
+            let object_instance = worker_payload.get("object_instance").and_then(Value::as_u64);
+            let valid_detail = |key: &str, property_id: u64| {
+                payload.get(key).is_some_and(|detail| {
+                    detail.get("property_id").and_then(Value::as_u64) == Some(property_id)
+                        && matches!(
+                            detail.get("status").and_then(Value::as_str),
+                            Some("success" | "read_error")
+                        )
+                        && (detail.get("status").and_then(Value::as_str) != Some("success")
+                            || detail.get("typed_value").is_some_and(Value::is_object))
+                })
+            };
+            if payload.get("device_instance").and_then(Value::as_u64) != device_instance
+                || payload.get("object_instance").and_then(Value::as_u64) != object_instance
+                || !valid_detail("weekly_schedule", 123)
+                || !valid_detail("exception_schedule", 38)
+            {
+                return Err("bacnet_schedule_details_result_invalid");
             }
         }
         "point_array_elements_result" => {
@@ -3032,6 +3036,45 @@ impl HostControlRequest {
                     limit,
                 }
             }
+            "read_bacnet_schedule_details"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 7
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "device_instance",
+                        "object_instance",
+                        "timeout_ms",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload.get(key).and_then(Value::as_str)
+                        .filter(|value| !value.trim().is_empty() && value.len() <= 128
+                            && value.bytes().all(|byte| byte.is_ascii_graphic()))
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let device_instance = payload.get("device_instance").and_then(Value::as_u64)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let object_instance = payload.get("object_instance").and_then(Value::as_u64)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let timeout_ms = payload.get("timeout_ms").and_then(Value::as_u64)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                validate_bacnet_point_probe(device_instance, timeout_ms, Some(17), Some(object_instance))?;
+                HostControlOperation::ReadBacnetScheduleDetails {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    device_instance,
+                    object_instance,
+                    timeout_ms,
+                }
+            }
             "discover_bacnet_point_array_elements"
                 if version == HOST_CONTROL_MUTATION_VERSION
                     && payload.len() == 9
@@ -3081,7 +3124,29 @@ impl HostControlRequest {
                 if property_id > 4_194_303 {
                     return Err(HostControlError::InvalidPayload);
                 }
-                HostControlOperation::DiscoverBacnetPointArrayElements {
+                HostControlOperation::ReadBacnetScheduleDetails {
+                installation_id, project_id, station_id, driver_instance_id,
+                device_instance, object_instance, timeout_ms,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, _)) = instance_state.as_ref() {
+                    run_bacnet_point_worker_command(
+                        supervisor, table, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, "read_schedule_details",
+                        "schedule_details_result",
+                        serde_json::json!({
+                            "device_instance": device_instance,
+                            "object_instance": object_instance,
+                            "timeout_ms": timeout_ms
+                        }),
+                        Some((17, object_instance)),
+                    )
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
+            HostControlOperation::DiscoverBacnetPointArrayElements {
                     installation_id: identifier("installation_id")?,
                     project_id: identifier("project_id")?,
                     station_id: identifier("station_id")?,
