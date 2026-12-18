@@ -413,8 +413,11 @@ try {
   // on consecutive Learn pages. Niagara Learn must finish the full inventory;
   // page-local transport choices are aggregated as "mixed", not treated as
   // a device capability change or a fatal API error.
-  if (rpmNegotiation?.object_name_strategy !== "mixed") {
-    throw new Error("Mixed-name Niagara Learn fixture must aggregate Object_Name strategy as mixed: "
+  if (process.env.AVIC_BACNET_EXPECT_NO_RPM !== "1"
+      && process.env.AVIC_BACNET_EXPECT_RPM_GROUP_FALLBACK !== "1"
+      && process.env.AVIC_BACNET_EXPECT_RPM_INDIVIDUAL_FALLBACK !== "1"
+      && rpmNegotiation?.object_name_strategy !== "mixed") {
+    throw new Error("Baseline mixed-name Niagara Learn fixture must aggregate Object_Name strategy as mixed: "
       + String(rpmNegotiation?.object_name_strategy));
   }
   if (rpmNegotiation?.object_name_strategy !== "mixed"
