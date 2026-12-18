@@ -460,6 +460,13 @@ struct BacnetPointDiscoverCommand {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BacnetScheduleDiscoverCommand {
+    device_instance: u32,
+}
+
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BacnetPointImportCommand {
     transaction_id: String,
     device_instance: u32,
@@ -873,6 +880,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/discover",
                 post(discover_bacnet_point),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/schedules/discover",
+                post(discover_bacnet_schedules),
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/facets",
@@ -2078,6 +2089,90 @@ async fn discover_bacnet_point(
         }))
     });
     match time::timeout(Duration::from_secs(20), task).await {
+        Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+async fn discover_bacnet_schedules(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetScheduleDiscoverCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
+    if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if request.device_instance > 4_194_303 {
+        return Err(ApiError::BadRequest("Invalid BACnet Device Instance"));
+    }
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+        return Err(ApiError::Forbidden);
+    }
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let request_id = next_supervisor_request_id();
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let task = task::spawn_blocking(move || {
+        let batch = current_discovery_batch(
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
+        )?;
+        if batch.protocol != "bacnet" {
+            return Err(ApiError::BadRequest(
+                "Schedule Import is available only for BACnet/IP drivers",
+            ));
+        }
+        let result = request_supervisor_bacnet_point_command(
+            client,
+            installation_id,
+            project_id.clone(),
+            station_id.clone(),
+            driver_id.clone(),
+            request_id,
+            "discover_bacnet_schedules",
+            serde_json::json!({
+                "device_instance": request.device_instance,
+                "timeout_ms": 10000
+            }),
+        )?;
+        Ok::<_, ApiError>(serde_json::json!({
+            "project_id": project_id,
+            "station_id": station_id,
+            "driver_id": driver_id,
+            "device_instance": request.device_instance,
+            "schedule_discovery": result
+        }))
+    });
+    match time::timeout(Duration::from_secs(35), task).await {
         Ok(Ok(Ok(result))) => Ok(Json(result)),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
