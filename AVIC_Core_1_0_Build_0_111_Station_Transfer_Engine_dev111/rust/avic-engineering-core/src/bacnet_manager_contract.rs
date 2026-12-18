@@ -3229,9 +3229,19 @@ mod niagara_poll_scheduler_contract_tests {
             },
         );
         assert_eq!(renewal_retry.action, NiagaraCovAction::QueueRenewal);
-        assert!(niagara_cov_is_eligible(true, true, true, BACNET_PROPERTY_PRESENT_VALUE));
+        assert!(niagara_cov_is_eligible(
+            true,
+            true,
+            true,
+            BACNET_PROPERTY_PRESENT_VALUE
+        ));
         assert!(!niagara_cov_is_eligible(true, true, true, 77));
-        assert!(!niagara_cov_is_eligible(true, false, true, BACNET_PROPERTY_PRESENT_VALUE));
+        assert!(!niagara_cov_is_eligible(
+            true,
+            false,
+            true,
+            BACNET_PROPERTY_PRESENT_VALUE
+        ));
         let ineligible = niagara_cov_request_for_point(
             NiagaraCovState::Polled,
             NiagaraCovPolicy {
@@ -4048,16 +4058,13 @@ pub mod niagara_point_manager_parity {
                 "AHU.Supply Fan"
             );
             assert_eq!(
-                html5_default_point_name(
-                    None,
-                    "analogInput:1",
-                    87,
-                    "outOfService",
-                    Some("2")
-                ),
+                html5_default_point_name(None, "analogInput:1", 87, "outOfService", Some("2")),
                 "analogInput:1-outOfService_2"
             );
-            assert_eq!(html5_device_learn_default_name("AHU/Device 1"), "AHU/Device 1");
+            assert_eq!(
+                html5_device_learn_default_name("AHU/Device 1"),
+                "AHU/Device 1"
+            );
         }
 
         #[test]
@@ -4465,7 +4472,10 @@ pub mod niagara_device_learn_parity {
             assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS.len(), 19);
             assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS[0], DeviceManagerColumn::Icon);
             assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS[1], DeviceManagerColumn::Name);
-            assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS[14], DeviceManagerColumn::Enabled);
+            assert_eq!(
+                NIAGARA_DEVICE_MANAGER_COLUMNS[14],
+                DeviceManagerColumn::Enabled
+            );
             assert_eq!(NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS.len(), 19);
             assert_eq!(
                 NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS[0],
