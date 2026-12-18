@@ -1725,6 +1725,17 @@ pub enum HostControlOperation {
         exception_offset: u64,
         exception_limit: u64,
     },
+    ReadBacnetCalendarDetails {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        device_instance: u64,
+        object_instance: u64,
+        timeout_ms: u64,
+        offset: u64,
+        limit: u64,
+    },
     ReadBacnetPoint {
         installation_id: String,
         project_id: String,
@@ -3112,6 +3123,44 @@ impl HostControlRequest {
                     exception_limit,
                 }
             }
+            "read_bacnet_calendar_details"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 9
+                    && [
+                        "installation_id", "project_id", "station_id", "driver_instance_id",
+                        "device_instance", "object_instance", "timeout_ms", "offset", "limit",
+                    ].iter().all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload.get(key).and_then(Value::as_str)
+                        .filter(|value| !value.trim().is_empty() && value.len() <= 128
+                            && value.bytes().all(|byte| byte.is_ascii_graphic()))
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let number = |key: &str| payload.get(key).and_then(Value::as_u64)
+                    .ok_or(HostControlError::InvalidPayload);
+                let device_instance = number("device_instance")?;
+                let object_instance = number("object_instance")?;
+                let timeout_ms = number("timeout_ms")?;
+                let offset = number("offset")?.min(512);
+                let limit = number("limit")?;
+                if number("offset")? > 512 || !(1..=16).contains(&limit) {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                validate_bacnet_point_probe(device_instance, timeout_ms, Some(6), Some(object_instance))?;
+                HostControlOperation::ReadBacnetCalendarDetails {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    device_instance,
+                    object_instance,
+                    timeout_ms,
+                    offset,
+                    limit,
+                }
+            }
             "discover_bacnet_point_array_elements"
                 if version == HOST_CONTROL_MUTATION_VERSION
                     && payload.len() == 9
@@ -3181,6 +3230,30 @@ impl HostControlRequest {
                             "exception_limit": exception_limit
                         }),
                         Some((17, object_instance)),
+                    )
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
+            HostControlOperation::ReadBacnetCalendarDetails {
+                installation_id, project_id, station_id, driver_instance_id,
+                device_instance, object_instance, timeout_ms, offset, limit,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, _)) = instance_state.as_ref() {
+                    run_bacnet_point_worker_command(
+                        supervisor, table, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, "read_calendar_details",
+                        "calendar_details_result",
+                        serde_json::json!({
+                            "device_instance": device_instance,
+                            "object_instance": object_instance,
+                            "timeout_ms": timeout_ms,
+                            "offset": offset,
+                            "limit": limit
+                        }),
+                        Some((6, object_instance)),
                     )
                 } else {
                     Err("durable_instance_state_unavailable")
