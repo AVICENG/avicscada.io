@@ -1873,6 +1873,47 @@ static json_t *do_discover_schedules(
             }
         }
 
+        json_t *schedule_details = NULL;
+        if (object_type == OBJECT_SCHEDULE) {
+            schedule_details = json_object();
+            if (!schedule_details) {
+                json_decref(properties);
+                json_decref(objects);
+                *kind = "schedule_discovery_error";
+                return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule detail record");
+            }
+            const uint32_t detail_ids[] = {
+                PROP_WEEKLY_SCHEDULE, PROP_EXCEPTION_SCHEDULE
+            };
+            const char *detail_keys[] = {
+                "weekly_schedule", "exception_schedule"
+            };
+            for (size_t detail_index = 0; detail_index < 2u; ++detail_index) {
+                json_t *detail_value = read_schedule_discovery_property(
+                    entry, (uint32_t)object_type, (uint32_t)object_instance,
+                    detail_ids[detail_index], (unsigned)timeout_value);
+                json_t *detail = json_pack("{s:i,s:s}",
+                    "property_id", (int)detail_ids[detail_index],
+                    "status", detail_value ? "success" : "read_error");
+                if (detail && detail_value &&
+                    json_object_set_new(detail, "typed_value", detail_value) != 0) {
+                    json_decref(detail);
+                    detail = NULL;
+                } else if (!detail && detail_value) {
+                    json_decref(detail_value);
+                }
+                if (!detail || json_object_set_new(schedule_details,
+                        detail_keys[detail_index], detail) != 0) {
+                    if (detail) json_decref(detail);
+                    json_decref(schedule_details);
+                    json_decref(properties);
+                    json_decref(objects);
+                    *kind = "schedule_discovery_error";
+                    return error_payload("OUT_OF_MEMORY", "Unable to append Schedule detail");
+                }
+            }
+        }
+
         json_t *name = read_object_property(entry, (uint32_t)object_type,
             (uint32_t)object_instance, PROP_OBJECT_NAME, BACNET_ARRAY_ALL,
             (unsigned)timeout_value);
@@ -1888,10 +1929,18 @@ static json_t *do_discover_schedules(
         }
         if (name) {
             if (json_object_set_new(item, "name", name) != 0) {
+                if (schedule_details) json_decref(schedule_details);
                 json_decref(item); json_decref(objects);
                 *kind = "schedule_discovery_error";
                 return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule name");
             }
+        }
+        if (schedule_details &&
+            json_object_set_new(item, "schedule_details", schedule_details) != 0) {
+            json_decref(schedule_details);
+            json_decref(item); json_decref(objects);
+            *kind = "schedule_discovery_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule details");
         }
         if (json_array_append_new(objects, item) != 0) {
             json_decref(item); json_decref(objects);
