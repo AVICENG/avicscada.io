@@ -1,4 +1,4 @@
-#include "value_codec.h"
+#include "value_codec.h"\n\n#include "bacnet/bacapp.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -110,6 +110,45 @@ static int expect_object_id(const uint8_t *bytes, size_t length)
         json_integer_value(json_object_get(value, "object_type")) == 0 &&
         json_integer_value(json_object_get(value, "instance")) == 42;
     if (!ok) fprintf(stderr, "object-id: decoded fields mismatch\n");
+    if (result) json_decref(result);
+    return ok;
+}
+
+static int expect_weekly_schedule_decode(void)
+{
+    BACNET_APPLICATION_DATA_VALUE source = { 0 };
+    uint8_t raw[4096] = { 0 };
+    source.tag = BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE;
+    source.type.Weekly_Schedule.weeklySchedule[0].TV_Count = 1u;
+    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.hour = 7u;
+    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.min = 30u;
+    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.sec = 0u;
+    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.hundredths = 0u;
+    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.tag =
+        BACNET_APPLICATION_TAG_BOOLEAN;
+    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.type.Boolean = true;
+    int encoded = bacapp_encode_application_data(raw, &source);
+    if (encoded <= 0) {
+        fprintf(stderr, "weekly-schedule: unable to encode fixture\\n");
+        return 0;
+    }
+    json_t *result = avic_bacnet_decode_application_value(raw, (size_t)encoded);
+    json_t *type = result ? json_object_get(result, "value_type") : NULL;
+    json_t *week = result ? json_object_get(result, "value") : NULL;
+    json_t *monday = json_is_array(week) ? json_array_get(week, 0u) : NULL;
+    json_t *transition = json_is_array(monday) ? json_array_get(monday, 0u) : NULL;
+    json_t *time = transition ? json_object_get(transition, "time") : NULL;
+    json_t *typed = transition ? json_object_get(transition, "value") : NULL;
+    json_t *value = typed ? json_object_get(typed, "value") : NULL;
+    int ok = json_is_string(type) &&
+        strcmp(json_string_value(type), "weekly_schedule") == 0 &&
+        json_is_array(week) && json_array_size(week) == 7u &&
+        json_is_array(monday) && json_array_size(monday) == 1u &&
+        json_is_integer(json_object_get(time, "hour")) &&
+        json_integer_value(json_object_get(time, "hour")) == 7 &&
+        json_integer_value(json_object_get(time, "minute")) == 30 &&
+        json_is_boolean(value) && json_is_true(value);
+    if (!ok) fprintf(stderr, "weekly-schedule: decoded seven-day plan mismatch\\n");
     if (result) json_decref(result);
     return ok;
 }
@@ -229,7 +268,7 @@ int main(void)
     failures += !expect_date(date_value, sizeof(date_value));
     failures += !expect_time(time_value, sizeof(time_value));
     failures += !expect_object_id(object_id, sizeof(object_id));
-    failures += !expect_unsigned_sequence();
+    failures += !expect_unsigned_sequence();\n    failures += !expect_weekly_schedule_decode();
     failures += !expect_invalid("array-as-scalar", unsigned_array, sizeof(unsigned_array));
 
     if (failures) {
