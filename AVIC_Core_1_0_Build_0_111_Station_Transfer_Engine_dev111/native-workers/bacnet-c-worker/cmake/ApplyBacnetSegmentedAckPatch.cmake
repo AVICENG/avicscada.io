@@ -14,6 +14,7 @@ if(NOT _avic_h_content MATCHES "AVIC_SEGMENTED_ACK_REASSEMBLY")
 #include "bacnet/basic/tsm/tsm.h"
 #include "bacnet/npdu.h"
 #include "bacnet/datalink/datalink.h"
+#include <string.h>
 ]=])
   if(NOT _avic_h_content MATCHES "#include \"bacnet/datalink/datalink.h\"")
     string(REPLACE "#include \"bacnet/basic/tsm/tsm.h\"" "${_avic_h_includes_new}" _avic_h_content "${_avic_h_content}")
